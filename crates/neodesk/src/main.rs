@@ -10,6 +10,8 @@
 //! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
 //! behaviour stays exactly as it was until that part is native too.
 
+mod help;
+
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
@@ -26,6 +28,7 @@ use serde_json::Value;
 const VERSION: &str = "0.1.0.dev0"; // as the Python package reports it
 const EXIT_OK: u8 = 0;
 const EXIT_FAILED: u8 = 1;
+const EXIT_USAGE: u8 = 2;
 const EXIT_NOT_RUNNING: u8 = 3;
 /// Opening a surface may read app lists and browser history first.
 const UI_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -100,6 +103,7 @@ const EXPLORER_OPEN_OPTION: &str = "--open";
 #[derive(Debug, Clone, PartialEq)]
 enum Native {
     Version,
+    Help(Option<String>),
     Ping,
     Stats,
     Config(String),
@@ -132,8 +136,13 @@ enum Native {
 /// The command line as this command understands it, or None to hand it to the Python command.
 fn parse(args: &[String]) -> Option<Native> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if words.iter().any(|w| matches!(*w, "-h" | "--help")) {
-        return None;
+    match words.as_slice() {
+        ["-h" | "--help"] => return Some(Native::Help(None)),
+        [cmd, "-h" | "--help"] if help::subcommand(cmd).is_some() => {
+            return Some(Native::Help(Some((*cmd).to_owned())));
+        }
+        _ if words.iter().any(|w| matches!(*w, "-h" | "--help")) => return None,
+        _ => {}
     }
     let one_of = |word: &str, choices: &[&str]| choices.contains(&word).then(|| word.to_owned());
     Some(match words.as_slice() {
@@ -506,11 +515,24 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
     if report.failed.is_empty() { EXIT_OK } else { EXIT_FAILED }
 }
 
-/// Run the Python command with the same arguments, in place of this process.
+/// Fall back to the legacy Python reference CLI when installed (dev/test environments); on a pure-Rust Arch
+/// install with no Python `neodesk` module present, print a clean native usage error instead of a traceback.
 fn hand_over(args: &[String]) -> u8 {
-    let err = Command::new(PYTHON).arg("-m").arg("neodesk").args(args.iter().map(OsString::from)).exec();
-    complain(&format!("cannot run the Python command: {err}"));
-    EXIT_FAILED
+    let python_available = Command::new(PYTHON)
+        .args(["-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('neodesk') else 1)"])
+        .status()
+        .is_ok_and(|s| s.success());
+    if python_available {
+        let err = Command::new(PYTHON).arg("-m").arg("neodesk").args(args.iter().map(OsString::from)).exec();
+        complain(&format!("cannot run the Python command: {err}"));
+        return EXIT_FAILED;
+    }
+    if args.is_empty() {
+        say(help::TOP_LEVEL);
+    } else {
+        complain(&format!("unrecognized command or arguments: {} (try `neodesk --help`)", args.join(" ")));
+    }
+    EXIT_USAGE
 }
 
 /// Run `name`, a native program installed beside this command, with `words`, in place of this process.
@@ -531,6 +553,14 @@ fn run(args: &[String]) -> u8 {
             say(&format!("neodesk {VERSION}"));
             return EXIT_OK;
         }
+        Native::Help(topic) => {
+            if let Some(text) = help::render(topic.as_deref()) {
+                say(text);
+                return EXIT_OK;
+            }
+            complain("unknown command (try `neodesk --help`)");
+            return EXIT_USAGE;
+        }
         Native::Indexer(words) => return beside(INDEXER, words),
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
@@ -550,6 +580,7 @@ fn run(args: &[String]) -> u8 {
     };
     match native {
         Native::Version
+        | Native::Help(_)
         | Native::Indexer(_)
         | Native::Warm
         | Native::Bar
@@ -669,10 +700,19 @@ mod tests {
     }
 
     #[test]
+    fn help_is_handled_natively() {
+        assert_eq!(parse(&words("--help")), Some(Native::Help(None)));
+        assert_eq!(parse(&words("-h")), Some(Native::Help(None)));
+        for cmd in ["theme", "settings", "view", "warm", "bar", "explorer", "screenshot", "store", "snap"] {
+            assert_eq!(parse(&words(&format!("{cmd} --help"))), Some(Native::Help(Some(cmd.to_owned()))));
+            assert_eq!(parse(&words(&format!("{cmd} -h"))), Some(Native::Help(Some(cmd.to_owned()))));
+        }
+    }
+
+    #[test]
     fn anything_else_goes_to_the_python_command() {
         for line in [
             "",
-            "--help",
             "dock",
             "dock fly",
             "osd eject",
@@ -683,27 +723,20 @@ mod tests {
             "switcher --preview soon",
             "config",
             "config edit",
-            "theme --help",
             "theme apply --unknown",
             "migrate --desktop",
-            "settings --help",
-            "view --help",
             "indexer",
             "indexer nope",
             "indexer search -x",
             "indexer search -- tax",
-            "warm --help",
             "warm now",
-            "bar --help",
             "bar now",
-            "explorer --help",
             "explorer -n",
             "explorer Documents --select",
             "migrate --explorer",
             "screenshot",
             "screenshot region",
             "screenshot screen now",
-            "screenshot --help",
         ] {
             assert_eq!(parse(&words(line)), None, "{line:?}");
         }

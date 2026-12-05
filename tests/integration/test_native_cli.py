@@ -86,9 +86,23 @@ def test_without_a_host_the_messages_and_codes_match(native: Path, xdg_env: path
         same(native, args, env)
 
 
+def test_help_is_served_natively_without_python(native: Path, xdg_env: paths.XdgDirs) -> None:
+    env = os.environ | environment(xdg_env) | {"PYTHONPATH": ""}
+    top = subprocess.run([str(native), "--help"], env=env, capture_output=True, text=True, timeout=30, check=False)  # noqa: S603
+    assert top.returncode == 0
+    assert "NeoDesk" in top.stdout
+    for cmd in ("store", "explorer", "notes", "calculator", "setup", "snap", "indexer"):
+        assert cmd in top.stdout
+        sub = subprocess.run(  # noqa: S603
+            [str(native), cmd, "--help"], env=env, capture_output=True, text=True, timeout=30, check=False
+        )
+        assert sub.returncode == 0
+        assert f"neodesk {cmd}" in sub.stdout
+
+
 def test_what_is_not_native_is_handed_to_the_python_command(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
-    for args in (["--help"], ["dock", "fly"], ["osd", "eject"], ["theme", "list"], ["switcher", "--view", "wall"]):
+    for args in (["dock", "fly"], ["osd", "eject"], ["theme", "list"], ["switcher", "--view", "wall"]):
         same(native, args, env)
 
 
@@ -169,7 +183,7 @@ def test_the_indexer_commands_match_without_a_service(native: Path, xdg_env: pat
     missing = run_native(native, ["indexer", "search", "tax"], env)
     assert (missing.returncode, missing.stderr) == (3, "neodesk: the file index is missing\n")
     assert run_native(native, ["indexer", "search"], env).returncode == 0, "no words: nothing to look for"
-    for args in (["indexer"], ["indexer", "nope"], ["indexer", "search", "-x"], ["indexer", "--help"]):
+    for args in (["indexer"], ["indexer", "nope"], ["indexer", "search", "-x"]):
         same(native, args, env)
 
 

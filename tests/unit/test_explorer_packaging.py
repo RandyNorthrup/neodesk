@@ -90,3 +90,12 @@ def test_the_package_installs_the_file_chooser_portal_backend() -> None:
     )
     assert "Name=org.freedesktop.impl.portal.desktop.neodesk" in service
     assert "Exec=/usr/bin/neodesk-explorer" in service
+
+
+def test_the_package_is_pure_native_rust_with_no_python_dependencies() -> None:
+    """Phase 6B: shipped Arch package installs only compiled Rust binaries with zero Python runtime deps."""
+    text = PKGBUILD.read_text(encoding="utf-8")
+    for forbidden in ("'python'", "'python-gobject'", "'python-cairo'", "'python-tomli-w'", "python -m build"):
+        assert forbidden not in text, f"Python runtime/build dependency still present in PKGBUILD: {forbidden}"
+    assert "makedepends=('rust')" in text
+    assert "'cairo'" in text

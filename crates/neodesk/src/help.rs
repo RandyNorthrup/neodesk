@@ -1,0 +1,150 @@
+//! Native CLI `--help` text for `neodesk` and every subcommand (Phase 6B: zero Python dependency).
+
+/// Full top-level help printed by `neodesk --help` / `neodesk -h`.
+pub const TOP_LEVEL: &str = "\
+usage: neodesk [-h] [--version] <command> [args...]
+
+NeoDesk: native Rust + GTK 4 desktop environment for Hyprland.
+
+commands:
+  config          create, check or show the config file
+  theme           list, apply or restore desktop themes
+  indexer         run, query or rebuild the file index
+  launcher        open or close the search launcher
+  switcher        open or close the window switcher
+  dock            wake the orb or open/close the dock
+  power-menu      open or close the power menu
+  apps            open or close All applications
+  settings        open or close Settings (optionally on a page)
+  task-manager    open or close Task Manager (optionally on a tab)
+  osd             trigger an OSD key action (brightness, volume, mic-mute, media)
+  screenshot      take a screenshot or screen recording
+  overview        open or close Workspace Overview
+  emoji           open or close Emoji & Symbol Picker
+  colour-picker   open Screen Colour Picker (hex, rgb, hsl, history)
+  clipboard       open or manage Clipboard History
+  keyboard        toggle the Wayland On-Screen Keyboard
+  notifications   inspect or control native desktop notifications
+  media           list or safely eject removable media drives
+  snap            open Window Snap Zones or snap active window to a zone
+  explorer        open File Explorer windows
+  view            open Image Viewer
+  notes           open NeoDesk Notes
+  calculator      open NeoDesk Calculator
+  store           open App Store
+  setup           open the First-Run Setup Wizard
+  warm            run the resident desktop host (neodesk-warm.service)
+  bar             run the top bar (neodesk-bar.service)
+  ping            check that the resident host answers
+  stats           show key-to-screen latency measurements
+
+options:
+  -h, --help      show this help message and exit
+  --version       show program's version number and exit";
+
+/// Per-subcommand help text, or `None` for an unknown command.
+#[must_use]
+pub fn subcommand(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "config" => "usage: neodesk config [-h] {check,show,path}\n\nCreate, validate, or display the NeoDesk config.",
+        "theme" => {
+            "usage: neodesk theme [-h] {list,status,apply,restore} [name]\n\nList, inspect, apply, or restore desktop themes."
+        }
+        "indexer" => {
+            "usage: neodesk indexer [-h] {serve,status,rebuild,search} [words...]\n\nRun, inspect, rebuild, or query the native file index."
+        }
+        "launcher" => {
+            "usage: neodesk launcher [-h] [query...]\n\nOpen or close the launcher (optionally pre-filled with QUERY)."
+        }
+        "switcher" => {
+            "usage: neodesk switcher [-h] [--view {grid,list,gallery}] [--preview SECONDS]\n\nOpen or close the live window switcher."
+        }
+        "dock" => "usage: neodesk dock [-h] {wake,toggle}\n\nWake the resting orb or toggle the Arc Burst dock.",
+        "power-menu" => "usage: neodesk power-menu [-h]\n\nOpen or close the frosted-glass power menu.",
+        "apps" => "usage: neodesk apps [-h]\n\nOpen or close the All Applications sheet.",
+        "settings" => {
+            "usage: neodesk settings [-h] [page]\n\nOpen or close Settings (optionally jumping directly to PAGE)."
+        }
+        "task-manager" => {
+            "usage: neodesk task-manager [-h] [tab]\n\nOpen or close Task Manager (processes, performance, startup, users, details, services)."
+        }
+        "osd" => {
+            "usage: neodesk osd [-h] <action>\n\nActions: brightness-up, brightness-down, kbd-up, kbd-down, volume-up, volume-down, mute, mic-mute, media-play-pause, media-next, media-previous, show-brightness, show-kbd, show-volume, show-media."
+        }
+        "screenshot" => {
+            "usage: neodesk screenshot [-h] {screen,selection,toolbar,window,stop}\n\nCapture screenshots or start/stop screen recordings."
+        }
+        "overview" => "usage: neodesk overview [-h]\n\nOpen or close the full-screen Workspace Overview.",
+        "emoji" => "usage: neodesk emoji [-h]\n\nOpen or close the searchable Emoji & Symbol Picker.",
+        "colour-picker" => {
+            "usage: neodesk colour-picker [-h] [hex|rgb|hsl|history]\n\nPick a pixel colour from the screen with live magnified loupe."
+        }
+        "clipboard" => {
+            "usage: neodesk clipboard [-h] [toggle|open|close|clear|clear-all|list|copy TEXT...]\n\nOpen or manage Wayland Clipboard History."
+        }
+        "keyboard" => {
+            "usage: neodesk keyboard [-h] [toggle|open|close]\n\nToggle the floating Wayland On-Screen Keyboard."
+        }
+        "notifications" => {
+            "usage: neodesk notifications [-h] [state|dnd-on|dnd-off|dnd-toggle|dismiss-all|clear|restore]\n\nInspect or control NeoDesk's native notification daemon."
+        }
+        "media" => {
+            "usage: neodesk media [-h] [list|eject TARGET]\n\nList mounted removable drives or safely unmount and power off TARGET."
+        }
+        "snap" => {
+            "usage: neodesk snap [-h] [toggle|open|close|left|right|top-left|top-right|bottom-left|bottom-right|center|maximize]\n\nOpen visual Window Snap Zones or snap the active window immediately."
+        }
+        "explorer" => {
+            "usage: neodesk explorer [-h] [PATH...]\n\nOpen native File Explorer (Home when no paths are given)."
+        }
+        "view" => "usage: neodesk view [-h] [FILE...]\n\nOpen native Image Viewer.",
+        "notes" => "usage: neodesk notes [-h]\n\nOpen native NeoDesk Notes.",
+        "calculator" => "usage: neodesk calculator [-h]\n\nOpen native NeoDesk Calculator.",
+        "store" => "usage: neodesk store [-h]\n\nOpen native App Store to browse, search, install, and update apps.",
+        "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
+        "warm" => "usage: neodesk warm [-h]\n\nRun the resident desktop process (started by neodesk-warm.service).",
+        "bar" => "usage: neodesk bar [-h]\n\nRun the native top bar (started by neodesk-bar.service).",
+        "ping" => "usage: neodesk ping [-h]\n\nCheck that the resident desktop host is running and answering.",
+        "stats" => "usage: neodesk stats [-h]\n\nPrint key-to-screen latency measurements from the resident host.",
+        _ => return None,
+    })
+}
+
+/// Render help for `topic` (`None` = top-level help), returning `None` if `topic` is unknown.
+#[must_use]
+pub fn render(topic: Option<&str>) -> Option<&'static str> {
+    match topic {
+        None => Some(TOP_LEVEL),
+        Some(cmd) => subcommand(cmd),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_level_and_key_subcommands_render_cleanly() {
+        let top = render(None).expect("top-level help");
+        assert!(top.contains("NeoDesk"));
+        for cmd in [
+            "config",
+            "theme",
+            "launcher",
+            "explorer",
+            "store",
+            "notes",
+            "calculator",
+            "setup",
+            "snap",
+            "osd",
+            "clipboard",
+            "overview",
+        ] {
+            assert!(top.contains(cmd), "top-level help missing {cmd}");
+            let sub = render(Some(cmd)).expect("subcommand help");
+            assert!(sub.contains(&format!("neodesk {cmd}")), "subcommand help malformed for {cmd}");
+        }
+        assert_eq!(render(Some("nonexistent")), None);
+    }
+}

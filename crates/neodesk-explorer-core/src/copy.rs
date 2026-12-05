@@ -109,8 +109,11 @@ pub fn copy_file(
     let from = OpenOptions::new().read(true).custom_flags(NOFOLLOW).open(source)?;
     let metadata = from.metadata()?;
     let folder = target.parent().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    // as Windows' copy engine, refused before it starts: FAT holds no file of four gibibytes (OPS-14)
-    if crate::filesystems::largest_file(folder).is_some_and(|largest| metadata.len() > largest) {
+    // as Windows' copy engine, refused before it starts: FAT holds no file of four gibibytes (OPS-14).
+    // Fast-path files <= FAT_LARGEST so copying thousands of small files avoids redundant statfs() syscalls.
+    if metadata.len() > crate::filesystems::FAT_LARGEST
+        && crate::filesystems::largest_file(folder).is_some_and(|largest| metadata.len() > largest)
+    {
         return Err(CopyError::Io(io::Error::from_raw_os_error(EFBIG)));
     }
     let (temporary, mut to) = temporary_in(folder)?;

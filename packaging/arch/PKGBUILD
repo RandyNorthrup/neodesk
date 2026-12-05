@@ -3,18 +3,13 @@ pkgname=neodesk
 pkgver=0.1.0.dev0
 pkgrel=1
 pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and Settings"
-arch=('x86_64') # the native programs are built for the machine; the Python package alone would be 'any'
+arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
-# Typelibs and libraries NeoDesk loads itself: GTK's own (graphene, gdk-pixbuf2, pango) by GObject introspection,
-# WirePlumber's for the bar's volume and the volume keys, and the four the power menu draws with as fuzzel did
-# (fontconfig, freetype2, harfbuzz, pixman, through ctypes); window thumbnails use Wayland ext-image-copy-capture-v1;
-# the native file index links
-# the system SQLite, the same library the Python launcher reads the index with; the native desktop process links
-# GTK, gtk4-layer-shell, libGLESv2 (the orb) and libsoup (the launcher's web suggestions); the native bar links GTK,
-# gtk4-layer-shell, Pango, cairo, gdk-pixbuf and WirePlumber; File Explorer links libseccomp for its thumbnailers'
-# seccomp filter (gnome-desktop's, given to bubblewrap).
-depends=('python' 'python-gobject' 'python-cairo' 'glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'libglvnd' 'python-tomli-w' 'libnm'
+# Pure native Rust + GTK 4 desktop environment: zero Python runtime dependencies.
+# Every component is a compiled native binary linking GTK 4, gtk4-layer-shell, cairo/pango/gdk-pixbuf/graphene,
+# libGLESv2, WirePlumber, libsoup3, libsecret, SQLite, libseccomp, and PAM.
+depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam')
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml')
@@ -27,7 +22,7 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)' 'gimp: Edit in GIMP in the image viewer'
             'bubblewrap: File Explorer'\''s thumbnails (thumbnailers run only in its sandbox)'
             'wf-recorder: screen recording' 'ffmpeg: recording the system sound and the microphone together')
-makedepends=('python-build' 'python-installer' 'python-hatchling' 'rust')
+makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -41,19 +36,15 @@ prepare() {
 
 build() {
 	cd "$pkgname-$pkgver" || exit 1
-	python -m build --wheel --no-isolation
 	CARGO_TARGET_DIR=target cargo build --frozen --release --workspace
 }
 
 package() {
 	cd "$pkgname-$pkgver" || exit 1
-	python -m installer --destdir="$pkgdir" dist/*.whl
 	install -Dm755 target/release/neodesk "$pkgdir/usr/bin/neodesk"  # the native command
 	# The native file index; the command starts it from its own folder for `neodesk indexer` (the unit runs that).
 	install -Dm755 target/release/neodesk-indexer "$pkgdir/usr/bin/neodesk-indexer"
-	# The native desktop process (dock, All applications, launcher, wallpaper, key OSD, power menu); `neodesk warm` runs
-	# it from the command's folder, and it starts the Python part (`python -m neodesk.handover`) for the surfaces not
-	# native yet.
+	# The native desktop process (dock, All applications, launcher, wallpaper, key OSD, power menu, Settings, etc.).
 	install -Dm755 target/release/neodesk-shell "$pkgdir/usr/bin/neodesk-shell"
 	# The native bar; the command starts it from its own folder for `neodesk bar` (neodesk-bar.service runs that).
 	install -Dm755 target/release/neodesk-bar "$pkgdir/usr/bin/neodesk-bar"

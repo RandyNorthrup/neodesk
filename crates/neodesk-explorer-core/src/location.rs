@@ -42,6 +42,9 @@ impl Location {
     /// The location a URI names (GIO's own parsing; a plain path is taken as a local path).
     #[must_use]
     pub fn from_uri(uri: &str) -> Self {
+        if uri.starts_with('/') {
+            return Self::from_path(Path::new(uri));
+        }
         Self(gio::File::for_commandline_arg(uri).uri().to_string())
     }
 
