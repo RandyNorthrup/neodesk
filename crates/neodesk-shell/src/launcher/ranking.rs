@@ -511,7 +511,7 @@ fn match_quick_actions(query: &str) -> Vec<Row> {
     }
     let mut scored: Vec<(f64, Row)> = Vec::new();
     for action in QUICK_ACTIONS {
-        let hay = format!("{} {} {}", lower(action.title), lower(action.detail), action.keywords.join(" "));
+        let hay = format!("{} {}", lower(action.title), action.keywords.join(" "));
         if !words.iter().all(|w| hay.contains(w)) {
             continue;
         }
