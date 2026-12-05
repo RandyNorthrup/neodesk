@@ -1177,6 +1177,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-calculator"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "pango",
+]
+
+[[package]]
 name = "neodesk-core"
 version = "0.1.0-dev.0"
 dependencies = [
@@ -1280,6 +1291,19 @@ dependencies = [
  "neodesk-services",
  "tempfile",
  "zbus",
+]
+
+[[package]]
+name = "neodesk-notes"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "pango",
+ "rusqlite",
+ "tempfile",
 ]
 
 [[package]]

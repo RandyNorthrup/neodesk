@@ -259,6 +259,7 @@ impl Window {
 
     /// Follow what is shared between windows, and being maximised.
     fn follow(&self) {
+        const DRIVE_USAGE_POLL_S: u32 = 5;
         let weak = self.me.borrow().clone();
         self.services.listen(move |change| {
             let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
@@ -270,6 +271,15 @@ impl Window {
             let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
             for open in window.tabs.borrow().iter() {
                 open.tab.touched(touched);
+            }
+            window.refresh_home_drives();
+            glib::ControlFlow::Continue
+        });
+        let weak = self.me.borrow().clone();
+        glib::timeout_add_seconds_local(DRIVE_USAGE_POLL_S, move || {
+            let Some(window) = weak.upgrade() else { return glib::ControlFlow::Break };
+            if window.window.is_visible() && window.tab().is_some_and(|t| t.place() == Place::Home) {
+                window.refresh_home_drives();
             }
             glib::ControlFlow::Continue
         });
@@ -657,7 +667,9 @@ impl Window {
         match event {
             tab::Event::Home => {
                 if let Some(index) = self.index_of(tab).filter(|_| is_current) {
-                    self.tabs.borrow()[index].home.take_keys();
+                    let tabs = self.tabs.borrow();
+                    tabs[index].home.refresh_drive_usage();
+                    tabs[index].home.take_keys();
                 }
             }
             tab::Event::Moved => {
@@ -665,6 +677,9 @@ impl Window {
                     let tabs = self.tabs.borrow();
                     tabs[index].button.set_title(&tab.title());
                     tabs[index].button.icon.set_from_gicon(&self.place_icon(&tab.place()));
+                    if tab.place() == Place::Home {
+                        tabs[index].home.refresh_drive_usage();
+                    }
                 }
                 if is_current {
                     self.moved();
@@ -1110,6 +1125,12 @@ impl Window {
     fn enable(&self, name: &str, enabled: bool) {
         if let Some(action) = self.actions.lookup_action(name).and_downcast::<gio::SimpleAction>() {
             action.set_enabled(enabled);
+        }
+    }
+
+    fn refresh_home_drives(&self) {
+        for open in self.tabs.borrow().iter() {
+            open.home.refresh_drive_usage();
         }
     }
 
@@ -1655,7 +1676,16 @@ impl Window {
         self.add_action("back", tab_do(|t| t.go_back(1)));
         self.add_action("forward", tab_do(|t| t.go_forward(1)));
         self.add_action("up", tab_do(Tab::go_up));
-        self.add_action("refresh", tab_do(Tab::refresh));
+        self.add_action("refresh", |w| {
+            if let Some(tab) = w.tab() {
+                if tab.place() == Place::Home {
+                    w.services.refresh_drives();
+                    w.refresh_home_drives();
+                } else {
+                    tab.refresh();
+                }
+            }
+        });
         self.add_action("new-tab", |w| w.add_tab(Place::Home, true));
         self.add_action("close-tab", |w| {
             if let Some(tab) = w.tab() {

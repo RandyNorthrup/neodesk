@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=NeoDesk Task Manager
+Name=Task Manager
 GenericName=Task Manager
 Comment=Monitor running apps, processes, performance graphs, startup apps, users and services
 Exec=neodesk task-manager

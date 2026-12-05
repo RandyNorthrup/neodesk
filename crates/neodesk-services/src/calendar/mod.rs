@@ -9,6 +9,7 @@
 //! [`KEYRING_SCHEMA`]) and are never written to SQLite, `config.toml`, or logs. Non-secret account metadata and
 //! synced events/reminders are cached in `$XDG_CACHE_HOME/neodesk/calendar.db` (mode `0600`).
 
+pub mod oauth;
 pub mod parsers;
 pub mod sync;
 

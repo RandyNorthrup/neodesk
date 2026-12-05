@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=NeoDesk Settings
+Name=Settings
 GenericName=Settings
 Comment=Network, Bluetooth, sound, display, power, dock, appearance and more
 Exec=neodesk settings

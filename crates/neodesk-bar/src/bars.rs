@@ -298,6 +298,7 @@ impl Bars {
                     // the status icon's fan follows the signal of the network in use (docs/native/bar-icons.md)
                     Event::Device(_, props) => props.iter().any(|p| p == "ActiveAccessPoint"),
                     Event::AccessPoint(_, props) => props.iter().any(|p| p == "Strength"),
+                    Event::DeviceState(..) => true,
                     _ => false,
                 };
                 if shown {

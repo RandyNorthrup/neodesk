@@ -74,6 +74,8 @@ package() {
 	install -Dm644 data/systemd/neodesk-explorer.service "$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"
 	install -Dm644 data/applications/org.neodesk.FileExplorer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"
+	install -Dm644 data/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg \
+		"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg"
 	# Native xdg-desktop-portal FileChooser backend hosted by the resident neodesk-explorer process.
 	install -Dm644 data/portals/neodesk.portal \
 		"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"
@@ -95,6 +97,13 @@ package() {
 	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
+	# Native mini-apps: Apple Notes-style Notes and Windows 11-style Calculator.
+	install -Dm755 target/release/neodesk-notes "$pkgdir/usr/bin/neodesk-notes"
+	install -Dm644 data/applications/org.neodesk.Notes.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Notes.desktop"
+	install -Dm755 target/release/neodesk-calculator "$pkgdir/usr/bin/neodesk-calculator"
+	install -Dm644 data/applications/org.neodesk.Calculator.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Calculator.desktop"
 	# Native first-run setup wizard (`neodesk setup`).
 	install -Dm755 target/release/neodesk-setup "$pkgdir/usr/bin/neodesk-setup"
 	install -Dm644 data/applications/org.neodesk.Setup.desktop \

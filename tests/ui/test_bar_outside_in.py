@@ -560,11 +560,11 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         listed = rows(drive)
         say(
             results,
-            "outputs, inputs and actions are listed",
+            "outputs and inputs are listed without redundant mute action rows",
             any("Test sink" in r for r in listed)
             and any("Test microphone" in r for r in listed)
-            and "Mute output" in listed
-            and "Mute microphone" in listed,
+            and "Mute output" not in listed
+            and "Mute microphone" not in listed,
         )
         selected = [str(n["name"]) for n in flyout_nodes(drive, "list item") if n["selected"]]
         say(results, "it starts on the current output", any("Test sink" in s for s in selected))

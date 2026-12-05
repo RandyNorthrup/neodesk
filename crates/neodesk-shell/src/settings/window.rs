@@ -22,7 +22,7 @@ pub const SIDEBAR_PX: i32 = 230;
 pub const COLUMN_GAP_PX: i32 = 20;
 /// Settings' own styles, over the desktop's stylesheet.
 pub const CSS: &str = "
-.settings-sidebar row { border-radius: 10px; padding: 6px 10px; }
+.settings-sidebar row { border-radius: 10px; padding: 3px 10px; }
 .settings-sidebar row:selected { background: rgba(255, 255, 255, 0.14); }
 .settings-section { font-size: 8.5pt; font-weight: bold; letter-spacing: 1px; margin-top: 8px; }
 .settings-row { padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
@@ -110,7 +110,10 @@ impl Settings {
                 a11y::name(&list_row, info.title, None);
             }
         }
-        sidebar.append(&list);
+        let sidebar_scroll =
+            gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        list.set_adjustment(Some(&sidebar_scroll.vadjustment()));
+        sidebar.append(&sidebar_scroll);
         sheet.append(&sidebar);
         // Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
         // on into empty space.

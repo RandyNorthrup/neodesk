@@ -3324,6 +3324,87 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-lock", "--locked", "--lib", "fprint::tests"),
         r"t2_sep_locked_parser_reads_latest_status_first",
     ),
+    # Phase 4A: Native Loopback PKCE OAuth 2.0 (Google & Microsoft Calendar/Reminders)
+    Drill(
+        "oauth-pkce-s256-challenge-valid",
+        "OAuth PKCE S256 challenge hashes verifier with SHA-256 and encodes URL-safe base64 without padding",
+        "crates/neodesk-services/src/calendar/oauth.rs",
+        "    base64url_encode(&sha256_bytes(verifier.as_bytes()))",
+        "    verifier.to_owned()",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::oauth::tests"),
+        r"pkce_s256_matches_rfc7636_appendix_b_vector",
+    ),
+    Drill(
+        "oauth-rejects-csrf-state-mismatch",
+        "OAuth loopback callback rejects requests with a mismatched CSRF state token",
+        "crates/neodesk-services/src/calendar/oauth.rs",
+        (
+            "    if !constant_time_eq(received_state.as_bytes(), expected_state.as_bytes()) {\n"
+            '        return Err(CalendarError::new("OAuth callback CSRF state mismatch"));\n'
+            "    }"
+        ),
+        (
+            "    if false && !constant_time_eq(received_state.as_bytes(), expected_state.as_bytes()) {\n"
+            '        return Err(CalendarError::new("OAuth callback CSRF state mismatch"));\n'
+            "    }"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "calendar::oauth::tests"),
+        r"callback_parser_verifies_csrf_state_and_rejects_mismatch",
+    ),
+    # Phase 4B: UDisks2 Removable Media & Disk UX
+    Drill(
+        "udisks-skips-internal-system-disks",
+        "UDisks2 removable volume filter skips internal system disks and ignored partitions",
+        "crates/neodesk-services/src/udisks.rs",
+        "        if !blk.has_filesystem || blk.hint_system || blk.hint_ignore {\n            continue;\n        }",
+        "        if !blk.has_filesystem {\n            continue;\n        }",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "udisks::tests"),
+        r"parser_finds_removable_usb_and_skips_internal_system_disks",
+    ),
+    Drill(
+        "udisks-decodes-nul-terminated-mount-points",
+        "UDisks2 NUL-terminated byte array decoder strips trailing NUL bytes cleanly",
+        "crates/neodesk-services/src/udisks.rs",
+        "    let trimmed = raw.strip_suffix(&[0]).unwrap_or(raw);",
+        "    let trimmed = raw;",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "udisks::tests"),
+        r"nul_bytes_and_sizes_format_cleanly",
+    ),
+    # Phase 4D: Clock flyout Timers & Alarms
+    Drill(
+        "timers-countdown-rings-at-zero",
+        "Clock flyout countdown timer stops running and enters ringing state at zero",
+        "crates/neodesk-services/src/timers.rs",
+        (
+            "            if timer.remaining_secs == 0 {\n"
+            "                timer.running = false;\n"
+            "                timer.ringing = true;"
+        ),
+        (
+            "            if timer.remaining_secs == 0 {\n"
+            "                timer.running = false;\n"
+            "                timer.ringing = false;"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "timers::tests"),
+        r"timer_counts_down_rings_and_resets",
+    ),
+    Drill(
+        "alarms-deduplicate-same-minute",
+        "Clock flyout alarms fire at most once per minute instead of repeating every second",
+        "crates/neodesk-services/src/timers.rs",
+        (
+            "            if self.last_fired_minute.get(&alarm.id) == Some(&epoch_minute) {\n"
+            "                continue;\n"
+            "            }"
+        ),
+        (
+            "            if false && self.last_fired_minute.get(&alarm.id) == Some(&epoch_minute) {\n"
+            "                continue;\n"
+            "            }"
+        ),
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "timers::tests"),
+        r"alarm_schedule_matches_weekdays_snoozes_and_deduplicates_minute",
+    ),
     # Phase 3B: Native Workspace Overview
     Drill(
         "overview-natural-workspace-sort",
@@ -3424,6 +3505,86 @@ DRILLS = [
         '    if false && action == "stop" && PROTECTED_STOP_SERVICES.contains(&unit) {',
         (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::service"),
         r"service_refuses_protected_stops_and_invalid_units",
+    ),
+    # Phase 4C: OS Settings pages (Printers, Users, Accessibility, System updates)
+    Drill(
+        "printers-rejects-uri-injection",
+        "Printers backend rejects non-printer URI schemes like file://",
+        "crates/neodesk-shell/src/settings/system/backends/printers.rs",
+        '    ["ipp://", "ipps://", "socket://", "usb://", "lpd://"].iter().any(|p| trimmed.starts_with(p))',
+        "    true",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::printers::tests"),
+        r"printer_name_and_uri_validators_reject_injection",
+    ),
+    Drill(
+        "users-skips-system-accounts",
+        "Users backend filters out system and nologin accounts from local human users",
+        "crates/neodesk-shell/src/settings/system/backends/users.rs",
+        "        if uid < MIN_HUMAN_UID || uid == NOBODY_UID {",
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::users::tests"),
+        r"passwd_and_group_parsers_identify_human_users_and_admins",
+    ),
+    Drill(
+        "updates-parses-pacman-arrows",
+        "Updates backend parses checkupdates old -> new lines and sorts by package name",
+        "crates/neodesk-shell/src/settings/system/backends/updates.rs",
+        '        if parts.len() >= 4 && parts[2] == "->" {',
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::updates::tests"),
+        r"parse_updates_extracts_sorted_package_versions",
+    ),
+    # Phase 4D: Native NeoDesk Notes & NeoDesk Calculator
+    Drill(
+        "notes-db-enforces-0600",
+        "NeoDesk Notes SQLite database enforces owner-only 0600 permissions on disk",
+        "crates/neodesk-notes/src/store.rs",
+        "pub const DB_FILE_MODE: u32 = 0o600;",
+        "pub const DB_FILE_MODE: u32 = 0o644;",
+        (CARGO, "test", "-p", "neodesk-notes", "--locked", "--bin", "neodesk-notes", "store::tests"),
+        r"store_enforces_0600_and_supports_folders_pin_search_and_trash",
+    ),
+    Drill(
+        "notes-checklist-toggle-and-markdown",
+        "NeoDesk Notes toggles unchecked/checked checklist prefixes and exports GFM Markdown",
+        "crates/neodesk-notes/src/store.rs",
+        (
+            "    if let Some(after) = rest.strip_prefix(CHECKBOX_UNCHECKED) {\n"
+            '        format!("{indent}{CHECKBOX_CHECKED}{after}")'
+        ),
+        (
+            "    if let Some(after) = rest.strip_prefix(CHECKBOX_UNCHECKED) {\n"
+            '        format!("{indent}{CHECKBOX_UNCHECKED}{after}")'
+        ),
+        (CARGO, "test", "-p", "neodesk-notes", "--locked", "--bin", "neodesk-notes", "store::tests"),
+        r"checklist_toggle_and_markdown_export_round_trip",
+    ),
+    Drill(
+        "calculator-precedence-and-trig",
+        "NeoDesk Calculator enforces operator precedence and degree trigonometry",
+        "crates/neodesk-calculator/src/engine.rs",
+        "        let to_rad = |v: f64| match self.angle {\n            AngleMode::Deg => v.to_radians(),",
+        "        let to_rad = |v: f64| match self.angle {\n            AngleMode::Deg => v,",
+        (CARGO, "test", "-p", "neodesk-calculator", "--locked", "--bin", "neodesk-calculator", "engine::tests"),
+        r"scientific_expression_respects_precedence_trig_and_errors",
+    ),
+    Drill(
+        "calculator-programmer-word-mask",
+        "NeoDesk Calculator Programmer mode wraps arithmetic to the active word-size mask",
+        "crates/neodesk-calculator/src/engine.rs",
+        "            Self::Byte => 0xFF,",
+        "            Self::Byte => u64::MAX,",
+        (CARGO, "test", "-p", "neodesk-calculator", "--locked", "--bin", "neodesk-calculator", "engine::tests"),
+        r"programmer_mode_masks_word_sizes_and_bitwise_ops",
+    ),
+    Drill(
+        "explorer-home-drive-usage-metrics",
+        "File Explorer Home drive usage computes used-space ratio accurately for live refreshes",
+        "crates/neodesk-explorer/src/home.rs",
+        "        (usage.total.saturating_sub(usage.free) as f64 / usage.total as f64).clamp(0.0, 1.0)",
+        "        (usage.free as f64 / usage.total as f64).clamp(0.0, 1.0)",
+        (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "home::tests"),
+        r"usage_metrics_computes_ratio_and_warning_state_accurately",
     ),
     # Phase 3A: Native Wayland Clipboard History (ext-data-control-v1 + 0600 SQLite)
     Drill(

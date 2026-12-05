@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+GenericName=Calculator
+Comment=Windows 11-style frosted glass calculator with Standard, Scientific, Programmer, Date, and Unit Converters
+Exec=neodesk calculator
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculator;math;scientific;programmer;hex;binary;converter;date;
+StartupWMClass=org.neodesk.Calculator

@@ -1,10 +1,9 @@
 //! The sound flyout of the volume item, recreated from desktop-menus' audio-menu (`neodesk.bar.flyouts.sound`).
 //!
 //! ```text
-//! VOLUME   sliders for the current output and microphone; they apply as you drag
+//! VOLUME   sliders for the current output and microphone with clickable mute icons; they apply as you drag
 //! OUTPUT   speakers, headphone jack, Bluetooth and USB outputs; choose one to make it the default
 //! INPUT    microphones; choose one to make it the default
-//! ACTIONS  mute or unmute the output and the microphone
 //! ```
 //!
 //! The devices come from the bar's own PipeWire connection (`audio::Audio`) and changes go through it, so nothing is
@@ -93,11 +92,10 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
         }
         part
     };
-    let mut sections = vec![
+    let sections = vec![
         section("OUTPUT", out_headers(), &outputs, out_default.as_ref(), "No outputs found"),
         section("INPUT", in_headers(), &inputs, in_default.as_ref(), "No microphones found"),
     ];
-    let mut actions = Section::new("ACTIONS", None);
     let mut controls = Vec::new();
     for (default, noun, icon, muted_icon) in [
         (out_default.as_ref(), "output", "audio-volume-high-symbolic", "audio-volume-muted-symbolic"),
@@ -105,12 +103,7 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
     ] {
         let Some(default) = default else { continue };
         let (percent, muted) = level(default);
-        let (target, id) = (Rc::clone(output), default.id);
-        let mute: Action = Rc::new(move || target.set_muted(id, !muted));
-        actions.items.push(
-            Item::new(label(&format!("{} {noun}", if muted { "Unmute" } else { "Mute" })), Some(mute))
-                .key(&format!("mute-{noun}")),
-        );
+        let id = default.id;
         let setter = Rc::clone(output);
         let toggler = Rc::clone(output);
         let (shown_value, restore_value) = mute_slider_values(percent, muted);
@@ -130,7 +123,6 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
             }),
         );
     }
-    sections.push(actions);
     (sections, controls)
 }
 

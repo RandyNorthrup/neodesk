@@ -8,7 +8,9 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use neodesk_core::pyrepr;
-use neodesk_services::calendar::{Account, CalendarStore, Keyring, Provider, SecretServiceKeyring, sync as cal_sync};
+use neodesk_services::calendar::{
+    Account, CalendarStore, Keyring, Provider, SecretServiceKeyring, oauth, sync as cal_sync,
+};
 
 use crate::settings::controls::build::{NOTHING_HERE, action, choice, rows, text, toggle};
 use crate::settings::controls::{
@@ -87,6 +89,13 @@ pub trait CalendarAccounts {
     /// # Errors
     /// Store or sync failed.
     fn sync(&self, account_id: Option<&str>) -> Res<String>;
+    /// Link a Google or Microsoft account via interactive browser loopback PKCE OAuth 2.0.
+    ///
+    /// # Errors
+    /// OAuth flow, keyring storage, or database write failed.
+    fn link_oauth(&self, _provider: Provider, _email: &str, _endpoint: &str, _client_id: &str) -> Res<String> {
+        Err(SettingError::new("browser OAuth sign-in is not configured"))
+    }
 }
 
 struct EmptyCalendar;
@@ -191,6 +200,19 @@ impl CalendarAccounts for RealCalendarAccounts {
         }
         Ok(format!("Synced {events} events and {reminders} reminders"))
     }
+
+    fn link_oauth(&self, provider: Provider, email: &str, endpoint: &str, client_id: &str) -> Res<String> {
+        let email = pyrepr::strip(email);
+        if email.is_empty() {
+            return Err(SettingError::new("enter the account email first"));
+        }
+        let config_home = neodesk_core::paths::resolve().map_err(|err| SettingError(err.to_string()))?.config_home;
+        let cfg =
+            oauth::OAuthConfig::for_provider(provider, client_id, &config_home).map_err(|err| SettingError(err.0))?;
+        let bundle =
+            oauth::run_pkce_flow(provider, &cfg, oauth::open_default_browser).map_err(|err| SettingError(err.0))?;
+        self.link(provider, email, endpoint, &bundle)
+    }
 }
 
 /// The page's settings and their backend.
@@ -274,7 +296,25 @@ impl DateTimePage {
             Ok(msg)
         })
         .secret();
-        vec![Row::new(&title, "Credentials are saved in the login keyring", vec![connect], "")]
+        let mut actions = vec![connect];
+        if matches!(provider, Provider::Google | Provider::Microsoft) {
+            let oauth_page = Rc::clone(self);
+            let browser_login = RowAction::with_text(
+                "Sign in (OAuth)",
+                "OAuth Client ID (blank uses ~/.config/neodesk/oauth.toml)",
+                move |client_id| {
+                    let provider = Provider::parse(&oauth_page.link_provider.borrow()).unwrap_or(Provider::Google);
+                    let email = oauth_page.link_email.borrow().clone();
+                    let endpoint = oauth_page.link_endpoint.borrow().clone();
+                    let msg = oauth_page.calendar.link_oauth(provider, &email, &endpoint, &client_id)?;
+                    oauth_page.link_email.borrow_mut().clear();
+                    oauth_page.link_endpoint.borrow_mut().clear();
+                    Ok(msg)
+                },
+            );
+            actions.insert(0, browser_login);
+        }
+        vec![Row::new(&title, "Credentials are saved in the login keyring", actions, "")]
     }
 
     /// The current local time, as typed into the manual field.

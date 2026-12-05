@@ -40,6 +40,10 @@ PAGES = (
     ("notifications", "Notifications"),
     ("keyboard", "Keyboard & touchpad"),
     ("datetime", "Date & time"),
+    ("printers", "Printers & scanners"),
+    ("users", "Users & accounts"),
+    ("accessibility", "Accessibility"),
+    ("updates", "System updates"),
     ("installed-apps", "Installed apps"),
     ("default-apps", "Default apps"),
     ("wallpaper", "Wallpaper"),
@@ -121,7 +125,7 @@ def scenes() -> list[Scene]:
     found = []
     for page, title in PAGES:
         found.append(Scene(page, _open(page, title)))
-        if page not in {"about", "screenshots"}:  # About and Screenshots have no Advanced settings
+        if page not in {"about", "screenshots", "printers", "users", "accessibility", "updates"}:
             found.append(Scene(f"{page}-advanced", _advanced(title)))
     return found
 
@@ -243,7 +247,11 @@ def main() -> int:
     """Write the goldens from the native desktop process."""
     sandbox.enter()
     with tempfile.TemporaryDirectory() as scratch:
-        for name, screen in capture(Path(scratch), None).items():
+        captured = capture(Path(scratch), None)
+        for old in GOLDEN.glob("*.png"):
+            if old.stem not in captured:
+                old.unlink()
+        for name, screen in captured.items():
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
     return 0
