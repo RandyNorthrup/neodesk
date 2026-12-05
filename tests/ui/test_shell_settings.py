@@ -54,13 +54,14 @@ WRITTEN = (  # the files Settings writes, under the home
 )
 HYPR_SETTINGS = ".config/neodesk/generated/hyprland-settings.lua"
 # Bound by the native process only, not Settings' doing: the screenshot keys (AC-ENV-SCREENSHOT), Super+M
-# (minimise into the dock, AC-DOCK-10), and Super+Shift+V (Clipboard History).
+# (minimise into the dock, AC-DOCK-10), Super+Shift+V (Clipboard History), and Super+Alt+S (Window Snap Zones).
 NATIVE_KEYS = (
     '("neodesk screenshot ',
     '("SUPER + M", hl.dsp.window.move({ workspace = "special:minimized"',
     '("neodesk clipboard")',
+    '("neodesk snap toggle")',
 )
-NATIVE_KEY_COUNT = 6
+NATIVE_KEY_COUNT = 7
 TOOLS = ("wpctl", "pactl", "systemctl", "pkill", "hyprctl", "nmcli")
 MOCKED = (  # (bus name, object path) of the services whose calls are compared
     (NM_BUS, NM_PATH),
