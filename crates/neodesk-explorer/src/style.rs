@@ -68,10 +68,25 @@ pub fn follow_text_scale(display: &gdk::Display) {
 /// The text scale's priority over the user's own: above the generated sheet (1) and the structure (2).
 const TEXT_SCALE: u32 = 3;
 
+const WIN11_DRIVE_BAR_CSS: &str = "\
+.fluent-dark {
+  --win11-drive-bar-track: #262626;
+  --win11-drive-bar-border: #535353;
+  --win11-drive-bar-fill: #26A0DA;
+  --win11-drive-bar-full: #DA2626;
+}
+.fluent-light {
+  --win11-drive-bar-track: #E6E6E6;
+  --win11-drive-bar-border: #BCBCBC;
+  --win11-drive-bar-fill: #26A0DA;
+  --win11-drive-bar-full: #DA2626;
+}
+";
+
 /// Install the stylesheets for `display` (once per process); returns the accent's provider to update it later.
 pub fn install(display: &gdk::Display, accent: &str) -> gtk::CssProvider {
     // Above the user's own gtk.css (NeoDesk's theme writes one): File Explorer looks like Files, whatever the theme.
-    for (sheet, priority) in [(FLUENT, 1), (PALETTE, 1), (STRUCTURE, 2), (SETTINGS, 2)] {
+    for (sheet, priority) in [(FLUENT, 1), (PALETTE, 1), (WIN11_DRIVE_BAR_CSS, 1), (STRUCTURE, 2), (SETTINGS, 2)] {
         let provider = gtk::CssProvider::new();
         provider.load_from_string(sheet);
         gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_USER + priority);
@@ -140,7 +155,7 @@ mod tests {
     #[test]
     fn the_structure_only_places_generated_values() {
         // every var() the structure uses is defined by the generated sheets or the accent
-        let defined: String = [FLUENT, PALETTE, &accent_css("#0078D4")].concat();
+        let defined: String = [FLUENT, PALETTE, WIN11_DRIVE_BAR_CSS, &accent_css("#0078D4")].concat();
         for used in [STRUCTURE, SETTINGS].concat().split("var(--").skip(1) {
             let name: String = used.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
             assert!(

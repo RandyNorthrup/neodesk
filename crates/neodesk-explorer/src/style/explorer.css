@@ -1759,15 +1759,17 @@ window.explorer .explorer-status-badge > label:backdrop {
 .explorer-drive-bar > trough,
 .explorer-drive-full > trough {
   padding: 0;
-  background: var(--ControlStrongStrokeColorDefaultBrush);
-  border: none;
+  background: var(--win11-drive-bar-track);
+  border: 1px solid var(--win11-drive-bar-border);
+  border-radius: 2px;
   box-shadow: none;
 }
 
 .explorer-drive-bar > trough > block,
 .explorer-drive-full > trough > block {
-  min-height: var(--sidebar-item-indicator-width);
+  min-height: 12px;
   border: none;
+  border-radius: 1px;
 }
 
 .explorer-drive-bar > trough > block.empty,
@@ -1776,11 +1778,11 @@ window.explorer .explorer-status-badge > label:backdrop {
 }
 
 .explorer-drive-bar > trough > block.filled {
-  background: var(--AccentFillColorDefaultBrush);
+  background: var(--win11-drive-bar-fill);
 }
 
 .explorer-drive-full > trough > block.filled {
-  background: var(--SystemFillColorCriticalBrush);
+  background: var(--win11-drive-bar-full);
 }
 
 /* ══ Round 5A, part 2 (VIEW-*, TB-04, TB-06 …): rules of these rows only, kept together for the merge ══════════════ */
