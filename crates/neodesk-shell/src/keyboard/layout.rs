@@ -1,49 +1,73 @@
-//! On-screen keyboard layout rows, evdev scancodes, and sticky Shift/Caps/Ctrl/Alt state machine.
+//! On-screen keyboard 5-row layouts (Letters, Symbols + Numpad, Fn + Quick Edit), evdev scancodes,
+//! and sticky Shift/Caps/Ctrl/Alt/Super state machine.
 
 /// XKB modifier mask for Shift.
 pub const MOD_SHIFT: u32 = 1;
 /// XKB modifier mask for Control.
 pub const MOD_CTRL: u32 = 4;
-/// XKB modifier mask for Alt (Mod1).
+/// XKB modifier mask for Alt (`Mod1`).
 pub const MOD_ALT: u32 = 8;
+/// XKB modifier mask for Super (`Mod4`).
+pub const MOD_SUPER: u32 = 64;
 
-/// Active keyboard layer.
+/// Total grid weight units per keyboard row (all rows sum to this exact value so keys align cleanly).
+pub const ROW_UNITS: i32 = 150;
+
+/// Active keyboard layer on the front face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
-    /// QWERTY letters.
+    /// Full QWERTY letters + top number row.
     #[default]
     Letters,
-    /// Digits and punctuation symbols.
+    /// Extended punctuation symbols + right-side numpad.
     Symbols,
+    /// `F1–F12`, navigation (`Home`/`End`/`PgUp`/`PgDn`/`Ins`), media & one-tap desktop edit shortcuts.
+    Function,
 }
 
-/// Shift state supporting one-shot Shift and double-tap Caps Lock.
+impl Layer {
+    /// Short pill label shown in the grip bar.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Letters => "ABC",
+            Self::Symbols => "?123",
+            Self::Function => "Fn",
+        }
+    }
+}
+
+/// Shift state supporting one-shot Shift and locked Caps Lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShiftMode {
     /// Lowercase.
     #[default]
     Off,
-    /// Uppercase for the next key only.
+    /// Shifted for the next key only.
     Once,
-    /// Uppercase until Shift is tapped again.
+    /// Uppercase/locked until Shift or Caps Lock is tapped again.
     Locked,
 }
 
 /// Logical key cap in a keyboard row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySpec {
-    /// Regular character key (`evdev` code, needs Shift on US layout, visible label, accessible name).
+    /// Regular character key (`evdev` code, whether US layout needs Shift, primary & optional shifted legend).
     Char {
         /// Linux evdev keycode.
         code: u32,
-        /// Whether US layout requires Shift for this symbol.
+        /// Whether US layout requires Shift for this key on its own (e.g. `@` on the Symbols layer).
         shifted: bool,
         /// Visible label when unshifted (letters auto-uppercase when Shift/Caps is active).
         label: &'static str,
+        /// Optional shifted label shown on the Letters layer when Shift is active (e.g. `1` -> `!`, `,` -> `<`).
+        shifted_label: Option<&'static str>,
         /// Accessible label.
         accessible: &'static str,
+        /// Horizontal grid weight (out of [`ROW_UNITS`]).
+        weight: u8,
     },
-    /// Non-character special key (Backspace, Enter, Space, Arrows, Tab, Esc).
+    /// Non-character special key (Backspace, Enter, Space, Arrows, Tab, Esc, F1–F12, Nav, Media).
     Special {
         /// Linux evdev keycode.
         code: u32,
@@ -51,19 +75,99 @@ pub enum KeySpec {
         label: &'static str,
         /// Accessible label.
         accessible: &'static str,
-        /// Relative horizontal weight (10 = normal key, 15 = 1.5x, 45 = spacebar).
+        /// Horizontal grid weight (out of [`ROW_UNITS`]).
+        weight: u8,
+        /// Whether holding the key auto-repeats (Backspace, Space, Arrows, Del).
+        repeatable: bool,
+        /// Whether the key uses the primary theme accent (Return).
+        accent: bool,
+    },
+    /// One-tap shortcut combo (e.g. Undo = `Ctrl+Z`, Copy = `Ctrl+C`, Paste = `Ctrl+V`).
+    Combo {
+        /// Linux evdev keycode.
+        code: u32,
+        /// Fixed XKB modifier bitmask emitted for this shortcut.
+        modifiers: u32,
+        /// Visible label.
+        label: &'static str,
+        /// Accessible label.
+        accessible: &'static str,
+        /// Horizontal grid weight (out of [`ROW_UNITS`]).
         weight: u8,
     },
-    /// Toggle Shift / Caps Lock.
-    Shift,
+    /// Toggle one-shot Shift / double-tap Caps Lock.
+    Shift(u8),
+    /// Dedicated Caps Lock toggle key.
+    CapsLock(u8),
     /// Toggle Letters / Symbols layer.
-    ToggleSymbols,
+    ToggleSymbols(u8),
+    /// Toggle Function & Navigation layer.
+    ToggleFunction(u8),
     /// Sticky Control modifier.
-    Ctrl,
-    /// Sticky Alt modifier.
-    Alt,
+    Ctrl(u8),
+    /// Sticky Super (`Mod4`) modifier.
+    Super(u8),
+    /// Sticky Alt (`Mod1`) modifier.
+    Alt(u8),
+    /// Flip the 3D card to reveal the Emoji & Symbol keyboard.
+    FlipEmoji(u8),
     /// Dismiss the on-screen keyboard.
-    Hide,
+    Hide(u8),
+}
+
+impl KeySpec {
+    /// Grid column span for this key cap (row sums equal [`ROW_UNITS`]).
+    #[must_use]
+    pub const fn weight(self) -> i32 {
+        match self {
+            Self::Char { weight, .. }
+            | Self::Special { weight, .. }
+            | Self::Combo { weight, .. }
+            | Self::Shift(weight)
+            | Self::CapsLock(weight)
+            | Self::ToggleSymbols(weight)
+            | Self::ToggleFunction(weight)
+            | Self::Ctrl(weight)
+            | Self::Super(weight)
+            | Self::Alt(weight)
+            | Self::FlipEmoji(weight)
+            | Self::Hide(weight) => weight as i32,
+        }
+    }
+
+    /// Whether press-and-hold should auto-repeat this key.
+    #[must_use]
+    pub const fn repeatable(self) -> bool {
+        match self {
+            Self::Char { .. } => true,
+            Self::Special { repeatable, .. } => repeatable,
+            _ => false,
+        }
+    }
+
+    /// Whether this key renders as a secondary modifier/chrome cap.
+    #[must_use]
+    pub const fn is_modifier_style(self) -> bool {
+        matches!(
+            self,
+            Self::Shift(_)
+                | Self::CapsLock(_)
+                | Self::ToggleSymbols(_)
+                | Self::ToggleFunction(_)
+                | Self::Ctrl(_)
+                | Self::Super(_)
+                | Self::Alt(_)
+                | Self::FlipEmoji(_)
+                | Self::Hide(_)
+                | Self::Combo { .. }
+        ) || matches!(self, Self::Special { accent: false, code, .. } if code != 57)
+    }
+
+    /// Whether this key renders in the primary theme accent color (`Return`).
+    #[must_use]
+    pub const fn is_accent_style(self) -> bool {
+        matches!(self, Self::Special { accent: true, .. })
+    }
 }
 
 /// Output event emitted by [`KeyboardState::press`].
@@ -73,138 +177,255 @@ pub enum KeyAction {
     Send {
         /// Linux evdev keycode.
         code: u32,
-        /// Combined XKB modifier bitmask (`MOD_SHIFT | MOD_CTRL | MOD_ALT`).
+        /// Combined XKB modifier bitmask (`MOD_SHIFT | MOD_CTRL | MOD_ALT | MOD_SUPER`).
         modifiers: u32,
     },
     /// Re-render key caps (layer or modifier state changed).
     Refresh,
+    /// Flip the 3D card between the keyboard face and the emoji face.
+    FlipEmoji,
     /// Close the on-screen keyboard surface.
     Hide,
 }
 
-const fn ch(code: u32, label: &'static str, accessible: &'static str) -> KeySpec {
-    KeySpec::Char { code, shifted: false, label, accessible }
+const fn letter(code: u32, label: &'static str, accessible: &'static str) -> KeySpec {
+    KeySpec::Char { code, shifted: false, label, shifted_label: None, accessible, weight: 10 }
 }
 
-const fn sym(code: u32, shifted: bool, label: &'static str, accessible: &'static str) -> KeySpec {
-    KeySpec::Char { code, shifted, label, accessible }
+const fn dual(
+    code: u32,
+    label: &'static str,
+    shifted_label: &'static str,
+    accessible: &'static str,
+    weight: u8,
+) -> KeySpec {
+    KeySpec::Char { code, shifted: false, label, shifted_label: Some(shifted_label), accessible, weight }
 }
 
-const fn sp(code: u32, label: &'static str, accessible: &'static str, weight: u8) -> KeySpec {
-    KeySpec::Special { code, label, accessible, weight }
+const fn sym(code: u32, shifted: bool, label: &'static str, accessible: &'static str, weight: u8) -> KeySpec {
+    KeySpec::Char { code, shifted, label, shifted_label: None, accessible, weight }
 }
 
-/// QWERTY letter rows.
-pub const LETTER_ROWS: [&[KeySpec]; 4] = [
-    &[
-        ch(16, "q", "Key q"),
-        ch(17, "w", "Key w"),
-        ch(18, "e", "Key e"),
-        ch(19, "r", "Key r"),
-        ch(20, "t", "Key t"),
-        ch(21, "y", "Key y"),
-        ch(22, "u", "Key u"),
-        ch(23, "i", "Key i"),
-        ch(24, "o", "Key o"),
-        ch(25, "p", "Key p"),
-        sp(14, "⌫", "Backspace", 15),
-    ],
-    &[
-        ch(30, "a", "Key a"),
-        ch(31, "s", "Key s"),
-        ch(32, "d", "Key d"),
-        ch(33, "f", "Key f"),
-        ch(34, "g", "Key g"),
-        ch(35, "h", "Key h"),
-        ch(36, "j", "Key j"),
-        ch(37, "k", "Key k"),
-        ch(38, "l", "Key l"),
-        sp(28, "↵", "Return", 18),
-    ],
-    &[
-        KeySpec::Shift,
-        ch(44, "z", "Key z"),
-        ch(45, "x", "Key x"),
-        ch(46, "c", "Key c"),
-        ch(47, "v", "Key v"),
-        ch(48, "b", "Key b"),
-        ch(49, "n", "Key n"),
-        ch(50, "m", "Key m"),
-        ch(51, ",", "Comma"),
-        ch(52, ".", "Period"),
-        KeySpec::Shift,
-    ],
-    &[
-        KeySpec::ToggleSymbols,
-        KeySpec::Ctrl,
-        KeySpec::Alt,
-        sp(57, "Space", "Space", 42),
-        sp(105, "←", "Left arrow", 10),
-        sp(103, "↑", "Up arrow", 10),
-        sp(108, "↓", "Down arrow", 10),
-        sp(106, "→", "Right arrow", 10),
-        KeySpec::Hide,
-    ],
+const fn sp(code: u32, label: &'static str, accessible: &'static str, weight: u8, repeatable: bool) -> KeySpec {
+    KeySpec::Special { code, label, accessible, weight, repeatable, accent: false }
+}
+
+const fn enter(weight: u8) -> KeySpec {
+    KeySpec::Special { code: 28, label: "↵", accessible: "Return", weight, repeatable: false, accent: true }
+}
+
+const fn combo(code: u32, modifiers: u32, label: &'static str, accessible: &'static str, weight: u8) -> KeySpec {
+    KeySpec::Combo { code, modifiers, label, accessible, weight }
+}
+
+const BOTTOM_LETTERS: &[KeySpec] = &[
+    KeySpec::ToggleSymbols(14),
+    KeySpec::ToggleFunction(10),
+    KeySpec::Ctrl(12),
+    KeySpec::Super(12),
+    KeySpec::Alt(11),
+    KeySpec::FlipEmoji(11),
+    sp(57, "Space", "Space", 34, true),
+    sp(105, "←", "Left arrow", 9, true),
+    sp(103, "↑", "Up arrow", 9, true),
+    sp(108, "↓", "Down arrow", 9, true),
+    sp(106, "→", "Right arrow", 9, true),
+    sp(111, "Del", "Delete", 10, true),
 ];
 
-/// Digits & symbols rows.
-pub const SYMBOL_ROWS: [&[KeySpec]; 4] = [
+/// Full desktop 5-row QWERTY + number row layout (each row sums to [`ROW_UNITS`]).
+pub const LETTER_ROWS: [&[KeySpec]; 5] = [
     &[
-        sym(2, false, "1", "Digit 1"),
-        sym(3, false, "2", "Digit 2"),
-        sym(4, false, "3", "Digit 3"),
-        sym(5, false, "4", "Digit 4"),
-        sym(6, false, "5", "Digit 5"),
-        sym(7, false, "6", "Digit 6"),
-        sym(8, false, "7", "Digit 7"),
-        sym(9, false, "8", "Digit 8"),
-        sym(10, false, "9", "Digit 9"),
-        sym(11, false, "0", "Digit 0"),
-        sp(14, "⌫", "Backspace", 15),
+        sp(1, "Esc", "Escape", 10, false),
+        dual(2, "1", "!", "Digit 1", 10),
+        dual(3, "2", "@", "Digit 2", 10),
+        dual(4, "3", "#", "Digit 3", 10),
+        dual(5, "4", "$", "Digit 4", 10),
+        dual(6, "5", "%", "Digit 5", 10),
+        dual(7, "6", "^", "Digit 6", 10),
+        dual(8, "7", "&", "Digit 7", 10),
+        dual(9, "8", "*", "Digit 8", 10),
+        dual(10, "9", "(", "Digit 9", 10),
+        dual(11, "0", ")", "Digit 0", 10),
+        dual(12, "-", "_", "Hyphen", 10),
+        dual(13, "=", "+", "Equals", 10),
+        sp(14, "⌫", "Backspace", 20, true),
     ],
     &[
-        sym(3, true, "@", "At sign"),
-        sym(4, true, "#", "Hash"),
-        sym(5, true, "$", "Dollar"),
-        sym(6, true, "%", "Percent"),
-        sym(8, true, "&", "Ampersand"),
-        sym(9, true, "*", "Asterisk"),
-        sym(12, false, "-", "Hyphen"),
-        sym(13, false, "=", "Equals"),
-        sym(10, true, "(", "Left parenthesis"),
-        sym(11, true, ")", "Right parenthesis"),
-        sp(28, "↵", "Return", 18),
+        sp(15, "Tab", "Tab", 15, false),
+        letter(16, "q", "Key q"),
+        letter(17, "w", "Key w"),
+        letter(18, "e", "Key e"),
+        letter(19, "r", "Key r"),
+        letter(20, "t", "Key t"),
+        letter(21, "y", "Key y"),
+        letter(22, "u", "Key u"),
+        letter(23, "i", "Key i"),
+        letter(24, "o", "Key o"),
+        letter(25, "p", "Key p"),
+        dual(26, "[", "{", "Left bracket", 11),
+        dual(27, "]", "}", "Right bracket", 11),
+        dual(43, "\\", "|", "Backslash", 13),
     ],
     &[
-        sp(1, "Esc", "Escape", 13),
-        sym(2, true, "!", "Exclamation mark"),
-        sym(53, true, "?", "Question mark"),
-        sym(53, false, "/", "Slash"),
-        sym(39, true, ":", "Colon"),
-        sym(39, false, ";", "Semicolon"),
-        sym(40, false, "'", "Apostrophe"),
-        sym(40, true, "\"", "Quote"),
-        sym(12, true, "_", "Underscore"),
-        sym(13, true, "+", "Plus"),
-        sp(15, "Tab", "Tab", 13),
+        KeySpec::CapsLock(18),
+        letter(30, "a", "Key a"),
+        letter(31, "s", "Key s"),
+        letter(32, "d", "Key d"),
+        letter(33, "f", "Key f"),
+        letter(34, "g", "Key g"),
+        letter(35, "h", "Key h"),
+        letter(36, "j", "Key j"),
+        letter(37, "k", "Key k"),
+        letter(38, "l", "Key l"),
+        dual(39, ";", ":", "Semicolon", 11),
+        dual(40, "'", "\"", "Apostrophe", 11),
+        enter(20),
     ],
     &[
-        KeySpec::ToggleSymbols,
-        KeySpec::Ctrl,
-        KeySpec::Alt,
-        sp(57, "Space", "Space", 42),
-        sp(105, "←", "Left arrow", 10),
-        sp(103, "↑", "Up arrow", 10),
-        sp(108, "↓", "Down arrow", 10),
-        sp(106, "→", "Right arrow", 10),
-        KeySpec::Hide,
+        KeySpec::Shift(23),
+        letter(44, "z", "Key z"),
+        letter(45, "x", "Key x"),
+        letter(46, "c", "Key c"),
+        letter(47, "v", "Key v"),
+        letter(48, "b", "Key b"),
+        letter(49, "n", "Key n"),
+        letter(50, "m", "Key m"),
+        dual(51, ",", "<", "Comma", 11),
+        dual(52, ".", ">", "Period", 11),
+        dual(53, "/", "?", "Slash", 11),
+        KeySpec::Shift(24),
     ],
+    BOTTOM_LETTERS,
+];
+
+/// Extended punctuation symbols + calculator-style right-side numpad (each row sums to [`ROW_UNITS`]).
+pub const SYMBOL_ROWS: [&[KeySpec]; 5] = [
+    &[
+        sym(41, true, "~", "Tilde", 10),
+        sym(2, true, "!", "Exclamation mark", 10),
+        sym(3, true, "@", "At sign", 10),
+        sym(4, true, "#", "Hash", 10),
+        sym(5, true, "$", "Dollar", 10),
+        sym(6, true, "%", "Percent", 10),
+        sym(7, true, "^", "Caret", 10),
+        sym(8, true, "&", "Ampersand", 10),
+        sym(9, true, "*", "Asterisk", 10),
+        sym(10, true, "(", "Left parenthesis", 10),
+        sym(11, true, ")", "Right parenthesis", 10),
+        sym(8, false, "7", "Numpad 7", 10),
+        sym(9, false, "8", "Numpad 8", 10),
+        sym(10, false, "9", "Numpad 9", 10),
+        sp(14, "⌫", "Backspace", 10, true),
+    ],
+    &[
+        sym(41, false, "`", "Grave accent", 10),
+        sym(12, true, "_", "Underscore", 10),
+        sym(13, true, "+", "Plus", 10),
+        sym(26, true, "{", "Left brace", 10),
+        sym(27, true, "}", "Right brace", 10),
+        sym(43, true, "|", "Vertical bar", 10),
+        sym(39, true, ":", "Colon", 10),
+        sym(40, true, "\"", "Double quote", 10),
+        sym(51, true, "<", "Less than", 10),
+        sym(52, true, ">", "Greater than", 10),
+        sym(53, true, "?", "Question mark", 10),
+        sym(5, false, "4", "Numpad 4", 10),
+        sym(6, false, "5", "Numpad 5", 10),
+        sym(7, false, "6", "Numpad 6", 10),
+        sym(12, false, "-", "Hyphen", 10),
+    ],
+    &[
+        sp(15, "Tab", "Tab", 14, false),
+        sym(13, false, "=", "Equals", 10),
+        sym(26, false, "[", "Left bracket", 10),
+        sym(27, false, "]", "Right bracket", 10),
+        sym(43, false, "\\", "Backslash", 10),
+        sym(39, false, ";", "Semicolon", 10),
+        sym(40, false, "'", "Apostrophe", 10),
+        sym(51, false, ",", "Comma", 10),
+        sym(52, false, ".", "Period", 10),
+        sym(53, false, "/", "Slash", 10),
+        sym(2, false, "1", "Numpad 1", 10),
+        sym(3, false, "2", "Numpad 2", 10),
+        sym(4, false, "3", "Numpad 3", 10),
+        enter(16),
+    ],
+    &[
+        sp(1, "Esc", "Escape", 14, false),
+        sp(102, "Home", "Home", 14, false),
+        sp(107, "End", "End", 14, false),
+        sp(104, "PgUp", "Page Up", 14, true),
+        sp(109, "PgDn", "Page Down", 14, true),
+        sp(110, "Ins", "Insert", 12, false),
+        combo(44, MOD_CTRL, "Undo", "Undo (Ctrl+Z)", 14),
+        combo(46, MOD_CTRL, "Copy", "Copy (Ctrl+C)", 14),
+        combo(47, MOD_CTRL, "Paste", "Paste (Ctrl+V)", 14),
+        sym(11, false, "0", "Numpad 0", 16),
+        sym(52, false, ".", "Decimal point", 10),
+    ],
+    BOTTOM_LETTERS,
+];
+
+/// Function keys (`F1–F12`), navigation, media, and quick desktop edit shortcuts (each row sums to [`ROW_UNITS`]).
+pub const FUNCTION_ROWS: [&[KeySpec]; 5] = [
+    &[
+        sp(1, "Esc", "Escape", 10, false),
+        sp(59, "F1", "Function 1", 10, false),
+        sp(60, "F2", "Function 2", 10, false),
+        sp(61, "F3", "Function 3", 10, false),
+        sp(62, "F4", "Function 4", 10, false),
+        sp(63, "F5", "Function 5", 10, false),
+        sp(64, "F6", "Function 6", 10, false),
+        sp(65, "F7", "Function 7", 10, false),
+        sp(66, "F8", "Function 8", 10, false),
+        sp(67, "F9", "Function 9", 10, false),
+        sp(68, "F10", "Function 10", 10, false),
+        sp(87, "F11", "Function 11", 10, false),
+        sp(88, "F12", "Function 12", 10, false),
+        sp(14, "⌫", "Backspace", 20, true),
+    ],
+    &[
+        sp(110, "Ins", "Insert", 13, false),
+        sp(102, "Home", "Home", 14, false),
+        sp(104, "PgUp", "Page Up", 14, true),
+        sp(99, "PrtSc", "Print Screen", 14, false),
+        combo(44, MOD_CTRL, "Undo", "Undo (Ctrl+Z)", 15),
+        combo(44, MOD_CTRL | MOD_SHIFT, "Redo", "Redo (Ctrl+Shift+Z)", 15),
+        combo(45, MOD_CTRL, "Cut", "Cut (Ctrl+X)", 15),
+        combo(46, MOD_CTRL, "Copy", "Copy (Ctrl+C)", 15),
+        combo(47, MOD_CTRL, "Paste", "Paste (Ctrl+V)", 15),
+        enter(20),
+    ],
+    &[
+        sp(111, "Del", "Delete", 13, true),
+        sp(107, "End", "End", 14, false),
+        sp(109, "PgDn", "Page Down", 14, true),
+        combo(30, MOD_CTRL, "All", "Select All (Ctrl+A)", 14),
+        combo(33, MOD_CTRL, "Find", "Find (Ctrl+F)", 15),
+        combo(31, MOD_CTRL, "Save", "Save (Ctrl+S)", 15),
+        combo(20, MOD_CTRL, "New Tab", "New Tab (Ctrl+T)", 17),
+        combo(17, MOD_CTRL, "Close", "Close Tab (Ctrl+W)", 15),
+        sp(165, "⏮", "Previous track", 11, false),
+        sp(164, "⏯", "Play or pause", 11, false),
+        sp(163, "⏭", "Next track", 11, false),
+    ],
+    &[
+        KeySpec::Shift(23),
+        sp(114, "Vol −", "Volume down", 20, true),
+        sp(113, "Mute", "Mute audio", 20, false),
+        sp(115, "Vol +", "Volume up", 20, true),
+        sp(224, "Bright −", "Brightness down", 22, true),
+        sp(225, "Bright +", "Brightness up", 22, true),
+        KeySpec::Shift(23),
+    ],
+    BOTTOM_LETTERS,
 ];
 
 /// Stateful on-screen keyboard controller.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct KeyboardState {
-    /// Active key layer (`Letters` or `Symbols`).
+    /// Active key layer (`Letters`, `Symbols`, or `Function`).
     pub layer: Layer,
     /// Current Shift / Caps Lock mode.
     pub shift: ShiftMode,
@@ -212,41 +433,93 @@ pub struct KeyboardState {
     pub ctrl: bool,
     /// Sticky Alt latch.
     pub alt: bool,
+    /// Sticky Super (`Mod4`) latch.
+    pub super_key: bool,
 }
 
 impl KeyboardState {
     /// Rows for the active layer.
     #[must_use]
-    pub const fn rows(&self) -> [&'static [KeySpec]; 4] {
+    pub const fn rows(&self) -> [&'static [KeySpec]; 5] {
         match self.layer {
             Layer::Letters => LETTER_ROWS,
             Layer::Symbols => SYMBOL_ROWS,
+            Layer::Function => FUNCTION_ROWS,
         }
+    }
+
+    /// Switch directly to `layer`, clearing one-shot shift.
+    pub fn set_layer(&mut self, layer: Layer) {
+        self.layer = layer;
+        if matches!(self.shift, ShiftMode::Once) {
+            self.shift = ShiftMode::Off;
+        }
+    }
+
+    /// Clear all one-shot sticky modifiers (called when hiding the keyboard).
+    pub fn reset_modifiers(&mut self) {
+        if matches!(self.shift, ShiftMode::Once) {
+            self.shift = ShiftMode::Off;
+        }
+        self.ctrl = false;
+        self.alt = false;
+        self.super_key = false;
+    }
+
+    /// Compact summary of currently latched modifiers (e.g. `"CAPS + CTRL"`), or `None` when none are active.
+    #[must_use]
+    pub fn active_modifier_badge(&self) -> Option<String> {
+        let mut parts: Vec<&'static str> = Vec::with_capacity(4);
+        match self.shift {
+            ShiftMode::Off => {}
+            ShiftMode::Once => parts.push("SHIFT"),
+            ShiftMode::Locked => parts.push("CAPS"),
+        }
+        if self.ctrl {
+            parts.push("CTRL");
+        }
+        if self.super_key {
+            parts.push("SUPER");
+        }
+        if self.alt {
+            parts.push("ALT");
+        }
+        (!parts.is_empty()).then(|| parts.join(" + "))
     }
 
     /// Display label for `spec` accounting for active Shift/Caps/Layer state.
     #[must_use]
     pub fn display_label(&self, spec: KeySpec) -> String {
         match spec {
-            KeySpec::Char { label, .. } => {
+            KeySpec::Char { label, shifted_label, .. } => {
                 if self.layer == Layer::Letters && self.shift != ShiftMode::Off {
+                    if let Some(alt_label) = shifted_label {
+                        return alt_label.to_owned();
+                    }
                     label.to_ascii_uppercase()
                 } else {
                     label.to_owned()
                 }
             }
-            KeySpec::Special { label, .. } => label.to_owned(),
-            KeySpec::Shift => match self.shift {
-                ShiftMode::Off | ShiftMode::Once => "⇧".to_owned(),
-                ShiftMode::Locked => "⇪".to_owned(),
+            KeySpec::Special { label, .. } | KeySpec::Combo { label, .. } => label.to_owned(),
+            KeySpec::Shift(_) => match self.shift {
+                ShiftMode::Off | ShiftMode::Once => "⇧ Shift".to_owned(),
+                ShiftMode::Locked => "⇪ Caps".to_owned(),
             },
-            KeySpec::ToggleSymbols => match self.layer {
-                Layer::Letters => "?123".to_owned(),
+            KeySpec::CapsLock(_) => "⇪ Caps".to_owned(),
+            KeySpec::ToggleSymbols(_) => match self.layer {
                 Layer::Symbols => "ABC".to_owned(),
+                Layer::Letters | Layer::Function => "?123".to_owned(),
             },
-            KeySpec::Ctrl => "Ctrl".to_owned(),
-            KeySpec::Alt => "Alt".to_owned(),
-            KeySpec::Hide => "✕".to_owned(),
+            KeySpec::ToggleFunction(_) => match self.layer {
+                Layer::Function => "ABC".to_owned(),
+                Layer::Letters | Layer::Symbols => "Fn".to_owned(),
+            },
+            KeySpec::Ctrl(_) => "Ctrl".to_owned(),
+            KeySpec::Super(_) => "Super".to_owned(),
+            KeySpec::Alt(_) => "Alt".to_owned(),
+            KeySpec::FlipEmoji(_) => "😀".to_owned(),
+            KeySpec::Hide(_) => "✕".to_owned(),
         }
     }
 
@@ -254,25 +527,49 @@ impl KeyboardState {
     #[must_use]
     pub const fn accessible_name(&self, spec: KeySpec) -> &'static str {
         match spec {
-            KeySpec::Char { accessible, .. } | KeySpec::Special { accessible, .. } => accessible,
-            KeySpec::Shift => match self.shift {
+            KeySpec::Char { accessible, .. }
+            | KeySpec::Special { accessible, .. }
+            | KeySpec::Combo { accessible, .. } => accessible,
+            KeySpec::Shift(_) => match self.shift {
                 ShiftMode::Locked => "Caps Lock",
                 ShiftMode::Off | ShiftMode::Once => "Shift",
             },
-            KeySpec::ToggleSymbols => match self.layer {
-                Layer::Letters => "Symbols",
+            KeySpec::CapsLock(_) => "Caps Lock",
+            KeySpec::ToggleSymbols(_) => match self.layer {
                 Layer::Symbols => "Letters",
+                Layer::Letters | Layer::Function => "Symbols",
             },
-            KeySpec::Ctrl => "Control",
-            KeySpec::Alt => "Alt",
-            KeySpec::Hide => "Hide keyboard",
+            KeySpec::ToggleFunction(_) => match self.layer {
+                Layer::Function => "Letters",
+                Layer::Letters | Layer::Symbols => "Function keys",
+            },
+            KeySpec::Ctrl(_) => "Control",
+            KeySpec::Super(_) => "Super",
+            KeySpec::Alt(_) => "Alt",
+            KeySpec::FlipEmoji(_) => "Flip to emoji keyboard",
+            KeySpec::Hide(_) => "Hide keyboard",
+        }
+    }
+
+    /// Whether `spec` should render in its active/latched visual state.
+    #[must_use]
+    pub const fn is_active(&self, spec: KeySpec) -> bool {
+        match spec {
+            KeySpec::Shift(_) => !matches!(self.shift, ShiftMode::Off),
+            KeySpec::CapsLock(_) => matches!(self.shift, ShiftMode::Locked),
+            KeySpec::Ctrl(_) => self.ctrl,
+            KeySpec::Super(_) => self.super_key,
+            KeySpec::Alt(_) => self.alt,
+            KeySpec::ToggleSymbols(_) => matches!(self.layer, Layer::Symbols),
+            KeySpec::ToggleFunction(_) => matches!(self.layer, Layer::Function),
+            _ => false,
         }
     }
 
     /// Process a tap on `spec`, updating sticky modifiers/layers and returning the resulting [`KeyAction`].
     pub fn press(&mut self, spec: KeySpec) -> KeyAction {
         match spec {
-            KeySpec::Shift => {
+            KeySpec::Shift(_) => {
                 self.shift = match self.shift {
                     ShiftMode::Off => ShiftMode::Once,
                     ShiftMode::Once => ShiftMode::Locked,
@@ -280,25 +577,43 @@ impl KeyboardState {
                 };
                 KeyAction::Refresh
             }
-            KeySpec::ToggleSymbols => {
-                self.layer = match self.layer {
-                    Layer::Letters => Layer::Symbols,
-                    Layer::Symbols => Layer::Letters,
+            KeySpec::CapsLock(_) => {
+                self.shift = match self.shift {
+                    ShiftMode::Locked => ShiftMode::Off,
+                    ShiftMode::Off | ShiftMode::Once => ShiftMode::Locked,
                 };
-                if self.shift == ShiftMode::Once {
-                    self.shift = ShiftMode::Off;
-                }
                 KeyAction::Refresh
             }
-            KeySpec::Ctrl => {
+            KeySpec::ToggleSymbols(_) => {
+                let next = match self.layer {
+                    Layer::Symbols => Layer::Letters,
+                    Layer::Letters | Layer::Function => Layer::Symbols,
+                };
+                self.set_layer(next);
+                KeyAction::Refresh
+            }
+            KeySpec::ToggleFunction(_) => {
+                let next = match self.layer {
+                    Layer::Function => Layer::Letters,
+                    Layer::Letters | Layer::Symbols => Layer::Function,
+                };
+                self.set_layer(next);
+                KeyAction::Refresh
+            }
+            KeySpec::Ctrl(_) => {
                 self.ctrl = !self.ctrl;
                 KeyAction::Refresh
             }
-            KeySpec::Alt => {
+            KeySpec::Super(_) => {
+                self.super_key = !self.super_key;
+                KeyAction::Refresh
+            }
+            KeySpec::Alt(_) => {
                 self.alt = !self.alt;
                 KeyAction::Refresh
             }
-            KeySpec::Hide => KeyAction::Hide,
+            KeySpec::FlipEmoji(_) => KeyAction::FlipEmoji,
+            KeySpec::Hide(_) => KeyAction::Hide,
             KeySpec::Char { code, shifted, .. } => {
                 let mut mods = self.sticky_mods();
                 if shifted || (self.layer == Layer::Letters && self.shift != ShiftMode::Off) {
@@ -315,6 +630,11 @@ impl KeyboardState {
                 self.consume_one_shots();
                 KeyAction::Send { code, modifiers: mods }
             }
+            KeySpec::Combo { code, modifiers, .. } => {
+                let mods = modifiers | self.sticky_mods();
+                self.consume_one_shots();
+                KeyAction::Send { code, modifiers: mods }
+            }
         }
     }
 
@@ -326,6 +646,9 @@ impl KeyboardState {
         if self.alt {
             mods |= MOD_ALT;
         }
+        if self.super_key {
+            mods |= MOD_SUPER;
+        }
         mods
     }
 
@@ -335,6 +658,7 @@ impl KeyboardState {
         }
         self.ctrl = false;
         self.alt = false;
+        self.super_key = false;
     }
 }
 
@@ -345,31 +669,64 @@ mod tests {
     #[test]
     fn shift_one_shot_and_caps_lock_behave_cleanly() {
         let mut kb = KeyboardState::default();
-        assert_eq!(kb.press(KeySpec::Shift), KeyAction::Refresh);
+        assert_eq!(kb.press(KeySpec::Shift(23)), KeyAction::Refresh);
         assert_eq!(kb.shift, ShiftMode::Once);
-        assert_eq!(kb.display_label(ch(30, "a", "Key a")), "A");
-        assert_eq!(kb.press(ch(30, "a", "Key a")), KeyAction::Send { code: 30, modifiers: MOD_SHIFT });
+        assert_eq!(kb.display_label(letter(30, "a", "Key a")), "A");
+        assert_eq!(kb.display_label(dual(2, "1", "!", "Digit 1", 10)), "!");
+        assert_eq!(kb.press(letter(30, "a", "Key a")), KeyAction::Send { code: 30, modifiers: MOD_SHIFT });
         assert_eq!(kb.shift, ShiftMode::Off, "one-shot shift clears after a character");
-        assert_eq!(kb.press(ch(30, "a", "Key a")), KeyAction::Send { code: 30, modifiers: 0 });
+        assert_eq!(kb.press(letter(30, "a", "Key a")), KeyAction::Send { code: 30, modifiers: 0 });
 
         // Double tap locks Caps.
-        kb.press(KeySpec::Shift);
-        kb.press(KeySpec::Shift);
+        kb.press(KeySpec::Shift(23));
+        kb.press(KeySpec::Shift(23));
         assert_eq!(kb.shift, ShiftMode::Locked);
-        assert_eq!(kb.press(ch(30, "a", "Key a")), KeyAction::Send { code: 30, modifiers: MOD_SHIFT });
+        assert_eq!(kb.press(letter(30, "a", "Key a")), KeyAction::Send { code: 30, modifiers: MOD_SHIFT });
         assert_eq!(kb.shift, ShiftMode::Locked, "caps lock stays active");
+
+        // Dedicated CapsLock toggles off directly.
+        assert_eq!(kb.press(KeySpec::CapsLock(18)), KeyAction::Refresh);
+        assert_eq!(kb.shift, ShiftMode::Off);
     }
 
     #[test]
     fn sticky_modifiers_latch_and_release_after_key() {
         let mut kb = KeyboardState::default();
-        assert_eq!(kb.press(KeySpec::Ctrl), KeyAction::Refresh);
+        assert_eq!(kb.press(KeySpec::Ctrl(12)), KeyAction::Refresh);
         assert!(kb.ctrl);
-        assert_eq!(kb.press(ch(46, "c", "Key c")), KeyAction::Send { code: 46, modifiers: MOD_CTRL });
+        assert_eq!(kb.active_modifier_badge().as_deref(), Some("CTRL"));
+        assert_eq!(kb.press(letter(46, "c", "Key c")), KeyAction::Send { code: 46, modifiers: MOD_CTRL });
         assert!(!kb.ctrl, "sticky Ctrl clears after emitting Ctrl+C");
 
-        assert_eq!(kb.press(KeySpec::ToggleSymbols), KeyAction::Refresh);
+        assert_eq!(kb.press(KeySpec::Super(12)), KeyAction::Refresh);
+        assert_eq!(kb.active_modifier_badge().as_deref(), Some("SUPER"));
+        assert_eq!(kb.press(letter(18, "e", "Key e")), KeyAction::Send { code: 18, modifiers: MOD_SUPER });
+        assert!(!kb.super_key, "sticky Super clears after emitting Super+E");
+
+        assert_eq!(kb.press(KeySpec::ToggleSymbols(14)), KeyAction::Refresh);
         assert_eq!(kb.layer, Layer::Symbols);
-        assert_eq!(kb.press(sym(3, true, "@", "At sign")), KeyAction::Send { code: 3, modifiers: MOD_SHIFT });
+        assert_eq!(kb.press(sym(3, true, "@", "At sign", 10)), KeyAction::Send { code: 3, modifiers: MOD_SHIFT });
+    }
+
+    #[test]
+    fn all_rows_across_every_layer_sum_to_row_units() {
+        for (name, rows) in [("Letters", LETTER_ROWS), ("Symbols", SYMBOL_ROWS), ("Function", FUNCTION_ROWS)] {
+            for (idx, row) in rows.iter().enumerate() {
+                let total: i32 = row.iter().map(|spec| spec.weight()).sum();
+                assert_eq!(total, ROW_UNITS, "{name} row {idx} must sum to {ROW_UNITS}, got {total}");
+            }
+        }
+    }
+
+    #[test]
+    fn function_layer_combos_and_emoji_flip_action_work() {
+        let mut kb = KeyboardState::default();
+        assert_eq!(kb.press(KeySpec::FlipEmoji(11)), KeyAction::FlipEmoji);
+        assert_eq!(kb.press(KeySpec::ToggleFunction(10)), KeyAction::Refresh);
+        assert_eq!(kb.layer, Layer::Function);
+        let redo = combo(44, MOD_CTRL | MOD_SHIFT, "Redo", "Redo", 15);
+        assert_eq!(kb.press(redo), KeyAction::Send { code: 44, modifiers: MOD_CTRL | MOD_SHIFT });
+        assert_eq!(kb.press(KeySpec::ToggleFunction(10)), KeyAction::Refresh);
+        assert_eq!(kb.layer, Layer::Letters);
     }
 }
