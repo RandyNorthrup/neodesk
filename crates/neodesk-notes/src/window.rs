@@ -135,7 +135,7 @@ impl NotesWindow {
     fn build(app: &gtk::Application, store: NoteStore) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("NeoDesk Notes")
+            .title("Notes")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .css_classes(["notes-app"])

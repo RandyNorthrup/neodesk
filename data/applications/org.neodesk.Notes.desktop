@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=NeoDesk Notes
+Name=Notes
 GenericName=Notes
 Comment=Apple Notes-style frosted glass notes with folders, search, and checklists
 Exec=neodesk notes
 Icon=accessories-text-editor
 Terminal=false
-Categories=Utility;Office;TextEditor;
+Categories=Utility;TextEditor;
 Keywords=notes;memo;checklist;markdown;todo;
 StartupWMClass=org.neodesk.Notes

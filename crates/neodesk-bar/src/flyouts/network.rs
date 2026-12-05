@@ -41,8 +41,13 @@ const PLACEHOLDER: &str = "Search Wi-Fi & VPN";
 pub use crate::nm::{SYS_NET, extract_secret, parse_iw_supports_monitor, wifi_is_monitor, wifi_supports_monitor};
 const HELPER: &str = "/usr/lib/neodesk/neodesk-helper";
 const PKEXEC: &str = "/usr/bin/pkexec";
+const MAX_SSID_BYTES: usize = 32;
 const WPA_MIN_LEN: usize = 8;
 const WPA_MAX_LEN: usize = 63;
+const DEVICE_STATE_DISCONNECTED: u32 = 30;
+const DEVICE_STATE_FAILED: u32 = 120;
+const HIDDEN_SECURITY_CHOICES: [(&str, &str); 3] =
+    [("WPA2", "WPA2 / WPA3 Personal"), ("WPA3", "WPA3 Only (SAE)"), ("--", "Open (no password)")];
 /// USB product names of machine-internal network links.
 const INTERNAL_PRODUCTS: [&str; 2] = ["T2 Controller", "iBridge"];
 /// `[nmdm] rescan_delay`.
@@ -145,6 +150,88 @@ fn build_interface_picker(card: &gtk4::Box, adapters: &[Device], current: &str) 
     row.append(&dropdown);
     card.append(&row);
     Some(dropdown)
+}
+
+struct HiddenForm {
+    card: gtk4::Box,
+    ssid: gtk4::Entry,
+    security: gtk4::DropDown,
+    password: gtk4::PasswordEntry,
+    autoconnect: gtk4::CheckButton,
+    iface: Option<gtk4::DropDown>,
+    error: gtk4::Label,
+    cancel: gtk4::Button,
+    connect: gtk4::Button,
+}
+
+fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Option<&str>) -> HiddenForm {
+    let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    card.add_css_class("panel");
+    card.add_css_class("overlay-card");
+    let heading = gtk4::Label::builder().label("Connect to hidden network").xalign(0.0).build();
+    heading.add_css_class("title");
+    card.append(&heading);
+    let subtitle = gtk4::Label::builder()
+        .label("Enter the exact network name (SSID) and security settings")
+        .xalign(0.0)
+        .wrap(true)
+        .build();
+    subtitle.add_css_class("setting-detail");
+    card.append(&subtitle);
+
+    let ssid = gtk4::Entry::builder().placeholder_text("Network name (SSID)").hexpand(true).build();
+    ssid.update_property(&[gtk4::accessible::Property::Label("Hidden network name")]);
+    card.append(&ssid);
+
+    let sec_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let sec_lbl = gtk4::Label::builder().label("Security").xalign(0.0).hexpand(true).build();
+    sec_lbl.add_css_class("setting-label");
+    let sec_labels: Vec<&str> = HIDDEN_SECURITY_CHOICES.iter().map(|(_, lbl)| *lbl).collect();
+    let security = gtk4::DropDown::from_strings(&sec_labels);
+    let initial_idx = match initial_sec {
+        Some("--") => 2_u32,
+        Some(s) if s.contains("WPA3") && !s.contains("WPA2") && !s.contains("WPA1") => 1_u32,
+        _ => 0_u32,
+    };
+    security.set_selected(initial_idx);
+    security.update_property(&[gtk4::accessible::Property::Label("Wi-Fi security")]);
+    sec_row.append(&sec_lbl);
+    sec_row.append(&security);
+    card.append(&sec_row);
+
+    let password = gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
+    password.set_placeholder_text(Some("Wi-Fi password"));
+    password.update_property(&[gtk4::accessible::Property::Label("Hidden network password")]);
+    password.set_visible(initial_idx != 2);
+    card.append(&password);
+    let pw_vis = password.clone();
+    security.connect_selected_notify(move |dd| {
+        let idx = usize::try_from(dd.selected()).unwrap_or(0);
+        let is_open = HIDDEN_SECURITY_CHOICES.get(idx).is_some_and(|(code, _)| *code == "--");
+        pw_vis.set_visible(!is_open);
+    });
+
+    let autoconnect = gtk4::CheckButton::with_label("Connect automatically");
+    autoconnect.set_active(true);
+    card.append(&autoconnect);
+    let iface = build_interface_picker(&card, adapters, current_iface);
+
+    let error = gtk4::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+    error.add_css_class("error");
+    card.append(&error);
+
+    let buttons =
+        gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+    let cancel = gtk4::Button::with_label("Cancel");
+    cancel.add_css_class("pill");
+    let connect = gtk4::Button::with_label("Connect");
+    connect.add_css_class("pill");
+    connect.add_css_class("primary");
+    buttons.append(&cancel);
+    buttons.append(&connect);
+    card.append(&buttons);
+
+    HiddenForm { card, ssid, security, password, autoconnect, iface, error, cancel, connect }
 }
 
 /// Interface names and MAC addresses of links internal to the machine.
@@ -721,6 +808,11 @@ impl NetworkFlyout {
                 action: self.act(NetworkFlyout::rescan),
             });
             others.push(Other {
+                order: 1.2,
+                label: "Connect to hidden network…".into(),
+                action: self.act(NetworkFlyout::open_hidden_connect),
+            });
+            others.push(Other {
                 order: 2.0,
                 label: "Show current Wi-Fi password".into(),
                 action: self.act(NetworkFlyout::show_password),
@@ -793,11 +885,11 @@ impl NetworkFlyout {
                     matches!(p.as_str(), "ActiveConnections" | "WirelessEnabled" | "NetworkingEnabled" | "Connectivity")
                 }),
                 Event::ConnectionAdded(_) | Event::ConnectionRemoved(_) => true,
-                Event::AccessPoints(device) => Some(device) == adapter.as_ref(),
+                Event::AccessPoints(device) | Event::DeviceState(device, ..) => Some(device) == adapter.as_ref(),
                 Event::Device(device, props) => {
                     Some(device) == adapter.as_ref() && props.iter().any(|p| p == "ActiveAccessPoint")
                 }
-                Event::DeviceState(..) | Event::AccessPoint(..) => false, // as the Python flyout: no row follows a signal
+                Event::AccessPoint(..) => false, // as the Python flyout: no row follows a signal
             };
             if follows {
                 let flyout = NetworkFlyout(inner);
@@ -879,18 +971,35 @@ impl NetworkFlyout {
         }
         let key: Rc<Cell<Option<u64>>> = Rc::new(Cell::new(None));
         let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
-        let (weak_client, path, watching, waiting) =
-            (Rc::downgrade(client), device.path.clone(), Rc::clone(&key), Rc::clone(&timer));
+        let (weak_client, path, watching, waiting, notify_flyout, notify_iface) = (
+            Rc::downgrade(client),
+            device.path.clone(),
+            Rc::clone(&key),
+            Rc::clone(&timer),
+            self.clone(),
+            device.interface.clone(),
+        );
         key.set(Some(client.listen(Rc::new(move |event| {
-            if let Event::DeviceState(changed, new, _old, _reason) = event
-                && *changed == path
-                && *new == nm::DEVICE_STATE_ACTIVATED
-            {
+            let Event::DeviceState(changed, new, old, _reason) = event else { return };
+            if *changed != path {
+                return;
+            }
+            let activated = *new == nm::DEVICE_STATE_ACTIVATED;
+            let failed =
+                *new == DEVICE_STATE_FAILED || (*new == DEVICE_STATE_DISCONNECTED && *old != DEVICE_STATE_DISCONNECTED);
+            if activated || failed {
                 if let Some(source) = waiting.borrow_mut().take() {
                     source.remove();
                 }
                 if let (Some(client), Some(key)) = (weak_client.upgrade(), watching.take()) {
                     client.unlisten(key);
+                }
+                if failed {
+                    notify_flyout.say(
+                        &format!("Could not connect on {notify_iface}"),
+                        "Check the password or network availability",
+                        true,
+                    );
                 }
             }
         }))));
@@ -912,6 +1021,10 @@ impl NetworkFlyout {
 
     fn join(&self, point: AccessPoint, adapter: Device, connections: Vec<Profile>) -> Action {
         self.act(move |flyout| {
+            if point.name().is_empty() {
+                flyout.prompt_hidden_connect(&adapter, Some(&security(&point)));
+                return;
+            }
             let saved: Vec<Profile> = connections
                 .iter()
                 .filter(|c| c.has_wireless() && matches_adapter(c, &adapter) && nm::connection_valid(&point, c))
@@ -931,6 +1044,96 @@ impl NetworkFlyout {
                 }
             }
         })
+    }
+
+    fn open_hidden_connect(&self) {
+        let Some(adapter) = self.current_adapter() else {
+            self.say("No Wi-Fi adapter found", "", true);
+            return;
+        };
+        self.prompt_hidden_connect(&adapter, None);
+    }
+
+    fn prompt_hidden_connect(&self, adapter: &Device, initial_sec: Option<&str>) {
+        let adapters = self.0.client.wifi_adapters();
+        let form = build_hidden_form(&adapters, &adapter.interface, initial_sec);
+        let overlay = Flyout::new(&format!("{NAME}-hidden"), self.0.anchor.clone(), frame::Align::Center, true);
+        let close_overlay = overlay.clone();
+        form.cancel.connect_clicked(move |_| close_overlay.close(None));
+
+        let submit: Rc<dyn Fn()> = {
+            let (flyout, overlay, fallback_adapter) = (self.clone(), overlay.clone(), adapter.clone());
+            let (ssid_entry, sec_dropdown, password_entry) =
+                (form.ssid.clone(), form.security.clone(), form.password.clone());
+            let (autoconnect, iface_dropdown, error_label) =
+                (form.autoconnect.clone(), form.iface.clone(), form.error.clone());
+            Rc::new(move || {
+                let raw_ssid = ssid_entry.text().to_string();
+                let ssid = raw_ssid.trim();
+                if ssid.is_empty() || ssid.len() > MAX_SSID_BYTES {
+                    error_label.set_label("Enter a network name (1 to 32 bytes)");
+                    error_label.set_visible(true);
+                    return;
+                }
+                let sec_idx = usize::try_from(sec_dropdown.selected()).unwrap_or(0);
+                let sec = HIDDEN_SECURITY_CHOICES.get(sec_idx).map_or("WPA2", |(code, _)| *code);
+                let password = (sec != "--").then(|| password_entry.text().to_string());
+                if let Some(pw) = &password
+                    && !(WPA_MIN_LEN..=WPA_MAX_LEN).contains(&pw.chars().count())
+                {
+                    error_label.set_label("A Wi-Fi password has 8 to 63 characters");
+                    error_label.set_visible(true);
+                    return;
+                }
+                let chosen_adapter = iface_dropdown
+                    .as_ref()
+                    .and_then(|dd| usize::try_from(dd.selected()).ok())
+                    .and_then(|idx| adapters.get(idx))
+                    .cloned()
+                    .unwrap_or_else(|| fallback_adapter.clone());
+                let auto = autoconnect.is_active();
+                overlay.close(None);
+                flyout.connect_hidden(ssid, &chosen_adapter, sec, password.as_deref(), auto);
+            })
+        };
+        let submit_click = Rc::clone(&submit);
+        form.connect.connect_clicked(move |_| submit_click());
+        let submit_ssid = Rc::clone(&submit);
+        form.ssid.connect_activate(move |_| submit_ssid());
+        let submit_pw = Rc::clone(&submit);
+        form.password.connect_activate(move |_| submit_pw());
+        let submit_key = Rc::clone(&submit);
+        let on_key: KeyHandler = Rc::new(move |keyval, _| {
+            if matches!(keyval, gdk::Key::Return | gdk::Key::KP_Enter) {
+                submit_key();
+                return true;
+            }
+            false
+        });
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(form.card.upcast_ref(), Some(on_key), Some(form.ssid.upcast_ref()));
+    }
+
+    fn connect_hidden(&self, ssid: &str, adapter: &Device, sec: &str, password: Option<&str>, autoconnect: bool) {
+        let profile = new_hidden_profile(ssid, adapter, sec, password, autoconnect);
+        let (flyout, device, name, adapter) = (self.clone(), adapter.path.clone(), ssid.to_owned(), adapter.clone());
+        dbus::spawn(async move {
+            let started = flyout.0.client.add_and_activate(profile, &device, "/").await;
+            let connection =
+                started.as_ref().ok().and_then(|s| s.as_ref()).and_then(|s| flyout.0.client.connection(&s.connection));
+            match (started, connection) {
+                (Err(err), _) => flyout.say(&format!("Connection to {name} failed: {}", err.message), "", true),
+                (Ok(Some(started)), Some(connection)) => {
+                    flyout.say(&format!("Connecting to {}", connection.id()), "", false);
+                    flyout.watch_activation(&started, Some(adapter));
+                }
+                (Ok(Some(started)), None) => {
+                    flyout.say(&format!("Connecting to {name}"), "", false);
+                    flyout.watch_activation(&started, Some(adapter));
+                }
+                _ => flyout.say(&format!("Connection to {name} failed"), "", true),
+            }
+        });
     }
 
     /// Prompt for password, auto-connect (on by default) and Wi-Fi interface before disconnecting the current network.
@@ -1283,12 +1486,36 @@ pub fn new_profile_with_options(
     password: Option<&str>,
     autoconnect: bool,
 ) -> HashMap<String, HashMap<String, OwnedValue>> {
+    build_wifi_profile(point.ssid.as_deref(), &point.name(), adapter, sec, password, autoconnect, false)
+}
+
+/// A profile for a hidden Wi-Fi network (`802-11-wireless.hidden = true`).
+#[must_use]
+pub fn new_hidden_profile(
+    ssid: &str,
+    adapter: &Device,
+    sec: &str,
+    password: Option<&str>,
+    autoconnect: bool,
+) -> HashMap<String, HashMap<String, OwnedValue>> {
+    build_wifi_profile(Some(ssid.as_bytes()), ssid, adapter, sec, password, autoconnect, true)
+}
+
+fn build_wifi_profile(
+    ssid_bytes: Option<&[u8]>,
+    name: &str,
+    adapter: &Device,
+    sec: &str,
+    password: Option<&str>,
+    autoconnect: bool,
+    hidden: bool,
+) -> HashMap<String, HashMap<String, OwnedValue>> {
     let text = |s: &str| owned(&Value::from(s.to_owned()));
     let mut profile = HashMap::new();
     profile.insert(
         "connection".to_owned(),
         HashMap::from([
-            ("id".to_owned(), text(&point.name())),
+            ("id".to_owned(), text(name)),
             ("uuid".to_owned(), text(&glib::uuid_string_random())),
             ("type".to_owned(), text("802-11-wireless")),
             ("autoconnect".to_owned(), owned(&Value::from(autoconnect))),
@@ -1296,8 +1523,11 @@ pub fn new_profile_with_options(
         ]),
     );
     let mut wireless = HashMap::from([("mode".to_owned(), text("infrastructure"))]);
-    if let Some(ssid) = &point.ssid {
-        wireless.insert("ssid".to_owned(), owned(&Value::from(ssid.clone())));
+    if let Some(ssid) = ssid_bytes {
+        wireless.insert("ssid".to_owned(), owned(&Value::from(ssid.to_vec())));
+    }
+    if hidden {
+        wireless.insert("hidden".to_owned(), owned(&Value::from(true)));
     }
     if let Some(mac) = nm::hwaddr_aton(&adapter.permanent_hw_address) {
         wireless.insert("mac-address".to_owned(), owned(&Value::from(mac)));
@@ -1309,8 +1539,9 @@ pub fn new_profile_with_options(
     if sec != "--" {
         let mut secured = HashMap::new();
         if sec.contains("WPA") {
-            secured.insert("key-mgmt".to_owned(), text(if sec.contains("WPA3") { "sae" } else { "wpa-psk" }));
-            secured.insert("auth-alg".to_owned(), text("open"));
+            // Only force SAE on WPA3-only networks; WPA2/WPA3 transition APs work reliably with wpa-psk under iwd.
+            let wpa3_only = sec.contains("WPA3") && !sec.contains("WPA2") && !sec.contains("WPA1");
+            secured.insert("key-mgmt".to_owned(), text(if wpa3_only { "sae" } else { "wpa-psk" }));
             if let Some(pw) = password.filter(|p| !p.is_empty()) {
                 secured.insert("psk".to_owned(), text(pw));
             }
@@ -1396,6 +1627,39 @@ Wiphy phy1
         let open = new_profile(&ap, &dev, "--");
         assert_eq!(open["connection"]["autoconnect"], OwnedValue::from(true));
         assert!(!open.contains_key("802-11-wireless-security"));
+    }
+
+    #[test]
+    fn new_hidden_profile_and_transition_mode_security() {
+        let dev = Device { interface: "wlan0".to_owned(), ..Device::default() };
+        let hidden = new_hidden_profile("SecretLab", &dev, "WPA2", Some("correct-horse"), true);
+        assert_eq!(hidden["802-11-wireless"]["hidden"], OwnedValue::from(true));
+        assert_eq!(hidden["connection"]["id"], OwnedValue::from(zbus::zvariant::Str::from("SecretLab")));
+        assert_eq!(
+            hidden["802-11-wireless-security"]["key-mgmt"],
+            OwnedValue::from(zbus::zvariant::Str::from("wpa-psk"))
+        );
+        assert!(!hidden["802-11-wireless-security"].contains_key("auth-alg"));
+
+        // WPA2/WPA3 transition AP uses wpa-psk; WPA3-only AP uses sae (never with auth-alg).
+        let ap = AccessPoint { ssid: Some(b"Office".to_vec()), ..AccessPoint::default() };
+        let transition = new_profile_with_options(&ap, &dev, "WPA2 WPA3", Some("correct-horse"), true);
+        assert_eq!(
+            transition["802-11-wireless-security"]["key-mgmt"],
+            OwnedValue::from(zbus::zvariant::Str::from("wpa-psk"))
+        );
+        assert!(!transition["802-11-wireless-security"].contains_key("auth-alg"));
+
+        let wpa3_only = new_profile_with_options(&ap, &dev, "WPA3", Some("correct-horse"), true);
+        assert_eq!(
+            wpa3_only["802-11-wireless-security"]["key-mgmt"],
+            OwnedValue::from(zbus::zvariant::Str::from("sae"))
+        );
+        assert!(!wpa3_only["802-11-wireless-security"].contains_key("auth-alg"));
+
+        let open_hidden = new_hidden_profile("OpenSecret", &dev, "--", None, false);
+        assert_eq!(open_hidden["802-11-wireless"]["hidden"], OwnedValue::from(true));
+        assert!(!open_hidden.contains_key("802-11-wireless-security"));
     }
 
     #[test]

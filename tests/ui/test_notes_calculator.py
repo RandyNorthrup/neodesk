@@ -70,7 +70,7 @@ def test_notes_opens_creates_0600_db_and_creates_new_note(tmp_path: Path) -> Non
         wait=False,
         extra_env={"XDG_DATA_DIRS": "/usr/share"},
     ) as shell:
-        assert wait_for(lambda: "NeoDesk Notes" in _frames(shell)), f"notes never opened: {shell.output()[-1500:]}"
+        assert wait_for(lambda: "Notes" in _frames(shell)), f"notes never opened: {shell.output()[-1500:]}"
         assert wait_for(lambda: bool(shell.showing("+ New Note", "button")))
         assert wait_for(lambda: bool(shell.showing("All Notes", "button")))
 
@@ -92,7 +92,7 @@ def test_calculator_computes_standard_expression_without_warnings(tmp_path: Path
         wait=False,
         extra_env={"XDG_DATA_DIRS": "/usr/share"},
     ) as shell:
-        assert wait_for(lambda: "NeoDesk Calculator" in _frames(shell)), f"calc never opened: {shell.output()[-1500:]}"
+        assert wait_for(lambda: "Calculator" in _frames(shell)), f"calc never opened: {shell.output()[-1500:]}"
         assert wait_for(lambda: bool(shell.showing("7", "button")))
 
         for key in ("7", "\N{MULTIPLICATION SIGN}", "6", "="):

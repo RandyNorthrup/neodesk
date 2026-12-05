@@ -330,6 +330,7 @@ NETWORK_ROWS = [
     "Home VPN",
     "Office LAN",
     "Rescan Wi-Fi networks",
+    "Connect to hidden network…",
     "Open Wi-Fi login page (hotel, airport, café)",
     "Show current Wi-Fi password",
 ]
@@ -545,7 +546,7 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         nm_mock().SetConnectivity(dbus.UInt32(PORTAL))
         pause(0.5)
         reopen(drive, item)
-        portal_first = lambda: ends_with(drive, NETWORK_ROWS[5:6] + NETWORK_ROWS[4:5] + NETWORK_ROWS[6:])  # noqa: E731
+        portal_first = lambda: ends_with(drive, NETWORK_ROWS[6:7] + NETWORK_ROWS[4:6] + NETWORK_ROWS[7:])  # noqa: E731
         say(results, "behind a login page, the login page comes first", wait(portal_first))
         choose(drive, "Open Wi-Fi login")
         page = ["gio open http://neverssl.com/"]

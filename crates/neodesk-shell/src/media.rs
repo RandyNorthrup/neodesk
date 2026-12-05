@@ -195,7 +195,7 @@ fn send_notification(bus: &gio::DBusConnection, summary: &str, body: &str, actio
     let params = glib::Variant::tuple_from_iter([
         glib::Variant::from("NeoDesk Drives"),
         glib::Variant::from(0_u32),
-        glib::Variant::from("drive-removable-media-usb-symbolic"),
+        glib::Variant::from("drive-removable-media-symbolic"),
         glib::Variant::from(summary),
         glib::Variant::from(body),
         glib::Variant::from(action_vec),

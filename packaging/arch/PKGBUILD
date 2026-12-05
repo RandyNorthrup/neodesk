@@ -70,6 +70,8 @@ package() {
 	install -Dm644 data/systemd/neodesk-explorer.service "$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"
 	install -Dm644 data/applications/org.neodesk.FileExplorer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"
+	install -Dm644 data/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg \
+		"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg"
 	# Native xdg-desktop-portal FileChooser backend hosted by the resident neodesk-explorer process.
 	install -Dm644 data/portals/neodesk.portal \
 		"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"

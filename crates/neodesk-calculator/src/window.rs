@@ -276,7 +276,7 @@ impl CalcWindow {
     pub fn open(app: &gtk::Application) {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("NeoDesk Calculator")
+            .title("Calculator")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .css_classes(["calc-app"])

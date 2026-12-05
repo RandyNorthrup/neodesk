@@ -247,7 +247,11 @@ def main() -> int:
     """Write the goldens from the native desktop process."""
     sandbox.enter()
     with tempfile.TemporaryDirectory() as scratch:
-        for name, screen in capture(Path(scratch), None).items():
+        captured = capture(Path(scratch), None)
+        for old in GOLDEN.glob("*.png"):
+            if old.stem not in captured:
+                old.unlink()
+        for name, screen in captured.items():
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
     return 0
