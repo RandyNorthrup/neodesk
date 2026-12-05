@@ -10,7 +10,7 @@ from tests.ui.shell_goldens import CONFIG
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-EXPECTED_TABS = ("Processes", "Performance", "Startup apps", "Users", "Details", "Services")
+EXPECTED_TABS = ("Processes", "Performance", "Startup Apps", "Users", "Details", "Services")
 
 
 def test_task_manager_opens_switches_all_six_tabs_and_closes_on_escape(tmp_path: Path) -> None:
@@ -31,17 +31,17 @@ def test_task_manager_opens_switches_all_six_tabs_and_closes_on_escape(tmp_path:
 
         # Switch through Startup apps, Users, Details, and Services tabs.
         assert shell.request("task-manager", tab="startup") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Startup apps (XDG autostart)", "label")))
+        assert wait_for(lambda: bool(shell.showing("Startup Apps (XDG Autostart)", "label")))
 
         assert shell.request("task-manager", tab="users") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Users and resource totals", "label")))
+        assert wait_for(lambda: bool(shell.showing("Users & Resource Totals", "label")))
 
         assert shell.request("task-manager", tab="details") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Filter details")))
+        assert wait_for(lambda: bool(shell.showing("Filter Details")))
 
         assert shell.request("task-manager", tab="services") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("User services", "button")))
-        assert shell.showing("System services", "button")
+        assert wait_for(lambda: bool(shell.showing("User Services", "button")))
+        assert shell.showing("System Services", "button")
 
         # Unknown tab is refused cleanly without closing the overlay.
         with pytest.raises(ipc.RemoteError, match="unknown tab"):

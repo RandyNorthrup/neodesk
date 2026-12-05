@@ -48,7 +48,7 @@ impl PolkitModal {
     /// Create the hidden Polkit modal surface.
     #[must_use]
     pub fn new(callbacks: ModalCallbacks) -> Self {
-        let window = gtk::Window::builder().title("NeoDesk authentication").build();
+        let window = gtk::Window::builder().title("NeoDesk Authentication").build();
         window.add_css_class("neodesk-surface");
         layer::init(&window, "neodesk-polkit", Layer::Overlay, KeyboardMode::Exclusive);
         layer::anchor(&window, &layer::ALL_EDGES, &[]);

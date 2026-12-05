@@ -137,11 +137,11 @@ impl ClipboardOverlay {
         panel.append(&header);
 
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search clipboard…")
+            .placeholder_text("Search Clipboard…")
             .hexpand(true)
             .css_classes(["neodesk-clipboard-search"])
             .build();
-        search.update_property(&[gtk::accessible::Property::Label("Search clipboard")]);
+        search.update_property(&[gtk::accessible::Property::Label("Search Clipboard")]);
         panel.append(&search);
 
         let list = gtk::ListBox::builder()
@@ -152,7 +152,7 @@ impl ClipboardOverlay {
         list.update_property(&[gtk::accessible::Property::Label("Clipboard entries")]);
 
         let empty_label = gtk::Label::builder()
-            .label("Clipboard history is empty")
+            .label("Clipboard History Is Empty")
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .css_classes(["neodesk-clipboard-empty"])
@@ -562,10 +562,10 @@ fn build_header() -> (gtk::Box, gtk::Label, gtk::Button) {
         gtk::Label::builder().label("").xalign(0.0).hexpand(true).css_classes(["neodesk-clipboard-count"]).build();
     let clear_btn = gtk::Button::builder()
         .label("Clear")
-        .tooltip_text("Clear unpinned clipboard history (Shift+Click clears pinned too)")
+        .tooltip_text("Clear Unpinned Clipboard History (Shift+Click Clears Pinned)")
         .css_classes(["neodesk-chip"])
         .build();
-    clear_btn.update_property(&[gtk::accessible::Property::Label("Clear clipboard history")]);
+    clear_btn.update_property(&[gtk::accessible::Property::Label("Clear Clipboard History")]);
     header.append(&title_label);
     header.append(&count_label);
     header.append(&clear_btn);

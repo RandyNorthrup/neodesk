@@ -165,7 +165,7 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
     let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
     card.add_css_class("panel");
     card.add_css_class("overlay-card");
-    let heading = gtk4::Label::builder().label("Connect to hidden network").xalign(0.0).build();
+    let heading = gtk4::Label::builder().label("Connect to Hidden Network").xalign(0.0).build();
     heading.add_css_class("title");
     card.append(&heading);
     let subtitle = gtk4::Label::builder()
@@ -176,8 +176,8 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
     subtitle.add_css_class("setting-detail");
     card.append(&subtitle);
 
-    let ssid = gtk4::Entry::builder().placeholder_text("Network name (SSID)").hexpand(true).build();
-    ssid.update_property(&[gtk4::accessible::Property::Label("Hidden network name")]);
+    let ssid = gtk4::Entry::builder().placeholder_text("Network Name (SSID)").hexpand(true).build();
+    ssid.update_property(&[gtk4::accessible::Property::Label("Hidden Network Name")]);
     card.append(&ssid);
 
     let sec_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -197,8 +197,8 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
     card.append(&sec_row);
 
     let password = gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
-    password.set_placeholder_text(Some("Wi-Fi password"));
-    password.update_property(&[gtk4::accessible::Property::Label("Hidden network password")]);
+    password.set_placeholder_text(Some("Wi-Fi Password"));
+    password.update_property(&[gtk4::accessible::Property::Label("Hidden Network Password")]);
     password.set_visible(initial_idx != 2);
     card.append(&password);
     let pw_vis = password.clone();
@@ -208,7 +208,7 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
         pw_vis.set_visible(!is_open);
     });
 
-    let autoconnect = gtk4::CheckButton::with_label("Connect automatically");
+    let autoconnect = gtk4::CheckButton::with_label("Connect Automatically");
     autoconnect.set_active(true);
     card.append(&autoconnect);
     let iface = build_interface_picker(&card, adapters, current_iface);
@@ -1141,20 +1141,20 @@ impl NetworkFlyout {
         let heading = gtk4::Label::builder().label(format!("Connect to {ssid}")).xalign(0.0).build();
         heading.add_css_class("title");
         card.append(&heading);
-        let subtitle_text = if secured { format!("Security: {sec}") } else { "Open network".to_owned() };
+        let subtitle_text = if secured { format!("Security: {sec}") } else { "Open Network".to_owned() };
         let subtitle = gtk4::Label::builder().label(&subtitle_text).xalign(0.0).build();
         subtitle.add_css_class("setting-detail");
         card.append(&subtitle);
 
         let password_entry = secured.then(|| {
             let entry = gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
-            entry.set_placeholder_text(Some("Wi-Fi password"));
+            entry.set_placeholder_text(Some("Wi-Fi Password"));
             entry.update_property(&[gtk4::accessible::Property::Label(&format!("Password for {ssid}"))]);
             card.append(&entry);
             entry
         });
 
-        let autoconnect = gtk4::CheckButton::with_label("Connect automatically");
+        let autoconnect = gtk4::CheckButton::with_label("Connect Automatically");
         autoconnect.set_active(true);
         card.append(&autoconnect);
         let iface_dropdown = build_interface_picker(&card, &adapters, &adapter.interface);
@@ -1369,7 +1369,7 @@ impl NetworkFlyout {
         let buttons =
             gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
         if copyable {
-            let copy_btn = gtk4::Button::with_label("Copy password");
+            let copy_btn = gtk4::Button::with_label("Copy Password");
             copy_btn.add_css_class("pill");
             copy_btn.add_css_class("primary");
             let pw_copy = secret_text.clone();

@@ -113,7 +113,7 @@ impl Tab {
         match self {
             Self::Processes => "Processes",
             Self::Performance => "Performance",
-            Self::StartupApps => "Startup apps",
+            Self::StartupApps => "Startup Apps",
             Self::Users => "Users",
             Self::Details => "Details",
             Self::Services => "Services",
@@ -1126,8 +1126,8 @@ fn build_processes_page()
 
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let search =
-        gtk::SearchEntry::builder().placeholder_text("Filter processes by name, PID, or user").hexpand(true).build();
-    a11y::name(&search, "Filter processes", None);
+        gtk::SearchEntry::builder().placeholder_text("Filter Processes by Name, PID, or User…").hexpand(true).build();
+    a11y::name(&search, "Filter Processes", None);
     toolbar.append(&search);
     let mut sort_buttons = Vec::new();
     for (mode, text) in
@@ -1151,8 +1151,8 @@ fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
     left_list.add_css_class("tm-perf-list");
     a11y::name(&left_list, "Performance resources", None);
 
-    let mut mini_areas_vec = Vec::with_capacity(5);
-    let mut mini_values_vec = Vec::with_capacity(5);
+    let mut mini_areas_vec: Vec<Option<gtk::DrawingArea>> = Vec::with_capacity(5);
+    let mut mini_values_vec: Vec<Option<gtk::Label>> = Vec::with_capacity(5);
     for res in PerfResource::ALL {
         let tile = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         tile.add_css_class("tm-perf-tile");
@@ -1167,8 +1167,8 @@ fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
         if let Some(row) = left_list.last_child().and_downcast::<gtk::ListBoxRow>() {
             a11y::name(&row, res.title(), None);
         }
-        mini_areas_vec.push(area);
-        mini_values_vec.push(val);
+        mini_areas_vec.push(Some(area));
+        mini_values_vec.push(Some(val));
     }
     page.append(&left_list);
 
@@ -1187,10 +1187,9 @@ fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
     right.append(&stats_grid);
     page.append(&right);
 
-    #[allow(clippy::unwrap_used)] // exactly 5 items pushed from PerfResource::ALL
-    let mini_areas: [gtk::DrawingArea; 5] = mini_areas_vec.try_into().unwrap();
-    #[allow(clippy::unwrap_used)] // exactly 5 items pushed from PerfResource::ALL
-    let mini_values: [gtk::Label; 5] = mini_values_vec.try_into().unwrap();
+    let mini_areas: [gtk::DrawingArea; 5] = std::array::from_fn(|i| mini_areas_vec[i].take().unwrap_or_default());
+    let mini_values: [gtk::Label; 5] =
+        std::array::from_fn(|i| mini_values_vec[i].take().unwrap_or_else(|| label("0%", &["tm-mono"], 0.0)));
     let widgets =
         PerfWidgets { mini_areas, mini_values, detail_title, detail_subtitle, main_chart, core_chart, stats_grid };
     (page, widgets, left_list)
@@ -1199,7 +1198,7 @@ fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
 fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    let heading = label("Startup apps (XDG autostart)", &["tm-heading"], 0.0);
+    let heading = label("Startup Apps (XDG Autostart)", &["tm-heading"], 0.0);
     heading.set_hexpand(true);
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
@@ -1213,7 +1212,7 @@ fn build_startup_page() -> (gtk::Box, gtk::Box, gtk::Button) {
 
 fn build_users_page() -> (gtk::Box, gtk::Box) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    page.append(&label("Users and resource totals", &["tm-heading"], 0.0));
+    page.append(&label("Users & Resource Totals", &["tm-heading"], 0.0));
     let (scroll, list) = scrolled_list();
     page.append(&scroll);
     (page, list)
@@ -1222,8 +1221,8 @@ fn build_users_page() -> (gtk::Box, gtk::Box) {
 fn build_details_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let search =
-        gtk::SearchEntry::builder().placeholder_text("Filter details by PID, command, or user").hexpand(true).build();
-    a11y::name(&search, "Filter details", None);
+        gtk::SearchEntry::builder().placeholder_text("Filter Details by PID, Command, or User…").hexpand(true).build();
+    a11y::name(&search, "Filter Details", None);
     page.append(&search);
     let (scroll, list) = scrolled_list();
     page.append(&scroll);
@@ -1233,12 +1232,12 @@ fn build_details_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry) {
 fn build_services_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry, gtk::Button, gtk::Button, gtk::Button) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let user_btn = gtk::Button::with_label("User services");
+    let user_btn = gtk::Button::with_label("User Services");
     user_btn.add_css_class("flat");
-    let sys_btn = gtk::Button::with_label("System services");
+    let sys_btn = gtk::Button::with_label("System Services");
     sys_btn.add_css_class("flat");
-    let search = gtk::SearchEntry::builder().placeholder_text("Filter systemd services").hexpand(true).build();
-    a11y::name(&search, "Filter services", None);
+    let search = gtk::SearchEntry::builder().placeholder_text("Filter Systemd Services…").hexpand(true).build();
+    a11y::name(&search, "Filter Services", None);
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
     toolbar.append(&user_btn);

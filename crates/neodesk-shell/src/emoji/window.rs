@@ -131,11 +131,11 @@ impl EmojiPicker {
 
         let top_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search emoji & symbols…")
+            .placeholder_text("Search Emoji & Symbols…")
             .hexpand(true)
             .css_classes(["neodesk-emoji-search"])
             .build();
-        search.update_property(&[gtk::accessible::Property::Label("Search emoji")]);
+        search.update_property(&[gtk::accessible::Property::Label("Search Emoji")]);
         top_row.append(&search);
 
         let (tone_box, tone_buttons) = build_tone_picker();

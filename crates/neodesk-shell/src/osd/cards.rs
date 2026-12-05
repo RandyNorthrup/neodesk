@@ -191,8 +191,12 @@ pub fn bluetooth_card(name: &str, connected: bool, battery: Option<i64>, is_audi
     let value = if connected { "Connected" } else { "Disconnected" };
     let clamped = if connected { battery.map(|p| p.clamp(0, 100)) } else { None };
     let detail = clamped.map_or_else(String::new, |p| format!("Battery {p}%"));
-    let title = if name.trim().is_empty() { "Bluetooth device" } else { name };
-    card("bluetooth", icon, title, value, &detail, clamped.map(fraction), !connected)
+    let title = if name.trim().is_empty() {
+        "Bluetooth Device".to_owned()
+    } else {
+        neodesk_core::text::format_device_name(name)
+    };
+    card("bluetooth", icon, &title, value, &detail, clamped.map(fraction), !connected)
 }
 
 #[cfg(test)]

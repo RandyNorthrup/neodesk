@@ -35,12 +35,12 @@ const TITLE: &str = "Power";
 const SUPPLIES: &str = "/sys/class/power_supply";
 const BATTERY: &str = "/sys/class/power_supply/BAT0";
 const PROFILES: [(&str, &str, &str); 3] = [
-    ("power-saver", "Power saver", "Longer battery life"),
-    ("balanced", "Balanced", "Everyday use"),
-    ("performance", "Performance", "Maximum speed"),
+    ("power-saver", "Power Saver", "Longer Battery Life"),
+    ("balanced", "Balanced", "Everyday Use"),
+    ("performance", "Performance", "Maximum Speed"),
 ];
 const DURATIONS: [(Option<i64>, &str); 3] =
-    [(Some(3600), "For 1 hour"), (Some(7200), "For 2 hours"), (None, "Until I turn it off")];
+    [(Some(3600), "For 1 Hour"), (Some(7200), "For 2 Hours"), (None, "Until Turned Off")];
 /// The table's columns (compact 3-column layout matching the 400 px uniform flyout width).
 pub const COLUMNS: [Column; 3] =
     [Column::name("name"), Column::dim("detail").with_max_chars(20), Column::dim_end("status")];
@@ -202,7 +202,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
     let stopper = Rc::clone(awake);
     keep.items.push(
         Item::new(
-            cells(&[("name", "Off"), ("detail", "Sleeps as usual"), ("status", "")]),
+            cells(&[("name", "Off"), ("detail", "Sleeps as Usual"), ("status", "")]),
             Some(Rc::new(move || stopper.stop())),
         )
         .active(state.is_none())
@@ -226,7 +226,7 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         });
         let key = format!("awake-{}", seconds.map_or_else(|| "None".to_owned(), |s| s.to_string()));
         keep.items.push(
-            Item::new(cells(&[("name", name), ("detail", "No sleep or lock"), ("status", &status)]), Some(action))
+            Item::new(cells(&[("name", name), ("detail", "No Sleep or Lock"), ("status", &status)]), Some(action))
                 .active(active)
                 .key(&key),
         );
@@ -236,9 +236,9 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
     keep.items.push(
         Item::new(
             cells(&[
-                ("name", "Also with the lid closed"),
-                ("detail", "Runs warm"),
-                ("status", if lid { "on" } else { "off" }),
+                ("name", "Also With Lid Closed"),
+                ("detail", "Runs Warm"),
+                ("status", if lid { "On" } else { "Off" }),
             ]),
             Some(Rc::new(move || toggler.toggle_lid())),
         )
@@ -270,8 +270,8 @@ pub fn toggle_night_light_at(path: &Path) -> Result<bool, String> {
 #[must_use]
 pub fn night_light_section(path: Option<&Path>) -> Section {
     let cfg = path.and_then(|p| NightLightConfig::read_file(p).ok()).unwrap_or_default();
-    let detail = if cfg.enabled { format!("Warm {} K", cfg.temperature) } else { "Standard colour".to_owned() };
-    let status = if cfg.enabled { "on" } else { "off" };
+    let detail = if cfg.enabled { format!("Warm {} K", cfg.temperature) } else { "Standard Colour".to_owned() };
+    let status = if cfg.enabled { "On" } else { "Off" };
     let action: Option<Action> = path.map(|p| {
         let p = p.to_path_buf();
         Rc::new(move || {
@@ -282,7 +282,7 @@ pub fn night_light_section(path: Option<&Path>) -> Section {
     });
     let mut section = Section::new("DISPLAY", None);
     section.items.push(
-        Item::new(cells(&[("name", "Night light"), ("detail", &detail), ("status", status)]), action)
+        Item::new(cells(&[("name", "Night Light"), ("detail", &detail), ("status", status)]), action)
             .active(cfg.enabled)
             .key("night-light"),
     );
@@ -527,17 +527,17 @@ mod tests {
         assert_eq!(before.title, "DISPLAY");
         assert_eq!(before.items.len(), 1);
         assert!(!before.items[0].active);
-        assert_eq!(before.items[0].cells.get("status").map(String::as_str), Some("off"));
+        assert_eq!(before.items[0].cells.get("status").map(String::as_str), Some("Off"));
 
         assert_eq!(toggle_night_light_at(&path), Ok(true));
         let on = night_light_section(Some(&path));
         assert!(on.items[0].active);
-        assert_eq!(on.items[0].cells.get("status").map(String::as_str), Some("on"));
+        assert_eq!(on.items[0].cells.get("status").map(String::as_str), Some("On"));
         assert_eq!(on.items[0].cells.get("detail").map(String::as_str), Some("Warm 4000 K"));
 
         assert_eq!(toggle_night_light_at(&path), Ok(false));
         let off = night_light_section(Some(&path));
         assert!(!off.items[0].active);
-        assert_eq!(off.items[0].cells.get("status").map(String::as_str), Some("off"));
+        assert_eq!(off.items[0].cells.get("status").map(String::as_str), Some("Off"));
     }
 }

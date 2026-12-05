@@ -244,7 +244,7 @@ impl CalcState {
         }
         let items = self.history.borrow().clone();
         if items.is_empty() {
-            let empty = gtk::Label::builder().label("There's no history yet").css_classes(["history-expr"]).build();
+            let empty = gtk::Label::builder().label("No History Yet").css_classes(["history-expr"]).build();
             self.history_box.append(&empty);
             return;
         }
@@ -288,7 +288,7 @@ impl CalcWindow {
 
         let history_toggle = gtk::ToggleButton::builder()
             .icon_name("document-open-recent-symbolic")
-            .tooltip_text("Toggle calculation history")
+            .tooltip_text("Toggle Calculation History")
             .build();
 
         let header = gtk::HeaderBar::new();
@@ -395,7 +395,7 @@ fn build_history_drawer() -> (gtk::Revealer, gtk::Box, gtk::Button) {
         .build();
     let clear = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
-        .tooltip_text("Clear history")
+        .tooltip_text("Clear History")
         .css_classes(["calc-mem-btn"])
         .build();
     top.append(&hdr);
@@ -783,7 +783,7 @@ fn build_date_page() -> gtk::Box {
     let to_entry =
         gtk::Entry::builder().text(&today).placeholder_text("YYYY-MM-DD").css_classes(["panel-entry"]).build();
     let diff_result = gtk::Label::builder()
-        .label("Same date (0 days)")
+        .label("Same Date (0 Days)")
         .halign(gtk::Align::Start)
         .css_classes(["panel-result"])
         .build();
@@ -799,7 +799,7 @@ fn build_date_page() -> gtk::Box {
             (Ok(a), Ok(b)) => {
                 let (days, weeks, rem) = date_difference(a, b);
                 out.set_label(&if days == 0 {
-                    "Same date (0 days)".to_owned()
+                    "Same Date (0 Days)".to_owned()
                 } else if weeks > 0 {
                     format!("{days} days ({weeks} wk, {rem} d)")
                 } else {
@@ -871,7 +871,7 @@ fn build_converter_page() -> gtk::Box {
         .selectable(true)
         .css_classes(["panel-result"])
         .build();
-    let swap_btn = gtk::Button::builder().label("⇅ Swap units").css_classes(["calc-key", "fn-key"]).build();
+    let swap_btn = gtk::Button::builder().label("⇅ Swap Units").css_classes(["calc-key", "fn-key"]).build();
 
     card.append(
         &gtk::Label::builder().label("CATEGORY").halign(gtk::Align::Start).css_classes(["panel-label"]).build(),

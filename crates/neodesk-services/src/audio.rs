@@ -522,12 +522,13 @@ impl Audio {
 const T2_AUDIO: &str = "pci-0000_01_00.3";
 /// T2 nodes whose PipeWire names are generic.
 const FRIENDLY: [(&str, &str, &str); 3] = [
-    ("HiFi__Speaker__sink", "Speakers", "MacBook speakers"),
-    ("HiFi__Headphones__sink", "Headphone jack", "MacBook headphone jack"),
-    ("HiFi__Mic__source", "Microphone", "MacBook microphone"),
+    ("HiFi__Speaker__sink", "Speakers", "MacBook Speakers"),
+    ("HiFi__Headphones__sink", "Headphone Jack", "MacBook Headphone Jack"),
+    ("HiFi__Mic__source", "Microphone", "MacBook Microphone"),
 ];
 fn or(first: &str, fallback: &str) -> String {
-    if first.is_empty() { fallback.to_owned() } else { first.to_owned() }
+    let chosen = if first.is_empty() { fallback } else { first };
+    neodesk_core::text::format_device_name(chosen)
 }
 
 /// (type, name, detail) for a device, in plain words.
@@ -541,11 +542,11 @@ pub fn describe(device: &Device) -> (String, String, String) {
         }
     }
     if name.starts_with("bluez_") {
-        let detail = if sink { device.codec.to_uppercase() } else { "Lowers sound quality".to_owned() };
+        let detail = if sink { device.codec.to_uppercase() } else { "Lowers Sound Quality".to_owned() };
         return ("Bluetooth".to_owned(), or(&device.description, "Bluetooth"), detail);
     }
     if device.bus == "usb" || name.contains(".usb-") {
-        return ("USB".to_owned(), or(&device.nick, &or(&device.description, "USB audio")), String::new());
+        return ("USB".to_owned(), or(&device.nick, &or(&device.description, "USB Audio")), String::new());
     }
     if name.to_lowercase().contains("hdmi") {
         return ("HDMI".to_owned(), or(&device.description, "HDMI"), String::new());

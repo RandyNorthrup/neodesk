@@ -132,7 +132,7 @@ fn watch_bluez(system: &gio::DBusConnection, on_card: Rc<dyn Fn(Card)>) -> gio::
             let path = signal.object_path;
             let name = read_string_prop(&conn, BLUEZ_BUS, path, BLUEZ_DEVICE_IFACE, "Alias")
                 .or_else(|| read_string_prop(&conn, BLUEZ_BUS, path, BLUEZ_DEVICE_IFACE, "Name"))
-                .unwrap_or_else(|| "Bluetooth device".to_owned());
+                .unwrap_or_else(|| "Bluetooth Device".to_owned());
             let icon = read_string_prop(&conn, BLUEZ_BUS, path, BLUEZ_DEVICE_IFACE, "Icon").unwrap_or_default();
             let battery = if connected {
                 read_u8_prop(&conn, BLUEZ_BUS, path, BLUEZ_BATTERY_IFACE, "Percentage").map(i64::from)

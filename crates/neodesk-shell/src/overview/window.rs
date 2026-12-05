@@ -146,13 +146,13 @@ impl WorkspaceOverview {
             .css_classes(["neodesk-overview-title"])
             .build();
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Filter windows…")
+            .placeholder_text("Filter Windows…")
             .css_classes(["neodesk-overview-search"])
             .build();
         search.update_property(&[gtk::accessible::Property::Label("Filter overview")]);
         let close_btn = gtk::Button::builder()
             .icon_name("window-close-symbolic")
-            .tooltip_text("Close overview (Esc)")
+            .tooltip_text("Close Overview (Esc)")
             .css_classes(["neodesk-chip"])
             .build();
         close_btn.update_property(&[gtk::accessible::Property::Label("Close overview")]);

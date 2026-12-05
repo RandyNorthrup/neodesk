@@ -223,7 +223,7 @@ fn toggle_row(title: &str, initial: bool, on_toggle: impl Fn(bool) + 'static) ->
 fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     page.append(&step_header(
-        "Choose your glass theme",
+        "Choose Your Glass Theme",
         "NeoDesk styles your dock, bar, launcher, lock screen, and apps in real time.",
     ));
 
@@ -260,7 +260,7 @@ fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
     page.append(&flow);
 
     let s = Rc::clone(state);
-    page.append(&toggle_row("Reduce desktop animations", false, move |on| {
+    page.append(&toggle_row("Reduce Desktop Animations", false, move |on| {
         (if on { "reduced" } else { "full" }).clone_into(&mut s.choices.borrow_mut().animations);
     }));
     page
@@ -268,11 +268,11 @@ fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
 
 fn build_step_wallpaper(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    page.append(&step_header("Pick a wallpaper", "Applied to both your Hyprland desktop and the native lock screen."));
+    page.append(&step_header("Pick a Wallpaper", "Applied to both your Hyprland desktop and the native lock screen."));
 
     let home = paths::resolve().map_or_else(|_| PathBuf::from("/"), |d| d.home);
     let wallpapers = discover_wallpapers(&home);
-    let mut names = vec!["Keep current wallpaper".to_owned()];
+    let mut names = vec!["Keep Current Wallpaper".to_owned()];
     for wp in &wallpapers {
         let label = wp.file_name().map_or_else(|| wp.display().to_string(), |n| n.to_string_lossy().into_owned());
         names.push(label);
@@ -300,7 +300,7 @@ fn build_step_time_display(state: &Rc<SetupWindow>) -> gtk::Box {
         s1.choices.borrow_mut().night_light = on;
     }));
     let s2 = Rc::clone(state);
-    page.append(&toggle_row("Use 24-hour clock format", false, move |on| {
+    page.append(&toggle_row("Use 24-Hour Clock Format", false, move |on| {
         s2.choices.borrow_mut().clock_24h = on;
     }));
     page
@@ -309,18 +309,18 @@ fn build_step_time_display(state: &Rc<SetupWindow>) -> gtk::Box {
 fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     page.append(&step_header(
-        "Security & lock screen",
+        "Security & Lock Screen",
         "Configure automatic idle locking and Touch ID / fingerprint unlock.",
     ));
 
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("setup-row");
     row.append(
-        &gtk::Label::builder().label("Auto-lock after inactivity").halign(gtk::Align::Start).hexpand(true).build(),
+        &gtk::Label::builder().label("Auto-Lock After Inactivity").halign(gtk::Align::Start).hexpand(true).build(),
     );
     let labels: Vec<&str> = LOCK_TIMEOUT_PRESETS.iter().map(|(_, l)| *l).collect();
     let drop = gtk::DropDown::new(Some(gtk::StringList::new(&labels)), gtk::Expression::NONE);
-    drop.update_property(&[gtk::accessible::Property::Label("Auto-lock timeout")]);
+    drop.update_property(&[gtk::accessible::Property::Label("Auto-Lock Timeout")]);
     let s1 = Rc::clone(state);
     drop.connect_selected_notify(move |dd| {
         let idx = usize::try_from(dd.selected()).unwrap_or(0);
@@ -332,7 +332,7 @@ fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
     page.append(&row);
 
     let s2 = Rc::clone(state);
-    page.append(&toggle_row("Enable fingerprint / Touch ID on lock screen", true, move |on| {
+    page.append(&toggle_row("Enable Fingerprint / Touch ID on Lock Screen", true, move |on| {
         s2.choices.borrow_mut().fingerprint = on;
     }));
     page
@@ -340,7 +340,7 @@ fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
 
 fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    page.append(&step_header("Ready to launch NeoDesk", "Review your setup choices and essential shortcuts:"));
+    page.append(&step_header("Ready to Launch NeoDesk", "Review your setup choices and essential shortcuts:"));
 
     let summary_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
     summary_box.add_css_class("setup-row");
@@ -352,6 +352,8 @@ fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
     for (combo, desc) in [
         ("Super", "Open Arc Burst Dock"),
         ("Super + Space", "Open Universal Launcher"),
+        ("Super + Alt + S", "Open Window Snap Zones"),
+        ("Super + Ctrl + K", "Toggle On-Screen Keyboard"),
         ("Super + Shift + V", "Open Clipboard History"),
         ("Print", "Screenshot & Screen Recording"),
     ] {

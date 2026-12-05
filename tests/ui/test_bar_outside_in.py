@@ -558,7 +558,7 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
     with running_bar(implementation, tmp_path, before=start_pipewire) as drive:
         assert wait(lambda: drive.item("Vol 100%") is not None)
         item = open_item(drive, "Vol")
-        assert wait(lambda: flyout_box(drive) is not None and "Test sink" in " ".join(rows(drive)))
+        assert wait(lambda: flyout_box(drive) is not None and "Test Sink" in " ".join(rows(drive)))
         box = flyout_box(drive)
         assert box is not None
         expected_left = max(EDGE_GAP, min(item["x"], WIDTH - box[2] - EDGE_GAP))
@@ -567,13 +567,13 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         say(
             results,
             "outputs and inputs are listed without redundant mute action rows",
-            any("Test sink" in r for r in listed)
-            and any("Test microphone" in r for r in listed)
+            any("Test Sink" in r for r in listed)
+            and any("Test Microphone" in r for r in listed)
             and "Mute output" not in listed
             and "Mute microphone" not in listed,
         )
         selected = [str(n["name"]) for n in flyout_nodes(drive, "list item") if n["selected"]]
-        say(results, "it starts on the current output", any("Test sink" in s for s in selected))
+        say(results, "it starts on the current output", any("Test Sink" in s for s in selected))
         sliders = sorted(str(n["name"]) for n in flyout_nodes(drive, "slider"))
         say(results, "the sliders show the defaults' volumes", sliders == ["Microphone", "Output"])
         say(results, "nothing in it is GTK's blue: sliders, focus and selection use the theme", blue_pixels(drive) == 0)
@@ -581,13 +581,13 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         filtered = lambda: rows(drive) and all("mic" in r.lower() for r in rows(drive))  # noqa: E731
         say(results, "typing filters the rows", wait(filtered))
         drive.keys("BackSpace", "BackSpace", "BackSpace")
-        assert wait(lambda: any(LONG_OUTPUT[:12] in r for r in rows(drive)))  # the second sink
+        assert wait(lambda: any("A Sound Card" in r for r in rows(drive)))  # the second sink
         drive.pointer(*in_flyout(drive, flyout_nodes(drive, "entry")[0]))  # the pointer comes into the flyout
         say(results, "the pointer coming in leaves it open", stays_open(drive))
         heading = next(n for n in flyout_nodes(drive, "label") if n["name"] == "Sound")
         drive.click(*in_flyout(drive, heading))
         say(results, "a click on its heading leaves it open", stays_open(drive))
-        second = next(n for n in flyout_nodes(drive, "list item") if LONG_OUTPUT[:12] in str(n["name"]))
+        second = next(n for n in flyout_nodes(drive, "list item") if "A Sound Card" in str(n["name"]))
         click_in_flyout(drive, second)
         say(results, "choosing a row closes the flyout", wait(lambda: flyout_box(drive) is None))
         chosen = lambda: '"test-sink-2"' in metadata(drive, "default.configured.audio.sink")  # noqa: E731
@@ -643,7 +643,7 @@ def test_the_sound_flyout(implementation: str, tmp_path: Path) -> None:
         )
         say(results, "clicking it again unmutes and snaps the slider back to its prior level", wait(restored))
         make_default(drive, "test-sink")  # changed elsewhere (another program, the volume keys)
-        say(results, "an open flyout follows changes made elsewhere", wait(lambda: marked(drive, "Test sink")))
+        say(results, "an open flyout follows changes made elsewhere", wait(lambda: marked(drive, "Test Sink")))
         drive.keys("Escape")
         say(results, "Esc closes it", wait(lambda: flyout_box(drive) is None))
         open_item(drive, "Vol")

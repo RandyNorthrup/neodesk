@@ -21,7 +21,7 @@ def test_emoji_picker_opens_switches_categories_searches_picks_and_closes(tmp_pa
         assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
 
         assert shell.request("emoji") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Search emoji")))
+        assert wait_for(lambda: bool(shell.showing("Search Emoji")))
         assert wait_for(lambda: bool(shell.showing("😀", "button")))
 
         # Switch to Symbols category and verify math/arrow glyphs appear.
@@ -30,15 +30,15 @@ def test_emoji_picker_opens_switches_categories_searches_picks_and_closes(tmp_pa
 
         # Clicking an item copies it, records it in emoji-recent.json, and closes the picker.
         shell.act("→", "button")
-        assert wait_for(lambda: not shell.showing("Search emoji"))
+        assert wait_for(lambda: not shell.showing("Search Emoji"))
 
         assert recent_file.exists(), "recent emoji persisted to XDG_STATE_HOME"
         assert "→" in recent_file.read_text(encoding="utf-8")
 
         # Re-open and switch to Recent to verify the arrow is remembered; Escape closes cleanly.
         assert shell.request("emoji") == {"open": True}
-        assert wait_for(lambda: bool(shell.showing("Search emoji")))
+        assert wait_for(lambda: bool(shell.showing("Search Emoji")))
         shell.act("Recent", "toggle button")
         assert wait_for(lambda: bool(shell.showing("→", "button")))
         shell.key("Escape")
-        assert wait_for(lambda: not shell.showing("Search emoji"))
+        assert wait_for(lambda: not shell.showing("Search Emoji"))
