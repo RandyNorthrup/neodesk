@@ -453,7 +453,7 @@ def home(c: Check) -> None:
     c.font("drive name", name, "home-drive-name-size", "home-drive-name-weight")
     c.font("drive space", space, "home-drive-space-size")
     c.text("drive name", name, "ButtonForeground")
-    c.size("drive bar (WinUI ProgressBarMinHeight)", bar.h, 3)
+    c.size("drive bar (Windows 11 capacity bar height)", bar.h, 14)
     c.size("cards' margin", card.x - s.one("explorer-home").x, c.spec.sides("ExpanderContentPadding")[3])
     c.fill("drive card", card, (-10, 6), VIEW, "home-card-background")
 

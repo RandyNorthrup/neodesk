@@ -28,6 +28,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 - Native session idle manager (`neodesk_services::idle`, `neodesk_shell::idle::IdleManager`) replacing `hypridle`: tracks idle timeouts via Wayland `ext-idle-notify-v1`, respects `systemd-logind` `BlockInhibited` inhibitors (including `keep-awake.service`), holds a `"sleep"` `"delay"` inhibitor to lock before suspend via `PrepareForSleep` + `hyprland-lock-notify-v1`, spawns `neodesk-lock` on `Session.Lock`, drives Hyprland DPMS via Lua table dispatchers, and live-reloads `$XDG_CONFIG_HOME/neodesk/idle.toml`.
 
 ### Changed
+- Styled File Explorer Home drive capacity bars to match Windows 11 `explorer.exe` (14 px height, 1 px border, recessed dark/light track, `#26A0DA` blue fill turning `#DA2626` critical red at ≥90%).
 - Bar Wi-Fi flyout now includes **Connect to hidden network…** (also triggered when clicking a `(hidden network)` AP), fixes WPA2/WPA3 transition compatibility with `iwd`, reports activation failures immediately instead of waiting 30 seconds, and filters machine-internal links (e.g. Apple T2 Bridge) out of the bar's displayed network state.
 - Removed redundant bottom `Mute output` / `Mute microphone` action rows from the Sound flyout now that the speaker and microphone slider icons toggle mute directly.
 - Renamed desktop entries and window titles to clean names (`Settings`, `Task Manager`, `Notes`, `Calculator`) and shipped an original Windows 11 `explorer.exe`-style icon (`org.neodesk.FileExplorer.svg`) for File Explorer.
