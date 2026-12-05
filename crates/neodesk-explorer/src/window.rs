@@ -1605,6 +1605,11 @@ impl Window {
                     item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
                     layout.append_item(&item);
                 }
+                let split_section = gio::Menu::new();
+                let split_item = gio::MenuItem::new(Some("Split pane"), Some("win.toggle-split"));
+                split_item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
+                split_section.append_item(&split_item);
+                layout.append_section(None, &split_section);
                 let view = gio::Menu::new();
                 view.append_item(&submenu(strings::LAYOUT, &icons::name("glyph.viewall"), &layout));
                 view.append_item(&submenu(
@@ -1612,9 +1617,6 @@ impl Window {
                     &icons::layered("Sorting"),
                     &crate::chrome::sort_by_menu(),
                 ));
-                let split_item = gio::MenuItem::new(Some("Split pane"), Some("win.toggle-split"));
-                split_item.set_attribute_value(menu::CHECK, Some(&menu::TOGGLE.to_variant()));
-                view.append_item(&split_item);
                 view.append(Some(strings::REFRESH), Some("win.refresh"));
                 menu.append_section(None, &view);
                 let new = new_menu();
