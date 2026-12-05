@@ -1,0 +1,1002 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Backend catalog, search, details, updates, and install/remove operations for **App Store**.
+//!
+//! Queries Arch official repositories (`pacman`) and optional Flatpak installations without requiring root for
+//! discovery or search. Privileged Arch package installs and removals run exclusively through
+//! `/usr/lib/neodesk/neodesk-helper` via `pkexec` with validated package names and zero shell execution.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::process::Command;
+use std::time::Duration;
+
+use neodesk_core::helper::{self, HelperError, PROTECTED, StatusRunner};
+use neodesk_core::process;
+
+/// System `pacman` binary.
+pub const PACMAN: &str = "/usr/bin/pacman";
+/// System `checkupdates` binary (`pacman-contrib`, non-root update check).
+pub const CHECKUPDATES: &str = "/usr/bin/checkupdates";
+/// Optional `flatpak` binary.
+pub const FLATPAK: &str = "/usr/bin/flatpak";
+/// Timeout for read-only repository queries.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(20);
+/// Maximum number of live search results displayed at once.
+const MAX_SEARCH_RESULTS: usize = 80;
+/// Maximum allowed package name length (matches `neodesk-helper`).
+const MAX_PACKAGE_LEN: usize = 128;
+
+/// Sidebar browse categories in App Store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    /// Hand-picked popular desktop applications across all categories.
+    Featured,
+    /// Web browsers and communication apps.
+    Internet,
+    /// Office suites, notes, PDFs, email, and personal productivity.
+    Productivity,
+    /// Video players, audio editors, streaming, and media creation.
+    Media,
+    /// Image editors, vector design, 3D modeling, and digital painting.
+    Graphics,
+    /// Code editors, terminals, IDEs, and developer tools.
+    Development,
+    /// Native Linux games, launchers, and emulators.
+    Gaming,
+    /// System utilities, password managers, disk tools, and monitors.
+    Utilities,
+    /// All explicitly installed user packages & Flatpak apps.
+    Installed,
+    /// Pending Arch repository updates.
+    Updates,
+}
+
+impl Category {
+    /// Discover categories shown under `DISCOVER` in the sidebar.
+    pub const DISCOVER: [Self; 8] = [
+        Self::Featured,
+        Self::Internet,
+        Self::Productivity,
+        Self::Media,
+        Self::Graphics,
+        Self::Development,
+        Self::Gaming,
+        Self::Utilities,
+    ];
+
+    /// Display label in the sidebar and page header.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Featured => "Featured",
+            Self::Internet => "Browsers & Chat",
+            Self::Productivity => "Productivity",
+            Self::Media => "Media & Audio",
+            Self::Graphics => "Graphics & Design",
+            Self::Development => "Development",
+            Self::Gaming => "Gaming",
+            Self::Utilities => "Utilities",
+            Self::Installed => "Installed",
+            Self::Updates => "Updates",
+        }
+    }
+
+    /// Adwaita symbolic icon name for the sidebar row.
+    #[must_use]
+    pub const fn icon_name(self) -> &'static str {
+        match self {
+            Self::Featured => "starred-symbolic",
+            Self::Internet => "web-browser-symbolic",
+            Self::Productivity => "accessories-text-editor-symbolic",
+            Self::Media => "audio-x-generic-symbolic",
+            Self::Graphics => "applications-graphics-symbolic",
+            Self::Development => "utilities-terminal-symbolic",
+            Self::Gaming => "applications-games-symbolic",
+            Self::Utilities => "applications-utilities-symbolic",
+            Self::Installed => "folder-download-symbolic",
+            Self::Updates => "software-update-available-symbolic",
+        }
+    }
+}
+
+/// Package source shown as a badge on cards and detail views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageSource {
+    /// Official Arch Linux repository (`core`, `extra`, `multilib`).
+    ArchRepo,
+    /// Locally built / AUR / foreign Arch package.
+    ArchForeign,
+    /// Flatpak application.
+    Flatpak,
+}
+
+impl PackageSource {
+    /// Short badge text for UI display.
+    #[must_use]
+    pub const fn badge(self) -> &'static str {
+        match self {
+            Self::ArchRepo => "Arch Repo",
+            Self::ArchForeign => "Local / AUR",
+            Self::Flatpak => "Flatpak",
+        }
+    }
+}
+
+/// Curated desktop app metadata enriching raw Arch repository packages.
+#[derive(Debug, Clone, Copy)]
+pub struct CuratedApp {
+    /// Exact Arch repository package name.
+    pub package: &'static str,
+    /// Human-friendly display title.
+    pub title: &'static str,
+    /// Concise one-line tagline shown on cards.
+    pub summary: &'static str,
+    /// Browse category.
+    pub category: Category,
+    /// Whether this app appears in the Featured showcase.
+    pub featured: bool,
+    /// Symbolic fallback icon name when no installed icon matches.
+    pub icon: &'static str,
+}
+
+/// Curated desktop applications across all discover categories.
+pub const CURATED_APPS: &[CuratedApp] = &[
+    // Browsers & Chat
+    CuratedApp {
+        package: "firefox",
+        title: "Firefox",
+        summary: "Fast, privacy-first web browser from Mozilla",
+        category: Category::Internet,
+        featured: true,
+        icon: "web-browser-symbolic",
+    },
+    CuratedApp {
+        package: "chromium",
+        title: "Chromium",
+        summary: "Open-source web browser built for speed and web apps",
+        category: Category::Internet,
+        featured: false,
+        icon: "web-browser-symbolic",
+    },
+    CuratedApp {
+        package: "thunderbird",
+        title: "Thunderbird",
+        summary: "Full-featured desktop email, calendar, and RSS client",
+        category: Category::Internet,
+        featured: false,
+        icon: "mail-unread-symbolic",
+    },
+    CuratedApp {
+        package: "discord",
+        title: "Discord",
+        summary: "Voice, video, and text communication for communities",
+        category: Category::Internet,
+        featured: true,
+        icon: "web-browser-symbolic",
+    },
+    CuratedApp {
+        package: "signal-desktop",
+        title: "Signal",
+        summary: "Private end-to-end encrypted messaging and calls",
+        category: Category::Internet,
+        featured: false,
+        icon: "dialog-password-symbolic",
+    },
+    // Productivity
+    CuratedApp {
+        package: "libreoffice-fresh",
+        title: "LibreOffice",
+        summary: "Complete office suite: Writer, Calc, Impress, and Draw",
+        category: Category::Productivity,
+        featured: true,
+        icon: "document-edit-symbolic",
+    },
+    CuratedApp {
+        package: "obsidian",
+        title: "Obsidian",
+        summary: "Local-first Markdown knowledge base and note graph",
+        category: Category::Productivity,
+        featured: true,
+        icon: "accessories-text-editor-symbolic",
+    },
+    CuratedApp {
+        package: "calibre",
+        title: "Calibre",
+        summary: "E-book library manager, reader, and format converter",
+        category: Category::Productivity,
+        featured: false,
+        icon: "accessories-text-editor-symbolic",
+    },
+    CuratedApp {
+        package: "foliate",
+        title: "Foliate",
+        summary: "Clean GTK e-book reader for EPUB, Mobipocket, and Kindle",
+        category: Category::Productivity,
+        featured: false,
+        icon: "accessories-text-editor-symbolic",
+    },
+    // Media & Audio
+    CuratedApp {
+        package: "vlc",
+        title: "VLC Media Player",
+        summary: "Universal video and audio player for every codec and stream",
+        category: Category::Media,
+        featured: true,
+        icon: "camera-video-symbolic",
+    },
+    CuratedApp {
+        package: "mpv",
+        title: "mpv",
+        summary: "Lightweight hardware-accelerated video player",
+        category: Category::Media,
+        featured: false,
+        icon: "camera-video-symbolic",
+    },
+    CuratedApp {
+        package: "obs-studio",
+        title: "OBS Studio",
+        summary: "Screen recording, compositing, and live broadcasting studio",
+        category: Category::Media,
+        featured: true,
+        icon: "camera-video-symbolic",
+    },
+    CuratedApp {
+        package: "audacity",
+        title: "Audacity",
+        summary: "Multi-track audio recorder, editor, and effects workbench",
+        category: Category::Media,
+        featured: false,
+        icon: "audio-x-generic-symbolic",
+    },
+    CuratedApp {
+        package: "kdenlive",
+        title: "Kdenlive",
+        summary: "Non-linear multi-track video editor with effects and titles",
+        category: Category::Media,
+        featured: false,
+        icon: "camera-video-symbolic",
+    },
+    CuratedApp {
+        package: "handbrake",
+        title: "HandBrake",
+        summary: "Fast open-source video transcoder with device presets",
+        category: Category::Media,
+        featured: false,
+        icon: "camera-video-symbolic",
+    },
+    // Graphics & Design
+    CuratedApp {
+        package: "gimp",
+        title: "GIMP",
+        summary: "Professional raster image editor and photo retouching suite",
+        category: Category::Graphics,
+        featured: true,
+        icon: "applications-graphics-symbolic",
+    },
+    CuratedApp {
+        package: "inkscape",
+        title: "Inkscape",
+        summary: "Precision SVG vector illustration and UI design editor",
+        category: Category::Graphics,
+        featured: false,
+        icon: "applications-graphics-symbolic",
+    },
+    CuratedApp {
+        package: "blender",
+        title: "Blender",
+        summary: "3D modeling, sculpting, animation, VFX, and rendering suite",
+        category: Category::Graphics,
+        featured: true,
+        icon: "applications-graphics-symbolic",
+    },
+    CuratedApp {
+        package: "krita",
+        title: "Krita",
+        summary: "Digital painting studio with brush engines and animation",
+        category: Category::Graphics,
+        featured: false,
+        icon: "applications-graphics-symbolic",
+    },
+    // Development
+    CuratedApp {
+        package: "code",
+        title: "Code - OSS",
+        summary: "Extensible open-source code editor with integrated terminal",
+        category: Category::Development,
+        featured: true,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
+        package: "zed",
+        title: "Zed",
+        summary: "GPU-accelerated Rust code editor built for high performance",
+        category: Category::Development,
+        featured: true,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
+        package: "neovim",
+        title: "Neovim",
+        summary: "Hyperextensible modal text editor with Lua and LSP support",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
+        package: "kitty",
+        title: "Kitty",
+        summary: "Fast GPU-rendered Wayland terminal emulator with tabs",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    // Gaming
+    CuratedApp {
+        package: "steam",
+        title: "Steam",
+        summary: "PC gaming platform with Proton compatibility layer",
+        category: Category::Gaming,
+        featured: true,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "lutris",
+        title: "Lutris",
+        summary: "Unified open gaming platform for Linux, Wine, and retro titles",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "mgba-qt",
+        title: "mGBA",
+        summary: "Accurate Game Boy Advance, Game Boy, and GBC emulator",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    // Utilities
+    CuratedApp {
+        package: "bitwarden",
+        title: "Bitwarden",
+        summary: "Open-source cross-platform password and passkey manager",
+        category: Category::Utilities,
+        featured: true,
+        icon: "dialog-password-symbolic",
+    },
+    CuratedApp {
+        package: "keepassxc",
+        title: "KeePassXC",
+        summary: "Offline encrypted password database with auto-type",
+        category: Category::Utilities,
+        featured: false,
+        icon: "dialog-password-symbolic",
+    },
+    CuratedApp {
+        package: "gparted",
+        title: "GParted",
+        summary: "Graphical disk partition manager and filesystem editor",
+        category: Category::Utilities,
+        featured: false,
+        icon: "applications-utilities-symbolic",
+    },
+    CuratedApp {
+        package: "btop",
+        title: "btop++",
+        summary: "Interactive terminal resource monitor for CPU, GPU, and disks",
+        category: Category::Utilities,
+        featured: false,
+        icon: "applications-system-symbolic",
+    },
+];
+
+/// Summary item displayed as a card in App Store browse/search/installed views.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppEntry {
+    /// Arch package name or Flatpak application ID.
+    pub package: String,
+    /// Human-friendly display title.
+    pub title: String,
+    /// Short description shown on the card.
+    pub summary: String,
+    /// Repository name (`extra`, `core`, `multilib`, `local`, `flatpak`).
+    pub repo: String,
+    /// Version string.
+    pub version: String,
+    /// Where the package comes from.
+    pub source: PackageSource,
+    /// Whether this package is currently installed.
+    pub installed: bool,
+    /// Whether removing this package is blocked (`PROTECTED`).
+    pub system: bool,
+    /// Icon name (themed symbolic or desktop icon).
+    pub icon: String,
+}
+
+/// Full metadata shown on the App Store detail sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageDetail {
+    /// Underlying card entry.
+    pub entry: AppEntry,
+    /// Download size (e.g. `"68.40 MiB"`), when available.
+    pub download_size: String,
+    /// Installed size (e.g. `"241.15 MiB"`), when available.
+    pub installed_size: String,
+    /// Upstream project URL.
+    pub url: String,
+    /// Licenses string.
+    pub licenses: String,
+    /// Direct runtime dependencies.
+    pub depends_on: Vec<String>,
+    /// Launchable `.desktop` file ID if installed and found.
+    pub desktop_id: Option<String>,
+}
+
+/// A pending package update shown in the `Updates` view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingUpdate {
+    /// Package name.
+    pub package: String,
+    /// Currently installed version.
+    pub old_version: String,
+    /// Available repository version.
+    pub new_version: String,
+}
+
+/// Validate an Arch package name (matching `neodesk-helper`'s strict validation rules).
+#[must_use]
+pub fn valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_PACKAGE_LEN
+        && !name.starts_with('-')
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'@' | b'.' | b'_' | b'+' | b'-'))
+}
+
+/// Parse `pacman -Ss` two-line output blocks into [`AppEntry`] records.
+#[must_use]
+pub fn parse_pacman_search(output: &str, installed_set: &HashSet<String>) -> Vec<AppEntry> {
+    let curated_by_pkg: HashMap<&str, &CuratedApp> = CURATED_APPS.iter().map(|c| (c.package, c)).collect();
+    let lines: Vec<&str> = output.lines().collect();
+    let mut entries = Vec::new();
+    let mut idx = 0;
+    while idx < lines.len() {
+        let header = lines[idx];
+        if header.starts_with(' ') || header.starts_with('\t') || header.is_empty() {
+            idx += 1;
+            continue;
+        }
+        let desc = lines.get(idx + 1).map_or("", |l| l.trim());
+        if let Some((repo_pkg, rest)) = header.split_once(' ')
+            && let Some((repo, pkg)) = repo_pkg.split_once('/')
+        {
+            let mut parts = rest.split_whitespace();
+            let version = parts.next().unwrap_or("").to_owned();
+            let installed = installed_set.contains(pkg) || rest.contains("[installed");
+            let curated = curated_by_pkg.get(pkg).copied();
+            let title = curated.map_or_else(|| friendly_title(pkg), |c| c.title.to_owned());
+            let summary = if desc.is_empty() {
+                curated.map_or_else(String::new, |c| c.summary.to_owned())
+            } else {
+                desc.to_owned()
+            };
+            let icon = curated.map_or("package-x-generic-symbolic", |c| c.icon).to_owned();
+            entries.push(AppEntry {
+                package: pkg.to_owned(),
+                title,
+                summary,
+                repo: repo.to_owned(),
+                version,
+                source: PackageSource::ArchRepo,
+                installed,
+                system: PROTECTED.contains(&pkg),
+                icon,
+            });
+            idx += 2;
+            continue;
+        }
+        idx += 1;
+    }
+    entries
+}
+
+/// Parse `pacman -Si` or `pacman -Qi` key/value text into a map of field name -> value.
+#[must_use]
+pub fn parse_pacman_info(output: &str) -> BTreeMap<String, String> {
+    let mut fields: BTreeMap<String, String> = BTreeMap::new();
+    let mut last_key: Option<String> = None;
+    for line in output.lines() {
+        if line.trim().is_empty() {
+            if !fields.is_empty() {
+                break;
+            }
+            continue;
+        }
+        if line.starts_with("  ") {
+            if let Some(key) = &last_key
+                && let Some(val) = fields.get_mut(key)
+            {
+                val.push(' ');
+                val.push_str(line.trim());
+            }
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_owned();
+            fields.insert(key.clone(), v.trim().to_owned());
+            last_key = Some(key);
+        }
+    }
+    fields
+}
+
+/// Parse `checkupdates` or `pacman -Qu` output (`pkg old -> new`).
+#[must_use]
+pub fn parse_updates(output: &str) -> Vec<PendingUpdate> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            match parts.as_slice() {
+                [pkg, old_v, "->", new_v, ..] => Some(PendingUpdate {
+                    package: (*pkg).to_owned(),
+                    old_version: (*old_v).to_owned(),
+                    new_version: (*new_v).to_owned(),
+                }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Convert a package slug into a clean title when no curated title exists.
+#[must_use]
+pub fn friendly_title(package: &str) -> String {
+    package
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn run_query(command: &[&str]) -> Result<String, String> {
+    let argv: Vec<String> = command.iter().map(|s| (*s).to_owned()).collect();
+    process::run(&argv, QUERY_TIMEOUT).map(|out| out.stdout).map_err(|err| err.python_message(&argv, QUERY_TIMEOUT))
+}
+
+/// Snapshot of installed packages and available repo packages for fast local filtering.
+#[derive(Debug, Clone, Default)]
+pub struct RepoIndex {
+    /// Installed package name -> version.
+    pub installed: HashMap<String, String>,
+    /// Foreign (AUR / local) installed package names.
+    pub foreign: HashSet<String>,
+    /// Available repository package name -> repository name (`core`/`extra`/`multilib`).
+    pub available: HashMap<String, String>,
+}
+
+impl RepoIndex {
+    /// Load current installed and repository package indices via `pacman`.
+    #[must_use]
+    pub fn load() -> Self {
+        let mut index = Self::default();
+        if let Ok(out) = run_query(&[PACMAN, "-Q"]) {
+            for line in out.lines() {
+                if let Some((pkg, ver)) = line.split_once(' ') {
+                    index.installed.insert(pkg.trim().to_owned(), ver.trim().to_owned());
+                }
+            }
+        }
+        if let Ok(out) = run_query(&[PACMAN, "-Qqm"]) {
+            for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                index.foreign.insert(line.to_owned());
+            }
+        }
+        if let Ok(out) = run_query(&[PACMAN, "-Sl"]) {
+            for line in out.lines() {
+                let mut parts = line.split_whitespace();
+                if let (Some(repo), Some(pkg)) = (parts.next(), parts.next()) {
+                    index.available.entry(pkg.to_owned()).or_insert_with(|| repo.to_owned());
+                }
+            }
+        }
+        index
+    }
+
+    /// Build the curated apps list for `category`, filtered to apps present in the machine's enabled repos or installed.
+    #[must_use]
+    pub fn curated_for(&self, category: Category) -> Vec<AppEntry> {
+        CURATED_APPS
+            .iter()
+            .filter(|app| match category {
+                Category::Featured => app.featured,
+                other => app.category == other,
+            })
+            .filter(|app| {
+                self.available.is_empty()
+                    || self.available.contains_key(app.package)
+                    || self.installed.contains_key(app.package)
+            })
+            .map(|app| {
+                let installed = self.installed.contains_key(app.package);
+                let version = self.installed.get(app.package).cloned().unwrap_or_default();
+                let repo = self.available.get(app.package).cloned().unwrap_or_else(|| "extra".to_owned());
+                let source = if self.foreign.contains(app.package) && !self.available.contains_key(app.package) {
+                    PackageSource::ArchForeign
+                } else {
+                    PackageSource::ArchRepo
+                };
+                AppEntry {
+                    package: app.package.to_owned(),
+                    title: app.title.to_owned(),
+                    summary: app.summary.to_owned(),
+                    repo,
+                    version,
+                    source,
+                    installed,
+                    system: PROTECTED.contains(&app.package),
+                    icon: app.icon.to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    /// Explicitly installed user packages (`pacman -Qe`) enriched with curated titles/icons, plus installed Flatpaks.
+    #[must_use]
+    pub fn list_installed(&self) -> Vec<AppEntry> {
+        let curated_by_pkg: HashMap<&str, &CuratedApp> = CURATED_APPS.iter().map(|c| (c.package, c)).collect();
+        let mut entries = Vec::new();
+        if let Ok(out) = run_query(&[PACMAN, "-Qe"]) {
+            for line in out.lines() {
+                let Some((pkg, ver)) = line.split_once(' ') else { continue };
+                let pkg = pkg.trim();
+                let curated = curated_by_pkg.get(pkg).copied();
+                let is_foreign = self.foreign.contains(pkg);
+                let repo = self
+                    .available
+                    .get(pkg)
+                    .cloned()
+                    .unwrap_or_else(|| if is_foreign { "local".to_owned() } else { "extra".to_owned() });
+                entries.push(AppEntry {
+                    package: pkg.to_owned(),
+                    title: curated.map_or_else(|| friendly_title(pkg), |c| c.title.to_owned()),
+                    summary: curated.map_or_else(|| format!("Installed package ({repo})"), |c| c.summary.to_owned()),
+                    repo,
+                    version: ver.trim().to_owned(),
+                    source: if is_foreign { PackageSource::ArchForeign } else { PackageSource::ArchRepo },
+                    installed: true,
+                    system: PROTECTED.contains(&pkg),
+                    icon: curated.map_or("package-x-generic-symbolic", |c| c.icon).to_owned(),
+                });
+            }
+        }
+        // Include Flatpak apps when flatpak is installed.
+        if let Ok(out) = run_query(&[FLATPAK, "list", "--app", "--columns=application,name,version,description"]) {
+            for line in out.lines().filter(|l| !l.trim().is_empty()) {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if let Some(&app_id) = cols.first().filter(|id| !id.is_empty()) {
+                    let title = cols.get(1).copied().filter(|s| !s.is_empty()).unwrap_or(app_id);
+                    let version = cols.get(2).copied().unwrap_or("");
+                    let summary = cols.get(3).copied().unwrap_or("Flatpak application");
+                    entries.push(AppEntry {
+                        package: app_id.to_owned(),
+                        title: title.to_owned(),
+                        summary: summary.to_owned(),
+                        repo: "flatpak".to_owned(),
+                        version: version.to_owned(),
+                        source: PackageSource::Flatpak,
+                        installed: true,
+                        system: false,
+                        icon: "package-x-generic-symbolic".to_owned(),
+                    });
+                }
+            }
+        }
+        // Curated desktop apps first, then alphabetical.
+        entries.sort_by_key(|e| (!curated_by_pkg.contains_key(e.package.as_str()), e.title.to_lowercase()));
+        entries
+    }
+}
+
+/// Live search across Arch official repositories (`pacman -Ss`).
+#[must_use]
+pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return index.curated_for(Category::Featured);
+    }
+    let installed_set: HashSet<String> = index.installed.keys().cloned().collect();
+    let terms: Vec<&str> = trimmed.split_whitespace().collect();
+    let mut argv = vec![PACMAN.to_owned(), "-Ss".to_owned(), "--".to_owned()];
+    argv.extend(terms.iter().map(|t| (*t).to_owned()));
+    let mut results =
+        process::run(&argv, QUERY_TIMEOUT).map_or_default(|out| parse_pacman_search(&out.stdout, &installed_set));
+
+    let needle = trimmed.to_lowercase();
+    let curated_set: HashSet<&str> = CURATED_APPS.iter().map(|c| c.package).collect();
+    // Prioritize exact package name match, then prefix match, then curated apps, then alphabetical.
+    results.sort_by_key(|e| {
+        let pkg_lower = e.package.to_lowercase();
+        let title_lower = e.title.to_lowercase();
+        let exact = pkg_lower == needle || title_lower == needle;
+        let prefix = pkg_lower.starts_with(&needle) || title_lower.starts_with(&needle);
+        let curated = curated_set.contains(e.package.as_str());
+        (!exact, !prefix, !curated, !e.installed, pkg_lower)
+    });
+    results.truncate(MAX_SEARCH_RESULTS);
+    results
+}
+
+/// Inspect full package metadata (`pacman -Si` / `-Qi`) and find a launchable `.desktop` ID if installed.
+#[must_use]
+pub fn load_detail(entry: &AppEntry) -> PackageDetail {
+    let mut detail = PackageDetail {
+        entry: entry.clone(),
+        download_size: String::new(),
+        installed_size: String::new(),
+        url: String::new(),
+        licenses: String::new(),
+        depends_on: Vec::new(),
+        desktop_id: None,
+    };
+    if entry.source == PackageSource::Flatpak {
+        detail.desktop_id = Some(format!("{}.desktop", entry.package));
+        return detail;
+    }
+    let info_out = if entry.installed {
+        run_query(&[PACMAN, "-Qi", "--", &entry.package]).or_else(|_| run_query(&[PACMAN, "-Si", "--", &entry.package]))
+    } else {
+        run_query(&[PACMAN, "-Si", "--", &entry.package])
+    };
+    if let Ok(text) = info_out {
+        let fields = parse_pacman_info(&text);
+        if let Some(v) = fields.get("Version").filter(|s| !s.is_empty()) {
+            detail.entry.version.clone_from(v);
+        }
+        if let Some(d) = fields.get("Description").filter(|s| !s.is_empty()) {
+            detail.entry.summary.clone_from(d);
+        }
+        if let Some(r) = fields.get("Repository").filter(|s| !s.is_empty()) {
+            detail.entry.repo.clone_from(r);
+        }
+        detail.download_size = fields.get("Download Size").cloned().unwrap_or_default();
+        detail.installed_size = fields.get("Installed Size").cloned().unwrap_or_default();
+        detail.url = fields.get("URL").cloned().unwrap_or_default();
+        detail.licenses = fields.get("Licenses").cloned().unwrap_or_default();
+        if let Some(deps) = fields.get("Depends On")
+            && deps != "None"
+        {
+            detail.depends_on = deps.split_whitespace().map(str::to_owned).collect();
+        }
+    }
+    if entry.installed {
+        detail.desktop_id = find_desktop_id(&entry.package);
+    }
+    detail
+}
+
+/// Find the first `.desktop` file owned by `package` under `/usr/share/applications/`.
+#[must_use]
+pub fn find_desktop_id(package: &str) -> Option<String> {
+    if !valid_package_name(package) {
+        return None;
+    }
+    let out = run_query(&[PACMAN, "-Qlq", "--", package]).ok()?;
+    out.lines()
+        .find(|line| line.starts_with("/usr/share/applications/") && line.ends_with(".desktop"))
+        .and_then(|path| path.rsplit('/').next())
+        .map(str::to_owned)
+}
+
+/// Check pending Arch Linux package updates without requiring root.
+#[must_use]
+pub fn check_updates() -> Vec<PendingUpdate> {
+    if let Ok(out) = Command::new(CHECKUPDATES).output() {
+        if out.status.success() {
+            return parse_updates(&String::from_utf8_lossy(&out.stdout));
+        }
+        if out.status.code() == Some(2) {
+            return Vec::new();
+        }
+    }
+    if let Ok(out) = Command::new(PACMAN).arg("-Qu").output()
+        && out.status.success()
+    {
+        return parse_updates(&String::from_utf8_lossy(&out.stdout));
+    }
+    Vec::new()
+}
+
+/// Install a package safely via `neodesk-helper` (Arch) or `flatpak`.
+///
+/// # Errors
+/// Invalid package name, administrator cancelled authentication, or package manager error.
+pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
+    if entry.source == PackageSource::Flatpak {
+        let argv = vec![
+            FLATPAK.to_owned(),
+            "install".to_owned(),
+            "--noninteractive".to_owned(),
+            "-y".to_owned(),
+            "--".to_owned(),
+            entry.package.clone(),
+        ];
+        let (code, out) = run(&argv)?;
+        return if code == 0 { Ok(()) } else { Err(format!("{} could not be installed: {}", entry.title, out.trim())) };
+    }
+    if !valid_package_name(&entry.package) {
+        return Err(format!("'{}' is not a valid package name", entry.package));
+    }
+    helper::ask(&["install-package", &entry.package], &format!("{} could not be installed", entry.title), run)
+        .map_err(|HelperError(msg)| msg)
+}
+
+/// Uninstall a package safely via `neodesk-helper` (Arch) or `flatpak`.
+///
+/// # Errors
+/// Protected system package, invalid package name, cancelled authentication, or package manager error.
+pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
+    if entry.system || PROTECTED.contains(&entry.package.as_str()) {
+        return Err(format!("{} is protected and cannot be uninstalled", entry.title));
+    }
+    if entry.source == PackageSource::Flatpak {
+        let argv = vec![
+            FLATPAK.to_owned(),
+            "uninstall".to_owned(),
+            "--noninteractive".to_owned(),
+            "-y".to_owned(),
+            "--".to_owned(),
+            entry.package.clone(),
+        ];
+        let (code, out) = run(&argv)?;
+        return if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("{} could not be uninstalled: {}", entry.title, out.trim()))
+        };
+    }
+    if !valid_package_name(&entry.package) {
+        return Err(format!("'{}' is not a valid package name", entry.package));
+    }
+    helper::ask(&["remove-package", &entry.package], &format!("{} could not be uninstalled", entry.title), run)
+        .map_err(|HelperError(msg)| msg)
+}
+
+/// Launch interactive system update (`sudo pacman -Syu`) inside the user's terminal.
+///
+/// # Errors
+/// No supported terminal emulator could be spawned.
+pub fn launch_system_update() -> Result<(), String> {
+    for (term, args) in [
+        ("foot", &["--title", "App Store — System Update", "-e", "sudo", "pacman", "-Syu"][..]),
+        ("kitty", &["--title", "App Store — System Update", "sudo", "pacman", "-Syu"][..]),
+        ("alacritty", &["--title", "App Store — System Update", "-e", "sudo", "pacman", "-Syu"][..]),
+    ] {
+        let mut argv = vec![term.to_owned()];
+        argv.extend(args.iter().map(|s| (*s).to_owned()));
+        if neodesk_core::launching::spawn_here(&argv).is_ok() {
+            return Ok(());
+        }
+    }
+    Err("could not open a terminal for system updates".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_package_names_reject_hostile_inputs() {
+        assert!(valid_package_name("firefox"));
+        assert!(valid_package_name("libreoffice-fresh"));
+        assert!(valid_package_name("g++_1.2@foo"));
+        for bad in ["", "-Syu", ".hidden", "Firefox", "foo;rm", "../etc", "a b"] {
+            assert!(!valid_package_name(bad), "expected {bad:?} to be rejected");
+        }
+    }
+
+    #[test]
+    fn pacman_search_parser_extracts_repo_version_installed_and_description() {
+        let sample = "\
+extra/firefox 134.0-1 [installed]
+    Fast, Private & Safe Web Browser
+extra/firefox-developer-edition 135.0b1-1
+    Developer Edition of the popular Firefox web browser
+";
+        let installed = HashSet::from(["firefox".to_owned()]);
+        let items = parse_pacman_search(sample, &installed);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].package, "firefox");
+        assert_eq!(items[0].title, "Firefox");
+        assert_eq!(items[0].repo, "extra");
+        assert_eq!(items[0].version, "134.0-1");
+        assert!(items[0].installed);
+        assert_eq!(items[0].summary, "Fast, Private & Safe Web Browser");
+
+        assert_eq!(items[1].package, "firefox-developer-edition");
+        assert_eq!(items[1].title, "Firefox Developer Edition");
+        assert!(!items[1].installed);
+    }
+
+    #[test]
+    fn pacman_info_and_updates_parsers_handle_multiline_and_standard_fields() {
+        let info = "\
+Repository      : extra
+Name            : vlc
+Version         : 3.0.21-5
+Description     : Multi-platform MPEG, VCD/DVD, and DivX player
+URL             : https://www.videolan.org/vlc/
+Licenses        : GPL-2.0-or-later  LGPL-2.1-or-later
+Depends On      : a52dec  ffmpeg
+                  qt5-base  zlib
+Download Size   : 12.40 MiB
+Installed Size  : 61.12 MiB
+";
+        let fields = parse_pacman_info(info);
+        assert_eq!(fields.get("Version").map(String::as_str), Some("3.0.21-5"));
+        assert_eq!(fields.get("Download Size").map(String::as_str), Some("12.40 MiB"));
+        assert_eq!(fields.get("Depends On").map(String::as_str), Some("a52dec  ffmpeg qt5-base  zlib"));
+
+        let updates = parse_updates("firefox 133.0-1 -> 134.0-1\nvlc 3.0.20-1 -> 3.0.21-5\nbad line\n");
+        assert_eq!(
+            updates,
+            vec![
+                PendingUpdate {
+                    package: "firefox".to_owned(),
+                    old_version: "133.0-1".to_owned(),
+                    new_version: "134.0-1".to_owned(),
+                },
+                PendingUpdate {
+                    package: "vlc".to_owned(),
+                    old_version: "3.0.20-1".to_owned(),
+                    new_version: "3.0.21-5".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn install_and_remove_enforce_validation_and_protected_guards() {
+        let mut recorded: Vec<Vec<String>> = Vec::new();
+        let entry = AppEntry {
+            package: "firefox".to_owned(),
+            title: "Firefox".to_owned(),
+            summary: String::new(),
+            repo: "extra".to_owned(),
+            version: "134.0".to_owned(),
+            source: PackageSource::ArchRepo,
+            installed: false,
+            system: false,
+            icon: "web-browser-symbolic".to_owned(),
+        };
+        let calls = std::cell::RefCell::new(Vec::new());
+        let ok_runner = |argv: &[String]| {
+            calls.borrow_mut().push(argv.to_vec());
+            Ok((0, String::new()))
+        };
+        assert_eq!(install_package(&entry, &ok_runner), Ok(()));
+        assert_eq!(
+            calls.borrow().last().map(Vec::as_slice),
+            Some([helper::PKEXEC, helper::HELPER, "install-package", "firefox"].map(str::to_owned).as_slice())
+        );
+
+        let protected = AppEntry { package: "systemd".to_owned(), title: "Systemd".to_owned(), system: true, ..entry };
+        let err = remove_package(&protected, &ok_runner).unwrap_err();
+        assert!(err.contains("protected"), "{err}");
+
+        let hostile = AppEntry { package: "foo;rm".to_owned(), ..protected };
+        assert!(install_package(&hostile, &ok_runner).is_err());
+        recorded.extend(calls.into_inner());
+        assert_eq!(recorded.len(), 1);
+    }
+}

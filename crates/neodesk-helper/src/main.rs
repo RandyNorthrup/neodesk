@@ -345,6 +345,16 @@ fn sddm_background(path_text: &str, env: &Environment<'_>) -> Result<(), HelperE
     Ok(())
 }
 
+fn install_package(name: &str, env: &mut Environment<'_>) -> Result<i32, HelperError> {
+    if !valid_package_name(name) {
+        return Err(HelperError::Refused(format!("'{name}' is not a valid package name")));
+    }
+    if (env.run)(&[PACMAN, "-Si", "--", name]) != 0 {
+        return Err(HelperError::Refused(format!("{name} was not found in the configured repositories")));
+    }
+    Ok((env.run)(&[PACMAN, "-S", "--noconfirm", "--needed", "--", name]))
+}
+
 fn remove_package(name: &str, env: &mut Environment<'_>) -> Result<i32, HelperError> {
     if !valid_package_name(name) {
         return Err(HelperError::Refused(format!("'{name}' is not a valid package name")));
@@ -530,6 +540,7 @@ fn service(action: &str, unit: &str, env: &mut Environment<'_>) -> Result<(), He
 fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperError> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["install-package", name] => Ok(if install_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["remove-package", name] => Ok(if remove_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["sddm-theme", from_key, to_key] => {
             sddm_theme(from_key, to_key, env)?;
@@ -638,6 +649,29 @@ mod tests {
         for hostile in ["systemd", "gimp; rm -rf /", "-Rdd", "../x", "Gimp", "a b", ""] {
             let before = calls.borrow().len();
             assert_eq!(run_with(&words(&["remove-package", hostile]), &mut env), EXIT_REFUSED, "{hostile}");
+            assert_eq!(calls.borrow().len(), before, "hostile name {hostile} must not invoke pacman");
+        }
+    }
+
+    #[test]
+    fn install_package_validates_names_and_checks_repo_before_installing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            i32::from(argv.get(1) == Some(&"-Si") && argv.get(3) == Some(&"nonexistent-pkg"))
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["install-package", "firefox"]), &mut env), EXIT_OK);
+        assert_eq!(
+            calls.borrow().last().map(Vec::as_slice),
+            Some([PACMAN, "-S", "--noconfirm", "--needed", "--", "firefox"].map(str::to_owned).as_slice())
+        );
+        assert_eq!(run_with(&words(&["install-package", "nonexistent-pkg"]), &mut env), EXIT_REFUSED);
+        for hostile in ["firefox; rm -rf /", "-Syu", "../x", "Firefox", "a b", ""] {
+            let before = calls.borrow().len();
+            assert_eq!(run_with(&words(&["install-package", hostile]), &mut env), EXIT_REFUSED, "{hostile}");
             assert_eq!(calls.borrow().len(), before, "hostile name {hostile} must not invoke pacman");
         }
     }

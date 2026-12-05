@@ -1390,6 +1390,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-store"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "pango",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-test-glass"
 version = "0.1.0-dev.0"
 

@@ -7626,6 +7626,80 @@
       "ok": true,
       "seconds": 1.4,
       "source_revision": "0b0d40b7818ad09039a84fae2d06b4292a3e847e+uncommitted"
+    },
+    "helper-install-package-validation": {
+      "name": "helper-install-package-validation",
+      "claim": "neodesk-helper install-package refuses hostile package names and packages absent from configured repos",
+      "path": "crates/neodesk-helper/src/main.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-helper",
+        "--locked",
+        "--bin",
+        "neodesk-helper"
+      ],
+      "expected": "install_package_validates_names_and_checks_repo_before_installing",
+      "baseline_exit": 0,
+      "mutated_sha256": "f1e665fd89f8a3cf10009f1a75f32b7c3e85c27ea632569fefbc0e0f9cd6ae83",
+      "mutated_exit": 101,
+      "observed": "install_package_validates_names_and_checks_repo_before_installing",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 92.1,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "store-search-parser": {
+      "name": "store-search-parser",
+      "claim": "App Store pacman -Ss parser extracts repository, package, version, installed flag, and description",
+      "path": "crates/neodesk-store/src/catalog.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-store",
+        "--locked",
+        "--bin",
+        "neodesk-store",
+        "catalog::tests"
+      ],
+      "expected": "pacman_search_parser_extracts_repo_version_installed_and_description",
+      "baseline_exit": 0,
+      "mutated_sha256": "7767e50edefdc7141eac0dd4a8773df0c882be5efb2426bf8e267bbcaae1bbb4",
+      "mutated_exit": 101,
+      "observed": "pacman_search_parser_extracts_repo_version_installed_and_description",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 129.7,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
+    },
+    "store-protected-guard": {
+      "name": "store-protected-guard",
+      "claim": "App Store refuses to uninstall protected system packages before invoking pkexec",
+      "path": "crates/neodesk-store/src/catalog.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-store",
+        "--locked",
+        "--bin",
+        "neodesk-store",
+        "catalog::tests"
+      ],
+      "expected": "install_and_remove_enforce_validation_and_protected_guards",
+      "baseline_exit": 0,
+      "mutated_sha256": "9e65b3da2fbe76ee3c85ce42d49ac4c706e12030825283792336509fb99033a6",
+      "mutated_exit": 101,
+      "observed": "install_and_remove_enforce_validation_and_protected_guards",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.6,
+      "source_revision": "3838d0acdaa400f19aa91cfe86722b7ea494ddbd+uncommitted"
     }
   }
 }
