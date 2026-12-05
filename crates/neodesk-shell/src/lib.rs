@@ -25,6 +25,7 @@ pub mod preload;
 pub mod screenshot;
 pub mod settings;
 pub mod shell;
+pub mod snap;
 pub mod state;
 pub mod switcher;
 pub mod task_manager;

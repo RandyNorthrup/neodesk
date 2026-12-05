@@ -397,6 +397,50 @@ impl Hyprland {
         let focus = format!("hl.dsp.focus({{ window = \"address:{address}\" }})");
         self.expect_ok(&["dispatch", &focus], "Hyprland did not focus the window")
     }
+
+    /// The currently active window's address and floating state (None when no window is active).
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn active_window_state(&self) -> Result<Option<(String, bool)>, CompositorError> {
+        let value = self.query("activewindow")?;
+        let Some(obj) = value.as_object() else { return Ok(None) };
+        let Some(address) = obj.get("address").and_then(Value::as_str).filter(|a| is_address(a)) else {
+            return Ok(None);
+        };
+        let floating = obj.get("floating").and_then(Value::as_bool).unwrap_or(false);
+        Ok(Some((address.to_owned(), floating)))
+    }
+
+    /// Snap window `address` to exact logical pixel rectangle `(x, y, width, height)`, floating it first if tiled.
+    ///
+    /// # Errors
+    /// Invalid window address, non-positive size, or Hyprland refused a dispatcher call.
+    pub fn snap_window(
+        &self,
+        address: &str,
+        already_floating: bool,
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+    ) -> Result<(), CompositorError> {
+        Self::checked(address)?;
+        if width <= 0 || height <= 0 {
+            return Err(CompositorError(format!("snap size must be positive ({width}x{height})")));
+        }
+        if !already_floating {
+            let float_cmd = format!("hl.dsp.window.float({{ action = \"toggle\", window = \"address:{address}\" }})");
+            self.expect_ok(&["dispatch", &float_cmd], "Hyprland did not float the window")?;
+        }
+        let resize_cmd = format!(
+            "hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = \"address:{address}\" }})"
+        );
+        self.expect_ok(&["dispatch", &resize_cmd], "Hyprland did not resize the window")?;
+        let move_cmd =
+            format!("hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = \"address:{address}\" }})");
+        self.expect_ok(&["dispatch", &move_cmd], "Hyprland did not move the window")
+    }
 }
 
 /// Hyprland's event when a client asks for a window to be minimised (`minimized>>ADDRESS,1`): an X11 app's own
@@ -672,5 +716,39 @@ mod tests {
             vec![args(&["dispatch", &format!("hl.dsp.window.close({{ window = \"address:{ADDRESS}\" }})")])]
         );
         assert!(hypr.close_window(&win("not-an-address")).is_err());
+    }
+
+    #[test]
+    fn snap_window_floats_resizes_and_moves_valid_windows() {
+        let (hypr, calls) = recording(vec![("dispatch", "ok"), ("dispatch", "ok"), ("dispatch", "ok")]);
+        assert!(hypr.snap_window(ADDRESS, false, 12, 48, 622, 740).is_ok());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![
+                args(&[
+                    "dispatch",
+                    &format!("hl.dsp.window.float({{ action = \"toggle\", window = \"address:{ADDRESS}\" }})")
+                ]),
+                args(&[
+                    "dispatch",
+                    &format!(
+                        "hl.dsp.window.resize({{ x = 622, y = 740, relative = false, window = \"address:{ADDRESS}\" }})"
+                    )
+                ]),
+                args(&[
+                    "dispatch",
+                    &format!(
+                        "hl.dsp.window.move({{ x = 12, y = 48, relative = false, window = \"address:{ADDRESS}\" }})"
+                    )
+                ]),
+            ]
+        );
+
+        let (hypr2, calls2) = recording(vec![("dispatch", "ok"), ("dispatch", "ok")]);
+        assert!(hypr2.snap_window(ADDRESS, true, 646, 48, 622, 740).is_ok());
+        assert_eq!(calls2.lock().unwrap().len(), 2, "already-floating windows skip float toggle");
+
+        assert!(hypr2.snap_window("bad", false, 0, 0, 100, 100).is_err());
+        assert!(hypr2.snap_window(ADDRESS, true, 0, 0, 0, 100).is_err());
     }
 }

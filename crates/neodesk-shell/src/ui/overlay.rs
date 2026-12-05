@@ -11,7 +11,12 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer};
 
-use super::{a11y, layer};
+use super::{a11y, layer, style};
+
+const ANIM_CSS: &str = "
+.neodesk-overlay-content { transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1); }
+.neodesk-overlay-content.neodesk-enter { opacity: 0.72; }
+";
 
 /// A full-screen layer with one centred child; [`Overlay::open`]/[`Overlay::close`] show and hide it.
 #[derive(Clone)]
@@ -28,7 +33,9 @@ struct Inner {
     on_closed: RefCell<Option<Box<dyn Fn()>>>,
     outside: RefCell<Option<Outside>>,
     close_on_focus_loss: Cell<bool>,
+    animated: Cell<bool>,
     was_active: Cell<bool>,
+    _anim_provider: gtk::CssProvider,
 }
 
 impl Overlay {
@@ -44,12 +51,14 @@ impl Overlay {
         if scrim {
             backdrop.add_css_class("neodesk-scrim");
         }
+        let anim_provider = style::add_provider(ANIM_CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         let content = gtk::Box::builder()
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .hexpand(true)
             .vexpand(true)
             .build();
+        content.add_css_class("neodesk-overlay-content");
         let stack = gtk::Overlay::builder().child(&backdrop).build();
         stack.add_overlay(&content);
         window.set_child(Some(&stack));
@@ -60,7 +69,9 @@ impl Overlay {
             on_closed: RefCell::new(None),
             outside: RefCell::new(None),
             close_on_focus_loss: Cell::new(true),
+            animated: Cell::new(false),
             was_active: Cell::new(false),
+            _anim_provider: anim_provider,
         });
         let overlay = Self { inner };
         overlay.connect();
@@ -120,6 +131,14 @@ impl Overlay {
         self.inner.close_on_focus_loss.set(close);
     }
 
+    /// Enable or disable the 140 ms ease-out open transition (`animations = "full"`).
+    pub fn set_animated(&self, animated: bool) {
+        self.inner.animated.set(animated);
+        if !animated {
+            self.inner.content.remove_css_class("neodesk-enter");
+        }
+    }
+
     /// Replace "outside the child" as the test of which clicks (x, y in the window) close the overlay.
     pub fn set_outside(&self, outside: impl Fn(f64, f64) -> bool + 'static) {
         *self.inner.outside.borrow_mut() = Some(Box::new(outside));
@@ -159,6 +178,13 @@ impl Overlay {
     /// Show the overlay and take the keyboard.
     pub fn open(&self) {
         self.inner.was_active.set(false);
+        if self.inner.animated.get() {
+            self.inner.content.add_css_class("neodesk-enter");
+            let content = self.inner.content.clone();
+            glib::idle_add_local_once(move || content.remove_css_class("neodesk-enter"));
+        } else {
+            self.inner.content.remove_css_class("neodesk-enter");
+        }
         self.inner.window.present();
     }
 

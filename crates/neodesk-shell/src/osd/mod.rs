@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod card;
 pub mod cards;
+pub mod events;
 
 use neodesk_services::players::Players;
 
@@ -23,7 +24,7 @@ pub fn without_host(action: &str) -> Result<(), String> {
         actions::system_lights().screen.step(steps).map(drop).map_err(|e| e.to_string())
     } else if let Some(steps) = actions::step_of(&actions::KEYBOARD_KEYS, action) {
         actions::system_lights().keyboard.step(steps).map(drop).map_err(|e| e.to_string())
-    } else if actions::VOLUME_KEYS.contains(&action) {
+    } else if actions::VOLUME_KEYS.contains(&action) || action == actions::MIC_MUTE_KEY {
         actions::volume_once(action)
     } else if let Some(key) = actions::media_of(action) {
         let session = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)

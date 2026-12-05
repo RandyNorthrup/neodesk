@@ -6,10 +6,12 @@
 use std::path::Path;
 
 use gio::prelude::*;
+use neodesk_core::compositor::{self, Window as CompositorWindow};
 use neodesk_core::desktop_entries::App;
 use neodesk_indexer::store::{self, Hit, IndexState, lower, score as store_score, words as split_words};
 
 use super::calculator;
+use super::convert;
 use super::web::{self, Site, Websites};
 use crate::state::Usage;
 
@@ -62,8 +64,12 @@ pub enum Kind {
     Dir,
     /// A file.
     File,
-    /// The calculator's answer.
+    /// The calculator's answer (or unit conversion).
     Calc,
+    /// A running Hyprland window (Enter focuses it).
+    Window,
+    /// A built-in desktop quick action (emoji, colour picker, clipboard, overview, snap, store, lock, keyboard).
+    Action,
     /// A message (the file index is not ready); not selectable.
     Notice,
 }
@@ -80,6 +86,8 @@ impl Kind {
             Self::Dir => "dir",
             Self::File => "file",
             Self::Calc => "calc",
+            Self::Window => "window",
+            Self::Action => "action",
             Self::Notice => "notice",
         }
     }
@@ -378,6 +386,200 @@ pub fn results(query: &str, src: &Sources<'_>, suggested: &[String]) -> Sections
     sections
 }
 
+/// Built-in launcher quick actions for instant desktop discoverability.
+struct QuickAction {
+    id: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    icon: &'static str,
+    keywords: &'static [&'static str],
+}
+
+const QUICK_ACTIONS: &[QuickAction] = &[
+    QuickAction {
+        id: "emoji",
+        title: "Emoji & Symbols",
+        detail: "Insert emoji, math symbols, arrows and currency",
+        icon: "face-smile-symbolic",
+        keywords: &["emoji", "symbol", "symbols", "smiley", "emoticon"],
+    },
+    QuickAction {
+        id: "colour-picker",
+        title: "Screen Colour Picker",
+        detail: "Pick any pixel colour from the screen (HEX / RGB / HSL)",
+        icon: "color-select-symbolic",
+        keywords: &["color", "colour", "picker", "eyedropper", "hex", "rgb", "pipette"],
+    },
+    QuickAction {
+        id: "clipboard",
+        title: "Clipboard History",
+        detail: "Browse, search and paste recent clipboard items",
+        icon: "edit-paste-symbolic",
+        keywords: &["clipboard", "paste", "history", "clip"],
+    },
+    QuickAction {
+        id: "overview",
+        title: "Workspace Overview",
+        detail: "See all workspaces and drag windows between them",
+        icon: "view-grid-symbolic",
+        keywords: &["overview", "expose", "workspaces", "mission"],
+    },
+    QuickAction {
+        id: "snap",
+        title: "Window Snap Zones",
+        detail: "Snap the active window into halves, quarters or focus layout",
+        icon: "view-dual-symbolic",
+        keywords: &["snap", "tile", "split", "layout", "zones", "half", "quarter"],
+    },
+    QuickAction {
+        id: "store",
+        title: "App Store",
+        detail: "Browse, search, install and update apps",
+        icon: "system-software-install-symbolic",
+        keywords: &["store", "app store", "install", "software", "packages"],
+    },
+    QuickAction {
+        id: "lock",
+        title: "Lock Screen",
+        detail: "Lock this desktop session now",
+        icon: "system-lock-screen-symbolic",
+        keywords: &["lock", "lock screen", "sleep"],
+    },
+    QuickAction {
+        id: "keyboard",
+        title: "On-Screen Keyboard",
+        detail: "Toggle the floating Wayland touch keyboard",
+        icon: "input-keyboard-symbolic",
+        keywords: &["keyboard", "osk", "touch", "virtual keyboard"],
+    },
+];
+
+const MAX_WINDOWS: usize = 4;
+const MAX_ACTIONS: usize = 4;
+
+fn match_windows(query: &str, windows: &[CompositorWindow], apps: &[App]) -> Vec<Row> {
+    let lowered = lower(query);
+    let words = split_words(&lowered);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(f64, Row)> = Vec::new();
+    for win in windows {
+        if compositor::is_hidden_away(win) {
+            continue;
+        }
+        let title_low = lower(&win.title);
+        let class_low = lower(&win.wm_class);
+        let combined = format!("{title_low} {class_low}");
+        if !words.iter().all(|w| combined.contains(w)) {
+            continue;
+        }
+        let s_title = store_score(&win.title, &words, &lowered);
+        let s_class = store_score(&win.wm_class, &words, &lowered);
+        let score = s_title.max(s_class);
+        let icon = apps
+            .iter()
+            .find(|a| {
+                a.id.eq_ignore_ascii_case(&win.wm_class)
+                    || a.id.eq_ignore_ascii_case(&win.initial_class)
+                    || a.name.eq_ignore_ascii_case(&win.wm_class)
+            })
+            .and_then(|a| a.icon.clone())
+            .unwrap_or_else(|| themed("focus-windows-symbolic"));
+        let title = if win.title.trim().is_empty() { &win.wm_class } else { &win.title };
+        let detail = if compositor::is_minimised(win) {
+            format!("Minimised · {}", win.wm_class)
+        } else if !win.workspace.is_empty() {
+            format!("Workspace {} · {}", win.workspace, win.wm_class)
+        } else {
+            win.wm_class.clone()
+        };
+        let row =
+            Row::new(Kind::Window, title, &detail, "Open window", &format!("window:{}", win.address), &win.address)
+                .with_icon(icon);
+        scored.push((score, row));
+    }
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.into_iter().take(MAX_WINDOWS).map(|(_, r)| r).collect()
+}
+
+fn match_quick_actions(query: &str) -> Vec<Row> {
+    let lowered = lower(query);
+    let words = split_words(&lowered);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(f64, Row)> = Vec::new();
+    for action in QUICK_ACTIONS {
+        let hay = format!("{} {}", lower(action.title), action.keywords.join(" "));
+        if !words.iter().all(|w| hay.contains(w)) {
+            continue;
+        }
+        let exact_kw = action.keywords.iter().any(|k| *k == lowered);
+        let prefix_kw = action.keywords.iter().any(|k| k.starts_with(&lowered));
+        let score = if exact_kw {
+            140.0
+        } else if prefix_kw {
+            110.0
+        } else {
+            app_score(action.title, &words, &lowered)
+        };
+        let row = Row::new(
+            Kind::Action,
+            action.title,
+            action.detail,
+            "Quick action",
+            &format!("action:{}", action.id),
+            action.id,
+        )
+        .with_icon(themed(action.icon));
+        scored.push((score, row));
+    }
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.into_iter().take(MAX_ACTIONS).map(|(_, r)| r).collect()
+}
+
+/// Enriched launcher results adding unit/temperature/data conversions, live running windows, and desktop quick
+/// actions on top of [`results`] (kept separate so reference conformance tests on [`results`] remain exact).
+#[must_use]
+pub fn results_enriched(
+    query: &str,
+    src: &Sources<'_>,
+    suggested: &[String],
+    windows: &[CompositorWindow],
+    include_actions: bool,
+) -> Sections {
+    let stripped = neodesk_core::pyrepr::strip(query);
+    if stripped.is_empty() {
+        return Vec::new();
+    }
+    let mut sections = results(stripped, src, suggested);
+    // Insert unit conversion right at the top when calculator did not match.
+    if calculator::calculate(stripped).is_none()
+        && let Some(conv) = convert::convert(stripped)
+    {
+        let icon: gio::Icon =
+            gio::ThemedIcon::from_names(&["object-flip-horizontal-symbolic", "system-search-symbolic"]).upcast();
+        let row =
+            Row::new(Kind::Calc, &conv.value, &conv.expression, "Converter", "convert", &conv.value).with_icon(icon);
+        sections.insert(0, ("CONVERTER".to_owned(), vec![row]));
+        sections.retain(|(title, _)| title != "WEB SEARCH");
+        return sections;
+    }
+    let win_rows = match_windows(stripped, windows, src.apps);
+    let action_rows = if include_actions { match_quick_actions(stripped) } else { Vec::new() };
+    let insert_at = usize::from(sections.first().is_some_and(|(t, _)| t == "TOP HIT" || t == "CALCULATOR"));
+    let mut pos = insert_at;
+    if !win_rows.is_empty() {
+        sections.insert(pos, ("OPEN WINDOWS".to_owned(), win_rows));
+        pos += 1;
+    }
+    if !action_rows.is_empty() {
+        sections.insert(pos, ("QUICK ACTIONS".to_owned(), action_rows));
+    }
+    sections
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +598,48 @@ mod tests {
     #[test]
     fn limits_follow_the_reference() {
         assert_eq!([limit("app"), limit("site"), limit("dir"), limit("file")], [6, 5, 5, 8]);
+    }
+
+    #[test]
+    fn enriched_results_surface_converter_open_windows_and_quick_actions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing.db");
+        let usage = Usage::new(dir.path().join("usage.json"));
+        let src = Sources { apps: &[], index: &missing, home: dir.path(), websites: None, usage: &usage, now: 0.0 };
+        let windows = vec![
+            CompositorWindow {
+                address: "0xdeadbeef".to_owned(),
+                stable_id: String::new(),
+                wm_class: "kitty".to_owned(),
+                initial_class: "kitty".to_owned(),
+                title: "NeoDesk Architecture Notes — Kitty".to_owned(),
+                workspace: "2".to_owned(),
+            },
+            CompositorWindow {
+                address: "0xsecret".to_owned(),
+                stable_id: String::new(),
+                wm_class: "scratch".to_owned(),
+                initial_class: "scratch".to_owned(),
+                title: "Hidden Scratchpad Architecture".to_owned(),
+                workspace: "special:overlay".to_owned(),
+            },
+        ];
+
+        let conv = results_enriched("72 f to c", &src, &[], &windows, true);
+        assert_eq!(conv[0].0, "CONVERTER");
+        assert_eq!(conv[0].1[0].kind, Kind::Calc);
+        assert_eq!(conv[0].1[0].title, "22.2222 °C");
+
+        let win = results_enriched("Architecture", &src, &[], &windows, true);
+        let open_wins = win.iter().find(|(t, _)| t == "OPEN WINDOWS").expect("OPEN WINDOWS section");
+        assert_eq!(open_wins.1.len(), 1, "special-workspace scratchpad must stay hidden");
+        assert_eq!(open_wins.1[0].kind, Kind::Window);
+        assert_eq!(open_wins.1[0].target, "0xdeadbeef");
+        assert_eq!(open_wins.1[0].detail, "Workspace 2 · kitty");
+
+        let act = results_enriched("emoji", &src, &[], &windows, true);
+        let actions = act.iter().find(|(t, _)| t == "QUICK ACTIONS").expect("QUICK ACTIONS section");
+        assert_eq!(actions.1[0].kind, Kind::Action);
+        assert_eq!(actions.1[0].target, "emoji");
     }
 }
