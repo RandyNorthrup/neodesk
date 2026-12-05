@@ -122,6 +122,11 @@ window.dropdown button.footer-action { background: rgba(224, 191, 184, 0.06); co
                                        min-width: 34px; min-height: 34px; padding: 6px; box-shadow: none; outline: none; }
 window.dropdown button.footer-action:hover { background: rgba(183, 110, 121, 0.24); color: #f0d4cf;
                                              border-color: rgba(224, 191, 184, 0.35); }
+window.dropdown .now-playing { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(224, 191, 184, 0.16);
+                               border-radius: 12px; padding: 10px 12px; margin: 4px 2px 6px 2px; }
+window.dropdown .now-playing-app { font-size: 8.5pt; font-weight: bold; letter-spacing: 0.6px; color: #b76e79; }
+window.dropdown .now-playing-title { font-size: 10.5pt; font-weight: bold; color: #f0d4cf; }
+window.dropdown .now-playing-artist { font-size: 9pt; color: rgba(224, 191, 184, 0.72); }
 window.dropdown .qr-card { background: #ffffff; border-radius: 12px; padding: 10px; }
 window.dropdown .scrim { background: rgba(0, 0, 0, 0.38); }
 window.dropdown .overlay-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px;

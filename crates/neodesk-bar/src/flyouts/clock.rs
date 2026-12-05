@@ -876,6 +876,7 @@ fn build_calendar(page: &gtk4::Box) -> Calendar {
 fn build_widgets() -> Widgets {
     let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     panel.add_css_class("panel"); // the shared glass style
+    panel.set_width_request(frame::FLYOUT_WIDTH);
     let header = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).build();
     header.add_css_class("header-bar");
     let title_label = text_label("Clock & Calendar", &["title"], 0.0);

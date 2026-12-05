@@ -471,11 +471,11 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
             bool(flyout_nodes(drive, "switch"))
             and any(n["name"] == "Open Wi-Fi & VPN settings" for n in flyout_nodes(drive, "button")),
         )
-        detail = row_of(drive, "HomeNet").endswith("WPA1 WPA2 2.4 GHz 90%")
+        detail = row_of(drive, "HomeNet").endswith("2.4 GHz \u00b7 WPA1 WPA2 90%")
         say(results, "a network shows its security, band and signal", detail)
         say(results, "a VPN shows its protocol", "OpenVPN" in row_of(drive, "Home VPN"))
         nm_mock().AddAccessPoint(wifi, "office", "Office", "00:11:22:33:44:58", 2, 5500, 54000, 70, PSK)
-        found = lambda: named(drive, "Wi-Fi Office ")  # noqa: E731
+        found = lambda: named(drive, "Office 5 GHz")  # noqa: E731
         say(results, "a network found while it is open appears", wait(found))
         click_row(drive, "Home VPN")
         vpn_on = lambda: "Home VPN" in active() and "Connecting to Home VPN" in notifications()  # noqa: E731
@@ -557,7 +557,7 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
             choose(drive, row)
         # Joining a secured unsaved network validates the password in place, then submits to NM.
         reopen(drive, item)
-        choose(drive, "Wi-Fi Office")
+        choose(drive, "Office 5 GHz")
 
         def office_card() -> bool:
             return "Connect to Office" in labels(drive)

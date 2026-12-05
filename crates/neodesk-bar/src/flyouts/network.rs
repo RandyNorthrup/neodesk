@@ -27,7 +27,7 @@ use gtk4::{gdk, glib};
 use zbus::zvariant::{OwnedValue, Value};
 
 use super::frame::{
-    self, Action, Anchor, Cells, Column, Flyout, HeaderToggle, Item, KeyHandler, Menu, MenuSpec, Section, cells, label,
+    self, Action, Anchor, Column, Flyout, HeaderToggle, Item, KeyHandler, Menu, MenuSpec, Section, cells, label,
 };
 use crate::dbus;
 use crate::dbus::notify::{Notifier, Urgency};
@@ -67,14 +67,9 @@ const VPN_TYPES: [(&str, &str); 8] = [
     ("fortisslvpn", "Fortinet"),
     ("sstp", "SSTP"),
 ];
-/// The table's columns.
-pub const COLUMNS: [Column; 5] = [
-    Column::dim("type"),
-    Column::name("name"),
-    Column::dim("detail"),
-    Column::dim_end("band"),
-    Column::meter("signal"),
-];
+/// The table's columns (compact 3-column layout matching the 400 px uniform flyout width).
+pub const COLUMNS: [Column; 3] =
+    [Column::name("name"), Column::dim("detail").with_max_chars(18), Column::meter("signal")];
 /// The page NeoDesk opens for a hotel or café network's sign-in (`settings.backends.network.PORTAL_PAGE`).
 pub const PORTAL_PAGE: &str = "http://neverssl.com/";
 const PORTAL_FIRST: f64 = -1.0;
@@ -88,16 +83,18 @@ const VLAN_SETTING: &str = "vlan";
 const GSM_SETTING: &str = "gsm";
 const BLUETOOTH_SETTING: &str = "bluetooth";
 
-fn network_headers() -> Cells {
-    cells(&[("type", "Type"), ("name", "Network"), ("detail", "Security"), ("band", "Band"), ("signal", "Signal")])
-}
-
-fn vpn_headers() -> Cells {
-    cells(&[("type", "Type"), ("name", "Profile"), ("detail", "Protocol"), ("band", ""), ("signal", "Status")])
-}
-
-fn wired_headers() -> Cells {
-    cells(&[("type", "Type"), ("name", "Profile"), ("detail", ""), ("band", ""), ("signal", "Status")])
+/// Compact band + security detail for a Wi-Fi row (e.g. `"5 GHz · WPA2"` or `"2.4 GHz · Open"`).
+#[must_use]
+pub fn network_detail(freq_mhz: i64, sec: &str) -> String {
+    let band_str = band(freq_mhz);
+    let sec_str = if sec == "--" { "Open" } else { sec };
+    if band_str.is_empty() {
+        sec_str.to_owned()
+    } else if sec_str.is_empty() {
+        band_str.to_owned()
+    } else {
+        format!("{band_str} \u{00b7} {sec_str}")
+    }
 }
 
 fn read(path: &Path) -> String {
@@ -631,10 +628,10 @@ impl NetworkFlyout {
             sections.push(adapters_section);
         }
         sections.push(self.networks(&connections, &active));
-        let mut vpn = Section::new("VPN", Some(vpn_headers()));
+        let mut vpn = Section::new("VPN", None);
         let vpns: Vec<Profile> = connections.iter().filter(|c| c.is_type(VPN_SETTING)).cloned().collect();
         let wireguards: Vec<Profile> = connections.iter().filter(|c| c.is_type(WIREGUARD_SETTING)).cloned().collect();
-        for (kind, group) in [("VPN", &vpns), ("WireGuard", &wireguards)] {
+        for group in [&vpns, &wireguards] {
             for (connection, name) in group.iter().zip(unique_names(group)) {
                 let on = active_uuids.contains(&connection.uuid());
                 let detail = connection.vpn_service().map_or_default(|service| {
@@ -642,10 +639,8 @@ impl NetworkFlyout {
                     VPN_TYPES.iter().find(|(k, _)| *k == short).map_or(short, |(_, v)| (*v).to_owned())
                 });
                 let row = cells(&[
-                    ("type", kind),
                     ("name", &name),
                     ("detail", if detail.is_empty() { "WireGuard" } else { &detail }),
-                    ("band", ""),
                     ("signal", if on { "Connected" } else { "" }),
                 ]);
                 vpn.items.push(Item::new(row, Some(self.toggle_profile(connection, &active))).active(on));
@@ -653,7 +648,6 @@ impl NetworkFlyout {
         }
         let others = self.others(&connections, &active);
         if vpn.items.is_empty() {
-            vpn.headers = None;
             let settings =
                 others.iter().find(|o| o.label.starts_with("Network settings")).map(|o| Rc::clone(&o.action));
             vpn.items.push(Item::new(label("No VPN profiles yet: add or import one…"), settings));
@@ -662,16 +656,11 @@ impl NetworkFlyout {
         let wired_profiles: Vec<Profile> =
             connections.iter().filter(|c| c.is_type(WIRED_SETTING) && !self.is_internal(c)).cloned().collect();
         if !wired_profiles.is_empty() {
-            let mut wired = Section::new("WIRED", Some(wired_headers()));
+            let mut wired = Section::new("WIRED", None);
             for (connection, name) in wired_profiles.iter().zip(unique_names(&wired_profiles)) {
                 let on = active_uuids.contains(&connection.uuid());
-                let row = cells(&[
-                    ("type", "Ethernet"),
-                    ("name", &name),
-                    ("detail", ""),
-                    ("band", ""),
-                    ("signal", if on { "Connected" } else { "" }),
-                ]);
+                let row =
+                    cells(&[("name", &name), ("detail", "Ethernet"), ("signal", if on { "Connected" } else { "" })]);
                 wired.items.push(Item::new(row, Some(self.toggle_profile(connection, &active))).active(on));
             }
             sections.push(wired);
@@ -707,8 +696,7 @@ impl NetworkFlyout {
                 "Disconnected".to_owned()
             };
             let tag = if !default_iface.is_empty() && iface == default_iface { "Default" } else { "" };
-            let row =
-                cells(&[("type", "Adapter"), ("name", &iface), ("detail", &detail), ("band", ""), ("signal", tag)]);
+            let row = cells(&[("name", &iface), ("detail", &detail), ("signal", tag)]);
             let pick = iface.clone();
             let action = self.act(move |f| {
                 f.0.selected_interface.replace(pick.clone());
@@ -740,7 +728,7 @@ impl NetworkFlyout {
             (Some(adapter), true) => format!("WI-FI NETWORKS ({})", adapter.interface),
             _ => "WI-FI NETWORKS".to_owned(),
         };
-        let mut section = Section::new(&title, Some(network_headers()));
+        let mut section = Section::new(&title, None);
         let client = &self.0.client;
         let mut rows = Vec::new();
         if let Some(adapter) = current {
@@ -754,15 +742,13 @@ impl NetworkFlyout {
             rows.sort_by_key(|(on, ts, point)| {
                 (!*on, *ts == 0, std::cmp::Reverse(*ts), std::cmp::Reverse(point.strength))
             });
-            let type_label = if multi { format!("Wi-Fi ({})", adapter.interface) } else { "Wi-Fi".to_owned() };
             for (on, _ts, point) in &rows {
                 let name = point.name();
                 let sec = security(point);
+                let detail = network_detail(point.frequency, &sec);
                 let row = cells(&[
-                    ("type", &type_label),
                     ("name", if name.is_empty() { "(hidden network)" } else { &name }),
-                    ("detail", if sec == "--" { "Open" } else { &sec }),
-                    ("band", band(point.frequency)),
+                    ("detail", &detail),
                     ("signal", &format!("{}%", point.strength)),
                 ]);
                 let action = if *on {
@@ -776,7 +762,6 @@ impl NetworkFlyout {
             }
         }
         if rows.is_empty() {
-            section.headers = None;
             section.items.push(Item::new(label("No networks found (Wi-Fi off or out of range)"), None));
         }
         section
@@ -1579,6 +1564,9 @@ mod tests {
         assert_eq!(band(5180), "5 GHz");
         assert_eq!(band(6115), "6 GHz");
         assert_eq!(band(0), "");
+        assert_eq!(network_detail(5180, "WPA2"), "5 GHz \u{00b7} WPA2");
+        assert_eq!(network_detail(2437, "--"), "2.4 GHz \u{00b7} Open");
+        assert_eq!(network_detail(0, "WPA3"), "WPA3");
     }
 
     #[test]

@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use futures_channel::oneshot;
 
-use super::frame::{Action, Anchor, Cells, Column, HeaderToggle, Item, Menu, MenuSpec, Section, cells, label};
+use super::frame::{Action, Anchor, Column, HeaderToggle, Item, Menu, MenuSpec, Section, cells, label};
 use crate::bluez::{BlueZ, DeviceInfo};
 
 /// The flyout's layer namespace.
@@ -43,17 +43,8 @@ const KINDS: [(&str, &str); 16] = [
     ("modem", "Modem"),
     ("network-wireless", "Network"),
 ];
-/// The table's columns.
-pub const COLUMNS: [Column; 4] =
-    [Column::dim("type"), Column::name("name"), Column::meter("battery"), Column::dim("status")];
-
-fn headers() -> Cells {
-    cells(&[("type", "Type"), ("name", "Device"), ("battery", "Battery"), ("status", "Status")])
-}
-
-fn plain_headers() -> Cells {
-    cells(&[("type", "Type"), ("name", "Device"), ("battery", ""), ("status", "")])
-}
+/// The table's columns (compact 3-column layout matching the 400 px uniform flyout width).
+pub const COLUMNS: [Column; 3] = [Column::name("name"), Column::meter("battery"), Column::dim_end("status")];
 
 /// What the Type column says for a device.
 #[must_use]
@@ -187,14 +178,13 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
     known.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     let mut new: Vec<&DeviceInfo> = devices.iter().filter(|d| !d.paired).collect();
     new.sort_by_key(|d| -d.rssi.unwrap_or(NO_SIGNAL));
-    let mut mine = Section::new("MY DEVICES", Some(headers()));
+    let mut mine = Section::new("MY DEVICES", None);
     for device in &known {
         let (b, p, n) = (Rc::clone(bluez), device.path.clone(), device.name.clone());
         let action: Action =
             if device.connected { Rc::new(move || b.disconnect(&p, &n)) } else { Rc::new(move || b.connect(&p, &n)) };
         let battery = device.battery.map_or_default(|b| format!("{b}%"));
         let row = cells(&[
-            ("type", kind(device)),
             ("name", &device.name),
             ("battery", &battery),
             ("status", if device.connected { "Connected" } else { "Not connected" }),
@@ -207,10 +197,9 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         );
     }
     if known.is_empty() {
-        mine.headers = None;
         mine.items.push(Item::new(label("No paired devices yet"), None));
     }
-    let mut available = Section::new("AVAILABLE DEVICES", Some(plain_headers()));
+    let mut available = Section::new("AVAILABLE DEVICES", None);
     if powered {
         for device in &new {
             let (b, p, n, f) = (Rc::clone(bluez), device.path.clone(), device.name.clone(), flyout.clone());
@@ -225,17 +214,15 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
                 };
                 b.pair(&p, &n, confirm);
             });
-            let row = cells(&[("type", kind(device)), ("name", &device.name), ("battery", ""), ("status", "Pair")]);
+            let row = cells(&[("name", &device.name), ("battery", ""), ("status", "Pair")]);
             available.items.push(Item::new(row, Some(action)).key(&device.path));
         }
         if new.is_empty() {
-            available.headers = None;
             available.items.push(
                 Item::new(label("Searching for devices… (put the device in pairing mode)"), None).key("searching"),
             );
         }
     } else {
-        available.headers = None;
         available.items.push(Item::new(label("Bluetooth is off"), None).key("off"));
     }
     vec![mine, available]
