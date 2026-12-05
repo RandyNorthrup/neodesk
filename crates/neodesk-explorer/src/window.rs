@@ -2614,7 +2614,7 @@ fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items
         compress.append(Some("Compress to ZIP"), Some("win.compress-zip"));
         compress.append(Some("Compress to TAR.ZST"), Some("win.compress-tar-zst"));
         let compress_section = gio::Menu::new();
-        compress_section.append_submenu(Some("Compress"), &compress);
+        compress_section.append_item(&submenu("Compress", &icons::layered("Actions.Extracting"), &compress));
         menu.append_section(None, &compress_section);
     }
 }

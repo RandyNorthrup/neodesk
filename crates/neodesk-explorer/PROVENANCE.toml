@@ -15,6 +15,10 @@ path = "crates/neodesk-explorer/src/app.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/archive.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/boxes.rs"
 licence = "MIT"
 
@@ -232,6 +236,10 @@ licence = "MIT"
 upstream = "files-community/Files"
 revision = "802ee68"
 path = "src/Files.App/Utils/Storage/Helpers/FilePropertiesHelpers.cs"
+licence = "MIT"
+
+[[file]]
+path = "crates/neodesk-explorer/src/quicklook.rs"
 licence = "MIT"
 
 [[file]]
