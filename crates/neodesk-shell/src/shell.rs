@@ -45,6 +45,7 @@ use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
 use crate::screenshot::{self, Screenshots};
 use crate::settings::window::{Hooks, Settings};
+use crate::snap::SnapZones;
 use crate::switcher::model::{VIEWS, View};
 use crate::switcher::window::{self as switcher_window, Switcher};
 use crate::task_manager::{Tab as TaskManagerTab, TaskManager};
@@ -106,10 +107,21 @@ pub fn bind_own_keys(hypr: &mut Store, key: &str) {
     if let Err(err) = crate::clipboard::keys::apply(hypr) {
         glib::g_warning!("neodesk-shell", "could not bind Super+Shift+V (clipboard history) in Hyprland: {err}");
     }
+    if let Err(err) = crate::snap::keys::apply(hypr) {
+        glib::g_warning!("neodesk-shell", "could not bind Super+Alt+S (window snap zones) in Hyprland: {err}");
+    }
 }
 
 fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+fn set_surface_animations(launcher: &Launcher, snap: &SnapZones, osd: Option<&Osd>, full: bool) {
+    launcher.set_animated(full);
+    snap.set_animated(full);
+    if let Some(osd) = osd {
+        osd.set_animated(full);
+    }
 }
 
 /// What the dock needs: starting apps, the installed apps and its pins, who windows belong to, and the compositor.
@@ -189,6 +201,8 @@ struct Surfaces {
     emoji: OnceCell<EmojiPicker>,
     /// Native On-Screen Keyboard (`zwp_virtual_keyboard_v1`, created lazily on first request).
     keyboard: OnceCell<OnScreenKeyboard>,
+    /// Visual frosted-glass Window Snap Zones overlay (`Super+Alt+S`, `neodesk snap`).
+    snap: SnapZones,
     /// XDG directories needed when lazily constructing surfaces.
     dirs: XdgDirs,
 }
@@ -305,13 +319,18 @@ impl Shell {
         // one connection to Hyprland's events for the launcher's outputs and what the dock's orb can be seen on
         let hyprland = neodesk_services::compositor::Hyprland::of_session("outputs and fullscreen windows are missed");
         let outputs = hyprland.as_ref().map_or_else(Outputs::follow, |h| Some(Outputs::hyprland(h)));
-        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), outputs, apps.clone());
-        crate::trace::startup("launcher made");
-        let reduced = cfg.appearance.animations != "full";
+        let launcher = Launcher::new(dirs.clone(), cfg.search.clone(), outputs.clone(), apps.clone());
+        let snap = SnapZones::new(outputs);
+        set_surface_animations(&launcher, &snap, osd.as_ref(), cfg.appearance.animations == "full");
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell, &apps);
-        crate::trace::startup("All applications made");
-        let dock = Dock::new(theme, cfg.dock.clone(), reduced, dock_env(dirs, &dock_cell, &apps), sheet.clone());
+        let dock = Dock::new(
+            theme,
+            cfg.dock.clone(),
+            cfg.appearance.animations != "full",
+            dock_env(dirs, &dock_cell, &apps),
+            sheet.clone(),
+        );
         dock.set_sheet_radius(cfg.appearance.corner_radius);
         dock_cell.replace(Some(dock.clone()));
         crate::trace::startup("dock made");
@@ -359,15 +378,26 @@ impl Shell {
             overview: OnceCell::new(),
             emoji: OnceCell::new(),
             keyboard: OnceCell::new(),
+            snap,
             dirs: dirs.clone(),
         });
+        Ok(Self::finish_init(dirs, &cfg.dock.wake_key, surfaces, dock_cell))
+    }
+
+    fn finish_init(
+        dirs: &XdgDirs,
+        wake_key: &str,
+        surfaces: Rc<Surfaces>,
+        dock_cell: Rc<RefCell<Option<Dock>>>,
+    ) -> Self {
+        surfaces.wire_launcher_actions();
         surfaces.settings_later();
         let follow = Self::follow_config(dirs, &surfaces);
         if surfaces.settings_thread.is_none() {
-            Self::bind_fallback_keys(dirs, &cfg.dock.wake_key);
+            Self::bind_fallback_keys(dirs, wake_key);
         }
         let handlers = surfaces.handlers();
-        Ok(Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell })
+        Self { _surfaces: surfaces, handlers, _follow: follow, _dock: dock_cell }
     }
 
     fn load_config(dirs: &XdgDirs) -> Config {
@@ -520,7 +550,9 @@ impl Surfaces {
         if changed.dock != previous.dock {
             self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
         }
-        self.dock.set_reduced_motion(changed.appearance.animations != "full"); // All applications reads it on opening
+        let full_anim = changed.appearance.animations == "full";
+        self.dock.set_reduced_motion(!full_anim); // All applications reads it on opening
+        set_surface_animations(&self.launcher, &self.snap, self.osd.as_ref(), full_anim);
         if changed.search != previous.search {
             self.launcher.set_settings(changed.search.clone());
         }
@@ -659,6 +691,7 @@ impl Surfaces {
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
         handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
         handlers.insert(self.keyboard_handler().0, self.keyboard_handler().1);
+        handlers.insert(self.snap_handler().0, self.snap_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.media_handler());
@@ -766,6 +799,52 @@ impl Surfaces {
             |s| s.keyboard().window().clone(),
         );
         ("keyboard".to_owned(), handler)
+    }
+
+    fn snap_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| surfaces.snap.request(args));
+        ("snap".to_owned(), handler)
+    }
+
+    fn wire_launcher_actions(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.launcher.set_action_runner(Rc::new(move |action| {
+            let Some(surfaces) = weak.upgrade() else { return };
+            match action {
+                "emoji" => {
+                    let _ = surfaces.emoji().toggle();
+                }
+                "colour-picker" => {
+                    let mut args = Map::new();
+                    args.insert("action".to_owned(), Value::String("toggle".to_owned()));
+                    let _ = surfaces.colour_picker.handle_request(&args);
+                }
+                "clipboard" => {
+                    if let Some(cb) = &surfaces.clipboard {
+                        let mut args = Map::new();
+                        args.insert("action".to_owned(), Value::String("toggle".to_owned()));
+                        let _ = cb.handle_request(&args);
+                    }
+                }
+                "overview" => {
+                    let _ = surfaces.overview().toggle();
+                }
+                "snap" => {
+                    let _ = surfaces.snap.toggle();
+                }
+                "keyboard" => {
+                    let _ = surfaces.keyboard().handle_request("toggle");
+                }
+                "store" => {
+                    let _ = launching::spawn_here(&["neodesk-store".to_owned()]);
+                }
+                "lock" => {
+                    let _ = launching::spawn_here(&["neodesk-lock".to_owned()]);
+                }
+                _ => {}
+            }
+        }));
     }
 
     /// The `screenshot` request (None without screenshots). It times itself: its surfaces show once the screen is

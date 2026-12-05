@@ -39,6 +39,19 @@ const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggl
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
 const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close"];
+const SNAP_ACTIONS: &[&str] = &[
+    "toggle",
+    "open",
+    "close",
+    "left",
+    "right",
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "center",
+    "maximize",
+];
 /// The key OSD's actions (`neodesk.osd.keys.ACTIONS`).
 const OSD_ACTIONS: &[&str] = &[
     "brightness-up",
@@ -48,6 +61,7 @@ const OSD_ACTIONS: &[&str] = &[
     "volume-up",
     "volume-down",
     "mute",
+    "mic-mute",
     "media-play-pause",
     "media-next",
     "media-previous",
@@ -152,6 +166,8 @@ fn parse(args: &[String]) -> Option<Native> {
         ["keyboard", action] => {
             Native::Surface(Request::new("keyboard").with("action", one_of(action, KEYBOARD_ACTIONS)?))
         }
+        ["snap"] => Native::Surface(Request::new("snap").with("action", "toggle")),
+        ["snap", action] => Native::Surface(Request::new("snap").with("action", one_of(action, SNAP_ACTIONS)?)),
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
         ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),

@@ -7896,6 +7896,102 @@
       "ok": true,
       "seconds": 14.4,
       "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "osd-smart-event-cards": {
+      "name": "osd-smart-event-cards",
+      "claim": "smart event OSD cards format mic mute, Caps Lock, AC power, and Bluetooth audio battery states",
+      "path": "crates/neodesk-shell/src/osd/cards.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "osd::cards::tests"
+      ],
+      "expected": "smart_event_cards_cover_mic_caps_power_and_bluetooth",
+      "baseline_exit": 0,
+      "mutated_sha256": "b8174ef87fb253d4c11ae6553115e5d86f0e63e62a8e36a9692eb0815edb22dc",
+      "mutated_exit": 101,
+      "observed": "smart_event_cards_cover_mic_caps_power_and_bluetooth",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 323.7,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "launcher-unit-converter": {
+      "name": "launcher-unit-converter",
+      "claim": "launcher unit converter rejects incompatible dimensions and converts temperatures accurately",
+      "path": "crates/neodesk-shell/src/launcher/convert.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "launcher::convert::tests"
+      ],
+      "expected": "converts_temperatures_accurately",
+      "baseline_exit": 0,
+      "mutated_sha256": "894926bf024dda890e26a4a94c7c55c3db0d0a52d2c47842985c7c698feb8f4f",
+      "mutated_exit": 101,
+      "observed": "converts_temperatures_accurately",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 49.5,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "launcher-enriched-hidden-scratchpad": {
+      "name": "launcher-enriched-hidden-scratchpad",
+      "claim": "launcher open-window search excludes hidden special-workspace scratchpad windows",
+      "path": "crates/neodesk-shell/src/launcher/ranking.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "launcher::ranking::tests"
+      ],
+      "expected": "enriched_results_surface_converter_open_windows_and_quick_actions",
+      "baseline_exit": 0,
+      "mutated_sha256": "a827eea21253552dae03761e29ca1024601a6bcda38ae53a64d4a240cf143897",
+      "mutated_exit": 101,
+      "observed": "enriched_results_surface_converter_open_windows_and_quick_actions",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 48.7,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
+    },
+    "snap-zone-geometry": {
+      "name": "snap-zone-geometry",
+      "claim": "Window Snap Zones layout geometry computes exact halves, quarters, and maximize respecting gaps",
+      "path": "crates/neodesk-shell/src/snap/layout.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "snap::layout::tests"
+      ],
+      "expected": "halves_quarters_center_and_maximize_respect_gaps_and_origin",
+      "baseline_exit": 0,
+      "mutated_sha256": "c65cf2f8db229ed4abe7b37b7bda3122c1f39239511e34477ad290a0a9398ada",
+      "mutated_exit": 101,
+      "observed": "halves_quarters_center_and_maximize_respect_gaps_and_origin",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 315.9,
+      "source_revision": "f162eccc0fc4962f7fe9c433669ce7994676e404+uncommitted"
     }
   }
 }

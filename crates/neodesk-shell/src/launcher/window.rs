@@ -12,12 +12,15 @@ use std::time::Duration;
 
 use gio::prelude::*;
 use gtk::prelude::*;
+use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::compositor::{Backend as _, Window as CompositorWindow};
 use neodesk_core::config::SearchConfig;
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use soup::prelude::*;
 
 use super::calculator;
+use super::convert;
 use super::ranking::{self, Kind, Row, Sources};
 use super::web::{self, Websites};
 use crate::apps::{Apps, Snapshot};
@@ -61,6 +64,8 @@ entry.launcher-entry { background: none; border: none; box-shadow: none; outline
 
 /// Opens a chosen row (`true`: reveal or copy instead).
 pub type Opener = Rc<dyn Fn(&Row, bool)>;
+/// Runs a built-in launcher quick action (`"emoji"`, `"colour-picker"`, `"clipboard"`, `"overview"`, `"snap"`, …).
+pub type ActionRunner = Rc<dyn Fn(&str)>;
 
 struct State {
     settings: SearchConfig,
@@ -70,6 +75,8 @@ struct State {
     suggest_source: Option<glib::SourceId>,
     /// The installed apps, as last taken from the shared list.
     apps: Rc<Snapshot>,
+    /// Open windows snapshotted when the launcher opens.
+    windows: Vec<CompositorWindow>,
     websites: Option<Rc<Websites>>,
     /// The files `websites` were read from: read again only when they change.
     websites_stamp: Option<web::Stamp>,
@@ -82,6 +89,7 @@ struct Inner {
     /// The compositor's outputs, kept current from its events (the focused one places the pill).
     outputs: Option<Outputs>,
     opener: RefCell<Option<Opener>>,
+    action_runner: RefCell<Option<ActionRunner>>,
     surface: Overlay,
     pill: gtk::Box,
     entry: gtk::Entry,
@@ -150,6 +158,7 @@ impl Launcher {
             dirs,
             outputs,
             opener: RefCell::new(None),
+            action_runner: RefCell::new(None),
             surface,
             pill,
             entry,
@@ -167,6 +176,7 @@ impl Launcher {
                 suggested: HashMap::new(),
                 suggest_source: None,
                 apps: Rc::default(),
+                windows: Vec::new(),
                 websites: None,
                 websites_stamp: None,
                 websites_wanted: 0,
@@ -250,6 +260,16 @@ impl Launcher {
         state.settings = settings;
     }
 
+    /// Install a handler for built-in quick actions (resident overlays open with zero subprocess latency).
+    pub fn set_action_runner(&self, runner: ActionRunner) {
+        self.inner.action_runner.replace(Some(runner));
+    }
+
+    /// Enable or disable subtle open micro-animation (`animations = "full"`).
+    pub fn set_animated(&self, animated: bool) {
+        self.inner.surface.set_animated(animated);
+    }
+
     /// Get the surface ready at start-up, so that the first opening is not its first sight by GTK.
     ///
     /// Measured on the first opening after start: showing the surface took 10 to 14 ms (creating it, its styles,
@@ -280,6 +300,7 @@ impl Launcher {
             return false;
         }
         self.take_apps();
+        self.inner.state.borrow_mut().windows = Hyprland::default().windows().unwrap_or_default();
         let history = {
             let state = self.inner.state.borrow();
             state
@@ -414,7 +435,7 @@ impl Launcher {
                 now: state::now(),
             };
             let suggested = state.suggested.get(&query).cloned().unwrap_or_default();
-            ranking::results(&query, &sources, &suggested)
+            ranking::results_enriched(&query, &sources, &suggested, &state.windows, true)
         };
         if !keep_selection {
             self.ask_suggestions(&query);
@@ -518,6 +539,7 @@ impl Launcher {
             state.settings.web_suggestions
                 && !state.suggested.contains_key(query)
                 && calculator::calculate(query).is_none()
+                && convert::convert(query).is_none()
         };
         if !wanted {
             return;
@@ -604,6 +626,28 @@ impl Launcher {
                 report(launching::copy_text(&row.target));
                 return;
             }
+            Kind::Window => {
+                let win = self.inner.state.borrow().windows.iter().find(|w| w.address == row.target).cloned();
+                if let Some(win) = win {
+                    let hypr = Hyprland::default();
+                    let res = if neodesk_core::compositor::is_minimised(&win) {
+                        hypr.restore_window(&win)
+                    } else {
+                        hypr.focus_window(&win)
+                    };
+                    if let Err(err) = res {
+                        glib::g_warning!("neodesk-shell", "the launcher could not focus the window: {err}");
+                    }
+                }
+                return;
+            }
+            Kind::Action => {
+                let runner = self.inner.action_runner.borrow().clone();
+                if let Some(runner) = runner {
+                    runner(&row.target);
+                }
+                return;
+            }
             Kind::Site | Kind::Url | Kind::Search if reveal => {
                 report(launching::copy_text(&row.target));
                 return;
@@ -653,6 +697,7 @@ impl Launcher {
     fn closed(&self) {
         let mut state = self.inner.state.borrow_mut();
         state.favicons.clear();
+        state.windows.clear();
         if let Some(source) = state.suggest_source.take() {
             source.remove();
         }

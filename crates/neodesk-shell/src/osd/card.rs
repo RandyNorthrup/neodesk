@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 
 use super::actions::{self, Lights};
 use super::cards::{self, Card};
+use super::events::EventWatcher;
 use crate::ui::{layer, warmup};
 
 const NAMESPACE: &str = "neodesk-osd";
@@ -41,7 +42,9 @@ window.osd .panel { ",
     neodesk_services::panel_glass!(),
     " }
 /* The flyout glass, but floating: all four corners rounded and a top border. */
-window.osd .panel.osd-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px; padding: 14px 18px; }
+window.osd .panel.osd-card { border-top: 1px solid rgba(224, 191, 184, 0.32); border-radius: 20px; padding: 14px 18px;
+                             transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1); }
+window.osd .panel.osd-card.osd-enter { opacity: 0.72; }
 window.osd .osd-icon { color: #b76e79; -gtk-icon-size: 28px; margin-right: 14px; }
 window.osd .osd-icon.off { color: rgba(224, 191, 184, 0.45); }
 window.osd .osd-title { font-weight: bold; font-size: 11pt; color: #f0d4cf; }
@@ -79,6 +82,9 @@ struct Inner {
     players: Players<gio::DBusConnection>,
     output: RefCell<Option<Rc<Audio>>>,
     following: RefCell<Option<gio::SignalSubscription>>,
+    events: RefCell<Option<EventWatcher>>,
+    last_mic_muted: Cell<Option<bool>>,
+    animated: Cell<bool>,
     /// What is on screen (None: hidden).
     card: RefCell<Option<Card>>,
     /// (player, its owner, key) of a media card.
@@ -87,6 +93,7 @@ struct Inner {
     /// The looks [`Osd::prepare`] has still to draw.
     rehearsal: RefCell<Vec<Card>>,
     window: gtk::Window,
+    panel: gtk::Box,
     icon: gtk::Image,
     title: gtk::Label,
     value: gtk::Label,
@@ -144,11 +151,15 @@ impl Osd {
                 players: Players::new(session),
                 output: RefCell::new(None),
                 following: RefCell::new(None),
+                events: RefCell::new(None),
+                last_mic_muted: Cell::new(None),
+                animated: Cell::new(false),
                 card: RefCell::new(None),
                 media: RefCell::new(None),
                 hide: RefCell::new(None),
                 rehearsal: RefCell::new(Vec::new()),
                 window,
+                panel,
                 icon,
                 title,
                 value,
@@ -162,12 +173,23 @@ impl Osd {
         let weak = Rc::downgrade(&osd.inner);
         let following = osd.inner.players.follow(move |sender| Self::with(&weak, |osd| osd.player_changed(sender)));
         osd.inner.following.replace(Some(following));
+        let weak = Rc::downgrade(&osd.inner);
+        let watcher = EventWatcher::start(Rc::new(move |card| Self::with(&weak, |osd| osd.show(&card))));
+        osd.inner.events.replace(Some(watcher));
         osd
     }
 
     fn with(weak: &Weak<Inner>, run: impl FnOnce(&Self)) {
         if let Some(inner) = weak.upgrade() {
             run(&Self { inner });
+        }
+    }
+
+    /// Whether the OSD card uses subtle ease-out opacity transitions (`animations = "full"`).
+    pub fn set_animated(&self, animated: bool) {
+        self.inner.animated.set(animated);
+        if !animated {
+            self.inner.panel.remove_css_class("osd-enter");
         }
     }
 
@@ -210,6 +232,16 @@ impl Osd {
         } else if actions::VOLUME_KEYS.contains(&action) {
             let changed = self.output().and_then(|output| actions::change_volume(&output, action, None));
             self.show(&changed.map_or_else(cards::no_output_card, |(device, level)| volume_card(&device, level)));
+        } else if action == actions::MIC_MUTE_KEY {
+            let changed = self.output().and_then(|output| actions::change_mic_mute(&output, None));
+            let card = match changed {
+                Some((device, level)) => {
+                    self.inner.last_mic_muted.set(Some(level.muted));
+                    cards::mic_mute_card(level.muted, &audio::describe(&device).1)
+                }
+                None => cards::mic_mute_card(true, "No microphone"),
+            };
+            self.show(&card);
         } else if let Some(key) = actions::media_of(action) {
             let (name, before) = self.inner.players.control(key).map_err(|e: PlayerError| e.to_string())?;
             self.show_media(name.as_deref(), Some(key), before.as_deref());
@@ -260,11 +292,28 @@ impl Osd {
         if volume {
             self.draw(&self.current_volume_card()); // what PipeWire has now; the card's time is not extended
         }
+        // Surface an OSD pill when the default microphone mute state flips externally (after initial observation).
+        if let Some(output) = self.output()
+            && let Some(device) = output.default(audio::SOURCE)
+            && let Some(level) = output.level(device.id)
+            && let Some(prev) = self.inner.last_mic_muted.replace(Some(level.muted))
+            && prev != level.muted
+        {
+            self.show(&cards::mic_mute_card(level.muted, &audio::describe(&device).1));
+        }
     }
 
     /// Put `card` on screen and keep it there for [`VISIBLE`] from now.
     fn show(&self, card: &Card) {
+        let was_visible = self.inner.window.is_visible();
         self.draw(card);
+        if self.inner.animated.get() && !was_visible {
+            self.inner.panel.add_css_class("osd-enter");
+            let panel = self.inner.panel.clone();
+            glib::idle_add_local_once(move || panel.remove_css_class("osd-enter"));
+        } else {
+            self.inner.panel.remove_css_class("osd-enter");
+        }
         self.inner.window.set_visible(true);
         if let Some(source) = self.inner.hide.borrow_mut().take() {
             source.remove();

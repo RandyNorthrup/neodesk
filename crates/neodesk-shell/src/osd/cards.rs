@@ -143,3 +143,103 @@ pub fn expected(state: &MediaState, key: Option<&str>, before: Option<&str>) -> 
     }
     state.clone()
 }
+
+const LOW_BATTERY: i64 = 20;
+
+/// Microphone mute/unmute card.
+#[must_use]
+pub fn mic_mute_card(muted: bool, device: &str) -> Card {
+    let icon = if muted { "microphone-sensitivity-muted-symbolic" } else { "audio-input-microphone-symbolic" };
+    let value = if muted { "Muted" } else { "Live" };
+    card("mic", icon, "Microphone", value, device, None, muted)
+}
+
+/// Caps Lock state card.
+#[must_use]
+pub fn caps_lock_card(on: bool) -> Card {
+    let value = if on { "On" } else { "Off" };
+    card("caps-lock", "input-keyboard-symbolic", "Caps Lock", value, "", None, !on)
+}
+
+/// AC power plugged / unplugged card with optional battery percentage bar.
+#[must_use]
+pub fn power_card(plugged: bool, percent: Option<i64>) -> Card {
+    let clamped = percent.map(|p| p.clamp(0, 100));
+    let icon = if plugged {
+        "ac-adapter-symbolic"
+    } else if clamped.is_some_and(|p| p < LOW_BATTERY) {
+        "battery-low-symbolic"
+    } else {
+        "battery-good-symbolic"
+    };
+    let value = if plugged { "Charging" } else { "On battery" };
+    let detail = clamped.map_or_else(String::new, |p| format!("{p}% battery"));
+    let dimmed = !plugged && clamped.is_some_and(|p| p < LOW_BATTERY);
+    card("power", icon, "Power", value, &detail, clamped.map(fraction), dimmed)
+}
+
+/// Bluetooth device connected / disconnected card (shows battery bar when connected and reported).
+#[must_use]
+pub fn bluetooth_card(name: &str, connected: bool, battery: Option<i64>, is_audio: bool) -> Card {
+    let icon = if is_audio {
+        "audio-headphones-symbolic"
+    } else if connected {
+        "bluetooth-active-symbolic"
+    } else {
+        "bluetooth-disabled-symbolic"
+    };
+    let value = if connected { "Connected" } else { "Disconnected" };
+    let clamped = if connected { battery.map(|p| p.clamp(0, 100)) } else { None };
+    let detail = clamped.map_or_else(String::new, |p| format!("Battery {p}%"));
+    let title = if name.trim().is_empty() { "Bluetooth device" } else { name };
+    card("bluetooth", icon, title, value, &detail, clamped.map(fraction), !connected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smart_event_cards_cover_mic_caps_power_and_bluetooth() {
+        let muted = mic_mute_card(true, "Built-in Mic");
+        assert_eq!(muted.kind, "mic");
+        assert_eq!(muted.icon, "microphone-sensitivity-muted-symbolic");
+        assert_eq!(muted.value, "Muted");
+        assert!(muted.dimmed);
+        let live = mic_mute_card(false, "Built-in Mic");
+        assert_eq!(live.value, "Live");
+        assert!(!live.dimmed);
+
+        let caps_on = caps_lock_card(true);
+        assert_eq!(caps_on.value, "On");
+        assert!(!caps_on.dimmed);
+        let caps_off = caps_lock_card(false);
+        assert_eq!(caps_off.value, "Off");
+        assert!(caps_off.dimmed);
+
+        let ac = power_card(true, Some(84));
+        assert_eq!(ac.icon, "ac-adapter-symbolic");
+        assert_eq!(ac.value, "Charging");
+        assert_eq!(ac.detail, "84% battery");
+        assert_eq!(ac.fraction, Some(0.84));
+        assert!(!ac.dimmed);
+
+        let low = power_card(false, Some(12));
+        assert_eq!(low.icon, "battery-low-symbolic");
+        assert_eq!(low.value, "On battery");
+        assert!(low.dimmed);
+
+        let bt = bluetooth_card("AirPods Pro", true, Some(90), true);
+        assert_eq!(bt.icon, "audio-headphones-symbolic");
+        assert_eq!(bt.title, "AirPods Pro");
+        assert_eq!(bt.detail, "Battery 90%");
+        assert_eq!(bt.fraction, Some(0.9));
+        assert!(!bt.dimmed);
+
+        let bt_off = bluetooth_card("AirPods Pro", false, Some(90), true);
+        assert_eq!(bt_off.value, "Disconnected");
+        assert_eq!(bt_off.detail, "");
+        assert_eq!(bt_off.fraction, None);
+        assert!(bt_off.dimmed);
+    }
+}

@@ -3800,6 +3800,42 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-explorer", "--locked", "--bin", "neodesk-explorer", "quicklook::tests"),
         r"read_text_preview_caps_size_cleanly_on_utf8_boundary",
     ),
+    Drill(
+        "osd-smart-event-cards",
+        "smart event OSD cards format mic mute, Caps Lock, AC power, and Bluetooth audio battery states",
+        "crates/neodesk-shell/src/osd/cards.rs",
+        "    let clamped = if connected { battery.map(|p| p.clamp(0, 100)) } else { None };",
+        "    let clamped = battery.map(|p| p.clamp(0, 100));",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "osd::cards::tests"),
+        r"smart_event_cards_cover_mic_caps_power_and_bluetooth",
+    ),
+    Drill(
+        "launcher-unit-converter",
+        "launcher unit converter rejects incompatible dimensions and converts temperatures accurately",
+        "crates/neodesk-shell/src/launcher/convert.rs",
+        "        Temp::Fahrenheit => (val - 32.0) * 5.0 / 9.0,",
+        "        Temp::Fahrenheit => (val + 32.0) * 5.0 / 9.0,",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "launcher::convert::tests"),
+        r"converts_temperatures_accurately",
+    ),
+    Drill(
+        "launcher-enriched-hidden-scratchpad",
+        "launcher open-window search excludes hidden special-workspace scratchpad windows",
+        "crates/neodesk-shell/src/launcher/ranking.rs",
+        "        if compositor::is_hidden_away(win) {\n            continue;\n        }",
+        "        if false && compositor::is_hidden_away(win) {\n            continue;\n        }",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "launcher::ranking::tests"),
+        r"enriched_results_surface_converter_open_windows_and_quick_actions",
+    ),
+    Drill(
+        "snap-zone-geometry",
+        "Window Snap Zones layout geometry computes exact halves, quarters, and maximize respecting gaps",
+        "crates/neodesk-shell/src/snap/layout.rs",
+        "    let half_w = ((inner_w - g) / 2).max(MIN_WINDOW_PX);",
+        "    let half_w = (inner_w / 2).max(MIN_WINDOW_PX);",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "snap::layout::tests"),
+        r"halves_quarters_center_and_maximize_respect_gaps_and_origin",
+    ),
 ]
 
 

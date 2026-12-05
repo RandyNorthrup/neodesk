@@ -18,13 +18,15 @@ pub const LIGHT_KEYS: [(&str, i64); 2] = [("brightness-up", 1), ("brightness-dow
 pub const KEYBOARD_KEYS: [(&str, i64); 2] = [("kbd-up", 1), ("kbd-down", -1)];
 /// The volume keys.
 pub const VOLUME_KEYS: [&str; 3] = ["volume-up", "volume-down", "mute"];
+/// The microphone mute key.
+pub const MIC_MUTE_KEY: &str = "mic-mute";
 /// The media keys and what each asks the player.
 pub const MEDIA_KEYS: [(&str, &str); 3] =
     [("media-play-pause", "play-pause"), ("media-next", "next"), ("media-previous", "previous")];
 /// A card without a change (for testing).
 pub const SHOW: [&str; 4] = ["show-brightness", "show-kbd", "show-volume", "show-media"];
 /// Every action, in the order `neodesk osd` lists them.
-pub const ACTIONS: [&str; 14] = [
+pub const ACTIONS: [&str; 15] = [
     "brightness-up",
     "brightness-down",
     "kbd-up",
@@ -32,6 +34,7 @@ pub const ACTIONS: [&str; 14] = [
     "volume-up",
     "volume-down",
     "mute",
+    "mic-mute",
     "media-play-pause",
     "media-next",
     "media-previous",
@@ -141,6 +144,14 @@ pub fn change_volume(output: &Audio, action: &str, sent: Option<Sent>) -> Option
     Some((device, asked))
 }
 
+/// Toggle mute on the default microphone input: (the input, its level now). None: there is no microphone.
+pub fn change_mic_mute(audio_svc: &Audio, sent: Option<Sent>) -> Option<(Device, Level)> {
+    let device = audio_svc.default(audio::SOURCE)?;
+    let level = audio_svc.level(device.id)?;
+    let asked = audio_svc.change(device.id, None, Some(!level.muted), sent)?;
+    Some((device, asked))
+}
+
 /// A volume key in a process of its own: connect, change once PipeWire is ready, wait until it has the change.
 ///
 /// # Errors
@@ -166,8 +177,13 @@ pub fn volume_once(action: &str) -> Result<(), String> {
                 sent_failure.replace(why);
                 sent_loop.quit();
             });
-            if change_volume(&audio, &action, Some(sent)).is_none() {
-                failure.replace(Some("the sound output went away".to_owned()));
+            let ok = if action == MIC_MUTE_KEY {
+                change_mic_mute(&audio, Some(sent)).is_some()
+            } else {
+                change_volume(&audio, &action, Some(sent)).is_some()
+            };
+            if !ok {
+                failure.replace(Some("the sound device went away".to_owned()));
                 main_loop.quit();
             }
         }) as Rc<dyn Fn()>
