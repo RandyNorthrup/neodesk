@@ -168,6 +168,24 @@ impl KeySpec {
     pub const fn is_accent_style(self) -> bool {
         matches!(self, Self::Special { accent: true, .. })
     }
+
+    /// Primary Linux evdev scancode represented by this key cap, used to highlight physical key presses live.
+    #[must_use]
+    pub const fn evdev_code(self) -> Option<u32> {
+        match self {
+            Self::Char { code, .. } | Self::Special { code, .. } => Some(code),
+            Self::Shift(_) => Some(42),
+            Self::CapsLock(_) => Some(58),
+            Self::Ctrl(_) => Some(29),
+            Self::Super(_) => Some(125),
+            Self::Alt(_) => Some(56),
+            Self::Combo { .. }
+            | Self::ToggleSymbols(_)
+            | Self::ToggleFunction(_)
+            | Self::FlipEmoji(_)
+            | Self::Hide(_) => None,
+        }
+    }
 }
 
 /// Output event emitted by [`KeyboardState::press`].
@@ -662,6 +680,20 @@ impl KeyboardState {
     }
 }
 
+/// Normalize physical keyboard right-side modifiers and numpad Enter onto the canonical evdev scancodes shown on
+/// the On-Screen Keyboard so pressing either physical Shift/Ctrl/Alt/Super/Enter highlights its on-screen key.
+#[must_use]
+pub const fn canonical_evdev_for_highlight(evdev: u32) -> u32 {
+    match evdev {
+        54 => 42,   // KEY_RIGHTSHIFT -> KEY_LEFTSHIFT
+        97 => 29,   // KEY_RIGHTCTRL  -> KEY_LEFTCTRL
+        100 => 56,  // KEY_RIGHTALT   -> KEY_LEFTALT
+        126 => 125, // KEY_RIGHTMETA  -> KEY_LEFTMETA
+        96 => 28,   // KEY_KPENTER    -> KEY_ENTER
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,5 +760,23 @@ mod tests {
         assert_eq!(kb.press(redo), KeyAction::Send { code: 44, modifiers: MOD_CTRL | MOD_SHIFT });
         assert_eq!(kb.press(KeySpec::ToggleFunction(10)), KeyAction::Refresh);
         assert_eq!(kb.layer, Layer::Letters);
+    }
+
+    #[test]
+    fn evdev_highlight_mapping_covers_letters_and_right_side_modifiers() {
+        assert_eq!(letter(30, "a", "Key a").evdev_code(), Some(30));
+        assert_eq!(KeySpec::Shift(16).evdev_code(), Some(42));
+        assert_eq!(KeySpec::CapsLock(14).evdev_code(), Some(58));
+        assert_eq!(KeySpec::Ctrl(12).evdev_code(), Some(29));
+        assert_eq!(KeySpec::Super(12).evdev_code(), Some(125));
+        assert_eq!(KeySpec::Alt(12).evdev_code(), Some(56));
+        assert_eq!(KeySpec::FlipEmoji(11).evdev_code(), None);
+
+        assert_eq!(canonical_evdev_for_highlight(54), 42);
+        assert_eq!(canonical_evdev_for_highlight(97), 29);
+        assert_eq!(canonical_evdev_for_highlight(100), 56);
+        assert_eq!(canonical_evdev_for_highlight(126), 125);
+        assert_eq!(canonical_evdev_for_highlight(96), 28);
+        assert_eq!(canonical_evdev_for_highlight(30), 30);
     }
 }

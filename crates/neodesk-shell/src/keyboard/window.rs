@@ -6,16 +6,21 @@
 //! edge or corner, pinned across workspaces, or snapped back to the bottom at any time.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::io::{ErrorKind, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use neodesk_core::compositor::Backend;
-use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::compositor::hyprland::{Hyprland, parse_osk_key_event};
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::Outputs;
 
-use super::layout::{KeyAction, KeySpec, KeyboardState, Layer};
+use super::layout::{KeyAction, KeySpec, KeyboardState, Layer, canonical_evdev_for_highlight};
 use super::virtual_kb::VirtualKeyboard;
 use crate::emoji::catalog::{Category, RecentStore, SkinTone, find_by_glyph, render_glyph, search};
 use crate::ui::{flip::FlipCard, style};
@@ -33,15 +38,23 @@ const FALLBACK_MONITOR_W: i32 = 1280;
 /// Fallback monitor height when compositor output info is unavailable.
 const FALLBACK_MONITOR_H: i32 = 800;
 /// Interactive resize hit-band along each straight border (logical px).
-const RESIZE_EDGE_PX: f64 = 8.0;
+const RESIZE_EDGE_PX: f64 = 10.0;
 /// Interactive resize hit-band near each corner (logical px).
-const RESIZE_CORNER_PX: f64 = 18.0;
+const RESIZE_CORNER_PX: f64 = 22.0;
 /// Initial hold duration before a repeatable key starts auto-repeating.
 const REPEAT_DELAY_MS: u64 = 420;
 /// Auto-repeat cadence once held past [`REPEAT_DELAY_MS`].
 const REPEAT_INTERVAL_MS: u64 = 45;
-/// Delay after mapping before asking Hyprland to snap the new window to the default bottom span.
-const INITIAL_PLACE_MS: u64 = 40;
+/// Polling cadence while waiting for Hyprland to map the newly shown keyboard window.
+const PLACE_POLL_MS: u64 = 25;
+/// Maximum placement polling attempts (`24 * 25 ms = 600 ms`).
+const PLACE_MAX_ATTEMPTS: u32 = 24;
+/// Follow-up confirmation delay after initial placement so map animations never leave the window centered.
+const PLACE_VERIFY_MS: u64 = 120;
+/// Minimum interval between Hyprland move/resize dispatches during interactive drags (~60 Hz).
+const DRAG_THROTTLE_MS: u64 = 16;
+/// Tolerance (logical px) when deciding whether the user moved/resized away from the default bottom span.
+const GEOM_TOLERANCE_PX: i64 = 4;
 
 const EVDEV_BACKSPACE: u32 = 14;
 const EVDEV_RETURN: u32 = 28;
@@ -51,6 +64,7 @@ const CSS: &str = "
 .neodesk-osk-shell {
   padding: 6px 12px 12px 12px;
   border-radius: 18px;
+  border: 1px solid var(--neodesk-border);
 }
 .neodesk-osk-grip {
   min-height: 30px;
@@ -121,6 +135,13 @@ const CSS: &str = "
 }
 .neodesk-glass .neodesk-osk-key.neodesk-osk-accent:hover {
   background: color-mix(in srgb, var(--neodesk-accent) 88%, var(--neodesk-hi));
+}
+.neodesk-glass .neodesk-osk-key.neodesk-osk-phys {
+  background: color-mix(in srgb, var(--neodesk-accent) 82%, var(--neodesk-hi));
+  color: var(--neodesk-bg);
+  border-color: var(--neodesk-hi);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--neodesk-accent) 70%, transparent);
+  transition: background 40ms ease-out, border-color 40ms ease-out, box-shadow 40ms ease-out;
 }
 .neodesk-osk-emoji-top {
   margin-bottom: 6px;
@@ -239,8 +260,100 @@ const fn cursor_name_for_edge(edge: gtk::gdk::SurfaceEdge) -> &'static str {
     }
 }
 
+/// Compute the new floating rectangle `(x, y, width, height)` when dragging the window by `(dx, dy)`.
+#[must_use]
+pub const fn compute_drag_rect(
+    start_x: i64,
+    start_y: i64,
+    start_w: i64,
+    start_h: i64,
+    dx: i64,
+    dy: i64,
+) -> (i64, i64, i64, i64) {
+    (start_x + dx, start_y + dy, start_w, start_h)
+}
+
+/// Compute the clamped floating rectangle `(x, y, width, height)` when resizing from `edge` by pointer delta
+/// `(dx, dy)`, enforcing [`MIN_WIDTH`] and [`MIN_HEIGHT`] while keeping the opposite edge anchored.
+#[must_use]
+pub fn compute_resize_rect(
+    edge: gtk::gdk::SurfaceEdge,
+    start_x: i64,
+    start_y: i64,
+    start_w: i64,
+    start_h: i64,
+    dx: i64,
+    dy: i64,
+) -> (i64, i64, i64, i64) {
+    let min_w = i64::from(MIN_WIDTH);
+    let min_h = i64::from(MIN_HEIGHT);
+    let mut x = start_x;
+    let mut y = start_y;
+    let mut w = start_w.max(min_w);
+    let mut h = start_h.max(min_h);
+
+    let moves_west = matches!(
+        edge,
+        gtk::gdk::SurfaceEdge::West | gtk::gdk::SurfaceEdge::NorthWest | gtk::gdk::SurfaceEdge::SouthWest
+    );
+    let moves_east = matches!(
+        edge,
+        gtk::gdk::SurfaceEdge::East | gtk::gdk::SurfaceEdge::NorthEast | gtk::gdk::SurfaceEdge::SouthEast
+    );
+    let moves_north = matches!(
+        edge,
+        gtk::gdk::SurfaceEdge::North | gtk::gdk::SurfaceEdge::NorthWest | gtk::gdk::SurfaceEdge::NorthEast
+    );
+    let moves_south = matches!(
+        edge,
+        gtk::gdk::SurfaceEdge::South | gtk::gdk::SurfaceEdge::SouthWest | gtk::gdk::SurfaceEdge::SouthEast
+    );
+
+    if moves_east {
+        w = (start_w + dx).max(min_w);
+    } else if moves_west {
+        let right = start_x + start_w;
+        w = (start_w - dx).max(min_w);
+        x = right - w;
+    }
+
+    if moves_south {
+        h = (start_h + dy).max(min_h);
+    } else if moves_north {
+        let bottom = start_y + start_h;
+        h = (start_h - dy).max(min_h);
+        y = bottom - h;
+    }
+
+    (x, y, w, h)
+}
+
+#[derive(Clone, Copy)]
+enum DragMode {
+    Move,
+    Resize(gtk::gdk::SurfaceEdge),
+}
+
+struct ActiveWindowOp {
+    address: String,
+    mode: DragMode,
+    start_x: i64,
+    start_y: i64,
+    start_w: i64,
+    start_h: i64,
+    cursor_x: i64,
+    cursor_y: i64,
+    last_apply: Option<Instant>,
+}
+
+struct KeyMonitor {
+    source: Option<glib::SourceId>,
+    _stream: Rc<RefCell<UnixStream>>,
+}
+
 struct Inner {
     window: gtk::Window,
+    grip_header: gtk::Box,
     title_label: gtk::Label,
     status_label: gtk::Label,
     mod_badge: gtk::Label,
@@ -249,6 +362,9 @@ struct Inner {
     flip_button: gtk::Button,
     card: FlipCard,
     keys_grid: gtk::Grid,
+    key_buttons: RefCell<HashMap<u32, Vec<gtk::Button>>>,
+    physical_down: RefCell<HashSet<u32>>,
+    key_monitor: RefCell<Option<KeyMonitor>>,
     emoji_grid: gtk::FlowBox,
     recent: RefCell<RecentStore>,
     category: Cell<Category>,
@@ -258,9 +374,23 @@ struct Inner {
     outputs: Option<Outputs>,
     repeat_delay: RefCell<Option<glib::SourceId>>,
     repeat_tick: RefCell<Option<glib::SourceId>>,
-    positioned_once: Cell<bool>,
+    place_timer: RefCell<Option<glib::SourceId>>,
+    verify_timer: RefCell<Option<glib::SourceId>>,
+    custom_rect: Cell<Option<(i32, i32, i32, i32)>>,
+    active_op: RefCell<Option<ActiveWindowOp>>,
     shown: Cell<bool>,
     _css: gtk::CssProvider,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if let Some(mut mon) = self.key_monitor.borrow_mut().take()
+            && let Some(id) = mon.source.take()
+        {
+            id.remove();
+        }
+        let _ = Hyprland::default().disable_osk_key_highlights();
+    }
 }
 
 /// Resident native On-Screen Keyboard window (`Super+Ctrl+K`, resizable normal floating window with 3D Emoji flip).
@@ -270,7 +400,7 @@ pub struct OnScreenKeyboard {
 }
 
 struct GripWidgets {
-    handle: gtk::WindowHandle,
+    header: gtk::Box,
     title_label: gtk::Label,
     status_label: gtk::Label,
     mod_badge: gtk::Label,
@@ -377,9 +507,8 @@ fn build_grip_bar() -> GripWidgets {
     let handle_pill = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["neodesk-osk-handle-pill"]).build();
     header.append(&handle_pill);
     header.append(&grip);
-    let handle = gtk::WindowHandle::builder().child(&header).hexpand(true).build();
     GripWidgets {
-        handle,
+        header,
         title_label,
         status_label,
         mod_badge,
@@ -422,7 +551,7 @@ impl OnScreenKeyboard {
             .build();
 
         let grip = build_grip_bar();
-        shell.append(&grip.handle);
+        shell.append(&grip.header);
 
         let keys_grid = gtk::Grid::builder()
             .column_homogeneous(true)
@@ -447,6 +576,7 @@ impl OnScreenKeyboard {
         let osk = Self {
             inner: Rc::new(Inner {
                 window,
+                grip_header: grip.header,
                 title_label: grip.title_label,
                 status_label: grip.status_label,
                 mod_badge: grip.mod_badge,
@@ -455,6 +585,9 @@ impl OnScreenKeyboard {
                 flip_button: grip.flip_button,
                 card,
                 keys_grid,
+                key_buttons: RefCell::new(HashMap::new()),
+                physical_down: RefCell::new(HashSet::new()),
+                key_monitor: RefCell::new(None),
                 emoji_grid: emoji.grid,
                 recent: RefCell::new(recent),
                 category: Cell::new(initial_cat),
@@ -464,13 +597,17 @@ impl OnScreenKeyboard {
                 outputs,
                 repeat_delay: RefCell::new(None),
                 repeat_tick: RefCell::new(None),
-                positioned_once: Cell::new(false),
+                place_timer: RefCell::new(None),
+                verify_timer: RefCell::new(None),
+                custom_rect: Cell::new(None),
+                active_op: RefCell::new(None),
                 shown: Cell::new(false),
                 _css: css,
             }),
         };
 
         osk.wire_window_resize();
+        osk.wire_grip_drag();
         osk.wire_chrome(&grip.pin_button, &grip.dock_button, &grip.close_button);
         osk.wire_emoji_face(
             &emoji.cat_buttons,
@@ -513,10 +650,10 @@ impl OnScreenKeyboard {
 
     /// Snap the keyboard window back to full-width across the bottom of the active monitor.
     pub fn dock_to_bottom(&self) {
+        self.inner.custom_rect.set(None);
         let (x, y, w, h) = active_bottom_rect(self.inner.outputs.as_ref());
         self.inner.window.set_default_size(w, h);
-        let _ =
-            Hyprland::default().position_window_by_title(TITLE, i64::from(x), i64::from(y), i64::from(w), i64::from(h));
+        self.schedule_placement(x, y, w, h);
         self.inner.status_label.set_label("Docked to Bottom");
     }
 
@@ -534,6 +671,7 @@ impl OnScreenKeyboard {
 
     /// Show the on-screen keyboard and connect its virtual keyboard device.
     pub fn open(&self) {
+        self.cancel_placement();
         let _ = Hyprland::default().ensure_osk_window_rule(TITLE);
         if self.inner.vkb.borrow().is_none() {
             match VirtualKeyboard::connect() {
@@ -542,38 +680,233 @@ impl OnScreenKeyboard {
                 }
                 Err(err) => {
                     glib::g_warning!("neodesk-shell", "on-screen keyboard virtual input unavailable: {err}");
+                    self.inner.status_label.set_label("Virtual Keyboard Unavailable");
                 }
             }
         }
+        let (x, y, w, h) =
+            self.inner.custom_rect.get().unwrap_or_else(|| active_bottom_rect(self.inner.outputs.as_ref()));
+        self.inner.window.set_default_size(w, h);
         self.rebuild_keys();
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
-
-        if !self.inner.positioned_once.replace(true) {
-            let weak = Rc::downgrade(&self.inner);
-            glib::timeout_add_local_once(Duration::from_millis(INITIAL_PLACE_MS), move || {
-                Self::with(&weak, |this| {
-                    let (x, y, w, h) = active_bottom_rect(this.inner.outputs.as_ref());
-                    let _ = Hyprland::default().position_window_by_title(
-                        TITLE,
-                        i64::from(x),
-                        i64::from(y),
-                        i64::from(w),
-                        i64::from(h),
-                    );
-                });
-            });
-        }
+        self.schedule_placement(x, y, w, h);
+        self.start_physical_key_monitor();
     }
 
-    /// Hide the on-screen keyboard, cancel any auto-repeat, clear one-shot modifiers, and release virtual input.
+    /// Hide the on-screen keyboard, cancel any auto-repeat, remember custom geometry, and release virtual input.
     pub fn hide(&self) {
         self.cancel_repeat();
+        self.cancel_placement();
+        self.stop_physical_key_monitor();
+        self.inner.active_op.replace(None);
+        if self.inner.shown.get()
+            && let Ok(Some(geom)) = Hyprland::default().window_geometry_by_title(TITLE)
+            && geom.width >= i64::from(MIN_WIDTH)
+            && geom.height >= i64::from(MIN_HEIGHT)
+        {
+            let (def_x, def_y, def_w, def_h) = active_bottom_rect(self.inner.outputs.as_ref());
+            let moved = (geom.x - i64::from(def_x)).abs() > GEOM_TOLERANCE_PX
+                || (geom.y - i64::from(def_y)).abs() > GEOM_TOLERANCE_PX
+                || (geom.width - i64::from(def_w)).abs() > GEOM_TOLERANCE_PX
+                || (geom.height - i64::from(def_h)).abs() > GEOM_TOLERANCE_PX;
+            if moved {
+                self.inner.custom_rect.set(Some((
+                    i32::try_from(geom.x).unwrap_or(def_x),
+                    i32::try_from(geom.y).unwrap_or(def_y),
+                    i32::try_from(geom.width).unwrap_or(def_w),
+                    i32::try_from(geom.height).unwrap_or(def_h),
+                )));
+            } else {
+                self.inner.custom_rect.set(None);
+            }
+        }
         self.inner.state.borrow_mut().reset_modifiers();
         self.inner.shown.set(false);
         self.inner.window.set_visible(false);
         self.inner.vkb.replace(None);
+    }
+
+    fn cancel_placement(&self) {
+        if let Some(id) = self.inner.place_timer.borrow_mut().take() {
+            id.remove();
+        }
+        if let Some(id) = self.inner.verify_timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    /// Highlight or clear the on-screen key matching physical Linux evdev `code` as a live visual typing aide.
+    pub fn set_physical_key_highlight(&self, code: u32, pressed: bool) {
+        let canonical = canonical_evdev_for_highlight(code);
+        let mut down = self.inner.physical_down.borrow_mut();
+        if pressed {
+            down.insert(canonical);
+        } else {
+            down.remove(&canonical);
+        }
+        drop(down);
+        if let Some(buttons) = self.inner.key_buttons.borrow().get(&canonical) {
+            for btn in buttons {
+                if pressed {
+                    btn.add_css_class("neodesk-osk-phys");
+                } else {
+                    btn.remove_css_class("neodesk-osk-phys");
+                }
+            }
+        }
+    }
+
+    fn start_physical_key_monitor(&self) {
+        self.stop_physical_key_monitor();
+        let Some(socket_path) = hyprland_socket2_path() else { return };
+        if Hyprland::default().enable_osk_key_highlights().is_err() {
+            return;
+        }
+        let Ok(stream) = UnixStream::connect(socket_path) else {
+            let _ = Hyprland::default().disable_osk_key_highlights();
+            return;
+        };
+        if stream.set_nonblocking(true).is_err() {
+            let _ = Hyprland::default().disable_osk_key_highlights();
+            return;
+        }
+        let fd = stream.as_raw_fd();
+        let stream_rc = Rc::new(RefCell::new(stream));
+        let stream_cb = Rc::clone(&stream_rc);
+        let pending = RefCell::new(String::new());
+        let weak = Rc::downgrade(&self.inner);
+        let source = glib_unix::unix_fd_add_local(
+            fd,
+            glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
+            move |_, cond| {
+                let Some(inner) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if cond.intersects(glib::IOCondition::HUP | glib::IOCondition::ERR) {
+                    return glib::ControlFlow::Break;
+                }
+                let mut buf = [0_u8; 2048];
+                let mut eof = false;
+                loop {
+                    match stream_cb.borrow_mut().read(&mut buf) {
+                        Ok(0) => {
+                            eof = true;
+                            break;
+                        }
+                        Ok(n) => {
+                            pending.borrow_mut().push_str(&String::from_utf8_lossy(&buf[..n]));
+                        }
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                        Err(_) => {
+                            eof = true;
+                            break;
+                        }
+                    }
+                }
+                let this = Self { inner };
+                let mut line_buf = pending.borrow_mut();
+                while let Some(nl) = line_buf.find('\n') {
+                    let line: String = line_buf.drain(..=nl).collect();
+                    if let Some((code, pressed)) = parse_osk_key_event(&line) {
+                        this.set_physical_key_highlight(code, pressed);
+                    }
+                }
+                if eof { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
+            },
+        );
+        self.inner.key_monitor.replace(Some(KeyMonitor { source: Some(source), _stream: stream_rc }));
+    }
+
+    fn stop_physical_key_monitor(&self) {
+        if let Some(mut mon) = self.inner.key_monitor.borrow_mut().take()
+            && let Some(id) = mon.source.take()
+        {
+            id.remove();
+        }
+        let _ = Hyprland::default().disable_osk_key_highlights();
+        self.inner.physical_down.borrow_mut().clear();
+        for buttons in self.inner.key_buttons.borrow().values() {
+            for btn in buttons {
+                btn.remove_css_class("neodesk-osk-phys");
+            }
+        }
+    }
+
+    /// Reliably snap the Hyprland window to `(x, y, w, h)` once mapped, then verify after Hyprland's map animation.
+    fn schedule_placement(&self, x: i32, y: i32, w: i32, h: i32) {
+        self.cancel_placement();
+        let hypr = Hyprland::default();
+        if hypr.position_window_by_title(TITLE, i64::from(x), i64::from(y), i64::from(w), i64::from(h)) == Ok(true) {
+            self.schedule_placement_verify(x, y, w, h);
+            return;
+        }
+        let weak = Rc::downgrade(&self.inner);
+        let attempts = Cell::new(0_u32);
+        let id = glib::timeout_add_local(Duration::from_millis(PLACE_POLL_MS), move || {
+            let Some(inner) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !inner.shown.get() {
+                let _ = inner.place_timer.borrow_mut().take();
+                return glib::ControlFlow::Break;
+            }
+            let this = Self { inner };
+            let next = attempts.get() + 1;
+            attempts.set(next);
+            let placed = Hyprland::default().position_window_by_title(
+                TITLE,
+                i64::from(x),
+                i64::from(y),
+                i64::from(w),
+                i64::from(h),
+            ) == Ok(true);
+            if placed {
+                let _ = this.inner.place_timer.borrow_mut().take();
+                this.schedule_placement_verify(x, y, w, h);
+                return glib::ControlFlow::Break;
+            }
+            if next >= PLACE_MAX_ATTEMPTS {
+                let _ = this.inner.place_timer.borrow_mut().take();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+        self.inner.place_timer.replace(Some(id));
+    }
+
+    fn schedule_placement_verify(&self, x: i32, y: i32, w: i32, h: i32) {
+        if let Some(id) = self.inner.verify_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(&self.inner);
+        let id = glib::timeout_add_local_once(Duration::from_millis(PLACE_VERIFY_MS), move || {
+            Self::with(&weak, |this| {
+                let _ = this.inner.verify_timer.borrow_mut().take();
+                if !this.inner.shown.get() || this.inner.active_op.borrow().is_some() {
+                    return;
+                }
+                let hypr = Hyprland::default();
+                if let Ok(Some(geom)) = hypr.window_geometry_by_title(TITLE) {
+                    let off = (geom.x - i64::from(x)).abs() > 2
+                        || (geom.y - i64::from(y)).abs() > 2
+                        || (geom.width - i64::from(w)).abs() > 2
+                        || (geom.height - i64::from(h)).abs() > 2;
+                    if off {
+                        let _ = hypr.snap_window(
+                            &geom.address,
+                            geom.floating,
+                            i64::from(x),
+                            i64::from(y),
+                            i64::from(w),
+                            i64::from(h),
+                        );
+                    }
+                }
+            });
+        });
+        self.inner.verify_timer.replace(Some(id));
     }
 
     /// Underlying window (for latency tracking).
@@ -631,36 +964,170 @@ impl OnScreenKeyboard {
         // Update hover cursor on borders & corners so users immediately see it resizes like any normal window.
         let motion = gtk::EventControllerMotion::new();
         motion.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let win_motion = self.inner.window.clone();
+        let weak_motion = Rc::downgrade(&self.inner);
         motion.connect_motion(move |_, x, y| {
-            let w = f64::from(win_motion.width());
-            let h = f64::from(win_motion.height());
-            let cursor =
-                resize_edge_at(x, y, w, h).map(|edge| gtk::gdk::Cursor::from_name(cursor_name_for_edge(edge), None));
-            win_motion.set_cursor(cursor.flatten().as_ref());
+            Self::with(&weak_motion, |this| {
+                if this.inner.active_op.borrow().is_some() {
+                    return;
+                }
+                let w = f64::from(this.inner.window.width());
+                let h = f64::from(this.inner.window.height());
+                let cursor = resize_edge_at(x, y, w, h)
+                    .map(|edge| gtk::gdk::Cursor::from_name(cursor_name_for_edge(edge), None));
+                this.inner.window.set_cursor(cursor.flatten().as_ref());
+            });
         });
-        let win_leave = self.inner.window.clone();
+        let weak_leave = Rc::downgrade(&self.inner);
         motion.connect_leave(move |_| {
-            win_leave.set_cursor(None);
+            Self::with(&weak_leave, |this| {
+                if this.inner.active_op.borrow().is_none() {
+                    this.inner.window.set_cursor(None);
+                }
+            });
         });
         self.inner.window.add_controller(motion);
 
-        // Initiate interactive Wayland resize on primary press along any edge or corner.
-        let resize_click =
-            gtk::GestureClick::builder().button(1).propagation_phase(gtk::PropagationPhase::Capture).build();
-        let win_resize = self.inner.window.clone();
-        resize_click.connect_pressed(move |gesture, _, x, y| {
-            let w = f64::from(win_resize.width());
-            let h = f64::from(win_resize.height());
-            let Some(edge) = resize_edge_at(x, y, w, h) else { return };
-            let Some(surface) = win_resize.surface() else { return };
-            let Ok(toplevel) = surface.downcast::<gtk::gdk::Toplevel>() else { return };
-            let device = gesture.current_event_device();
-            let timestamp = gesture.current_event_time();
-            gesture.set_state(gtk::EventSequenceState::Claimed);
-            toplevel.begin_resize(edge, device.as_ref(), 1, x, y, timestamp);
+        // Initiate interactive 8-edge/corner resize on primary drag along any border or corner.
+        // Hyprland ignores `xdg_toplevel::resize` on `no_focus` windows, so we drive Hyprland directly via
+        // `snap_window` using global `cursorpos` deltas, falling back to `toplevel.begin_resize` elsewhere.
+        let resize_drag =
+            gtk::GestureDrag::builder().button(1).propagation_phase(gtk::PropagationPhase::Capture).build();
+        let weak_begin = Rc::downgrade(&self.inner);
+        resize_drag.connect_drag_begin(move |gesture, x, y| {
+            Self::with(&weak_begin, |this| {
+                let w = f64::from(this.inner.window.width());
+                let h = f64::from(this.inner.window.height());
+                let Some(edge) = resize_edge_at(x, y, w, h) else { return };
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                if this.begin_hyprland_op(DragMode::Resize(edge)) {
+                    let cursor = gtk::gdk::Cursor::from_name(cursor_name_for_edge(edge), None);
+                    this.inner.window.set_cursor(cursor.as_ref());
+                    return;
+                }
+                let Some(surface) = this.inner.window.surface() else { return };
+                let Ok(toplevel) = surface.downcast::<gtk::gdk::Toplevel>() else { return };
+                let device = gesture.current_event_device();
+                let timestamp = gesture.current_event_time();
+                toplevel.begin_resize(edge, device.as_ref(), 1, x, y, timestamp);
+            });
         });
-        self.inner.window.add_controller(resize_click);
+        let weak_update = Rc::downgrade(&self.inner);
+        resize_drag.connect_drag_update(move |_, _, _| {
+            Self::with(&weak_update, |this| this.apply_active_op(false));
+        });
+        let weak_end = Rc::downgrade(&self.inner);
+        resize_drag.connect_drag_end(move |_, _, _| {
+            Self::with(&weak_end, Self::finish_active_op);
+        });
+        self.inner.window.add_controller(resize_drag);
+    }
+
+    fn wire_grip_drag(&self) {
+        // Drag anywhere on the grip bar (outside its buttons) to move the keyboard like any normal window.
+        let move_drag = gtk::GestureDrag::builder().button(1).build();
+        let weak_begin = Rc::downgrade(&self.inner);
+        move_drag.connect_drag_begin(move |gesture, x, y| {
+            Self::with(&weak_begin, |this| {
+                if this.inner.active_op.borrow().is_some() || is_inside_button(&this.inner.grip_header, x, y) {
+                    return;
+                }
+                if this.begin_hyprland_op(DragMode::Move) {
+                    let cursor = gtk::gdk::Cursor::from_name("grabbing", None);
+                    this.inner.window.set_cursor(cursor.as_ref());
+                    return;
+                }
+                let Some(surface) = this.inner.window.surface() else { return };
+                let Ok(toplevel) = surface.downcast::<gtk::gdk::Toplevel>() else { return };
+                let Some(device) = gesture.current_event_device() else { return };
+                let timestamp = gesture.current_event_time();
+                toplevel.begin_move(&device, 1, x, y, timestamp);
+            });
+        });
+        let weak_update = Rc::downgrade(&self.inner);
+        move_drag.connect_drag_update(move |_, _, _| {
+            Self::with(&weak_update, |this| this.apply_active_op(false));
+        });
+        let weak_end = Rc::downgrade(&self.inner);
+        move_drag.connect_drag_end(move |_, _, _| {
+            Self::with(&weak_end, Self::finish_active_op);
+        });
+        self.inner.grip_header.add_controller(move_drag);
+
+        // Double-clicking the grip bar snaps the keyboard back across the bottom of the screen.
+        let dbl_click = gtk::GestureClick::builder().button(1).build();
+        let weak_dbl = Rc::downgrade(&self.inner);
+        dbl_click.connect_pressed(move |_, n_press, x, y| {
+            if n_press == 2 {
+                Self::with(&weak_dbl, |this| {
+                    if !is_inside_button(&this.inner.grip_header, x, y) {
+                        this.dock_to_bottom();
+                    }
+                });
+            }
+        });
+        self.inner.grip_header.add_controller(dbl_click);
+    }
+
+    fn begin_hyprland_op(&self, mode: DragMode) -> bool {
+        let hypr = Hyprland::default();
+        let Ok(Some(geom)) = hypr.window_geometry_by_title(TITLE) else { return false };
+        let Ok((cursor_x, cursor_y)) = hypr.cursor_pos() else { return false };
+        self.cancel_placement();
+        self.inner.active_op.replace(Some(ActiveWindowOp {
+            address: geom.address,
+            mode,
+            start_x: geom.x,
+            start_y: geom.y,
+            start_w: geom.width.max(i64::from(MIN_WIDTH)),
+            start_h: geom.height.max(i64::from(MIN_HEIGHT)),
+            cursor_x,
+            cursor_y,
+            last_apply: None,
+        }));
+        true
+    }
+
+    fn apply_active_op(&self, force: bool) {
+        let mut slot = self.inner.active_op.borrow_mut();
+        let Some(op) = slot.as_mut() else { return };
+        if !force
+            && let Some(prev) = op.last_apply
+            && prev.elapsed() < Duration::from_millis(DRAG_THROTTLE_MS)
+        {
+            return;
+        }
+        let hypr = Hyprland::default();
+        let Ok((cur_x, cur_y)) = hypr.cursor_pos() else { return };
+        let dx = cur_x - op.cursor_x;
+        let dy = cur_y - op.cursor_y;
+        op.last_apply = Some(Instant::now());
+
+        let (nx, ny, nw, nh) = match op.mode {
+            DragMode::Move => {
+                let rect = compute_drag_rect(op.start_x, op.start_y, op.start_w, op.start_h, dx, dy);
+                let _ = hypr.move_window_by_address(&op.address, rect.0, rect.1);
+                rect
+            }
+            DragMode::Resize(edge) => {
+                let rect = compute_resize_rect(edge, op.start_x, op.start_y, op.start_w, op.start_h, dx, dy);
+                let _ = hypr.snap_window(&op.address, true, rect.0, rect.1, rect.2, rect.3);
+                rect
+            }
+        };
+        self.inner.custom_rect.set(Some((
+            i32::try_from(nx).unwrap_or(0),
+            i32::try_from(ny).unwrap_or(0),
+            i32::try_from(nw).unwrap_or(MIN_WIDTH),
+            i32::try_from(nh).unwrap_or(MIN_HEIGHT),
+        )));
+    }
+
+    fn finish_active_op(&self) {
+        if self.inner.active_op.borrow().is_some() {
+            self.apply_active_op(true);
+            self.inner.active_op.replace(None);
+            self.inner.window.set_cursor(None);
+        }
     }
 
     fn wire_chrome(&self, pin_button: &gtk::ToggleButton, dock_button: &gtk::Button, close_button: &gtk::Button) {
@@ -798,7 +1265,9 @@ impl OnScreenKeyboard {
         while let Some(child) = self.inner.keys_grid.first_child() {
             self.inner.keys_grid.remove(&child);
         }
+        self.inner.key_buttons.borrow_mut().clear();
         let snapshot = self.inner.state.borrow().clone();
+        let phys_down = self.inner.physical_down.borrow().clone();
 
         for &(layer, ref btn) in &self.inner.layer_buttons {
             if snapshot.layer == layer {
@@ -814,6 +1283,7 @@ impl OnScreenKeyboard {
             self.inner.mod_badge.set_visible(false);
         }
 
+        let mut map = self.inner.key_buttons.borrow_mut();
         for (row_idx, row_keys) in snapshot.rows().into_iter().enumerate() {
             let row_i32 = i32::try_from(row_idx).unwrap_or(0);
             let mut col = 0;
@@ -831,6 +1301,11 @@ impl OnScreenKeyboard {
                 if snapshot.is_active(spec) {
                     classes.push("neodesk-osk-active");
                 }
+                if let Some(code) = spec.evdev_code()
+                    && phys_down.contains(&code)
+                {
+                    classes.push("neodesk-osk-phys");
+                }
                 let btn = gtk::Button::builder()
                     .label(&label)
                     .can_focus(false)
@@ -840,6 +1315,9 @@ impl OnScreenKeyboard {
                     .css_classes(classes)
                     .build();
                 btn.update_property(&[gtk::accessible::Property::Label(a11y)]);
+                if let Some(code) = spec.evdev_code() {
+                    map.entry(code).or_default().push(btn.clone());
+                }
 
                 let weak = Rc::downgrade(&self.inner);
                 btn.connect_clicked(move |_| {
@@ -938,11 +1416,21 @@ impl OnScreenKeyboard {
     }
 
     fn on_key_clicked(&self, spec: KeySpec) {
+        let before = {
+            let s = self.inner.state.borrow();
+            (s.layer, s.shift, s.ctrl, s.alt, s.super_key)
+        };
         let action = self.inner.state.borrow_mut().press(spec);
+        let changed = {
+            let s = self.inner.state.borrow();
+            (s.layer, s.shift, s.ctrl, s.alt, s.super_key) != before
+        };
         match action {
             KeyAction::Send { code, modifiers } => {
                 self.tap_raw(code, modifiers);
-                self.rebuild_keys();
+                if changed {
+                    self.rebuild_keys();
+                }
             }
             KeyAction::Refresh => self.rebuild_keys(),
             KeyAction::FlipEmoji => {
@@ -1162,6 +1650,20 @@ fn build_emoji_footer() -> (gtk::Box, gtk::Button, gtk::Button, gtk::Button, gtk
     (footer, abc_btn, space_btn, bs_btn, enter_btn)
 }
 
+fn hyprland_socket2_path() -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    if runtime.is_empty() || sig.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(runtime).join("hypr").join(sig).join(".socket2.sock"))
+}
+
+fn is_inside_button(root: &impl IsA<gtk::Widget>, x: f64, y: f64) -> bool {
+    root.pick(x, y, gtk::PickFlags::DEFAULT)
+        .is_some_and(|w| w.is::<gtk::Button>() || w.ancestor(gtk::Button::static_type()).is_some())
+}
+
 fn active_bottom_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
     if let Ok(monitors) = Hyprland::default().monitors()
         && let Some(mon) = monitors.iter().find(|m| m.focused).or_else(|| monitors.first())
@@ -1216,5 +1718,34 @@ mod tests {
         assert_eq!(resize_edge_at(3.0, h / 2.0, w, h), Some(gtk::gdk::SurfaceEdge::West));
         assert_eq!(resize_edge_at(w - 3.0, h / 2.0, w, h), Some(gtk::gdk::SurfaceEdge::East));
         assert_eq!(resize_edge_at(w / 2.0, h / 2.0, w, h), None);
+    }
+
+    #[test]
+    fn drag_and_eight_edge_resize_clamp_to_minimum_size_and_anchor_opposite_edge() {
+        assert_eq!(compute_drag_rect(0, 482, 1280, 318, 120, -80), (120, 402, 1280, 318));
+
+        // Dragging north edge up grows height and shifts y up while keeping bottom fixed at 800.
+        let (x, y, w, h) = compute_resize_rect(gtk::gdk::SurfaceEdge::North, 0, 482, 1280, 318, 0, -100);
+        assert_eq!((x, y, w, h), (0, 382, 1280, 418));
+        assert_eq!(y + h, 800);
+
+        // Dragging north edge far down clamps at MIN_HEIGHT without pushing the bottom past 800.
+        let (x2, y2, w2, h2) = compute_resize_rect(gtk::gdk::SurfaceEdge::North, 0, 482, 1280, 318, 0, 500);
+        assert_eq!(h2, i64::from(MIN_HEIGHT));
+        assert_eq!(y2 + h2, 800);
+        assert_eq!((x2, w2), (0, 1280));
+
+        // Dragging north-west corner shrinks both width and height, clamping cleanly with right/bottom anchored.
+        let (x3, y3, w3, h3) = compute_resize_rect(gtk::gdk::SurfaceEdge::NorthWest, 100, 300, 900, 400, 600, 300);
+        assert_eq!(w3, i64::from(MIN_WIDTH));
+        assert_eq!(h3, i64::from(MIN_HEIGHT));
+        assert_eq!(x3 + w3, 1000);
+        assert_eq!(y3 + h3, 700);
+
+        // Dragging south-east corner grows width and height from top-left anchor.
+        assert_eq!(
+            compute_resize_rect(gtk::gdk::SurfaceEdge::SouthEast, 50, 100, 700, 300, 120, 60),
+            (50, 100, 820, 360)
+        );
     }
 }
