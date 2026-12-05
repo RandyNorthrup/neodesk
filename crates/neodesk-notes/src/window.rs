@@ -146,7 +146,7 @@ impl NotesWindow {
         header.set_title_widget(Some(&title_label));
         let new_note_btn = gtk::Button::builder()
             .label("+ New Note")
-            .tooltip_text("Create a new note (Ctrl+N)")
+            .tooltip_text("Create New Note (Ctrl+N)")
             .css_classes(["accent-btn"])
             .build();
         header.pack_start(&new_note_btn);
@@ -344,7 +344,7 @@ impl NotesWindow {
             holder.append(&btn);
             let del = gtk::Button::builder()
                 .icon_name("window-close-symbolic")
-                .tooltip_text("Delete folder (keeps its notes)")
+                .tooltip_text("Delete Folder (Keeps Notes)")
                 .css_classes(["folder-row", "danger-btn"])
                 .build();
             let s_del = Rc::clone(self);
@@ -370,7 +370,7 @@ impl NotesWindow {
 
         if notes.is_empty() {
             let empty = gtk::Label::builder()
-                .label(if query.trim().is_empty() { "No notes here" } else { "No matching notes" })
+                .label(if query.trim().is_empty() { "No Notes Here" } else { "No Matching Notes" })
                 .css_classes(["notes-empty"])
                 .margin_top(36)
                 .build();
@@ -679,10 +679,10 @@ fn build_sidebar() -> (gtk::Box, gtk::Box, gtk::Entry, gtk::Button) {
     let new_folder_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     new_folder_box.add_css_class("new-folder-box");
     let new_folder_entry =
-        gtk::Entry::builder().placeholder_text("New folder…").hexpand(true).css_classes(["new-folder-entry"]).build();
+        gtk::Entry::builder().placeholder_text("New Folder…").hexpand(true).css_classes(["new-folder-entry"]).build();
     let add_folder_btn = gtk::Button::builder()
         .icon_name("list-add-symbolic")
-        .tooltip_text("Create folder")
+        .tooltip_text("Create Folder")
         .css_classes(["folder-row"])
         .build();
     new_folder_box.append(&new_folder_entry);
@@ -699,7 +699,7 @@ fn build_list_pane() -> (gtk::Box, gtk::SearchEntry, gtk::Box) {
     pane.add_css_class("notes-list-pane");
 
     let search_entry =
-        gtk::SearchEntry::builder().placeholder_text("Search notes…").css_classes(["notes-search"]).build();
+        gtk::SearchEntry::builder().placeholder_text("Search Notes…").css_classes(["notes-search"]).build();
     search_entry.update_property(&[gtk::accessible::Property::Label("Search notes")]);
     let notes_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
     notes_box.set_margin_bottom(12);
@@ -721,13 +721,13 @@ fn build_editor_pane() -> EditorParts {
 
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     toolbar.add_css_class("notes-toolbar");
-    let checklist_btn = gtk::Button::builder().label("☑").tooltip_text("Toggle checklist (Ctrl+Shift+L)").build();
+    let checklist_btn = gtk::Button::builder().label("☑").tooltip_text("Toggle Checklist (Ctrl+Shift+L)").build();
     let heading_btn = gtk::Button::builder().label("H").tooltip_text("Heading (Ctrl+Shift+H)").build();
     let bold_btn = gtk::Button::builder().label("B").tooltip_text("Bold (Ctrl+B)").build();
     let italic_btn = gtk::Button::builder().label("I").tooltip_text("Italic (Ctrl+I)").build();
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
-    let pin_btn = gtk::Button::builder().icon_name("view-pin-symbolic").tooltip_text("Pin note (Ctrl+P)").build();
+    let pin_btn = gtk::Button::builder().icon_name("view-pin-symbolic").tooltip_text("Pin Note (Ctrl+P)").build();
     let export_btn = gtk::Button::builder().label("Copy MD").tooltip_text("Copy as Markdown").build();
     let trash_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")

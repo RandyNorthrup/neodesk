@@ -455,7 +455,7 @@ fn build_login_card(cfg: &GreeterConfig, users: &[UserAccount], touchid_locked: 
     card.append(&password_entry);
 
     let caps_lbl = gtk::Label::builder()
-        .label("Caps Lock is on")
+        .label("Caps Lock Is On")
         .halign(gtk::Align::Center)
         .visible(false)
         .can_focus(false)

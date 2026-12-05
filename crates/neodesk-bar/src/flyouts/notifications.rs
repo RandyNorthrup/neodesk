@@ -15,7 +15,7 @@ use crate::notifications::Notifications;
 /// The flyout's layer namespace.
 pub const NAME: &str = "notifications-menu";
 const TITLE: &str = "Notifications";
-const PLACEHOLDER: &str = "Filter notifications…";
+const PLACEHOLDER: &str = "Filter Notifications…";
 /// Table columns: app name, summary/detail, relative age.
 pub const COLUMNS: [Column; 3] =
     [Column::name("app"), Column::dim("summary").with_max_chars(24), Column::dim_end("age")];
@@ -33,7 +33,7 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 fn note_summary(note: &WireNotification) -> String {
-    let summary = if note.summary.is_empty() { "(no title)" } else { note.summary.as_str() };
+    let summary = if note.summary.is_empty() { "Untitled Notification" } else { note.summary.as_str() };
     if note.body.is_empty() {
         truncate(summary, DETAIL_MAX)
     } else {

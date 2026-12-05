@@ -522,12 +522,17 @@ impl Audio {
 const T2_AUDIO: &str = "pci-0000_01_00.3";
 /// T2 nodes whose PipeWire names are generic.
 const FRIENDLY: [(&str, &str, &str); 3] = [
-    ("HiFi__Speaker__sink", "Speakers", "MacBook speakers"),
-    ("HiFi__Headphones__sink", "Headphone jack", "MacBook headphone jack"),
-    ("HiFi__Mic__source", "Microphone", "MacBook microphone"),
+    ("HiFi__Speaker__sink", "Speakers", "MacBook Speakers"),
+    ("HiFi__Headphones__sink", "Headphone Jack", "MacBook Headphone Jack"),
+    ("HiFi__Mic__source", "Microphone", "MacBook Microphone"),
 ];
 fn or(first: &str, fallback: &str) -> String {
-    if first.is_empty() { fallback.to_owned() } else { first.to_owned() }
+    let chosen = if first.is_empty() { fallback } else { first };
+    if chosen.contains('_') || !chosen.chars().any(char::is_uppercase) {
+        neodesk_core::text::format_device_name(chosen)
+    } else {
+        chosen.to_owned()
+    }
 }
 
 /// (type, name, detail) for a device, in plain words.
@@ -541,11 +546,11 @@ pub fn describe(device: &Device) -> (String, String, String) {
         }
     }
     if name.starts_with("bluez_") {
-        let detail = if sink { device.codec.to_uppercase() } else { "Lowers sound quality".to_owned() };
+        let detail = if sink { device.codec.to_uppercase() } else { "Lowers Sound Quality".to_owned() };
         return ("Bluetooth".to_owned(), or(&device.description, "Bluetooth"), detail);
     }
     if device.bus == "usb" || name.contains(".usb-") {
-        return ("USB".to_owned(), or(&device.nick, &or(&device.description, "USB audio")), String::new());
+        return ("USB".to_owned(), or(&device.nick, &or(&device.description, "USB Audio")), String::new());
     }
     if name.to_lowercase().contains("hdmi") {
         return ("HDMI".to_owned(), or(&device.description, "HDMI"), String::new());
@@ -580,5 +585,41 @@ mod tests {
         assert_eq!(state_of(Some(&answer)), Some(VolumeState { percent: 40, muted: true }));
         assert_eq!(percent_of(0.125), 12);
         assert_eq!(level_of(None), None);
+    }
+
+    #[test]
+    fn describe_normalizes_driver_slugs_and_lowercase_names_while_preserving_mixed_case() {
+        let t2 = Device {
+            name: format!("alsa_output.{T2_AUDIO}.HiFi__Speaker__sink"),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&t2), ("Speakers".to_owned(), "MacBook Speakers".to_owned(), String::new()));
+
+        let slug = Device {
+            name: "usb_dac".to_owned(),
+            description: "scarlett_2i2_usb".to_owned(),
+            bus: "usb".to_owned(),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&slug), ("USB".to_owned(), "Scarlett 2i2 USB".to_owned(), String::new()));
+
+        let lower = Device {
+            name: "bluez_output.1".to_owned(),
+            description: "airpods pro".to_owned(),
+            codec: "aac".to_owned(),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&lower), ("Bluetooth".to_owned(), "AirPods Pro".to_owned(), "AAC".to_owned()));
+
+        let mixed = Device {
+            name: "test-sink".to_owned(),
+            description: "Test sink".to_owned(),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&mixed), ("Output".to_owned(), "Test sink".to_owned(), String::new()));
     }
 }

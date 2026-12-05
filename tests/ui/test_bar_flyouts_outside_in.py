@@ -180,7 +180,7 @@ def test_the_bluetooth_flyout(implementation: str, tmp_path: Path, mocked_bluez:
         drive.keys("Escape")
         assert wait(lambda: flyout_box(drive) is None)
         reopen(drive, "BT")
-        off_menu = lambda: named(drive, "Bluetooth is off")  # noqa: E731
+        off_menu = lambda: named(drive, "Bluetooth Is Off")  # noqa: E731
         say(results, "while off, nothing scans and the menu says so", wait(off_menu) and not adapter()["Discovering"])
         say(results, "the bluetooth item opens the built-in flyout", drive.started() == [])
         assert drive.alive()
@@ -309,7 +309,7 @@ def test_the_open_power_flyout_follows_its_sources(
             "org.freedesktop.systemd1.Manager",
         )
         manager.StartUnit(KEEP_AWAKE_UNIT, "replace")  # started elsewhere: a terminal, the old menu
-        say(results, "and keep awake", wait(lambda: marked(drive, "Until I turn it off")))
+        say(results, "and keep awake", wait(lambda: marked(drive, "Until Turned Off")))
         drive.keys("Escape")
         assert wait(lambda: flyout_box(drive) is None)
         profiles.Set("org.freedesktop.UPower.PowerProfiles", "ActiveProfile", "power-saver")
@@ -502,7 +502,7 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
             return "Connect to Cafe Free" in labels(drive)
 
         say(results, "choosing a new network opens the Connect overlay first", wait(connect_card))
-        auto_box = next((n for n in flyout_nodes(drive, "check box") if n["name"] == "Connect automatically"), None)
+        auto_box = next((n for n in flyout_nodes(drive, "check box") if n["name"] == "Connect Automatically"), None)
         say(results, "connect automatically is checked by default", auto_box is not None and bool(auto_box["checked"]))
         drive.keys("Escape")
         say(
@@ -739,7 +739,7 @@ def test_the_clock_flyout(implementation: str, tmp_path: Path, mocked_timedate: 
         say(
             results,
             "the clock flyout has a Settings gear",
-            any(n["name"] == "Open Date & time settings" for n in flyout_nodes(drive, "button")),
+            any(n["name"] == "Open Date & Time Settings" for n in flyout_nodes(drive, "button")),
         )
         month = now.strftime("%B %Y")
         say(

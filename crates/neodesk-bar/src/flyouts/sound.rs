@@ -24,7 +24,7 @@ use crate::audio::{self, Audio, Device};
 /// The flyout's layer namespace.
 pub const NAME: &str = "audio-menu";
 const TITLE: &str = "Sound";
-const PLACEHOLDER: &str = "Search outputs & inputs";
+const PLACEHOLDER: &str = "Search Outputs & Inputs";
 const APP_VOLUMES_TITLE: &str = "APP VOLUMES";
 /// The table's columns (compact 3-column layout matching the 400 px uniform flyout width).
 pub const COLUMNS: [Column; 3] =
@@ -60,7 +60,7 @@ pub fn device_detail(kind: &str, detail: &str, muted: bool) -> String {
 pub fn format_now_playing(state: &MediaState) -> (String, String, String, bool) {
     let badge = if state.player.is_empty() { "MEDIA".to_owned() } else { state.player.to_uppercase() };
     let title = if state.title.is_empty() {
-        if state.player.is_empty() { "Nothing playing".to_owned() } else { state.player.clone() }
+        if state.player.is_empty() { "Nothing Playing".to_owned() } else { state.player.clone() }
     } else {
         state.title.clone()
     };
@@ -82,13 +82,15 @@ pub fn build_app_controls(output: &Rc<Audio>) -> Vec<Control> {
     streams
         .into_iter()
         .map(|stream| {
-            let name = if stream.description.is_empty() { stream.name.as_str() } else { stream.description.as_str() };
+            let raw_name =
+                if stream.description.is_empty() { stream.name.as_str() } else { stream.description.as_str() };
+            let name = neodesk_core::text::format_device_name(raw_name);
             let (percent, muted) = level(stream);
             let id = stream.id;
             let setter = Rc::clone(output);
             let toggler = Rc::clone(output);
             let (shown_value, restore_value) = mute_slider_values(percent, muted);
-            Control::new(name, shown_value, Rc::new(move |value| setter.set_volume(id, value)))
+            Control::new(&name, shown_value, Rc::new(move |value| setter.set_volume(id, value)))
                 .with_key(&format!("stream-{id}"))
                 .with_mute(ControlMute {
                     icon: "audio-volume-high-symbolic",
@@ -133,8 +135,8 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
         part
     };
     let sections = vec![
-        section("OUTPUT", &outputs, out_default.as_ref(), "No outputs found"),
-        section("INPUT", &inputs, in_default.as_ref(), "No microphones found"),
+        section("OUTPUT", &outputs, out_default.as_ref(), "No Outputs Found"),
+        section("INPUT", &inputs, in_default.as_ref(), "No Microphones Found"),
     ];
     let mut controls = Vec::new();
     for (default, noun, icon, muted_icon) in [
@@ -404,7 +406,7 @@ mod tests {
             Device {
                 id: 10,
                 name: "alsa_output.pci".to_owned(),
-                description: "MacBook speakers".to_owned(),
+                description: "MacBook Speakers".to_owned(),
                 media_class: audio::SINK.to_owned(),
                 volume: Some(VolumeState { percent: 50, muted: false }),
                 ..Device::default()

@@ -22,7 +22,7 @@ use crate::bluez::{BlueZ, DeviceInfo};
 /// The flyout's layer namespace.
 pub const NAME: &str = "bt-menu";
 const TITLE: &str = "Bluetooth";
-const PLACEHOLDER: &str = "Search Bluetooth devices";
+const PLACEHOLDER: &str = "Search Bluetooth Devices";
 const NO_SIGNAL: i64 = -200;
 /// BlueZ Icon property -> what the Type column says.
 const KINDS: [(&str, &str); 16] = [
@@ -146,8 +146,8 @@ impl BluetoothFlyout {
             })
         };
         let items = vec![
-            Item::new(label("Yes, pair"), Some(reply(true))).key("yes"),
-            Item::new(label("No, cancel"), Some(reply(false))).key("no"),
+            Item::new(label("Yes, Pair"), Some(reply(true))).key("yes"),
+            Item::new(label("No, Cancel"), Some(reply(false))).key("no"),
         ];
         let section = Section { title: question.to_uppercase(), headers: None, items };
         let menu = Menu::new(
@@ -169,7 +169,7 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         return vec![Section {
             title: "BLUETOOTH".into(),
             headers: None,
-            items: vec![Item::new(label("No Bluetooth adapter found"), None)],
+            items: vec![Item::new(label("No Bluetooth Adapter Found"), None)],
         }];
     }
     let powered = bluez.powered();
@@ -184,10 +184,11 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         let action: Action =
             if device.connected { Rc::new(move || b.disconnect(&p, &n)) } else { Rc::new(move || b.connect(&p, &n)) };
         let battery = device.battery.map_or_default(|b| format!("{b}%"));
+        let display_name = neodesk_core::text::format_device_name(&device.name);
         let row = cells(&[
-            ("name", &device.name),
+            ("name", &display_name),
             ("battery", &battery),
-            ("status", if device.connected { "Connected" } else { "Not connected" }),
+            ("status", if device.connected { "Connected" } else { "Not Connected" }),
         ]);
         mine.items.push(
             Item::new(row, Some(action))
@@ -197,7 +198,7 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
         );
     }
     if known.is_empty() {
-        mine.items.push(Item::new(label("No paired devices yet"), None));
+        mine.items.push(Item::new(label("No Paired Devices Yet"), None));
     }
     let mut available = Section::new("AVAILABLE DEVICES", None);
     if powered {
@@ -214,16 +215,17 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
                 };
                 b.pair(&p, &n, confirm);
             });
-            let row = cells(&[("name", &device.name), ("battery", ""), ("status", "Pair")]);
+            let display_name = neodesk_core::text::format_device_name(&device.name);
+            let row = cells(&[("name", &display_name), ("battery", ""), ("status", "Pair")]);
             available.items.push(Item::new(row, Some(action)).key(&device.path));
         }
         if new.is_empty() {
-            available.items.push(
-                Item::new(label("Searching for devices… (put the device in pairing mode)"), None).key("searching"),
-            );
+            available
+                .items
+                .push(Item::new(label("Searching for Devices… (Put Device in Pairing Mode)"), None).key("searching"));
         }
     } else {
-        available.items.push(Item::new(label("Bluetooth is off"), None).key("off"));
+        available.items.push(Item::new(label("Bluetooth Is Off"), None).key("off"));
     }
     vec![mine, available]
 }

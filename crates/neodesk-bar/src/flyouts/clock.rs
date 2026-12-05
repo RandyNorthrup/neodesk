@@ -883,8 +883,8 @@ fn build_widgets() -> Widgets {
     title_label.set_hexpand(true);
     let settings_button = gtk4::Button::from_icon_name("emblem-system-symbolic");
     settings_button.add_css_class("icon-button");
-    settings_button.set_tooltip_text(Some("Open Date & time settings"));
-    settings_button.update_property(&[gtk4::accessible::Property::Label("Open Date & time settings")]);
+    settings_button.set_tooltip_text(Some("Open Date & Time Settings"));
+    settings_button.update_property(&[gtk4::accessible::Property::Label("Open Date & Time Settings")]);
     header.append(&title_label);
     header.append(&settings_button);
     panel.append(&header);
@@ -1004,7 +1004,7 @@ fn render_agenda(w: &Widgets, selected: Day, today: Day, agenda: Option<&DayAgen
         shown += 1;
     }
     if shown == 0 {
-        w.agenda_list.append(&text_label("No events or reminders", &["agenda-empty"], 0.0));
+        w.agenda_list.append(&text_label("No Events or Reminders", &["agenda-empty"], 0.0));
     }
     w.agenda_box.set_visible(true);
 }

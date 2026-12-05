@@ -3883,6 +3883,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::window::tests"),
         r"default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
     ),
+    Drill(
+        "device-name-title-case",
+        "device name formatter applies Title Case while preserving acronyms and mixed-case model IDs",
+        "crates/neodesk-core/src/text.rs",
+        "    KNOWN_TOKENS.iter().find(|&&(k, _)| k == lower).map(|&(_, canonical)| canonical)",
+        "    let _ = lower;\n    None",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "text::tests"),
+        r"formats_driver_slugs_and_lowercase_device_names_to_title_case",
+    ),
 ]
 
 

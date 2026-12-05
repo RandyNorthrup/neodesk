@@ -978,12 +978,12 @@ fn build_header() -> (gtk::HeaderBar, gtk::Button, gtk::Button, gtk::SearchEntry
     header.pack_start(&back_btn);
 
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-    refresh_btn.set_tooltip_text(Some("Refresh catalog and updates"));
+    refresh_btn.set_tooltip_text(Some("Refresh Catalog & Updates"));
     refresh_btn.update_property(&[gtk::accessible::Property::Label("Refresh")]);
     header.pack_start(&refresh_btn);
 
     let search_entry =
-        gtk::SearchEntry::builder().placeholder_text("Search apps & packages…").width_request(360).build();
+        gtk::SearchEntry::builder().placeholder_text("Search Apps & Packages…").width_request(360).build();
     search_entry.add_css_class("store-search");
     search_entry.update_property(&[gtk::accessible::Property::Label("Search apps and packages")]);
     header.set_title_widget(Some(&search_entry));
@@ -1028,7 +1028,7 @@ fn build_status_bar() -> (gtk::Box, gtk::Spinner, gtk::Label) {
     status_bar.add_css_class("store-status-bar");
     let spinner = gtk::Spinner::new();
     spinner.set_visible(false);
-    let status_label = gtk::Label::builder().label("Loading App Store catalog…").xalign(0.0).hexpand(true).build();
+    let status_label = gtk::Label::builder().label("Loading App Store Catalog…").xalign(0.0).hexpand(true).build();
     status_bar.append(&spinner);
     status_bar.append(&status_label);
     (status_bar, spinner, status_label)

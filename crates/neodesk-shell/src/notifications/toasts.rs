@@ -141,7 +141,7 @@ impl ToastStack {
             .spacing(STACK_SPACING)
             .css_classes(["notif-stack"])
             .build();
-        let window = gtk::Window::builder().title("NeoDesk notifications").decorated(false).child(&container).build();
+        let window = gtk::Window::builder().title("NeoDesk Notifications").decorated(false).child(&container).build();
         window.add_css_class(NAMESPACE);
         layer::init(&window, NAMESPACE, Layer::Overlay, KeyboardMode::None);
         apply_anchor(&window, position);

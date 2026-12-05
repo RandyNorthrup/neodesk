@@ -278,7 +278,7 @@ impl ClockToolsUi {
         let timers = self.0.state.borrow().timers().to_vec();
         if timers.is_empty() {
             let empty = gtk4::Label::builder()
-                .label("No active timers — pick a preset above")
+                .label("No Active Timers — Pick a Preset Above")
                 .css_classes(["agenda-empty"])
                 .halign(gtk4::Align::Center)
                 .margin_top(16)
@@ -329,7 +329,7 @@ impl ClockToolsUi {
                     "media-playback-start-symbolic"
                 });
                 toggle.add_css_class("flat-button");
-                toggle.set_tooltip_text(Some(if timer.running { "Pause timer" } else { "Resume timer" }));
+                toggle.set_tooltip_text(Some(if timer.running { "Pause Timer" } else { "Resume Timer" }));
                 let weak = Rc::downgrade(&self.0);
                 toggle.connect_clicked(move |_| {
                     Self::with(&weak, |ui| {
@@ -342,7 +342,7 @@ impl ClockToolsUi {
 
                 let reset = gtk4::Button::from_icon_name("view-refresh-symbolic");
                 reset.add_css_class("flat-button");
-                reset.set_tooltip_text(Some("Reset timer"));
+                reset.set_tooltip_text(Some("Reset Timer"));
                 let weak = Rc::downgrade(&self.0);
                 reset.connect_clicked(move |_| {
                     Self::with(&weak, |ui| {
@@ -356,7 +356,7 @@ impl ClockToolsUi {
 
             let del = gtk4::Button::from_icon_name("window-close-symbolic");
             del.add_css_class("flat-button");
-            del.set_tooltip_text(Some("Delete timer"));
+            del.set_tooltip_text(Some("Delete Timer"));
             let weak = Rc::downgrade(&self.0);
             del.connect_clicked(move |_| {
                 Self::with(&weak, |ui| {
@@ -375,7 +375,7 @@ impl ClockToolsUi {
         let alarms = self.0.state.borrow().alarms().to_vec();
         if alarms.is_empty() {
             let empty = gtk4::Label::builder()
-                .label("No alarms scheduled")
+                .label("No Alarms Scheduled")
                 .css_classes(["agenda-empty"])
                 .halign(gtk4::Align::Center)
                 .margin_top(16)
@@ -445,7 +445,7 @@ impl ClockToolsUi {
 
             let del = gtk4::Button::from_icon_name("window-close-symbolic");
             del.add_css_class("flat-button");
-            del.set_tooltip_text(Some("Delete alarm"));
+            del.set_tooltip_text(Some("Delete Alarm"));
             let weak = Rc::downgrade(&self.0);
             del.connect_clicked(move |_| {
                 Self::with(&weak, |ui| {
@@ -533,7 +533,7 @@ fn build_timers_page() -> (gtk4::Box, gtk4::Box, Vec<(u64, gtk4::Button)>, gtk4:
     mins.set_value(5.0);
     mins.set_width_chars(3);
     mins.set_tooltip_text(Some("Minutes"));
-    let label_entry = gtk4::Entry::builder().placeholder_text("Timer label…").width_chars(8).hexpand(true).build();
+    let label_entry = gtk4::Entry::builder().placeholder_text("Timer Label…").width_chars(8).hexpand(true).build();
     let add_btn = gtk4::Button::builder().label("Start").css_classes(["clock-preset-btn"]).build();
     add_btn.update_property(&[gtk4::accessible::Property::Label("Start custom timer")]);
     custom_row.append(&mins);
@@ -572,7 +572,7 @@ fn build_alarms_page()
     page.append(&time_row);
 
     let add_row = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).build();
-    let label_entry = gtk4::Entry::builder().placeholder_text("Alarm label…").width_chars(8).hexpand(true).build();
+    let label_entry = gtk4::Entry::builder().placeholder_text("Alarm Label…").width_chars(8).hexpand(true).build();
     let add_btn = gtk4::Button::builder().label("Add").css_classes(["clock-preset-btn"]).build();
     add_btn.update_property(&[gtk4::accessible::Property::Label("Add alarm")]);
     add_row.append(&label_entry);

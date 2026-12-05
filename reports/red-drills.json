@@ -8114,6 +8114,30 @@
       "ok": true,
       "seconds": 51.6,
       "source_revision": "21f6c8379aec727c5afc48db6270917fb03d47a7+uncommitted"
+    },
+    "device-name-title-case": {
+      "name": "device-name-title-case",
+      "claim": "device name formatter applies Title Case while preserving acronyms and mixed-case model IDs",
+      "path": "crates/neodesk-core/src/text.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--lib",
+        "text::tests"
+      ],
+      "expected": "formats_driver_slugs_and_lowercase_device_names_to_title_case",
+      "baseline_exit": 0,
+      "mutated_sha256": "02f4cee5d17dc7e593267c9cec7167c48ddea2fd652cc6deec1987a2a3a4b36d",
+      "mutated_exit": 101,
+      "observed": "formats_driver_slugs_and_lowercase_device_names_to_title_case",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 84.8,
+      "source_revision": "22a021eddeb6c1747536325278db165fac913b56+uncommitted"
     }
   }
 }

@@ -151,7 +151,7 @@ fn pick_label(fs_label: &str, vendor: &str, model: &str, device: &str) -> String
     }
     let combined = format!("{} {}", vendor.trim(), model.trim()).trim().to_owned();
     if !combined.is_empty() {
-        return combined;
+        return neodesk_core::text::format_device_name(&combined);
     }
     device.rsplit('/').next().unwrap_or("Removable Drive").to_owned()
 }
