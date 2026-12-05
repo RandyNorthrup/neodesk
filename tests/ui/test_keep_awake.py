@@ -205,7 +205,7 @@ def test_the_bar_and_settings_show_and_change_one_keep_awake(
 
             # The bar turns it on for an hour: Settings shows it.
             reopen(drive, item)
-            click_row(drive, "For 1 hour")
+            click_row(drive, "For 1 Hour")
             assert wait(lambda: unit_runs(systemd)), "the bar started the unit"
             argv = started_with(systemd)[-1]
             assert argv[:2] == ["--what=idle:sleep", "--who=Keep awake"]
@@ -235,10 +235,10 @@ def test_the_bar_and_settings_show_and_change_one_keep_awake(
             assert (argv[0], argv[-2:]) == ("--what=idle:sleep", ["sleep", "infinity"])
             first.close()
             reopen(drive, item)
-            assert wait(lambda: marked(drive, "Until I turn it off")), "the bar shows Settings' keep awake"
+            assert wait(lambda: marked(drive, "Until Turned Off")), "the bar shows Settings' keep awake"
 
             # The bar's lid option still applies at once; Settings still shows keep awake on.
-            click_row(drive, "Also with the lid closed")
+            click_row(drive, "Also With Lid Closed")
             assert wait(lambda: started_with(systemd)[-1][0] == "--what=idle:sleep:handle-lid-switch")
             assert wait(lambda: unit_runs(systemd))
             if flyout_box(drive) is not None:
