@@ -3897,11 +3897,11 @@ DRILLS = [
         "Hyprland physical key highlight parser decodes evdev scancode and pressed state cleanly",
         "crates/neodesk-core/src/compositor/hyprland.rs",
         (
-            '    let pressed = match state_str {\n'
+            "    let pressed = match state_str {\n"
             '        "1" => true,\n'
             '        "0" => false,\n'
-            '        _ => return None,\n'
-            '    };'
+            "        _ => return None,\n"
+            "    };"
         ),
         "    let _ = state_str;\n    let pressed = false;",
         (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "compositor::hyprland::tests"),

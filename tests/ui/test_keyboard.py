@@ -97,13 +97,15 @@ def test_on_screen_keyboard_types_letters_and_emoji_into_focused_window(tmp_path
         )
         try:
             assert wait_for(
-                lambda: subprocess.run(  # noqa: S603
-                    [SWAYMSG, "-s", swaysock, '[title="TargetEntry"] focus'],
-                    env=shell.env,
-                    capture_output=True,
-                    check=False,
-                ).returncode
-                == 0
+                lambda: (
+                    subprocess.run(  # noqa: S603
+                        [SWAYMSG, "-s", swaysock, '[title="TargetEntry"] focus'],
+                        env=shell.env,
+                        capture_output=True,
+                        check=False,
+                    ).returncode
+                    == 0
+                )
             )
             assert shell.request("keyboard", action="open") == {"open": True, "emoji": False}
             assert wait_for(lambda: bool(shell.showing("h", "button")))
