@@ -108,6 +108,10 @@ package() {
 	install -Dm755 target/release/neodesk-setup "$pkgdir/usr/bin/neodesk-setup"
 	install -Dm644 data/applications/org.neodesk.Setup.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Setup.desktop"
+	# Native App Store (`neodesk store`).
+	install -Dm755 target/release/neodesk-store "$pkgdir/usr/bin/neodesk-store"
+	install -Dm644 data/applications/org.neodesk.AppStore.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.AppStore.desktop"
 	_install_licences "$pkgdir"
 }
 

@@ -3690,6 +3690,40 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
         r"apply_choices_writes_all_native_configs_and_completion_marker",
     ),
+    # Native App Store (neodesk-store + neodesk-helper install-package).
+    Drill(
+        "helper-install-package-validation",
+        "neodesk-helper install-package refuses hostile package names and packages absent from configured repos",
+        "crates/neodesk-helper/src/main.rs",
+        "    if !valid_package_name(name) {\n"
+        "        return Err(HelperError::Refused(format!(\"'{name}' is not a valid package name\")));\n"
+        "    }\n"
+        '    if (env.run)(&[PACMAN, "-Si", "--", name]) != 0 {',
+        "    if false && !valid_package_name(name) {\n"
+        "        return Err(HelperError::Refused(format!(\"'{name}' is not a valid package name\")));\n"
+        "    }\n"
+        '    if (env.run)(&[PACMAN, "-Si", "--", name]) != 0 {',
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper"),
+        r"install_package_validates_names_and_checks_repo_before_installing",
+    ),
+    Drill(
+        "store-search-parser",
+        "App Store pacman -Ss parser extracts repository, package, version, installed flag, and description",
+        "crates/neodesk-store/src/catalog.rs",
+        '            let installed = installed_set.contains(pkg) || rest.contains("[installed");',
+        "            let installed = false;",
+        (CARGO, "test", "-p", "neodesk-store", "--locked", "--bin", "neodesk-store", "catalog::tests"),
+        r"pacman_search_parser_extracts_repo_version_installed_and_description",
+    ),
+    Drill(
+        "store-protected-guard",
+        "App Store refuses to uninstall protected system packages before invoking pkexec",
+        "crates/neodesk-store/src/catalog.rs",
+        "    if entry.system || PROTECTED.contains(&entry.package.as_str()) {",
+        "    if false && (entry.system || PROTECTED.contains(&entry.package.as_str())) {",
+        (CARGO, "test", "-p", "neodesk-store", "--locked", "--bin", "neodesk-store", "catalog::tests"),
+        r"install_and_remove_enforce_validation_and_protected_guards",
+    ),
 ]
 
 

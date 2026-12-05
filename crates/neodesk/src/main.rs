@@ -75,6 +75,8 @@ const NOTES: &str = "neodesk-notes";
 const CALCULATOR: &str = "neodesk-calculator";
 /// The native first-run setup wizard (`neodesk setup`), installed in the same folder as this command.
 const SETUP: &str = "neodesk-setup";
+/// The native App Store (`neodesk store`), installed in the same folder as this command.
+const STORE: &str = "neodesk-store";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -107,6 +109,8 @@ enum Native {
     Calculator,
     /// `setup`: native GTK 4 first-run setup wizard runs in this process's place.
     Setup,
+    /// `store`: native GTK 4 App Store runs in this process's place.
+    Store,
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
 }
@@ -182,6 +186,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["notes"] => Native::Notes,
         ["calculator"] => Native::Calculator,
         ["setup"] => Native::Setup,
+        ["store"] => Native::Store,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -517,6 +522,7 @@ fn run(args: &[String]) -> u8 {
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
         Native::Setup => return beside(SETUP, &[]),
+        Native::Store => return beside(STORE, &[]),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -534,7 +540,8 @@ fn run(args: &[String]) -> u8 {
         | Native::View(_)
         | Native::Notes
         | Native::Calculator
-        | Native::Setup => EXIT_OK,
+        | Native::Setup
+        | Native::Store => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
@@ -608,6 +615,7 @@ mod tests {
         assert_eq!(parse(&words("notes")), Some(Native::Notes));
         assert_eq!(parse(&words("calculator")), Some(Native::Calculator));
         assert_eq!(parse(&words("setup")), Some(Native::Setup));
+        assert_eq!(parse(&words("store")), Some(Native::Store));
         assert_eq!(parse(&words("theme list")), Some(Native::Theme("list".to_owned(), None)));
         assert_eq!(parse(&words("theme status")), Some(Native::Theme("status".to_owned(), None)));
         assert_eq!(parse(&words("theme apply")), Some(Native::Theme("apply".to_owned(), None)));

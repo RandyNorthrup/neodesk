@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=App Store
+GenericName=App Store
+Comment=Browse, search, install, update, and remove applications
+Exec=neodesk store
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;
+Keywords=app store;apps;software;packages;install;uninstall;pacman;flatpak;updates;
+StartupWMClass=org.neodesk.AppStore
