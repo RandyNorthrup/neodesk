@@ -528,7 +528,11 @@ const FRIENDLY: [(&str, &str, &str); 3] = [
 ];
 fn or(first: &str, fallback: &str) -> String {
     let chosen = if first.is_empty() { fallback } else { first };
-    neodesk_core::text::format_device_name(chosen)
+    if chosen.contains('_') || !chosen.chars().any(char::is_uppercase) {
+        neodesk_core::text::format_device_name(chosen)
+    } else {
+        chosen.to_owned()
+    }
 }
 
 /// (type, name, detail) for a device, in plain words.
@@ -581,5 +585,41 @@ mod tests {
         assert_eq!(state_of(Some(&answer)), Some(VolumeState { percent: 40, muted: true }));
         assert_eq!(percent_of(0.125), 12);
         assert_eq!(level_of(None), None);
+    }
+
+    #[test]
+    fn describe_normalizes_driver_slugs_and_lowercase_names_while_preserving_mixed_case() {
+        let t2 = Device {
+            name: format!("alsa_output.{T2_AUDIO}.HiFi__Speaker__sink"),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&t2), ("Speakers".to_owned(), "MacBook Speakers".to_owned(), String::new()));
+
+        let slug = Device {
+            name: "usb_dac".to_owned(),
+            description: "scarlett_2i2_usb".to_owned(),
+            bus: "usb".to_owned(),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&slug), ("USB".to_owned(), "Scarlett 2i2 USB".to_owned(), String::new()));
+
+        let lower = Device {
+            name: "bluez_output.1".to_owned(),
+            description: "airpods pro".to_owned(),
+            codec: "aac".to_owned(),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&lower), ("Bluetooth".to_owned(), "AirPods Pro".to_owned(), "AAC".to_owned()));
+
+        let mixed = Device {
+            name: "test-sink".to_owned(),
+            description: "Test sink".to_owned(),
+            media_class: SINK.to_owned(),
+            ..Device::default()
+        };
+        assert_eq!(describe(&mixed), ("Output".to_owned(), "Test sink".to_owned(), String::new()));
     }
 }
