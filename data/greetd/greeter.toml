@@ -1,0 +1,6 @@
+# NeoDesk native login screen configuration (/etc/neodesk/greeter.toml).
+theme = "rose-gold"
+wallpaper = ""
+default_session = "Hyprland"
+hide_users = false
+clock_24h = false

@@ -1,0 +1,27 @@
+[package]
+name = "neodesk-greeter"
+description = "NeoDesk native GTK 4 frosted-glass Wayland login greeter for greetd (replaces SDDM)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "neodesk-greeter"
+path = "src/main.rs"
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+gtk.workspace = true
+neodesk-core = { path = "../neodesk-core" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1243,6 +1243,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-greeter"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "neodesk-helper"
 version = "0.1.0-dev.0"
 dependencies = [
@@ -1326,6 +1340,17 @@ dependencies = [
  "wayland-scanner",
  "wp",
  "zbus",
+]
+
+[[package]]
+name = "neodesk-setup"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "tempfile",
 ]
 
 [[package]]

@@ -40,97 +40,73 @@ struct LockController {
     fprint: RefCell<Option<Rc<FprintVerifier>>>,
     pam_tx: mpsc::UnboundedSender<Result<(), String>>,
     syncing_text: Cell<bool>,
+    was_checking: Cell<bool>,
     exit_code: Cell<i32>,
 }
+
+const LOCK_CSS_TEMPLATE: &str = "
+window.neodesk-lock { background-color: @BG@; color: @HI@; }
+window.neodesk-lock *, window.neodesk-lock *:focus, window.neodesk-lock *:focus-visible, window.neodesk-lock *:focus-within {
+    outline: none; outline-width: 0; -gtk-icon-shadow: none;
+}
+.lock-scrim { background: radial-gradient(circle at 50% 48%, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.48) 100%); }
+.lock-clock {
+    font-size: 68px; font-weight: 700; letter-spacing: -0.5px; font-feature-settings: \"tnum\";
+    color: @LIGHT@; text-shadow: 0 3px 18px rgba(0, 0, 0, 0.55);
+}
+.lock-date { font-size: 18px; font-weight: 500; color: rgba(@LIGHT_RGB@, 0.88); text-shadow: 0 2px 10px rgba(0, 0, 0, 0.48); }
+.lock-card {
+    background: rgba(@BG_RGB@, 0.94); border: 2px solid @ACCENT@; border-radius: 14px; padding: 14px 16px;
+    box-shadow: 0 0 0 2px rgba(@ACCENT_RGB@, 0.24), 0 0 14px rgba(@ACCENT_RGB@, 0.30),
+                0 0 30px rgba(@ACCENT_RGB@, 0.16), 0 14px 36px rgba(0, 0, 0, 0.52);
+}
+entry.lock-input {
+    min-width: 244px; min-height: 36px; padding: 0 12px; border-radius: @RADIUS@px;
+    background-color: @SURFACE@; background-image: none; color: @HI@; caret-color: @LIGHT@;
+    font-size: 13.5px; font-weight: 500; border: 1.5px solid @ACCENT@; box-shadow: none;
+    transition: border-color 140ms ease;
+}
+entry.lock-input text { background: transparent; color: @HI@; caret-color: @LIGHT@; }
+entry.lock-input text selection { background-color: rgba(@ACCENT_RGB@, 0.36); color: @HI@; }
+entry.lock-input text placeholder { color: rgba(@LIGHT_RGB@, 0.56); }
+entry.lock-input.checking { border-color: @LIGHT@; }
+entry.lock-input.capslock { border-color: @CAPSLOCK@; }
+entry.lock-input.failed { border-color: @FAIL@; }
+.lock-status { font-size: 12.5px; font-weight: 500; color: @LIGHT@; margin-top: 2px; }
+.lock-status.failed { color: @FAIL@; }
+.lock-status.capslock { color: @CAPSLOCK@; }
+";
 
 /// Build CSS stylesheet for the lock screen from the active theme.
 #[must_use]
 pub fn build_css(theme: &Theme, radius: i64, solid_bg: Option<&str>) -> String {
     let default_bg = theme.bg.hex();
     let bg = solid_bg.unwrap_or(&default_bg);
-    let surface = theme.base.hex();
-    let accent = theme.accent.hex();
-    let text = theme.light.hex();
-    format!(
-        "
-        window.neodesk-lock {{
-            background-color: {bg};
-            color: {text};
-        }}
-        .lock-scrim {{
-            background: radial-gradient(circle at 50% 45%, rgba(13, 8, 9, 0.20), rgba(13, 8, 9, 0.62));
-        }}
-        .lock-clock {{
-            font-size: 76px;
-            font-weight: 300;
-            letter-spacing: -1.5px;
-            color: {text};
-            text-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
-        }}
-        .lock-date {{
-            font-size: 18px;
-            font-weight: 500;
-            letter-spacing: 0.4px;
-            color: {text};
-            opacity: 0.88;
-            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.50);
-        }}
-        entry.lock-input {{
-            min-width: 320px;
-            min-height: 60px;
-            padding: 0 20px;
-            border-radius: {radius}px;
-            background-color: alpha({surface}, 0.92);
-            color: {text};
-            caret-color: {text};
-            font-size: 16px;
-            font-weight: 500;
-            border: 2px solid {accent};
-            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
-            transition: border-color 140ms ease;
-        }}
-        entry.lock-input:focus {{
-            outline: none;
-        }}
-        entry.lock-input placeholder {{
-            color: alpha({text}, 0.66);
-        }}
-        entry.lock-input.checking {{
-            border-color: {text};
-        }}
-        entry.lock-input.capslock {{
-            border-color: {CAPSLOCK_COLOR};
-        }}
-        entry.lock-input.failed {{
-            border-color: {FAIL_COLOR};
-        }}
-        .lock-status {{
-            font-size: 14px;
-            font-weight: 500;
-            color: {text};
-            text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
-            min-height: 22px;
-        }}
-        .lock-status.failed {{
-            color: {FAIL_COLOR};
-        }}
-        .lock-status.capslock {{
-            color: {CAPSLOCK_COLOR};
-        }}
-        ",
-    )
+    LOCK_CSS_TEMPLATE
+        .replace("@BG@", bg)
+        .replace("@BG_RGB@", &theme.bg.triplet())
+        .replace("@SURFACE@", &theme.base.hex())
+        .replace("@ACCENT@", &theme.accent.hex())
+        .replace("@ACCENT_RGB@", &theme.accent.triplet())
+        .replace("@LIGHT@", &theme.light.hex())
+        .replace("@LIGHT_RGB@", &theme.light.triplet())
+        .replace("@HI@", &theme.hi.hex())
+        .replace("@RADIUS@", &radius.to_string())
+        .replace("@CAPSLOCK@", CAPSLOCK_COLOR)
+        .replace("@FAIL@", FAIL_COLOR)
 }
 
 fn format_clock() -> (String, String) {
     let Ok(now) = glib::DateTime::now_local() else {
         return (String::new(), String::new());
     };
-    let time = now.format("%-I:%M").map_or_else(|_| String::new(), |s| s.to_string());
+    let time = now.format("%-I:%M %p").map_or_else(|_| String::new(), |s| s.to_string());
     let date = now.format("%A, %B %-d").map_or_else(|_| String::new(), |s| s.to_string());
     (time, date)
 }
 
 fn apply_css(display: &gdk::Display, css: &str) {
+    gtk::Settings::for_display(display).set_gtk_entry_select_on_focus(false);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(css);
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -169,34 +145,43 @@ impl LockController {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.set_halign(gtk::Align::Center);
         column.set_valign(gtk::Align::Center);
-        column.set_spacing(14);
+        column.set_spacing(4);
 
         let (time_text, date_text) = format_clock();
         let time_label = gtk::Label::new(Some(&time_text));
         time_label.add_css_class("lock-clock");
+        time_label.set_can_focus(false);
         let date_label = gtk::Label::new(Some(&date_text));
         date_label.add_css_class("lock-date");
-        date_label.set_margin_bottom(36);
+        date_label.set_can_focus(false);
+        date_label.set_margin_bottom(22);
+
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        card.add_css_class("lock-card");
+        card.set_halign(gtk::Align::Center);
+        card.set_width_request(272);
 
         let entry = gtk::Entry::new();
         entry.add_css_class("lock-input");
         entry.set_visibility(false);
         EntryExt::set_alignment(&entry, 0.5);
-        entry.set_halign(gtk::Align::Center);
-        entry.set_width_request(320);
-        entry.set_height_request(60);
+        entry.set_hexpand(true);
+        entry.set_height_request(36);
         entry.set_input_purpose(gtk::InputPurpose::Password);
 
         let status_label = gtk::Label::new(None);
         status_label.add_css_class("lock-status");
+        status_label.set_can_focus(false);
+        status_label.set_visible(false);
         status_label.set_wrap(true);
-        status_label.set_max_width_chars(54);
+        status_label.set_max_width_chars(34);
         status_label.set_justify(gtk::Justification::Center);
 
+        card.append(&entry);
+        card.append(&status_label);
         column.append(&time_label);
         column.append(&date_label);
-        column.append(&entry);
-        column.append(&status_label);
+        column.append(&card);
         overlay.add_overlay(&column);
         window.set_child(Some(&overlay));
 
@@ -263,7 +248,9 @@ impl LockController {
         let placeholder = state.placeholder();
         let status = state.status_text();
         let ring = state.ring_state();
-        let sensitive = !state.is_checking();
+        let checking = state.is_checking();
+        let sensitive = !checking;
+        let finished_checking = self.was_checking.replace(checking) && sensitive;
         for surface in self.surfaces.borrow().iter() {
             surface.entry.set_placeholder_text(Some(placeholder));
             surface.entry.set_sensitive(sensitive);
@@ -284,7 +271,8 @@ impl LockController {
                 }
             }
             surface.status_label.set_text(&status);
-            if sensitive {
+            surface.status_label.set_visible(!status.is_empty());
+            if finished_checking && !surface.entry.has_focus() {
                 surface.entry.grab_focus();
             }
         }
@@ -393,6 +381,7 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
         fprint: RefCell::new(None),
         pam_tx,
         syncing_text: Cell::new(false),
+        was_checking: Cell::new(false),
         exit_code: Cell::new(0),
     });
 

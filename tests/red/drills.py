@@ -3643,6 +3643,53 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "colour_picker::model::tests"),
         r"sample_pixel_decodes_bgra_scales_and_clamps",
     ),
+    # Phase 5: Native Wayland greetd Login Greeter (neodesk-greeter)
+    Drill(
+        "greeter-ipc-rejects-oversized-frame",
+        "neodesk-greeter rejects greetd IPC frames larger than MAX_FRAME_BYTES",
+        "crates/neodesk-greeter/src/protocol.rs",
+        "    if len == 0 || len > MAX_FRAME_BYTES {",
+        "    if false {",
+        (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "protocol::tests"),
+        r"greetd_ipc_rejects_oversized_frame",
+    ),
+    Drill(
+        "greeter-sessions-skip-hidden-prioritize-hyprland",
+        "neodesk-greeter skips Hidden=true desktop sessions and puts Hyprland first",
+        "crates/neodesk-greeter/src/sessions.rs",
+        "    if hidden {\n        return None;\n    }",
+        "    if false && hidden {\n        return None;\n    }",
+        (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "sessions::tests"),
+        r"sessions_skip_hidden_and_prioritize_hyprland",
+    ),
+    Drill(
+        "greeter-passwd-skips-system-accounts",
+        "neodesk-greeter filters out system/nologin accounts from the user picker",
+        "crates/neodesk-greeter/src/sessions.rs",
+        "        if uid < MIN_HUMAN_UID || uid == NOBODY_UID {",
+        "        if false {",
+        (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "sessions::tests"),
+        r"passwd_skips_system_and_nologin_accounts",
+    ),
+    # Phase 6A: First-Run Setup Wizard (neodesk setup)
+    Drill(
+        "setup-rejects-unknown-theme",
+        "NeoDesk Setup rejects unknown theme names before modifying configs or writing setup-complete",
+        "crates/neodesk-setup/src/model.rs",
+        "    if theme_model::builtin(&choices.theme).is_err() {",
+        "    if false {",
+        (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
+        r"apply_choices_rejects_unknown_theme_without_writing_marker",
+    ),
+    Drill(
+        "setup-writes-config-and-marker",
+        "NeoDesk Setup writes native config.toml, lock.toml, idle.toml, night-light.toml, and setup-complete marker",
+        "crates/neodesk-setup/src/model.rs",
+        '    fs::write(state_dir.join(MARKER_FILE), "done\\n").map_err(|err| format!("write setup marker: {err}"))?;',
+        "    let _ = state_dir;",
+        (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
+        r"apply_choices_writes_all_native_configs_and_completion_marker",
+    ),
 ]
 
 
