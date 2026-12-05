@@ -121,7 +121,7 @@ def test_greeter_authenticates_and_starts_session_over_greetd_ipc(tmp_path: Path
                 "XDG_DATA_DIRS": "/usr/share",
             },
         ) as shell:
-            assert wait_for(lambda: bool(shell.showing("Sign In", "button"))), (
+            assert wait_for(lambda: bool(shell.showing("Log In", "button"))), (
                 f"greeter never opened: {shell.output()[-1500:]}"
             )
             assert shell.showing("Sleep", "button")

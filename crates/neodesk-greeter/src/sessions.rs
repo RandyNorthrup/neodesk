@@ -73,22 +73,6 @@ pub struct UserAccount {
     pub uid: u32,
 }
 
-impl UserAccount {
-    /// Up to two uppercase initials for the circular glass avatar badge.
-    #[must_use]
-    pub fn initials(&self) -> String {
-        let mut out = String::new();
-        for part in self.display_name.split_whitespace().take(2) {
-            if let Some(ch) = part.chars().next() {
-                for up in ch.to_uppercase() {
-                    out.push(up);
-                }
-            }
-        }
-        if out.is_empty() { "U".to_owned() } else { out }
-    }
-}
-
 /// Discover Wayland sessions from `/usr/share/wayland-sessions` (fallback: `Hyprland`).
 #[must_use]
 pub fn discover_system_sessions() -> Vec<SessionEntry> {
@@ -277,6 +261,5 @@ nobody:x:65534:65534:Nobody:/:/usr/bin/nologin
         assert_eq!(users.len(), 1);
         assert_eq!(users[0].username, "alice");
         assert_eq!(users[0].display_name, "Alice Smith");
-        assert_eq!(users[0].initials(), "AS");
     }
 }

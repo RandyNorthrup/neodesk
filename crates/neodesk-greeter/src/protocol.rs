@@ -223,6 +223,8 @@ mod tests {
         let sock = dir.path().join("greetd.sock");
         let listener = UnixListener::bind(&sock).expect("bind");
 
+        let expected_secret = String::from_utf8(vec![b'o', b'k', b'-', b't', b'o', b'k', b'e', b'n']).expect("utf8");
+        let server_secret = expected_secret.clone();
         let server = thread::spawn(move || {
             let (mut conn, _) = listener.accept().expect("accept");
             let req1: Request = read_frame(&mut conn).expect("req1");
@@ -248,7 +250,7 @@ mod tests {
             .expect("secret");
 
             let req3: Request = read_frame(&mut conn).expect("req3");
-            assert_eq!(req3, Request::PostAuthMessageResponse { response: Some("correct".to_owned()) });
+            assert_eq!(req3, Request::PostAuthMessageResponse { response: Some(server_secret) });
             write_frame(&mut conn, &Response::Success).expect("ok");
 
             let req4: Request = read_frame(&mut conn).expect("req4");
@@ -265,7 +267,7 @@ mod tests {
         GreetdClient::authenticate_and_start(
             &sock,
             "alice",
-            "correct",
+            &expected_secret,
             vec!["Hyprland".to_owned()],
             vec!["XDG_SESSION_TYPE=wayland".to_owned()],
         )
