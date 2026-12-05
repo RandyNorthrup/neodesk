@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 File Explorer-inspired Fluent icon for NeoDesk File Explorer -->
+  <defs>
+    <linearGradient id="tabGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F2B426"/>
+      <stop offset="100%" stop-color="#D48B0C"/>
+    </linearGradient>
+    <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE680"/>
+      <stop offset="48%" stop-color="#FBC73B"/>
+      <stop offset="100%" stop-color="#E7A216"/>
+    </linearGradient>
+    <linearGradient id="recessGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#C98008"/>
+      <stop offset="100%" stop-color="#B06C04"/>
+    </linearGradient>
+    <linearGradient id="claspGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4AC8FF"/>
+      <stop offset="45%" stop-color="#1490E0"/>
+      <stop offset="100%" stop-color="#005FB8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Back folder plate with clean Windows 11 top-left tab -->
+  <path d="M9.5,11 H24.5 C26.3,11 27.9,11.9 29.0,13.3 L31.7,16.8 C32.3,17.6 33.2,18 34.2,18 H54.5 C56.4,18 58,19.6 58,21.5 V48.5 C58,50.4 56.4,52 54.5,52 H9.5 C7.6,52 6,50.4 6,48.5 V14.5 C6,12.6 7.6,11 9.5,11 Z" fill="url(#tabGrad)"/>
+
+  <!-- Main luminous golden-yellow front folder face -->
+  <path d="M9.5,21 H54.5 C56.4,21 58,22.6 58,24.5 V48.5 C58,50.4 56.4,52 54.5,52 H9.5 C7.6,52 6,50.4 6,48.5 V24.5 C6,22.6 7.6,21 9.5,21 Z" fill="url(#bodyGrad)"/>
+
+  <!-- Crisp 1px Fluent top rim light on front flap -->
+  <path d="M9.5,21.5 H54.5 C56.1,21.5 57.5,22.9 57.5,24.5 V25.1 C57.5,23.6 56.1,22.4 54.5,22.4 H9.5 C7.9,22.4 6.5,23.6 6.5,25.1 V24.5 C6.5,22.9 7.9,21.5 9.5,21.5 Z" fill="#FFFBE6" fill-opacity="0.72"/>
+
+  <!-- Bottom horizontal recess where folder sits inside the Explorer cradle -->
+  <path d="M6,47 H58 V48.5 C58,50.4 56.4,52 54.5,52 H9.5 C7.6,52 6,50.4 6,48.5 Z" fill="url(#recessGrad)" fill-opacity="0.52"/>
+
+  <!-- Seamless single-piece Windows 11 Explorer blue stand & center clasp -->
+  <path d="M22.5,41.5 H41.5 C43.2,41.5 44.5,42.8 44.5,44.5 V47.2 C44.5,48.0 45.1,48.5 45.9,48.5 H48.2 C50.0,48.5 51.5,50.0 51.5,51.75 C51.5,53.55 50.0,55 48.2,55 H15.8 C14.0,55 12.5,53.55 12.5,51.75 C12.5,50.0 14.0,48.5 15.8,48.5 H18.1 C18.9,48.5 19.5,48.0 19.5,47.2 V44.5 C19.5,42.8 20.8,41.5 22.5,41.5 Z" fill="url(#claspGrad)"/>
+
+  <!-- Signature crisp top highlight & subtle recessed handle bar on the clasp -->
+  <rect x="22" y="42.4" width="20" height="1.1" rx="0.55" fill="#B8EDFF" fill-opacity="0.80"/>
+  <rect x="24" y="47.2" width="16" height="3.2" rx="1.6" fill="#003E78" fill-opacity="0.34"/>
+</svg>

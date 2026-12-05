@@ -34,12 +34,36 @@ const DRIVES_PER_LINE: u32 = 64;
 /// The page's cards and what each is, for their menus.
 type Cards = RefCell<Vec<(glib::WeakRef<gtk::Button>, Entry)>>;
 
+/// Live handles to a rendered drive card's storage meter so capacity updates in place without rebuilding Home.
+struct DriveMeter {
+    root: Option<String>,
+    button: gtk::Button,
+    bar: Option<gtk::LevelBar>,
+    detail: Option<gtk::Label>,
+    last: Option<(u64, u64)>,
+}
+
+/// Formatted ratio `(0.0..=1.0)`, `"X free of Y"` text, and `nearly_full` flag for a drive's [`drives::Usage`].
+#[must_use]
+pub fn usage_metrics(usage: drives::Usage) -> (f64, String, bool) {
+    let text = |b: u64| size::size_string(i64::try_from(b).unwrap_or(i64::MAX), crate::display::size_unit());
+    let label = strings::with_texts(strings::FREE_OF, &[&text(usage.free), &text(usage.total)]);
+    #[allow(clippy::cast_precision_loss)] // a ratio in 0..=1
+    let share = if usage.total == 0 {
+        0.0
+    } else {
+        (usage.total.saturating_sub(usage.free) as f64 / usage.total as f64).clamp(0.0, 1.0)
+    };
+    (share, label, usage.nearly_full)
+}
+
 /// The Home page.
 pub struct HomePage {
     /// The scrolled page.
     pub widget: gtk::ScrolledWindow,
     content: gtk::Box,
     cards: Cards,
+    drive_meters: RefCell<Vec<DriveMeter>>,
     /// Its menu (`HomePageContextMenu`) is wired.
     menu: std::cell::Cell<bool>,
 }
@@ -103,7 +127,12 @@ fn quick_card(icon: &gio::Icon, title: &str, path: &str) -> gtk::Button {
 }
 
 /// A drive's card (`DrivesWidget.xaml`): the icon beside its name, how full it is and its space; `bar` is a share.
-fn drive_card(icon: &gio::Icon, title: &str, space: Option<&str>, bar: Option<(f64, bool)>) -> gtk::Button {
+fn drive_card(
+    icon: &gio::Icon,
+    title: &str,
+    space: Option<&str>,
+    bar: Option<(f64, bool)>,
+) -> (gtk::Button, Option<gtk::LevelBar>, Option<gtk::Label>) {
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     body.add_css_class("explorer-drive-card");
     body.append(&card_icon(icon));
@@ -115,23 +144,25 @@ fn drive_card(icon: &gio::Icon, title: &str, space: Option<&str>, bar: Option<(f
     name.set_xalign(0.0);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
     lines.append(&name);
-    if let Some((share, nearly_full)) = bar {
+    let level_bar = bar.map(|(share, nearly_full)| {
         let bar = gtk::LevelBar::for_interval(0.0, 1.0);
         bar.set_value(share);
         bar.set_valign(gtk::Align::Center);
         bar.add_css_class(if nearly_full { "explorer-drive-full" } else { "explorer-drive-bar" });
         bar.update_property(&[gtk::accessible::Property::Label(space.unwrap_or_default())]);
         lines.append(&bar);
-    }
-    if let Some(space) = space {
+        bar
+    });
+    let detail_lbl = space.map(|space| {
         let detail = gtk::Label::new(Some(space));
         detail.add_css_class("explorer-drive-space");
         detail.set_xalign(0.0);
         detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
         lines.append(&detail);
-    }
+        detail
+    });
     body.append(&lines);
-    card(&body, title, space, DRIVE_CARD)
+    (card(&body, title, space, DRIVE_CARD), level_bar, detail_lbl)
 }
 
 fn themed(names: &[&str]) -> gio::Icon {
@@ -160,7 +191,42 @@ impl HomePage {
         content.add_css_class("explorer-home");
         let widget = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&content).build();
         widget.update_property(&[gtk::accessible::Property::Label(strings::HOME)]);
-        Self { widget, content, cards: RefCell::default(), menu: std::cell::Cell::new(false) }
+        Self {
+            widget,
+            content,
+            cards: RefCell::default(),
+            drive_meters: RefCell::default(),
+            menu: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Re-query live filesystem capacity for each rendered drive card and update bars/labels in place.
+    pub fn refresh_drive_usage(&self) {
+        for meter in self.drive_meters.borrow_mut().iter_mut() {
+            let Some(root) = meter.root.as_deref() else { continue };
+            let Some(usage) = drives::usage(&gio::File::for_uri(root)) else { continue };
+            let key = (usage.free, usage.total);
+            if meter.last == Some(key) {
+                continue;
+            }
+            meter.last = Some(key);
+            let (share, label, nearly_full) = usage_metrics(usage);
+            if let Some(ref bar) = meter.bar {
+                bar.set_value(share);
+                if nearly_full {
+                    bar.remove_css_class("explorer-drive-bar");
+                    bar.add_css_class("explorer-drive-full");
+                } else {
+                    bar.remove_css_class("explorer-drive-full");
+                    bar.add_css_class("explorer-drive-bar");
+                }
+                bar.update_property(&[gtk::accessible::Property::Label(&label)]);
+            }
+            if let Some(ref detail) = meter.detail {
+                detail.set_label(&label);
+            }
+            meter.button.set_tooltip_text(Some(&label));
+        }
     }
 
     /// What the card that is `widget` is, if one is.
@@ -216,6 +282,7 @@ impl HomePage {
             self.content.remove(&child);
         }
         self.cards.borrow_mut().clear();
+        self.drive_meters.borrow_mut().clear();
         let quick = flow(QUICK_PER_LINE, true);
         for pin in services.pins.folders().unwrap_or_default() {
             let file = gio::File::for_uri(&pin.uri);
@@ -246,14 +313,17 @@ impl HomePage {
             let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
             names.push("drive-harddisk");
             let usage = drive.root.as_ref().and_then(|r| drives::usage(&gio::File::for_uri(r)));
-            let free = usage.map(|u| {
-                let text =
-                    |b: u64| size::size_string(i64::try_from(b).unwrap_or(i64::MAX), crate::display::size_unit());
-                strings::with_texts(strings::FREE_OF, &[&text(u.free), &text(u.total)])
+            let metrics = usage.map(usage_metrics);
+            let free = metrics.as_ref().map(|(_, label, _)| label.as_str());
+            let bar = metrics.as_ref().map(|(share, _, nearly_full)| (*share, *nearly_full));
+            let (button, level_bar, detail_lbl) = drive_card(&themed(&names), &drive.display_name(), free, bar);
+            self.drive_meters.borrow_mut().push(DriveMeter {
+                root: drive.root.clone(),
+                button: button.clone(),
+                bar: level_bar,
+                detail: detail_lbl,
+                last: usage.map(|u| (u.free, u.total)),
             });
-            #[allow(clippy::cast_precision_loss)] // a ratio
-            let bar = usage.map(|u| ((u.total - u.free) as f64 / u.total as f64, u.nearly_full));
-            let button = drive_card(&themed(&names), &drive.display_name(), free.as_deref(), bar);
             let weak = Rc::downgrade(host);
             button.connect_clicked(move |_| {
                 if let Some(host) = weak.upgrade() {
@@ -340,4 +410,23 @@ fn flow(per_line: u32, stretch: bool) -> gtk::FlowBox {
     flow.set_row_spacing(CARD_SPACING);
     flow.add_css_class("explorer-cards");
     flow
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_metrics_computes_ratio_and_warning_state_accurately() {
+        let low = drives::Usage { total: 200_000_000_000, free: 150_000_000_000, nearly_full: false };
+        let (share_low, label_low, full_low) = usage_metrics(low);
+        assert!((share_low - 0.25).abs() < 1e-6);
+        assert!(!full_low);
+        assert!(label_low.contains("free of"));
+
+        let high = drives::Usage { total: 200_000_000_000, free: 10_000_000_000, nearly_full: true };
+        let (share_high, _, full_high) = usage_metrics(high);
+        assert!((share_high - 0.95).abs() < 1e-6);
+        assert!(full_high);
+    }
 }

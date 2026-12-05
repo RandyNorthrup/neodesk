@@ -10,6 +10,7 @@ use neodesk_services::players::Bus;
 use crate::settings::controls::{Res, SettingError};
 use crate::settings::tools;
 
+pub mod accessibility;
 pub mod datetime;
 pub mod display;
 pub mod fingerprint;
@@ -18,8 +19,11 @@ pub mod keyboard;
 pub mod localtime;
 pub mod notifications;
 pub mod power;
+pub mod printers;
 #[cfg(test)]
 pub mod test_support;
+pub mod updates;
+pub mod users;
 
 /// A backlight as the pages use it (the screen's, the keyboard's): read from sysfs, set through logind.
 pub trait Light {

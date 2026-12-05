@@ -20,6 +20,7 @@ pub mod backends;
 pub mod pages;
 
 use backends::LazyBus;
+use backends::accessibility::RealAccessibility;
 use backends::datetime::{self as dtb, DateTime};
 use backends::display::{Display, Sunset};
 use backends::fingerprint::Fingerprints;
@@ -27,6 +28,9 @@ use backends::idle::Idle;
 use backends::keyboard::{EVDEV_LST, Keyboard};
 use backends::notifications::Notifications;
 use backends::power::{Power, PowerFiles};
+use backends::printers::CupsBackend;
+use backends::updates::ArchUpdatesBackend;
+use backends::users::SystemUsersBackend;
 
 /// The screen keeps a little light: 0 % would turn the panel off.
 const SCREEN_MINIMUM: i64 = 1;
@@ -107,5 +111,9 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
             )),
         )
         .spec(),
+        pages::printers::PrintersPage::new(Rc::new(CupsBackend)).spec(),
+        pages::users::UsersPage::new(Rc::new(SystemUsersBackend::default())).spec(),
+        pages::accessibility::AccessibilityPage::new(Rc::new(RealAccessibility::new(Rc::clone(desktop)))).spec(),
+        pages::updates::UpdatesPage::new(Rc::new(ArchUpdatesBackend)).spec(),
     ]
 }

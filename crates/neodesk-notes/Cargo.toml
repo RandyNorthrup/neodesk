@@ -1,0 +1,21 @@
+[package]
+name = "neodesk-notes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+gtk.workspace = true
+neodesk-core = { path = "../neodesk-core" }
+pango.workspace = true
+rusqlite.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

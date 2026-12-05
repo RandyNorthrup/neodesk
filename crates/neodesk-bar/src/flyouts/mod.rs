@@ -4,6 +4,7 @@
 pub mod battery;
 pub mod bluetooth;
 pub mod clock;
+pub mod clock_tools;
 pub mod frame;
 pub mod network;
 pub mod notifications;

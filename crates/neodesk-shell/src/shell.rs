@@ -33,6 +33,7 @@ use crate::idle::IdleManager;
 use crate::keyboard::OnScreenKeyboard;
 use crate::latency::{self, Latency};
 use crate::launcher::window::Launcher;
+use crate::media::MediaManager;
 use crate::night_light::NightLightManager;
 use crate::notifications::NotificationDaemon;
 use crate::osd::actions as osd_actions;
@@ -157,6 +158,8 @@ struct Surfaces {
     notifications: Option<NotificationDaemon>,
     /// Native Polkit authentication agent (None without system bus).
     _polkit: Option<PolkitAgent>,
+    /// Native `UDisks2` removable-media auto-mounter & safe-eject manager (None without system bus).
+    media: Option<MediaManager>,
     /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
     _idle: IdleManager,
     /// Native Wayland Night Light manager (`wlr-gamma-control-unstable-v1`).
@@ -284,6 +287,7 @@ impl Shell {
         crate::trace::startup("notifications daemon started");
         let polkit = Self::polkit();
         crate::trace::startup("polkit agent started");
+        let media = MediaManager::start();
         let power_menu = PowerMenu::new(display, power_actions::run);
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
@@ -337,6 +341,7 @@ impl Shell {
             osd,
             notifications,
             _polkit: polkit,
+            media,
             _idle: idle,
             _night_light: NightLightManager::start(dirs),
             power_menu,
@@ -656,6 +661,7 @@ impl Surfaces {
         handlers.insert(self.keyboard_handler().0, self.keyboard_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
+        handlers.extend(self.media_handler());
         handlers.extend(self.clipboard_handler());
         handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
@@ -771,6 +777,18 @@ impl Surfaces {
             surfaces.screenshots.as_ref().map_or_else(|| Err("no screenshots".to_owned()), |s| s.request(args))
         });
         Some(("screenshot".to_owned(), handler))
+    }
+
+    fn media_handler(self: &Rc<Self>) -> Option<(String, Handler)> {
+        self.media.as_ref()?;
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| {
+            surfaces
+                .media
+                .as_ref()
+                .map_or_else(|| Err("removable media service is not available".to_owned()), |m| m.handle_request(args))
+        });
+        Some(("media".to_owned(), handler))
     }
 
     fn clipboard_handler(self: &Rc<Self>) -> Option<(String, Handler)> {

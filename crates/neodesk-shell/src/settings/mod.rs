@@ -57,7 +57,7 @@ const fn info(id: &'static str, title: &'static str, icon: &'static str) -> Page
 }
 
 /// Every page, in sidebar order.
-pub const PAGES: [PageInfo; 18] = [
+pub const PAGES: [PageInfo; 22] = [
     info("appearance", "Appearance", "preferences-desktop-appearance-symbolic"),
     info("dock", "Dock", "view-app-grid-symbolic"),
     info("bar", "Bar", "focus-top-bar-symbolic"),
@@ -70,6 +70,10 @@ pub const PAGES: [PageInfo; 18] = [
     info("notifications", "Notifications", "preferences-system-notifications-symbolic"),
     info("keyboard", "Keyboard & touchpad", "input-keyboard-symbolic"),
     info("datetime", "Date & time", "preferences-system-time-symbolic"),
+    info("printers", "Printers & scanners", "printer-symbolic"),
+    info("users", "Users & accounts", "system-users-symbolic"),
+    info("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic"),
+    info("updates", "System updates", "software-update-available-symbolic"),
     info("installed-apps", "Installed apps", "view-app-grid-symbolic"),
     info("default-apps", "Default apps", "applications-system-symbolic"),
     info("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),

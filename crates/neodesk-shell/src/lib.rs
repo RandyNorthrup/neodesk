@@ -12,6 +12,7 @@ pub mod idle;
 pub mod keyboard;
 pub mod latency;
 pub mod launcher;
+pub mod media;
 pub mod memory;
 pub mod night_light;
 pub mod notifications;
