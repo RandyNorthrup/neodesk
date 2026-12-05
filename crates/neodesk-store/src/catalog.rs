@@ -719,9 +719,8 @@ pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
     let terms: Vec<&str> = trimmed.split_whitespace().collect();
     let mut argv = vec![PACMAN.to_owned(), "-Ss".to_owned(), "--".to_owned()];
     argv.extend(terms.iter().map(|t| (*t).to_owned()));
-    let mut results = process::run(&argv, QUERY_TIMEOUT)
-        .map(|out| parse_pacman_search(&out.stdout, &installed_set))
-        .unwrap_or_default();
+    let mut results =
+        process::run(&argv, QUERY_TIMEOUT).map_or_default(|out| parse_pacman_search(&out.stdout, &installed_set));
 
     let needle = trimmed.to_lowercase();
     let curated_set: HashSet<&str> = CURATED_APPS.iter().map(|c| c.package).collect();
