@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cairo-rs.workspace = true
 futures-channel.workspace = true
 futures-util.workspace = true
 gdk-pixbuf.workspace = true

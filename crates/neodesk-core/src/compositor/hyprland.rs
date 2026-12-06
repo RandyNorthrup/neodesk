@@ -641,6 +641,39 @@ impl Hyprland {
         self.ensure_osk_window_rule_for_position(title, OskStartPosition::Bottom, None)
     }
 
+    /// Ensure a Hyprland floating, centered frosted-glass preview window rule is registered for `class_name` (such as
+    /// `"org.neodesk.ImageViewer"`) at logical size `(width, height)`.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua call.
+    pub fn ensure_centered_preview_rule(
+        &self,
+        class_name: &str,
+        width: i64,
+        height: i64,
+    ) -> Result<(), CompositorError> {
+        let escaped = escape_lua_regex(class_name);
+        let w = width.clamp(320, 3840);
+        let h = height.clamp(240, 2160);
+        let sig = format!("{class_name}:{w}x{h}");
+        let rule_name = format!("neodesk-preview-{w}x{h}");
+        let code = format!(
+            "if _G.__neodesk_preview_rule_sig ~= \"{sig}\" then \
+                 if _G.__neodesk_preview_rule then _G.__neodesk_preview_rule:set_enabled(false) end \
+                 _G.__neodesk_preview_rule = hl.window_rule({{ \
+                     name = \"{rule_name}\", \
+                     match = {{ class = \"^{escaped}$\" }}, \
+                     float = true, \
+                     center = true, \
+                     no_blur = false, \
+                     size = \"{w} {h}\", \
+                 }}) \
+                 _G.__neodesk_preview_rule_sig = \"{sig}\" \
+             end"
+        );
+        self.call(&["eval", &code]).map(|_| ())
+    }
+
     /// Prepare Hyprland's `dwindle` layout BEFORE presenting the On-Screen Keyboard so it opens straight to `pos` at
     /// `default_split_ratio` on the very first frame (never flashing on the right side first).
     ///
@@ -1561,6 +1594,18 @@ mod tests {
         assert!(recorded[0][1].contains("no_blur = false"));
         assert!(recorded[2][1].contains("hl.dsp.window.float"));
         assert!(recorded[4][1].contains("hl.dsp.window.pin"));
+    }
+
+    #[test]
+    fn centered_preview_window_rule_floats_and_centers_image_viewer() {
+        let (hypr, calls) = recording(vec![]);
+        assert!(hypr.ensure_centered_preview_rule("org.neodesk.ImageViewer", 1040, 660).is_ok());
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded[0][0], "eval");
+        assert!(recorded[0][1].contains("neodesk-preview-1040x660"));
+        assert!(recorded[0][1].contains("float = true"));
+        assert!(recorded[0][1].contains("center = true"));
+        assert!(recorded[0][1].contains("size = \"1040 660\""));
     }
 
     #[test]

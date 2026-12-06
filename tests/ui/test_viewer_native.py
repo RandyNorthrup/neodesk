@@ -167,6 +167,41 @@ def test_native_viewer_behaviour_and_accessibility(tmp_path: Path) -> None:
         assert not complaints, "GTK/GLib warnings from neodesk-view:\n" + "\n".join(complaints)
 
 
+def test_native_viewer_markup_crop_share_and_save_copy(tmp_path: Path) -> None:
+    """Built-in Markup & Crop toolbar, Share menu, and Save Copy work cleanly end-to-end."""
+    pictures = tmp_path / "pictures"
+    pictures.mkdir()
+    photo = pictures / "photo.png"
+    photo.write_bytes(_make_png(240, 160, (183, 110, 121)))
+
+    with shell_driver.running(
+        tmp_path,
+        command=[str(BINARY), str(photo)],
+        ready_line="\0never\0",
+        wait=False,
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+    ) as shell:
+        assert wait_for(lambda: "photo.png" in _frame_titles(shell))
+        assert wait_for(lambda: any(n.get("name") == "Markup & Crop (M)" and n.get("showing") for n in shell.tree()))
+        assert any(n.get("name") == "Share image" and n.get("showing") for n in shell.tree())
+
+        # Pressing M reveals the frosted-glass Markup & Crop toolbar.
+        shell.type("m")
+        assert wait_for(lambda: any(n.get("name") == "Pen" and n.get("showing") for n in shell.tree()))
+        assert any(n.get("name") == "Crop" and n.get("showing") for n in shell.tree())
+        assert any(n.get("name") == "Save Copy" and n.get("showing") for n in shell.tree())
+
+        # Clicking Save Copy writes a sibling photo-edited.png atomically.
+        assert shell.act("Save Copy", "button")
+        copy_path = pictures / "photo-edited.png"
+        assert wait_for(lambda: copy_path.is_file() and copy_path.stat().st_size > 0)
+
+        shell.key("Escape")
+        assert wait_for(lambda: shell.process.poll() is not None)
+        complaints = [line for line in shell.output().splitlines() if COMPLAINT.search(line)]
+        assert not complaints, "GTK/GLib warnings from neodesk-view editor:\n" + "\n".join(complaints)
+
+
 def test_native_viewer_without_files_prints_usage_and_exits(tmp_path: Path) -> None:
     """Running neodesk-view with no files prints usage to stderr and exits 0."""
     with headless_sway(tmp_path) as session:
