@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::responsive::{self, Density};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -72,6 +73,20 @@ window.calc-app headerbar button:hover, window.calc-app dropdown button:hover {
 .panel-result { font-size: 20pt; font-weight: bold; color: #f8ebe8; font-feature-settings: "tnum"; }
 .panel-entry { background: rgba(255, 255, 255, 0.07); color: #f8ebe8;
                border: 1px solid rgba(183, 110, 121, 0.28); border-radius: 8px; padding: 6px 10px; }
+.calc-stage { padding: 4px; }
+.calc-card { background: rgba(30, 18, 22, 0.52); border: 1px solid rgba(183, 110, 121, 0.22);
+             border-radius: 16px; padding: 6px 4px; }
+window.calc-app.density-compact .calc-stage { padding: 0; }
+window.calc-app.density-compact .calc-card { border-radius: 10px; padding: 2px; }
+window.calc-app.density-compact .calc-display { font-size: 18pt; padding: 0 8px 2px 8px; }
+window.calc-app.density-compact .calc-expr { font-size: 8.5pt; padding: 2px 8px 0 8px; }
+window.calc-app.density-compact .calc-grid { padding: 2px 6px 6px 6px; }
+window.calc-app.density-compact .calc-key { min-height: 26px; font-size: 10pt; border-radius: 6px; padding: 2px 4px; }
+window.calc-app.density-compact .calc-key.eq-key { font-size: 11.5pt; }
+window.calc-app.density-compact .calc-mem-bar { padding: 0 6px 2px 6px; }
+window.calc-app.density-compact .calc-mem-btn { min-height: 20px; font-size: 8pt; padding: 1px 4px; }
+window.calc-app.density-spacious .calc-display { font-size: 36pt; }
+window.calc-app.density-spacious .calc-key { min-height: 52px; font-size: 14pt; }
 "#;
 
 /// Install the active NeoDesk theme-recoloured stylesheet on `display`.
@@ -325,41 +340,181 @@ impl CalcWindow {
         let stack = gtk::Stack::new();
         stack.set_hexpand(true);
         stack.set_vexpand(true);
+        stack.set_hhomogeneous(false);
+        stack.set_vhomogeneous(false);
         stack.add_named(&build_standard_page(&state), Some("standard"));
         stack.add_named(&build_scientific_page(&state), Some("scientific"));
-        stack.add_named(&build_programmer_page(), Some("programmer"));
-        stack.add_named(&build_date_page(), Some("date"));
-        stack.add_named(&build_converter_page(), Some("converter"));
+        stack.add_named(&wrap_scrollable(&build_programmer_page()), Some("programmer"));
+        stack.add_named(&wrap_scrollable(&build_date_page()), Some("date"));
+        stack.add_named(&wrap_scrollable(&build_converter_page()), Some("converter"));
 
-        let stack_for_mode = stack.clone();
-        mode_drop.connect_selected_notify(move |dd| {
-            let name = match dd.selected() {
-                1 => "scientific",
-                2 => "programmer",
-                3 => "date",
-                4 => "converter",
-                _ => "standard",
-            };
-            stack_for_mode.set_visible_child_name(name);
-        });
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        card.add_css_class("calc-card");
+        card.set_halign(gtk::Align::Fill);
+        card.set_valign(gtk::Align::Fill);
+        card.set_hexpand(true);
+        card.set_vexpand(true);
+        card.append(&stack);
 
-        let rev = history_revealer.clone();
-        history_toggle.connect_toggled(move |btn| rev.set_reveal_child(btn.is_active()));
+        let center_pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        center_pane.add_css_class("calc-stage");
+        center_pane.set_hexpand(true);
+        center_pane.set_vexpand(true);
+        center_pane.append(&card);
 
-        let s_clear = Rc::clone(&state);
-        clear_hist_btn.connect_clicked(move |_| {
-            s_clear.history.borrow_mut().clear();
-            s_clear.refresh_history();
-        });
+        let last_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
+        let apply_layout = make_layout_updater(&window, &card, &stack, &history_revealer);
 
+        wire_mode_and_history(
+            &mode_drop,
+            &history_toggle,
+            &clear_hist_btn,
+            &stack,
+            &history_revealer,
+            &state,
+            &apply_layout,
+            &last_size,
+        );
         install_keyboard(&window, &stack, &state);
 
+        history_revealer.set_visible(false);
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        root.append(&stack);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
+        root.append(&center_pane);
         root.append(&history_revealer);
         window.set_child(Some(&root));
+
+        wire_surface_resize(&window, &apply_layout, &last_size);
         window.present();
     }
+}
+
+fn make_layout_updater(
+    window: &gtk::ApplicationWindow,
+    card: &gtk::Box,
+    stack: &gtk::Stack,
+    history_revealer: &gtk::Revealer,
+) -> Rc<dyn Fn(i32, i32)> {
+    let win = window.clone();
+    let card = card.clone();
+    let stack = stack.clone();
+    let hist_rev = history_revealer.clone();
+    Rc::new(move |w: i32, h: i32| {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let wide_mode = matches!(stack.visible_child_name().as_deref(), Some("scientific" | "programmer"));
+        let hist_w = if hist_rev.reveals_child() && w >= 660 { 230 } else { 0 };
+        let avail_w = (w - hist_w).max(200);
+        let avail_h = (h - 48).max(200);
+        let target_w = responsive::calculator_body_width(avail_w, wide_mode);
+        let target_h = responsive::calculator_body_height(avail_h, wide_mode);
+        let mx = ((avail_w - target_w) / 2).max(0);
+        let my = ((avail_h - target_h) / 2).max(0);
+        card.set_margin_start(mx);
+        card.set_margin_end(mx);
+        card.set_margin_top(my);
+        card.set_margin_bottom(my);
+
+        let density = Density::for_size(avail_w, avail_h);
+        for cls in responsive::ALL_LAYOUT_CLASSES {
+            win.remove_css_class(cls);
+        }
+        win.add_css_class(density.css_class());
+        win.add_css_class(responsive::WidthTier::for_width(w).css_class());
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wire_mode_and_history(
+    mode_drop: &gtk::DropDown,
+    history_toggle: &gtk::ToggleButton,
+    clear_hist_btn: &gtk::Button,
+    stack: &gtk::Stack,
+    history_revealer: &gtk::Revealer,
+    state: &Rc<CalcState>,
+    apply_layout: &Rc<dyn Fn(i32, i32)>,
+    last_size: &Rc<Cell<(i32, i32)>>,
+) {
+    let stack_for_mode = stack.clone();
+    let layout_for_mode = Rc::clone(apply_layout);
+    let size_for_mode = Rc::clone(last_size);
+    mode_drop.connect_selected_notify(move |dd| {
+        let name = match dd.selected() {
+            1 => "scientific",
+            2 => "programmer",
+            3 => "date",
+            4 => "converter",
+            _ => "standard",
+        };
+        stack_for_mode.set_visible_child_name(name);
+        let (w, h) = size_for_mode.get();
+        layout_for_mode(w, h);
+    });
+
+    let rev = history_revealer.clone();
+    let layout_for_hist = Rc::clone(apply_layout);
+    let size_for_hist = Rc::clone(last_size);
+    history_toggle.connect_toggled(move |btn| {
+        let active = btn.is_active();
+        rev.set_visible(active);
+        rev.set_reveal_child(active);
+        let (w, h) = size_for_hist.get();
+        layout_for_hist(w, h);
+    });
+
+    let s_clear = Rc::clone(state);
+    clear_hist_btn.connect_clicked(move |_| {
+        s_clear.history.borrow_mut().clear();
+        s_clear.refresh_history();
+    });
+}
+
+fn wire_surface_resize(
+    window: &gtk::ApplicationWindow,
+    apply_layout: &Rc<dyn Fn(i32, i32)>,
+    last_size: &Rc<Cell<(i32, i32)>>,
+) {
+    let layout = Rc::clone(apply_layout);
+    let size = Rc::clone(last_size);
+    window.connect_realize(move |win| {
+        if let Some(surface) = win.surface() {
+            let apply = Rc::clone(&layout);
+            let sz = Rc::clone(&size);
+            surface.connect_layout(move |_, w, h| {
+                if w > 0 && h > 0 && sz.get() != (w, h) {
+                    sz.set((w, h));
+                    apply(w, h);
+                }
+            });
+        }
+    });
+    let layout_map = Rc::clone(apply_layout);
+    let size_map = Rc::clone(last_size);
+    window.connect_map(move |win| {
+        let w_ref = win.clone();
+        let apply = Rc::clone(&layout_map);
+        let sz = Rc::clone(&size_map);
+        glib::idle_add_local_once(move || {
+            let w = w_ref.width();
+            let h = w_ref.height();
+            if w > 0 && h > 0 && sz.get() != (w, h) {
+                sz.set((w, h));
+                apply(w, h);
+            }
+        });
+    });
+}
+
+fn wrap_scrollable(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .hexpand(true)
+        .vexpand(true)
+        .child(child)
+        .build()
 }
 
 fn make_display_labels() -> (gtk::Label, gtk::Label) {
@@ -439,6 +594,7 @@ fn build_standard_page(state: &Rc<CalcState>) -> gtk::Box {
         .column_spacing(5)
         .row_homogeneous(true)
         .column_homogeneous(true)
+        .hexpand(true)
         .vexpand(true)
         .css_classes(["calc-grid"])
         .build();
@@ -483,6 +639,7 @@ fn build_scientific_page(state: &Rc<CalcState>) -> gtk::Box {
         .column_spacing(5)
         .row_homogeneous(true)
         .column_homogeneous(true)
+        .hexpand(true)
         .vexpand(true)
         .css_classes(["calc-grid"])
         .build();
@@ -512,7 +669,7 @@ fn make_calc_key(label: &str, cmd: &str, state: &Rc<CalcState>) -> gtk::Button {
     } else if !cmd.starts_with("tok:") || !label.chars().all(|c| c.is_ascii_digit() || c == '.') {
         classes.push("fn-key");
     }
-    let btn = gtk::Button::builder().label(label).css_classes(classes).build();
+    let btn = gtk::Button::builder().label(label).hexpand(true).vexpand(true).css_classes(classes).build();
     let s = Rc::clone(state);
     let owned_cmd = cmd.to_owned();
     btn.connect_clicked(move |_| match owned_cmd.as_str() {
@@ -686,6 +843,7 @@ fn build_programmer_keypad(pstate: &Rc<ProgState>) -> gtk::Grid {
         .column_spacing(4)
         .row_homogeneous(true)
         .column_homogeneous(true)
+        .hexpand(true)
         .vexpand(true)
         .css_classes(["calc-grid"])
         .build();
@@ -706,7 +864,7 @@ fn build_programmer_keypad(pstate: &Rc<ProgState>) -> gtk::Grid {
             } else {
                 vec!["calc-key", "fn-key"]
             };
-            let btn = gtk::Button::builder().label(lbl).css_classes(cls).build();
+            let btn = gtk::Button::builder().label(lbl).hexpand(true).vexpand(true).css_classes(cls).build();
             if let Some(d_str) = cmd.strip_prefix("d:")
                 && let Ok(digit) = d_str.parse::<u32>()
             {

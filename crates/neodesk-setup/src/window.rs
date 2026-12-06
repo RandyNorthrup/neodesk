@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use neodesk_core::paths;
 use neodesk_core::theme::{model as theme_model, recolour};
+use neodesk_core::{paths, responsive};
 
 use crate::model::{LOCK_TIMEOUT_PRESETS, SetupChoices, apply_choices, discover_wallpapers};
 
@@ -42,6 +42,8 @@ window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #1
 .setup-shortcut { font-family: monospace; font-size: 9.5pt; color: #f0d4cf;
                   background: rgba(183, 110, 121, 0.22); border-radius: 6px; padding: 3px 8px; }
 .setup-error { color: #f59ba3; font-size: 9.5pt; font-weight: 600; }
+window.setup-app.density-compact .setup-card { padding: 16px 18px; margin: 10px; border-radius: 14px; }
+window.setup-app.density-compact .setup-heading { font-size: 16pt; }
 ";
 
 /// Install or live-update the theme-recoloured CSS provider on `display`.
@@ -85,12 +87,17 @@ impl SetupWindow {
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 10);
         card.add_css_class("setup-card");
+        card.set_halign(gtk::Align::Fill);
+        card.set_valign(gtk::Align::Center);
+        card.set_hexpand(true);
         card.set_vexpand(true);
 
         let step_lbl = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["setup-step-tag"]).build();
         let stack = gtk::Stack::new();
         stack.set_vexpand(true);
-        let error_lbl = gtk::Label::builder().halign(gtk::Align::Start).css_classes(["setup-error"]).build();
+        stack.set_hhomogeneous(false);
+        stack.set_vhomogeneous(false);
+        let error_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["setup-error"]).build();
 
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         let back_btn = gtk::Button::builder().label("Back").css_classes(["setup-nav-btn"]).build();
@@ -107,7 +114,16 @@ impl SetupWindow {
         card.append(&stack);
         card.append(&error_lbl);
         card.append(&footer);
-        window.set_child(Some(&card));
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .hexpand(true)
+            .vexpand(true)
+            .child(&card)
+            .build();
+        window.set_child(Some(&scroller));
+        wire_setup_responsive(&window, &card);
 
         let state = Rc::new(Self {
             window,
@@ -196,6 +212,52 @@ impl SetupWindow {
     }
 }
 
+fn wire_setup_responsive(window: &gtk::ApplicationWindow, card: &gtk::Box) {
+    let apply_layout = {
+        let card_ref = card.clone();
+        move |win: &gtk::ApplicationWindow, w: i32, h: i32| {
+            if w <= 0 || h <= 0 {
+                return;
+            }
+            let gutter = if w <= 560 { 10 } else { 24 };
+            let target_w = responsive::centered_clamp_width(w, 260, 720, gutter);
+            let mx = ((w - target_w) / 2).max(gutter);
+            card_ref.set_margin_start(mx);
+            card_ref.set_margin_end(mx);
+            for cls in responsive::ALL_LAYOUT_CLASSES {
+                win.remove_css_class(cls);
+            }
+            win.add_css_class(responsive::Density::for_size(w, h).css_class());
+            win.add_css_class(responsive::WidthTier::for_width(w).css_class());
+        }
+    };
+    let apply_realize = apply_layout.clone();
+    window.connect_realize(move |win| {
+        if let Some(surface) = win.surface() {
+            let w_ref = win.clone();
+            let apply = apply_realize.clone();
+            let last = Cell::new((0_i32, 0_i32));
+            surface.connect_layout(move |_, w, h| {
+                if w > 0 && h > 0 && last.get() != (w, h) {
+                    last.set((w, h));
+                    apply(&w_ref, w, h);
+                }
+            });
+        }
+    });
+    window.connect_map(move |win| {
+        let w_ref = win.clone();
+        let apply = apply_layout.clone();
+        glib::idle_add_local_once(move || {
+            let w = w_ref.width();
+            let h = w_ref.height();
+            if w > 0 && h > 0 {
+                apply(&w_ref, w, h);
+            }
+        });
+    });
+}
+
 fn step_header(title: &str, subtitle: &str) -> gtk::Box {
     let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
     bx.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["setup-heading"]).build());
@@ -208,7 +270,7 @@ fn step_header(title: &str, subtitle: &str) -> gtk::Box {
 fn toggle_row(title: &str, initial: bool, on_toggle: impl Fn(bool) + 'static) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("setup-row");
-    let lbl = gtk::Label::builder().label(title).halign(gtk::Align::Start).hexpand(true).build();
+    let lbl = gtk::Label::builder().label(title).halign(gtk::Align::Start).hexpand(true).wrap(true).build();
     let sw = gtk::Switch::builder().active(initial).valign(gtk::Align::Center).build();
     sw.update_property(&[gtk::accessible::Property::Label(title)]);
     sw.connect_state_set(move |_, active| {
