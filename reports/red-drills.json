@@ -8226,14 +8226,38 @@
       ],
       "expected": "osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
       "baseline_exit": 0,
-      "mutated_sha256": "35f2a97aa1efd52b30b06663f73a35f77f8cd3732e65d043d2973aee6880a267",
+      "mutated_sha256": "e0e0d80eb34a8279be2cf8b023671ad850f0c0d9fbd973f75c799851db573357",
       "mutated_exit": 101,
       "observed": "osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 7.1,
-      "source_revision": "87278a64e4c191aed4f07818e364cd6e86618448+uncommitted"
+      "seconds": 86.6,
+      "source_revision": "be35d4f910fb1f780e8d41ed24763cdb6765319d+uncommitted"
+    },
+    "keyboard-responsive-form-factor": {
+      "name": "keyboard-responsive-form-factor",
+      "claim": "On-Screen Keyboard adapts layout form factor between Landscape, Portrait, and PortraitTall by live dimensions",
+      "path": "crates/neodesk-shell/src/keyboard/layout.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-shell",
+        "--locked",
+        "--lib",
+        "keyboard::layout::tests"
+      ],
+      "expected": "form_factor_and_density_adapt_to_landscape_and_portrait_dimensions",
+      "baseline_exit": 0,
+      "mutated_sha256": "403c58d7dd1f16520cda7ac0abdfd293cb45a59cbf08cbabc4948aacfd25e71b",
+      "mutated_exit": 101,
+      "observed": "form_factor_and_density_adapt_to_landscape_and_portrait_dimensions",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 298.0,
+      "source_revision": "be35d4f910fb1f780e8d41ed24763cdb6765319d+uncommitted"
     }
   }
 }

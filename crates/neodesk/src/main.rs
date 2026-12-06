@@ -280,8 +280,15 @@ fn warm_socket(dirs: &XdgDirs) -> Result<PathBuf, u8> {
 
 fn surface(dirs: &XdgDirs, request: Request) -> u8 {
     let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
+    let print_position =
+        request.cmd == "keyboard" && request.args.get("action").and_then(Value::as_str) == Some("position");
     match ipc::call(&socket, &with_start(request), UI_REQUEST_TIMEOUT) {
-        Ok(_) => EXIT_OK,
+        Ok(val) => {
+            if print_position && let Some(pos) = val.get("position").and_then(Value::as_str) {
+                say(pos);
+            }
+            EXIT_OK
+        }
         Err(IpcError::Io(err)) if timed_out(&err) => {
             complain("the warm host did not answer in time");
             EXIT_FAILED

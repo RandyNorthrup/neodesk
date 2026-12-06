@@ -10,8 +10,80 @@ pub const MOD_ALT: u32 = 8;
 /// XKB modifier mask for Super (`Mod4`).
 pub const MOD_SUPER: u32 = 64;
 
-/// Total grid weight units per keyboard row (all rows sum to this exact value so keys align cleanly).
+/// Total grid weight units per landscape keyboard row (all rows sum to this exact value so keys align cleanly).
 pub const ROW_UNITS: i32 = 150;
+/// Total grid weight units per portrait/compact keyboard row (10 ergonomic columns).
+pub const PORTRAIT_ROW_UNITS: i32 = 100;
+
+/// Responsive structural layout chosen from the keyboard window's live dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyboardFormFactor {
+    /// Wide desktop 5-row QWERTY (`14` keys/row, [`ROW_UNITS`]).
+    #[default]
+    Landscape,
+    /// Compact 5-row 10-column QWERTY ([`PORTRAIT_ROW_UNITS`]) for narrow windows.
+    Portrait,
+    /// Tall 6-row 10-column QWERTY + desktop modifier/arrow utility row ([`PORTRAIT_ROW_UNITS`]) for portrait screens
+    /// and Left/Right side-tiled splits.
+    PortraitTall,
+}
+
+impl KeyboardFormFactor {
+    /// Minimum window width (logical px) required for the wide 14-column landscape layout.
+    pub const LANDSCAPE_MIN_WIDTH: i32 = 760;
+    /// Minimum window height (logical px) required to include the 6th desktop utility row in portrait mode.
+    pub const PORTRAIT_TALL_MIN_HEIGHT: i32 = 440;
+
+    /// Choose the optimal structural layout for a keyboard surface of logical dimensions `(width, height)`.
+    #[must_use]
+    pub const fn for_dimensions(width: i32, height: i32) -> Self {
+        if width <= 0 || height <= 0 {
+            return Self::Landscape;
+        }
+        if width >= Self::LANDSCAPE_MIN_WIDTH && width >= height {
+            Self::Landscape
+        } else if height >= Self::PORTRAIT_TALL_MIN_HEIGHT {
+            Self::PortraitTall
+        } else {
+            Self::Portrait
+        }
+    }
+
+    /// Whether this form factor uses the 10-column portrait key grid.
+    #[must_use]
+    pub const fn is_portrait(self) -> bool {
+        !matches!(self, Self::Landscape)
+    }
+}
+
+/// Visual spacing and typography density adapted to live keyboard window dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyboardDensity {
+    /// Narrow or short windows (`width < 700` or `height < 270`).
+    Compact,
+    /// Standard desktop keyboard dimensions.
+    #[default]
+    Regular,
+    /// Large landscape keyboards (`width >= 1100` and `height >= 360`).
+    Spacious,
+}
+
+impl KeyboardDensity {
+    /// Choose the typography/spacing density class for logical window dimensions `(width, height)`.
+    #[must_use]
+    pub const fn for_dimensions(width: i32, height: i32) -> Self {
+        if width <= 0 || height <= 0 {
+            return Self::Regular;
+        }
+        if width < 700 || height < 270 {
+            Self::Compact
+        } else if width >= 1100 && height >= 360 {
+            Self::Spacious
+        } else {
+            Self::Regular
+        }
+    }
+}
 
 /// Active keyboard layer on the front face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -440,6 +512,206 @@ pub const FUNCTION_ROWS: [&[KeySpec]; 5] = [
     BOTTOM_LETTERS,
 ];
 
+const PORTRAIT_BOTTOM: &[KeySpec] = &[
+    KeySpec::ToggleSymbols(15),
+    KeySpec::ToggleFunction(11),
+    KeySpec::FlipEmoji(11),
+    dual(51, ",", "<", "Comma", 9),
+    sp(57, "Space", "Space", 30, true),
+    dual(52, ".", ">", "Period", 9),
+    enter(15),
+];
+
+const PORTRAIT_DESKTOP_UTILITY: &[KeySpec] = &[
+    sp(1, "Esc", "Escape", 12, false),
+    sp(15, "Tab", "Tab", 12, false),
+    KeySpec::Ctrl(13),
+    KeySpec::Super(14),
+    KeySpec::Alt(13),
+    sp(105, "←", "Left arrow", 9, true),
+    sp(103, "↑", "Up arrow", 9, true),
+    sp(108, "↓", "Down arrow", 9, true),
+    sp(106, "→", "Right arrow", 9, true),
+];
+
+const PORTRAIT_DIGITS_ROW: &[KeySpec] = &[
+    dual(2, "1", "!", "Digit 1", 10),
+    dual(3, "2", "@", "Digit 2", 10),
+    dual(4, "3", "#", "Digit 3", 10),
+    dual(5, "4", "$", "Digit 4", 10),
+    dual(6, "5", "%", "Digit 5", 10),
+    dual(7, "6", "^", "Digit 6", 10),
+    dual(8, "7", "&", "Digit 7", 10),
+    dual(9, "8", "*", "Digit 8", 10),
+    dual(10, "9", "(", "Digit 9", 10),
+    dual(11, "0", ")", "Digit 0", 10),
+];
+
+const PORTRAIT_QWERTY_ROW: &[KeySpec] = &[
+    letter(16, "q", "Key q"),
+    letter(17, "w", "Key w"),
+    letter(18, "e", "Key e"),
+    letter(19, "r", "Key r"),
+    letter(20, "t", "Key t"),
+    letter(21, "y", "Key y"),
+    letter(22, "u", "Key u"),
+    letter(23, "i", "Key i"),
+    letter(24, "o", "Key o"),
+    letter(25, "p", "Key p"),
+];
+
+const PORTRAIT_HOME_ROW: &[KeySpec] = &[
+    letter(30, "a", "Key a"),
+    letter(31, "s", "Key s"),
+    letter(32, "d", "Key d"),
+    letter(33, "f", "Key f"),
+    letter(34, "g", "Key g"),
+    letter(35, "h", "Key h"),
+    letter(36, "j", "Key j"),
+    letter(37, "k", "Key k"),
+    letter(38, "l", "Key l"),
+    dual(40, "'", "\"", "Apostrophe", 10),
+];
+
+const PORTRAIT_LOWER_ROW: &[KeySpec] = &[
+    KeySpec::Shift(15),
+    letter(44, "z", "Key z"),
+    letter(45, "x", "Key x"),
+    letter(46, "c", "Key c"),
+    letter(47, "v", "Key v"),
+    letter(48, "b", "Key b"),
+    letter(49, "n", "Key n"),
+    letter(50, "m", "Key m"),
+    sp(14, "⌫", "Backspace", 15, true),
+];
+
+/// Compact 5-row 10-column portrait QWERTY layout (each row sums to [`PORTRAIT_ROW_UNITS`]).
+pub const PORTRAIT_LETTER_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_DIGITS_ROW, PORTRAIT_QWERTY_ROW, PORTRAIT_HOME_ROW, PORTRAIT_LOWER_ROW, PORTRAIT_BOTTOM];
+
+/// Tall 6-row 10-column portrait QWERTY layout with desktop modifier/arrow utility row (each row sums to
+/// [`PORTRAIT_ROW_UNITS`]).
+pub const PORTRAIT_TALL_LETTER_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_DIGITS_ROW,
+    PORTRAIT_QWERTY_ROW,
+    PORTRAIT_HOME_ROW,
+    PORTRAIT_LOWER_ROW,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_DESKTOP_UTILITY,
+];
+
+const PORTRAIT_SYM_ROW_1: &[KeySpec] = &[
+    sym(2, true, "!", "Exclamation mark", 10),
+    sym(3, true, "@", "At sign", 10),
+    sym(4, true, "#", "Hash", 10),
+    sym(5, true, "$", "Dollar", 10),
+    sym(6, true, "%", "Percent", 10),
+    sym(7, true, "^", "Caret", 10),
+    sym(8, true, "&", "Ampersand", 10),
+    sym(9, true, "*", "Asterisk", 10),
+    sym(10, true, "(", "Left parenthesis", 10),
+    sym(11, true, ")", "Right parenthesis", 10),
+];
+
+const PORTRAIT_SYM_ROW_2: &[KeySpec] = &[
+    sym(12, false, "-", "Hyphen", 10),
+    sym(12, true, "_", "Underscore", 10),
+    sym(13, false, "=", "Equals", 10),
+    sym(13, true, "+", "Plus", 10),
+    sym(26, false, "[", "Left bracket", 10),
+    sym(27, false, "]", "Right bracket", 10),
+    sym(26, true, "{", "Left brace", 10),
+    sym(27, true, "}", "Right brace", 10),
+    sym(43, false, "\\", "Backslash", 10),
+    sym(43, true, "|", "Vertical bar", 10),
+];
+
+const PORTRAIT_SYM_ROW_3: &[KeySpec] = &[
+    sym(41, true, "~", "Tilde", 9),
+    sym(41, false, "`", "Grave accent", 9),
+    sym(39, false, ";", "Semicolon", 9),
+    sym(39, true, ":", "Colon", 9),
+    sym(40, true, "\"", "Double quote", 9),
+    sym(51, true, "<", "Less than", 9),
+    sym(52, true, ">", "Greater than", 9),
+    sym(53, false, "/", "Slash", 9),
+    sym(53, true, "?", "Question mark", 9),
+    sp(14, "⌫", "Backspace", 19, true),
+];
+
+const PORTRAIT_EDIT_ROW: &[KeySpec] = &[
+    combo(44, MOD_CTRL, "Undo", "Undo (Ctrl+Z)", 17),
+    combo(44, MOD_CTRL | MOD_SHIFT, "Redo", "Redo (Ctrl+Shift+Z)", 17),
+    combo(45, MOD_CTRL, "Cut", "Cut (Ctrl+X)", 15),
+    combo(46, MOD_CTRL, "Copy", "Copy (Ctrl+C)", 17),
+    combo(47, MOD_CTRL, "Paste", "Paste (Ctrl+V)", 18),
+    sp(111, "Del", "Delete", 16, true),
+];
+
+/// Compact 5-row portrait Symbols layout (each row sums to [`PORTRAIT_ROW_UNITS`]).
+pub const PORTRAIT_SYMBOL_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_DIGITS_ROW, PORTRAIT_SYM_ROW_1, PORTRAIT_SYM_ROW_2, PORTRAIT_SYM_ROW_3, PORTRAIT_BOTTOM];
+
+/// Tall 6-row portrait Symbols + Quick Edit layout (each row sums to [`PORTRAIT_ROW_UNITS`]).
+pub const PORTRAIT_TALL_SYMBOL_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_DIGITS_ROW,
+    PORTRAIT_SYM_ROW_1,
+    PORTRAIT_SYM_ROW_2,
+    PORTRAIT_SYM_ROW_3,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_EDIT_ROW,
+];
+
+const PORTRAIT_FN_ROW_0: &[KeySpec] = &[
+    sp(59, "F1", "Function 1", 17, false),
+    sp(60, "F2", "Function 2", 17, false),
+    sp(61, "F3", "Function 3", 17, false),
+    sp(62, "F4", "Function 4", 17, false),
+    sp(63, "F5", "Function 5", 16, false),
+    sp(64, "F6", "Function 6", 16, false),
+];
+
+const PORTRAIT_FN_ROW_1: &[KeySpec] = &[
+    sp(65, "F7", "Function 7", 17, false),
+    sp(66, "F8", "Function 8", 17, false),
+    sp(67, "F9", "Function 9", 17, false),
+    sp(68, "F10", "Function 10", 17, false),
+    sp(87, "F11", "Function 11", 16, false),
+    sp(88, "F12", "Function 12", 16, false),
+];
+
+const PORTRAIT_FN_ROW_2: &[KeySpec] = &[
+    sp(102, "Home", "Home", 17, false),
+    sp(107, "End", "End", 17, false),
+    sp(104, "PgUp", "Page Up", 17, true),
+    sp(109, "PgDn", "Page Down", 17, true),
+    sp(110, "Ins", "Insert", 16, false),
+    sp(111, "Del", "Delete", 16, true),
+];
+
+const PORTRAIT_FN_ROW_3: &[KeySpec] = &[
+    combo(44, MOD_CTRL, "Undo", "Undo (Ctrl+Z)", 17),
+    combo(44, MOD_CTRL | MOD_SHIFT, "Redo", "Redo (Ctrl+Shift+Z)", 17),
+    combo(45, MOD_CTRL, "Cut", "Cut (Ctrl+X)", 15),
+    combo(46, MOD_CTRL, "Copy", "Copy (Ctrl+C)", 17),
+    combo(47, MOD_CTRL, "Paste", "Paste (Ctrl+V)", 17),
+    sp(14, "⌫", "Backspace", 17, true),
+];
+
+/// Compact 5-row portrait Function & Quick Edit layout (each row sums to [`PORTRAIT_ROW_UNITS`]).
+pub const PORTRAIT_FUNCTION_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_FN_ROW_0, PORTRAIT_FN_ROW_1, PORTRAIT_FN_ROW_2, PORTRAIT_FN_ROW_3, PORTRAIT_BOTTOM];
+
+/// Tall 6-row portrait Function, Quick Edit & Desktop Modifiers layout (each row sums to [`PORTRAIT_ROW_UNITS`]).
+pub const PORTRAIT_TALL_FUNCTION_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_FN_ROW_0,
+    PORTRAIT_FN_ROW_1,
+    PORTRAIT_FN_ROW_2,
+    PORTRAIT_FN_ROW_3,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_DESKTOP_UTILITY,
+];
+
 /// Stateful on-screen keyboard controller.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct KeyboardState {
@@ -456,13 +728,29 @@ pub struct KeyboardState {
 }
 
 impl KeyboardState {
-    /// Rows for the active layer.
+    /// Rows for the active layer in the standard wide landscape layout.
     #[must_use]
     pub const fn rows(&self) -> [&'static [KeySpec]; 5] {
         match self.layer {
             Layer::Letters => LETTER_ROWS,
             Layer::Symbols => SYMBOL_ROWS,
             Layer::Function => FUNCTION_ROWS,
+        }
+    }
+
+    /// Rows for the active layer adapted to `form` (`Landscape`, `Portrait`, or `PortraitTall`).
+    #[must_use]
+    pub const fn rows_for(&self, form: KeyboardFormFactor) -> &'static [&'static [KeySpec]] {
+        match (form, self.layer) {
+            (KeyboardFormFactor::Landscape, Layer::Letters) => &LETTER_ROWS,
+            (KeyboardFormFactor::Landscape, Layer::Symbols) => &SYMBOL_ROWS,
+            (KeyboardFormFactor::Landscape, Layer::Function) => &FUNCTION_ROWS,
+            (KeyboardFormFactor::Portrait, Layer::Letters) => &PORTRAIT_LETTER_ROWS,
+            (KeyboardFormFactor::Portrait, Layer::Symbols) => &PORTRAIT_SYMBOL_ROWS,
+            (KeyboardFormFactor::Portrait, Layer::Function) => &PORTRAIT_FUNCTION_ROWS,
+            (KeyboardFormFactor::PortraitTall, Layer::Letters) => &PORTRAIT_TALL_LETTER_ROWS,
+            (KeyboardFormFactor::PortraitTall, Layer::Symbols) => &PORTRAIT_TALL_SYMBOL_ROWS,
+            (KeyboardFormFactor::PortraitTall, Layer::Function) => &PORTRAIT_TALL_FUNCTION_ROWS,
         }
     }
 
@@ -505,9 +793,15 @@ impl KeyboardState {
         (!parts.is_empty()).then(|| parts.join(" + "))
     }
 
-    /// Display label for `spec` accounting for active Shift/Caps/Layer state.
+    /// Display label for `spec` accounting for active Shift/Caps/Layer state in landscape mode.
     #[must_use]
     pub fn display_label(&self, spec: KeySpec) -> String {
+        self.display_label_for(spec, KeyboardFormFactor::Landscape)
+    }
+
+    /// Display label for `spec` adapted to `form` (uses compact glyph legends on narrow portrait modifier keys).
+    #[must_use]
+    pub fn display_label_for(&self, spec: KeySpec, form: KeyboardFormFactor) -> String {
         match spec {
             KeySpec::Char { label, shifted_label, .. } => {
                 if self.layer == Layer::Letters && self.shift != ShiftMode::Off {
@@ -520,9 +814,11 @@ impl KeyboardState {
                 }
             }
             KeySpec::Special { label, .. } | KeySpec::Combo { label, .. } => label.to_owned(),
-            KeySpec::Shift(_) => match self.shift {
-                ShiftMode::Off | ShiftMode::Once => "⇧ Shift".to_owned(),
-                ShiftMode::Locked => "⇪ Caps".to_owned(),
+            KeySpec::Shift(_) => match (form.is_portrait(), self.shift) {
+                (true, ShiftMode::Off | ShiftMode::Once) => "⇧".to_owned(),
+                (true, ShiftMode::Locked) => "⇪".to_owned(),
+                (false, ShiftMode::Off | ShiftMode::Once) => "⇧ Shift".to_owned(),
+                (false, ShiftMode::Locked) => "⇪ Caps".to_owned(),
             },
             KeySpec::CapsLock(_) => "⇪ Caps".to_owned(),
             KeySpec::ToggleSymbols(_) => match self.layer {
@@ -748,6 +1044,43 @@ mod tests {
                 assert_eq!(total, ROW_UNITS, "{name} row {idx} must sum to {ROW_UNITS}, got {total}");
             }
         }
+        for (name, rows) in [
+            ("Portrait Letters", &PORTRAIT_LETTER_ROWS[..]),
+            ("Portrait Tall Letters", &PORTRAIT_TALL_LETTER_ROWS[..]),
+            ("Portrait Symbols", &PORTRAIT_SYMBOL_ROWS[..]),
+            ("Portrait Tall Symbols", &PORTRAIT_TALL_SYMBOL_ROWS[..]),
+            ("Portrait Function", &PORTRAIT_FUNCTION_ROWS[..]),
+            ("Portrait Tall Function", &PORTRAIT_TALL_FUNCTION_ROWS[..]),
+        ] {
+            for (idx, row) in rows.iter().enumerate() {
+                let total: i32 = row.iter().map(|spec| spec.weight()).sum();
+                assert_eq!(total, PORTRAIT_ROW_UNITS, "{name} row {idx} must sum to {PORTRAIT_ROW_UNITS}, got {total}");
+            }
+        }
+    }
+
+    #[test]
+    fn form_factor_and_density_adapt_to_landscape_and_portrait_dimensions() {
+        // Wide bottom/top landscape keyboard -> Landscape + Regular/Spacious.
+        assert_eq!(KeyboardFormFactor::for_dimensions(1260, 318), KeyboardFormFactor::Landscape);
+        assert_eq!(KeyboardDensity::for_dimensions(1260, 318), KeyboardDensity::Regular);
+        assert_eq!(KeyboardDensity::for_dimensions(1260, 420), KeyboardDensity::Spacious);
+
+        // Tall Left/Right split (567x750) or rotated portrait monitor (800x1280) -> PortraitTall.
+        assert_eq!(KeyboardFormFactor::for_dimensions(567, 750), KeyboardFormFactor::PortraitTall);
+        assert_eq!(KeyboardFormFactor::for_dimensions(720, 1280), KeyboardFormFactor::PortraitTall);
+        assert_eq!(KeyboardDensity::for_dimensions(567, 750), KeyboardDensity::Compact);
+
+        // Short narrow window -> Portrait + Compact.
+        assert_eq!(KeyboardFormFactor::for_dimensions(500, 300), KeyboardFormFactor::Portrait);
+        assert_eq!(KeyboardDensity::for_dimensions(500, 300), KeyboardDensity::Compact);
+
+        let kb = KeyboardState::default();
+        assert_eq!(kb.rows_for(KeyboardFormFactor::Landscape).len(), 5);
+        assert_eq!(kb.rows_for(KeyboardFormFactor::Portrait).len(), 5);
+        assert_eq!(kb.rows_for(KeyboardFormFactor::PortraitTall).len(), 6);
+        assert_eq!(kb.display_label_for(KeySpec::Shift(15), KeyboardFormFactor::Portrait), "⇧");
+        assert_eq!(kb.display_label_for(KeySpec::Shift(23), KeyboardFormFactor::Landscape), "⇧ Shift");
     }
 
     #[test]

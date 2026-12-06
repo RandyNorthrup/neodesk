@@ -3929,6 +3929,21 @@ DRILLS = [
         r"osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
     ),
     Drill(
+        "keyboard-responsive-form-factor",
+        "On-Screen Keyboard adapts layout form factor between Landscape, Portrait, and PortraitTall by live dimensions",
+        "crates/neodesk-shell/src/keyboard/layout.rs",
+        "        if width >= Self::LANDSCAPE_MIN_WIDTH && width >= height {\n"
+        "            Self::Landscape\n"
+        "        } else if height >= Self::PORTRAIT_TALL_MIN_HEIGHT {\n"
+        "            Self::PortraitTall\n"
+        "        } else {\n"
+        "            Self::Portrait\n"
+        "        }",
+        "        Self::Landscape",
+        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "keyboard::layout::tests"),
+        r"form_factor_and_density_adapt_to_landscape_and_portrait_dimensions",
+    ),
+    Drill(
         "device-name-title-case",
         "device name formatter applies Title Case while preserving acronyms and mixed-case model IDs",
         "crates/neodesk-core/src/text.rs",
