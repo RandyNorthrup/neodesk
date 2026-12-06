@@ -11,6 +11,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
 use neodesk_core::helper;
+use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -183,6 +184,10 @@ flowboxchild { padding: 0; background: transparent; border: none; outline: none;
 flowboxchild:selected { background: transparent; }
 scrollbar { background: transparent; }
 scrollbar slider { background: rgba(224, 191, 184, 0.30); border-radius: 4px; min-width: 6px; min-height: 6px; }
+window.store-app.tier-compact .store-content { padding: 12px 12px 18px 12px; }
+window.store-app.tier-compact .store-hero { padding: 14px 16px; margin-bottom: 12px; }
+window.store-app.tier-compact .store-hero-title { font-size: 14pt; }
+window.store-app.tier-compact .store-card { padding: 10px 12px; }
 "#;
 
 /// Install the active NeoDesk theme-recoloured stylesheet on `display`.
@@ -220,8 +225,10 @@ pub struct StoreWindow {
     active_detail: RefCell<Option<PackageDetail>>,
 
     back_btn: gtk::Button,
+    sidebar_toggle_btn: gtk::ToggleButton,
     refresh_btn: gtk::Button,
     search_entry: gtk::SearchEntry,
+    sidebar_scroll: gtk::ScrolledWindow,
     nav_buttons: RefCell<Vec<(Category, gtk::Button)>>,
     installed_badge: gtk::Label,
     updates_badge: gtk::Label,
@@ -229,6 +236,8 @@ pub struct StoreWindow {
     browse_box: gtk::Box,
     detail_box: gtk::Box,
     updates_box: gtk::Box,
+    active_flow: RefCell<Option<gtk::FlowBox>>,
+    window_width: Cell<i32>,
     spinner: gtk::Spinner,
     status_label: gtk::Label,
     status_bar: gtk::Box,
@@ -247,11 +256,11 @@ impl StoreWindow {
             .build();
         window.add_css_class("store-app");
 
-        let (header, back_btn, refresh_btn, search_entry) = build_header();
+        let (header, back_btn, sidebar_toggle_btn, refresh_btn, search_entry) = build_header();
         window.set_titlebar(Some(&header));
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let body = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).vexpand(true).build();
+        let body = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).hexpand(true).vexpand(true).build();
         let (sidebar_scroll, nav_buttons, installed_badge, updates_badge) = build_sidebar();
         body.append(&sidebar_scroll);
 
@@ -281,8 +290,10 @@ impl StoreWindow {
             busy_package: RefCell::new(None),
             active_detail: RefCell::new(None),
             back_btn,
+            sidebar_toggle_btn,
             refresh_btn,
             search_entry,
+            sidebar_scroll,
             nav_buttons: RefCell::new(nav_buttons),
             installed_badge,
             updates_badge,
@@ -290,6 +301,8 @@ impl StoreWindow {
             browse_box,
             detail_box,
             updates_box,
+            active_flow: RefCell::new(None),
+            window_width: Cell::new(DEFAULT_WIDTH),
             spinner,
             status_label,
             status_bar,
@@ -297,6 +310,8 @@ impl StoreWindow {
         });
 
         store.wire_signals();
+        store.wire_responsive_layout();
+        store.apply_responsive_layout(DEFAULT_WIDTH, DEFAULT_HEIGHT);
         store.highlight_nav(Category::Featured);
         store.render_curated(Category::Featured);
         store.refresh_all();
@@ -393,6 +408,66 @@ impl StoreWindow {
         self.window.add_controller(keys);
     }
 
+    fn wire_responsive_layout(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.sidebar_toggle_btn.connect_toggled(move |btn| {
+            if let Some(store) = weak.upgrade() {
+                store.sidebar_scroll.set_visible(btn.is_active());
+                store.update_flow_columns();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        self.window.connect_realize(move |win| {
+            if let Some(surface) = win.surface() {
+                let st = weak.clone();
+                let last = Cell::new((DEFAULT_WIDTH, DEFAULT_HEIGHT));
+                surface.connect_layout(move |_, w, h| {
+                    if w > 0 && h > 0 && last.get() != (w, h) {
+                        last.set((w, h));
+                        if let Some(store) = st.upgrade() {
+                            store.apply_responsive_layout(w, h);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    fn apply_responsive_layout(&self, w: i32, h: i32) {
+        self.window_width.set(w);
+        let tier = WidthTier::for_width(w);
+        for cls in responsive::ALL_LAYOUT_CLASSES {
+            self.window.remove_css_class(cls);
+        }
+        self.window.add_css_class(tier.css_class());
+        self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
+
+        let collapsible = w < 780;
+        self.sidebar_toggle_btn.set_visible(collapsible);
+        if collapsible {
+            self.sidebar_scroll.set_visible(self.sidebar_toggle_btn.is_active());
+        } else {
+            self.sidebar_scroll.set_visible(true);
+        }
+        let search_w = responsive::centered_clamp_width(w, 160, 360, if collapsible { 90 } else { 140 });
+        self.search_entry.set_width_request(search_w);
+        self.update_flow_columns();
+    }
+
+    fn content_viewport_width(&self) -> i32 {
+        let side = if self.sidebar_scroll.is_visible() { SIDEBAR_WIDTH } else { 0 };
+        (self.window_width.get() - side).max(260)
+    }
+
+    fn update_flow_columns(&self) {
+        let cols = responsive::store_grid_columns(self.content_viewport_width());
+        if let Some(flow) = self.active_flow.borrow().as_ref() {
+            flow.set_min_children_per_line(1);
+            flow.set_max_children_per_line(cols);
+        }
+    }
+
     fn set_status(&self, text: &str, spinning: bool, is_error: bool) {
         self.status_label.set_label(text);
         self.spinner.set_visible(spinning);
@@ -421,6 +496,10 @@ impl StoreWindow {
         self.active_detail.replace(None);
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
+        }
+        if self.window_width.get() < 780 {
+            self.sidebar_toggle_btn.set_active(false);
+            self.sidebar_scroll.set_visible(false);
         }
         self.render_current_category();
     }
@@ -623,6 +702,10 @@ impl StoreWindow {
             self.run_search(&query);
             return;
         }
+        if self.window_width.get() < 780 {
+            self.sidebar_toggle_btn.set_active(false);
+            self.sidebar_scroll.set_visible(false);
+        }
         self.render_current_category();
     }
 
@@ -706,11 +789,12 @@ impl StoreWindow {
             return;
         }
 
+        let cols = responsive::store_grid_columns(self.content_viewport_width());
         let flow = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .homogeneous(true)
-            .min_children_per_line(2)
-            .max_children_per_line(2)
+            .min_children_per_line(1)
+            .max_children_per_line(cols)
             .column_spacing(12)
             .row_spacing(12)
             .build();
@@ -718,6 +802,7 @@ impl StoreWindow {
             let card = self.build_card(item);
             flow.insert(&card, -1);
         }
+        self.active_flow.replace(Some(flow.clone()));
         self.browse_box.append(&flow);
     }
 
@@ -969,7 +1054,7 @@ impl StoreWindow {
     }
 }
 
-fn build_header() -> (gtk::HeaderBar, gtk::Button, gtk::Button, gtk::SearchEntry) {
+fn build_header() -> (gtk::HeaderBar, gtk::Button, gtk::ToggleButton, gtk::Button, gtk::SearchEntry) {
     let header = gtk::HeaderBar::new();
     let back_btn = gtk::Button::from_icon_name("go-previous-symbolic");
     back_btn.set_tooltip_text(Some("Back"));
@@ -977,17 +1062,24 @@ fn build_header() -> (gtk::HeaderBar, gtk::Button, gtk::Button, gtk::SearchEntry
     back_btn.set_visible(false);
     header.pack_start(&back_btn);
 
+    let sidebar_toggle_btn = gtk::ToggleButton::builder()
+        .icon_name("sidebar-show-symbolic")
+        .tooltip_text("Toggle Categories Sidebar")
+        .visible(false)
+        .build();
+    sidebar_toggle_btn.update_property(&[gtk::accessible::Property::Label("Toggle categories sidebar")]);
+    header.pack_start(&sidebar_toggle_btn);
+
     let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh_btn.set_tooltip_text(Some("Refresh Catalog & Updates"));
     refresh_btn.update_property(&[gtk::accessible::Property::Label("Refresh")]);
     header.pack_start(&refresh_btn);
 
-    let search_entry =
-        gtk::SearchEntry::builder().placeholder_text("Search Apps & Packages…").width_request(360).build();
+    let search_entry = gtk::SearchEntry::builder().placeholder_text("Search Apps & Packages…").hexpand(true).build();
     search_entry.add_css_class("store-search");
     search_entry.update_property(&[gtk::accessible::Property::Label("Search apps and packages")]);
     header.set_title_widget(Some(&search_entry));
-    (header, back_btn, refresh_btn, search_entry)
+    (header, back_btn, sidebar_toggle_btn, refresh_btn, search_entry)
 }
 
 fn build_sidebar() -> (gtk::ScrolledWindow, Vec<(Category, gtk::Button)>, gtk::Label, gtk::Label) {
@@ -1101,17 +1193,24 @@ fn build_detail_about(detail: &PackageDetail) -> gtk::Box {
     desc_card
 }
 
-fn build_detail_meta(detail: &PackageDetail) -> gtk::Grid {
+fn build_detail_meta(detail: &PackageDetail) -> gtk::FlowBox {
     let entry = &detail.entry;
-    let meta_grid =
-        gtk::Grid::builder().column_spacing(12).row_spacing(12).column_homogeneous(true).margin_bottom(16).build();
+    let meta_grid = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(2)
+        .max_children_per_line(4)
+        .column_spacing(12)
+        .row_spacing(12)
+        .margin_bottom(16)
+        .build();
     let meta_items = [
         ("VERSION", if entry.version.is_empty() { "—" } else { entry.version.as_str() }),
         ("REPOSITORY", if entry.repo.is_empty() { "—" } else { entry.repo.as_str() }),
         ("DOWNLOAD SIZE", if detail.download_size.is_empty() { "—" } else { detail.download_size.as_str() }),
         ("INSTALLED SIZE", if detail.installed_size.is_empty() { "—" } else { detail.installed_size.as_str() }),
     ];
-    for (idx, (label, value)) in meta_items.into_iter().enumerate() {
+    for (label, value) in meta_items {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 2);
         cell.add_css_class("store-detail-meta-tile");
         let k = gtk::Label::builder().label(label).xalign(0.0).build();
@@ -1120,7 +1219,7 @@ fn build_detail_meta(detail: &PackageDetail) -> gtk::Grid {
         v.add_css_class("store-meta-value");
         cell.append(&k);
         cell.append(&v);
-        meta_grid.attach(&cell, i32::try_from(idx).unwrap_or(0), 0, 1, 1);
+        meta_grid.insert(&cell, -1);
     }
     meta_grid
 }

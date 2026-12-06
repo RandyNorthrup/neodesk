@@ -10,6 +10,7 @@ use std::time::Duration;
 use glib::translate::IntoGlib;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -73,6 +74,9 @@ window.notes-app button.danger-btn:hover { background: rgba(232, 115, 124, 0.25)
                     border: 1px solid rgba(183, 110, 121, 0.30); border-radius: 8px; }
 scrollbar { background: transparent; }
 scrollbar slider { background: rgba(224, 191, 184, 0.30); border-radius: 4px; min-width: 6px; min-height: 6px; }
+window.notes-app.tier-compact .notes-editor { padding: 10px 14px 18px 14px; font-size: 10.5pt; }
+window.notes-app.tier-compact .notes-toolbar { padding: 4px 8px; }
+window.notes-app.tier-ultrawide .notes-editor { padding: 18px 48px 32px 48px; }
 "#;
 
 /// Install the active NeoDesk theme-recoloured stylesheet on `display`.
@@ -100,6 +104,13 @@ pub struct NotesWindow {
 
     folders_box: gtk::Box,
     notes_box: gtk::Box,
+    sidebar_widget: gtk::Box,
+    list_widget: gtk::Box,
+    editor_pane: gtk::Box,
+    folders_toggle_btn: gtk::ToggleButton,
+    compact_back_btn: gtk::Button,
+    layout_tier: Cell<WidthTier>,
+    compact_view: Cell<u8>,
     search_entry: gtk::SearchEntry,
     editor_stack: gtk::Stack,
     timestamp_label: gtk::Label,
@@ -142,6 +153,18 @@ impl NotesWindow {
             .build();
 
         let header = gtk::HeaderBar::new();
+        let folders_toggle_btn = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text("Toggle Folders Sidebar")
+            .visible(false)
+            .build();
+        folders_toggle_btn.update_property(&[gtk::accessible::Property::Label("Toggle folders sidebar")]);
+        let compact_back_btn = gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .tooltip_text("Back to Notes List")
+            .visible(false)
+            .build();
+        compact_back_btn.update_property(&[gtk::accessible::Property::Label("Back")]);
         let title_label = gtk::Label::builder().label("Notes").css_classes(["note-title"]).build();
         header.set_title_widget(Some(&title_label));
         let new_note_btn = gtk::Button::builder()
@@ -149,6 +172,8 @@ impl NotesWindow {
             .tooltip_text("Create New Note (Ctrl+N)")
             .css_classes(["accent-btn"])
             .build();
+        header.pack_start(&compact_back_btn);
+        header.pack_start(&folders_toggle_btn);
         header.pack_start(&new_note_btn);
         window.set_titlebar(Some(&header));
 
@@ -157,6 +182,8 @@ impl NotesWindow {
         let editor_parts = build_editor_pane();
 
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        root.set_hexpand(true);
+        root.set_vexpand(true);
         root.append(&sidebar_widget);
         root.append(&list_widget);
         root.append(&editor_parts.pane);
@@ -173,6 +200,13 @@ impl NotesWindow {
             autosave_source: RefCell::new(None),
             folders_box,
             notes_box,
+            sidebar_widget,
+            list_widget,
+            editor_pane: editor_parts.pane,
+            folders_toggle_btn,
+            compact_back_btn,
+            layout_tier: Cell::new(WidthTier::Wide),
+            compact_view: Cell::new(2),
             search_entry,
             editor_stack: editor_parts.stack,
             timestamp_label: editor_parts.timestamp,
@@ -187,6 +221,7 @@ impl NotesWindow {
         });
 
         wire_header_and_folder_controls(&state, &new_note_btn, &new_folder_entry, &add_folder_btn, &toolbar_btns);
+        state.wire_responsive_layout();
         state
     }
 
@@ -226,6 +261,113 @@ impl NotesWindow {
         });
 
         self.install_shortcuts();
+    }
+
+    fn wire_responsive_layout(self: &Rc<Self>) {
+        let s = Rc::clone(self);
+        self.folders_toggle_btn.connect_toggled(move |btn| {
+            let tier = s.layout_tier.get();
+            if tier == WidthTier::Compact {
+                s.compact_view.set(u8::from(!btn.is_active()));
+            }
+            s.sync_pane_visibility();
+        });
+
+        let s = Rc::clone(self);
+        self.compact_back_btn.connect_clicked(move |_| {
+            if s.layout_tier.get() == WidthTier::Compact {
+                let cur = s.compact_view.get();
+                s.compact_view.set(u8::from(cur >= 2));
+                s.folders_toggle_btn.set_active(s.compact_view.get() == 0);
+                s.sync_pane_visibility();
+            }
+        });
+
+        let s = Rc::clone(self);
+        self.window.connect_realize(move |win| {
+            if let Some(surface) = win.surface() {
+                let state = Rc::clone(&s);
+                let last = Cell::new((0_i32, 0_i32));
+                surface.connect_layout(move |_, w, h| {
+                    if w > 0 && h > 0 && last.get() != (w, h) {
+                        last.set((w, h));
+                        state.apply_responsive_layout(w, h);
+                    }
+                });
+            }
+        });
+
+        let s_map = Rc::clone(self);
+        self.window.connect_map(move |win| {
+            let w_ref = win.clone();
+            let state = Rc::clone(&s_map);
+            glib::idle_add_local_once(move || {
+                let w = w_ref.width();
+                let h = w_ref.height();
+                if w > 0 && h > 0 {
+                    state.apply_responsive_layout(w, h);
+                }
+            });
+        });
+    }
+
+    fn apply_responsive_layout(&self, w: i32, h: i32) {
+        let tier = WidthTier::for_width(w);
+        self.layout_tier.set(tier);
+        for cls in responsive::ALL_LAYOUT_CLASSES {
+            self.window.remove_css_class(cls);
+        }
+        self.window.add_css_class(tier.css_class());
+        self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
+
+        match tier {
+            WidthTier::Compact => {
+                self.sidebar_widget.set_width_request(-1);
+                self.sidebar_widget.set_hexpand(true);
+                self.list_widget.set_width_request(-1);
+                self.list_widget.set_hexpand(true);
+            }
+            WidthTier::Medium => {
+                self.sidebar_widget.set_width_request(180);
+                self.sidebar_widget.set_hexpand(false);
+                self.list_widget.set_width_request(220);
+                self.list_widget.set_hexpand(false);
+            }
+            WidthTier::Wide | WidthTier::Ultrawide => {
+                self.sidebar_widget.set_width_request(SIDEBAR_WIDTH);
+                self.sidebar_widget.set_hexpand(false);
+                self.list_widget.set_width_request(LIST_WIDTH);
+                self.list_widget.set_hexpand(false);
+            }
+        }
+        self.sync_pane_visibility();
+    }
+
+    fn sync_pane_visibility(&self) {
+        match self.layout_tier.get() {
+            WidthTier::Wide | WidthTier::Ultrawide => {
+                self.folders_toggle_btn.set_visible(false);
+                self.compact_back_btn.set_visible(false);
+                self.sidebar_widget.set_visible(true);
+                self.list_widget.set_visible(true);
+                self.editor_pane.set_visible(true);
+            }
+            WidthTier::Medium => {
+                self.folders_toggle_btn.set_visible(true);
+                self.compact_back_btn.set_visible(false);
+                self.sidebar_widget.set_visible(self.folders_toggle_btn.is_active());
+                self.list_widget.set_visible(true);
+                self.editor_pane.set_visible(true);
+            }
+            WidthTier::Compact => {
+                let view = self.compact_view.get();
+                self.folders_toggle_btn.set_visible(true);
+                self.compact_back_btn.set_visible(view > 0);
+                self.sidebar_widget.set_visible(view == 0);
+                self.list_widget.set_visible(view == 1);
+                self.editor_pane.set_visible(view >= 2);
+            }
+        }
     }
 
     fn install_shortcuts(self: &Rc<Self>) {
@@ -335,6 +477,11 @@ impl NotesWindow {
         btn.connect_clicked(move |_| {
             s.flush_autosave();
             s.filter.set(target);
+            if s.layout_tier.get() == WidthTier::Compact {
+                s.compact_view.set(1);
+                s.folders_toggle_btn.set_active(false);
+                s.sync_pane_visibility();
+            }
             s.refresh_all();
         });
 
@@ -446,12 +593,16 @@ impl NotesWindow {
         let s = Rc::clone(self);
         let note_id = note.id;
         btn.connect_clicked(move |_| {
-            if s.selected_note.get() == Some(note_id) {
-                return;
+            let changed = s.selected_note.get() != Some(note_id);
+            if changed {
+                s.flush_autosave();
+                s.selected_note.set(Some(note_id));
+                s.refresh_notes_list();
             }
-            s.flush_autosave();
-            s.selected_note.set(Some(note_id));
-            s.refresh_notes_list();
+            if s.layout_tier.get() == WidthTier::Compact {
+                s.compact_view.set(2);
+                s.sync_pane_visibility();
+            }
             s.text_view.grab_focus();
         });
         self.notes_box.append(&btn);
@@ -666,7 +817,6 @@ struct EditorParts {
 
 fn build_sidebar() -> (gtk::Box, gtk::Box, gtk::Entry, gtk::Button) {
     let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    sidebar.set_width_request(SIDEBAR_WIDTH);
     sidebar.add_css_class("notes-sidebar");
 
     let folders_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -695,7 +845,6 @@ fn build_sidebar() -> (gtk::Box, gtk::Box, gtk::Entry, gtk::Button) {
 
 fn build_list_pane() -> (gtk::Box, gtk::SearchEntry, gtk::Box) {
     let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    pane.set_width_request(LIST_WIDTH);
     pane.add_css_class("notes-list-pane");
 
     let search_entry =
