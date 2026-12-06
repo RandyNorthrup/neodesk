@@ -1,0 +1,73 @@
+# CLI Reference
+
+Every command below is implemented by the native `/usr/bin/neodesk` binary (`neodesk --help`).
+
+---
+
+## Core Desktop Overlays
+
+| Command | Description |
+|---|---|
+| `neodesk launcher [QUERY]` | Open or close the Spotlight Launcher (optionally pre-filled with `QUERY`) |
+| `neodesk launcher --print QUERY` | Print launcher search results as plain text |
+| `neodesk dock wake` | Wake the Arc Burst glass orb |
+| `neodesk dock toggle` | Open or close the Arc Burst Dock |
+| `neodesk apps` | Open or close the All Applications grid |
+| `neodesk switcher [--view grid\|list\|gallery]` | Open or close the Window Switcher |
+| `neodesk switcher --print` | List open windows as text |
+| `neodesk overview` | Open or close Workspace Overview |
+| `neodesk snap [toggle\|open\|close\|left\|right\|top-left\|top-right\|bottom-left\|bottom-right\|center\|maximize]` | Open visual Snap Zones or immediately snap the focused window |
+| `neodesk power-menu` | Open or close the Power Menu (Lock, Sleep, Restart, Shut down, Log out) |
+
+---
+
+## Input, Media & Capture
+
+| Command | Description |
+|---|---|
+| `neodesk keyboard [toggle\|open\|close\|flip\|emoji\|dock]` | Control the resizable Wayland On-Screen Keyboard (`Super+Ctrl+K`) |
+| `neodesk keyboard position [bottom\|top\|left\|right\|floating]` | Read or persist the OSK's default frame-1 starting position |
+| `neodesk emoji` | Open or close the standalone full-color Emoji & Symbol Picker |
+| `neodesk clipboard [toggle\|open\|close\|clear\|clear-all\|list\|copy TEXT...]` | Open or manage local `0600` SQLite Clipboard History |
+| `neodesk colour-picker` | Open Screen Colour Picker (HEX, RGB, HSL, swatch history) |
+| `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | Capture screenshots or control screen recordings |
+| `neodesk osd ACTION` | Execute hardware action + show OSD card (`brightness-up`/`-down`, `kbd-up`/`-down`, `volume-up`/`-down`, `mute`, `media-play-pause`/`-next`/`-previous`, `show-*`) |
+| `neodesk notifications [state\|dnd-on\|dnd-off\|dnd-toggle\|dismiss-all\|clear\|restore]` | Inspect or control NeoDesk's native notification daemon |
+| `neodesk media [list\|eject TARGET]` | List mounted removable drives or safely unmount & power off `TARGET` |
+
+---
+
+## Native Applications
+
+| Command | Description |
+|---|---|
+| `neodesk explorer [PATH...]` | Open File Explorer window(s) or tabs |
+| `neodesk settings [PAGE]` | Open Settings (optionally jumping to any of the 22 page slugs) |
+| `neodesk task-manager [TAB]` | Open Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`) |
+| `neodesk view FILE...` | Open one or more images in NeoDesk Image Viewer |
+| `neodesk notes` | Open NeoDesk Notes |
+| `neodesk calculator` | Open NeoDesk Calculator |
+| `neodesk store` | Open NeoDesk App Store |
+| `neodesk setup` | Open the First-Run Setup Wizard |
+
+---
+
+## Configuration, Themes, Indexer & Services
+
+| Command | Description |
+|---|---|
+| `neodesk config check` | Create default `config.toml` if missing, then validate strictly |
+| `neodesk config show` | Print all effective configuration values |
+| `neodesk config path` | Print the resolved `config.toml` path |
+| `neodesk theme list` | List the 5 glass themes (`*` marks active) |
+| `neodesk theme apply [NAME]` | Apply theme across NeoDesk and all enabled external surfaces |
+| `neodesk theme status` | Show which external programs are currently themed |
+| `neodesk theme restore` | Restore byte-identical backups of every file NeoDesk themed |
+| `neodesk indexer serve` | Run the live file indexer (`neodesk-indexer.service`) |
+| `neodesk indexer search WORDS` | Query indexed files and folders |
+| `neodesk indexer status` / `rebuild` | Show index counts or trigger a full rebuild |
+| `neodesk warm` | Run the resident desktop host (`neodesk-warm.service`) |
+| `neodesk bar` | Run the native Top Bar (`neodesk-bar.service`) |
+| `neodesk ping` | Verify the resident host socket answers |
+| `neodesk stats` | Show recorded key-to-screen latency measurements |
+| `neodesk --version` | Print NeoDesk version |

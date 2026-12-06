@@ -1,5 +1,7 @@
 # Bar status icons (owner, 2026-11-22)
 
+> **Status:** Implemented and certified in `crates/neodesk-bar` across all 5 themes at 1× and 2× HiDPI scales, alongside the 6 uniform 420 px Control Center flyouts (Calendar/Timers/Alarms, Sound + Per-App Mixer, Wi-Fi + QR + VPN, Bluetooth, Power + Brightness + Night Light, and Notification Centre).
+
 The bar's Bluetooth, network, volume and battery items change from text ("BT On", "Wi-Fi Condor Cave",
 "Vol 40%", "Plugged in 100%") to icons in the macOS menu-bar style. This is an owner-requested change to the
 recreated bar; it is made on the native bar after it is certified identical to the Python bar, so the

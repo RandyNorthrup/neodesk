@@ -1,0 +1,36 @@
+# File Explorer
+
+`neodesk-explorer` (`neodesk-explorer.service`) is NeoDesk's native Rust + GTK 4 File Explorer, architected around a platform-neutral core (`neodesk-explorer-core`) with Windows 11 Files-inspired usability, frosted-glass backdrops (`mica-alt`, `mica`, `acrylic`, `solid`), and enterprise-grade thumbnail isolation.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/file-explorer.png" alt="NeoDesk File Explorer" width="90%">
+</p>
+
+---
+
+## Key Capabilities
+
+- **Dual-Pane & Multi-Tab Browsing:** Split any tab into side-by-side panes, drag-and-drop between panes/tabs, and restore your previous tab session on startup (`startup = "continue"`).
+- **Home Page Widgets:** Quick Access, Favorites, and **live Drive Capacity Bars** showing mounted disks and removable UDisks2 media.
+- **Views & Natural Sorting:** Switch seamlessly between **Details** (5 row densities, reorderable & resizable columns) and **Grid** (12 icon sizes), sorted with full Unicode **ICU4X** collation (`CompareOptions.IgnoreCase`).
+- **Spacebar Quick Look:** Tap `Space` on any selected image, text/code file, or document for an instant inline preview.
+- **Native Archive Creation:** Compress files/folders into `.zip` or `.tar.zst` archives with built-in zip-slip path-traversal protection.
+- **Sandboxed Thumbnail Generation:** External thumbnailers run exclusively inside a **`bubblewrap` + `libseccomp`** sandbox so untrusted media files can never read your home directory or touch the network.
+- **System Integration (`FileManager1` + XDG `FileChooser` Portal):** Hosted directly by `neodesk-explorer.service`, so browsers, editors, and Flatpak apps open NeoDesk's native File Explorer for Open/Save dialogs.
+
+---
+
+## Useful Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Super + E` | Open File Explorer |
+| `Ctrl + T` / `Ctrl + W` | New tab / Close tab |
+| `Ctrl + B` | Toggle compact / expanded sidebar |
+| `Ctrl + H` | Show / hide hidden files |
+| `Space` | Quick Look preview |
+| `Ctrl + Alt + T` | Toggle Explorer Dark / Light / System theme |
+| `Ctrl + ,` | Open File Explorer Settings |
+| `F2` | Inline rename (with extension-change warning) |
+
+All `[explorer]` configuration keys hot-reload live from `~/.config/neodesk/config.toml` (see [docs/config.md](https://github.com/RandyNorthrup/neodesk/blob/main/docs/config.md#explorer)).

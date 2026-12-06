@@ -1,7 +1,9 @@
 # Native rewrite: the brief every component follows
 
-NeoDesk is being rewritten as native Rust binaries (owner decision, 2026-11-21: "fully native: full rewrite").
-The Python implementation in `src/neodesk/` is the **specification**: the native code does exactly what it does:
+> **Current Status (2026-12):** The pure native Rust rewrite is shipped across 21 workspace crates in `crates/` with zero Python runtime dependencies in `packaging/arch/PKGBUILD`. The Python package in `src/neodesk/` remains temporarily only for the legacy `neodesk migrate` command and test/conformance references.
+
+NeoDesk was rewritten as native Rust binaries (owner decision, 2026-11-21: "fully native: full rewrite").
+The Python implementation in `src/neodesk/` served as the **specification**: the native code does exactly what it does:
 the same look pixel for pixel, the same behaviour, the same files, messages and exit codes. Read `PLAN.md`
 ("Definition of done: the certification standard" and "Native rewrite") and `AGENTS.md` first.
 
