@@ -6,6 +6,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **On-Screen Keyboard** as a real tiled workspace window on Hyprland 0.57.1 (`crates/neodesk-shell/src/keyboard/window.rs`, `crates/neodesk-core/src/compositor/hyprland.rs`):
+  - Opens as a real tiled Hyprland workspace window (`float = false`, `no_initial_focus = true`, `no_blur = false`) snapped full-width across the bottom of the active workspace (`preselect d`, `movetoroot`, `togglesplit`, `swapsplit`, `splitratio`) so all other tiled windows on that workspace automatically resize cleanly above it and expand back when hidden.
+  - Supports full normal Hyprland window management (`Super+LMB` drag/swap, `Super+RMB` tiled split resize, `Super+Shift+1..9` workspace move, `Float` toggle button / `Super+V` for floating mode, `Dock` button / grip double-click to re-tile across the bottom), while automatically refocusing the last active non-OSK app on the workspace before emitting keystrokes or emojis.
 - **On-Screen Keyboard** on Hyprland 0.57.1 (`crates/neodesk-shell/src/keyboard/{window,virtual_kb}.rs`, `crates/neodesk-core/src/compositor/hyprland.rs`):
   - Fixed reliable bottom-spanned placement on first open and reopen via mapped-window retry + post-animation verification, while preserving user-dragged/resized geometry across hide/reopen (and double-click grip / **Dock** snap-back).
   - Implemented direct Hyprland compositor drag (grip bar) and 8-edge/4-corner resize (`cursorpos` + `move`/`snap_window`, with Wayland `begin_move`/`begin_resize` fallback) so the keyboard adjusts like any normal floating window while keeping `no_focus = true` to avoid stealing focus during typing.

@@ -3908,6 +3908,18 @@ DRILLS = [
         r"osk_physical_key_highlight_hook_and_socket2_parser_work",
     ),
     Drill(
+        "keyboard-tiled-bottom-split-ratio",
+        "tiled On-Screen Keyboard computes positive Hyprland dwindle splitratio delta to size itself below 50%",
+        "crates/neodesk-core/src/compositor/hyprland.rs",
+        "    let desired_ratio = 2.0 * (1.0 - desired_bottom_frac);\n"
+        "    let current_ratio = 2.0 * (1.0 - current_bottom_frac);",
+        "    let _ = (desired_bottom_frac, current_bottom_frac);\n"
+        "    let desired_ratio = 1.0_f64;\n"
+        "    let current_ratio = 1.0_f64;",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "compositor::hyprland::tests"),
+        r"tiled_bottom_split_ratio_and_focus_last_non_osk_window_work",
+    ),
+    Drill(
         "device-name-title-case",
         "device name formatter applies Title Case while preserving acronyms and mixed-case model IDs",
         "crates/neodesk-core/src/text.rs",

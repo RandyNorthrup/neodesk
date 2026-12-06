@@ -45,7 +45,7 @@ def test_on_screen_keyboard_opens_switches_layers_flips_emoji_and_hides(tmp_path
         assert wait_for(lambda: bool(shell.showing("q", "button")))
         assert shell.showing("Emoji", "button")
         assert shell.showing("Dock", "button")
-        assert shell.showing("Pin", "toggle button")
+        assert shell.showing("Float", "toggle button")
 
         # Toggle Shift and verify lowercase 'q' becomes uppercase 'Q'.
         assert shell.act("⇧ Shift", "button")
