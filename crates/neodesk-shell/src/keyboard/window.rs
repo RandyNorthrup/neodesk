@@ -86,12 +86,15 @@ const CSS: &str = "
   padding: 8px 16px 14px 16px;
 }
 .neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-chrome-btn {
-  padding: 2px 7px;
+  min-width: 0;
+  padding: 2px 6px;
   font-size: 11px;
 }
 .neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-key {
   font-size: 13px;
   border-radius: 8px;
+  padding: 1px 1px;
+  margin: 2px 1.5px;
 }
 .neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-mod {
   font-size: 11px;
@@ -99,12 +102,13 @@ const CSS: &str = "
 .neodesk-osk-shell.neodesk-osk-spacious .neodesk-osk-key {
   font-size: 17px;
   border-radius: 12px;
+  margin: 4px 3px;
 }
 .neodesk-osk-shell.neodesk-osk-spacious .neodesk-osk-mod {
   font-size: 14px;
 }
 .neodesk-osk-shell.neodesk-osk-portrait-tall .neodesk-osk-key {
-  min-height: 56px;
+  min-height: 54px;
 }
 .neodesk-osk-compact-layers {
   padding: 0 2px 4px 2px;
@@ -174,6 +178,7 @@ const CSS: &str = "
   min-height: 0;
   min-width: 0;
   padding: 2px 4px;
+  margin: 3px 2.5px;
   border-radius: 10px;
   font-size: 15px;
   font-weight: 600;
@@ -217,14 +222,16 @@ const CSS: &str = "
   margin-bottom: 6px;
 }
 .neodesk-glass .neodesk-osk-cat {
+  min-width: 0;
   border-radius: 999px;
-  padding: 3px 10px;
+  padding: 3px 9px;
   font-size: 11px;
   font-weight: 600;
   min-height: 26px;
 }
 .neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-cat {
-  padding: 2px 7px;
+  min-width: 0;
+  padding: 2px 4px;
 }
 .neodesk-glass .neodesk-osk-cat:checked {
   background: var(--neodesk-accent);
@@ -477,6 +484,9 @@ struct Inner {
     physical_down: RefCell<HashSet<u32>>,
     key_monitor: RefCell<Option<KeyMonitor>>,
     emoji_grid: gtk::FlowBox,
+    emoji_top: gtk::Box,
+    emoji_cats_box: gtk::Box,
+    emoji_tones_box: gtk::Box,
     emoji_cat_labels: Vec<gtk::Label>,
     recent: RefCell<RecentStore>,
     state_dir: PathBuf,
@@ -540,6 +550,9 @@ struct GripWidgets {
 
 struct EmojiFaceWidgets {
     face: gtk::Box,
+    top: gtk::Box,
+    cats_box: gtk::Box,
+    tones_box: gtk::Box,
     grid: gtk::FlowBox,
     cat_buttons: Vec<(Category, gtk::ToggleButton)>,
     cat_labels: Vec<gtk::Label>,
@@ -737,8 +750,8 @@ impl OnScreenKeyboard {
         let keys_grid = gtk::Grid::builder()
             .column_homogeneous(true)
             .row_homogeneous(true)
-            .row_spacing(6)
-            .column_spacing(5)
+            .row_spacing(0)
+            .column_spacing(0)
             .hexpand(true)
             .vexpand(true)
             .build();
@@ -777,6 +790,9 @@ impl OnScreenKeyboard {
                 physical_down: RefCell::new(HashSet::new()),
                 key_monitor: RefCell::new(None),
                 emoji_grid: emoji.grid,
+                emoji_top: emoji.top,
+                emoji_cats_box: emoji.cats_box,
+                emoji_tones_box: emoji.tones_box,
                 emoji_cat_labels: emoji.cat_labels,
                 recent: RefCell::new(recent),
                 state_dir,
@@ -932,17 +948,10 @@ impl OnScreenKeyboard {
             match next_density {
                 KeyboardDensity::Compact => {
                     self.inner.shell.add_css_class("neodesk-osk-compact");
-                    self.inner.keys_grid.set_row_spacing(4);
-                    self.inner.keys_grid.set_column_spacing(3);
                 }
-                KeyboardDensity::Regular => {
-                    self.inner.keys_grid.set_row_spacing(6);
-                    self.inner.keys_grid.set_column_spacing(5);
-                }
+                KeyboardDensity::Regular => {}
                 KeyboardDensity::Spacious => {
                     self.inner.shell.add_css_class("neodesk-osk-spacious");
-                    self.inner.keys_grid.set_row_spacing(8);
-                    self.inner.keys_grid.set_column_spacing(6);
                 }
             }
         }
@@ -956,6 +965,10 @@ impl OnScreenKeyboard {
                 if self.inner.layer_box.parent().is_none() {
                     self.inner.compact_layer_row.append(&self.inner.layer_box);
                 }
+                self.inner.emoji_top.set_orientation(gtk::Orientation::Vertical);
+                self.inner.emoji_cats_box.set_homogeneous(true);
+                self.inner.emoji_cats_box.set_spacing(2);
+                self.inner.emoji_tones_box.set_halign(gtk::Align::Center);
             } else {
                 if self.inner.layer_box.parent().is_some_and(|p| p == self.inner.compact_layer_row) {
                     self.inner.compact_layer_row.remove(&self.inner.layer_box);
@@ -963,8 +976,13 @@ impl OnScreenKeyboard {
                 if self.inner.layer_box.parent().is_none() {
                     self.inner.grip_center.append(&self.inner.layer_box);
                 }
+                self.inner.emoji_top.set_orientation(gtk::Orientation::Horizontal);
+                self.inner.emoji_cats_box.set_homogeneous(false);
+                self.inner.emoji_cats_box.set_spacing(4);
+                self.inner.emoji_tones_box.set_halign(gtk::Align::End);
             }
             self.inner.compact_layer_row.set_visible(next_compact_header && !self.showing_emoji());
+            self.sync_face_chrome(self.showing_emoji());
         }
 
         if next_emoji_cols != self.inner.emoji_cols.get() {
@@ -1074,6 +1092,8 @@ impl OnScreenKeyboard {
         self.inner.state.borrow_mut().reset_modifiers();
         self.inner.shown.set(false);
         self.inner.window.set_visible(false);
+        self.inner.card.show_front();
+        self.sync_face_chrome(false);
         self.inner.vkb.replace(None);
         let _ = Hyprland::default().restore_dwindle_preserve_split();
     }
@@ -1613,8 +1633,9 @@ impl OnScreenKeyboard {
     }
 
     fn sync_face_chrome(&self, showing_emoji: bool) {
+        let compact = self.inner.compact_header.get();
         if showing_emoji {
-            self.inner.title_label.set_label("Emoji & Symbols");
+            self.inner.title_label.set_label(if compact { "Emoji" } else { "Emoji & Symbols" });
             self.inner.layer_box.set_visible(false);
             self.inner.compact_layer_row.set_visible(false);
             self.inner.flip_button.set_label("Keys");
@@ -1622,9 +1643,9 @@ impl OnScreenKeyboard {
             self.inner.flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Keyboard")]);
             self.inner.status_label.set_label("Tap Any Emoji to Type");
         } else {
-            self.inner.title_label.set_label("On-Screen Keyboard");
+            self.inner.title_label.set_label(if compact { "Keyboard" } else { "On-Screen Keyboard" });
             self.inner.layer_box.set_visible(true);
-            self.inner.compact_layer_row.set_visible(self.inner.compact_header.get());
+            self.inner.compact_layer_row.set_visible(compact);
             self.inner.flip_button.set_label("Emoji");
             self.inner.flip_button.set_tooltip_text(Some("Flip to Emoji & Symbol Keyboard"));
             self.inner.flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Emoji Keyboard")]);
@@ -1920,7 +1941,20 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
     let (footer, abc_btn, space_btn, bs_btn, enter_btn) = build_emoji_footer();
     face.append(&footer);
 
-    EmojiFaceWidgets { face, grid, cat_buttons, cat_labels, tone_buttons, abc_btn, space_btn, bs_btn, enter_btn }
+    EmojiFaceWidgets {
+        face,
+        top,
+        cats_box,
+        tones_box,
+        grid,
+        cat_buttons,
+        cat_labels,
+        tone_buttons,
+        abc_btn,
+        space_btn,
+        bs_btn,
+        enter_btn,
+    }
 }
 
 fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::ToggleButton)>, Vec<gtk::Label>) {

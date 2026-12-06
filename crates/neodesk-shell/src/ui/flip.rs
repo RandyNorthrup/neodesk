@@ -110,7 +110,11 @@ impl FlipCard {
     #[must_use]
     pub fn new(front: &impl IsA<gtk::Widget>, back: &impl IsA<gtk::Widget>) -> Self {
         let card: Self = glib::Object::new();
-        let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::None).build();
+        let stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::None)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .build();
         stack.add_named(front, Some(FRONT));
         stack.add_named(back, Some(BACK));
         stack.set_visible_child_name(FRONT);
@@ -145,6 +149,18 @@ impl FlipCard {
     #[must_use]
     pub fn busy(&self) -> bool {
         self.imp().pending.get() || self.imp().started_us.get().is_some()
+    }
+
+    /// Immediately show the front face without animation (used when resetting a hidden surface).
+    pub fn show_front(&self) {
+        self.imp().pending.set(false);
+        self.imp().started_us.set(None);
+        self.imp().angle.set(0.0);
+        self.imp().target.replace(FRONT.to_owned());
+        if let Some(stack) = self.stack() {
+            stack.set_visible_child_name(FRONT);
+        }
+        self.queue_draw();
     }
 
     /// Show the other face; ignored while a flip is running.
