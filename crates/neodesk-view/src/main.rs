@@ -3,6 +3,8 @@
 
 //! `neodesk-view`: native GTK 4 Image Viewer (`neodesk view FILE…`).
 
+mod editor;
+mod editor_ui;
 mod folder;
 mod picture;
 mod window;
