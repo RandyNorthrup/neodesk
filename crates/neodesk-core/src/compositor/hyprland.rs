@@ -443,22 +443,62 @@ impl Hyprland {
     }
 
     /// Register the idempotent Hyprland Lua window rule for NeoDesk's On-Screen Keyboard so it opens as a normal
-    /// floating, resizable, frosted-glass window that never steals keyboard focus from the window being typed into.
+    /// tiled, frosted-glass workspace window (`no_initial_focus = true` so opening it does not yank focus away from
+    /// the active app, while remaining fully focusable, movable, resizable, and snappable like any normal window).
     ///
     /// # Errors
     /// Hyprland is unavailable or rejected the Lua rule evaluation.
     pub fn ensure_osk_window_rule(&self, title: &str) -> Result<(), CompositorError> {
         let escaped_title = escape_lua_regex(title);
         let code = format!(
-            "if not _G.__neodesk_osk_rule then \
-             _G.__neodesk_osk_rule = hl.window_rule({{ \
+            "if _G.__neodesk_osk_rule then _G.__neodesk_osk_rule:set_enabled(false) end \
+             if not _G.__neodesk_osk_rule_tiled then \
+             _G.__neodesk_osk_rule_tiled = hl.window_rule({{ \
              name = \"neodesk-keyboard\", \
              match = {{ title = \"^{escaped_title}$\" }}, \
-             float = true, no_focus = true, no_blur = false, pin = true \
+             float = false, no_blur = false, no_initial_focus = true \
              }}) end"
         );
         self.call(&["eval", &code]).map(|_| ())
     }
+
+    /// Ask Hyprland's `dwindle` layout to open the next tiled window below (`d`) the currently focused window.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the layout dispatcher.
+    pub fn preselect_split_down(&self) -> Result<(), CompositorError> {
+        self.call(&["dispatch", "hl.dsp.layout(\"preselect d\")"]).map(|_| ())
+    }
+
+    /// Restore `dwindle.preserve_split` to the value saved before tiling the On-Screen Keyboard across the bottom.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua evaluation.
+    pub fn restore_dwindle_preserve_split(&self) -> Result<(), CompositorError> {
+        const LUA: &str = "\
+            if _G.__neodesk_osk_prev_preserve_split ~= nil then \
+                hl.config({ dwindle = { preserve_split = _G.__neodesk_osk_prev_preserve_split } }) \
+                _G.__neodesk_osk_prev_preserve_split = nil \
+            end";
+        self.call(&["eval", LUA]).map(|_| ())
+    }
+}
+
+/// Pure calculation of Hyprland `dwindle` `splitratio` delta to size a freshly bottom-tiled window from
+/// `current_h` to `target_h` inside a workspace split of `2 * current_h` (capped cleanly to `[28%, 48%]`).
+#[must_use]
+pub fn compute_bottom_split_ratio_delta(current_h: i64, target_h: i64, total_h: i64) -> f64 {
+    if current_h <= 0 || target_h <= 0 || total_h <= 0 {
+        return 0.0;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let (cur, tgt, tot) = (current_h as f64, target_h as f64, total_h as f64);
+    let desired_bottom_frac = (tgt / tot).clamp(0.28, 0.48);
+    let current_bottom_frac = (cur / tot).clamp(0.10, 0.90);
+    // In Hyprland dwindle, ratio is in [0.1, 1.9] representing 2 * top_fraction (1.0 == 50/50).
+    let desired_ratio = 2.0 * (1.0 - desired_bottom_frac);
+    let current_ratio = 2.0 * (1.0 - current_bottom_frac);
+    (desired_ratio - current_ratio).clamp(-0.6, 0.6)
 }
 
 /// Logical geometry and state of a mapped Hyprland window.
@@ -476,6 +516,8 @@ pub struct WindowGeometry {
     pub height: i64,
     /// Whether the window is currently floating.
     pub floating: bool,
+    /// Numeric workspace id (`0` if unavailable).
+    pub workspace_id: i64,
 }
 
 impl Hyprland {
@@ -527,7 +569,21 @@ impl Hyprland {
                 let y = at.and_then(|a| a.get(1)).and_then(Value::as_i64).unwrap_or(0);
                 let width = size.and_then(|s| s.first()).and_then(Value::as_i64).unwrap_or(0);
                 let height = size.and_then(|s| s.get(1)).and_then(Value::as_i64).unwrap_or(0);
-                return Ok(Some(WindowGeometry { address: address.to_owned(), x, y, width, height, floating }));
+                let workspace_id = obj
+                    .get("workspace")
+                    .and_then(Value::as_object)
+                    .and_then(|w| w.get("id"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                return Ok(Some(WindowGeometry {
+                    address: address.to_owned(),
+                    x,
+                    y,
+                    width,
+                    height,
+                    floating,
+                    workspace_id,
+                }));
             }
         }
         Ok(None)
@@ -592,6 +648,204 @@ impl Hyprland {
                 _G.__neodesk_osk_keymon = nil \
             end";
         self.call(&["eval", LUA]).map(|_| ())
+    }
+
+    /// Toggle Hyprland's floating state for the window matching `title`, returning the new floating state (`true` =
+    /// floating, `false` = tiled on workspace), or `Ok(None)` if the window is not mapped.
+    ///
+    /// # Errors
+    /// Hyprland refused the query or dispatcher call.
+    pub fn toggle_float_by_title(&self, title: &str) -> Result<Option<bool>, CompositorError> {
+        let Some((address, was_floating)) = self.window_state_by_title(title)? else {
+            return Ok(None);
+        };
+        let float_cmd = format!("hl.dsp.window.float({{ action = \"toggle\", window = \"address:{address}\" }})");
+        self.expect_ok(&["dispatch", &float_cmd], "Hyprland did not toggle window float")?;
+        Ok(Some(!was_floating))
+    }
+
+    /// Snap the window matching `title` into a full-width bottom tiled split on its current Hyprland workspace so all
+    /// other tiled windows on that workspace automatically resize cleanly above it, then restore focus to
+    /// `restore_focus` (if given).
+    ///
+    /// Returns `Ok(true)` once the window is mapped and tiled, or `Ok(false)` if not yet mapped.
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn tile_window_bottom_by_title(
+        &self,
+        title: &str,
+        mon_y: i64,
+        mon_w: i64,
+        mon_h: i64,
+        target_h: i64,
+        restore_focus: Option<&str>,
+    ) -> Result<bool, CompositorError> {
+        const ENABLE_PRESERVE: &str = "\
+            if _G.__neodesk_osk_prev_preserve_split == nil then \
+                _G.__neodesk_osk_prev_preserve_split = hl.get_config(\"dwindle.preserve_split\") or false \
+            end \
+            hl.config({ dwindle = { preserve_split = true } })";
+
+        let Some(mut geom) = self.window_geometry_by_title(title)? else {
+            return Ok(false);
+        };
+        if geom.floating {
+            let float_cmd =
+                format!("hl.dsp.window.float({{ action = \"toggle\", window = \"address:{}\" }})", geom.address);
+            let _ = self.call(&["dispatch", &float_cmd]);
+            if let Some(updated) = self.window_geometry_by_title(title)? {
+                geom = updated;
+            }
+        }
+        // Only split/resize when at least one other tiled window shares this workspace.
+        let other_tiled = self.count_other_tiled_on_workspace(geom.workspace_id, &geom.address)?;
+        if other_tiled == 0 {
+            return Ok(true);
+        }
+
+        let _ = self.call(&["eval", ENABLE_PRESERVE]);
+
+        let focus_osk = format!("hl.dsp.focus({{ window = \"address:{}\" }})", geom.address);
+        let _ = self.call(&["dispatch", &focus_osk]);
+
+        // Pull OSK to the workspace root split so it spans underneath ALL other tiled windows (not just one half).
+        if geom.width < (mon_w * 3) / 4 {
+            let _ = self.call(&["dispatch", "hl.dsp.layout(\"movetoroot\")"]);
+            if let Some(updated) = self.window_geometry_by_title(title)? {
+                geom = updated;
+            }
+        }
+        if geom.width < (mon_w * 3) / 4 {
+            let _ = self.call(&["dispatch", "hl.dsp.layout(\"togglesplit\")"]);
+            if let Some(updated) = self.window_geometry_by_title(title)? {
+                geom = updated;
+            }
+        }
+        if geom.y < mon_y + (mon_h / 3) {
+            let _ = self.call(&["dispatch", "hl.dsp.layout(\"swapsplit\")"]);
+            if let Some(updated) = self.window_geometry_by_title(title)? {
+                geom = updated;
+            }
+        }
+
+        let delta = compute_bottom_split_ratio_delta(geom.height, target_h, mon_h);
+        if delta.abs() >= 0.02 {
+            let ratio_cmd = format!("hl.dsp.layout(\"splitratio {delta:+.2}\")");
+            let _ = self.call(&["dispatch", &ratio_cmd]);
+        }
+
+        if let Some(prev) = restore_focus.filter(|a| is_address(a) && *a != geom.address) {
+            let refocus = format!("hl.dsp.focus({{ window = \"address:{prev}\" }})");
+            let _ = self.call(&["dispatch", &refocus]);
+        }
+        Ok(true)
+    }
+
+    fn count_other_tiled_on_workspace(&self, workspace_id: i64, self_address: &str) -> Result<usize, CompositorError> {
+        let clients = self.query("clients")?;
+        let Some(list) = clients.as_array() else { return Ok(0) };
+        let count = list
+            .iter()
+            .filter_map(Value::as_object)
+            .filter(|obj| {
+                let addr = obj.get("address").and_then(Value::as_str).unwrap_or("");
+                let ws = obj
+                    .get("workspace")
+                    .and_then(Value::as_object)
+                    .and_then(|w| w.get("id"))
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let floating = obj.get("floating").and_then(Value::as_bool).unwrap_or(false);
+                let mapped = obj.get("mapped").and_then(Value::as_bool).unwrap_or(true);
+                let hidden = obj.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+                addr != self_address && ws == workspace_id && !floating && mapped && !hidden
+            })
+            .count();
+        Ok(count)
+    }
+
+    /// Return the currently focused window's address if its title is not `excluded_title`.
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn active_non_title_window(&self, excluded_title: &str) -> Result<Option<String>, CompositorError> {
+        let value = self.query("activewindow")?;
+        let Some(obj) = value.as_object() else { return Ok(None) };
+        if obj.get("title").and_then(Value::as_str) == Some(excluded_title) {
+            return Ok(None);
+        }
+        Ok(obj.get("address").and_then(Value::as_str).filter(|a| is_address(a)).map(str::to_owned))
+    }
+
+    /// Ensure keyboard focus is on a non-OSK window before emitting a virtual keystroke.
+    ///
+    /// If the currently focused window already has a title other than `excluded_title`, returns its address with zero
+    /// focus change. Otherwise focuses the most recently focused visible non-OSK window on the same workspace (or
+    /// `preferred` if still open), returning the focused target address.
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn focus_last_non_title_window(
+        &self,
+        excluded_title: &str,
+        preferred: Option<&str>,
+    ) -> Result<Option<String>, CompositorError> {
+        let active = self.query("activewindow")?;
+        if let Some(obj) = active.as_object() {
+            let active_title = obj.get("title").and_then(Value::as_str).unwrap_or("");
+            if !active_title.is_empty()
+                && active_title != excluded_title
+                && let Some(addr) = obj.get("address").and_then(Value::as_str).filter(|a| is_address(a))
+            {
+                return Ok(Some(addr.to_owned()));
+            }
+        }
+
+        let clients = self.query("clients")?;
+        let Some(list) = clients.as_array() else { return Ok(None) };
+        let osk_ws = list
+            .iter()
+            .filter_map(Value::as_object)
+            .find(|obj| obj.get("title").and_then(Value::as_str) == Some(excluded_title))
+            .and_then(|obj| obj.get("workspace"))
+            .and_then(Value::as_object)
+            .and_then(|w| w.get("id"))
+            .and_then(Value::as_i64);
+
+        let mut best: Option<(bool, i64, String)> = None;
+        for obj in list.iter().filter_map(Value::as_object) {
+            if obj.get("title").and_then(Value::as_str) == Some(excluded_title) {
+                continue;
+            }
+            if !obj.get("mapped").and_then(Value::as_bool).unwrap_or(true)
+                || obj.get("hidden").and_then(Value::as_bool).unwrap_or(false)
+            {
+                continue;
+            }
+            let Some(addr) = obj.get("address").and_then(Value::as_str).filter(|a| is_address(a)) else {
+                continue;
+            };
+            let ws = obj.get("workspace").and_then(Value::as_object).and_then(|w| w.get("id")).and_then(Value::as_i64);
+            let same_ws = osk_ws.is_some() && ws == osk_ws;
+            let hist = obj.get("focusHistoryID").and_then(Value::as_i64).unwrap_or(i64::MAX);
+            let replace = match &best {
+                None => true,
+                Some((best_same_ws, best_hist, _)) => {
+                    (same_ws && !best_same_ws) || (same_ws == *best_same_ws && hist < *best_hist)
+                }
+            };
+            if replace {
+                best = Some((same_ws, hist, addr.to_owned()));
+            }
+        }
+
+        let target = best.map(|(_, _, addr)| addr).or_else(|| preferred.filter(|a| is_address(a)).map(str::to_owned));
+        if let Some(ref addr) = target {
+            let focus = format!("hl.dsp.focus({{ window = \"address:{addr}\" }})");
+            let _ = self.call(&["dispatch", &focus]);
+        }
+        Ok(target)
     }
 
     /// Toggle Hyprland's sticky `pin` state (visible across all workspaces) for the window matching `title`.
@@ -954,27 +1208,25 @@ mod tests {
 
     #[test]
     fn osk_window_rule_position_and_pin_emit_expected_hyprctl_calls() {
-        const CLIENTS_JSON: &str =
-            r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "floating": true}]"#;
+        const CLIENTS_JSON: &str = r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "floating": false, "workspace": {"id": 1}}]"#;
         let (hypr, calls) = recording(vec![("clients", CLIENTS_JSON)]);
         assert!(hypr.ensure_osk_window_rule("NeoDesk On-Screen Keyboard").is_ok());
-        assert_eq!(hypr.position_window_by_title("NeoDesk On-Screen Keyboard", 0, 484, 1280, 316), Ok(true));
+        assert_eq!(hypr.toggle_float_by_title("NeoDesk On-Screen Keyboard"), Ok(Some(true)));
         assert_eq!(hypr.toggle_pin_by_title("NeoDesk On-Screen Keyboard"), Ok(true));
 
         let recorded = calls.lock().unwrap();
         assert_eq!(recorded[0][0], "eval");
         assert!(recorded[0][1].contains("neodesk-keyboard"));
-        assert!(recorded[0][1].contains("no_focus = true"));
-        assert!(recorded[0][1].contains("float = true"));
-        assert!(recorded[0][1].contains("pin = true"));
-        assert!(recorded[2][1].contains("x = 1280, y = 316"));
-        assert!(recorded[3][1].contains("x = 0, y = 484"));
-        assert!(recorded[5][1].contains("hl.dsp.window.pin"));
+        assert!(recorded[0][1].contains("float = false"));
+        assert!(recorded[0][1].contains("no_initial_focus = true"));
+        assert!(recorded[0][1].contains("no_blur = false"));
+        assert!(recorded[2][1].contains("hl.dsp.window.float"));
+        assert!(recorded[4][1].contains("hl.dsp.window.pin"));
     }
 
     #[test]
     fn window_geometry_cursor_pos_and_direct_move_work_and_validate() {
-        const CLIENTS_JSON: &str = r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "at": [12, 482], "size": [1256, 318], "floating": true}]"#;
+        const CLIENTS_JSON: &str = r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "at": [12, 482], "size": [1256, 318], "floating": true, "workspace": {"id": 2}}]"#;
         const CURSOR_JSON: &str = r#"{"x": 640, "y": 510}"#;
         let (hypr, calls) = recording(vec![("clients", CLIENTS_JSON), ("cursorpos", CURSOR_JSON)]);
         let geom = hypr.window_geometry_by_title("NeoDesk On-Screen Keyboard").unwrap().unwrap();
@@ -987,6 +1239,7 @@ mod tests {
                 width: 1256,
                 height: 318,
                 floating: true,
+                workspace_id: 2,
             }
         );
         assert_eq!(hypr.cursor_pos(), Ok((640, 510)));
@@ -996,6 +1249,31 @@ mod tests {
         let recorded = calls.lock().unwrap();
         assert!(recorded[2][1].contains("hl.dsp.window.move"));
         assert!(recorded[2][1].contains("x = 40, y = 460"));
+    }
+
+    #[test]
+    fn tiled_bottom_split_ratio_and_focus_last_non_osk_window_work() {
+        const ACTIVE_OSK: &str = r#"{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard"}"#;
+        const CLIENTS: &str = r#"[
+            {"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "workspace": {"id": 1}, "mapped": true, "hidden": false, "focusHistoryID": 0},
+            {"address": "0x55d1c0b1", "title": "kitty", "workspace": {"id": 1}, "mapped": true, "hidden": false, "focusHistoryID": 1},
+            {"address": "0x55d1c0c2", "title": "Chrome", "workspace": {"id": 2}, "mapped": true, "hidden": false, "focusHistoryID": 2}
+        ]"#;
+
+        // 50/50 split (375 px out of 750 px) targeting 300 px (40%) shifts top share from 50% to 60% -> +0.20 delta.
+        let delta = compute_bottom_split_ratio_delta(375, 300, 750);
+        assert!((delta - 0.20).abs() < 0.01, "expected +0.20 delta, got {delta}");
+
+        // Already at target height produces near-zero delta.
+        assert!(compute_bottom_split_ratio_delta(300, 300, 750).abs() < 0.01);
+
+        let (hypr, calls) = recording(vec![("activewindow", ACTIVE_OSK), ("clients", CLIENTS)]);
+        assert_eq!(
+            hypr.focus_last_non_title_window("NeoDesk On-Screen Keyboard", None),
+            Ok(Some("0x55d1c0b1".to_owned()))
+        );
+        let recorded = calls.lock().unwrap();
+        assert!(recorded.iter().any(|c| c.len() >= 2 && c[1].contains("address:0x55d1c0b1")));
     }
 
     #[test]

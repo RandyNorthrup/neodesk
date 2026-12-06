@@ -49,12 +49,8 @@ const REPEAT_INTERVAL_MS: u64 = 45;
 const PLACE_POLL_MS: u64 = 25;
 /// Maximum placement polling attempts (`24 * 25 ms = 600 ms`).
 const PLACE_MAX_ATTEMPTS: u32 = 24;
-/// Follow-up confirmation delay after initial placement so map animations never leave the window centered.
-const PLACE_VERIFY_MS: u64 = 120;
 /// Minimum interval between Hyprland move/resize dispatches during interactive drags (~60 Hz).
 const DRAG_THROTTLE_MS: u64 = 16;
-/// Tolerance (logical px) when deciding whether the user moved/resized away from the default bottom span.
-const GEOM_TOLERANCE_PX: i64 = 4;
 
 const EVDEV_BACKSPACE: u32 = 14;
 const EVDEV_RETURN: u32 = 28;
@@ -360,6 +356,7 @@ struct Inner {
     layer_box: gtk::Box,
     layer_buttons: Vec<(Layer, gtk::Button)>,
     flip_button: gtk::Button,
+    float_button: gtk::ToggleButton,
     card: FlipCard,
     keys_grid: gtk::Grid,
     key_buttons: RefCell<HashMap<u32, Vec<gtk::Button>>>,
@@ -375,8 +372,8 @@ struct Inner {
     repeat_delay: RefCell<Option<glib::SourceId>>,
     repeat_tick: RefCell<Option<glib::SourceId>>,
     place_timer: RefCell<Option<glib::SourceId>>,
-    verify_timer: RefCell<Option<glib::SourceId>>,
-    custom_rect: Cell<Option<(i32, i32, i32, i32)>>,
+    last_target_addr: RefCell<Option<String>>,
+    suppress_float_toggle: Cell<bool>,
     active_op: RefCell<Option<ActiveWindowOp>>,
     shown: Cell<bool>,
     _css: gtk::CssProvider,
@@ -389,11 +386,14 @@ impl Drop for Inner {
         {
             id.remove();
         }
-        let _ = Hyprland::default().disable_osk_key_highlights();
+        let hypr = Hyprland::default();
+        let _ = hypr.disable_osk_key_highlights();
+        let _ = hypr.restore_dwindle_preserve_split();
     }
 }
 
-/// Resident native On-Screen Keyboard window (`Super+Ctrl+K`, resizable normal floating window with 3D Emoji flip).
+/// Resident native On-Screen Keyboard window (`Super+Ctrl+K`, tiled workspace window across the bottom by default
+/// with 3D Emoji flip, Float/Tile toggle, and live physical keyboard visual highlights).
 #[derive(Clone)]
 pub struct OnScreenKeyboard {
     inner: Rc<Inner>,
@@ -407,7 +407,7 @@ struct GripWidgets {
     layer_box: gtk::Box,
     layer_buttons: Vec<(Layer, gtk::Button)>,
     flip_button: gtk::Button,
-    pin_button: gtk::ToggleButton,
+    float_button: gtk::ToggleButton,
     dock_button: gtk::Button,
     close_button: gtk::Button,
 }
@@ -469,19 +469,19 @@ fn build_grip_bar() -> GripWidgets {
         .build();
     flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Emoji Keyboard")]);
 
-    let pin_button = gtk::ToggleButton::builder()
-        .label("Pin")
-        .active(true)
-        .tooltip_text("Pin Across Workspaces")
+    let float_button = gtk::ToggleButton::builder()
+        .label("Float")
+        .active(false)
+        .tooltip_text("Toggle Floating or Tiled in Workspace")
         .can_focus(false)
         .focusable(false)
         .css_classes(["neodesk-osk-chrome-btn"])
         .build();
-    pin_button.update_property(&[gtk::accessible::Property::Label("Pin Across Workspaces")]);
+    float_button.update_property(&[gtk::accessible::Property::Label("Toggle Floating Window")]);
 
     let dock_button = gtk::Button::builder()
         .label("Dock")
-        .tooltip_text("Snap Full-Width Across Bottom")
+        .tooltip_text("Tile Full-Width Across Workspace Bottom")
         .can_focus(false)
         .focusable(false)
         .css_classes(["neodesk-osk-chrome-btn"])
@@ -498,7 +498,7 @@ fn build_grip_bar() -> GripWidgets {
     close_button.update_property(&[gtk::accessible::Property::Label("Hide Keyboard")]);
 
     right_group.append(&flip_button);
-    right_group.append(&pin_button);
+    right_group.append(&float_button);
     right_group.append(&dock_button);
     right_group.append(&close_button);
     grip.set_end_widget(Some(&right_group));
@@ -515,7 +515,7 @@ fn build_grip_bar() -> GripWidgets {
         layer_box,
         layer_buttons,
         flip_button,
-        pin_button,
+        float_button,
         dock_button,
         close_button,
     }
@@ -583,6 +583,7 @@ impl OnScreenKeyboard {
                 layer_box: grip.layer_box,
                 layer_buttons: grip.layer_buttons,
                 flip_button: grip.flip_button,
+                float_button: grip.float_button.clone(),
                 card,
                 keys_grid,
                 key_buttons: RefCell::new(HashMap::new()),
@@ -598,8 +599,8 @@ impl OnScreenKeyboard {
                 repeat_delay: RefCell::new(None),
                 repeat_tick: RefCell::new(None),
                 place_timer: RefCell::new(None),
-                verify_timer: RefCell::new(None),
-                custom_rect: Cell::new(None),
+                last_target_addr: RefCell::new(None),
+                suppress_float_toggle: Cell::new(false),
                 active_op: RefCell::new(None),
                 shown: Cell::new(false),
                 _css: css,
@@ -608,7 +609,7 @@ impl OnScreenKeyboard {
 
         osk.wire_window_resize();
         osk.wire_grip_drag();
-        osk.wire_chrome(&grip.pin_button, &grip.dock_button, &grip.close_button);
+        osk.wire_chrome(&grip.float_button, &grip.dock_button, &grip.close_button);
         osk.wire_emoji_face(
             &emoji.cat_buttons,
             &emoji.tone_buttons,
@@ -648,13 +649,17 @@ impl OnScreenKeyboard {
         target_emoji
     }
 
-    /// Snap the keyboard window back to full-width across the bottom of the active monitor.
+    /// Snap the keyboard window back into a full-width bottom tiled split on the active workspace.
     pub fn dock_to_bottom(&self) {
-        self.inner.custom_rect.set(None);
-        let (x, y, w, h) = active_bottom_rect(self.inner.outputs.as_ref());
-        self.inner.window.set_default_size(w, h);
-        self.schedule_placement(x, y, w, h);
-        self.inner.status_label.set_label("Docked to Bottom");
+        self.set_float_button_state(false);
+        self.schedule_tiled_bottom_placement();
+        self.inner.status_label.set_label("Tiled Across Bottom");
+    }
+
+    fn set_float_button_state(&self, floating: bool) {
+        self.inner.suppress_float_toggle.set(true);
+        self.inner.float_button.set_active(floating);
+        self.inner.suppress_float_toggle.set(false);
     }
 
     /// Toggle visibility, returning whether the keyboard is now open.
@@ -669,10 +674,15 @@ impl OnScreenKeyboard {
         }
     }
 
-    /// Show the on-screen keyboard and connect its virtual keyboard device.
+    /// Show the on-screen keyboard tiled across the bottom of the active workspace and connect virtual input.
     pub fn open(&self) {
         self.cancel_placement();
-        let _ = Hyprland::default().ensure_osk_window_rule(TITLE);
+        let hypr = Hyprland::default();
+        if let Ok(Some(addr)) = hypr.active_non_title_window(TITLE) {
+            self.inner.last_target_addr.replace(Some(addr));
+        }
+        let _ = hypr.ensure_osk_window_rule(TITLE);
+        let _ = hypr.preselect_split_down();
         if self.inner.vkb.borrow().is_none() {
             match VirtualKeyboard::connect() {
                 Ok(vkb) => {
@@ -684,56 +694,42 @@ impl OnScreenKeyboard {
                 }
             }
         }
-        let (x, y, w, h) =
-            self.inner.custom_rect.get().unwrap_or_else(|| active_bottom_rect(self.inner.outputs.as_ref()));
+        let (_, _, w, h) = active_bottom_rect(self.inner.outputs.as_ref());
         self.inner.window.set_default_size(w, h);
+        self.set_float_button_state(false);
         self.rebuild_keys();
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
-        self.schedule_placement(x, y, w, h);
+        self.schedule_tiled_bottom_placement();
         self.start_physical_key_monitor();
     }
 
-    /// Hide the on-screen keyboard, cancel any auto-repeat, remember custom geometry, and release virtual input.
+    /// Hide the on-screen keyboard, cancel any auto-repeat, restore dwindle split preference, and release virtual
+    /// input so remaining tiled windows on the workspace expand back cleanly.
     pub fn hide(&self) {
         self.cancel_repeat();
         self.cancel_placement();
         self.stop_physical_key_monitor();
         self.inner.active_op.replace(None);
-        if self.inner.shown.get()
-            && let Ok(Some(geom)) = Hyprland::default().window_geometry_by_title(TITLE)
-            && geom.width >= i64::from(MIN_WIDTH)
-            && geom.height >= i64::from(MIN_HEIGHT)
-        {
-            let (def_x, def_y, def_w, def_h) = active_bottom_rect(self.inner.outputs.as_ref());
-            let moved = (geom.x - i64::from(def_x)).abs() > GEOM_TOLERANCE_PX
-                || (geom.y - i64::from(def_y)).abs() > GEOM_TOLERANCE_PX
-                || (geom.width - i64::from(def_w)).abs() > GEOM_TOLERANCE_PX
-                || (geom.height - i64::from(def_h)).abs() > GEOM_TOLERANCE_PX;
-            if moved {
-                self.inner.custom_rect.set(Some((
-                    i32::try_from(geom.x).unwrap_or(def_x),
-                    i32::try_from(geom.y).unwrap_or(def_y),
-                    i32::try_from(geom.width).unwrap_or(def_w),
-                    i32::try_from(geom.height).unwrap_or(def_h),
-                )));
-            } else {
-                self.inner.custom_rect.set(None);
-            }
-        }
         self.inner.state.borrow_mut().reset_modifiers();
         self.inner.shown.set(false);
         self.inner.window.set_visible(false);
         self.inner.vkb.replace(None);
+        let _ = Hyprland::default().restore_dwindle_preserve_split();
     }
 
     fn cancel_placement(&self) {
         if let Some(id) = self.inner.place_timer.borrow_mut().take() {
             id.remove();
         }
-        if let Some(id) = self.inner.verify_timer.borrow_mut().take() {
-            id.remove();
+    }
+
+    /// Ensure keyboard focus is on the target app window (not the OSK itself) before emitting virtual keystrokes.
+    fn ensure_target_focused(&self) {
+        let preferred = self.inner.last_target_addr.borrow().clone();
+        if let Ok(Some(addr)) = Hyprland::default().focus_last_non_title_window(TITLE, preferred.as_deref()) {
+            self.inner.last_target_addr.replace(Some(addr));
         }
     }
 
@@ -834,12 +830,23 @@ impl OnScreenKeyboard {
         }
     }
 
-    /// Reliably snap the Hyprland window to `(x, y, w, h)` once mapped, then verify after Hyprland's map animation.
-    fn schedule_placement(&self, x: i32, y: i32, w: i32, h: i32) {
+    /// Reliably tile the Hyprland window across the bottom of the active workspace once mapped so all other tiled
+    /// windows on the workspace resize cleanly above it, then restore focus to the previous active app.
+    fn schedule_tiled_bottom_placement(&self) {
         self.cancel_placement();
+        let (_, mon_y, mon_w, mon_h) = active_monitor_rect(self.inner.outputs.as_ref());
+        let (_, _, _, target_h) = default_bottom_rect(0, mon_y, mon_w, mon_h);
+        let prev = self.inner.last_target_addr.borrow().clone();
         let hypr = Hyprland::default();
-        if hypr.position_window_by_title(TITLE, i64::from(x), i64::from(y), i64::from(w), i64::from(h)) == Ok(true) {
-            self.schedule_placement_verify(x, y, w, h);
+        if hypr.tile_window_bottom_by_title(
+            TITLE,
+            i64::from(mon_y),
+            i64::from(mon_w),
+            i64::from(mon_h),
+            i64::from(target_h),
+            prev.as_deref(),
+        ) == Ok(true)
+        {
             return;
         }
         let weak = Rc::downgrade(&self.inner);
@@ -855,58 +862,22 @@ impl OnScreenKeyboard {
             let this = Self { inner };
             let next = attempts.get() + 1;
             attempts.set(next);
-            let placed = Hyprland::default().position_window_by_title(
+            let prev_now = this.inner.last_target_addr.borrow().clone();
+            let placed = Hyprland::default().tile_window_bottom_by_title(
                 TITLE,
-                i64::from(x),
-                i64::from(y),
-                i64::from(w),
-                i64::from(h),
+                i64::from(mon_y),
+                i64::from(mon_w),
+                i64::from(mon_h),
+                i64::from(target_h),
+                prev_now.as_deref(),
             ) == Ok(true);
-            if placed {
-                let _ = this.inner.place_timer.borrow_mut().take();
-                this.schedule_placement_verify(x, y, w, h);
-                return glib::ControlFlow::Break;
-            }
-            if next >= PLACE_MAX_ATTEMPTS {
+            if placed || next >= PLACE_MAX_ATTEMPTS {
                 let _ = this.inner.place_timer.borrow_mut().take();
                 return glib::ControlFlow::Break;
             }
             glib::ControlFlow::Continue
         });
         self.inner.place_timer.replace(Some(id));
-    }
-
-    fn schedule_placement_verify(&self, x: i32, y: i32, w: i32, h: i32) {
-        if let Some(id) = self.inner.verify_timer.borrow_mut().take() {
-            id.remove();
-        }
-        let weak = Rc::downgrade(&self.inner);
-        let id = glib::timeout_add_local_once(Duration::from_millis(PLACE_VERIFY_MS), move || {
-            Self::with(&weak, |this| {
-                let _ = this.inner.verify_timer.borrow_mut().take();
-                if !this.inner.shown.get() || this.inner.active_op.borrow().is_some() {
-                    return;
-                }
-                let hypr = Hyprland::default();
-                if let Ok(Some(geom)) = hypr.window_geometry_by_title(TITLE) {
-                    let off = (geom.x - i64::from(x)).abs() > 2
-                        || (geom.y - i64::from(y)).abs() > 2
-                        || (geom.width - i64::from(w)).abs() > 2
-                        || (geom.height - i64::from(h)).abs() > 2;
-                    if off {
-                        let _ = hypr.snap_window(
-                            &geom.address,
-                            geom.floating,
-                            i64::from(x),
-                            i64::from(y),
-                            i64::from(w),
-                            i64::from(h),
-                        );
-                    }
-                }
-            });
-        });
-        self.inner.verify_timer.replace(Some(id));
     }
 
     /// Underlying window (for latency tracking).
@@ -998,6 +969,13 @@ impl OnScreenKeyboard {
                 let w = f64::from(this.inner.window.width());
                 let h = f64::from(this.inner.window.height());
                 let Some(edge) = resize_edge_at(x, y, w, h) else { return };
+                // When tiled in Hyprland, Hyprland owns tiled split resizing (Super+RMB); only hijack borders when
+                // floating or running on a non-Hyprland Wayland compositor.
+                if let Ok(Some(geom)) = Hyprland::default().window_geometry_by_title(TITLE)
+                    && !geom.floating
+                {
+                    return;
+                }
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 if this.begin_hyprland_op(DragMode::Resize(edge)) {
                     let cursor = gtk::gdk::Cursor::from_name(cursor_name_for_edge(edge), None);
@@ -1071,6 +1049,9 @@ impl OnScreenKeyboard {
     fn begin_hyprland_op(&self, mode: DragMode) -> bool {
         let hypr = Hyprland::default();
         let Ok(Some(geom)) = hypr.window_geometry_by_title(TITLE) else { return false };
+        if !geom.floating {
+            return false;
+        }
         let Ok((cursor_x, cursor_y)) = hypr.cursor_pos() else { return false };
         self.cancel_placement();
         self.inner.active_op.replace(Some(ActiveWindowOp {
@@ -1102,24 +1083,16 @@ impl OnScreenKeyboard {
         let dy = cur_y - op.cursor_y;
         op.last_apply = Some(Instant::now());
 
-        let (nx, ny, nw, nh) = match op.mode {
+        match op.mode {
             DragMode::Move => {
                 let rect = compute_drag_rect(op.start_x, op.start_y, op.start_w, op.start_h, dx, dy);
                 let _ = hypr.move_window_by_address(&op.address, rect.0, rect.1);
-                rect
             }
             DragMode::Resize(edge) => {
                 let rect = compute_resize_rect(edge, op.start_x, op.start_y, op.start_w, op.start_h, dx, dy);
                 let _ = hypr.snap_window(&op.address, true, rect.0, rect.1, rect.2, rect.3);
-                rect
             }
-        };
-        self.inner.custom_rect.set(Some((
-            i32::try_from(nx).unwrap_or(0),
-            i32::try_from(ny).unwrap_or(0),
-            i32::try_from(nw).unwrap_or(MIN_WIDTH),
-            i32::try_from(nh).unwrap_or(MIN_HEIGHT),
-        )));
+        }
     }
 
     fn finish_active_op(&self) {
@@ -1130,7 +1103,7 @@ impl OnScreenKeyboard {
         }
     }
 
-    fn wire_chrome(&self, pin_button: &gtk::ToggleButton, dock_button: &gtk::Button, close_button: &gtk::Button) {
+    fn wire_chrome(&self, float_button: &gtk::ToggleButton, dock_button: &gtk::Button, close_button: &gtk::Button) {
         for &(layer, ref btn) in &self.inner.layer_buttons {
             let weak = Rc::downgrade(&self.inner);
             btn.connect_clicked(move |_| {
@@ -1150,11 +1123,30 @@ impl OnScreenKeyboard {
         });
 
         let weak = Rc::downgrade(&self.inner);
-        pin_button.connect_toggled(move |btn| {
-            let pinned = btn.is_active();
+        float_button.connect_toggled(move |btn| {
+            let want_float = btn.is_active();
             Self::with(&weak, |this| {
-                let _ = Hyprland::default().toggle_pin_by_title(TITLE);
-                this.inner.status_label.set_label(if pinned { "Pinned Across Workspaces" } else { "Unpinned" });
+                if this.inner.suppress_float_toggle.get() {
+                    return;
+                }
+                let hypr = Hyprland::default();
+                if let Ok(Some(now_floating)) = hypr.toggle_float_by_title(TITLE) {
+                    if now_floating != want_float {
+                        this.set_float_button_state(now_floating);
+                    }
+                    if now_floating {
+                        this.inner.status_label.set_label("Floating Window");
+                    } else {
+                        this.schedule_tiled_bottom_placement();
+                        this.inner.status_label.set_label("Tiled in Workspace");
+                    }
+                } else {
+                    this.inner.status_label.set_label(if want_float {
+                        "Floating Window"
+                    } else {
+                        "Tiled in Workspace"
+                    });
+                }
             });
         });
 
@@ -1399,6 +1391,7 @@ impl OnScreenKeyboard {
     }
 
     fn on_emoji_clicked(&self, glyph: &str, name: &str) {
+        self.ensure_target_focused();
         let mut typed = false;
         if let Some(vkb) = self.inner.vkb.borrow_mut().as_mut() {
             match vkb.type_unicode_str(glyph) {
@@ -1441,6 +1434,7 @@ impl OnScreenKeyboard {
     }
 
     fn tap_raw(&self, code: u32, modifiers: u32) {
+        self.ensure_target_focused();
         if let Some(vkb) = self.inner.vkb.borrow_mut().as_mut() {
             vkb.tap(code, modifiers);
         }
@@ -1664,7 +1658,7 @@ fn is_inside_button(root: &impl IsA<gtk::Widget>, x: f64, y: f64) -> bool {
         .is_some_and(|w| w.is::<gtk::Button>() || w.ancestor(gtk::Button::static_type()).is_some())
 }
 
-fn active_bottom_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
+fn active_monitor_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
     if let Ok(monitors) = Hyprland::default().monitors()
         && let Some(mon) = monitors.iter().find(|m| m.focused).or_else(|| monitors.first())
     {
@@ -1675,18 +1669,23 @@ fn active_bottom_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
         let logical_h = (mon.mode.height as f64 / scale).round() as i32;
         let x = i32::try_from(mon.x).unwrap_or(0);
         let y = i32::try_from(mon.y).unwrap_or(0);
-        return default_bottom_rect(x, y, logical_w, logical_h);
+        return (x, y, logical_w, logical_h);
     }
     if let Some(mon) = outputs.and_then(Outputs::focused) {
         let (lw, lh) = mon.logical_size();
-        return default_bottom_rect(
+        return (
             i32::try_from(mon.x).unwrap_or(0),
             i32::try_from(mon.y).unwrap_or(0),
             i32::try_from(lw).unwrap_or(FALLBACK_MONITOR_W),
             i32::try_from(lh).unwrap_or(FALLBACK_MONITOR_H),
         );
     }
-    default_bottom_rect(0, 0, FALLBACK_MONITOR_W, FALLBACK_MONITOR_H)
+    (0, 0, FALLBACK_MONITOR_W, FALLBACK_MONITOR_H)
+}
+
+fn active_bottom_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = active_monitor_rect(outputs);
+    default_bottom_rect(x, y, w, h)
 }
 
 #[cfg(test)]

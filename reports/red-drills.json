@@ -8106,14 +8106,14 @@
       ],
       "expected": "default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
       "baseline_exit": 0,
-      "mutated_sha256": "c92a2e3b35259bdb25b13f917b40664f0561ef735cd0487bae881763cbfae441",
+      "mutated_sha256": "7f741f95cc3c6144f19966a1e6cd0b48c2497580b2b76dc5091befb4614e2781",
       "mutated_exit": 101,
       "observed": "default_bottom_rect_spans_full_monitor_width_at_bottom_edge",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 51.7,
-      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
+      "seconds": 321.4,
+      "source_revision": "e0a2689491d50aeb4d9996e8d62acc91676e72e8+uncommitted"
     },
     "device-name-title-case": {
       "name": "device-name-title-case",
@@ -8154,14 +8154,14 @@
       ],
       "expected": "drag_and_eight_edge_resize_clamp_to_minimum_size_and_anchor_opposite_edge",
       "baseline_exit": 0,
-      "mutated_sha256": "616d3440911d22b3da4f73c590ad2c9f4938e24907c03065c537e6e431817cd7",
+      "mutated_sha256": "e4fff757a327e37cf17998cf39940fafcc095bff439c05baf5324b44c03c8c89",
       "mutated_exit": 101,
       "observed": "drag_and_eight_edge_resize_clamp_to_minimum_size_and_anchor_opposite_edge",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 51.2,
-      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
+      "seconds": 52.1,
+      "source_revision": "e0a2689491d50aeb4d9996e8d62acc91676e72e8+uncommitted"
     },
     "keyboard-physical-key-highlight": {
       "name": "keyboard-physical-key-highlight",
@@ -8178,14 +8178,38 @@
       ],
       "expected": "osk_physical_key_highlight_hook_and_socket2_parser_work",
       "baseline_exit": 0,
-      "mutated_sha256": "da56d4c92355d536476acbbc21a41c94a3e09d5f7ec538876344988a5c010791",
+      "mutated_sha256": "af5182036cf41f733f8ab10c43536e9b2947fcb5bb9d64091f8953e2f02b689f",
       "mutated_exit": 101,
       "observed": "osk_physical_key_highlight_hook_and_socket2_parser_work",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 63.3,
-      "source_revision": "3778efcdba6892aa1641e39bb512c92cd5d6e1bc+uncommitted"
+      "seconds": 63.7,
+      "source_revision": "e0a2689491d50aeb4d9996e8d62acc91676e72e8+uncommitted"
+    },
+    "keyboard-tiled-bottom-split-ratio": {
+      "name": "keyboard-tiled-bottom-split-ratio",
+      "claim": "tiled On-Screen Keyboard computes positive Hyprland dwindle splitratio delta to size itself below 50%",
+      "path": "crates/neodesk-core/src/compositor/hyprland.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--lib",
+        "compositor::hyprland::tests"
+      ],
+      "expected": "tiled_bottom_split_ratio_and_focus_last_non_osk_window_work",
+      "baseline_exit": 0,
+      "mutated_sha256": "73813f5b4c08ca9d83acbe2abd58562b256f7deeb6b540d01afcb56ca3e2fc8f",
+      "mutated_exit": 101,
+      "observed": "tiled_bottom_split_ratio_and_focus_last_non_osk_window_work",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 84.1,
+      "source_revision": "e0a2689491d50aeb4d9996e8d62acc91676e72e8+uncommitted"
     }
   }
 }
