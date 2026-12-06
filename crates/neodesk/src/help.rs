@@ -32,6 +32,7 @@ commands:
   notes           open NeoDesk Notes
   calculator      open NeoDesk Calculator
   store           open App Store
+  camera          open Camera & Photo Booth (selfies and self-videos)
   setup           open the First-Run Setup Wizard
   warm            run the resident desktop host (neodesk-warm.service)
   bar             run the top bar (neodesk-bar.service)
@@ -101,6 +102,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "notes" => "usage: neodesk notes [-h]\n\nOpen native NeoDesk Notes.",
         "calculator" => "usage: neodesk calculator [-h]\n\nOpen native NeoDesk Calculator.",
         "store" => "usage: neodesk store [-h]\n\nOpen native App Store to browse, search, install, and update apps.",
+        "camera" => {
+            "usage: neodesk camera [-h] [--demo]\n\nOpen native Camera & Photo Booth to take selfies and record self-videos."
+        }
         "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
         "warm" => "usage: neodesk warm [-h]\n\nRun the resident desktop process (started by neodesk-warm.service).",
         "bar" => "usage: neodesk bar [-h]\n\nRun the native top bar (started by neodesk-bar.service).",
@@ -133,6 +137,7 @@ mod tests {
             "launcher",
             "explorer",
             "store",
+            "camera",
             "notes",
             "calculator",
             "setup",

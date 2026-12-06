@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+GenericName=Photo Booth & Camera
+Comment=Take selfies, apply live filters, and record self-videos
+Exec=neodesk camera
+Icon=camera-photo-symbolic
+Terminal=false
+Categories=AudioVideo;Video;Photography;GTK;
+Keywords=camera;webcam;photo;booth;selfie;video;record;
+StartupWMClass=org.neodesk.Camera
