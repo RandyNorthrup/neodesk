@@ -127,6 +127,7 @@ const CSS: &str = "
   opacity: 0.88;
 }
 .neodesk-osk-status {
+  font-family: 'Adwaita Sans', 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
   font-size: 11px;
   color: var(--neodesk-accent-text);
   opacity: 0.85;
@@ -202,6 +203,16 @@ const CSS: &str = "
   box-shadow: 0 0 12px color-mix(in srgb, var(--neodesk-accent) 70%, transparent);
   transition: background 40ms ease-out, border-color 40ms ease-out, box-shadow 40ms ease-out;
 }
+.neodesk-glass .neodesk-osk-key.neodesk-osk-emoji-key,
+.neodesk-osk-emoji-glyph {
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
+}
+.neodesk-glass .neodesk-osk-key.neodesk-osk-emoji-key {
+  font-size: 18px;
+}
+.neodesk-osk-emoji-glyph {
+  font-size: 15px;
+}
 .neodesk-osk-emoji-top {
   margin-bottom: 6px;
 }
@@ -210,7 +221,10 @@ const CSS: &str = "
   padding: 3px 10px;
   font-size: 11px;
   font-weight: 600;
-  min-height: 24px;
+  min-height: 26px;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-cat {
+  padding: 2px 7px;
 }
 .neodesk-glass .neodesk-osk-cat:checked {
   background: var(--neodesk-accent);
@@ -242,13 +256,19 @@ const CSS: &str = "
   border-radius: 10px;
 }
 .neodesk-glass .neodesk-osk-emoji-cell {
-  min-width: 44px;
-  min-height: 42px;
+  min-width: 48px;
+  min-height: 46px;
   padding: 0;
-  font-size: 22px;
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
+  font-size: 26px;
   border-radius: 10px;
   background: transparent;
   border: 1px solid transparent;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-emoji-cell {
+  min-width: 40px;
+  min-height: 38px;
+  font-size: 22px;
 }
 .neodesk-glass .neodesk-osk-emoji-cell:hover {
   background: color-mix(in srgb, var(--neodesk-light) 14%, transparent);
@@ -295,7 +315,7 @@ pub fn default_side_width_for_monitor(mon_w: i32) -> i32 {
 /// Adaptive Emoji grid column count for a keyboard window of logical width `width`.
 #[must_use]
 pub fn emoji_columns_for_width(width: i32) -> u32 {
-    u32::try_from((width - 36).max(200) / 50).unwrap_or(6).clamp(5, 16)
+    u32::try_from((width - 28).max(200) / 54).unwrap_or(6).clamp(5, 22)
 }
 
 /// Detect which interactive resize edge or corner `(x, y)` lies on for a window of size `(width, height)`.
@@ -457,6 +477,7 @@ struct Inner {
     physical_down: RefCell<HashSet<u32>>,
     key_monitor: RefCell<Option<KeyMonitor>>,
     emoji_grid: gtk::FlowBox,
+    emoji_cat_labels: Vec<gtk::Label>,
     recent: RefCell<RecentStore>,
     state_dir: PathBuf,
     start_position: Cell<OskStartPosition>,
@@ -521,6 +542,7 @@ struct EmojiFaceWidgets {
     face: gtk::Box,
     grid: gtk::FlowBox,
     cat_buttons: Vec<(Category, gtk::ToggleButton)>,
+    cat_labels: Vec<gtk::Label>,
     tone_buttons: Vec<(SkinTone, gtk::ToggleButton)>,
     abc_btn: gtk::Button,
     space_btn: gtk::Button,
@@ -755,6 +777,7 @@ impl OnScreenKeyboard {
                 physical_down: RefCell::new(HashSet::new()),
                 key_monitor: RefCell::new(None),
                 emoji_grid: emoji.grid,
+                emoji_cat_labels: emoji.cat_labels,
                 recent: RefCell::new(recent),
                 state_dir,
                 start_position: Cell::new(initial_position),
@@ -948,6 +971,10 @@ impl OnScreenKeyboard {
             self.inner.emoji_cols.set(next_emoji_cols);
             self.inner.emoji_grid.set_min_children_per_line(next_emoji_cols.min(6));
             self.inner.emoji_grid.set_max_children_per_line(next_emoji_cols);
+        }
+        let show_cat_text = width >= 1040;
+        for lbl in &self.inner.emoji_cat_labels {
+            lbl.set_visible(show_cat_text);
         }
 
         if next_form != self.inner.form_factor.get() {
@@ -1646,6 +1673,9 @@ impl OnScreenKeyboard {
                 if snapshot.is_active(spec) {
                     classes.push("neodesk-osk-active");
                 }
+                if matches!(spec, KeySpec::FlipEmoji(_)) {
+                    classes.push("neodesk-osk-emoji-key");
+                }
                 if let Some(code) = spec.evdev_code()
                     && phys_down.contains(&code)
                 {
@@ -1860,7 +1890,7 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
         .hexpand(true)
         .css_classes(["neodesk-osk-emoji-top"])
         .build();
-    let (cats_box, cat_buttons) = build_emoji_categories(initial);
+    let (cats_box, cat_buttons, cat_labels) = build_emoji_categories(initial);
     let (tones_box, tone_buttons) = build_emoji_tones();
     top.append(&cats_box);
     top.append(&tones_box);
@@ -1869,7 +1899,7 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
     let grid = gtk::FlowBox::builder()
         .homogeneous(true)
         .min_children_per_line(6)
-        .max_children_per_line(24)
+        .max_children_per_line(22)
         .row_spacing(4)
         .column_spacing(4)
         .valign(gtk::Align::Start)
@@ -1890,16 +1920,24 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
     let (footer, abc_btn, space_btn, bs_btn, enter_btn) = build_emoji_footer();
     face.append(&footer);
 
-    EmojiFaceWidgets { face, grid, cat_buttons, tone_buttons, abc_btn, space_btn, bs_btn, enter_btn }
+    EmojiFaceWidgets { face, grid, cat_buttons, cat_labels, tone_buttons, abc_btn, space_btn, bs_btn, enter_btn }
 }
 
-fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::ToggleButton)>) {
+fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::ToggleButton)>, Vec<gtk::Label>) {
     let cats_box = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).hexpand(true).build();
     let mut cat_head: Option<gtk::ToggleButton> = None;
     let mut cat_buttons = Vec::with_capacity(Category::ALL.len());
+    let mut cat_labels = Vec::with_capacity(Category::ALL.len());
     for cat in Category::ALL {
+        let content =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).halign(gtk::Align::Center).build();
+        let icon_lbl = gtk::Label::builder().label(cat.icon()).css_classes(["neodesk-osk-emoji-glyph"]).build();
+        let text_lbl = gtk::Label::builder().label(cat.label()).build();
+        content.append(&icon_lbl);
+        content.append(&text_lbl);
         let btn = gtk::ToggleButton::builder()
-            .label(cat.label())
+            .child(&content)
+            .tooltip_text(cat.label())
             .active(cat == initial)
             .can_focus(false)
             .focusable(false)
@@ -1913,8 +1951,9 @@ fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::T
         }
         cats_box.append(&btn);
         cat_buttons.push((cat, btn));
+        cat_labels.push(text_lbl);
     }
-    (cats_box, cat_buttons)
+    (cats_box, cat_buttons, cat_labels)
 }
 
 fn build_emoji_tones() -> (gtk::Box, Vec<(SkinTone, gtk::ToggleButton)>) {
@@ -2167,7 +2206,7 @@ mod tests {
 
         // Emoji grid column count adapts cleanly from narrow portrait to wide landscape.
         assert_eq!(emoji_columns_for_width(420), 7);
-        assert_eq!(emoji_columns_for_width(537), 10);
-        assert_eq!(emoji_columns_for_width(1260), 16);
+        assert_eq!(emoji_columns_for_width(537), 9);
+        assert_eq!(emoji_columns_for_width(1260), 22);
     }
 }

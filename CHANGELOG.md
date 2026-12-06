@@ -6,6 +6,9 @@ All notable changes to NeoDesk are recorded here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- **Emoji Keyboard & Picker** full-color Unicode emoji overhaul (`crates/neodesk-shell/src/emoji/{catalog,window}.rs`, `crates/neodesk-shell/src/keyboard/window.rs`, `packaging/arch/PKGBUILD`):
+  - Added `noto-fonts-emoji` as a required Arch package dependency and explicit `"Noto Color Emoji"` font-family styling on all emoji cells, category icons, and the QWERTY `😀` key so every emoji renders in full color instead of monochrome outlines or missing-glyph boxes.
+  - Expanded the built-in catalog to ~480+ Title-Case emojis across all 10 standard categories (`Recent`, `Smileys`, `People`, `Nature`, `Food`, `Travel`, `Activities`, `Objects`, `Symbols`, `Flags`) with color emoji category icons that automatically collapse to icon-only tabs on compact/portrait widths and fill the full width cleanly.
 - **On-Screen Keyboard** responsive Landscape & Portrait optimization and unique Hyprland floating window rules (`crates/neodesk-shell/src/keyboard/{layout,window}.rs`, `crates/neodesk-core/src/compositor/hyprland.rs`, `crates/neodesk/src/main.rs`):
   - Automatically adapts key layout (`Landscape` 14-column desktop QWERTY vs `Portrait` 10-column 5-row ergonomic QWERTY vs `PortraitTall` 10-column 6-row QWERTY + desktop modifier/arrow utility row), key/typography density (`Compact` / `Regular` / `Spacious`), 2-row compact header wrapping, vertical ergonomics, and Emoji grid columns both at open (based on monitor orientation & starting position) and live on every Wayland surface resize (`gdk::Surface::connect_layout`).
   - Uses distinct cached Hyprland window rule names per position signature (`neodesk-keyboard-tiled` vs `neodesk-keyboard-float-…`) so `Floating` opens straight at its exact floating rect on frame 1 too, and prints the saved position from `neodesk keyboard position`.

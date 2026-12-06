@@ -7033,14 +7033,14 @@
       ],
       "expected": "search_matches_keywords_and_symbols",
       "baseline_exit": 0,
-      "mutated_sha256": "030d3aec55602a0483f6b8250866a5b238dc8706d802eb9a27d4a122ad5c8d8b",
+      "mutated_sha256": "4d93ab70f04e4e5dcc38d85dfa1aed8569a7062b4eca24b2e9db8aab8440c65f",
       "mutated_exit": 101,
       "observed": "search_matches_keywords_and_symbols",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 46.0,
-      "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+      "seconds": 318.6,
+      "source_revision": "80d32f66ce2926ec06a79c4a6a5893addc8f1605+uncommitted"
     },
     "emoji-skin-tone-preserves-non-toneable": {
       "name": "emoji-skin-tone-preserves-non-toneable",
@@ -7057,14 +7057,14 @@
       ],
       "expected": "skin_tone_applies_only_to_toneable_emoji",
       "baseline_exit": 0,
-      "mutated_sha256": "cb22368e87e2bc7094a449127d136acb544c69dec1b4ff89afa53bea83d50f51",
+      "mutated_sha256": "6d0f54f08991f2ffb7fa077da017a74eca7490009086083b991fb6c55192edfc",
       "mutated_exit": 101,
       "observed": "skin_tone_applies_only_to_toneable_emoji",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 10.2,
-      "source_revision": "ba669936b4627a096b23e8a1da88adf8c9b14660+uncommitted"
+      "seconds": 51.3,
+      "source_revision": "80d32f66ce2926ec06a79c4a6a5893addc8f1605+uncommitted"
     },
     "colour-picker-hsl-conversion-accurate": {
       "name": "colour-picker-hsl-conversion-accurate",
