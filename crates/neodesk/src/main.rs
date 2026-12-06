@@ -95,6 +95,8 @@ const CALCULATOR: &str = "neodesk-calculator";
 const SETUP: &str = "neodesk-setup";
 /// The native App Store (`neodesk store`), installed in the same folder as this command.
 const STORE: &str = "neodesk-store";
+/// The native Camera / Photo Booth app (`neodesk camera`), installed in the same folder as this command.
+const CAMERA: &str = "neodesk-camera";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -130,6 +132,8 @@ enum Native {
     Setup,
     /// `store`: native GTK 4 App Store runs in this process's place.
     Store,
+    /// `camera`: native GTK 4 Camera & Photo Booth runs in this process's place.
+    Camera(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
 }
@@ -216,6 +220,8 @@ fn parse(args: &[String]) -> Option<Native> {
         ["calculator"] => Native::Calculator,
         ["setup"] => Native::Setup,
         ["store"] => Native::Store,
+        ["camera"] => Native::Camera(Vec::new()),
+        ["camera", "--demo"] => Native::Camera(vec!["--demo".to_owned()]),
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -580,6 +586,7 @@ fn run(args: &[String]) -> u8 {
         Native::Calculator => return beside(CALCULATOR, &[]),
         Native::Setup => return beside(SETUP, &[]),
         Native::Store => return beside(STORE, &[]),
+        Native::Camera(extra) => return beside(CAMERA, extra),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -599,7 +606,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Notes
         | Native::Calculator
         | Native::Setup
-        | Native::Store => EXIT_OK,
+        | Native::Store
+        | Native::Camera(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
@@ -679,6 +687,8 @@ mod tests {
         assert_eq!(parse(&words("calculator")), Some(Native::Calculator));
         assert_eq!(parse(&words("setup")), Some(Native::Setup));
         assert_eq!(parse(&words("store")), Some(Native::Store));
+        assert_eq!(parse(&words("camera")), Some(Native::Camera(Vec::new())));
+        assert_eq!(parse(&words("camera --demo")), Some(Native::Camera(vec!["--demo".to_owned()])));
         assert_eq!(parse(&words("theme list")), Some(Native::Theme("list".to_owned(), None)));
         assert_eq!(parse(&words("theme status")), Some(Native::Theme("status".to_owned(), None)));
         assert_eq!(parse(&words("theme apply")), Some(Native::Theme("apply".to_owned(), None)));

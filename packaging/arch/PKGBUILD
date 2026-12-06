@@ -103,6 +103,10 @@ package() {
 	install -Dm755 target/release/neodesk-store "$pkgdir/usr/bin/neodesk-store"
 	install -Dm644 data/applications/org.neodesk.AppStore.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.AppStore.desktop"
+	# Native Camera / Photo Booth (`neodesk camera`).
+	install -Dm755 target/release/neodesk-camera "$pkgdir/usr/bin/neodesk-camera"
+	install -Dm644 data/applications/org.neodesk.Camera.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Camera.desktop"
 	_install_licences "$pkgdir"
 }
 
