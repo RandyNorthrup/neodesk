@@ -590,27 +590,43 @@ impl Hyprland {
         float_rect: Option<(i64, i64, i64, i64)>,
     ) -> Result<(), CompositorError> {
         let escaped_title = escape_lua_regex(title);
-        let (sig, rule_fields) = match (pos, float_rect) {
+        let (sig, rule_name, rule_fields) = match (pos, float_rect) {
             (OskStartPosition::Floating, Some((x, y, w, h))) if w > 0 && h > 0 => (
                 format!("float:{x},{y},{w},{h}"),
+                format!("neodesk-keyboard-float-{x}-{y}-{w}-{h}"),
                 format!(
                     "float = true, no_blur = false, no_initial_focus = true, size = \"{w} {h}\", move = \"{x} {y}\""
                 ),
             ),
-            (OskStartPosition::Floating, _) => {
-                ("float".to_owned(), "float = true, no_blur = false, no_initial_focus = true".to_owned())
-            }
-            _ => ("tiled".to_owned(), "float = false, no_blur = false, no_initial_focus = true".to_owned()),
+            (OskStartPosition::Floating, _) => (
+                "float".to_owned(),
+                "neodesk-keyboard-float".to_owned(),
+                "float = true, no_blur = false, no_initial_focus = true".to_owned(),
+            ),
+            _ => (
+                "tiled".to_owned(),
+                "neodesk-keyboard-tiled".to_owned(),
+                "float = false, no_blur = false, no_initial_focus = true".to_owned(),
+            ),
         };
         let code = format!(
             "if _G.__neodesk_osk_rule then _G.__neodesk_osk_rule:set_enabled(false) end \
+             if _G.__neodesk_osk_rule_tiled then _G.__neodesk_osk_rule_tiled:set_enabled(false) end \
              if _G.__neodesk_osk_rule_sig ~= \"{sig}\" then \
-                 if _G.__neodesk_osk_rule_tiled then _G.__neodesk_osk_rule_tiled:set_enabled(false) end \
-                 _G.__neodesk_osk_rule_tiled = hl.window_rule({{ \
-                     name = \"neodesk-keyboard\", \
-                     match = {{ title = \"^{escaped_title}$\" }}, \
-                     {rule_fields} \
-                 }}) \
+                 _G.__neodesk_osk_rules = _G.__neodesk_osk_rules or {{}} \
+                 for k, r in pairs(_G.__neodesk_osk_rules) do \
+                     if k ~= \"{sig}\" then r:set_enabled(false) end \
+                 end \
+                 local cur = _G.__neodesk_osk_rules[\"{sig}\"] \
+                 if cur then \
+                     cur:set_enabled(true) \
+                 else \
+                     _G.__neodesk_osk_rules[\"{sig}\"] = hl.window_rule({{ \
+                         name = \"{rule_name}\", \
+                         match = {{ title = \"^{escaped_title}$\" }}, \
+                         {rule_fields} \
+                     }}) \
+                 end \
                  _G.__neodesk_osk_rule_sig = \"{sig}\" \
              end"
         );
@@ -1653,6 +1669,7 @@ mod tests {
         assert!(recorded[0][1].contains("default_split_ratio ="));
         assert_eq!(recorded[1], args(&["dispatch", "hl.dsp.layout(\"preselect d\")"]));
         assert_eq!(recorded[3], args(&["dispatch", "hl.dsp.layout(\"preselect u\")"]));
+        assert!(recorded[4][1].contains("neodesk-keyboard-float-10-472-1260-318"));
         assert!(recorded[4][1].contains("float = true"));
         assert!(recorded[4][1].contains("size = \"1260 318\""));
         assert!(recorded[4][1].contains("move = \"10 472\""));

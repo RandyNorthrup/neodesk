@@ -23,7 +23,9 @@ use neodesk_core::compositor::hyprland::{
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::Outputs;
 
-use super::layout::{KeyAction, KeySpec, KeyboardState, Layer, canonical_evdev_for_highlight};
+use super::layout::{
+    KeyAction, KeySpec, KeyboardDensity, KeyboardFormFactor, KeyboardState, Layer, canonical_evdev_for_highlight,
+};
 use super::virtual_kb::VirtualKeyboard;
 use crate::emoji::catalog::{Category, RecentStore, SkinTone, find_by_glyph, render_glyph, search};
 use crate::ui::{flip::FlipCard, style};
@@ -32,10 +34,18 @@ use crate::ui::{flip::FlipCard, style};
 pub const TITLE: &str = "NeoDesk On-Screen Keyboard";
 /// Default keyboard height in logical pixels when spanned across the bottom of the screen.
 pub const DEFAULT_HEIGHT: i32 = 318;
-/// Minimum resizable width in logical pixels.
-pub const MIN_WIDTH: i32 = 580;
+/// Minimum resizable width in logical pixels (fits ergonomic 10-column portrait layouts cleanly).
+pub const MIN_WIDTH: i32 = 420;
 /// Minimum resizable height in logical pixels.
 pub const MIN_HEIGHT: i32 = 240;
+/// Maximum default bottom/top keyboard height on tall portrait monitors.
+const PORTRAIT_MAX_HEIGHT: i32 = 440;
+/// Maximum default width when tiled on the Left or Right side of a workspace.
+const SIDE_MAX_WIDTH: i32 = 560;
+/// Width below which the layer pills move onto a clean second header row so chrome buttons never clip.
+const COMPACT_HEADER_MAX_W: i32 = 720;
+/// Minimum width required to display the secondary hotkey/status hint in the header bar.
+const STATUS_MIN_W: i32 = 840;
 /// Fallback monitor width when compositor output info is unavailable.
 const FALLBACK_MONITOR_W: i32 = 1280;
 /// Fallback monitor height when compositor output info is unavailable.
@@ -69,6 +79,36 @@ const CSS: &str = "
   border-radius: 18px;
   border: 1px solid var(--neodesk-border);
 }
+.neodesk-osk-shell.neodesk-osk-compact {
+  padding: 4px 8px 8px 8px;
+}
+.neodesk-osk-shell.neodesk-osk-spacious {
+  padding: 8px 16px 14px 16px;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-chrome-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-key {
+  font-size: 13px;
+  border-radius: 8px;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-mod {
+  font-size: 11px;
+}
+.neodesk-osk-shell.neodesk-osk-spacious .neodesk-osk-key {
+  font-size: 17px;
+  border-radius: 12px;
+}
+.neodesk-osk-shell.neodesk-osk-spacious .neodesk-osk-mod {
+  font-size: 14px;
+}
+.neodesk-osk-shell.neodesk-osk-portrait-tall .neodesk-osk-key {
+  min-height: 56px;
+}
+.neodesk-osk-compact-layers {
+  padding: 0 2px 4px 2px;
+}
 .neodesk-osk-grip {
   min-height: 30px;
   padding: 2px 2px 6px 4px;
@@ -87,6 +127,7 @@ const CSS: &str = "
   opacity: 0.88;
 }
 .neodesk-osk-status {
+  font-family: 'Adwaita Sans', 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
   font-size: 11px;
   color: var(--neodesk-accent-text);
   opacity: 0.85;
@@ -162,6 +203,16 @@ const CSS: &str = "
   box-shadow: 0 0 12px color-mix(in srgb, var(--neodesk-accent) 70%, transparent);
   transition: background 40ms ease-out, border-color 40ms ease-out, box-shadow 40ms ease-out;
 }
+.neodesk-glass .neodesk-osk-key.neodesk-osk-emoji-key,
+.neodesk-osk-emoji-glyph {
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
+}
+.neodesk-glass .neodesk-osk-key.neodesk-osk-emoji-key {
+  font-size: 18px;
+}
+.neodesk-osk-emoji-glyph {
+  font-size: 15px;
+}
 .neodesk-osk-emoji-top {
   margin-bottom: 6px;
 }
@@ -170,7 +221,10 @@ const CSS: &str = "
   padding: 3px 10px;
   font-size: 11px;
   font-weight: 600;
-  min-height: 24px;
+  min-height: 26px;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-cat {
+  padding: 2px 7px;
 }
 .neodesk-glass .neodesk-osk-cat:checked {
   background: var(--neodesk-accent);
@@ -202,13 +256,19 @@ const CSS: &str = "
   border-radius: 10px;
 }
 .neodesk-glass .neodesk-osk-emoji-cell {
-  min-width: 44px;
-  min-height: 42px;
+  min-width: 48px;
+  min-height: 46px;
   padding: 0;
-  font-size: 22px;
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
+  font-size: 26px;
   border-radius: 10px;
   background: transparent;
   border: 1px solid transparent;
+}
+.neodesk-osk-shell.neodesk-osk-compact .neodesk-osk-emoji-cell {
+  min-width: 40px;
+  min-height: 38px;
+  font-size: 22px;
 }
 .neodesk-glass .neodesk-osk-emoji-cell:hover {
   background: color-mix(in srgb, var(--neodesk-light) 14%, transparent);
@@ -231,6 +291,31 @@ pub fn default_bottom_rect(mon_x: i32, mon_y: i32, mon_w: i32, mon_h: i32) -> (i
     let height = DEFAULT_HEIGHT.min(max_h).max(MIN_HEIGHT);
     let y = mon_y + (mon_h - height).max(0);
     (mon_x, y, width, height)
+}
+
+/// Optimal default keyboard height for `mon_w × mon_h`, scaling taller on portrait monitors (`mon_h > mon_w`) while
+/// keeping [`DEFAULT_HEIGHT`] on landscape displays.
+#[must_use]
+pub fn default_height_for_monitor(mon_w: i32, mon_h: i32) -> i32 {
+    let safe_h = mon_h.max(MIN_HEIGHT);
+    if safe_h > mon_w.max(MIN_WIDTH) {
+        let max_h = ((safe_h * 45) / 100).max(MIN_HEIGHT);
+        ((safe_h * 34) / 100).clamp(DEFAULT_HEIGHT, PORTRAIT_MAX_HEIGHT).min(max_h).max(MIN_HEIGHT)
+    } else {
+        default_bottom_rect(0, 0, mon_w, mon_h).3
+    }
+}
+
+/// Optimal default keyboard width when tiled along the Left or Right side of a monitor (`~42%`, clamped cleanly).
+#[must_use]
+pub fn default_side_width_for_monitor(mon_w: i32) -> i32 {
+    ((mon_w.max(MIN_WIDTH) * 42) / 100).clamp(MIN_WIDTH, SIDE_MAX_WIDTH)
+}
+
+/// Adaptive Emoji grid column count for a keyboard window of logical width `width`.
+#[must_use]
+pub fn emoji_columns_for_width(width: i32) -> u32 {
+    u32::try_from((width - 28).max(200) / 54).unwrap_or(6).clamp(5, 22)
 }
 
 /// Detect which interactive resize edge or corner `(x, y)` lies on for a window of size `(width, height)`.
@@ -372,7 +457,10 @@ struct KeyMonitor {
 
 struct Inner {
     window: gtk::Window,
+    shell: gtk::Box,
     grip_header: gtk::Box,
+    grip_center: gtk::Box,
+    compact_layer_row: gtk::Box,
     title_label: gtk::Label,
     status_label: gtk::Label,
     mod_badge: gtk::Label,
@@ -389,9 +477,14 @@ struct Inner {
     physical_down: RefCell<HashSet<u32>>,
     key_monitor: RefCell<Option<KeyMonitor>>,
     emoji_grid: gtk::FlowBox,
+    emoji_cat_labels: Vec<gtk::Label>,
     recent: RefCell<RecentStore>,
     state_dir: PathBuf,
     start_position: Cell<OskStartPosition>,
+    form_factor: Cell<KeyboardFormFactor>,
+    density: Cell<KeyboardDensity>,
+    compact_header: Cell<bool>,
+    emoji_cols: Cell<u32>,
     category: Cell<Category>,
     tone: Cell<SkinTone>,
     state: RefCell<KeyboardState>,
@@ -429,6 +522,8 @@ pub struct OnScreenKeyboard {
 
 struct GripWidgets {
     header: gtk::Box,
+    center_group: gtk::Box,
+    compact_layer_row: gtk::Box,
     title_label: gtk::Label,
     status_label: gtk::Label,
     mod_badge: gtk::Label,
@@ -447,6 +542,7 @@ struct EmojiFaceWidgets {
     face: gtk::Box,
     grid: gtk::FlowBox,
     cat_buttons: Vec<(Category, gtk::ToggleButton)>,
+    cat_labels: Vec<gtk::Label>,
     tone_buttons: Vec<(SkinTone, gtk::ToggleButton)>,
     abc_btn: gtk::Button,
     space_btn: gtk::Button,
@@ -487,6 +583,35 @@ fn build_position_picker(
     (button, popover, items)
 }
 
+fn build_chrome_button(label: &str, tooltip: &str, accessible: &str) -> gtk::Button {
+    let btn = gtk::Button::builder()
+        .label(label)
+        .tooltip_text(tooltip)
+        .can_focus(false)
+        .focusable(false)
+        .css_classes(["neodesk-osk-chrome-btn"])
+        .build();
+    btn.update_property(&[gtk::accessible::Property::Label(accessible)]);
+    btn
+}
+
+fn build_osk_window(init_w: i32, init_h: i32) -> gtk::Window {
+    let window = gtk::Window::builder()
+        .title(TITLE)
+        .decorated(false)
+        .resizable(true)
+        .focusable(false)
+        .can_focus(false)
+        .icon_name("input-keyboard-symbolic")
+        .default_width(init_w)
+        .default_height(init_h)
+        .build();
+    window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
+    window.add_css_class("neodesk-surface");
+    window.update_property(&[gtk::accessible::Property::Label(TITLE)]);
+    window
+}
+
 fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
     let grip = gtk::CenterBox::builder().hexpand(true).css_classes(["neodesk-osk-grip"]).build();
     let left_group =
@@ -524,14 +649,7 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
 
     let right_group =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).valign(gtk::Align::Center).build();
-    let flip_button = gtk::Button::builder()
-        .label("Emoji")
-        .tooltip_text("Flip to Emoji & Symbol Keyboard")
-        .can_focus(false)
-        .focusable(false)
-        .css_classes(["neodesk-osk-chrome-btn"])
-        .build();
-    flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Emoji Keyboard")]);
+    let flip_button = build_chrome_button("Emoji", "Flip to Emoji & Symbol Keyboard", "Flip to Emoji Keyboard");
 
     let (position_button, position_popover, position_items) = build_position_picker(initial_position);
 
@@ -545,14 +663,8 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
         .build();
     float_button.update_property(&[gtk::accessible::Property::Label("Toggle Floating Window")]);
 
-    let dock_button = gtk::Button::builder()
-        .label("Dock")
-        .tooltip_text("Snap Keyboard to Default Starting Position")
-        .can_focus(false)
-        .focusable(false)
-        .css_classes(["neodesk-osk-chrome-btn"])
-        .build();
-    dock_button.update_property(&[gtk::accessible::Property::Label("Dock Keyboard to Default Position")]);
+    let dock_button =
+        build_chrome_button("Dock", "Snap Keyboard to Default Starting Position", "Dock Keyboard to Default Position");
 
     let close_button = gtk::Button::builder()
         .icon_name("window-close-symbolic")
@@ -572,10 +684,19 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
 
     let header = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).hexpand(true).build();
     let handle_pill = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["neodesk-osk-handle-pill"]).build();
+    let compact_layer_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .halign(gtk::Align::Center)
+        .visible(false)
+        .css_classes(["neodesk-osk-compact-layers"])
+        .build();
     header.append(&handle_pill);
     header.append(&grip);
+    header.append(&compact_layer_row);
     GripWidgets {
         header,
+        center_group,
+        compact_layer_row,
         title_label,
         status_label,
         mod_badge,
@@ -598,19 +719,7 @@ impl OnScreenKeyboard {
         let css = style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 10);
         let (_, _, init_w, init_h) = active_bottom_rect(outputs.as_ref());
 
-        let window = gtk::Window::builder()
-            .title(TITLE)
-            .decorated(false)
-            .resizable(true)
-            .focusable(false)
-            .can_focus(false)
-            .icon_name("input-keyboard-symbolic")
-            .default_width(init_w)
-            .default_height(init_h)
-            .build();
-        window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
-        window.add_css_class("neodesk-surface");
-        window.update_property(&[gtk::accessible::Property::Label(TITLE)]);
+        let window = build_osk_window(init_w, init_h);
 
         let shell = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -648,7 +757,10 @@ impl OnScreenKeyboard {
         let osk = Self {
             inner: Rc::new(Inner {
                 window,
+                shell,
                 grip_header: grip.header,
+                grip_center: grip.center_group,
+                compact_layer_row: grip.compact_layer_row,
                 title_label: grip.title_label,
                 status_label: grip.status_label,
                 mod_badge: grip.mod_badge,
@@ -665,9 +777,14 @@ impl OnScreenKeyboard {
                 physical_down: RefCell::new(HashSet::new()),
                 key_monitor: RefCell::new(None),
                 emoji_grid: emoji.grid,
+                emoji_cat_labels: emoji.cat_labels,
                 recent: RefCell::new(recent),
                 state_dir,
                 start_position: Cell::new(initial_position),
+                form_factor: Cell::new(KeyboardFormFactor::Landscape),
+                density: Cell::new(KeyboardDensity::Regular),
+                compact_header: Cell::new(false),
+                emoji_cols: Cell::new(14),
                 category: Cell::new(initial_cat),
                 tone: Cell::new(SkinTone::Default),
                 state: RefCell::new(KeyboardState::default()),
@@ -684,6 +801,7 @@ impl OnScreenKeyboard {
             }),
         };
 
+        osk.wire_dimension_adaptation();
         osk.wire_window_resize();
         osk.wire_grip_drag();
         osk.wire_chrome(&grip.float_button, &grip.dock_button, &grip.close_button);
@@ -695,6 +813,7 @@ impl OnScreenKeyboard {
             &emoji.bs_btn,
             &emoji.enter_btn,
         );
+        osk.apply_dimensions(init_w, init_h);
         osk.rebuild_keys();
         osk.populate_emoji();
         osk
@@ -775,20 +894,113 @@ impl OnScreenKeyboard {
 
     fn placement_spec(&self, pos: OskStartPosition) -> OskPlacementSpec {
         let (mon_x, mon_y, mon_w, mon_h) = active_monitor_rect(self.inner.outputs.as_ref());
-        let (bot_x, bot_y, bot_w, bot_h) = default_bottom_rect(mon_x, mon_y, mon_w, mon_h);
-        let float_w = (bot_w - FLOAT_GAP_PX * 2).max(MIN_WIDTH);
-        let float_x = bot_x + ((bot_w - float_w) / 2).max(0);
-        let float_y = (bot_y - FLOAT_GAP_PX).max(mon_y);
+        let target_h = default_height_for_monitor(mon_w, mon_h);
+        let target_w = default_side_width_for_monitor(mon_w);
+        let float_w = (mon_w.max(MIN_WIDTH) - FLOAT_GAP_PX * 2).max(MIN_WIDTH);
+        let float_x = mon_x + ((mon_w - float_w) / 2).max(0);
+        let float_y = (mon_y + (mon_h - target_h).max(0) - FLOAT_GAP_PX).max(mon_y);
         OskPlacementSpec {
             position: pos,
             mon_x: i64::from(mon_x),
             mon_y: i64::from(mon_y),
             mon_w: i64::from(mon_w),
             mon_h: i64::from(mon_h),
-            target_w: i64::from(MIN_WIDTH),
-            target_h: i64::from(bot_h),
-            float_rect: (i64::from(float_x), i64::from(float_y), i64::from(float_w), i64::from(bot_h)),
+            target_w: i64::from(target_w),
+            target_h: i64::from(target_h),
+            float_rect: (i64::from(float_x), i64::from(float_y), i64::from(float_w), i64::from(target_h)),
         }
+    }
+
+    /// Adapt key grid layout (`Landscape` / `Portrait` / `PortraitTall`), spacing, header bar wrapping, and emoji
+    /// grid columns to the live surface dimensions `(width, height)`.
+    pub fn apply_dimensions(&self, width: i32, height: i32) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let next_form = KeyboardFormFactor::for_dimensions(width, height);
+        let next_density = KeyboardDensity::for_dimensions(width, height);
+        let next_compact_header = width < COMPACT_HEADER_MAX_W;
+        let show_status = width >= STATUS_MIN_W;
+        let next_emoji_cols = emoji_columns_for_width(width);
+
+        self.inner.status_label.set_visible(show_status);
+
+        if next_density != self.inner.density.get() {
+            self.inner.density.set(next_density);
+            self.inner.shell.remove_css_class("neodesk-osk-compact");
+            self.inner.shell.remove_css_class("neodesk-osk-spacious");
+            match next_density {
+                KeyboardDensity::Compact => {
+                    self.inner.shell.add_css_class("neodesk-osk-compact");
+                    self.inner.keys_grid.set_row_spacing(4);
+                    self.inner.keys_grid.set_column_spacing(3);
+                }
+                KeyboardDensity::Regular => {
+                    self.inner.keys_grid.set_row_spacing(6);
+                    self.inner.keys_grid.set_column_spacing(5);
+                }
+                KeyboardDensity::Spacious => {
+                    self.inner.shell.add_css_class("neodesk-osk-spacious");
+                    self.inner.keys_grid.set_row_spacing(8);
+                    self.inner.keys_grid.set_column_spacing(6);
+                }
+            }
+        }
+
+        if next_compact_header != self.inner.compact_header.get() {
+            self.inner.compact_header.set(next_compact_header);
+            if next_compact_header {
+                if self.inner.layer_box.parent().is_some_and(|p| p == self.inner.grip_center) {
+                    self.inner.grip_center.remove(&self.inner.layer_box);
+                }
+                if self.inner.layer_box.parent().is_none() {
+                    self.inner.compact_layer_row.append(&self.inner.layer_box);
+                }
+            } else {
+                if self.inner.layer_box.parent().is_some_and(|p| p == self.inner.compact_layer_row) {
+                    self.inner.compact_layer_row.remove(&self.inner.layer_box);
+                }
+                if self.inner.layer_box.parent().is_none() {
+                    self.inner.grip_center.append(&self.inner.layer_box);
+                }
+            }
+            self.inner.compact_layer_row.set_visible(next_compact_header && !self.showing_emoji());
+        }
+
+        if next_emoji_cols != self.inner.emoji_cols.get() {
+            self.inner.emoji_cols.set(next_emoji_cols);
+            self.inner.emoji_grid.set_min_children_per_line(next_emoji_cols.min(6));
+            self.inner.emoji_grid.set_max_children_per_line(next_emoji_cols);
+        }
+        let show_cat_text = width >= 1040;
+        for lbl in &self.inner.emoji_cat_labels {
+            lbl.set_visible(show_cat_text);
+        }
+
+        if next_form != self.inner.form_factor.get() {
+            self.inner.form_factor.set(next_form);
+            if next_form == KeyboardFormFactor::PortraitTall {
+                self.inner.shell.add_css_class("neodesk-osk-portrait-tall");
+                self.inner.keys_grid.set_valign(gtk::Align::Center);
+            } else {
+                self.inner.shell.remove_css_class("neodesk-osk-portrait-tall");
+                self.inner.keys_grid.set_valign(gtk::Align::Fill);
+            }
+            self.rebuild_keys();
+        }
+    }
+
+    fn wire_dimension_adaptation(&self) {
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.window.connect_realize(move |win| {
+            let Some(surface) = win.surface() else { return };
+            let weak_layout = weak.clone();
+            surface.connect_layout(move |_, width, height| {
+                Self::with(&weak_layout, |this| {
+                    this.apply_dimensions(width, height);
+                });
+            });
+        });
     }
 
     /// Toggle visibility, returning whether the keyboard is now open.
@@ -843,6 +1055,7 @@ impl OnScreenKeyboard {
         };
         self.inner.window.set_default_size(init_w, init_h);
         self.set_float_button_state(pos == OskStartPosition::Floating);
+        self.apply_dimensions(init_w, init_h);
         self.rebuild_keys();
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
@@ -1403,6 +1616,7 @@ impl OnScreenKeyboard {
         if showing_emoji {
             self.inner.title_label.set_label("Emoji & Symbols");
             self.inner.layer_box.set_visible(false);
+            self.inner.compact_layer_row.set_visible(false);
             self.inner.flip_button.set_label("Keys");
             self.inner.flip_button.set_tooltip_text(Some("Flip Back to Keyboard"));
             self.inner.flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Keyboard")]);
@@ -1410,6 +1624,7 @@ impl OnScreenKeyboard {
         } else {
             self.inner.title_label.set_label("On-Screen Keyboard");
             self.inner.layer_box.set_visible(true);
+            self.inner.compact_layer_row.set_visible(self.inner.compact_header.get());
             self.inner.flip_button.set_label("Emoji");
             self.inner.flip_button.set_tooltip_text(Some("Flip to Emoji & Symbol Keyboard"));
             self.inner.flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Emoji Keyboard")]);
@@ -1439,13 +1654,14 @@ impl OnScreenKeyboard {
             self.inner.mod_badge.set_visible(false);
         }
 
+        let form = self.inner.form_factor.get();
         let mut map = self.inner.key_buttons.borrow_mut();
-        for (row_idx, row_keys) in snapshot.rows().into_iter().enumerate() {
+        for (row_idx, row_keys) in snapshot.rows_for(form).iter().enumerate() {
             let row_i32 = i32::try_from(row_idx).unwrap_or(0);
             let mut col = 0;
-            for &spec in row_keys {
+            for &spec in *row_keys {
                 let span = spec.weight();
-                let label = snapshot.display_label(spec);
+                let label = snapshot.display_label_for(spec, form);
                 let a11y = snapshot.accessible_name(spec);
                 let mut classes = vec!["neodesk-osk-key"];
                 if spec.is_modifier_style() {
@@ -1456,6 +1672,9 @@ impl OnScreenKeyboard {
                 }
                 if snapshot.is_active(spec) {
                     classes.push("neodesk-osk-active");
+                }
+                if matches!(spec, KeySpec::FlipEmoji(_)) {
+                    classes.push("neodesk-osk-emoji-key");
                 }
                 if let Some(code) = spec.evdev_code()
                     && phys_down.contains(&code)
@@ -1671,7 +1890,7 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
         .hexpand(true)
         .css_classes(["neodesk-osk-emoji-top"])
         .build();
-    let (cats_box, cat_buttons) = build_emoji_categories(initial);
+    let (cats_box, cat_buttons, cat_labels) = build_emoji_categories(initial);
     let (tones_box, tone_buttons) = build_emoji_tones();
     top.append(&cats_box);
     top.append(&tones_box);
@@ -1680,7 +1899,7 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
     let grid = gtk::FlowBox::builder()
         .homogeneous(true)
         .min_children_per_line(6)
-        .max_children_per_line(24)
+        .max_children_per_line(22)
         .row_spacing(4)
         .column_spacing(4)
         .valign(gtk::Align::Start)
@@ -1701,16 +1920,24 @@ fn build_emoji_face(initial: Category) -> EmojiFaceWidgets {
     let (footer, abc_btn, space_btn, bs_btn, enter_btn) = build_emoji_footer();
     face.append(&footer);
 
-    EmojiFaceWidgets { face, grid, cat_buttons, tone_buttons, abc_btn, space_btn, bs_btn, enter_btn }
+    EmojiFaceWidgets { face, grid, cat_buttons, cat_labels, tone_buttons, abc_btn, space_btn, bs_btn, enter_btn }
 }
 
-fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::ToggleButton)>) {
+fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::ToggleButton)>, Vec<gtk::Label>) {
     let cats_box = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).hexpand(true).build();
     let mut cat_head: Option<gtk::ToggleButton> = None;
     let mut cat_buttons = Vec::with_capacity(Category::ALL.len());
+    let mut cat_labels = Vec::with_capacity(Category::ALL.len());
     for cat in Category::ALL {
+        let content =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).halign(gtk::Align::Center).build();
+        let icon_lbl = gtk::Label::builder().label(cat.icon()).css_classes(["neodesk-osk-emoji-glyph"]).build();
+        let text_lbl = gtk::Label::builder().label(cat.label()).build();
+        content.append(&icon_lbl);
+        content.append(&text_lbl);
         let btn = gtk::ToggleButton::builder()
-            .label(cat.label())
+            .child(&content)
+            .tooltip_text(cat.label())
             .active(cat == initial)
             .can_focus(false)
             .focusable(false)
@@ -1724,8 +1951,9 @@ fn build_emoji_categories(initial: Category) -> (gtk::Box, Vec<(Category, gtk::T
         }
         cats_box.append(&btn);
         cat_buttons.push((cat, btn));
+        cat_labels.push(text_lbl);
     }
-    (cats_box, cat_buttons)
+    (cats_box, cat_buttons, cat_labels)
 }
 
 fn build_emoji_tones() -> (gtk::Box, Vec<(SkinTone, gtk::ToggleButton)>) {
@@ -1964,5 +2192,21 @@ mod tests {
 
         fs::write(tmp.path().join(STATE_FILE), r#"{"start_position":"diagonal"}"#).unwrap();
         assert_eq!(load_start_position(tmp.path()), OskStartPosition::Bottom);
+    }
+
+    #[test]
+    fn orientation_aware_dimensions_scale_for_landscape_and_portrait_monitors() {
+        // Landscape monitor (1280x800): keeps DEFAULT_HEIGHT (318) and ~42% side width (537).
+        assert_eq!(default_height_for_monitor(1280, 800), DEFAULT_HEIGHT);
+        assert_eq!(default_side_width_for_monitor(1280), 537);
+
+        // Portrait monitor (800x1280): grows bottom/top height to ~34% (435) and clamps side width to MIN_WIDTH.
+        assert_eq!(default_height_for_monitor(800, 1280), 435);
+        assert_eq!(default_side_width_for_monitor(800), MIN_WIDTH);
+
+        // Emoji grid column count adapts cleanly from narrow portrait to wide landscape.
+        assert_eq!(emoji_columns_for_width(420), 7);
+        assert_eq!(emoji_columns_for_width(537), 9);
+        assert_eq!(emoji_columns_for_width(1260), 22);
     }
 }

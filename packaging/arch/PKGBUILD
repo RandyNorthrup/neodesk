@@ -11,7 +11,7 @@ license=('MIT')
 # libGLESv2, WirePlumber, libsoup3, libsecret, SQLite, libseccomp, and PAM.
 depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
-         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam')
+         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji')
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml')
 optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
             'networkmanager: the Network page' 'bluez: the Bluetooth page'

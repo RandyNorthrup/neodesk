@@ -28,9 +28,11 @@ const CSS: &str = "
   margin: 8px 0;
 }
 .neodesk-glass .neodesk-emoji-cat {
+  min-width: 0;
   border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 11px;
+  padding: 4px 2px;
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
+  font-size: 16px;
   background: transparent;
   border: none;
 }
@@ -65,7 +67,8 @@ const CSS: &str = "
   min-width: 42px;
   min-height: 42px;
   padding: 0;
-  font-size: 22px;
+  font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Twemoji', emoji, sans-serif;
+  font-size: 24px;
   border-radius: 10px;
   background: transparent;
   border: none;
@@ -391,14 +394,18 @@ impl EmojiPicker {
 fn build_category_bar(initial: Category) -> (gtk::Box, Vec<(Category, gtk::ToggleButton)>) {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(4)
+        .homogeneous(true)
+        .spacing(2)
+        .hexpand(true)
         .css_classes(["neodesk-emoji-cats"])
         .build();
     let mut group_head: Option<gtk::ToggleButton> = None;
     let mut buttons = Vec::with_capacity(Category::ALL.len());
     for cat in Category::ALL {
+        let icon = gtk::Label::new(Some(cat.icon()));
         let btn = gtk::ToggleButton::builder()
-            .label(cat.label())
+            .child(&icon)
+            .tooltip_text(cat.label())
             .active(cat == initial)
             .css_classes(["neodesk-emoji-cat"])
             .build();
