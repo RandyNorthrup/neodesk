@@ -32,8 +32,8 @@ Shift+Super+3/4/5 are therefore not used.
 ## After a capture
 
 - Saved to `~/Pictures/Screenshots` (`Screenshot YYYY-MM-DD at HH.MM.SS.png`) and the image copied to the clipboard.
-- A thumbnail floats in the bottom-right corner for a few seconds, macOS-style: click opens it (annotate and crop in
-  the viewer), drag drops the file into an app, swipe right discards it (the file is deleted). It never blocks the
+- A thumbnail floats in the bottom-right corner for a few seconds, macOS-style: click opens it in Image Viewer
+  *(inline annotate & crop editor is tracked on the post-v0.1.0 roadmap)*, drag drops the file into an app, swipe right discards it (the file is deleted). It never blocks the
   next capture.
 
 ## Recording
