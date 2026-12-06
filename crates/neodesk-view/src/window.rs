@@ -16,9 +16,13 @@ use futures_util::StreamExt;
 use gdk_pixbuf::{Pixbuf, PixbufRotation};
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::compositor::Backend;
+use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching, paths};
 
+use crate::editor::{self, Annotation, EditTool, EditorState, NormRect};
+use crate::editor_ui::{self, EditorBar, EditorHooks};
 use crate::folder;
 use crate::picture::ZoomPicture;
 use crate::zoom;
@@ -45,6 +49,33 @@ window.viewer headerbar windowcontrols button { min-width: 26px; min-height: 26p
 .message { color: rgba(224, 191, 184, 0.6); font-size: 12pt; }
 scrollbar { background: transparent; }
 scrollbar slider { background: rgba(224, 191, 184, 0.35); border-radius: 4px; min-width: 6px; min-height: 6px; }
+.editor-bar-wrap { background: rgba(26, 15, 18, 0.94); border-bottom: 1px solid rgba(183, 110, 121, 0.28); }
+.editor-bar { padding: 6px 12px; }
+button.editor-tool { background: rgba(255, 255, 255, 0.06); color: #f0d4cf;
+                     border: 1px solid rgba(224, 191, 184, 0.16); border-radius: 8px;
+                     padding: 3px 10px; min-height: 28px; box-shadow: none; font-size: 9.5pt; }
+button.editor-tool:hover { background: rgba(224, 191, 184, 0.14); }
+button.editor-tool.active-tool { background: rgba(183, 110, 121, 0.38); border-color: #d4949f; font-weight: bold; }
+button.editor-tool.editor-accent { background: #b76e79; color: #1a0f12; border-color: #b76e79; font-weight: bold; }
+button.editor-tool.editor-accent:hover { background: #c98591; }
+button.editor-tool:disabled { opacity: 0.38; }
+button.editor-swatch { min-width: 22px; min-height: 22px; padding: 0; border-radius: 999px;
+                       border: 2px solid rgba(255, 255, 255, 0.25); box-shadow: none; }
+button.editor-swatch.active-swatch { border: 2px solid #ffffff; }
+button.swatch-0 { background: #d4949f; }
+button.swatch-1 { background: #e85d6c; }
+button.swatch-2 { background: #f2b950; }
+button.swatch-3 { background: #5cc98f; }
+button.swatch-4 { background: #58a6ff; }
+button.swatch-5 { background: #f8f4f2; }
+.viewer-share-menu { padding: 6px; min-width: 190px; }
+button.share-item { background: transparent; color: #f0d4cf; border: none; border-radius: 8px;
+                    padding: 6px 10px; box-shadow: none; }
+button.share-item:hover { background: rgba(224, 191, 184, 0.14); }
+.viewer-toast { background: rgba(28, 16, 20, 0.92); color: #f8ebe8;
+                border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 999px;
+                padding: 6px 16px; margin-bottom: 18px; font-size: 9.5pt; font-weight: 600; }
+window.viewer.compact-header headerbar button.edit label { font-size: 0; }
 "#;
 
 const DEFAULT_WIDTH: i32 = 1100;
@@ -96,6 +127,13 @@ pub struct ViewerWindow {
     next_button: gtk::Button,
     picture: ZoomPicture,
     scroller: gtk::ScrolledWindow,
+    overlay_canvas: gtk::DrawingArea,
+    editor_state: Rc<RefCell<EditorState>>,
+    editor_bar: EditorBar,
+    markup_toggle: gtk::ToggleButton,
+    toast_label: gtk::Label,
+    toast_timer: RefCell<Option<glib::SourceId>>,
+    current_pixbuf: RefCell<Option<Pixbuf>>,
     message: gtk::Label,
     stack: gtk::Stack,
     path: RefCell<PathBuf>,
@@ -138,9 +176,41 @@ fn pixels_of(orig: &Pixbuf, turned: &Pixbuf) -> DecodedPixels {
     }
 }
 
+fn pixbuf_from_pixels(pixels: &DecodedPixels) -> Pixbuf {
+    Pixbuf::from_bytes(
+        &pixels.bytes,
+        gdk_pixbuf::Colorspace::Rgb,
+        pixels.has_alpha,
+        8,
+        pixels.width,
+        pixels.height,
+        i32::try_from(pixels.stride).unwrap_or(pixels.width * if pixels.has_alpha { 4 } else { 3 }),
+    )
+}
+
 fn texture_for(pixels: &DecodedPixels) -> gdk::MemoryTexture {
     let format = if pixels.has_alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
     gdk::MemoryTexture::new(pixels.width, pixels.height, format, &pixels.bytes, pixels.stride)
+}
+
+fn prepare_centered_overlay_geometry() -> (i32, i32) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    }
+    let hypr = Hyprland::default();
+    let (mw, mh) = hypr.monitors().ok().and_then(|mons| mons.into_iter().find(|m| m.focused)).map_or(
+        (i64::from(DEFAULT_WIDTH), i64::from(DEFAULT_HEIGHT)),
+        |m| {
+            let scale = if m.scale > 0.0 { m.scale } else { 1.0 };
+            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+            let lw = (m.mode.width as f64 / scale).round() as i64;
+            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+            let lh = (m.mode.height as f64 / scale).round() as i64;
+            ((lw * 82 / 100).clamp(640, 1280), (lh * 84 / 100).clamp(460, 860))
+        },
+    );
+    let _ = hypr.ensure_centered_preview_rule("org.neodesk.ImageViewer", mw, mh);
+    (i32::try_from(mw).unwrap_or(DEFAULT_WIDTH), i32::try_from(mh).unwrap_or(DEFAULT_HEIGHT))
 }
 
 fn rotate_pixbuf(pixbuf: &Pixbuf, rotation: i32) -> Result<Pixbuf, String> {
@@ -188,6 +258,7 @@ struct HeaderBarWidgets {
     next_button: gtk::Button,
     rot_left: gtk::Button,
     rot_right: gtk::Button,
+    markup_toggle: gtk::ToggleButton,
     edit: gtk::Button,
     reveal: gtk::Button,
     fullscreen: gtk::Button,
@@ -217,8 +288,16 @@ fn build_header() -> HeaderBarWidgets {
     bar.pack_start(&rot_left);
     bar.pack_start(&rot_right);
 
-    let edit = header_button(&editor_icon(), "Edit in GIMP (E)", Some("Edit in GIMP"));
+    let markup_toggle = gtk::ToggleButton::builder()
+        .icon_name("document-edit-symbolic")
+        .tooltip_text("Markup & Crop (M)")
+        .focusable(false)
+        .build();
+    markup_toggle.update_property(&[gtk::accessible::Property::Label("Markup & Crop (M)")]);
+
+    let edit = header_button(&editor_icon(), "Open in Editor (E)", Some("Open in Editor"));
     edit.add_css_class("edit");
+    edit.update_property(&[gtk::accessible::Property::Label("Edit in GIMP")]);
     let reveal = header_button("folder-open-symbolic", "Show in folder (Ctrl+Enter)", None);
     let fullscreen = header_button("view-fullscreen-symbolic", "Full screen (F11)", None);
     let zoom_in = header_button("zoom-in-symbolic", "Zoom in (+)", None);
@@ -228,6 +307,7 @@ fn build_header() -> HeaderBarWidgets {
     let fit = header_button("zoom-fit-best-symbolic", "Fit / actual size (F)", None);
 
     bar.pack_end(&edit);
+    bar.pack_end(&markup_toggle);
     bar.pack_end(&reveal);
     bar.pack_end(&fullscreen);
     bar.pack_end(&zoom_in);
@@ -244,6 +324,7 @@ fn build_header() -> HeaderBarWidgets {
         next_button,
         rot_left,
         rot_right,
+        markup_toggle,
         edit,
         reveal,
         fullscreen,
@@ -254,27 +335,45 @@ fn build_header() -> HeaderBarWidgets {
 }
 
 impl ViewerWindow {
-    /// Build and present a viewer window for `path`.
+    /// Build and present a centered preview / editor window for `path`.
     pub fn open(app: &gtk::Application, path: &Path) -> Rc<Self> {
-        let window = gtk::ApplicationWindow::builder()
-            .application(app)
-            .default_width(DEFAULT_WIDTH)
-            .default_height(DEFAULT_HEIGHT)
-            .build();
+        let (init_w, init_h) = prepare_centered_overlay_geometry();
+        let window =
+            gtk::ApplicationWindow::builder().application(app).default_width(init_w).default_height(init_h).build();
         window.add_css_class("viewer");
 
         let header = build_header();
         window.set_titlebar(Some(&header.bar));
 
         let weak_slot: Rc<RefCell<Weak<Self>>> = Rc::default();
+        let editor_state = Rc::new(RefCell::new(EditorState::default()));
+        let hooks = Rc::new(build_editor_hooks(&weak_slot));
+        let share_btn = editor_ui::build_share_button(&hooks);
+        header.bar.pack_end(&share_btn);
+        let editor_bar = editor_ui::build_editor_bar(&editor_state, &hooks);
+
         let resize_ref = Rc::clone(&weak_slot);
         let picture = ZoomPicture::new(move || {
             if let Some(this) = resize_ref.borrow().upgrade() {
                 this.update_zoom_label();
+                this.overlay_canvas.queue_draw();
             }
         });
-        let scroller = gtk::ScrolledWindow::builder().child(&picture).build();
+        let scroller = gtk::ScrolledWindow::builder().child(&picture).hexpand(true).vexpand(true).build();
         scroller.add_css_class("canvas");
+
+        let overlay_canvas = gtk::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
+        let toast_label = gtk::Label::builder()
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::End)
+            .visible(false)
+            .css_classes(["viewer-toast"])
+            .build();
+
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&scroller));
+        overlay.add_overlay(&overlay_canvas);
+        overlay.add_overlay(&toast_label);
 
         let message = gtk::Label::builder()
             .wrap(true)
@@ -285,9 +384,14 @@ impl ViewerWindow {
         message.add_css_class("message");
 
         let stack = gtk::Stack::new();
-        stack.add_named(&scroller, Some(IMAGE_PAGE));
+        stack.set_vexpand(true);
+        stack.add_named(&overlay, Some(IMAGE_PAGE));
         stack.add_named(&message, Some(MESSAGE_PAGE));
-        window.set_child(Some(&stack));
+
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&editor_bar.revealer);
+        root.append(&stack);
+        window.set_child(Some(&root));
 
         let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let token = Arc::new(AtomicU64::new(0));
@@ -301,6 +405,13 @@ impl ViewerWindow {
             next_button: header.next_button,
             picture,
             scroller,
+            overlay_canvas,
+            editor_state,
+            editor_bar,
+            markup_toggle: header.markup_toggle,
+            toast_label,
+            toast_timer: RefCell::new(None),
+            current_pixbuf: RefCell::new(None),
             message,
             stack,
             path: RefCell::new(abs.clone()),
@@ -328,7 +439,9 @@ impl ViewerWindow {
             &header.zoom_out,
             &header.fit,
         );
+        this.wire_editor_canvas();
         this.wire_controllers();
+        this.wire_responsive_header();
         this.open_path(&abs);
         this.window.present();
         this
@@ -515,6 +628,9 @@ impl ViewerWindow {
         self.prev_button.set_sensitive(idx > 0);
         self.next_button.set_sensitive(idx + 1 < count);
         self.rotation.set(0);
+        self.editor_state.borrow_mut().reset_for_new_image();
+        self.editor_bar.sync(&self.editor_state.borrow());
+        self.overlay_canvas.queue_draw();
         self.submit_decode(path);
     }
 
@@ -535,12 +651,15 @@ impl ViewerWindow {
         match decoded.result {
             Err(err) => {
                 self.has_image.set(false);
+                self.current_pixbuf.replace(None);
                 self.message.set_text(&format!("{CANNOT_SHOW}\n{err}"));
                 self.stack.set_visible_child_name(MESSAGE_PAGE);
                 self.subtitle.set_text(&format!("{idx} of {count}"));
             }
             Ok(pixels) => {
+                let pb = pixbuf_from_pixels(&pixels);
                 let texture = texture_for(&pixels);
+                self.current_pixbuf.replace(Some(pb));
                 self.has_image.set(true);
                 self.stack.set_visible_child_name(IMAGE_PAGE);
                 self.picture.set_paintable(Some(&texture));
@@ -549,6 +668,7 @@ impl ViewerWindow {
                     pixels.orig_width, pixels.orig_height
                 ));
                 self.fit();
+                self.overlay_canvas.queue_draw();
             }
         }
     }
@@ -701,6 +821,22 @@ impl ViewerWindow {
             self.reveal();
             return true;
         }
+        if ctrl && matches!(key, gdk::Key::s | gdk::Key::S) {
+            self.save_edits(!shift);
+            return true;
+        }
+        if ctrl && matches!(key, gdk::Key::z | gdk::Key::Z) {
+            let changed =
+                if shift { self.editor_state.borrow_mut().redo() } else { self.editor_state.borrow_mut().undo() };
+            if changed {
+                self.refresh_editor_overlay();
+            }
+            return true;
+        }
+        if ctrl && matches!(key, gdk::Key::c | gdk::Key::C) {
+            self.copy_image_to_clipboard();
+            return true;
+        }
         if ctrl {
             return false;
         }
@@ -718,8 +854,290 @@ impl ViewerWindow {
             gdk::Key::r => self.rotate(QUARTER_TURN),
             gdk::Key::R => self.rotate(if shift { -QUARTER_TURN } else { QUARTER_TURN }),
             gdk::Key::e | gdk::Key::E => self.edit(),
+            gdk::Key::m | gdk::Key::M => self.markup_toggle.set_active(!self.markup_toggle.is_active()),
             _ => return false,
         }
         true
+    }
+
+    fn wire_responsive_header(self: &Rc<Self>) {
+        self.window.connect_realize(|win| {
+            if let Some(surface) = win.surface() {
+                let w_ref = win.clone();
+                let last_compact = Cell::new(false);
+                surface.connect_layout(move |_, w, _| {
+                    let compact = w > 0 && w < 780;
+                    if last_compact.replace(compact) != compact {
+                        if compact {
+                            w_ref.add_css_class("compact-header");
+                        } else {
+                            w_ref.remove_css_class("compact-header");
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    fn wire_editor_canvas(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.markup_toggle.connect_toggled(move |btn| {
+            let Some(this) = weak.upgrade() else { return };
+            let on = btn.is_active();
+            this.editor_state.borrow_mut().active = on;
+            this.editor_bar.revealer.set_reveal_child(on);
+            this.overlay_canvas.set_can_target(on);
+            if on {
+                this.fit();
+            }
+            this.refresh_editor_overlay();
+        });
+
+        let weak = Rc::downgrade(self);
+        self.overlay_canvas.set_draw_func(move |_, cr, vw, vh| {
+            let Some(this) = weak.upgrade() else { return };
+            let Some((ox, oy, rw, rh)) = this.rendered_image_rect(f64::from(vw), f64::from(vh)) else { return };
+            editor::draw_overlay(cr, &this.editor_state.borrow(), ox, oy, rw, rh);
+        });
+
+        let drag = gtk::GestureDrag::new();
+        let drag_start = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
+        let (weak, ds) = (Rc::downgrade(self), Rc::clone(&drag_start));
+        drag.connect_drag_begin(move |_, sx, sy| {
+            let Some(this) = weak.upgrade() else { return };
+            if !this.editor_state.borrow().active {
+                return;
+            }
+            ds.set((sx, sy));
+            if let Some((nx, ny)) = this.viewport_to_norm(sx, sy) {
+                let mut st = this.editor_state.borrow_mut();
+                let color = st.color();
+                let width = st.stroke_width();
+                match st.tool {
+                    EditTool::Pen => st.draft = Some(Annotation::Pen { points: vec![(nx, ny)], color, width }),
+                    EditTool::Arrow => {
+                        st.draft = Some(Annotation::Arrow { start: (nx, ny), end: (nx, ny), color, width });
+                    }
+                    EditTool::Rect => {
+                        st.draft =
+                            Some(Annotation::Rect { rect: NormRect { x: nx, y: ny, w: 0.0, h: 0.0 }, color, width });
+                    }
+                    EditTool::Redact => {
+                        st.draft = Some(Annotation::Redact { rect: NormRect { x: nx, y: ny, w: 0.0, h: 0.0 } });
+                    }
+                    EditTool::Crop => st.crop = Some(NormRect { x: nx, y: ny, w: 0.0, h: 0.0 }),
+                }
+                drop(st);
+                this.refresh_editor_overlay();
+            }
+        });
+
+        let (weak, ds) = (Rc::downgrade(self), Rc::clone(&drag_start));
+        drag.connect_drag_update(move |_, dx, dy| {
+            let Some(this) = weak.upgrade() else { return };
+            let (sx, sy) = ds.get();
+            let (Some((nx0, ny0)), Some((nx1, ny1))) =
+                (this.viewport_to_norm(sx, sy), this.viewport_to_norm(sx + dx, sy + dy))
+            else {
+                return;
+            };
+            let (iw, ih) = this.current_image_dims();
+            let mut st = this.editor_state.borrow_mut();
+            let aspect = st.aspect;
+            match st.tool {
+                EditTool::Pen => {
+                    if let Some(Annotation::Pen { points, .. }) = &mut st.draft {
+                        points.push((nx1, ny1));
+                    }
+                }
+                EditTool::Arrow => {
+                    if let Some(Annotation::Arrow { end, .. }) = &mut st.draft {
+                        *end = (nx1, ny1);
+                    }
+                }
+                EditTool::Rect => {
+                    if let Some(Annotation::Rect { rect, .. }) = &mut st.draft {
+                        *rect = NormRect::from_drag(nx0, ny0, nx1, ny1, editor::CropAspect::Free, iw, ih);
+                    }
+                }
+                EditTool::Redact => {
+                    if let Some(Annotation::Redact { rect }) = &mut st.draft {
+                        *rect = NormRect::from_drag(nx0, ny0, nx1, ny1, editor::CropAspect::Free, iw, ih);
+                    }
+                }
+                EditTool::Crop => {
+                    st.crop = Some(NormRect::from_drag(nx0, ny0, nx1, ny1, aspect, iw, ih));
+                }
+            }
+            drop(st);
+            this.refresh_editor_overlay();
+        });
+
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, _, _| {
+            let Some(this) = weak.upgrade() else { return };
+            let mut st = this.editor_state.borrow_mut();
+            if let Some(draft) = st.draft.take() {
+                st.push_annotation(draft);
+            }
+            drop(st);
+            this.refresh_editor_overlay();
+        });
+        self.overlay_canvas.add_controller(drag);
+    }
+
+    fn current_image_dims(&self) -> (f64, f64) {
+        self.picture
+            .paintable()
+            .map_or((0.0, 0.0), |p| (f64::from(p.intrinsic_width()), f64::from(p.intrinsic_height())))
+    }
+
+    fn rendered_image_rect(&self, vw: f64, vh: f64) -> Option<(f64, f64, f64, f64)> {
+        let (iw, ih) = self.current_image_dims();
+        if iw <= 0.0 || ih <= 0.0 {
+            return None;
+        }
+        Some(editor::image_rect_in_viewport(vw, vh, iw, ih, self.picture.zoom()))
+    }
+
+    fn viewport_to_norm(&self, vx: f64, vy: f64) -> Option<(f64, f64)> {
+        let vw = f64::from(self.overlay_canvas.width());
+        let vh = f64::from(self.overlay_canvas.height());
+        let (ox, oy, rw, rh) = self.rendered_image_rect(vw, vh)?;
+        if rw <= 0.0 || rh <= 0.0 {
+            return None;
+        }
+        Some((((vx - ox) / rw).clamp(0.0, 1.0), ((vy - oy) / rh).clamp(0.0, 1.0)))
+    }
+
+    fn refresh_editor_overlay(&self) {
+        self.editor_bar.sync(&self.editor_state.borrow());
+        self.overlay_canvas.queue_draw();
+    }
+
+    fn apply_crop(&self) {
+        let crop = self.editor_state.borrow().crop;
+        let Some(rect) = crop.filter(|r| r.is_valid()) else { return };
+        let Some(src) = self.current_pixbuf.borrow().clone() else { return };
+        let anns = self.editor_state.borrow().annotations.clone();
+        match editor::bake_pixbuf(&src, &anns, Some(rect)) {
+            Ok(baked) => {
+                let bw = baked.width();
+                let bh = baked.height();
+                let pixels = pixels_of(&baked, &baked);
+                let texture = texture_for(&pixels);
+                self.current_pixbuf.replace(Some(baked));
+                self.picture.set_paintable(Some(&texture));
+                {
+                    let mut st = self.editor_state.borrow_mut();
+                    st.clear_markup();
+                    st.dirty = true;
+                }
+                let count = self.images.borrow().len();
+                let idx = self.index.get() + 1;
+                self.subtitle.set_text(&format!("{idx} of {count}  \u{00b7}  {bw} \u{00d7} {bh}"));
+                self.fit();
+                self.refresh_editor_overlay();
+                self.show_toast(&format!("Cropped to {bw} \u{00d7} {bh}"));
+            }
+            Err(err) => self.show_toast(&err),
+        }
+    }
+
+    fn bake_current_pixbuf(&self) -> Result<Pixbuf, String> {
+        let Some(src) = self.current_pixbuf.borrow().clone() else {
+            return Err("No image loaded".to_owned());
+        };
+        let st = self.editor_state.borrow();
+        let crop = st.crop.filter(|r| r.is_valid());
+        editor::bake_pixbuf(&src, &st.annotations, crop)
+    }
+
+    fn save_edits(&self, overwrite: bool) {
+        let baked = match self.bake_current_pixbuf() {
+            Ok(pb) => pb,
+            Err(err) => {
+                self.show_toast(&err);
+                return;
+            }
+        };
+        let orig = self.path.borrow().clone();
+        let target = if overwrite { orig.clone() } else { editor::save_copy_path(&orig) };
+        match editor::save_pixbuf_atomic(&baked, &target) {
+            Ok(()) => {
+                let pixels = pixels_of(&baked, &baked);
+                let texture = texture_for(&pixels);
+                self.current_pixbuf.replace(Some(baked));
+                self.picture.set_paintable(Some(&texture));
+                self.editor_state.borrow_mut().reset_for_new_image();
+                self.refresh_editor_overlay();
+                let name = target
+                    .file_name()
+                    .map_or_else(|| target.display().to_string(), |n| n.to_string_lossy().into_owned());
+                self.show_toast(&format!("Saved {name}"));
+            }
+            Err(err) => self.show_toast(&err),
+        }
+    }
+
+    fn copy_image_to_clipboard(&self) {
+        let baked = match self.bake_current_pixbuf() {
+            Ok(pb) => pb,
+            Err(err) => {
+                self.show_toast(&err);
+                return;
+            }
+        };
+        let pixels = pixels_of(&baked, &baked);
+        let texture = texture_for(&pixels);
+        self.window.clipboard().set_texture(&texture);
+        self.show_toast("Copied image to clipboard");
+    }
+
+    fn copy_path_to_clipboard(&self) {
+        let text = self.path.borrow().to_string_lossy().into_owned();
+        self.window.clipboard().set_text(&text);
+        self.show_toast("Copied file path to clipboard");
+    }
+
+    fn show_toast(&self, msg: &str) {
+        if let Some(prev) = self.toast_timer.borrow_mut().take() {
+            prev.remove();
+        }
+        self.toast_label.set_text(msg);
+        self.toast_label.set_visible(true);
+        let weak = self.me.borrow().clone();
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(2400), move || {
+            if let Some(this) = weak.upgrade() {
+                this.toast_timer.borrow_mut().take();
+                this.toast_label.set_visible(false);
+            }
+        });
+        self.toast_timer.replace(Some(id));
+    }
+}
+
+fn build_editor_hooks(weak_slot: &Rc<RefCell<Weak<ViewerWindow>>>) -> EditorHooks {
+    let with_win = |slot: &Rc<RefCell<Weak<ViewerWindow>>>, f: fn(&ViewerWindow)| {
+        let slot = Rc::clone(slot);
+        Box::new(move || {
+            if let Some(this) = slot.borrow().upgrade() {
+                f(&this);
+            }
+        })
+    };
+    let slot_save = Rc::clone(weak_slot);
+    EditorHooks {
+        redraw: with_win(weak_slot, ViewerWindow::refresh_editor_overlay),
+        apply_crop: with_win(weak_slot, ViewerWindow::apply_crop),
+        save: Box::new(move |overwrite| {
+            if let Some(this) = slot_save.borrow().upgrade() {
+                this.save_edits(overwrite);
+            }
+        }),
+        copy_image: with_win(weak_slot, ViewerWindow::copy_image_to_clipboard),
+        copy_path: with_win(weak_slot, ViewerWindow::copy_path_to_clipboard),
+        open_editor: with_win(weak_slot, ViewerWindow::edit),
+        reveal: with_win(weak_slot, ViewerWindow::reveal),
     }
 }
