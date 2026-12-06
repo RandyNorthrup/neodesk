@@ -1188,6 +1188,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-camera"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gdk-pixbuf",
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "pango",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-core"
 version = "0.1.0-dev.0"
 dependencies = [
