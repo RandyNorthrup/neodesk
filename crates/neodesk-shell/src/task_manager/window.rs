@@ -256,6 +256,27 @@ struct Inner {
     services_list: gtk::Box,
 }
 
+fn wire_responsive_sheet(surface: &Overlay, sheet: &gtk::Box, sidebar: &gtk::Box) {
+    let sheet_for_layout = sheet.clone();
+    let sidebar_for_layout = sidebar.clone();
+    surface.window().connect_realize(move |win| {
+        if let Some(wl_surface) = win.surface() {
+            let sheet_ref = sheet_for_layout.clone();
+            let side_ref = sidebar_for_layout.clone();
+            let prev_extent = Cell::new((0_i32, 0_i32));
+            wl_surface.connect_layout(move |_, w, h| {
+                if w > 0 && h > 0 && prev_extent.get() != (w, h) {
+                    prev_extent.set((w, h));
+                    let (sw, sh) = neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 340, 320);
+                    sheet_ref.set_size_request(sw, sh);
+                    let side_w = if sw < 700 { (sw / 4).clamp(130, SIDEBAR_PX) } else { SIDEBAR_PX };
+                    side_ref.set_width_request(side_w);
+                }
+            });
+        }
+    });
+}
+
 /// The built-in Task Manager overlay.
 #[derive(Clone)]
 pub struct TaskManager {
@@ -309,6 +330,7 @@ impl TaskManager {
         right.append(&stack);
         sheet.append(&right);
         surface.set_child(&sheet);
+        wire_responsive_sheet(&surface, &sheet, &sidebar_box);
 
         let inner = Rc::new(Inner {
             surface,
