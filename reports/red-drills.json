@@ -8202,14 +8202,38 @@
       ],
       "expected": "tiled_bottom_split_ratio_and_focus_last_non_osk_window_work",
       "baseline_exit": 0,
-      "mutated_sha256": "73813f5b4c08ca9d83acbe2abd58562b256f7deeb6b540d01afcb56ca3e2fc8f",
+      "mutated_sha256": "efa0f38e14a6280a5bc9fde90e3790105baa034dfbd769e02a549ca01ac53b2e",
       "mutated_exit": 101,
       "observed": "tiled_bottom_split_ratio_and_focus_last_non_osk_window_work",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 84.1,
-      "source_revision": "e0a2689491d50aeb4d9996e8d62acc91676e72e8+uncommitted"
+      "seconds": 87.9,
+      "source_revision": "87278a64e4c191aed4f07818e364cd6e86618448+uncommitted"
+    },
+    "keyboard-direct-start-position": {
+      "name": "keyboard-direct-start-position",
+      "claim": "On-Screen Keyboard configures preserve_split and preselect before map so it opens straight to its start edge",
+      "path": "crates/neodesk-core/src/compositor/hyprland.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--lib",
+        "compositor::hyprland::tests"
+      ],
+      "expected": "osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
+      "baseline_exit": 0,
+      "mutated_sha256": "35f2a97aa1efd52b30b06663f73a35f77f8cd3732e65d043d2973aee6880a267",
+      "mutated_exit": 101,
+      "observed": "osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 7.1,
+      "source_revision": "87278a64e4c191aed4f07818e364cd6e86618448+uncommitted"
     }
   }
 }

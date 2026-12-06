@@ -441,25 +441,212 @@ impl Hyprland {
             format!("hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = \"address:{address}\" }})");
         self.expect_ok(&["dispatch", &move_cmd], "Hyprland did not move the window")
     }
+}
 
-    /// Register the idempotent Hyprland Lua window rule for NeoDesk's On-Screen Keyboard so it opens as a normal
-    /// tiled, frosted-glass workspace window (`no_initial_focus = true` so opening it does not yank focus away from
-    /// the active app, while remaining fully focusable, movable, resizable, and snappable like any normal window).
+/// Default starting position for NeoDesk's On-Screen Keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OskStartPosition {
+    /// Tiled full-width across the bottom of the active workspace (default).
+    #[default]
+    Bottom,
+    /// Tiled full-width across the top of the active workspace.
+    Top,
+    /// Tiled full-height along the left side of the active workspace.
+    Left,
+    /// Tiled full-height along the right side of the active workspace.
+    Right,
+    /// Floating window opened straight at its bottom-spanned position.
+    Floating,
+}
+
+impl OskStartPosition {
+    /// Every supported starting position in UI menu order.
+    pub const ALL: [Self; 5] = [Self::Bottom, Self::Top, Self::Left, Self::Right, Self::Floating];
+
+    /// Stable lowercase identifier for CLI, IPC, and state persistence.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bottom => "bottom",
+            Self::Top => "top",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Floating => "floating",
+        }
+    }
+
+    /// Title-Case display label shown in the On-Screen Keyboard chrome.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Bottom => "Bottom",
+            Self::Top => "Top",
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Floating => "Floating",
+        }
+    }
+
+    /// Parse a persisted or CLI position name (`bottom`, `top`, `left`, `right`, `floating`).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "bottom" => Some(Self::Bottom),
+            "top" => Some(Self::Top),
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "floating" => Some(Self::Floating),
+            _ => None,
+        }
+    }
+
+    /// Whether this starting position tiles the keyboard into the Hyprland workspace.
+    #[must_use]
+    pub const fn is_tiled(self) -> bool {
+        !matches!(self, Self::Floating)
+    }
+
+    /// Hyprland `dwindle` `preselect` direction token (`d`, `u`, `l`, `r`) for tiled positions.
+    #[must_use]
+    pub const fn preselect_dir(self) -> Option<&'static str> {
+        match self {
+            Self::Bottom => Some("d"),
+            Self::Top => Some("u"),
+            Self::Left => Some("l"),
+            Self::Right => Some("r"),
+            Self::Floating => None,
+        }
+    }
+}
+
+/// Pure calculation of Hyprland `dwindle.default_split_ratio` (in `[0.1, 1.9]`, representing `2 * first_child_fraction`)
+/// so a freshly opened tiled On-Screen Keyboard opens straight to `pos` at its target size on the very first frame.
+#[must_use]
+pub fn compute_tiled_default_split_ratio(
+    pos: OskStartPosition,
+    mon_w: i64,
+    mon_h: i64,
+    target_w: i64,
+    target_h: i64,
+) -> f64 {
+    if mon_w <= 0 || mon_h <= 0 || target_w <= 0 || target_h <= 0 {
+        return 1.0;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    match pos {
+        OskStartPosition::Bottom => {
+            // Subtract ~40 px for the top bar so workspace split ratio matches usable tiled height closely.
+            let usable_h = (mon_h - 40).max(240) as f64;
+            let frac = (target_h as f64 / usable_h).clamp(0.28, 0.48);
+            (2.0 * (1.0 - frac)).clamp(0.4, 1.6)
+        }
+        OskStartPosition::Top => {
+            let usable_h = (mon_h - 40).max(240) as f64;
+            let frac = (target_h as f64 / usable_h).clamp(0.28, 0.48);
+            (2.0 * frac).clamp(0.4, 1.6)
+        }
+        OskStartPosition::Left => {
+            let frac = (target_w as f64 / mon_w as f64).clamp(0.35, 0.50);
+            (2.0 * frac).clamp(0.4, 1.6)
+        }
+        OskStartPosition::Right => {
+            let frac = (target_w as f64 / mon_w as f64).clamp(0.35, 0.50);
+            (2.0 * (1.0 - frac)).clamp(0.4, 1.6)
+        }
+        OskStartPosition::Floating => 1.0,
+    }
+}
+
+/// Whether `geom` is already tiled at the requested `pos` edge of monitor `(mon_x, mon_y, mon_w, mon_h)`.
+#[must_use]
+pub const fn is_at_tiled_position(
+    pos: OskStartPosition,
+    geom: &WindowGeometry,
+    mon_x: i64,
+    mon_y: i64,
+    mon_w: i64,
+    mon_h: i64,
+) -> bool {
+    match pos {
+        OskStartPosition::Bottom => !geom.floating && geom.width >= (mon_w * 3) / 4 && geom.y >= mon_y + (mon_h / 3),
+        OskStartPosition::Top => !geom.floating && geom.width >= (mon_w * 3) / 4 && geom.y < mon_y + (mon_h / 3),
+        OskStartPosition::Left => !geom.floating && geom.height >= (mon_h * 2) / 3 && geom.x < mon_x + (mon_w / 3),
+        OskStartPosition::Right => !geom.floating && geom.height >= (mon_h * 2) / 3 && geom.x >= mon_x + (mon_w / 3),
+        OskStartPosition::Floating => geom.floating,
+    }
+}
+
+impl Hyprland {
+    /// Register or update the Hyprland Lua window rule for NeoDesk's On-Screen Keyboard so it opens straight into
+    /// `pos` (`float = false` for tiled edges, or `float = true` with exact `size` and `move` for `Floating`) with
+    /// `no_initial_focus = true` and `no_blur = false`.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua rule evaluation.
+    pub fn ensure_osk_window_rule_for_position(
+        &self,
+        title: &str,
+        pos: OskStartPosition,
+        float_rect: Option<(i64, i64, i64, i64)>,
+    ) -> Result<(), CompositorError> {
+        let escaped_title = escape_lua_regex(title);
+        let (sig, rule_fields) = match (pos, float_rect) {
+            (OskStartPosition::Floating, Some((x, y, w, h))) if w > 0 && h > 0 => (
+                format!("float:{x},{y},{w},{h}"),
+                format!(
+                    "float = true, no_blur = false, no_initial_focus = true, size = \"{w} {h}\", move = \"{x} {y}\""
+                ),
+            ),
+            (OskStartPosition::Floating, _) => {
+                ("float".to_owned(), "float = true, no_blur = false, no_initial_focus = true".to_owned())
+            }
+            _ => ("tiled".to_owned(), "float = false, no_blur = false, no_initial_focus = true".to_owned()),
+        };
+        let code = format!(
+            "if _G.__neodesk_osk_rule then _G.__neodesk_osk_rule:set_enabled(false) end \
+             if _G.__neodesk_osk_rule_sig ~= \"{sig}\" then \
+                 if _G.__neodesk_osk_rule_tiled then _G.__neodesk_osk_rule_tiled:set_enabled(false) end \
+                 _G.__neodesk_osk_rule_tiled = hl.window_rule({{ \
+                     name = \"neodesk-keyboard\", \
+                     match = {{ title = \"^{escaped_title}$\" }}, \
+                     {rule_fields} \
+                 }}) \
+                 _G.__neodesk_osk_rule_sig = \"{sig}\" \
+             end"
+        );
+        self.call(&["eval", &code]).map(|_| ())
+    }
+
+    /// Register the idempotent Hyprland Lua window rule for NeoDesk's On-Screen Keyboard in tiled mode.
     ///
     /// # Errors
     /// Hyprland is unavailable or rejected the Lua rule evaluation.
     pub fn ensure_osk_window_rule(&self, title: &str) -> Result<(), CompositorError> {
-        let escaped_title = escape_lua_regex(title);
-        let code = format!(
-            "if _G.__neodesk_osk_rule then _G.__neodesk_osk_rule:set_enabled(false) end \
-             if not _G.__neodesk_osk_rule_tiled then \
-             _G.__neodesk_osk_rule_tiled = hl.window_rule({{ \
-             name = \"neodesk-keyboard\", \
-             match = {{ title = \"^{escaped_title}$\" }}, \
-             float = false, no_blur = false, no_initial_focus = true \
-             }}) end"
+        self.ensure_osk_window_rule_for_position(title, OskStartPosition::Bottom, None)
+    }
+
+    /// Prepare Hyprland's `dwindle` layout BEFORE presenting the On-Screen Keyboard so it opens straight to `pos` at
+    /// `default_split_ratio` on the very first frame (never flashing on the right side first).
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua or layout dispatcher call.
+    pub fn prepare_osk_open(&self, pos: OskStartPosition, default_split_ratio: f64) -> Result<(), CompositorError> {
+        let Some(dir) = pos.preselect_dir() else {
+            return Ok(());
+        };
+        let ratio = default_split_ratio.clamp(0.4, 1.6);
+        let setup_lua = format!(
+            "if _G.__neodesk_osk_prev_preserve_split == nil then \
+                 _G.__neodesk_osk_prev_preserve_split = hl.get_config(\"dwindle.preserve_split\") or false \
+             end \
+             if _G.__neodesk_osk_prev_split_ratio == nil then \
+                 _G.__neodesk_osk_prev_split_ratio = hl.get_config(\"dwindle.default_split_ratio\") or 1.0 \
+             end \
+             hl.config({{ dwindle = {{ preserve_split = true, default_split_ratio = {ratio:.2} }} }})"
         );
-        self.call(&["eval", &code]).map(|_| ())
+        self.call(&["eval", &setup_lua])?;
+        let preselect_cmd = format!("hl.dsp.layout(\"preselect {dir}\")");
+        self.call(&["dispatch", &preselect_cmd]).map(|_| ())
     }
 
     /// Ask Hyprland's `dwindle` layout to open the next tiled window below (`d`) the currently focused window.
@@ -470,12 +657,31 @@ impl Hyprland {
         self.call(&["dispatch", "hl.dsp.layout(\"preselect d\")"]).map(|_| ())
     }
 
-    /// Restore `dwindle.preserve_split` to the value saved before tiling the On-Screen Keyboard across the bottom.
+    /// Restore `dwindle.default_split_ratio` as soon as the On-Screen Keyboard has mapped so other windows opened
+    /// while the keyboard is open keep the user's normal split ratio.
+    ///
+    /// # Errors
+    /// Hyprland is unavailable or rejected the Lua evaluation.
+    pub fn restore_dwindle_split_ratio(&self) -> Result<(), CompositorError> {
+        const LUA: &str = "\
+            if _G.__neodesk_osk_prev_split_ratio ~= nil then \
+                hl.config({ dwindle = { default_split_ratio = _G.__neodesk_osk_prev_split_ratio } }) \
+                _G.__neodesk_osk_prev_split_ratio = nil \
+            end";
+        self.call(&["eval", LUA]).map(|_| ())
+    }
+
+    /// Restore `dwindle.preserve_split` and `dwindle.default_split_ratio` to the values saved before opening the
+    /// tiled On-Screen Keyboard.
     ///
     /// # Errors
     /// Hyprland is unavailable or rejected the Lua evaluation.
     pub fn restore_dwindle_preserve_split(&self) -> Result<(), CompositorError> {
         const LUA: &str = "\
+            if _G.__neodesk_osk_prev_split_ratio ~= nil then \
+                hl.config({ dwindle = { default_split_ratio = _G.__neodesk_osk_prev_split_ratio } }) \
+                _G.__neodesk_osk_prev_split_ratio = nil \
+            end \
             if _G.__neodesk_osk_prev_preserve_split ~= nil then \
                 hl.config({ dwindle = { preserve_split = _G.__neodesk_osk_prev_preserve_split } }) \
                 _G.__neodesk_osk_prev_preserve_split = nil \
@@ -499,6 +705,64 @@ pub fn compute_bottom_split_ratio_delta(current_h: i64, target_h: i64, total_h: 
     let desired_ratio = 2.0 * (1.0 - desired_bottom_frac);
     let current_ratio = 2.0 * (1.0 - current_bottom_frac);
     (desired_ratio - current_ratio).clamp(-0.6, 0.6)
+}
+
+/// Compute the Hyprland `dwindle` `splitratio` delta for any tiled edge (`Bottom`, `Top`, `Left`, `Right`).
+#[must_use]
+pub fn compute_edge_split_ratio_delta(
+    pos: OskStartPosition,
+    geom: &WindowGeometry,
+    mon_w: i64,
+    mon_h: i64,
+    target_w: i64,
+    target_h: i64,
+) -> f64 {
+    match pos {
+        OskStartPosition::Bottom => compute_bottom_split_ratio_delta(geom.height, target_h, mon_h),
+        OskStartPosition::Top => -compute_bottom_split_ratio_delta(geom.height, target_h, mon_h),
+        OskStartPosition::Right => {
+            if geom.width <= 0 || target_w <= 0 || mon_w <= 0 {
+                return 0.0;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let (cur, tgt, tot) = (geom.width as f64, target_w as f64, mon_w as f64);
+            let desired_frac = (tgt / tot).clamp(0.35, 0.50);
+            let current_frac = (cur / tot).clamp(0.10, 0.90);
+            (2.0 * (1.0 - desired_frac) - 2.0 * (1.0 - current_frac)).clamp(-0.6, 0.6)
+        }
+        OskStartPosition::Left => {
+            if geom.width <= 0 || target_w <= 0 || mon_w <= 0 {
+                return 0.0;
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let (cur, tgt, tot) = (geom.width as f64, target_w as f64, mon_w as f64);
+            let desired_frac = (tgt / tot).clamp(0.35, 0.50);
+            let current_frac = (cur / tot).clamp(0.10, 0.90);
+            (2.0 * desired_frac - 2.0 * current_frac).clamp(-0.6, 0.6)
+        }
+        OskStartPosition::Floating => 0.0,
+    }
+}
+
+/// Target placement specification for positioning NeoDesk's On-Screen Keyboard on a Hyprland workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OskPlacementSpec {
+    /// Target starting edge or floating mode.
+    pub position: OskStartPosition,
+    /// Active monitor origin X in logical pixels.
+    pub mon_x: i64,
+    /// Active monitor origin Y in logical pixels.
+    pub mon_y: i64,
+    /// Active monitor width in logical pixels.
+    pub mon_w: i64,
+    /// Active monitor height in logical pixels.
+    pub mon_h: i64,
+    /// Preferred keyboard width in logical pixels (for Left/Right splits).
+    pub target_w: i64,
+    /// Preferred keyboard height in logical pixels (for Top/Bottom splits).
+    pub target_h: i64,
+    /// Preferred floating `(x, y, w, h)` logical rectangle (for Floating mode).
+    pub float_rect: (i64, i64, i64, i64),
 }
 
 /// Logical geometry and state of a mapped Hyprland window.
@@ -664,21 +928,19 @@ impl Hyprland {
         Ok(Some(!was_floating))
     }
 
-    /// Snap the window matching `title` into a full-width bottom tiled split on its current Hyprland workspace so all
-    /// other tiled windows on that workspace automatically resize cleanly above it, then restore focus to
-    /// `restore_focus` (if given).
+    /// Verify or snap the window matching `title` into `spec.position` (`Bottom`, `Top`, `Left`, `Right`, or
+    /// `Floating`) on its current Hyprland workspace, restoring `dwindle.default_split_ratio` as soon as the window
+    /// is mapped.
     ///
-    /// Returns `Ok(true)` once the window is mapped and tiled, or `Ok(false)` if not yet mapped.
+    /// When `prepare_osk_open` already landed the window directly at `spec.position` on the first frame, this returns
+    /// `Ok(true)` without issuing any move/split/focus dispatches.
     ///
     /// # Errors
     /// Hyprland did not answer or returned malformed JSON.
-    pub fn tile_window_bottom_by_title(
+    pub fn tile_window_to_position_by_title(
         &self,
         title: &str,
-        mon_y: i64,
-        mon_w: i64,
-        mon_h: i64,
-        target_h: i64,
+        spec: OskPlacementSpec,
         restore_focus: Option<&str>,
     ) -> Result<bool, CompositorError> {
         const ENABLE_PRESERVE: &str = "\
@@ -687,9 +949,31 @@ impl Hyprland {
             end \
             hl.config({ dwindle = { preserve_split = true } })";
 
+        let pos = spec.position;
+        let (mon_x, mon_y, mon_w, mon_h) = (spec.mon_x, spec.mon_y, spec.mon_w, spec.mon_h);
+        let (target_w, target_h) = (spec.target_w, spec.target_h);
+
         let Some(mut geom) = self.window_geometry_by_title(title)? else {
             return Ok(false);
         };
+        let _ = self.restore_dwindle_split_ratio();
+
+        if pos == OskStartPosition::Floating {
+            if !geom.floating {
+                let (fx, fy, fw, fh) = spec.float_rect;
+                let _ = self.snap_window(&geom.address, false, fx, fy, fw, fh);
+            }
+            return Ok(true);
+        }
+
+        // Fast path: preselect + default_split_ratio already opened the window straight at the target edge & size.
+        if is_at_tiled_position(pos, &geom, mon_x, mon_y, mon_w, mon_h) {
+            let delta = compute_edge_split_ratio_delta(pos, &geom, mon_w, mon_h, target_w, target_h);
+            if delta.abs() < 0.08 {
+                return Ok(true);
+            }
+        }
+
         if geom.floating {
             let float_cmd =
                 format!("hl.dsp.window.float({{ action = \"toggle\", window = \"address:{}\" }})", geom.address);
@@ -705,31 +989,41 @@ impl Hyprland {
         }
 
         let _ = self.call(&["eval", ENABLE_PRESERVE]);
-
         let focus_osk = format!("hl.dsp.focus({{ window = \"address:{}\" }})", geom.address);
         let _ = self.call(&["dispatch", &focus_osk]);
 
-        // Pull OSK to the workspace root split so it spans underneath ALL other tiled windows (not just one half).
-        if geom.width < (mon_w * 3) / 4 {
+        let needs_horizontal_span = matches!(pos, OskStartPosition::Bottom | OskStartPosition::Top);
+        let wrong_axis = |g: &WindowGeometry| {
+            if needs_horizontal_span { g.width < (mon_w * 3) / 4 } else { g.height < (mon_h * 2) / 3 }
+        };
+        let wrong_side = |g: &WindowGeometry| match pos {
+            OskStartPosition::Bottom => g.y < mon_y + (mon_h / 3),
+            OskStartPosition::Top => g.y >= mon_y + (mon_h / 3),
+            OskStartPosition::Left => g.x >= mon_x + (mon_w / 3),
+            OskStartPosition::Right => g.x < mon_x + (mon_w / 3),
+            OskStartPosition::Floating => false,
+        };
+
+        if wrong_axis(&geom) {
             let _ = self.call(&["dispatch", "hl.dsp.layout(\"movetoroot\")"]);
             if let Some(updated) = self.window_geometry_by_title(title)? {
                 geom = updated;
             }
         }
-        if geom.width < (mon_w * 3) / 4 {
+        if wrong_axis(&geom) {
             let _ = self.call(&["dispatch", "hl.dsp.layout(\"togglesplit\")"]);
             if let Some(updated) = self.window_geometry_by_title(title)? {
                 geom = updated;
             }
         }
-        if geom.y < mon_y + (mon_h / 3) {
+        if wrong_side(&geom) {
             let _ = self.call(&["dispatch", "hl.dsp.layout(\"swapsplit\")"]);
             if let Some(updated) = self.window_geometry_by_title(title)? {
                 geom = updated;
             }
         }
 
-        let delta = compute_bottom_split_ratio_delta(geom.height, target_h, mon_h);
+        let delta = compute_edge_split_ratio_delta(pos, &geom, mon_w, mon_h, target_w, target_h);
         if delta.abs() >= 0.02 {
             let ratio_cmd = format!("hl.dsp.layout(\"splitratio {delta:+.2}\")");
             let _ = self.call(&["dispatch", &ratio_cmd]);
@@ -740,6 +1034,35 @@ impl Hyprland {
             let _ = self.call(&["dispatch", &refocus]);
         }
         Ok(true)
+    }
+
+    /// Snap the window matching `title` into a full-width bottom tiled split on its current Hyprland workspace.
+    ///
+    /// # Errors
+    /// Hyprland did not answer or returned malformed JSON.
+    pub fn tile_window_bottom_by_title(
+        &self,
+        title: &str,
+        mon_y: i64,
+        mon_w: i64,
+        mon_h: i64,
+        target_h: i64,
+        restore_focus: Option<&str>,
+    ) -> Result<bool, CompositorError> {
+        self.tile_window_to_position_by_title(
+            title,
+            OskPlacementSpec {
+                position: OskStartPosition::Bottom,
+                mon_x: 0,
+                mon_y,
+                mon_w,
+                mon_h,
+                target_w: mon_w,
+                target_h,
+                float_rect: (0, mon_y + (mon_h - target_h).max(0), mon_w, target_h),
+            },
+            restore_focus,
+        )
     }
 
     fn count_other_tiled_on_workspace(&self, workspace_id: i64, self_address: &str) -> Result<usize, CompositorError> {
@@ -1293,5 +1616,69 @@ mod tests {
         assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:42:0"), Some((42, false)));
         assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:30:2"), None);
         assert_eq!(parse_osk_key_event("activewindow>>foo,bar"), None);
+    }
+
+    #[test]
+    fn osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement() {
+        const MAPPED_BOTTOM: &str = r#"[{"address": "0x55d1c0a0", "title": "NeoDesk On-Screen Keyboard", "at": [10, 478], "size": [1260, 312], "floating": false, "workspace": {"id": 1}}]"#;
+
+        assert_eq!(OskStartPosition::parse("Bottom"), Some(OskStartPosition::Bottom));
+        assert_eq!(OskStartPosition::parse("top"), Some(OskStartPosition::Top));
+        assert_eq!(OskStartPosition::parse("LEFT"), Some(OskStartPosition::Left));
+        assert_eq!(OskStartPosition::parse("right"), Some(OskStartPosition::Right));
+        assert_eq!(OskStartPosition::parse("floating"), Some(OskStartPosition::Floating));
+        assert_eq!(OskStartPosition::parse("center"), None);
+
+        // Bottom split ratio is > 1.0 (top child larger), Top split ratio is < 1.0 (top child smaller).
+        let bottom_ratio = compute_tiled_default_split_ratio(OskStartPosition::Bottom, 1280, 800, 580, 318);
+        let top_ratio = compute_tiled_default_split_ratio(OskStartPosition::Top, 1280, 800, 580, 318);
+        assert!(bottom_ratio > 1.1 && bottom_ratio < 1.25, "unexpected bottom ratio {bottom_ratio}");
+        assert!(top_ratio > 0.75 && top_ratio < 0.90, "unexpected top ratio {top_ratio}");
+
+        // prepare_osk_open enables preserve_split + default_split_ratio BEFORE preselect <dir>.
+        let (hypr, calls) = recording(vec![]);
+        assert!(hypr.prepare_osk_open(OskStartPosition::Bottom, bottom_ratio).is_ok());
+        assert!(hypr.prepare_osk_open(OskStartPosition::Top, top_ratio).is_ok());
+        assert!(
+            hypr.ensure_osk_window_rule_for_position(
+                "NeoDesk On-Screen Keyboard",
+                OskStartPosition::Floating,
+                Some((10, 472, 1260, 318))
+            )
+            .is_ok()
+        );
+        let recorded = calls.lock().unwrap();
+        assert_eq!(recorded[0][0], "eval");
+        assert!(recorded[0][1].contains("preserve_split = true"));
+        assert!(recorded[0][1].contains("default_split_ratio ="));
+        assert_eq!(recorded[1], args(&["dispatch", "hl.dsp.layout(\"preselect d\")"]));
+        assert_eq!(recorded[3], args(&["dispatch", "hl.dsp.layout(\"preselect u\")"]));
+        assert!(recorded[4][1].contains("float = true"));
+        assert!(recorded[4][1].contains("size = \"1260 318\""));
+        assert!(recorded[4][1].contains("move = \"10 472\""));
+
+        // When preselect + default_split_ratio already placed the window at the target edge & size,
+        // tile_window_to_position_by_title restores default_split_ratio and emits ZERO layout/focus moves!
+        let (hypr2, calls2) = recording(vec![("clients", MAPPED_BOTTOM)]);
+        assert_eq!(
+            hypr2.tile_window_to_position_by_title(
+                "NeoDesk On-Screen Keyboard",
+                OskPlacementSpec {
+                    position: OskStartPosition::Bottom,
+                    mon_x: 0,
+                    mon_y: 0,
+                    mon_w: 1280,
+                    mon_h: 800,
+                    target_w: 580,
+                    target_h: 318,
+                    float_rect: (10, 472, 1260, 318),
+                },
+                Some("0x55d1c0b1"),
+            ),
+            Ok(true)
+        );
+        let recorded2 = calls2.lock().unwrap();
+        assert_eq!(recorded2.len(), 2, "expected only clients query + restore_dwindle_split_ratio, got {recorded2:?}");
+        assert!(recorded2[1][1].contains("__neodesk_osk_prev_split_ratio"));
     }
 }

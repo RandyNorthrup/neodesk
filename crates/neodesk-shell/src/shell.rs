@@ -807,7 +807,10 @@ impl Surfaces {
         let surfaces = Rc::clone(self);
         let handler = self.timed(
             "keyboard",
-            move |args| surfaces.keyboard().handle_request(&text_arg(args, "action")),
+            move |args| {
+                let pos = args.get("position").and_then(Value::as_str);
+                surfaces.keyboard().handle_request(&text_arg(args, "action"), pos)
+            },
             |s| s.keyboard().window().clone(),
         );
         ("keyboard".to_owned(), handler)
@@ -846,7 +849,7 @@ impl Surfaces {
                     let _ = surfaces.snap.toggle();
                 }
                 "keyboard" => {
-                    let _ = surfaces.keyboard().handle_request("toggle");
+                    let _ = surfaces.keyboard().handle_request("toggle", None);
                 }
                 "store" => {
                     let _ = launching::spawn_here(&["neodesk-store".to_owned()]);

@@ -7,16 +7,19 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io::{ErrorKind, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use neodesk_core::compositor::Backend;
-use neodesk_core::compositor::hyprland::{Hyprland, parse_osk_key_event};
+use neodesk_core::compositor::hyprland::{
+    Hyprland, OskPlacementSpec, OskStartPosition, compute_tiled_default_split_ratio, parse_osk_key_event,
+};
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::Outputs;
 
@@ -51,6 +54,10 @@ const PLACE_POLL_MS: u64 = 25;
 const PLACE_MAX_ATTEMPTS: u32 = 24;
 /// Minimum interval between Hyprland move/resize dispatches during interactive drags (~60 Hz).
 const DRAG_THROTTLE_MS: u64 = 16;
+/// Persistent state file inside `$XDG_STATE_HOME/neodesk/` storing the default starting position.
+const STATE_FILE: &str = "keyboard.json";
+/// Outer margin around floating default placement so Hyprland gaps match tiled windows.
+const FLOAT_GAP_PX: i32 = 10;
 
 const EVDEV_BACKSPACE: u32 = 14;
 const EVDEV_RETURN: u32 = 28;
@@ -102,6 +109,22 @@ const CSS: &str = "
 }
 .neodesk-glass .neodesk-osk-chrome-btn.neodesk-osk-active,
 .neodesk-glass .neodesk-osk-chrome-btn:checked {
+  background: var(--neodesk-accent);
+  color: var(--neodesk-bg);
+  border-color: var(--neodesk-accent);
+}
+.neodesk-osk-pos-menu {
+  padding: 4px;
+}
+.neodesk-osk-pos-item {
+  min-width: 112px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.neodesk-osk-pos-item.neodesk-osk-active {
   background: var(--neodesk-accent);
   color: var(--neodesk-bg);
   border-color: var(--neodesk-accent);
@@ -356,6 +379,9 @@ struct Inner {
     layer_box: gtk::Box,
     layer_buttons: Vec<(Layer, gtk::Button)>,
     flip_button: gtk::Button,
+    position_button: gtk::MenuButton,
+    position_popover: gtk::Popover,
+    position_items: Vec<(OskStartPosition, gtk::Button)>,
     float_button: gtk::ToggleButton,
     card: FlipCard,
     keys_grid: gtk::Grid,
@@ -364,6 +390,8 @@ struct Inner {
     key_monitor: RefCell<Option<KeyMonitor>>,
     emoji_grid: gtk::FlowBox,
     recent: RefCell<RecentStore>,
+    state_dir: PathBuf,
+    start_position: Cell<OskStartPosition>,
     category: Cell<Category>,
     tone: Cell<SkinTone>,
     state: RefCell<KeyboardState>,
@@ -407,6 +435,9 @@ struct GripWidgets {
     layer_box: gtk::Box,
     layer_buttons: Vec<(Layer, gtk::Button)>,
     flip_button: gtk::Button,
+    position_button: gtk::MenuButton,
+    position_popover: gtk::Popover,
+    position_items: Vec<(OskStartPosition, gtk::Button)>,
     float_button: gtk::ToggleButton,
     dock_button: gtk::Button,
     close_button: gtk::Button,
@@ -423,7 +454,40 @@ struct EmojiFaceWidgets {
     enter_btn: gtk::Button,
 }
 
-fn build_grip_bar() -> GripWidgets {
+fn build_position_picker(
+    initial_position: OskStartPosition,
+) -> (gtk::MenuButton, gtk::Popover, Vec<(OskStartPosition, gtk::Button)>) {
+    let menu_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .css_classes(["neodesk-osk-pos-menu"])
+        .build();
+    let mut items = Vec::with_capacity(OskStartPosition::ALL.len());
+    for pos in OskStartPosition::ALL {
+        let mut classes = vec!["neodesk-osk-pos-item"];
+        if pos == initial_position {
+            classes.push("neodesk-osk-active");
+        }
+        let item =
+            gtk::Button::builder().label(pos.label()).can_focus(false).focusable(false).css_classes(classes).build();
+        item.update_property(&[gtk::accessible::Property::Label(&format!("Start Position {}", pos.label()))]);
+        menu_box.append(&item);
+        items.push((pos, item));
+    }
+    let popover = gtk::Popover::builder().child(&menu_box).autohide(true).build();
+    let button = gtk::MenuButton::builder()
+        .label(initial_position.label())
+        .popover(&popover)
+        .tooltip_text("Default Starting Position")
+        .can_focus(false)
+        .focusable(false)
+        .css_classes(["neodesk-osk-chrome-btn"])
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label("Starting Position")]);
+    (button, popover, items)
+}
+
+fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
     let grip = gtk::CenterBox::builder().hexpand(true).css_classes(["neodesk-osk-grip"]).build();
     let left_group =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).valign(gtk::Align::Center).build();
@@ -469,9 +533,11 @@ fn build_grip_bar() -> GripWidgets {
         .build();
     flip_button.update_property(&[gtk::accessible::Property::Label("Flip to Emoji Keyboard")]);
 
+    let (position_button, position_popover, position_items) = build_position_picker(initial_position);
+
     let float_button = gtk::ToggleButton::builder()
         .label("Float")
-        .active(false)
+        .active(initial_position == OskStartPosition::Floating)
         .tooltip_text("Toggle Floating or Tiled in Workspace")
         .can_focus(false)
         .focusable(false)
@@ -481,12 +547,12 @@ fn build_grip_bar() -> GripWidgets {
 
     let dock_button = gtk::Button::builder()
         .label("Dock")
-        .tooltip_text("Tile Full-Width Across Workspace Bottom")
+        .tooltip_text("Snap Keyboard to Default Starting Position")
         .can_focus(false)
         .focusable(false)
         .css_classes(["neodesk-osk-chrome-btn"])
         .build();
-    dock_button.update_property(&[gtk::accessible::Property::Label("Dock Keyboard to Bottom")]);
+    dock_button.update_property(&[gtk::accessible::Property::Label("Dock Keyboard to Default Position")]);
 
     let close_button = gtk::Button::builder()
         .icon_name("window-close-symbolic")
@@ -498,6 +564,7 @@ fn build_grip_bar() -> GripWidgets {
     close_button.update_property(&[gtk::accessible::Property::Label("Hide Keyboard")]);
 
     right_group.append(&flip_button);
+    right_group.append(&position_button);
     right_group.append(&float_button);
     right_group.append(&dock_button);
     right_group.append(&close_button);
@@ -515,6 +582,9 @@ fn build_grip_bar() -> GripWidgets {
         layer_box,
         layer_buttons,
         flip_button,
+        position_button,
+        position_popover,
+        position_items,
         float_button,
         dock_button,
         close_button,
@@ -550,7 +620,9 @@ impl OnScreenKeyboard {
             .css_classes(["neodesk-glass", "neodesk-osk-shell"])
             .build();
 
-        let grip = build_grip_bar();
+        let state_dir = dirs.state_dir();
+        let initial_position = load_start_position(&state_dir);
+        let grip = build_grip_bar(initial_position);
         shell.append(&grip.header);
 
         let keys_grid = gtk::Grid::builder()
@@ -562,7 +634,7 @@ impl OnScreenKeyboard {
             .vexpand(true)
             .build();
 
-        let recent = RecentStore::load(&dirs.state_dir());
+        let recent = RecentStore::load(&state_dir);
         let initial_cat = if recent.items().is_empty() { Category::Smileys } else { Category::Recent };
         let emoji = build_emoji_face(initial_cat);
 
@@ -583,6 +655,9 @@ impl OnScreenKeyboard {
                 layer_box: grip.layer_box,
                 layer_buttons: grip.layer_buttons,
                 flip_button: grip.flip_button,
+                position_button: grip.position_button,
+                position_popover: grip.position_popover,
+                position_items: grip.position_items,
                 float_button: grip.float_button.clone(),
                 card,
                 keys_grid,
@@ -591,6 +666,8 @@ impl OnScreenKeyboard {
                 key_monitor: RefCell::new(None),
                 emoji_grid: emoji.grid,
                 recent: RefCell::new(recent),
+                state_dir,
+                start_position: Cell::new(initial_position),
                 category: Cell::new(initial_cat),
                 tone: Cell::new(SkinTone::Default),
                 state: RefCell::new(KeyboardState::default()),
@@ -649,17 +726,69 @@ impl OnScreenKeyboard {
         target_emoji
     }
 
-    /// Snap the keyboard window back into a full-width bottom tiled split on the active workspace.
+    /// Configured default starting position (`Bottom`, `Top`, `Left`, `Right`, or `Floating`).
+    #[must_use]
+    pub fn start_position(&self) -> OskStartPosition {
+        self.inner.start_position.get()
+    }
+
+    /// Persist a new default starting position and, if currently open, snap straight into it.
+    pub fn set_start_position(&self, pos: OskStartPosition) {
+        self.inner.start_position.set(pos);
+        save_start_position(&self.inner.state_dir, pos);
+        self.inner.position_button.set_label(pos.label());
+        for &(item_pos, ref btn) in &self.inner.position_items {
+            if item_pos == pos {
+                btn.add_css_class("neodesk-osk-active");
+            } else {
+                btn.remove_css_class("neodesk-osk-active");
+            }
+        }
+        self.inner.status_label.set_label(&format!("Default: {}", pos.label()));
+        let spec = self.placement_spec(pos);
+        let hypr = Hyprland::default();
+        let _ = hypr.ensure_osk_window_rule_for_position(TITLE, pos, Some(spec.float_rect));
+        if self.inner.shown.get() {
+            self.set_float_button_state(pos == OskStartPosition::Floating);
+            self.schedule_placement(pos);
+        }
+    }
+
+    /// Snap the keyboard window back to the user's configured default starting position.
+    pub fn dock_to_default_position(&self) {
+        let pos = self.start_position();
+        self.set_float_button_state(pos == OskStartPosition::Floating);
+        self.schedule_placement(pos);
+        self.inner.status_label.set_label(&format!("Docked: {}", pos.label()));
+    }
+
+    /// Snap the keyboard window back to its configured starting position.
     pub fn dock_to_bottom(&self) {
-        self.set_float_button_state(false);
-        self.schedule_tiled_bottom_placement();
-        self.inner.status_label.set_label("Tiled Across Bottom");
+        self.dock_to_default_position();
     }
 
     fn set_float_button_state(&self, floating: bool) {
         self.inner.suppress_float_toggle.set(true);
         self.inner.float_button.set_active(floating);
         self.inner.suppress_float_toggle.set(false);
+    }
+
+    fn placement_spec(&self, pos: OskStartPosition) -> OskPlacementSpec {
+        let (mon_x, mon_y, mon_w, mon_h) = active_monitor_rect(self.inner.outputs.as_ref());
+        let (bot_x, bot_y, bot_w, bot_h) = default_bottom_rect(mon_x, mon_y, mon_w, mon_h);
+        let float_w = (bot_w - FLOAT_GAP_PX * 2).max(MIN_WIDTH);
+        let float_x = bot_x + ((bot_w - float_w) / 2).max(0);
+        let float_y = (bot_y - FLOAT_GAP_PX).max(mon_y);
+        OskPlacementSpec {
+            position: pos,
+            mon_x: i64::from(mon_x),
+            mon_y: i64::from(mon_y),
+            mon_w: i64::from(mon_w),
+            mon_h: i64::from(mon_h),
+            target_w: i64::from(MIN_WIDTH),
+            target_h: i64::from(bot_h),
+            float_rect: (i64::from(float_x), i64::from(float_y), i64::from(float_w), i64::from(bot_h)),
+        }
     }
 
     /// Toggle visibility, returning whether the keyboard is now open.
@@ -674,15 +803,19 @@ impl OnScreenKeyboard {
         }
     }
 
-    /// Show the on-screen keyboard tiled across the bottom of the active workspace and connect virtual input.
+    /// Show the on-screen keyboard directly at the user's configured default starting position and connect virtual input.
     pub fn open(&self) {
         self.cancel_placement();
+        let pos = self.start_position();
+        let spec = self.placement_spec(pos);
         let hypr = Hyprland::default();
         if let Ok(Some(addr)) = hypr.active_non_title_window(TITLE) {
             self.inner.last_target_addr.replace(Some(addr));
         }
-        let _ = hypr.ensure_osk_window_rule(TITLE);
-        let _ = hypr.preselect_split_down();
+        let default_ratio =
+            compute_tiled_default_split_ratio(pos, spec.mon_w, spec.mon_h, spec.target_w, spec.target_h);
+        let _ = hypr.ensure_osk_window_rule_for_position(TITLE, pos, Some(spec.float_rect));
+        let _ = hypr.prepare_osk_open(pos, default_ratio);
         if self.inner.vkb.borrow().is_none() {
             match VirtualKeyboard::connect() {
                 Ok(vkb) => {
@@ -694,14 +827,27 @@ impl OnScreenKeyboard {
                 }
             }
         }
-        let (_, _, w, h) = active_bottom_rect(self.inner.outputs.as_ref());
-        self.inner.window.set_default_size(w, h);
-        self.set_float_button_state(false);
+        let (init_w, init_h) = match pos {
+            OskStartPosition::Left | OskStartPosition::Right => (
+                i32::try_from(spec.target_w).unwrap_or(MIN_WIDTH),
+                i32::try_from(spec.mon_h).unwrap_or(FALLBACK_MONITOR_H),
+            ),
+            OskStartPosition::Floating => (
+                i32::try_from(spec.float_rect.2).unwrap_or(FALLBACK_MONITOR_W),
+                i32::try_from(spec.float_rect.3).unwrap_or(DEFAULT_HEIGHT),
+            ),
+            OskStartPosition::Bottom | OskStartPosition::Top => (
+                i32::try_from(spec.mon_w).unwrap_or(FALLBACK_MONITOR_W),
+                i32::try_from(spec.target_h).unwrap_or(DEFAULT_HEIGHT),
+            ),
+        };
+        self.inner.window.set_default_size(init_w, init_h);
+        self.set_float_button_state(pos == OskStartPosition::Floating);
         self.rebuild_keys();
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
-        self.schedule_tiled_bottom_placement();
+        self.schedule_placement(pos);
         self.start_physical_key_monitor();
     }
 
@@ -830,23 +976,13 @@ impl OnScreenKeyboard {
         }
     }
 
-    /// Reliably tile the Hyprland window across the bottom of the active workspace once mapped so all other tiled
-    /// windows on the workspace resize cleanly above it, then restore focus to the previous active app.
-    fn schedule_tiled_bottom_placement(&self) {
+    /// Verify the Hyprland window landed cleanly at `pos` once mapped, immediately restoring `default_split_ratio`
+    /// and falling back to root-split adjustment only if needed (e.g. multi-window workspaces or live docking).
+    fn schedule_placement(&self, pos: OskStartPosition) {
         self.cancel_placement();
-        let (_, mon_y, mon_w, mon_h) = active_monitor_rect(self.inner.outputs.as_ref());
-        let (_, _, _, target_h) = default_bottom_rect(0, mon_y, mon_w, mon_h);
+        let spec = self.placement_spec(pos);
         let prev = self.inner.last_target_addr.borrow().clone();
-        let hypr = Hyprland::default();
-        if hypr.tile_window_bottom_by_title(
-            TITLE,
-            i64::from(mon_y),
-            i64::from(mon_w),
-            i64::from(mon_h),
-            i64::from(target_h),
-            prev.as_deref(),
-        ) == Ok(true)
-        {
+        if Hyprland::default().tile_window_to_position_by_title(TITLE, spec, prev.as_deref()) == Ok(true) {
             return;
         }
         let weak = Rc::downgrade(&self.inner);
@@ -863,15 +999,12 @@ impl OnScreenKeyboard {
             let next = attempts.get() + 1;
             attempts.set(next);
             let prev_now = this.inner.last_target_addr.borrow().clone();
-            let placed = Hyprland::default().tile_window_bottom_by_title(
-                TITLE,
-                i64::from(mon_y),
-                i64::from(mon_w),
-                i64::from(mon_h),
-                i64::from(target_h),
-                prev_now.as_deref(),
-            ) == Ok(true);
+            let placed =
+                Hyprland::default().tile_window_to_position_by_title(TITLE, spec, prev_now.as_deref()) == Ok(true);
             if placed || next >= PLACE_MAX_ATTEMPTS {
+                if !placed {
+                    let _ = Hyprland::default().restore_dwindle_split_ratio();
+                }
                 let _ = this.inner.place_timer.borrow_mut().take();
                 return glib::ControlFlow::Break;
             }
@@ -886,11 +1019,11 @@ impl OnScreenKeyboard {
         &self.inner.window
     }
 
-    /// Handle a warm-socket `keyboard` request (`toggle`, `open`, `close`, `flip`, `emoji`, `dock`).
+    /// Handle a warm-socket `keyboard` request (`toggle`, `open`, `close`, `flip`, `emoji`, `dock`, `position`).
     ///
     /// # Errors
-    /// Returns an error if the action is unknown.
-    pub fn handle_request(&self, action: &str) -> Result<serde_json::Value, String> {
+    /// Returns an error if the action or position value is unknown.
+    pub fn handle_request(&self, action: &str, position: Option<&str>) -> Result<serde_json::Value, String> {
         match action {
             "" | "toggle" => Ok(serde_json::json!({"open": self.toggle(), "emoji": self.showing_emoji()})),
             "open" => {
@@ -921,11 +1054,27 @@ impl OnScreenKeyboard {
                 if !self.inner.shown.get() {
                     self.open();
                 }
-                self.dock_to_bottom();
+                self.dock_to_default_position();
                 Ok(serde_json::json!({"open": true, "docked": true}))
             }
+            "position" => {
+                if let Some(raw) = position.filter(|s| !s.trim().is_empty()) {
+                    let parsed = OskStartPosition::parse(raw).ok_or_else(|| {
+                        format!(
+                            "keyboard: unknown position {} (bottom, top, left, right, floating)",
+                            neodesk_core::pyrepr::string(raw)
+                        )
+                    })?;
+                    self.set_start_position(parsed);
+                }
+                Ok(serde_json::json!({
+                    "open": self.inner.shown.get(),
+                    "emoji": self.showing_emoji(),
+                    "position": self.start_position().as_str(),
+                }))
+            }
             other => Err(format!(
-                "keyboard: unknown action {} (toggle, open, close, flip, emoji, dock)",
+                "keyboard: unknown action {} (toggle, open, close, flip, emoji, dock, position)",
                 neodesk_core::pyrepr::string(other)
             )),
         }
@@ -1122,6 +1271,16 @@ impl OnScreenKeyboard {
             });
         });
 
+        for &(pos, ref btn) in &self.inner.position_items {
+            let weak = Rc::downgrade(&self.inner);
+            btn.connect_clicked(move |_| {
+                Self::with(&weak, |this| {
+                    this.inner.position_popover.popdown();
+                    this.set_start_position(pos);
+                });
+            });
+        }
+
         let weak = Rc::downgrade(&self.inner);
         float_button.connect_toggled(move |btn| {
             let want_float = btn.is_active();
@@ -1137,7 +1296,12 @@ impl OnScreenKeyboard {
                     if now_floating {
                         this.inner.status_label.set_label("Floating Window");
                     } else {
-                        this.schedule_tiled_bottom_placement();
+                        let tiled_pos = if this.start_position().is_tiled() {
+                            this.start_position()
+                        } else {
+                            OskStartPosition::Bottom
+                        };
+                        this.schedule_placement(tiled_pos);
                         this.inner.status_label.set_label("Tiled in Workspace");
                     }
                 } else {
@@ -1653,9 +1817,45 @@ fn hyprland_socket2_path() -> Option<PathBuf> {
     Some(PathBuf::from(runtime).join("hypr").join(sig).join(".socket2.sock"))
 }
 
+fn load_start_position(state_dir: &Path) -> OskStartPosition {
+    let path = state_dir.join(STATE_FILE);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return OskStartPosition::Bottom;
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        glib::g_warning!("neodesk-shell", "ignoring malformed keyboard state file {}", path.display());
+        return OskStartPosition::Bottom;
+    };
+    let Some(name) = parsed.get("start_position").and_then(serde_json::Value::as_str) else {
+        return OskStartPosition::Bottom;
+    };
+    OskStartPosition::parse(name).unwrap_or_else(|| {
+        glib::g_warning!("neodesk-shell", "ignoring unknown keyboard start_position {name:?}");
+        OskStartPosition::Bottom
+    })
+}
+
+fn save_start_position(state_dir: &Path, pos: OskStartPosition) {
+    if let Err(err) = fs::create_dir_all(state_dir) {
+        glib::g_warning!("neodesk-shell", "could not create keyboard state dir {}: {err}", state_dir.display());
+        return;
+    }
+    let path = state_dir.join(STATE_FILE);
+    let tmp = state_dir.join(format!("{STATE_FILE}.tmp"));
+    let payload = format!("{{\"start_position\":\"{}\"}}\n", pos.as_str());
+    if let Err(err) = fs::write(&tmp, payload).and_then(|()| fs::rename(&tmp, &path)) {
+        let _ = fs::remove_file(&tmp);
+        glib::g_warning!("neodesk-shell", "could not persist keyboard start_position to {}: {err}", path.display());
+    }
+}
+
 fn is_inside_button(root: &impl IsA<gtk::Widget>, x: f64, y: f64) -> bool {
-    root.pick(x, y, gtk::PickFlags::DEFAULT)
-        .is_some_and(|w| w.is::<gtk::Button>() || w.ancestor(gtk::Button::static_type()).is_some())
+    root.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(|w| {
+        w.is::<gtk::Button>()
+            || w.is::<gtk::MenuButton>()
+            || w.ancestor(gtk::Button::static_type()).is_some()
+            || w.ancestor(gtk::MenuButton::static_type()).is_some()
+    })
 }
 
 fn active_monitor_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
@@ -1746,5 +1946,23 @@ mod tests {
             compute_resize_rect(gtk::gdk::SurfaceEdge::SouthEast, 50, 100, 700, 300, 120, 60),
             (50, 100, 820, 360)
         );
+    }
+
+    #[test]
+    fn start_position_persists_round_trip_and_falls_back_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(load_start_position(tmp.path()), OskStartPosition::Bottom);
+
+        for pos in OskStartPosition::ALL {
+            save_start_position(tmp.path(), pos);
+            assert_eq!(load_start_position(tmp.path()), pos);
+        }
+
+        // Malformed JSON or unknown position falls back safely to Bottom.
+        fs::write(tmp.path().join(STATE_FILE), "{not json").unwrap();
+        assert_eq!(load_start_position(tmp.path()), OskStartPosition::Bottom);
+
+        fs::write(tmp.path().join(STATE_FILE), r#"{"start_position":"diagonal"}"#).unwrap();
+        assert_eq!(load_start_position(tmp.path()), OskStartPosition::Bottom);
     }
 }

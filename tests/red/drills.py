@@ -3920,6 +3920,15 @@ DRILLS = [
         r"tiled_bottom_split_ratio_and_focus_last_non_osk_window_work",
     ),
     Drill(
+        "keyboard-direct-start-position",
+        "On-Screen Keyboard configures preserve_split and preselect before map so it opens straight to its start edge",
+        "crates/neodesk-core/src/compositor/hyprland.rs",
+        '        let preselect_cmd = format!("hl.dsp.layout(\\"preselect {dir}\\")");',
+        '        let _ = dir;\n        let preselect_cmd = "hl.dsp.layout(\\"preselect r\\")".to_owned();',
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "compositor::hyprland::tests"),
+        r"osk_start_position_pre_map_setup_and_fast_path_avoid_post_open_movement",
+    ),
+    Drill(
         "device-name-title-case",
         "device name formatter applies Title Case while preserving acronyms and mixed-case model IDs",
         "crates/neodesk-core/src/text.rs",

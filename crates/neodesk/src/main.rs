@@ -41,7 +41,8 @@ const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window"
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
-const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "flip", "emoji", "dock"];
+const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "flip", "emoji", "dock", "position"];
+const KEYBOARD_POSITIONS: &[&str] = &["bottom", "top", "left", "right", "floating"];
 const SNAP_ACTIONS: &[&str] = &[
     "toggle",
     "open",
@@ -172,6 +173,9 @@ fn parse(args: &[String]) -> Option<Native> {
         }
 
         ["keyboard"] => Native::Surface(Request::new("keyboard").with("action", "toggle")),
+        ["keyboard", "position", pos] => Native::Surface(
+            Request::new("keyboard").with("action", "position").with("position", one_of(pos, KEYBOARD_POSITIONS)?),
+        ),
         ["keyboard", action] => {
             Native::Surface(Request::new("keyboard").with("action", one_of(action, KEYBOARD_ACTIONS)?))
         }
@@ -637,6 +641,11 @@ mod tests {
             parse(&words("keyboard close")),
             Some(Native::Surface(Request::new("keyboard").with("action", "close")))
         );
+        assert_eq!(
+            parse(&words("keyboard position top")),
+            Some(Native::Surface(Request::new("keyboard").with("action", "position").with("position", "top")))
+        );
+        assert_eq!(parse(&words("keyboard position invalid")), None);
         assert_eq!(
             parse(&words("launcher open the pod bay")),
             Some(Native::Surface(Request::new("launcher").with("query", "open the pod bay")))

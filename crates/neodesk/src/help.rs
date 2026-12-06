@@ -83,7 +83,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk clipboard [-h] [toggle|open|close|clear|clear-all|list|copy TEXT...]\n\nOpen or manage Wayland Clipboard History."
         }
         "keyboard" => {
-            "usage: neodesk keyboard [-h] [toggle|open|close|flip|emoji|dock]\n\nToggle or control the resizable Wayland On-Screen Keyboard (Super+Ctrl+K)."
+            "usage: neodesk keyboard [-h] [toggle|open|close|flip|emoji|dock|position [bottom|top|left|right|floating]]\n\nToggle or control the resizable Wayland On-Screen Keyboard (Super+Ctrl+K)."
         }
         "notifications" => {
             "usage: neodesk notifications [-h] [state|dnd-on|dnd-off|dnd-toggle|dismiss-all|clear|restore]\n\nInspect or control NeoDesk's native notification daemon."

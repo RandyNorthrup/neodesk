@@ -47,6 +47,21 @@ def test_on_screen_keyboard_opens_switches_layers_flips_emoji_and_hides(tmp_path
         assert shell.showing("Dock", "button")
         assert shell.showing("Float", "toggle button")
 
+        # Persisted default starting position can be queried, updated, and rejects invalid values.
+        assert shell.request("keyboard", action="position") == {"open": True, "emoji": False, "position": "bottom"}
+        assert shell.request("keyboard", action="position", position="top") == {
+            "open": True,
+            "emoji": False,
+            "position": "top",
+        }
+        assert shell.request("keyboard", action="position", position="bottom") == {
+            "open": True,
+            "emoji": False,
+            "position": "bottom",
+        }
+        with pytest.raises(ipc.RemoteError, match="unknown position"):
+            shell.request("keyboard", action="position", position="diagonal")
+
         # Toggle Shift and verify lowercase 'q' becomes uppercase 'Q'.
         assert shell.act("⇧ Shift", "button")
         assert wait_for(lambda: bool(shell.showing("Q", "button")))
