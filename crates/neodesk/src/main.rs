@@ -26,7 +26,7 @@ use neodesk_core::theme::{apply as theme_apply, model as theme_model};
 use neodesk_core::{config, launching, pyrepr};
 use serde_json::Value;
 
-const VERSION: &str = "0.1.0.dev0"; // as the Python package reports it
+const VERSION: &str = "0.1.0"; // as the Python package reports it
 const EXIT_OK: u8 = 0;
 const EXIT_FAILED: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -930,8 +930,8 @@ mod tests {
 
     #[test]
     fn values_print_as_python_prints_them() {
-        let pong = serde_json::json!({"pid": 12, "version": "0.1.0.dev0"});
-        assert_eq!(pyrepr::printed(&pong), "{'pid': 12, 'version': '0.1.0.dev0'}");
+        let pong = serde_json::json!({"pid": 12, "version": "0.1.0"});
+        assert_eq!(pyrepr::printed(&pong), "{'pid': 12, 'version': '0.1.0'}");
         assert_eq!(pyrepr::json(&serde_json::json!(51.0)), "51.0");
         assert_eq!(pyrepr::printed(&serde_json::json!("rebuilding")), "rebuilding");
         assert_eq!(pyrepr::json(&serde_json::json!(null)), "None");

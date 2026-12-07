@@ -5,7 +5,7 @@
 | Status | Confirmed |
 | Product owner | Randy Northrup (GitHub: RandyNorthrup) |
 | Technical owner | Randy Northrup; implementation by the coding agent under owner review |
-| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace; everything in v0.1.0, fully implemented and polished) |
+| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace; everything in v0.1.0, fully implemented and polished); expanded 2026-12-07 (full pure-Rust 25-crate desktop suite: Camera, Media Player, PDF Preview + Markup, Text Editor, PTY Terminal, full XDG Portals, event-driven Privacy Dots, Disks/SMART, Security Posture, Accessibility Magnifier & Keyboard Assists, zero-idle-CPU hardening) |
 | Decision authority | Randy Northrup resolves scope, security and release conflicts |
 
 ## Executive contract
@@ -42,6 +42,7 @@
     **screenshot and screen-recording tool**, an **emoji picker**, a **colour picker** and an **on-screen keyboard**.
     The first five recreate what the owner has today, exactly; the other six have no existing look, so each one's
     design is agreed with the owner before it is built;
+  - **native desktop apps, portals & enterprise diagnostics** (owner, 2026-12-06/07: "all of it get started", with performance and resource preservation as a top priority): **Image & PDF Preview** with inline markup/crop/share (`neodesk-view`), **Camera & Photo Booth** (`neodesk-camera`), **Media Player** (`neodesk-player`), **Text & Codepad Editor** (`neodesk-edit`), **Frosted-Glass PTY Terminal** (`neodesk-terminal`), **Notes** (`neodesk-notes`), **Calculator** (`neodesk-calculator`), **App Store** (`neodesk-store`), **First-Run Setup Wizard** (`neodesk-setup`), full **XDG Desktop Portals** (`FileChooser`, `Settings` v2, `Inhibit` v3, `Screenshot` v2), **event-driven `inotify` mic/camera privacy indicators**, **solar Night Light** & **DDC/CI external monitor brightness**, **File Explorer AQS search & virtual archive inspection**, on-demand **Disks/SMART/Snapshots** and **Security/Firewall posture**, and **Accessibility** screen magnifier + Sticky/Slow/Bounce keys — all engineered for ~0% idle CPU and minimal RSS;
   - one config file for all of it.
 - **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
   - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);

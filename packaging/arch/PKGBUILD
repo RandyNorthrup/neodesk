@@ -1,6 +1,6 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
-pkgver=0.1.0.dev0
+pkgver=0.1.0
 pkgrel=1
 pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and Settings"
 arch=('x86_64')

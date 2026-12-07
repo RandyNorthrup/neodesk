@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "gtk4-session-lock"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "glib",
  "gtk4",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "neodesk-core",
  "serde_json",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-bar"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "cairo-rs",
  "enumflags2",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-calculator"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1190,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-camera"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gdk-pixbuf",
  "gio",
@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-core"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "fancy-regex",
  "gio",
@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-edit"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-explorer"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "futures-channel",
  "futures-util",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-explorer-core"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "gio-unix",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-greeter"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1284,7 +1284,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-helper"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "neodesk-core",
  "tempfile",
@@ -1292,7 +1292,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-indexer"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "indexmap",
  "inotify",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-lock"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "futures-channel",
  "futures-util",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-notes"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1334,14 +1334,14 @@ dependencies = [
 
 [[package]]
 name = "neodesk-pam"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "neodesk-player"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-services"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "futures-channel",
  "futures-util",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-setup"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1393,7 +1393,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-shell"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "fancy-regex",
@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-store"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "neodesk-terminal"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "cairo-rs",
  "futures-channel",
@@ -1459,11 +1459,11 @@ dependencies = [
 
 [[package]]
 name = "neodesk-test-glass"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 
 [[package]]
 name = "neodesk-view"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "cairo-rs",
  "futures-channel",
@@ -2264,7 +2264,7 @@ dependencies = [
 
 [[package]]
 name = "wp"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio",
  "glib",
@@ -2273,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "wp-sys"
-version = "0.1.0-dev.0"
+version = "0.1.0"
 dependencies = [
  "gio-sys",
  "glib-sys",

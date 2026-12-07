@@ -55,7 +55,7 @@ use crate::ui::warmup;
 use crate::wallpaper::Wallpaper;
 
 /// What `ping` reports as the version (the Python package's, which both implementations share).
-pub const VERSION: &str = "0.1.0.dev0";
+pub const VERSION: &str = "0.1.0";
 /// The dock key: a tap of Super opens the dock.
 pub const WAKE_KEYS: &str = "SUPER + SUPER_L";
 /// What the dock key runs.

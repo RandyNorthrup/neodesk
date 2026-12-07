@@ -1,6 +1,6 @@
 [project]
 name = "neodesk"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and a complete Settings app"
 readme = "README.md"
 license = "MIT"
