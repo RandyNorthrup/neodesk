@@ -79,11 +79,11 @@ impl UpdatesBackend for ArchUpdatesBackend {
     }
 
     fn launch_upgrade(&self) -> Res<String> {
-        Command::new("kitty")
-            .args(["--title", "NeoDesk System Update", "-e", "sudo", "pacman", "-Syu"])
-            .spawn()
-            .map_err(|err| SettingError(format!("could not open terminal for system upgrade: {err}")))?;
-        Ok("Opened terminal to run system update".to_owned())
+        let argv = ["neodesk-terminal", "-e", "sudo", "pacman", "-Syu"].map(str::to_owned);
+        neodesk_core::launching::spawn_here(&argv)
+            .or_else(|_| Command::new("neodesk-terminal").args(["-e", "sudo", "pacman", "-Syu"]).spawn().map(|_| ()))
+            .map_err(|err| SettingError(format!("could not open NeoDesk Terminal for system upgrade: {err}")))?;
+        Ok("Opened NeoDesk Terminal to run system update".to_owned())
     }
 }
 

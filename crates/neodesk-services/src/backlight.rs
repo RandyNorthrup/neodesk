@@ -105,49 +105,85 @@ impl<B: Bus> Backlight<B> {
     }
 
     /// The level in percent (None: no adjustable light).
+    ///
+    /// On desktop PCs without an internal laptop `/sys/class/backlight`, falls through automatically to DDC/CI
+    /// hardware brightness on the first external monitor (`crate::ddc`).
     #[must_use]
     pub fn percent(&self) -> Option<i64> {
-        let (now, top) = levels(&self.device()?).ok()?;
-        Some(percent_of(now, top))
+        if let Some(device) = self.device() {
+            let (now, top) = levels(&device).ok()?;
+            return Some(percent_of(now, top));
+        }
+        if self.uses_ddc() {
+            let monitors = crate::ddc::list_displays().ok()?;
+            let first = monitors.first()?;
+            let pct = crate::ddc::get_brightness(first.display_num).ok()?;
+            return Some(i64::from(pct));
+        }
+        None
     }
 
-    /// Move the light `steps` steps (see [`stepped`]) through logind; the level in percent afterwards.
+    /// Move the light `steps` steps (see [`stepped`]) through logind (or DDC/CI on external desktop monitors); the
+    /// level in percent afterwards.
     ///
     /// The level is read back from the device after the change, so it is what the light is now.
     ///
     /// # Errors
-    /// There is no adjustable light, it cannot be read, or logind did not change it.
+    /// There is no adjustable light, it cannot be read, or logind/DDC did not change it.
     pub fn step(&self, steps: i64, step_percent: i64, lowest: i64) -> Result<i64, BacklightError> {
-        let device = self.device().ok_or_else(|| BacklightError("this light cannot be adjusted".to_owned()))?;
-        let (mut now, mut top) = levels(&device)?;
-        let value = stepped(now, top, steps, step_percent, lowest);
-        if value != now {
-            self.set_raw(&device, value)?;
-            (now, top) = levels(&device)?;
+        if let Some(device) = self.device() {
+            let (mut now, mut top) = levels(&device)?;
+            let value = stepped(now, top, steps, step_percent, lowest);
+            if value != now {
+                self.set_raw(&device, value)?;
+                (now, top) = levels(&device)?;
+            }
+            return Ok(percent_of(now, top));
         }
-        Ok(percent_of(now, top))
+        if self.uses_ddc() {
+            let monitors = crate::ddc::list_displays().map_err(BacklightError)?;
+            let first = monitors.first().ok_or_else(|| BacklightError("this light cannot be adjusted".to_owned()))?;
+            let current = i64::from(crate::ddc::get_brightness(first.display_num).map_err(BacklightError)?);
+            let next = (current + steps * step_percent).clamp(self.minimum.max(lowest), PERCENT);
+            let next_u8 = u8::try_from(next).unwrap_or(100);
+            crate::ddc::set_brightness(first.display_num, next_u8).map_err(BacklightError)?;
+            return Ok(i64::from(next_u8));
+        }
+        Err(BacklightError("this light cannot be adjusted".to_owned()))
     }
 
-    /// Set the level through logind's `SetBrightness`.
+    /// Set the level through logind's `SetBrightness` (or DDC/CI on external desktop monitors).
     ///
     /// # Errors
-    /// There is no adjustable light, the level is out of range, or logind did not change it.
+    /// There is no adjustable light, the level is out of range, or logind/DDC did not change it.
     pub fn set_percent(&self, percent: f64) -> Result<(), BacklightError> {
-        let device = self.device().ok_or_else(|| BacklightError("this light cannot be adjusted".to_owned()))?;
         #[allow(clippy::cast_precision_loss)] // 0 to 100
         if !(self.minimum as f64 <= percent && percent <= PERCENT as f64) {
             return Err(BacklightError(format!("the level is {} to {PERCENT} %", self.minimum)));
         }
-        let top: i64 = fs::read_to_string(device.join("max_brightness"))
-            .ok()
-            .and_then(|t| t.trim().parse().ok())
-            .ok_or_else(|| BacklightError(format!("{} could not be read", name(&device))))?;
-        #[allow(clippy::cast_precision_loss)] // raw levels are small
-        let mut value = round_half_even(top as f64 * percent / PERCENT as f64);
-        if self.minimum != 0 {
-            value = value.max(1);
+        if let Some(device) = self.device() {
+            let top: i64 = fs::read_to_string(device.join("max_brightness"))
+                .ok()
+                .and_then(|t| t.trim().parse().ok())
+                .ok_or_else(|| BacklightError(format!("{} could not be read", name(&device))))?;
+            #[allow(clippy::cast_precision_loss)] // raw levels are small
+            let mut value = round_half_even(top as f64 * percent / PERCENT as f64);
+            if self.minimum != 0 {
+                value = value.max(1);
+            }
+            return self.set_raw(&device, value);
         }
-        self.set_raw(&device, value)
+        if self.uses_ddc() {
+            let monitors = crate::ddc::list_displays().map_err(BacklightError)?;
+            let first = monitors.first().ok_or_else(|| BacklightError("this light cannot be adjusted".to_owned()))?;
+            let pct_u8 = u8::try_from(round_half_even(percent).clamp(0, PERCENT)).unwrap_or(100);
+            return crate::ddc::set_brightness(first.display_num, pct_u8).map_err(BacklightError);
+        }
+        Err(BacklightError("this light cannot be adjusted".to_owned()))
+    }
+
+    fn uses_ddc(&self) -> bool {
+        self.subsystem == "backlight" && self.root == Path::new(SCREENS)
     }
 
     fn set_raw(&self, device: &Path, value: i64) -> Result<(), BacklightError> {

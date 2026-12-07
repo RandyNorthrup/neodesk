@@ -10,7 +10,7 @@ from tests.ui.shell_goldens import CONFIG
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-EXPECTED_TABS = ("Processes", "Performance", "Startup Apps", "Users", "Details", "Services")
+EXPECTED_TABS = ("Processes", "Performance", "Startup Apps", "Users", "Details", "Services", "Health & Security")
 
 
 def test_task_manager_opens_switches_all_six_tabs_and_closes_on_escape(tmp_path: Path) -> None:
@@ -42,6 +42,9 @@ def test_task_manager_opens_switches_all_six_tabs_and_closes_on_escape(tmp_path:
         assert shell.request("task-manager", tab="services") == {"open": True}
         assert wait_for(lambda: bool(shell.showing("User Services", "button")))
         assert shell.showing("System Services", "button")
+
+        assert shell.request("task-manager", tab="health") == {"open": True}
+        assert wait_for(lambda: bool(shell.showing("Health, Disks & Security", "label")))
 
         # Unknown tab is refused cleanly without closing the overlay.
         with pytest.raises(ipc.RemoteError, match="unknown tab"):

@@ -243,5 +243,6 @@ fn main() -> ExitCode {
         gio::bus_unown_name(id);
     }
     drop(listening);
+    icons::shutdown();
     if status == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

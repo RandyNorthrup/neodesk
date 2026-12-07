@@ -857,6 +857,26 @@ impl Surfaces {
                 "lock" => {
                     let _ = launching::spawn_here(&["neodesk-lock".to_owned()]);
                 }
+                "terminal" => {
+                    let _ = launching::spawn_here(&["neodesk-terminal".to_owned()]);
+                }
+                "edit" => {
+                    let _ = launching::spawn_here(&["neodesk-edit".to_owned()]);
+                }
+                "camera" => {
+                    let _ = launching::spawn_here(&["neodesk-camera".to_owned()]);
+                }
+                "player" => {
+                    let _ = launching::spawn_here(&["neodesk-player".to_owned()]);
+                }
+                "task-manager" => {
+                    let _ = surfaces.task_manager().toggle(None);
+                }
+                "settings" => {
+                    if let Some(settings) = surfaces.settings() {
+                        let _ = settings.toggle(None, Box::new(|| {}));
+                    }
+                }
                 _ => {}
             }
         }));

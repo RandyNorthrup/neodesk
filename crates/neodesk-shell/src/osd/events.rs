@@ -95,6 +95,21 @@ impl EventWatcher {
     }
 }
 
+fn poll_caps_lock_paths(cached_paths: &RefCell<Vec<PathBuf>>, dir: &Path) -> Option<bool> {
+    let reading = {
+        let paths = cached_paths.borrow();
+        read_caps_lock_paths(&paths)
+    };
+    if reading.is_some() {
+        return reading;
+    }
+    // Re-discover only if a previously cached keyboard LED vanished (e.g., suspend/resume or USB hotplug).
+    let fresh = discover_caps_lock_leds(dir);
+    let value = read_caps_lock_paths(&fresh);
+    cached_paths.replace(fresh);
+    value
+}
+
 fn watch_caps_lock(leds_dir: &Path, on_card: Rc<dyn Fn(Card)>) -> Option<glib::SourceId> {
     let initial_paths = discover_caps_lock_leds(leds_dir);
     let initial = read_caps_lock_paths(&initial_paths)?;
@@ -102,14 +117,7 @@ fn watch_caps_lock(leds_dir: &Path, on_card: Rc<dyn Fn(Card)>) -> Option<glib::S
     let cached_paths = RefCell::new(initial_paths);
     let dir = leds_dir.to_path_buf();
     Some(glib::timeout_add_local(CAPS_POLL, move || {
-        let reading = read_caps_lock_paths(&cached_paths.borrow()).or_else(|| {
-            // Re-discover only if a previously cached keyboard LED vanished (e.g., USB keyboard hotplug).
-            let fresh = discover_caps_lock_leds(&dir);
-            let value = read_caps_lock_paths(&fresh);
-            cached_paths.replace(fresh);
-            value
-        });
-        if let Some(now) = reading
+        if let Some(now) = poll_caps_lock_paths(&cached_paths, &dir)
             && now != last.get()
         {
             last.set(now);
@@ -223,6 +231,27 @@ mod tests {
 
         fs::write(led.join("brightness"), "1\n").expect("write on");
         assert_eq!(read_caps_lock_led(dir.path()), Some(true));
+    }
+
+    #[test]
+    fn caps_lock_hotplug_rediscovery_does_not_panic_on_refcell_borrow() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let old_led = dir.path().join("input3::capslock");
+        fs::create_dir_all(&old_led).expect("mkdir old");
+        fs::write(old_led.join("brightness"), "0\n").expect("write old");
+
+        let cached = RefCell::new(discover_caps_lock_leds(dir.path()));
+        assert_eq!(poll_caps_lock_paths(&cached, dir.path()), Some(false));
+
+        // Simulate suspend/resume or USB keyboard re-enumeration where the old inputN sysfs node disappears
+        // and a new inputM node takes its place. Previously panicked with RefCell already borrowed.
+        fs::remove_dir_all(&old_led).expect("remove old");
+        let new_led = dir.path().join("input9::capslock");
+        fs::create_dir_all(&new_led).expect("mkdir new");
+        fs::write(new_led.join("brightness"), "1\n").expect("write new");
+
+        assert_eq!(poll_caps_lock_paths(&cached, dir.path()), Some(true));
+        assert_eq!(cached.borrow().as_slice(), &[new_led.join("brightness")]);
     }
 
     #[test]

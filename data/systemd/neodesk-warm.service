@@ -9,6 +9,8 @@ ExecStart=/usr/bin/neodesk warm
 # Exits when the compositor goes away; come back for the next session.
 Restart=always
 RestartSec=2
+# Never kill user apps or an active neodesk-lock process if the desktop shell restarts.
+KillMode=process
 MemoryHigh=384M
 MemoryMax=640M
 TasksMax=128

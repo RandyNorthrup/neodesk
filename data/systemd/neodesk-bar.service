@@ -10,6 +10,7 @@ ExecStart=/usr/bin/neodesk bar
 # Exits when the compositor goes away; come back for the next session.
 Restart=on-failure
 RestartSec=2
+KillMode=process
 MemoryHigh=256M
 MemoryMax=448M
 TasksMax=96
