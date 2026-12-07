@@ -100,6 +100,10 @@ const STORE: &str = "neodesk-store";
 const CAMERA: &str = "neodesk-camera";
 /// The native Video & Audio Media Player (`neodesk play`), installed in the same folder as this command.
 const PLAYER: &str = "neodesk-player";
+/// The native Text & Codepad Editor (`neodesk edit`), installed in the same folder as this command.
+const EDIT: &str = "neodesk-edit";
+/// The native frosted-glass Terminal (`neodesk terminal`), installed in the same folder as this command.
+const TERMINAL: &str = "neodesk-terminal";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -148,6 +152,10 @@ enum Native {
     Camera(Vec<String>),
     /// `play [FILE…]`: native GTK 4 Video & Audio Media Player runs in this process's place.
     Play(Vec<String>),
+    /// `edit [FILE…]`: native GTK 4 tabbed Text & Codepad Editor runs in this process's place.
+    Edit(Vec<String>),
+    /// `terminal [-e CMD…]`: native GTK 4 frosted-glass Terminal runs in this process's place.
+    Terminal(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
     /// `migrate [--rollback] [--bar | --desktop | --explorer]`: native migration CLI.
@@ -242,6 +250,8 @@ fn parse(args: &[String]) -> Option<Native> {
         ["camera"] => Native::Camera(Vec::new()),
         ["camera", "--demo"] => Native::Camera(vec!["--demo".to_owned()]),
         ["play", files @ ..] => Native::Play(files.iter().map(|w| (*w).to_owned()).collect()),
+        ["edit", files @ ..] => Native::Edit(files.iter().map(|w| (*w).to_owned()).collect()),
+        ["terminal", rest @ ..] => Native::Terminal(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["migrate", rest @ ..] => parse_migrate(rest)?,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
@@ -712,6 +722,8 @@ fn run(args: &[String]) -> u8 {
         Native::Store => return beside(STORE, &[]),
         Native::Camera(extra) => return beside(CAMERA, extra),
         Native::Play(files) => return beside(PLAYER, files),
+        Native::Edit(files) => return beside(EDIT, files),
+        Native::Terminal(rest) => return beside(TERMINAL, rest),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -733,7 +745,9 @@ fn run(args: &[String]) -> u8 {
         | Native::Setup
         | Native::Store
         | Native::Camera(_)
-        | Native::Play(_) => EXIT_OK,
+        | Native::Play(_)
+        | Native::Edit(_)
+        | Native::Terminal(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),

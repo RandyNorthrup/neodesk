@@ -34,6 +34,8 @@ commands:
   calculator      open NeoDesk Calculator
   store           open App Store
   camera          open Camera & Photo Booth (selfies and self-videos)
+  edit            open NeoDesk Edit (tabbed text & code editor)
+  terminal        open NeoDesk Terminal (frosted-glass Wayland terminal)
   setup           open the First-Run Setup Wizard
   migrate         migrate desktop configs to NeoDesk (or --rollback)
   warm            run the resident desktop host (neodesk-warm.service)
@@ -110,6 +112,8 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "camera" => {
             "usage: neodesk camera [-h] [--demo]\n\nOpen native Camera & Photo Booth to take selfies and record self-videos."
         }
+        "edit" => "usage: neodesk edit [-h] [FILE...]\n\nOpen native frosted-glass tabbed Text & Codepad Editor.",
+        "terminal" => "usage: neodesk terminal [-h] [-e CMD...]\n\nOpen native frosted-glass Wayland Terminal.",
         "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
         "migrate" => {
             "usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]\n\nMigrate Hyprland, Waybar, or Thunar settings to NeoDesk, or roll back cleanly."

@@ -113,6 +113,14 @@ package() {
 	install -Dm755 target/release/neodesk-camera "$pkgdir/usr/bin/neodesk-camera"
 	install -Dm644 data/applications/org.neodesk.Camera.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Camera.desktop"
+	# Native Text & Codepad Editor (`neodesk edit`).
+	install -Dm755 target/release/neodesk-edit "$pkgdir/usr/bin/neodesk-edit"
+	install -Dm644 data/applications/org.neodesk.TextEditor.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.TextEditor.desktop"
+	# Native frosted-glass Terminal (`neodesk terminal`).
+	install -Dm755 target/release/neodesk-terminal "$pkgdir/usr/bin/neodesk-terminal"
+	install -Dm644 data/applications/org.neodesk.Terminal.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Terminal.desktop"
 	_install_licences "$pkgdir"
 }
 
