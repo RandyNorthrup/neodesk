@@ -11,9 +11,10 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gio::prelude::*;
+use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::sight::Sight;
 use neodesk_services::idle::{
@@ -22,6 +23,8 @@ use neodesk_services::idle::{
 use neodesk_services::power_actions;
 
 const SETTLE: Duration = Duration::from_millis(100);
+/// Minimum gap between consecutive `neodesk-lock` spawn attempts while the compositor lock is arming.
+const LOCKER_SPAWN_DEBOUNCE: Duration = Duration::from_secs(2);
 /// Lock screen binary spawned on `Session.Lock`.
 const LOCKER_BINARY: &str = "neodesk-lock";
 
@@ -38,6 +41,7 @@ struct Inner {
     was_locked: Cell<bool>,
     sleep_timeout: RefCell<Option<glib::SourceId>>,
     locker: RefCell<Option<Child>>,
+    last_lock_spawn: Cell<Option<Instant>>,
     monitor: RefCell<Option<gio::FileMonitor>>,
     pending_reload: Rc<RefCell<Option<glib::SourceId>>>,
 }
@@ -64,6 +68,7 @@ impl IdleManager {
             was_locked: Cell::new(locked),
             sleep_timeout: RefCell::new(None),
             locker: RefCell::new(None),
+            last_lock_spawn: Cell::new(None),
             monitor: RefCell::new(None),
             pending_reload: Rc::default(),
         }));
@@ -217,6 +222,12 @@ impl IdleManager {
     }
 
     fn spawn_locker(&self) {
+        if self.0.sight.locked() {
+            return;
+        }
+        if self.0.last_lock_spawn.get().is_some_and(|at| at.elapsed() < LOCKER_SPAWN_DEBOUNCE) {
+            return;
+        }
         let mut locker = self.0.locker.borrow_mut();
         if let Some(child) = locker.as_mut() {
             match child.try_wait() {
@@ -226,8 +237,16 @@ impl IdleManager {
                 }
             }
         }
+        // Launch `neodesk-lock` in its own transient systemd scope (`app.slice`) so a `neodesk-shell` restart or
+        // crash can NEVER terminate the active `ext-session-lock-v1` process and trigger Hyprland's crash screen.
+        if launching::spawn_here(&[LOCKER_BINARY.to_owned()]).is_ok() {
+            self.0.last_lock_spawn.set(Some(Instant::now()));
+            return;
+        }
+        // Headless test environments without a systemd user manager spawn directly instead.
         match Command::new(LOCKER_BINARY).spawn() {
             Ok(child) => {
+                self.0.last_lock_spawn.set(Some(Instant::now()));
                 locker.replace(child);
             }
             Err(err) => glib::g_warning!("neodesk-shell", "idle manager could not start {LOCKER_BINARY}: {err}"),

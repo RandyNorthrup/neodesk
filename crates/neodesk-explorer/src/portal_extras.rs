@@ -12,14 +12,15 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use neodesk_core::theme::model as theme_model;
-use neodesk_core::{config, paths};
+use neodesk_core::{config, ipc, paths};
 
 use crate::portal::{PORTAL_OBJECT_PATH, RESPONSE_OK, RESPONSE_OTHER};
 
@@ -356,24 +357,74 @@ fn handle_inhibit_call(
     }
 }
 
+fn capture_via_neodesk_shell() -> Option<PathBuf> {
+    let dirs = paths::resolve().ok()?;
+    let socket = dirs.socket(ipc::WARM_SOCKET).ok()?;
+    let before: HashSet<String> =
+        ipc::call(&socket, &ipc::Request::new("screenshot").with("action", "status"), ipc::DEFAULT_TIMEOUT)
+            .ok()
+            .and_then(|v| v.get("saved")?.as_array().cloned())
+            .map_or_default(|arr| arr.into_iter().filter_map(|v| v.as_str().map(str::to_owned)).collect());
+    ipc::call(&socket, &ipc::Request::new("screenshot").with("action", "screen"), ipc::DEFAULT_TIMEOUT).ok()?;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(100));
+        let Ok(status) =
+            ipc::call(&socket, &ipc::Request::new("screenshot").with("action", "status"), ipc::DEFAULT_TIMEOUT)
+        else {
+            break;
+        };
+        if let Some(arr) = status.get("saved").and_then(serde_json::Value::as_array) {
+            for item in arr.iter().rev() {
+                if let Some(path) = item.as_str()
+                    && !before.contains(path)
+                {
+                    let pb = PathBuf::from(path);
+                    if pb.is_file() {
+                        return Some(pb);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn handle_screenshot_call(method: &str, invocation: gio::DBusMethodInvocation) {
     match method {
         "Screenshot" => {
-            let dir = paths::resolve().ok().and_then(|d| d.runtime_dir).unwrap_or_else(std::env::temp_dir);
-            let ts = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-            let out = dir.join(format!("neodesk-portal-shot-{ts}.png"));
-            let ok = Command::new("grim").arg(&out).status().is_ok_and(|s| s.success()) && out.is_file();
-            let mut results: HashMap<String, glib::Variant> = HashMap::new();
-            let code = if ok {
-                let uri = gio::File::for_path(&out).uri().to_string();
-                results.insert("uri".to_owned(), uri.to_variant());
-                RESPONSE_OK
-            } else {
-                RESPONSE_OTHER
-            };
-            invocation.return_value(Some(&(code, results).to_variant()));
+            let (tx, rx) = futures_channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let captured = capture_via_neodesk_shell().or_else(|| {
+                    let dir = paths::resolve().ok().and_then(|d| d.runtime_dir).unwrap_or_else(std::env::temp_dir);
+                    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+                    let out = dir.join(format!("neodesk-portal-shot-{ts}.png"));
+                    (Command::new("grim").arg(&out).status().is_ok_and(|s| s.success()) && out.is_file()).then_some(out)
+                });
+                let _ = tx.send(captured);
+            });
+            glib::MainContext::default().spawn_local(async move {
+                let captured = rx.await.ok().flatten();
+                let mut results: HashMap<String, glib::Variant> = HashMap::new();
+                let code = if let Some(out) = captured {
+                    let uri = gio::File::for_path(&out).uri().to_string();
+                    results.insert("uri".to_owned(), uri.to_variant());
+                    RESPONSE_OK
+                } else {
+                    RESPONSE_OTHER
+                };
+                invocation.return_value(Some(&(code, results).to_variant()));
+            });
         }
         "PickColor" => {
+            if let Ok(dirs) = paths::resolve()
+                && let Ok(socket) = dirs.socket(ipc::WARM_SOCKET)
+            {
+                let _ = ipc::call(
+                    &socket,
+                    &ipc::Request::new("colour-picker").with("action", "open"),
+                    ipc::DEFAULT_TIMEOUT,
+                );
+            }
             let results: HashMap<String, glib::Variant> = HashMap::new();
             invocation.return_value(Some(&(RESPONSE_OTHER, results).to_variant()));
         }

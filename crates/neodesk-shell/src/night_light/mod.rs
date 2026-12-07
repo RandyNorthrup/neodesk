@@ -12,10 +12,15 @@ use std::time::Duration;
 use gio::prelude::*;
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::night_light::{
-    CONFIG_FILE, NightLightConfig, WaylandGamma, effective_kelvin, seconds_until_next_boundary,
+    CONFIG_FILE, MAX_KELVIN, NightLightConfig, WaylandGamma, effective_kelvin, effective_kelvin_smooth, parse_hhmm,
+    seconds_until_next_boundary,
 };
 
 const SETTLE: Duration = Duration::from_millis(100);
+/// Smooth twilight transition window (minutes) after start and before end.
+const TWILIGHT_RAMP_MIN: u16 = 30;
+/// Step cadence while gliding smoothly through the twilight transition (zero timers outside twilight).
+const TWILIGHT_STEP_S: u32 = 60;
 
 /// Resident Night Light manager owned by `neodesk-shell`.
 #[derive(Clone)]
@@ -123,10 +128,22 @@ impl NightLightManager {
         }
         let cfg = self.0.config.borrow().clone();
         let (minute, second) = current_local_minute_and_second();
-        let target = effective_kelvin(&cfg, minute);
+        let target = if !cfg.enabled {
+            None
+        } else if let (Ok(start), Ok(end)) = (parse_hhmm(&cfg.start), parse_hhmm(&cfg.end)) {
+            effective_kelvin_smooth(minute, start, end, cfg.temperature, TWILIGHT_RAMP_MIN)
+        } else {
+            effective_kelvin(&cfg, minute)
+        };
         self.0.gamma.set_temperature(target);
 
-        if let Some(delay_s) = seconds_until_next_boundary(&cfg, minute, second) {
+        let mid_twilight = target.is_some_and(|k| k != MAX_KELVIN && k != cfg.temperature);
+        let next_delay = if mid_twilight {
+            Some(u64::from(TWILIGHT_STEP_S))
+        } else {
+            seconds_until_next_boundary(&cfg, minute, second)
+        };
+        if let Some(delay_s) = next_delay {
             let weak = Rc::downgrade(&self.0);
             let secs = u32::try_from(delay_s).unwrap_or(u32::MAX);
             let source = glib::timeout_add_seconds_local_once(secs, move || {

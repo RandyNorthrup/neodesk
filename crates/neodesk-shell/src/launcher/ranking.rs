@@ -452,6 +452,62 @@ const QUICK_ACTIONS: &[QuickAction] = &[
         icon: "input-keyboard-symbolic",
         keywords: &["keyboard", "osk", "touch", "virtual keyboard"],
     },
+    QuickAction {
+        id: "terminal",
+        title: "NeoDesk Terminal",
+        detail: "Open the native frosted-glass Wayland terminal",
+        icon: "utilities-terminal-symbolic",
+        keywords: &["terminal", "shell", "console", "bash", "zsh"],
+    },
+    QuickAction {
+        id: "edit",
+        title: "NeoDesk Text Editor",
+        detail: "Open the multi-tab syntax-highlighted text and code editor",
+        icon: "accessories-text-editor-symbolic",
+        keywords: &["editor", "text editor", "code", "notepad", "edit"],
+    },
+    QuickAction {
+        id: "camera",
+        title: "Camera & Photo Booth",
+        detail: "Take selfies, bursts and self-videos",
+        icon: "camera-photo-symbolic",
+        keywords: &["camera", "selfie", "photo booth", "webcam", "video"],
+    },
+    QuickAction {
+        id: "player",
+        title: "Media Player",
+        detail: "Play video and audio files in frosted glass",
+        icon: "multimedia-video-player-symbolic",
+        keywords: &["player", "media", "video", "music", "audio"],
+    },
+    QuickAction {
+        id: "notes",
+        title: "NeoDesk Notes",
+        detail: "Write, pin and organize notes with checklists",
+        icon: "accessories-notes-symbolic",
+        keywords: &["notes", "memo", "checklist", "todo"],
+    },
+    QuickAction {
+        id: "calculator",
+        title: "NeoDesk Calculator",
+        detail: "Standard, Scientific, Programmer and Unit Converter calculator",
+        icon: "accessories-calculator-symbolic",
+        keywords: &["calculator", "calc", "math", "convert"],
+    },
+    QuickAction {
+        id: "task-manager",
+        title: "Task Manager",
+        detail: "Inspect processes, performance, services, disks and security posture",
+        icon: "utilities-system-monitor-symbolic",
+        keywords: &["task manager", "monitor", "processes", "cpu", "ram", "disks", "security", "smart", "firewall"],
+    },
+    QuickAction {
+        id: "settings",
+        title: "NeoDesk Settings",
+        detail: "Configure appearance, displays, network, sound, power and accessibility",
+        icon: "preferences-system-symbolic",
+        keywords: &["settings", "preferences", "config", "system settings"],
+    },
 ];
 
 const MAX_WINDOWS: usize = 4;

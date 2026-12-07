@@ -23,8 +23,10 @@ const FAIL_COLOR: &str = "#e8737c";
 pub type Authenticator = std::sync::Arc<dyn Fn(&str, &str) -> Result<(), String> + Send + Sync>;
 
 struct MonitorSurface {
+    window: glib::WeakRef<gtk::Window>,
     time_label: gtk::Label,
     date_label: gtk::Label,
+    battery_label: Option<gtk::Label>,
     entry: gtk::Entry,
     status_label: gtk::Label,
 }
@@ -41,6 +43,7 @@ struct LockController {
     pam_tx: mpsc::UnboundedSender<Result<(), String>>,
     syncing_text: Cell<bool>,
     was_checking: Cell<bool>,
+    clock_ticks: Cell<u32>,
     exit_code: Cell<i32>,
 }
 
@@ -205,8 +208,8 @@ fn apply_css(display: &gdk::Display, css: &str) {
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
-fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) {
-    if let Some(bat_text) = read_battery_pill(std::path::Path::new("/sys/class/power_supply")) {
+fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) -> Option<gtk::Label> {
+    let battery_label = read_battery_pill(std::path::Path::new("/sys/class/power_supply")).map(|bat_text| {
         let pill = gtk::Label::builder()
             .label(&bat_text)
             .halign(gtk::Align::End)
@@ -217,7 +220,8 @@ fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) {
             .can_focus(false)
             .build();
         overlay.add_overlay(&pill);
-    }
+        pill
+    });
 
     let keypad_rev = build_touch_keypad(entry);
     overlay.add_overlay(&keypad_rev);
@@ -237,6 +241,7 @@ fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) {
         rev_clone.set_reveal_child(!rev_clone.reveals_child());
     });
     overlay.add_overlay(&osk_btn);
+    battery_label
 }
 
 impl LockController {
@@ -310,7 +315,7 @@ impl LockController {
         column.append(&date_label);
         column.append(&card);
         overlay.add_overlay(&column);
-        attach_lock_accessories(&overlay, &entry);
+        let battery_label = attach_lock_accessories(&overlay, &entry);
         window.set_child(Some(&overlay));
 
         // Submit on Enter
@@ -335,7 +340,22 @@ impl LockController {
             }
         });
 
-        let surface = MonitorSurface { time_label, date_label, entry: entry.clone(), status_label };
+        // Prune this surface if the monitor disconnects (e.g. lid close / external display unplug).
+        let weak_destroy = Rc::downgrade(self);
+        window.connect_destroy(move |destroyed| {
+            if let Some(ctrl) = weak_destroy.upgrade() {
+                ctrl.surfaces.borrow_mut().retain(|s| s.window.upgrade().is_some_and(|w| &w != destroyed));
+            }
+        });
+
+        let surface = MonitorSurface {
+            window: window.downgrade(),
+            time_label,
+            date_label,
+            battery_label,
+            entry: entry.clone(),
+            status_label,
+        };
         self.surfaces.borrow_mut().push(surface);
         self.refresh_ui();
 
@@ -364,10 +384,21 @@ impl LockController {
     }
 
     fn refresh_clock(&self) {
+        const BATTERY_POLL_TICKS: u32 = 30;
+        let ticks = self.clock_ticks.get().wrapping_add(1);
+        self.clock_ticks.set(ticks);
         let (time_text, date_text) = format_clock();
+        let battery_update = ticks
+            .is_multiple_of(BATTERY_POLL_TICKS)
+            .then(|| read_battery_pill(std::path::Path::new("/sys/class/power_supply")))
+            .flatten();
+        self.surfaces.borrow_mut().retain(|s| s.window.upgrade().is_some());
         for surface in self.surfaces.borrow().iter() {
             surface.time_label.set_text(&time_text);
             surface.date_label.set_text(&date_text);
+            if let (Some(label), Some(text)) = (&surface.battery_label, &battery_update) {
+                label.set_text(text);
+            }
         }
     }
 
@@ -510,6 +541,7 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
         pam_tx,
         syncing_text: Cell::new(false),
         was_checking: Cell::new(false),
+        clock_ticks: Cell::new(0),
         exit_code: Cell::new(0),
     });
 

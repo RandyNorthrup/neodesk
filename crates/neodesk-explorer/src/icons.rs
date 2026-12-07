@@ -92,6 +92,27 @@ thread_local! {
     static FOCUS_RING_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Unrealize the shared GSK renderer and drop all thread-local GTK/GDK objects before `main()` exits.
+///
+/// Dropping a realized `gsk::Renderer` later inside Rust's `atexit` TLS destructors (after GTK/GDK display teardown)
+/// triggers a `g_assertion_message_expr` abort (`SIGABRT`). Calling this right after `app.run_with_args()` returns
+/// guarantees a clean, zero-coredump shutdown.
+pub fn shutdown() {
+    DRAWN_AHEAD.with_borrow_mut(std::collections::HashMap::clear);
+    DRAWN.with_borrow_mut(std::collections::HashMap::clear);
+    LARGEST.with_borrow_mut(std::collections::HashMap::clear);
+    DESKTOP.with_borrow_mut(|slot| {
+        slot.take();
+    });
+    PAINTER.with_borrow_mut(|slot| {
+        if let Some(renderer) = slot.take()
+            && renderer.is_realized()
+        {
+            renderer.unrealize();
+        }
+    });
+}
+
 /// The renderer drawings are drawn with: GTK's GPU renderer, as windows draw with, else its software one.
 fn painter(display: &gtk::gdk::Display) -> Option<gtk::gsk::Renderer> {
     PAINTER.with_borrow_mut(|painter| {

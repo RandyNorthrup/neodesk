@@ -872,23 +872,15 @@ pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), Str
         .map_err(|HelperError(msg)| msg)
 }
 
-/// Launch interactive system update (`sudo pacman -Syu`) inside the user's terminal.
+/// Launch interactive system update (`sudo pacman -Syu`) inside NeoDesk Terminal.
 ///
 /// # Errors
-/// No supported terminal emulator could be spawned.
+/// `neodesk-terminal` could not be spawned.
 pub fn launch_system_update() -> Result<(), String> {
-    for (term, args) in [
-        ("foot", &["--title", "App Store — System Update", "-e", "sudo", "pacman", "-Syu"][..]),
-        ("kitty", &["--title", "App Store — System Update", "sudo", "pacman", "-Syu"][..]),
-        ("alacritty", &["--title", "App Store — System Update", "-e", "sudo", "pacman", "-Syu"][..]),
-    ] {
-        let mut argv = vec![term.to_owned()];
-        argv.extend(args.iter().map(|s| (*s).to_owned()));
-        if neodesk_core::launching::spawn_here(&argv).is_ok() {
-            return Ok(());
-        }
-    }
-    Err("could not open a terminal for system updates".to_owned())
+    let argv = ["neodesk-terminal", "-e", "sudo", "pacman", "-Syu"].map(str::to_owned);
+    neodesk_core::launching::spawn_here(&argv)
+        .or_else(|_| Command::new("neodesk-terminal").args(["-e", "sudo", "pacman", "-Syu"]).spawn().map(|_| ()))
+        .map_err(|err| format!("could not open NeoDesk Terminal for system updates: {err}"))
 }
 
 #[cfg(test)]

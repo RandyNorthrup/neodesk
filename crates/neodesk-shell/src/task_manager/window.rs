@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use neodesk_core::paths::XdgDirs;
+use neodesk_services::{disks, security};
 use nix::sys::signal::Signal;
 
 use super::charts;
@@ -73,12 +74,21 @@ pub enum Tab {
     Details,
     /// Systemd user and system services with start/stop/restart controls.
     Services,
+    /// On-demand Security posture (firewall, Secure Boot, lockdown, LUKS) & Disks/SMART/Snapshots.
+    Health,
 }
 
 impl Tab {
     /// All tabs in sidebar order.
-    pub const ALL: [Self; 6] =
-        [Self::Processes, Self::Performance, Self::StartupApps, Self::Users, Self::Details, Self::Services];
+    pub const ALL: [Self; 7] = [
+        Self::Processes,
+        Self::Performance,
+        Self::StartupApps,
+        Self::Users,
+        Self::Details,
+        Self::Services,
+        Self::Health,
+    ];
 
     /// Stack child ID.
     #[must_use]
@@ -90,6 +100,7 @@ impl Tab {
             Self::Users => "users",
             Self::Details => "details",
             Self::Services => "services",
+            Self::Health => "health",
         }
     }
 
@@ -103,6 +114,7 @@ impl Tab {
             "users" => Some(Self::Users),
             "details" => Some(Self::Details),
             "services" => Some(Self::Services),
+            "health" | "security" | "disks" => Some(Self::Health),
             _ => None,
         }
     }
@@ -117,6 +129,7 @@ impl Tab {
             Self::Users => "Users",
             Self::Details => "Details",
             Self::Services => "Services",
+            Self::Health => "Health & Security",
         }
     }
 
@@ -130,6 +143,7 @@ impl Tab {
             Self::Users => "system-users-symbolic",
             Self::Details => "view-more-symbolic",
             Self::Services => "preferences-system-symbolic",
+            Self::Health => "security-high-symbolic",
         }
     }
 }
@@ -254,6 +268,8 @@ struct Inner {
     details_list: gtk::Box,
     // Services tab widgets
     services_list: gtk::Box,
+    // Health & Security tab widgets
+    health_list: gtk::Box,
 }
 
 fn wire_responsive_sheet(surface: &Overlay, sheet: &gtk::Box, sidebar: &gtk::Box) {
@@ -320,6 +336,7 @@ impl TaskManager {
         let (users_page, users_list) = build_users_page();
         let (details_page, details_list, details_search) = build_details_page();
         let (services_page, services_list, svc_search, svc_user_btn, svc_sys_btn, svc_refresh) = build_services_page();
+        let (health_page, health_list, health_refresh) = build_health_page();
 
         stack.add_named(&proc_page, Some(Tab::Processes.id()));
         stack.add_named(&perf_page, Some(Tab::Performance.id()));
@@ -327,6 +344,7 @@ impl TaskManager {
         stack.add_named(&users_page, Some(Tab::Users.id()));
         stack.add_named(&details_page, Some(Tab::Details.id()));
         stack.add_named(&services_page, Some(Tab::Services.id()));
+        stack.add_named(&health_page, Some(Tab::Health.id()));
         right.append(&stack);
         sheet.append(&right);
         surface.set_child(&sheet);
@@ -361,6 +379,7 @@ impl TaskManager {
             users_list,
             details_list,
             services_list,
+            health_list,
         });
         let tm = Self { inner };
         tm.wire(
@@ -374,6 +393,7 @@ impl TaskManager {
             &svc_user_btn,
             &svc_sys_btn,
             &svc_refresh,
+            &health_refresh,
         );
         if let Some(first) = tm.inner.sidebar.row_at_index(0) {
             tm.inner.sidebar.select_row(Some(&first));
@@ -407,6 +427,7 @@ impl TaskManager {
         svc_user_btn: &gtk::Button,
         svc_sys_btn: &gtk::Button,
         svc_refresh: &gtk::Button,
+        health_refresh: &gtk::Button,
     ) {
         let weak = self.weak();
         self.inner.surface.set_on_closed(move || Self::with(&weak, Self::stopped));
@@ -482,6 +503,8 @@ impl TaskManager {
         });
         let weak = self.weak();
         svc_refresh.connect_clicked(move |_| Self::with(&weak, Self::reload_services));
+        let weak = self.weak();
+        health_refresh.connect_clicked(move |_| Self::with(&weak, Self::reload_health));
     }
 
     fn wire_performance(&self, perf_list: &gtk::ListBox) {
@@ -567,6 +590,8 @@ impl TaskManager {
             self.reload_startup_apps();
         } else if self.inner.active_tab.get() == Tab::Services {
             self.reload_services();
+        } else if self.inner.active_tab.get() == Tab::Health {
+            self.reload_health();
         }
         self.start_timer();
         self.inner.surface.open();
@@ -577,21 +602,26 @@ impl TaskManager {
         self.inner.surface.close();
     }
 
-    fn stopped(&self) {
+    fn stop_timer(&self) {
         if let Some(id) = self.inner.timer.borrow_mut().take() {
             id.remove();
         }
-        // Release heavy process/service/detail row widget trees on close so resident RSS returns to baseline.
+    }
+
+    fn stopped(&self) {
+        self.stop_timer();
+        // Release heavy process/service/detail/health row widget trees on close so resident RSS returns to baseline.
         clear_box(&self.inner.proc_list);
         clear_box(&self.inner.details_list);
         clear_box(&self.inner.services_list);
         clear_box(&self.inner.users_list);
         clear_box(&self.inner.startup_list);
+        clear_box(&self.inner.health_list);
         crate::memory::settle();
     }
 
     fn start_timer(&self) {
-        self.stopped();
+        self.stop_timer();
         let weak = self.weak();
         let id = glib::timeout_add_local(REFRESH_INTERVAL, move || {
             let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
@@ -628,6 +658,7 @@ impl TaskManager {
             Tab::Users => self.render_users(),
             Tab::Details => self.render_details(),
             Tab::Services => self.reload_services(),
+            Tab::Health => self.reload_health(),
         }
     }
 
@@ -639,7 +670,104 @@ impl TaskManager {
             Tab::Performance => self.render_performance(),
             Tab::Users => self.render_users(),
             Tab::Details => self.render_details(),
-            Tab::StartupApps | Tab::Services => {}
+            Tab::StartupApps | Tab::Services | Tab::Health => {}
+        }
+    }
+
+    fn reload_health(&self) {
+        clear_box(&self.inner.health_list);
+        self.inner.health_list.append(&label("Scanning security posture, disks, and snapshots…", &["tm-dim"], 0.0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let posture = security::audit_posture();
+            let block_devs = disks::list_block_devices();
+            let snapshots = disks::list_snapshots();
+            let _ = tx.send((posture, block_devs, snapshots));
+        });
+        let weak = self.weak();
+        glib::timeout_add_local(Duration::from_millis(60), move || {
+            let Ok((posture, block_devs, snapshots)) = rx.try_recv() else {
+                return glib::ControlFlow::Continue;
+            };
+            Self::with(&weak, |tm| tm.render_health(&posture, block_devs, snapshots));
+            glib::ControlFlow::Break
+        });
+    }
+
+    fn render_health(
+        &self,
+        posture: &security::SecurityPosture,
+        block_devs: Result<Vec<disks::BlockDevice>, String>,
+        snapshots: Result<Vec<disks::SnapshotInfo>, String>,
+    ) {
+        clear_box(&self.inner.health_list);
+        self.inner.health_list.append(&label("SECURITY POSTURE", &["tm-section"], 0.0));
+        let score = posture.score();
+        let fw_text = match &posture.firewall {
+            security::FirewallState::Active { backend } => format!("Active ({backend})"),
+            security::FirewallState::Inactive { backend } => format!("Inactive ({backend})"),
+            security::FirewallState::Unknown => "Unconfirmed".to_owned(),
+        };
+        let sb_text = match posture.secure_boot {
+            security::SecureBootState::Enabled => "Enabled",
+            security::SecureBootState::Disabled => "Disabled",
+            security::SecureBootState::Unsupported => "Not supported",
+        };
+        let lock_text = match posture.lockdown {
+            security::LockdownMode::Integrity => "Integrity",
+            security::LockdownMode::Confidentiality => "Confidentiality",
+            security::LockdownMode::None => "Disabled",
+            security::LockdownMode::Unknown => "Unavailable",
+        };
+        let luks_text = if posture.luks_encrypted { "LUKS detected" } else { "Not detected" };
+        let ssh_text = if posture.sshd_active { "Running" } else { "Stopped" };
+        self.inner.health_list.append(&health_card(
+            &format!("Enterprise Security Score: {score} / 100"),
+            &format!(
+                "Firewall: {fw_text}  ·  Secure Boot: {sb_text}  ·  Lockdown: {lock_text}  ·  Disk Encryption: {luks_text}  ·  SSH: {ssh_text}"
+            ),
+            score >= 60,
+        ));
+        for warn in posture.warnings() {
+            self.inner.health_list.append(&label(&format!("• {warn}"), &["tm-dim"], 0.0));
+        }
+
+        self.inner.health_list.append(&label("DISKS & PARTITIONS", &["tm-section"], 0.0));
+        match block_devs {
+            Ok(devs) if !devs.is_empty() => {
+                for dev in devs {
+                    let media = if dev.rotational { "HDD" } else { "SSD / NVMe" };
+                    let model = dev.model.as_deref().unwrap_or("Block device");
+                    let detail = format!(
+                        "{}  ·  {}  ·  {}  ·  {} partitions",
+                        dev.path,
+                        format_bytes(dev.size_bytes),
+                        media,
+                        dev.children.len()
+                    );
+                    self.inner.health_list.append(&health_card(&format!("{} — {model}", dev.name), &detail, true));
+                }
+            }
+            Ok(_) => self.inner.health_list.append(&label("No block devices reported.", &["tm-dim"], 0.0)),
+            Err(err) => {
+                self.inner.health_list.append(&label(&format!("Disk scan unavailable: {err}"), &["tm-dim"], 0.0));
+            }
+        }
+
+        self.inner.health_list.append(&label("SYSTEM SNAPSHOTS", &["tm-section"], 0.0));
+        match snapshots {
+            Ok(list) if !list.is_empty() => {
+                for snap in list.into_iter().take(12) {
+                    let when = snap.timestamp.as_deref().unwrap_or("Snapshot");
+                    self.inner.health_list.append(&health_card(
+                        &format!("#{} — {}", snap.id, snap.description),
+                        &format!("{when}  ·  {}", snap.target),
+                        true,
+                    ));
+                }
+            }
+            Ok(_) => self.inner.health_list.append(&label("No Btrfs / Snapper snapshots found.", &["tm-dim"], 0.0)),
+            Err(err) => self.inner.health_list.append(&label(&err, &["tm-dim"], 0.0)),
         }
     }
 
@@ -1279,6 +1407,32 @@ fn build_services_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry, gtk::Button, 
     (page, list, search, user_btn, sys_btn, refresh)
 }
 
+fn build_health_page() -> (gtk::Box, gtk::Box, gtk::Button) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let heading = label("Health, Disks & Security", &["tm-heading"], 0.0);
+    heading.set_hexpand(true);
+    let refresh = gtk::Button::with_label("Refresh");
+    refresh.add_css_class("flat");
+    toolbar.append(&heading);
+    toolbar.append(&refresh);
+    page.append(&toolbar);
+    let (scroll, list) = scrolled_list();
+    page.append(&scroll);
+    (page, list, refresh)
+}
+
+fn health_card(title: &str, detail: &str, ok: bool) -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    card.add_css_class("tm-card");
+    let head = label(title, &[if ok { "tm-status-active" } else { "tm-status-failed" }], 0.0);
+    let body = label(detail, &["tm-dim"], 0.0);
+    body.set_wrap(true);
+    card.append(&head);
+    card.append(&body);
+    card
+}
+
 fn mini_series(history: &History, res: PerfResource) -> (Vec<f64>, f64) {
     match res {
         PerfResource::Cpu => (History::as_vec(&history.cpu), 100.0),
@@ -1371,6 +1525,9 @@ mod tests {
         assert_eq!(Tab::parse("users"), Some(Tab::Users));
         assert_eq!(Tab::parse("details"), Some(Tab::Details));
         assert_eq!(Tab::parse("services"), Some(Tab::Services));
+        assert_eq!(Tab::parse("health"), Some(Tab::Health));
+        assert_eq!(Tab::parse("security"), Some(Tab::Health));
+        assert_eq!(Tab::parse("disks"), Some(Tab::Health));
         assert_eq!(Tab::parse("unknown"), None);
     }
 }
