@@ -501,6 +501,88 @@ impl Dispatch<ZwlrGammaControlV1, u32> for GammaState {
     }
 }
 
+/// Default twilight smooth-transition duration in minutes.
+pub const DEFAULT_RAMP_MINUTES: u16 = 30;
+
+/// Compute local `(sunrise_min, sunset_min)` (`0..1440`) using offline NOAA solar equations.
+///
+/// Returns `None` during polar day/night where the sun never crosses `-0.833°` solar zenith.
+#[must_use]
+pub fn solar_schedule_minutes(
+    day_of_year: u16,
+    lat_deg: f64,
+    lon_deg: f64,
+    tz_offset_hours: f64,
+) -> Option<(u16, u16)> {
+    let day = f64::from(day_of_year.clamp(1, 366));
+    let gamma = 2.0 * std::f64::consts::PI / 365.0 * (day - 1.0);
+    let eqtime = 229.18
+        * (0.000_075 + 0.001_868 * gamma.cos()
+            - 0.032_077 * gamma.sin()
+            - 0.014_615 * (2.0 * gamma).cos()
+            - 0.040_849 * (2.0 * gamma).sin());
+    let decl = 0.006_918 - 0.399_912 * gamma.cos() + 0.070_257 * gamma.sin() - 0.006_758 * (2.0 * gamma).cos()
+        + 0.000_907 * (2.0 * gamma).sin()
+        - 0.002_697 * (3.0 * gamma).cos()
+        + 0.001_48 * (3.0 * gamma).sin();
+    let lat = lat_deg.clamp(-89.9, 89.9).to_radians();
+    let zenith = 90.833_f64.to_radians();
+    let cos_ha = zenith.cos() / (lat.cos() * decl.cos()) - lat.tan() * decl.tan();
+    if !(-1.0..=1.0).contains(&cos_ha) {
+        return None;
+    }
+    let ha_deg = cos_ha.acos().to_degrees();
+    let solar_noon = 720.0 - 4.0 * lon_deg - eqtime + tz_offset_hours * 60.0;
+    let wrap = |m: f64| -> u16 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // wrapped to 0..1440
+        let v = m.rem_euclid(f64::from(MINUTES_PER_DAY)).round() as u16;
+        v % MINUTES_PER_DAY
+    };
+    Some((wrap(solar_noon - 4.0 * ha_deg), wrap(solar_noon + 4.0 * ha_deg)))
+}
+
+/// Format minutes since midnight (`0..1440`) as `"HH:MM"`.
+#[must_use]
+pub fn format_hhmm(minutes: u16) -> String {
+    let m = minutes % MINUTES_PER_DAY;
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+/// Compute smooth twilight-ramped Kelvin temperature (`MAX_KELVIN` during day, easing smoothly into `night_kelvin`
+/// over `ramp_minutes` after `start_min` and easing back to `MAX_KELVIN` over `ramp_minutes` before `end_min`).
+#[must_use]
+pub fn effective_kelvin_smooth(
+    now_min: u16,
+    start_min: u16,
+    end_min: u16,
+    night_kelvin: i64,
+    ramp_minutes: u16,
+) -> Option<i64> {
+    let target = night_kelvin.clamp(MIN_KELVIN, MAX_KELVIN);
+    if start_min == end_min {
+        return Some(target);
+    }
+    let span = (end_min + MINUTES_PER_DAY - start_min) % MINUTES_PER_DAY;
+    let elapsed = (now_min + MINUTES_PER_DAY - start_min) % MINUTES_PER_DAY;
+    if elapsed >= span {
+        return None;
+    }
+    let ramp = ramp_minutes.min(span / 2);
+    if ramp == 0 {
+        return Some(target);
+    }
+    let factor = if elapsed < ramp {
+        f64::from(elapsed) / f64::from(ramp)
+    } else if span - elapsed < ramp {
+        f64::from(span - elapsed) / f64::from(ramp)
+    } else {
+        1.0
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // kelvin in 1500..=6500
+    let k = (MAX_KELVIN as f64 - factor * (MAX_KELVIN - target) as f64).round() as i64;
+    Some(k.clamp(MIN_KELVIN, MAX_KELVIN))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +646,21 @@ mod tests {
         assert_eq!(sample(0, 255), u16::MAX);
         assert!(sample(1, 255) < sample(0, 255));
         assert!(sample(2, 255) < sample(1, 255));
+    }
+
+    #[test]
+    fn solar_schedule_and_smooth_twilight_ramp_behave_accurately() {
+        // Spring equinox near San Francisco (37.77 N, -122.42 W, UTC-7 PDT): sunrise ~07:10, sunset ~19:20.
+        let (sunrise, sunset) = solar_schedule_minutes(80, 37.77, -122.42, -7.0).expect("equinox solar times");
+        assert!((6 * 60 + 30..=7 * 60 + 45).contains(&sunrise), "sunrise={}", format_hhmm(sunrise));
+        assert!((18 * 60 + 45..=19 * 60 + 55).contains(&sunset), "sunset={}", format_hhmm(sunset));
+
+        // Smooth 30-min twilight ramp into 3500K from 20:00 to 07:00.
+        assert_eq!(effective_kelvin_smooth(19 * 60 + 59, 20 * 60, 7 * 60, 3500, 30), None);
+        assert_eq!(effective_kelvin_smooth(20 * 60, 20 * 60, 7 * 60, 3500, 30), Some(6500));
+        assert_eq!(effective_kelvin_smooth(20 * 60 + 15, 20 * 60, 7 * 60, 3500, 30), Some(5000));
+        assert_eq!(effective_kelvin_smooth(22 * 60, 20 * 60, 7 * 60, 3500, 30), Some(3500));
+        assert_eq!(effective_kelvin_smooth(6 * 60 + 45, 20 * 60, 7 * 60, 3500, 30), Some(5000));
+        assert_eq!(effective_kelvin_smooth(7 * 60, 20 * 60, 7 * 60, 3500, 30), None);
     }
 }

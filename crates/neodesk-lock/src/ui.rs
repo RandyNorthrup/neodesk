@@ -75,6 +75,24 @@ entry.lock-input.failed { border-color: @FAIL@; }
 .lock-status { font-size: 12.5px; font-weight: 500; color: @LIGHT@; margin-top: 2px; }
 .lock-status.failed { color: @FAIL@; }
 .lock-status.capslock { color: @CAPSLOCK@; }
+.lock-pill {
+    background: rgba(@BG_RGB@, 0.84); border: 1px solid rgba(@ACCENT_RGB@, 0.45);
+    border-radius: 999px; padding: 6px 14px; color: @LIGHT@; font-size: 12px; font-weight: 600;
+}
+button.lock-osk-toggle {
+    background: rgba(@BG_RGB@, 0.86); border: 1px solid rgba(@ACCENT_RGB@, 0.50);
+    border-radius: 999px; color: @LIGHT@; padding: 6px 12px; font-size: 12px; box-shadow: none;
+}
+button.lock-osk-toggle:hover { background: rgba(@ACCENT_RGB@, 0.30); }
+.lock-keypad {
+    background: rgba(@BG_RGB@, 0.94); border: 1.5px solid rgba(@ACCENT_RGB@, 0.45);
+    border-radius: 16px; padding: 10px 12px;
+}
+button.lock-key {
+    background: rgba(255, 255, 255, 0.08); color: @HI@; border: 1px solid rgba(@ACCENT_RGB@, 0.25);
+    border-radius: 8px; min-width: 34px; min-height: 34px; padding: 0 8px; font-weight: 600; box-shadow: none;
+}
+button.lock-key:hover { background: rgba(@ACCENT_RGB@, 0.32); }
 ";
 
 /// Build CSS stylesheet for the lock screen from the active theme.
@@ -105,11 +123,120 @@ fn format_clock() -> (String, String) {
     (time, date)
 }
 
+/// Read compact battery percentage & charging state directly from `power_supply` sysfs (zero D-Bus latency).
+#[must_use]
+pub fn read_battery_pill(power_supply: &std::path::Path) -> Option<String> {
+    let entries = std::fs::read_dir(power_supply).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
+        if kind.trim() != "Battery" {
+            continue;
+        }
+        let cap = std::fs::read_to_string(p.join("capacity")).ok()?;
+        let pct = cap.trim().parse::<u8>().ok()?;
+        let status = std::fs::read_to_string(p.join("status")).unwrap_or_default();
+        let bolt = if status.trim() == "Charging" { "\u{26a1} " } else { "" };
+        return Some(format!("{bolt}{pct}%"));
+    }
+    None
+}
+
+fn build_touch_keypad(entry: &gtk::Entry) -> gtk::Revealer {
+    let rows: [&[&str]; 4] = [
+        &["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        &["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        &["a", "s", "d", "f", "g", "h", "j", "k", "l", "\u{232b}"],
+        &["z", "x", "c", "v", "b", "n", "m", "Space", "\u{21b5}"],
+    ];
+    let outer = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk::Align::Center)
+        .css_classes(["lock-keypad"])
+        .build();
+    for row in rows {
+        let rbox =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(5).halign(gtk::Align::Center).build();
+        for &label in row {
+            let btn = gtk::Button::builder().label(label).css_classes(["lock-key"]).focusable(false).build();
+            let e = entry.clone();
+            btn.connect_clicked(move |_| match label {
+                "\u{232b}" => {
+                    let mut text = e.text().to_string();
+                    text.pop();
+                    e.set_text(&text);
+                    e.set_position(-1);
+                }
+                "\u{21b5}" => {
+                    e.emit_activate();
+                }
+                "Space" => {
+                    let mut text = e.text().to_string();
+                    text.push(' ');
+                    e.set_text(&text);
+                    e.set_position(-1);
+                }
+                ch => {
+                    let mut text = e.text().to_string();
+                    text.push_str(ch);
+                    e.set_text(&text);
+                    e.set_position(-1);
+                }
+            });
+            rbox.append(&btn);
+        }
+        outer.append(&rbox);
+    }
+    gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideUp)
+        .reveal_child(false)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .margin_bottom(64)
+        .child(&outer)
+        .build()
+}
+
 fn apply_css(display: &gdk::Display, css: &str) {
     gtk::Settings::for_display(display).set_gtk_entry_select_on_focus(false);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(css);
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
+fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) {
+    if let Some(bat_text) = read_battery_pill(std::path::Path::new("/sys/class/power_supply")) {
+        let pill = gtk::Label::builder()
+            .label(&bat_text)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(20)
+            .margin_end(24)
+            .css_classes(["lock-pill"])
+            .can_focus(false)
+            .build();
+        overlay.add_overlay(&pill);
+    }
+
+    let keypad_rev = build_touch_keypad(entry);
+    overlay.add_overlay(&keypad_rev);
+    let osk_btn = gtk::Button::builder()
+        .icon_name("input-keyboard-symbolic")
+        .tooltip_text("On-Screen Keyboard")
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .margin_end(24)
+        .margin_bottom(20)
+        .focusable(false)
+        .css_classes(["lock-osk-toggle"])
+        .build();
+    osk_btn.update_property(&[gtk::accessible::Property::Label("Toggle Lock Screen Keyboard")]);
+    let rev_clone = keypad_rev.clone();
+    osk_btn.connect_clicked(move |_| {
+        rev_clone.set_reveal_child(!rev_clone.reveals_child());
+    });
+    overlay.add_overlay(&osk_btn);
 }
 
 impl LockController {
@@ -183,6 +310,7 @@ impl LockController {
         column.append(&date_label);
         column.append(&card);
         overlay.add_overlay(&column);
+        attach_lock_accessories(&overlay, &entry);
         window.set_child(Some(&overlay));
 
         // Submit on Enter
