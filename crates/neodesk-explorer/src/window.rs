@@ -1857,6 +1857,7 @@ impl Window {
         self.add_action("compress-zip", |w| w.compress_selection(ArchiveFormat::Zip));
         self.add_action("compress-tar-zst", |w| w.compress_selection(ArchiveFormat::TarZst));
         self.add_action("extract-archive", |w| w.extract_selection());
+        self.add_action("inspect-archive", |w| w.inspect_archive_selection());
         self.add_toggle("toggle-split", false, |w, on| w.set_split_open(on, None));
         self.add_action("open-in-split", |w| {
             let folder = w
@@ -2504,6 +2505,51 @@ impl Window {
         });
     }
 
+    fn inspect_archive_selection(&self) {
+        const MAX_PREVIEW_LINES: usize = 25;
+        let Some(tab) = self.active_tab() else { return };
+        let selected = tab.selected();
+        let Some(first) = selected.first() else { return };
+        let Some(archive_path) = Location::from_uri(&first.uri).path() else { return };
+        let title = format!("Archive contents — {}", first.name);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(archive::list_entries(&archive_path));
+        });
+        let weak = self.me.borrow().clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
+            if let Some(window) = weak.upgrade() {
+                match result {
+                    Ok(entries) => {
+                        let total_bytes: u64 = entries.iter().map(|e| e.size).sum();
+                        let file_count = entries.iter().filter(|e| !e.is_dir).count();
+                        let mut lines = Vec::with_capacity(entries.len().min(MAX_PREVIEW_LINES) + 3);
+                        lines.push(format!(
+                            "{} entries ({file_count} files, {} uncompressed)",
+                            entries.len(),
+                            glib::format_size(total_bytes)
+                        ));
+                        lines.push(String::new());
+                        for entry in entries.iter().take(MAX_PREVIEW_LINES) {
+                            if entry.is_dir {
+                                lines.push(format!("📁 {}", entry.path));
+                            } else {
+                                lines.push(format!("• {} ({})", entry.path, glib::format_size(entry.size)));
+                            }
+                        }
+                        if entries.len() > MAX_PREVIEW_LINES {
+                            lines.push(format!("… and {} more", entries.len() - MAX_PREVIEW_LINES));
+                        }
+                        dialogs::tell(window.window.upcast_ref(), &title, &lines.join("\n"));
+                    }
+                    Err(err) => dialogs::tell(window.window.upcast_ref(), "Inspect archive", &err),
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    }
+
     fn set_split_open(&self, open: bool, place: Option<Place>) {
         if !open {
             self.split.set_end_child(None::<&gtk::Widget>);
@@ -2605,6 +2651,7 @@ fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items
         has_tools = true;
     }
     if local_paths.len() == 1 && archive::is_archive(&local_paths[0]) {
+        tools.append(Some("Inspect Archive Contents"), Some("win.inspect-archive"));
         tools.append(Some("Extract Here"), Some("win.extract-archive"));
         has_tools = true;
     }

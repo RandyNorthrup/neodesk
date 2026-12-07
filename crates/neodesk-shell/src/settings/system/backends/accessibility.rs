@@ -12,6 +12,8 @@ use crate::settings::interface::{Interface, SCHEMA};
 
 const A11Y_INTERFACE_SCHEMA: &str = "org.gnome.desktop.a11y.interface";
 const A11Y_APPS_SCHEMA: &str = "org.gnome.desktop.a11y.applications";
+const A11Y_KEYBOARD_SCHEMA: &str = "org.gnome.desktop.a11y.keyboard";
+const HYPRCTL: &str = "hyprctl";
 
 /// Valid global text scale factors.
 pub const TEXT_SCALES: &[(&str, &str)] = &[
@@ -26,14 +28,28 @@ pub const TEXT_SCALES: &[(&str, &str)] = &[
 pub const CURSOR_SIZES: &[(&str, &str)] =
     &[("24", "24 px (Default)"), ("32", "32 px (Medium)"), ("48", "48 px (Large)")];
 
+/// Valid Hyprland screen magnifier zoom factors (`cursor:zoom_factor`).
+pub const MAGNIFIER_LEVELS: &[(&str, &str)] =
+    &[("1.0", "Off (1×)"), ("1.5", "1.5×"), ("2.0", "2×"), ("2.5", "2.5×"), ("3.0", "3×")];
+
 /// Normalize a raw text scaling factor float into the closest supported option string.
 #[must_use]
 pub fn nearest_text_scale(factor: f64) -> &'static str {
-    let mut best = "1.0";
+    nearest_bucket(factor, TEXT_SCALES, "1.0")
+}
+
+/// Normalize a raw Hyprland `cursor:zoom_factor` into the closest supported magnifier option string.
+#[must_use]
+pub fn nearest_magnifier_level(factor: f64) -> &'static str {
+    nearest_bucket(factor, MAGNIFIER_LEVELS, "1.0")
+}
+
+fn nearest_bucket(value: f64, buckets: &[(&'static str, &str)], fallback: &'static str) -> &'static str {
+    let mut best = fallback;
     let mut best_dist = f64::INFINITY;
-    for &(key, _) in TEXT_SCALES {
+    for &(key, _) in buckets {
         if let Ok(val) = key.parse::<f64>() {
-            let dist = (factor - val).abs();
+            let dist = (value - val).abs();
             if dist < best_dist {
                 best_dist = dist;
                 best = key;
@@ -41,6 +57,11 @@ pub fn nearest_text_scale(factor: f64) -> &'static str {
         }
     }
     best
+}
+
+fn parse_hypr_zoom_json(json: &str) -> Option<f64> {
+    let parsed: serde_json::Value = serde_json::from_str(json).ok()?;
+    parsed.get("float").and_then(serde_json::Value::as_f64)
 }
 
 /// Backend operations for `Settings → Accessibility`.
@@ -100,14 +121,55 @@ pub trait AccessibilityBackend {
     /// # Errors
     /// Failed to spawn `neodesk keyboard`.
     fn toggle_on_screen_keyboard(&self) -> Res<String>;
+    /// Current screen magnifier zoom factor key (`"1.0"`, `"1.5"`, `"2.0"`, `"2.5"`, `"3.0"`).
+    ///
+    /// # Errors
+    /// Compositor query failed.
+    fn magnifier_zoom(&self) -> Res<String>;
+    /// Apply screen magnifier zoom factor (`1.0..=3.0`).
+    ///
+    /// # Errors
+    /// Invalid factor or compositor rejected the change.
+    fn set_magnifier_zoom(&self, value: &str) -> Res<()>;
+    /// Whether Sticky Keys (`org.gnome.desktop.a11y.keyboard stickykeys-enable`) is enabled.
+    ///
+    /// # Errors
+    /// Schema unavailable.
+    fn sticky_keys(&self) -> Res<bool>;
+    /// Toggle Sticky Keys.
+    ///
+    /// # Errors
+    /// Write failed.
+    fn set_sticky_keys(&self, on: bool) -> Res<()>;
+    /// Whether Slow Keys (`org.gnome.desktop.a11y.keyboard slowkeys-enable`) is enabled.
+    ///
+    /// # Errors
+    /// Schema unavailable.
+    fn slow_keys(&self) -> Res<bool>;
+    /// Toggle Slow Keys.
+    ///
+    /// # Errors
+    /// Write failed.
+    fn set_slow_keys(&self, on: bool) -> Res<()>;
+    /// Whether Bounce Keys (`org.gnome.desktop.a11y.keyboard bouncekeys-enable`) is enabled.
+    ///
+    /// # Errors
+    /// Schema unavailable.
+    fn bounce_keys(&self) -> Res<bool>;
+    /// Toggle Bounce Keys.
+    ///
+    /// # Errors
+    /// Write failed.
+    fn set_bounce_keys(&self, on: bool) -> Res<()>;
 }
 
-/// Production Accessibility backend using `GSettings` + NeoDesk config.
+/// Production Accessibility backend using `GSettings`, Hyprland IPC, and NeoDesk config.
 pub struct RealAccessibility {
     desktop: Rc<Desktop>,
     interface: Interface,
     a11y_iface: Interface,
     a11y_apps: Interface,
+    a11y_keyboard: Interface,
 }
 
 impl RealAccessibility {
@@ -119,6 +181,7 @@ impl RealAccessibility {
             interface: Interface::new(SCHEMA),
             a11y_iface: Interface::new(A11Y_INTERFACE_SCHEMA),
             a11y_apps: Interface::new(A11Y_APPS_SCHEMA),
+            a11y_keyboard: Interface::new(A11Y_KEYBOARD_SCHEMA),
         }
     }
 }
@@ -190,6 +253,56 @@ impl AccessibilityBackend for RealAccessibility {
             .map_err(|err| SettingError(format!("could not toggle on-screen keyboard: {err}")))?;
         Ok("Toggled on-screen keyboard".to_owned())
     }
+
+    fn magnifier_zoom(&self) -> Res<String> {
+        let Ok(out) = Command::new(HYPRCTL).args(["-j", "getoption", "cursor:zoom_factor"]).output() else {
+            return Ok("1.0".to_owned());
+        };
+        if !out.status.success() {
+            return Ok("1.0".to_owned());
+        }
+        let zoom = parse_hypr_zoom_json(&String::from_utf8_lossy(&out.stdout)).unwrap_or(1.0);
+        Ok(nearest_magnifier_level(zoom).to_owned())
+    }
+
+    fn set_magnifier_zoom(&self, value: &str) -> Res<()> {
+        let factor: f64 = value.parse().map_err(|_| SettingError(format!("invalid magnifier factor {value:?}")))?;
+        if !(1.0..=3.0).contains(&factor) {
+            return Err(SettingError::new("magnifier zoom must be between 1.0 and 3.0"));
+        }
+        let status = Command::new(HYPRCTL)
+            .args(["keyword", "cursor:zoom_factor", &format!("{factor:.2}")])
+            .status()
+            .map_err(|err| SettingError(format!("could not run hyprctl: {err}")))?;
+        if !status.success() {
+            return Err(SettingError::new("compositor rejected cursor:zoom_factor"));
+        }
+        Ok(())
+    }
+
+    fn sticky_keys(&self) -> Res<bool> {
+        Ok(self.a11y_keyboard.get_bool("stickykeys-enable").unwrap_or(false))
+    }
+
+    fn set_sticky_keys(&self, on: bool) -> Res<()> {
+        self.a11y_keyboard.set_bool("stickykeys-enable", on)
+    }
+
+    fn slow_keys(&self) -> Res<bool> {
+        Ok(self.a11y_keyboard.get_bool("slowkeys-enable").unwrap_or(false))
+    }
+
+    fn set_slow_keys(&self, on: bool) -> Res<()> {
+        self.a11y_keyboard.set_bool("slowkeys-enable", on)
+    }
+
+    fn bounce_keys(&self) -> Res<bool> {
+        Ok(self.a11y_keyboard.get_bool("bouncekeys-enable").unwrap_or(false))
+    }
+
+    fn set_bounce_keys(&self, on: bool) -> Res<()> {
+        self.a11y_keyboard.set_bool("bouncekeys-enable", on)
+    }
 }
 
 #[cfg(test)]
@@ -202,5 +315,15 @@ mod tests {
         assert_eq!(nearest_text_scale(1.24), "1.25");
         assert_eq!(nearest_text_scale(1.6), "1.5");
         assert_eq!(nearest_text_scale(2.5), "2.0");
+    }
+
+    #[test]
+    fn nearest_magnifier_and_hypr_json_parser_work() {
+        assert_eq!(nearest_magnifier_level(1.0), "1.0");
+        assert_eq!(nearest_magnifier_level(1.4), "1.5");
+        assert_eq!(nearest_magnifier_level(2.1), "2.0");
+        assert_eq!(nearest_magnifier_level(4.0), "3.0");
+        assert_eq!(parse_hypr_zoom_json(r#"{"option":"cursor:zoom_factor","float":2.0}"#), Some(2.0));
+        assert_eq!(parse_hypr_zoom_json("not json"), None);
     }
 }

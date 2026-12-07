@@ -42,9 +42,20 @@ impl ArchiveFormat {
     }
 }
 
-/// Supported archive extensions recognized for **Extract Here**.
+/// Supported archive extensions recognized for **Extract Here** and virtual inspection.
 const ARCHIVE_SUFFIXES: &[&str] =
-    &[".tar.zst", ".tar.gz", ".tar.xz", ".tar.bz2", ".zip", ".tar", ".tgz", ".tzst", ".txz", ".tbz2"];
+    &[".tar.zst", ".tar.gz", ".tar.xz", ".tar.bz2", ".zip", ".7z", ".tar", ".tgz", ".tzst", ".txz", ".tbz2"];
+
+/// One member inside an archive reported by [`list_entries`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    /// Archive-relative member path (verified safe against zip-slip).
+    pub path: String,
+    /// Whether this member represents a directory.
+    pub is_dir: bool,
+    /// Uncompressed size in bytes (0 for directories or unparseable sizes).
+    pub size: u64,
+}
 
 /// Whether `path` has a supported archive extension (case-insensitive).
 #[must_use]
@@ -141,6 +152,73 @@ pub fn verify_archive_safety(archive: &Path) -> Result<usize, String> {
     Ok(count)
 }
 
+/// Parse `bsdtar -tvf` verbose listing output into validated [`ArchiveEntry`] records.
+///
+/// # Errors
+/// Returns an error if any member path fails zip-slip validation.
+pub fn parse_verbose_listing(stdout: &str) -> Result<Vec<ArchiveEntry>, String> {
+    let mut entries = Vec::new();
+    for raw_line in stdout.lines() {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if line.trim().is_empty() {
+            continue;
+        }
+        // POSIX `bsdtar -tvf` has 8 leading whitespace-delimited columns before the member name:
+        // mode links owner group size month day time_or_year <path>[ -> target]
+        let mut mode = "";
+        let mut size_str = "";
+        let mut path_start = None;
+        let mut col = 0_usize;
+        let mut in_token = false;
+        let mut tok_start = 0_usize;
+        for (idx, ch) in line.char_indices() {
+            if ch.is_ascii_whitespace() {
+                if in_token {
+                    let tok = &line[tok_start..idx];
+                    if col == 0 {
+                        mode = tok;
+                    } else if col == 4 {
+                        size_str = tok;
+                    }
+                    col += 1;
+                    in_token = false;
+                }
+            } else if !in_token {
+                if col == 8 {
+                    path_start = Some(idx);
+                    break;
+                }
+                tok_start = idx;
+                in_token = true;
+            }
+        }
+        let Some(start) = path_start else {
+            continue;
+        };
+        let raw_name = &line[start..];
+        let member = raw_name.split_once(" -> ").map_or(raw_name, |(p, _)| p);
+        validate_member_path(member)?;
+        let is_dir = mode.starts_with('d') || member.ends_with('/');
+        let size = if is_dir { 0 } else { size_str.parse::<u64>().unwrap_or(0) };
+        entries.push(ArchiveEntry { path: member.to_owned(), is_dir, size });
+    }
+    Ok(entries)
+}
+
+/// Inspect an archive's contents virtually via `bsdtar -tvf` without extracting to disk.
+///
+/// # Errors
+/// `bsdtar` failed to read the archive or any member path failed zip-slip validation.
+pub fn list_entries(archive: &Path) -> Result<Vec<ArchiveEntry>, String> {
+    let out =
+        Command::new(BSDTAR).arg("-tvf").arg(archive).output().map_err(|err| format!("could not run bsdtar: {err}"))?;
+    if !out.status.success() {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if msg.is_empty() { "could not list archive contents".to_owned() } else { msg });
+    }
+    parse_verbose_listing(&String::from_utf8_lossy(&out.stdout))
+}
+
 /// Safely extract `archive` into a new conflict-free subfolder inside `dest_dir`.
 ///
 /// # Errors
@@ -212,6 +290,7 @@ mod tests {
     #[test]
     fn archive_detection_and_stems_cover_common_formats() {
         assert!(is_archive(Path::new("/tmp/docs.zip")));
+        assert!(is_archive(Path::new("/tmp/bundle.7z")));
         assert!(is_archive(Path::new("/tmp/backup.tar.zst")));
         assert!(is_archive(Path::new("/tmp/SRC.TAR.GZ")));
         assert!(!is_archive(Path::new("/tmp/readme.txt")));
@@ -219,7 +298,25 @@ mod tests {
 
         assert_eq!(archive_stem(Path::new("/tmp/backup.tar.zst")), "backup");
         assert_eq!(archive_stem(Path::new("/tmp/docs.zip")), "docs");
+        assert_eq!(archive_stem(Path::new("/tmp/bundle.7z")), "bundle");
         assert_eq!(archive_stem(Path::new("/tmp/pkg.tgz")), "pkg");
+    }
+
+    #[test]
+    fn verbose_listing_parser_handles_spaces_dirs_and_rejects_zip_slip() {
+        let sample = "\
+drwxr-xr-x  0 randy  randy       0 Dec  6 10:00 project/
+-rw-r--r--  0 randy  randy    1024 Dec  6 10:01 project/my report.pdf
+lrwxrwxrwx  0 randy  randy       0 Dec  6 10:01 project/latest -> my report.pdf
+";
+        let entries = parse_verbose_listing(sample).expect("parse safe listing");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0], ArchiveEntry { path: "project/".to_owned(), is_dir: true, size: 0 });
+        assert_eq!(entries[1], ArchiveEntry { path: "project/my report.pdf".to_owned(), is_dir: false, size: 1024 });
+        assert_eq!(entries[2], ArchiveEntry { path: "project/latest".to_owned(), is_dir: false, size: 0 });
+
+        let evil = "-rw-r--r--  0 randy  randy       5 Dec  6 10:01 ../escape.txt\n";
+        assert!(parse_verbose_listing(evil).is_err());
     }
 
     #[test]
@@ -263,6 +360,16 @@ mod tests {
                     assert!(header.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]), "expected Zstandard magic header");
                 }
             }
+
+            let entries = list_entries(&archive).expect("list entries");
+            assert!(
+                entries.iter().any(|e| e.path.ends_with("hello.txt") && !e.is_dir && e.size == 15),
+                "expected hello.txt (15 bytes) in {entries:?}"
+            );
+            assert!(
+                entries.iter().any(|e| e.path.ends_with("sub/nested.txt") && !e.is_dir && e.size == 14),
+                "expected sub/nested.txt (14 bytes) in {entries:?}"
+            );
 
             let extracted = extract_archive(&archive, &out_dir).expect("extract");
             assert_eq!(fs::read_to_string(extracted.join("hello.txt")).expect("read"), "Hello NeoDesk!\n");
