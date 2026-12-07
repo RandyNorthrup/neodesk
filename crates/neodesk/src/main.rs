@@ -98,6 +98,8 @@ const SETUP: &str = "neodesk-setup";
 const STORE: &str = "neodesk-store";
 /// The native Camera / Photo Booth app (`neodesk camera`), installed in the same folder as this command.
 const CAMERA: &str = "neodesk-camera";
+/// The native Video & Audio Media Player (`neodesk play`), installed in the same folder as this command.
+const PLAYER: &str = "neodesk-player";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -144,6 +146,8 @@ enum Native {
     Store,
     /// `camera`: native GTK 4 Camera & Photo Booth runs in this process's place.
     Camera(Vec<String>),
+    /// `play [FILE…]`: native GTK 4 Video & Audio Media Player runs in this process's place.
+    Play(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
     /// `migrate [--rollback] [--bar | --desktop | --explorer]`: native migration CLI.
@@ -237,6 +241,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["store"] => Native::Store,
         ["camera"] => Native::Camera(Vec::new()),
         ["camera", "--demo"] => Native::Camera(vec!["--demo".to_owned()]),
+        ["play", files @ ..] => Native::Play(files.iter().map(|w| (*w).to_owned()).collect()),
         ["migrate", rest @ ..] => parse_migrate(rest)?,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
@@ -706,6 +711,7 @@ fn run(args: &[String]) -> u8 {
         Native::Setup => return beside(SETUP, &[]),
         Native::Store => return beside(STORE, &[]),
         Native::Camera(extra) => return beside(CAMERA, extra),
+        Native::Play(files) => return beside(PLAYER, files),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -726,7 +732,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Calculator
         | Native::Setup
         | Native::Store
-        | Native::Camera(_) => EXIT_OK,
+        | Native::Camera(_)
+        | Native::Play(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),

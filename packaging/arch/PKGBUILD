@@ -84,10 +84,16 @@ package() {
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/neodesk-task-manager.desktop "$pkgdir/usr/share/applications/neodesk-task-manager.desktop"
-	# The native image viewer (`neodesk view`).
+	# The native image & PDF viewer (`neodesk view`).
 	install -Dm755 target/release/neodesk-view "$pkgdir/usr/bin/neodesk-view"
 	install -Dm644 data/applications/org.neodesk.ImageViewer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"
+	install -Dm644 data/applications/org.neodesk.DocumentViewer.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.DocumentViewer.desktop"
+	# Native Video & Audio Media Player (`neodesk play`).
+	install -Dm755 target/release/neodesk-player "$pkgdir/usr/bin/neodesk-player"
+	install -Dm644 data/applications/org.neodesk.MediaPlayer.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.MediaPlayer.desktop"
 	# Native mini-apps: Apple Notes-style Notes and Windows 11-style Calculator.
 	install -Dm755 target/release/neodesk-notes "$pkgdir/usr/bin/neodesk-notes"
 	install -Dm644 data/applications/org.neodesk.Notes.desktop \

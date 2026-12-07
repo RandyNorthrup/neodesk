@@ -24,6 +24,7 @@ use neodesk_core::{config, launching, paths};
 use crate::editor::{self, Annotation, EditTool, EditorState, NormRect};
 use crate::editor_ui::{self, EditorBar, EditorHooks};
 use crate::folder;
+use crate::pdf;
 use crate::picture::ZoomPicture;
 use crate::zoom;
 
@@ -92,11 +93,12 @@ const DOUBLE_CLICK: i32 = 2;
 const IMAGE_PAGE: &str = "image";
 const MESSAGE_PAGE: &str = "message";
 
-/// Work item handed to the single-worker image decoding thread.
+/// Work item handed to the single-worker image / PDF decoding thread.
 struct DecodeJob {
     token: u64,
     path: PathBuf,
     rotation: i32,
+    pdf_page: Option<usize>,
 }
 
 /// Raw decoded pixel buffer (`Send`-safe) turned into a `gdk::MemoryTexture` on the main thread.
@@ -139,6 +141,8 @@ pub struct ViewerWindow {
     path: RefCell<PathBuf>,
     images: RefCell<Vec<PathBuf>>,
     index: Cell<usize>,
+    pdf_pages: Cell<usize>,
+    pdf_page: Cell<usize>,
     has_image: Cell<bool>,
     rotation: Cell<i32>,
     token: Arc<AtomicU64>,
@@ -365,34 +369,7 @@ impl ViewerWindow {
                 this.overlay_canvas.queue_draw();
             }
         });
-        let scroller = gtk::ScrolledWindow::builder().child(&picture).hexpand(true).vexpand(true).build();
-        scroller.add_css_class("canvas");
-
-        let overlay_canvas = gtk::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
-        let toast_label = gtk::Label::builder()
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::End)
-            .visible(false)
-            .css_classes(["viewer-toast"])
-            .build();
-
-        let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&scroller));
-        overlay.add_overlay(&overlay_canvas);
-        overlay.add_overlay(&toast_label);
-
-        let message = gtk::Label::builder()
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .justify(gtk::Justification::Center)
-            .max_width_chars(MESSAGE_WIDTH_CHARS)
-            .build();
-        message.add_css_class("message");
-
-        let stack = gtk::Stack::new();
-        stack.set_vexpand(true);
-        stack.add_named(&overlay, Some(IMAGE_PAGE));
-        stack.add_named(&message, Some(MESSAGE_PAGE));
+        let (scroller, overlay_canvas, toast_label, message, stack) = build_canvas_stack(&picture);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&editor_bar.revealer);
@@ -423,6 +400,8 @@ impl ViewerWindow {
             path: RefCell::new(abs.clone()),
             images: RefCell::new(vec![abs.clone()]),
             index: Cell::new(0),
+            pdf_pages: Cell::new(0),
+            pdf_page: Cell::new(1),
             has_image: Cell::new(false),
             rotation: Cell::new(0),
             token,
@@ -462,21 +441,29 @@ impl ViewerWindow {
         let (res_tx, mut res_rx) = async_mpsc::unbounded::<Decoded>();
 
         let _ = thread::Builder::new().name("neodesk-view-decoder".to_owned()).spawn(move || {
-            let mut cached: Option<(PathBuf, Pixbuf)> = None;
+            let mut cached: Option<(PathBuf, Option<usize>, Pixbuf)> = None;
             for job in rx {
                 if job.token != token.load(Ordering::Relaxed) {
                     continue;
                 }
                 let result = match &cached {
-                    Some((cached_path, pb)) if *cached_path == job.path => {
+                    Some((cached_path, cached_page, pb))
+                        if *cached_path == job.path && *cached_page == job.pdf_page =>
+                    {
                         rotate_pixbuf(pb, job.rotation).map(|turned| pixels_of(pb, &turned))
                     }
-                    _ => decode_from_file(&job.path).and_then(|pb| {
-                        let turned = rotate_pixbuf(&pb, job.rotation)?;
-                        let pixels = pixels_of(&pb, &turned);
-                        cached = Some((job.path.clone(), pb));
-                        Ok(pixels)
-                    }),
+                    _ => {
+                        let decoded = match job.pdf_page {
+                            Some(page) => pdf::render_page(&job.path, page, pdf::RENDER_DPI),
+                            None => decode_from_file(&job.path),
+                        };
+                        decoded.and_then(|pb| {
+                            let turned = rotate_pixbuf(&pb, job.rotation)?;
+                            let pixels = pixels_of(&pb, &turned);
+                            cached = Some((job.path.clone(), job.pdf_page, pb));
+                            Ok(pixels)
+                        })
+                    }
                 };
                 if res_tx.unbounded_send(Decoded { token: job.token, result }).is_err() {
                     break;
@@ -618,6 +605,18 @@ impl ViewerWindow {
     }
 
     fn open_path(&self, path: &Path) {
+        if pdf::is_pdf(path) {
+            let total = pdf::page_count(path).unwrap_or(1);
+            self.path.replace(path.to_path_buf());
+            self.images.replace(vec![path.to_path_buf()]);
+            self.index.set(0);
+            self.pdf_pages.set(total);
+            self.pdf_page.set(1);
+            self.load_current();
+            return;
+        }
+        self.pdf_pages.set(0);
+        self.pdf_page.set(1);
         let images = folder::folder_images(path);
         let index = images.iter().position(|p| p == path).unwrap_or(0);
         self.path.replace(path.to_path_buf());
@@ -632,10 +631,17 @@ impl ViewerWindow {
             path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
         self.title.set_text(&name);
         self.window.set_title(Some(&name));
-        let count = self.images.borrow().len();
-        let idx = self.index.get();
-        self.prev_button.set_sensitive(idx > 0);
-        self.next_button.set_sensitive(idx + 1 < count);
+        let pdf_total = self.pdf_pages.get();
+        if pdf_total > 0 {
+            let page = self.pdf_page.get();
+            self.prev_button.set_sensitive(page > 1);
+            self.next_button.set_sensitive(page < pdf_total);
+        } else {
+            let count = self.images.borrow().len();
+            let idx = self.index.get();
+            self.prev_button.set_sensitive(idx > 0);
+            self.next_button.set_sensitive(idx + 1 < count);
+        }
         self.rotation.set(0);
         self.editor_state.borrow_mut().reset_for_new_image();
         self.editor_bar.sync(&self.editor_state.borrow());
@@ -645,7 +651,8 @@ impl ViewerWindow {
 
     fn submit_decode(&self, path: PathBuf) {
         let next_token = self.token.fetch_add(1, Ordering::Relaxed) + 1;
-        let job = DecodeJob { token: next_token, path, rotation: self.rotation.get() };
+        let pdf_page = (self.pdf_pages.get() > 0).then(|| self.pdf_page.get());
+        let job = DecodeJob { token: next_token, path, rotation: self.rotation.get(), pdf_page };
         if let Some(tx) = self.worker.borrow().as_ref() {
             let _ = tx.send(job);
         }
@@ -655,15 +662,21 @@ impl ViewerWindow {
         if decoded.token != self.token.load(Ordering::Relaxed) {
             return;
         }
+        let pdf_total = self.pdf_pages.get();
         let count = self.images.borrow().len();
         let idx = self.index.get() + 1;
+        let pos_text = if pdf_total > 0 {
+            format!("Page {} of {pdf_total}  \u{00b7}  PDF", self.pdf_page.get())
+        } else {
+            format!("{idx} of {count}")
+        };
         match decoded.result {
             Err(err) => {
                 self.has_image.set(false);
                 self.current_pixbuf.replace(None);
                 self.message.set_text(&format!("{CANNOT_SHOW}\n{err}"));
                 self.stack.set_visible_child_name(MESSAGE_PAGE);
-                self.subtitle.set_text(&format!("{idx} of {count}"));
+                self.subtitle.set_text(&pos_text);
             }
             Ok(pixels) => {
                 let pb = pixbuf_from_pixels(&pixels);
@@ -672,17 +685,26 @@ impl ViewerWindow {
                 self.has_image.set(true);
                 self.stack.set_visible_child_name(IMAGE_PAGE);
                 self.picture.set_paintable(Some(&texture));
-                self.subtitle.set_text(&format!(
-                    "{idx} of {count}  \u{00b7}  {} \u{00d7} {}",
-                    pixels.orig_width, pixels.orig_height
-                ));
+                self.subtitle
+                    .set_text(&format!("{pos_text}  \u{00b7}  {} \u{00d7} {}", pixels.orig_width, pixels.orig_height));
                 self.fit();
                 self.overlay_canvas.queue_draw();
+                neodesk_core::memory::settle();
             }
         }
     }
 
     fn step(&self, delta: isize) {
+        let pdf_total = self.pdf_pages.get();
+        if pdf_total > 0 {
+            let cur = self.pdf_page.get().saturating_sub(1);
+            let next = folder::stepped(cur, delta, pdf_total) + 1;
+            if next != self.pdf_page.get() {
+                self.pdf_page.set(next);
+                self.load_current();
+            }
+            return;
+        }
         let count = self.images.borrow().len();
         let next = folder::stepped(self.index.get(), delta, count);
         if next != self.index.get() {
@@ -694,6 +716,14 @@ impl ViewerWindow {
     }
 
     fn jump(&self, index: usize) {
+        if self.pdf_pages.get() > 0 {
+            let target = if index == 0 { 1 } else { self.pdf_pages.get() };
+            if target != self.pdf_page.get() {
+                self.pdf_page.set(target);
+                self.load_current();
+            }
+            return;
+        }
         let current = isize::try_from(self.index.get()).unwrap_or(0);
         let target = isize::try_from(index).unwrap_or(0);
         self.step(target - current);
@@ -1124,6 +1154,40 @@ impl ViewerWindow {
         });
         self.toast_timer.replace(Some(id));
     }
+}
+
+fn build_canvas_stack(
+    picture: &ZoomPicture,
+) -> (gtk::ScrolledWindow, gtk::DrawingArea, gtk::Label, gtk::Label, gtk::Stack) {
+    let scroller = gtk::ScrolledWindow::builder().child(picture).hexpand(true).vexpand(true).build();
+    scroller.add_css_class("canvas");
+
+    let overlay_canvas = gtk::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
+    let toast_label = gtk::Label::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .visible(false)
+        .css_classes(["viewer-toast"])
+        .build();
+
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&scroller));
+    overlay.add_overlay(&overlay_canvas);
+    overlay.add_overlay(&toast_label);
+
+    let message = gtk::Label::builder()
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .justify(gtk::Justification::Center)
+        .max_width_chars(MESSAGE_WIDTH_CHARS)
+        .build();
+    message.add_css_class("message");
+
+    let stack = gtk::Stack::new();
+    stack.set_vexpand(true);
+    stack.add_named(&overlay, Some(IMAGE_PAGE));
+    stack.add_named(&message, Some(MESSAGE_PAGE));
+    (scroller, overlay_canvas, toast_label, message, stack)
 }
 
 fn build_editor_hooks(weak_slot: &Rc<RefCell<Weak<ViewerWindow>>>) -> EditorHooks {

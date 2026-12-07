@@ -595,13 +595,9 @@ impl CameraWindow {
             let path_str = item.path.to_string_lossy().into_owned();
             let is_video = item.is_video;
             btn.connect_clicked(move |_| {
-                let mut run = |argv: &[String]| launching::spawn_here(argv);
-                if is_video {
-                    let _ = launching::open_target(&path_str, &mut run);
-                } else {
-                    let argv = vec!["neodesk".to_owned(), "view".to_owned(), path_str.clone()];
-                    let _ = launching::spawn_here(&argv);
-                }
+                let cmd = if is_video { "play" } else { "view" };
+                let argv = vec!["neodesk".to_owned(), cmd.to_owned(), path_str.clone()];
+                let _ = launching::spawn_here(&argv);
             });
             self.filmstrip_box.append(&btn);
         }

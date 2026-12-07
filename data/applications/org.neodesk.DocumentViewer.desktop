@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Document Preview
+GenericName=PDF & Document Viewer
+Comment=Fast frosted-glass PDF preview and markup viewer
+Exec=neodesk view %F
+Icon=x-office-document
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupWMClass=org.neodesk.ImageViewer
