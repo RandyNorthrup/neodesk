@@ -17,6 +17,7 @@ pub mod log;
 pub mod nm;
 pub mod notifications;
 pub mod power;
+pub mod privacy;
 pub mod recording;
 pub mod sources;
 pub mod text;

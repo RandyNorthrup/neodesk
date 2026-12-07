@@ -12,6 +12,7 @@ pub mod capture;
 pub mod clipboard;
 pub mod compositor;
 pub mod dbus;
+pub mod ddc;
 pub mod idle;
 pub mod keep_awake;
 pub mod listeners;
