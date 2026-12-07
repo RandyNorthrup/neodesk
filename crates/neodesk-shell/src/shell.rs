@@ -869,12 +869,6 @@ impl Surfaces {
                 "player" => {
                     let _ = launching::spawn_here(&["neodesk-player".to_owned()]);
                 }
-                "notes" => {
-                    let _ = launching::spawn_here(&["neodesk-notes".to_owned()]);
-                }
-                "calculator" => {
-                    let _ = launching::spawn_here(&["neodesk-calculator".to_owned()]);
-                }
                 "task-manager" => {
                     let _ = surfaces.task_manager().toggle(None);
                 }
