@@ -6,9 +6,15 @@ Documentation=https://github.com/RandyNorthrup/neodesk
 ExecStart=/usr/bin/neodesk indexer serve
 Restart=on-failure
 RestartSec=5
-# Low priority: indexing never competes with what you are doing.
+# Low priority and strict sandboxing: indexing never competes with interactive work or touches system paths.
 Nice=10
 IOSchedulingClass=idle
+CPUQuota=25%
+NoNewPrivileges=yes
+PrivateTmp=yes
+MemoryHigh=96M
+MemoryMax=192M
+TasksMax=32
 
 [Install]
 WantedBy=default.target

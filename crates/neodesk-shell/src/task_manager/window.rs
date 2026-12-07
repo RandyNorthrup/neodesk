@@ -581,6 +581,13 @@ impl TaskManager {
         if let Some(id) = self.inner.timer.borrow_mut().take() {
             id.remove();
         }
+        // Release heavy process/service/detail row widget trees on close so resident RSS returns to baseline.
+        clear_box(&self.inner.proc_list);
+        clear_box(&self.inner.details_list);
+        clear_box(&self.inner.services_list);
+        clear_box(&self.inner.users_list);
+        clear_box(&self.inner.startup_list);
+        crate::memory::settle();
     }
 
     fn start_timer(&self) {

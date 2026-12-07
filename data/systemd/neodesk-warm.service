@@ -9,6 +9,10 @@ ExecStart=/usr/bin/neodesk warm
 # Exits when the compositor goes away; come back for the next session.
 Restart=always
 RestartSec=2
+MemoryHigh=384M
+MemoryMax=640M
+TasksMax=128
+OOMScoreAdjust=-200
 
 [Install]
 WantedBy=graphical-session.target

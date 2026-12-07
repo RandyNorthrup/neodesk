@@ -26,8 +26,10 @@ const GLOW_PERIOD_S: f64 = 18.0;
 const LOBE_MIN_HEIGHT: f64 = 0.25;
 const LOBE_WIDTH: f64 = 0.42; // of the radius
 const WAVE_INSET: f64 = 0.18; // lobes stay inside the disc
-/// The resting orb is drawn this many times a second.
-pub const REST_FPS: u32 = 20;
+/// The resting orb is drawn this many times a second before entering idle deep-sleep.
+pub const REST_FPS: u32 = 12;
+/// Seconds of uninterrupted rest before the orb freezes at 0 fps (0.0% CPU / 0 wakeups/s) until woken.
+pub const REST_IDLE_SLEEP_S: u64 = 30;
 /// The awake orb at most this many.
 pub const ACTIVE_FPS: f64 = 60.0;
 /// Frame times jitter around the display's period: a 60 Hz frame 16 666 µs after the last still counts.
@@ -214,6 +216,7 @@ struct State {
     last_frame_us: Cell<i64>,
     tick: RefCell<Option<gtk::TickCallbackId>>,
     timer: RefCell<Option<glib::SourceId>>,
+    rest_started_us: Cell<i64>,
     program: Cell<u32>,
     vertices: Cell<u32>,
     uniforms: Cell<[i32; 7]>,
@@ -250,6 +253,7 @@ impl Orb {
             last_frame_us: Cell::new(0),
             tick: RefCell::new(None),
             timer: RefCell::new(None),
+            rest_started_us: Cell::new(0),
             program: Cell::new(0),
             vertices: Cell::new(0),
             uniforms: Cell::new([-1; 7]),
@@ -403,11 +407,19 @@ fn schedule(weak: &Weak<State>, area: &glib::WeakRef<gtk::GLArea>) {
     } else {
         let weak = Rc::downgrade(&state);
         let area = widget.downgrade();
+        state.rest_started_us.set(glib::monotonic_time());
         let period = std::time::Duration::from_millis(u64::from(MS_PER / REST_FPS));
+        let sleep_us = i64::try_from(REST_IDLE_SLEEP_S).unwrap_or(30) * 1_000_000;
         let id = glib::timeout_add_local(period, move || {
             let (Some(state), Some(area)) = (weak.upgrade(), area.upgrade()) else { return glib::ControlFlow::Break };
+            let now = glib::monotonic_time();
+            if now.saturating_sub(state.rest_started_us.get()) >= sleep_us {
+                // Deep idle: keep the glowing resting frame visible with zero timer wakeups until woken.
+                state.timer.replace(None);
+                return glib::ControlFlow::Break;
+            }
             #[allow(clippy::cast_precision_loss)] // microseconds since boot
-            state.t.set(glib::monotonic_time() as f64 / US_PER_S);
+            state.t.set(now as f64 / US_PER_S);
             area.queue_render();
             glib::ControlFlow::Continue
         });
@@ -438,6 +450,27 @@ fn realize(area: &gtk::GLArea, state: &State) {
     state.uniforms.set(names.map(|name| gl::uniform_location(program, name)));
 }
 
+/// Pack the 10 orb spots directly into fixed stack buffers so `render()` makes zero heap allocations per frame.
+fn pack_spot_uniforms(found: &[Spot]) -> ([f32; SPOTS * 4], [f32; SPOTS], [f32; SPOTS * 4]) {
+    let mut where_buf = [0.0_f32; SPOTS * 4];
+    let mut turn_buf = [0.0_f32; SPOTS];
+    let mut look_buf = [0.0_f32; SPOTS * 4];
+    for (i, s) in found.iter().take(SPOTS).enumerate() {
+        let w = i * 4;
+        where_buf[w] = f32_of(s.x);
+        where_buf[w + 1] = f32_of(s.y);
+        where_buf[w + 2] = f32_of(s.rx);
+        where_buf[w + 3] = f32_of(s.ry);
+        turn_buf[i] = f32_of(s.angle);
+        let [r, g, b] = rgb(s.colour);
+        look_buf[w] = r;
+        look_buf[w + 1] = g;
+        look_buf[w + 2] = b;
+        look_buf[w + 3] = f32_of(s.alpha);
+    }
+    (where_buf, turn_buf, look_buf)
+}
+
 fn render(area: &gtk::GLArea, state: &State) -> glib::Propagation {
     if state.program.get() == 0 {
         return glib::Propagation::Proceed;
@@ -446,15 +479,7 @@ fn render(area: &gtk::GLArea, state: &State) -> glib::Propagation {
     let (width, height) = (area.width(), area.height());
     let theme = state.theme.borrow();
     let found = spots(state.t.get(), &theme, f64::from(width), f64::from(height), state.awake.get());
-    let spots_where: Vec<f32> = found.iter().flat_map(|s| [s.x, s.y, s.rx, s.ry]).map(f32_of).collect();
-    let spots_turn: Vec<f32> = found.iter().map(|s| f32_of(s.angle)).collect();
-    let spots_look: Vec<f32> = found
-        .iter()
-        .flat_map(|s| {
-            let [r, g, b] = rgb(s.colour);
-            [r, g, b, f32_of(s.alpha)]
-        })
-        .collect();
+    let (spots_where, spots_turn, spots_look) = pack_spot_uniforms(&found);
     let (buffer_width, buffer_height) = gl::viewport_size();
     #[allow(clippy::cast_precision_loss)] // pixel sizes
     gl::draw(&gl::Draw {
@@ -492,5 +517,9 @@ mod tests {
         assert!((awake[0].alpha - GLOW_ALPHA).abs() < 1e-12 && (rest[0].alpha - GLOW_ALPHA / 2.0).abs() < 1e-12);
         assert!(awake[4..].iter().all(|s| s.ry >= 72.0 / 2.0 * (1.0 - WAVE_INSET) * MIN_LOBE_HEIGHT));
         assert!((cycle(1e9 + 0.85, 1.7) - (1e9 + 0.85) % 1.7 / 1.7).abs() < 1e-12);
+        let (where_buf, turn_buf, look_buf) = pack_spot_uniforms(&rest);
+        assert_eq!(where_buf.len(), SPOTS * 4);
+        assert_eq!(turn_buf.len(), SPOTS);
+        assert!((f64::from(look_buf[3]) - GLOW_ALPHA / 2.0).abs() < 1e-6);
     }
 }
