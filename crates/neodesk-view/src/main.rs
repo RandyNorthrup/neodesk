@@ -6,6 +6,7 @@
 mod editor;
 mod editor_ui;
 mod folder;
+mod pdf;
 mod picture;
 mod window;
 mod zoom;
@@ -46,6 +47,7 @@ fn consume_markup_request(path: &Path) -> bool {
 }
 
 fn main() -> ExitCode {
+    let _ = neodesk_core::memory::return_large_buffers();
     let args: Vec<String> = std::env::args().collect();
     let start_in_markup = Rc::new(Cell::new(false));
     // Convert path arguments into URIs so filenames starting with "-" are never misparsed as flags.

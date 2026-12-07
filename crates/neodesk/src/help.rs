@@ -28,7 +28,8 @@ commands:
   media           list or safely eject removable media drives
   snap            open Window Snap Zones or snap active window to a zone
   explorer        open File Explorer windows
-  view            open Image Viewer (--markup opens inline editor)
+  view            open Image & PDF Preview Viewer (--markup opens inline editor)
+  play            open native Video & Audio Media Player
   notes           open NeoDesk Notes
   calculator      open NeoDesk Calculator
   store           open App Store
@@ -100,8 +101,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk explorer [-h] [PATH...]\n\nOpen native File Explorer (Home when no paths are given)."
         }
         "view" => {
-            "usage: neodesk view [-h] [--markup] [FILE...]\n\nOpen native Image Viewer (pass --markup to expand the inline Markup & Crop toolbar)."
+            "usage: neodesk view [-h] [--markup] [FILE...]\n\nOpen native Image & PDF Preview Viewer (pass --markup to expand the inline Markup & Crop toolbar)."
         }
+        "play" => "usage: neodesk play [-h] [--demo] [FILE...]\n\nOpen native Video & Audio Media Player.",
         "notes" => "usage: neodesk notes [-h]\n\nOpen native NeoDesk Notes.",
         "calculator" => "usage: neodesk calculator [-h]\n\nOpen native NeoDesk Calculator.",
         "store" => "usage: neodesk store [-h]\n\nOpen native App Store to browse, search, install, and update apps.",
