@@ -6,9 +6,9 @@
 //! Every watcher skips its initial reading so no spurious OSD flashes on startup, and gracefully no-ops when the
 //! system bus or LED sysfs is unavailable (such as in headless sandbox tests).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use glib::prelude::ToVariant;
 use super::cards::{self, Card};
 
 const SYS_LEDS: &str = "/sys/class/leds";
-const CAPS_POLL: Duration = Duration::from_millis(250);
+const CAPS_POLL: Duration = Duration::from_millis(500);
 const DBUS_TIMEOUT_MS: i32 = 800;
 
 const UPOWER_BUS: &str = "org.freedesktop.UPower";
@@ -36,27 +36,43 @@ pub fn is_audio_bluetooth_icon(icon: &str) -> bool {
     matches!(icon, "audio-headphones" | "audio-headset" | "audio-card" | "audio-speakers")
 }
 
+/// Discover `*::capslock/brightness` sysfs paths under `leds_dir` once so polling avoids repeated `read_dir` syscalls.
+#[must_use]
+pub fn discover_caps_lock_leds(leds_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(leds_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            name.to_str()?.ends_with("::capslock").then(|| entry.path().join("brightness"))
+        })
+        .collect()
+}
+
+/// Read the Caps Lock state from pre-discovered brightness files (zero directory scans).
+#[must_use]
+pub fn read_caps_lock_paths(paths: &[PathBuf]) -> Option<bool> {
+    let mut found = false;
+    for path in paths {
+        let Ok(raw) = fs::read_to_string(path) else { continue };
+        found = true;
+        let trimmed = raw.trim();
+        if trimmed != "0" && !trimmed.is_empty() {
+            return Some(true);
+        }
+    }
+    found.then_some(false)
+}
+
 /// Read the current Caps Lock LED state from `leds_dir` (usually `/sys/class/leds`).
 ///
 /// Returns `Some(true)` if any `*::capslock/brightness` reports a non-zero value, `Some(false)` if at least one
 /// Caps Lock LED exists and all report `0`, or `None` if no Caps Lock LED is present.
 #[must_use]
 pub fn read_caps_lock_led(leds_dir: &Path) -> Option<bool> {
-    let entries = fs::read_dir(leds_dir).ok()?;
-    let mut found = false;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else { continue };
-        if !name_str.ends_with("::capslock") {
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(entry.path().join("brightness")) else { continue };
-        found = true;
-        if raw.trim() != "0" && !raw.trim().is_empty() {
-            return Some(true);
-        }
-    }
-    found.then_some(false)
+    read_caps_lock_paths(&discover_caps_lock_leds(leds_dir))
 }
 
 /// Active event-watcher handles kept alive for the lifetime of [`super::card::Osd`].
@@ -80,11 +96,20 @@ impl EventWatcher {
 }
 
 fn watch_caps_lock(leds_dir: &Path, on_card: Rc<dyn Fn(Card)>) -> Option<glib::SourceId> {
-    let initial = read_caps_lock_led(leds_dir)?;
+    let initial_paths = discover_caps_lock_leds(leds_dir);
+    let initial = read_caps_lock_paths(&initial_paths)?;
     let last = Cell::new(initial);
+    let cached_paths = RefCell::new(initial_paths);
     let dir = leds_dir.to_path_buf();
     Some(glib::timeout_add_local(CAPS_POLL, move || {
-        if let Some(now) = read_caps_lock_led(&dir)
+        let reading = read_caps_lock_paths(&cached_paths.borrow()).or_else(|| {
+            // Re-discover only if a previously cached keyboard LED vanished (e.g., USB keyboard hotplug).
+            let fresh = discover_caps_lock_leds(&dir);
+            let value = read_caps_lock_paths(&fresh);
+            cached_paths.replace(fresh);
+            value
+        });
+        if let Some(now) = reading
             && now != last.get()
         {
             last.set(now);

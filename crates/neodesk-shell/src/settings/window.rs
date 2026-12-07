@@ -39,11 +39,16 @@ pub struct Hooks {
     pub restyle: Box<dyn Fn(neodesk_core::theme::model::Theme, neodesk_core::config::AppearanceConfig)>,
 }
 
+/// Seconds after closing Settings before built page subtrees are evicted to reclaim resident RSS.
+const IDLE_RECLAIM_S: u64 = 60;
+
 struct Inner {
     surface: Overlay,
     list: gtk::ListBox,
     stack: gtk::Stack,
     pages: RefCell<HashMap<String, Page>>,
+    last_page: RefCell<String>,
+    reclaim_timer: RefCell<Option<glib::SourceId>>,
     send: page::Send,
     prompt: prompt::Prompt,
     questions: RefCell<HashMap<QuestionId, Rc<prompt::Question>>>,
@@ -157,6 +162,8 @@ impl Settings {
                 list,
                 stack,
                 pages: RefCell::new(HashMap::new()),
+                last_page: RefCell::new(PAGES[0].id.to_owned()),
+                reclaim_timer: RefCell::new(None),
                 send,
                 prompt,
                 questions: RefCell::new(HashMap::new()),
@@ -201,10 +208,10 @@ impl Settings {
         self.inner.surface.is_open()
     }
 
-    /// The id of the page on show.
+    /// The id of the page on show (remembered across idle memory reclamation).
     #[must_use]
     pub fn current(&self) -> String {
-        self.inner.stack.visible_child_name().map_or_else(|| PAGES[0].id.to_owned(), |n| n.to_string())
+        self.inner.stack.visible_child_name().map_or_else(|| self.inner.last_page.borrow().clone(), |n| n.to_string())
     }
 
     fn info(page_id: &str) -> Option<(usize, &'static PageInfo)> {
@@ -250,6 +257,10 @@ impl Settings {
         glib::idle_add_local_full(glib::Priority::LOW, move || {
             let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
             let settings = Self { inner };
+            if !settings.is_open() {
+                settings.inner.preparing.set(false);
+                return glib::ControlFlow::Break;
+            }
             let next = PAGES.iter().find(|p| !settings.inner.pages.borrow().contains_key(p.id));
             if let Some(info) = next {
                 drop(settings.page(info.id));
@@ -318,8 +329,31 @@ impl Settings {
         }
     }
 
+    fn cancel_reclaim(&self) {
+        if let Some(id) = self.inner.reclaim_timer.borrow_mut().take() {
+            id.remove();
+        }
+    }
+
+    fn evict_idle_pages(&self) {
+        if self.is_open() {
+            return;
+        }
+        let current = self.current();
+        self.inner.last_page.replace(current);
+        let evicted: Vec<Page> = self.inner.pages.borrow_mut().drain().map(|(_, p)| p).collect();
+        for page in evicted {
+            page.set_shown(false);
+            self.inner.stack.remove(page.root());
+        }
+        self.inner.preparing.set(false);
+        self.inner.shown_once.set(false);
+        crate::memory::settle();
+    }
+
     /// Open Settings on `page_id` (default: the page shown last, or the first).
     fn open(&self, page_id: Option<&str>, on_shown: OnShown) {
+        self.cancel_reclaim();
         let page = page_id.map_or_else(|| self.asked().1, str::to_owned);
         self.show_page_then(&page, true, Some(on_shown));
     }
@@ -377,9 +411,20 @@ impl Settings {
     }
 
     fn closed(&self) {
-        if let Some(page) = self.inner.pages.borrow().get(&self.current()) {
+        let current = self.current();
+        self.inner.last_page.replace(current.clone());
+        if let Some(page) = self.inner.pages.borrow().get(&current) {
             page.set_shown(false);
         }
+        self.cancel_reclaim();
+        let weak = Rc::downgrade(&self.inner);
+        let timer = glib::timeout_add_seconds_local_once(u32::try_from(IDLE_RECLAIM_S).unwrap_or(60), move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.reclaim_timer.replace(None);
+                Self { inner }.evict_idle_pages();
+            }
+        });
+        self.inner.reclaim_timer.replace(Some(timer));
     }
 
     fn selected(&self, row: &gtk::ListBoxRow) {

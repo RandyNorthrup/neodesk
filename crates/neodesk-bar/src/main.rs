@@ -74,6 +74,21 @@ fn serve(dirs: &XdgDirs, settings: &Config) -> u8 {
     use_theme(settings);
     let shown = Bars::new(&settings.bar, &display, feeds(), dirs.home.clone());
     shown.show();
+    // Return start-up shader/thumbnail allocations to the OS and reclaim after flyouts/previews hide.
+    neodesk_core::memory::settle();
+    let toplevels = gtk4::Window::toplevels();
+    for i in 0..toplevels.n_items() {
+        if let Some(win) = toplevels.item(i).and_downcast::<gtk4::Window>() {
+            win.connect_hide(|_| neodesk_core::memory::settle());
+        }
+    }
+    toplevels.connect_items_changed(|list, pos, _removed, added| {
+        for i in pos..pos + added {
+            if let Some(win) = list.item(i).and_downcast::<gtk4::Window>() {
+                win.connect_hide(|_| neodesk_core::memory::settle());
+            }
+        }
+    });
     let main_loop = glib::MainLoop::new(None, false);
     let follow = {
         let (main_loop, shown) = (main_loop.clone(), shown.clone());
@@ -139,5 +154,6 @@ fn run() -> u8 {
 }
 
 fn main() -> ExitCode {
+    let _ = neodesk_core::memory::return_large_buffers();
     ExitCode::from(run())
 }
