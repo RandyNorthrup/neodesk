@@ -450,7 +450,13 @@ impl Dock {
             if let Some(surface) = window.surface() {
                 let last = std::cell::Cell::new((0, 0));
                 let weak_orb = weak.clone();
-                surface.connect_layout(move |_, w, h| {
+                surface.connect_layout(move |surf, w, h| {
+                    // Use the monitor's logical geometry rather than the dock strip's folded surface size so
+                    // All Applications is fitted to the full screen even before the surface expands to cover it.
+                    let (mw, mh) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                        let g = mon.geometry();
+                        (g.width(), g.height())
+                    });
                     if last.replace((w, h)) != (w, h) {
                         // Force one EGL swap after Wayland configure resizes the layer surface so a still orb
                         // (animations off) never stays stretched in the previous buffer's dimensions, and keep
@@ -459,7 +465,7 @@ impl Dock {
                         glib::idle_add_local_once(move || {
                             Self::with(&weak_orb, |dock| {
                                 dock.inner.orb.widget().queue_render();
-                                dock.inner.sheet.fit_to_viewport(w, h);
+                                dock.inner.sheet.fit_to_viewport(mw, mh);
                             });
                         });
                     }
