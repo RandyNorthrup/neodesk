@@ -536,8 +536,7 @@ fn string_list(record: &JsonValue, key: &str) -> Vec<String> {
     record
         .get(key)
         .and_then(JsonValue::as_array)
-        .map(|arr| arr.iter().filter_map(JsonValue::as_str).map(str::to_owned).collect())
-        .unwrap_or_default()
+        .map_or_default(|arr| arr.iter().filter_map(JsonValue::as_str).map(str::to_owned).collect())
 }
 
 // ── Core migration (`neodesk migrate [--rollback]`) ─────────────────────────────────────────────────────────────────
