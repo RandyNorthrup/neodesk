@@ -369,34 +369,7 @@ impl ViewerWindow {
                 this.overlay_canvas.queue_draw();
             }
         });
-        let scroller = gtk::ScrolledWindow::builder().child(&picture).hexpand(true).vexpand(true).build();
-        scroller.add_css_class("canvas");
-
-        let overlay_canvas = gtk::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
-        let toast_label = gtk::Label::builder()
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::End)
-            .visible(false)
-            .css_classes(["viewer-toast"])
-            .build();
-
-        let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&scroller));
-        overlay.add_overlay(&overlay_canvas);
-        overlay.add_overlay(&toast_label);
-
-        let message = gtk::Label::builder()
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .justify(gtk::Justification::Center)
-            .max_width_chars(MESSAGE_WIDTH_CHARS)
-            .build();
-        message.add_css_class("message");
-
-        let stack = gtk::Stack::new();
-        stack.set_vexpand(true);
-        stack.add_named(&overlay, Some(IMAGE_PAGE));
-        stack.add_named(&message, Some(MESSAGE_PAGE));
+        let (scroller, overlay_canvas, toast_label, message, stack) = build_canvas_stack(&picture);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&editor_bar.revealer);
@@ -1181,6 +1154,40 @@ impl ViewerWindow {
         });
         self.toast_timer.replace(Some(id));
     }
+}
+
+fn build_canvas_stack(
+    picture: &ZoomPicture,
+) -> (gtk::ScrolledWindow, gtk::DrawingArea, gtk::Label, gtk::Label, gtk::Stack) {
+    let scroller = gtk::ScrolledWindow::builder().child(picture).hexpand(true).vexpand(true).build();
+    scroller.add_css_class("canvas");
+
+    let overlay_canvas = gtk::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
+    let toast_label = gtk::Label::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .visible(false)
+        .css_classes(["viewer-toast"])
+        .build();
+
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&scroller));
+    overlay.add_overlay(&overlay_canvas);
+    overlay.add_overlay(&toast_label);
+
+    let message = gtk::Label::builder()
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
+        .justify(gtk::Justification::Center)
+        .max_width_chars(MESSAGE_WIDTH_CHARS)
+        .build();
+    message.add_css_class("message");
+
+    let stack = gtk::Stack::new();
+    stack.set_vexpand(true);
+    stack.add_named(&overlay, Some(IMAGE_PAGE));
+    stack.add_named(&message, Some(MESSAGE_PAGE));
+    (scroller, overlay_canvas, toast_label, message, stack)
 }
 
 fn build_editor_hooks(weak_slot: &Rc<RefCell<Weak<ViewerWindow>>>) -> EditorHooks {
