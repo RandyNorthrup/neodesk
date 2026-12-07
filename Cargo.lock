@@ -1216,6 +1216,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-edit"
+version = "0.1.0-dev.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-core",
+ "pango",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-explorer"
 version = "0.1.0-dev.0"
 dependencies = [
@@ -1424,6 +1436,24 @@ dependencies = [
  "neodesk-core",
  "pango",
  "tempfile",
+]
+
+[[package]]
+name = "neodesk-terminal"
+version = "0.1.0-dev.0"
+dependencies = [
+ "cairo-rs",
+ "futures-channel",
+ "futures-util",
+ "gio",
+ "glib",
+ "glib-unix",
+ "gtk4",
+ "neodesk-core",
+ "nix",
+ "pango",
+ "pangocairo",
+ "rustix",
 ]
 
 [[package]]

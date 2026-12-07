@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=NeoDesk Terminal
+GenericName=Terminal Emulator
+Comment=Fast native frosted-glass pure-Rust Wayland terminal emulator
+Exec=neodesk terminal
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=org.neodesk.Terminal

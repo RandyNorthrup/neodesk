@@ -1,0 +1,25 @@
+[package]
+name = "neodesk-terminal"
+description = "Native frosted-glass pure-Rust GTK 4 Terminal Emulator for NeoDesk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neodesk-core = { path = "../neodesk-core" }
+gtk.workspace = true
+glib.workspace = true
+glib-unix.workspace = true
+gio.workspace = true
+pango.workspace = true
+cairo-rs.workspace = true
+pangocairo.workspace = true
+futures-channel.workspace = true
+futures-util.workspace = true
+nix = { workspace = true, features = ["term"] }
+rustix = { workspace = true, features = ["termios"] }
+
+[lints]
+workspace = true

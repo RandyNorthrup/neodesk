@@ -1,0 +1,21 @@
+[package]
+name = "neodesk-edit"
+description = "Native frosted-glass GTK 4 tabbed Text & Codepad Editor for NeoDesk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+neodesk-core = { path = "../neodesk-core" }
+gtk.workspace = true
+glib.workspace = true
+gio.workspace = true
+pango.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
