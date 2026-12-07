@@ -28,12 +28,13 @@ commands:
   media           list or safely eject removable media drives
   snap            open Window Snap Zones or snap active window to a zone
   explorer        open File Explorer windows
-  view            open Image Viewer
+  view            open Image Viewer (--markup opens inline editor)
   notes           open NeoDesk Notes
   calculator      open NeoDesk Calculator
   store           open App Store
   camera          open Camera & Photo Booth (selfies and self-videos)
   setup           open the First-Run Setup Wizard
+  migrate         migrate desktop configs to NeoDesk (or --rollback)
   warm            run the resident desktop host (neodesk-warm.service)
   bar             run the top bar (neodesk-bar.service)
   ping            check that the resident host answers
@@ -98,7 +99,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "explorer" => {
             "usage: neodesk explorer [-h] [PATH...]\n\nOpen native File Explorer (Home when no paths are given)."
         }
-        "view" => "usage: neodesk view [-h] [FILE...]\n\nOpen native Image Viewer.",
+        "view" => {
+            "usage: neodesk view [-h] [--markup] [FILE...]\n\nOpen native Image Viewer (pass --markup to expand the inline Markup & Crop toolbar)."
+        }
         "notes" => "usage: neodesk notes [-h]\n\nOpen native NeoDesk Notes.",
         "calculator" => "usage: neodesk calculator [-h]\n\nOpen native NeoDesk Calculator.",
         "store" => "usage: neodesk store [-h]\n\nOpen native App Store to browse, search, install, and update apps.",
@@ -106,6 +109,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk camera [-h] [--demo]\n\nOpen native Camera & Photo Booth to take selfies and record self-videos."
         }
         "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
+        "migrate" => {
+            "usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]\n\nMigrate Hyprland, Waybar, or Thunar settings to NeoDesk, or roll back cleanly."
+        }
         "warm" => "usage: neodesk warm [-h]\n\nRun the resident desktop process (started by neodesk-warm.service).",
         "bar" => "usage: neodesk bar [-h]\n\nRun the native top bar (started by neodesk-bar.service).",
         "ping" => "usage: neodesk ping [-h]\n\nCheck that the resident desktop host is running and answering.",

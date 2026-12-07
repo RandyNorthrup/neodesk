@@ -10,17 +10,44 @@ mod picture;
 mod window;
 mod zoom;
 
+use std::cell::Cell;
 use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+use neodesk_core::paths;
 
 const APP_ID: &str = "org.neodesk.ImageViewer";
-const USAGE: &str = "neodesk view FILE\u{2026}   open each file in its own window\n";
+const MARKUP_REQUEST_FILE: &str = "neodesk-view-markup.txt";
+const USAGE: &str = "neodesk view FILE\u{2026}   open each file in its own window (--markup opens inline editor)\n";
+
+/// Consume a one-shot runtime markup request written by `neodesk-shell` when a screenshot thumbnail is clicked.
+fn consume_markup_request(path: &Path) -> bool {
+    let Ok(dirs) = paths::resolve() else {
+        return false;
+    };
+    let Some(runtime_dir) = dirs.runtime_dir else {
+        return false;
+    };
+    let marker = runtime_dir.join(MARKUP_REQUEST_FILE);
+    let Ok(raw) = std::fs::read_to_string(&marker) else {
+        return false;
+    };
+    let requested = Path::new(raw.trim());
+    let matches =
+        requested == path || requested.canonicalize().ok().zip(path.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    if matches {
+        let _ = std::fs::remove_file(&marker);
+    }
+    matches
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    let start_in_markup = Rc::new(Cell::new(false));
     // Convert path arguments into URIs so filenames starting with "-" are never misparsed as flags.
     let mut gapp_args: Vec<String> = Vec::with_capacity(args.len());
     if let Some(prog) = args.first() {
@@ -36,6 +63,10 @@ fn main() -> ExitCode {
             let _ = std::io::stdout().write_all(USAGE.as_bytes());
             return ExitCode::SUCCESS;
         }
+        if !after_sep && arg == "--markup" {
+            start_in_markup.set(true);
+            continue;
+        }
         gapp_args.push(gio::File::for_commandline_arg(arg).uri().to_string());
     }
 
@@ -45,10 +76,12 @@ fn main() -> ExitCode {
             window::install_style(&display);
         }
     });
-    app.connect_open(|app, files, _| {
+    let markup_flag = Rc::clone(&start_in_markup);
+    app.connect_open(move |app, files, _| {
         for file in files {
             if let Some(path) = file.path() {
-                let _ = window::ViewerWindow::open(app, &path);
+                let open_markup = markup_flag.get() || consume_markup_request(&path);
+                let _ = window::ViewerWindow::open_with_markup(app, &path, open_markup);
             }
         }
     });

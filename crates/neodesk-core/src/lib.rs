@@ -10,6 +10,7 @@ pub mod ipc;
 pub mod launching;
 pub mod lock_config;
 pub mod memory;
+pub mod migrate;
 pub mod paths;
 pub mod process;
 pub mod pyjson;
