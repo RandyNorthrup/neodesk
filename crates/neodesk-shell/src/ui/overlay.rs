@@ -30,6 +30,7 @@ type Outside = Box<dyn Fn(f64, f64) -> bool>;
 struct Inner {
     window: gtk::Window,
     content: gtk::Box,
+    sizer: gtk::DrawingArea,
     on_closed: RefCell<Option<Box<dyn Fn()>>>,
     outside: RefCell<Option<Outside>>,
     close_on_focus_loss: Cell<bool>,
@@ -51,6 +52,13 @@ impl Overlay {
         if scrim {
             backdrop.add_css_class("neodesk-scrim");
         }
+        let sizer = gtk::DrawingArea::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .can_target(false)
+            .accessible_role(gtk::AccessibleRole::None)
+            .build();
+        backdrop.append(&sizer);
         let anim_provider = style::add_provider(ANIM_CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         let content = gtk::Box::builder()
             .halign(gtk::Align::Center)
@@ -66,6 +74,7 @@ impl Overlay {
         let inner = Rc::new(Inner {
             window,
             content,
+            sizer,
             on_closed: RefCell::new(None),
             outside: RefCell::new(None),
             close_on_focus_loss: Cell::new(true),
@@ -119,6 +128,19 @@ impl Overlay {
     #[must_use]
     pub fn window(&self) -> &gtk::Window {
         &self.inner.window
+    }
+
+    /// Observe the overlay's true full-screen logical viewport size `(width, height)`, unaffected by the centred
+    /// child sheet's own minimum-size request, so sheets can shrink and reflow cleanly on portrait, rotated, and
+    /// `HiDPI` monitors without layout feedback deadlocks.
+    pub fn connect_viewport_resize(&self, on_resize: impl Fn(i32, i32) + 'static) {
+        let last = Cell::new((0_i32, 0_i32));
+        self.inner.sizer.connect_resize(move |_, w, h| {
+            if w > 0 && h > 0 && last.get() != (w, h) {
+                last.set((w, h));
+                on_resize(w, h);
+            }
+        });
     }
 
     /// Called each time the overlay closes.

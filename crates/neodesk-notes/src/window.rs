@@ -288,10 +288,14 @@ impl NotesWindow {
             if let Some(surface) = win.surface() {
                 let state = Rc::clone(&s);
                 let last = Cell::new((0_i32, 0_i32));
-                surface.connect_layout(move |_, w, h| {
-                    if w > 0 && h > 0 && last.get() != (w, h) {
-                        last.set((w, h));
-                        state.apply_responsive_layout(w, h);
+                surface.connect_layout(move |surf, w, h| {
+                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                        let g = mon.geometry();
+                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
+                    });
+                    if eff_w > 0 && eff_h > 0 && last.get() != (eff_w, eff_h) {
+                        last.set((eff_w, eff_h));
+                        state.apply_responsive_layout(eff_w, eff_h);
                     }
                 });
             }
@@ -319,6 +323,7 @@ impl NotesWindow {
         }
         self.window.add_css_class(tier.css_class());
         self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
+        self.window.add_css_class(responsive::Orientation::for_size(w, h).css_class());
 
         match tier {
             WidthTier::Compact => {
@@ -822,6 +827,7 @@ fn build_sidebar() -> (gtk::Box, gtk::Box, gtk::Entry, gtk::Button) {
     let folders_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .vexpand(true)
         .child(&folders_box)
         .build();
@@ -854,6 +860,7 @@ fn build_list_pane() -> (gtk::Box, gtk::SearchEntry, gtk::Box) {
     notes_box.set_margin_bottom(12);
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .vexpand(true)
         .child(&notes_box)
         .build();
@@ -914,8 +921,16 @@ fn build_editor_pane() -> EditorParts {
         .child(&text_view)
         .build();
 
+    let toolbar_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
+        .propagate_natural_height(true)
+        .child(&toolbar)
+        .build();
+
     let editor_body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    editor_body.append(&toolbar);
+    editor_body.append(&toolbar_scroll);
     editor_body.append(&timestamp);
     editor_body.append(&scroll);
 

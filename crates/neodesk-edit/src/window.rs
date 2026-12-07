@@ -51,6 +51,10 @@ window.neodesk-edit headerbar button.save-btn {
   font-weight: 700;
   padding: 0 12px;
 }
+window.neodesk-edit.tier-compact headerbar button.save-btn {
+  padding: 0 8px;
+  min-width: 30px;
+}
 window.neodesk-edit headerbar button.save-btn:hover { background: #c98591; }
 window.neodesk-edit notebook header {
   background: #180f12;
@@ -113,6 +117,7 @@ struct TabDoc {
 /// One NeoDesk Text & Codepad Editor window.
 pub struct EditorWindow {
     window: gtk::ApplicationWindow,
+    header_title: gtk::Label,
     notebook: gtk::Notebook,
     tabs: RefCell<Vec<Rc<TabDoc>>>,
     find_revealer: gtk::Revealer,
@@ -139,6 +144,9 @@ impl EditorWindow {
         window.add_css_class("neodesk-edit");
 
         let header = gtk::HeaderBar::new();
+        let header_title =
+            gtk::Label::builder().label("NeoDesk Edit").ellipsize(pango::EllipsizeMode::End).width_chars(1).build();
+        header.set_title_widget(Some(&header_title));
         let new_btn = gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text("New Tab (Ctrl+T)").build();
         new_btn.update_property(&[gtk::accessible::Property::Label("New Tab")]);
         let open_btn = gtk::Button::builder().icon_name("document-open-symbolic").tooltip_text("Open (Ctrl+O)").build();
@@ -146,8 +154,13 @@ impl EditorWindow {
         header.pack_start(&new_btn);
         header.pack_start(&open_btn);
 
+        let save_icon = gtk::Image::from_icon_name("document-save-symbolic");
+        let save_lbl = gtk::Label::new(Some("Save"));
+        let save_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        save_content.append(&save_icon);
+        save_content.append(&save_lbl);
         let save_btn =
-            gtk::Button::builder().label("Save").tooltip_text("Save (Ctrl+S)").css_classes(["save-btn"]).build();
+            gtk::Button::builder().child(&save_content).tooltip_text("Save (Ctrl+S)").css_classes(["save-btn"]).build();
         save_btn.update_property(&[gtk::accessible::Property::Label("Save")]);
         let find_btn = gtk::ToggleButton::builder()
             .icon_name("edit-find-symbolic")
@@ -165,7 +178,8 @@ impl EditorWindow {
         header.pack_end(&wrap_toggle);
         window.set_titlebar(Some(&header));
 
-        let (find_revealer, find_entry, replace_entry, find_next_btn, replace_btn, replace_all_btn) = build_find_bar();
+        let (find_revealer, find_bar, find_entry, replace_entry, find_next_btn, replace_btn, replace_all_btn) =
+            build_find_bar();
         let notebook = gtk::Notebook::builder().scrollable(true).hexpand(true).vexpand(true).build();
         let (status_bar, status_pos, status_lang, status_msg) = build_status_bar();
 
@@ -186,6 +200,7 @@ impl EditorWindow {
 
         let this = Rc::new(Self {
             window,
+            header_title,
             notebook,
             tabs: RefCell::new(Vec::new()),
             find_revealer,
@@ -200,7 +215,7 @@ impl EditorWindow {
         });
         this.apply_font();
         this.wire(&new_btn, &open_btn, &save_btn, &find_btn, &find_next_btn, &replace_btn, &replace_all_btn);
-        this.wire_responsive(&status_bar);
+        this.wire_responsive(&status_bar, &find_bar, &save_lbl);
 
         if initial_files.is_empty() {
             this.add_tab(None);
@@ -320,21 +335,46 @@ impl EditorWindow {
         });
     }
 
-    fn wire_responsive(&self, status_bar: &gtk::Box) {
+    fn wire_responsive(&self, status_bar: &gtk::Box, find_bar: &gtk::Box, save_lbl: &gtk::Label) {
+        let win_ref = self.window.clone();
         let bar = status_bar.clone();
-        let prev = Cell::new(0_i32);
+        let fbar = find_bar.clone();
+        let slbl = save_lbl.clone();
+        let apply = Rc::new(move |w: i32| {
+            let compact = matches!(WidthTier::for_width(w), WidthTier::Compact);
+            if compact {
+                win_ref.add_css_class("tier-compact");
+            } else {
+                win_ref.remove_css_class("tier-compact");
+            }
+            bar.set_spacing(if compact { 6 } else { 18 });
+            fbar.set_orientation(if compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            slbl.set_visible(w >= 540);
+        });
+        let apply_realize = Rc::clone(&apply);
         self.window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
-                let b = bar.clone();
-                let p = prev.clone();
-                surface.connect_layout(move |_, w, _| {
-                    if w > 0 && p.get() != w {
-                        p.set(w);
-                        let compact = matches!(WidthTier::for_width(w), WidthTier::Compact);
-                        b.set_spacing(if compact { 8 } else { 18 });
+                let prev = Cell::new(0_i32);
+                let cb = Rc::clone(&apply_realize);
+                surface.connect_layout(move |surf, w, _| {
+                    let eff_w =
+                        surf.display().monitor_at_surface(surf).map_or(w, |mon| w.min(mon.geometry().width().max(320)));
+                    if eff_w > 0 && prev.get() != eff_w {
+                        prev.set(eff_w);
+                        cb(eff_w);
                     }
                 });
             }
+        });
+        self.window.connect_map(move |win| {
+            let w_ref = win.clone();
+            let cb = Rc::clone(&apply);
+            glib::idle_add_local_once(move || {
+                let w = w_ref.width();
+                if w > 0 {
+                    cb(w);
+                }
+            });
         });
     }
 
@@ -610,7 +650,9 @@ impl EditorWindow {
         self.status_pos.set_text(&format!("Ln {line}, Col {col}"));
         self.status_lang.set_text(&format!("{}  \u{00b7}  UTF-8", doc.lang.get().label()));
         let title = tab_title(doc.path.borrow().as_deref(), doc.dirty.get());
-        self.window.set_title(Some(&format!("{title} \u{2014} NeoDesk Edit")));
+        let full_title = format!("{title} \u{2014} NeoDesk Edit");
+        self.header_title.set_text(&full_title);
+        self.window.set_title(Some(&full_title));
     }
 }
 
@@ -673,35 +715,51 @@ fn apply_highlighting(buffer: &gtk::TextBuffer, lang: Language) {
     }
 }
 
-fn build_find_bar() -> (gtk::Revealer, gtk::Entry, gtk::Entry, gtk::Button, gtk::Button, gtk::Button) {
+#[allow(clippy::type_complexity)] // fixed tuple of find/replace bar widgets
+fn build_find_bar() -> (gtk::Revealer, gtk::Box, gtk::Entry, gtk::Entry, gtk::Button, gtk::Button, gtk::Button) {
     let bar =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).css_classes(["find-bar"]).build();
-    let find_entry = gtk::Entry::builder().placeholder_text("Find\u{2026}").hexpand(true).build();
+    let entries = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    entries.set_hexpand(true);
+    let find_entry = gtk::Entry::builder().placeholder_text("Find\u{2026}").hexpand(true).width_chars(6).build();
     find_entry.update_property(&[gtk::accessible::Property::Label("Find text")]);
-    let replace_entry = gtk::Entry::builder().placeholder_text("Replace\u{2026}").hexpand(true).build();
+    let replace_entry = gtk::Entry::builder().placeholder_text("Replace\u{2026}").hexpand(true).width_chars(6).build();
     replace_entry.update_property(&[gtk::accessible::Property::Label("Replace text")]);
+    entries.append(&find_entry);
+    entries.append(&replace_entry);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let next_btn = gtk::Button::with_label("Next");
     let replace_btn = gtk::Button::with_label("Replace");
     let all_btn = gtk::Button::with_label("All");
-    bar.append(&find_entry);
-    bar.append(&replace_entry);
-    bar.append(&next_btn);
-    bar.append(&replace_btn);
-    bar.append(&all_btn);
+    actions.append(&next_btn);
+    actions.append(&replace_btn);
+    actions.append(&all_btn);
+    bar.append(&entries);
+    bar.append(&actions);
     let rev = gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::SlideDown)
         .reveal_child(false)
         .child(&bar)
         .build();
-    (rev, find_entry, replace_entry, next_btn, replace_btn, all_btn)
+    (rev, bar, find_entry, replace_entry, next_btn, replace_btn, all_btn)
 }
 
 fn build_status_bar() -> (gtk::Box, gtk::Label, gtk::Label, gtk::Label) {
     let bar =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(18).css_classes(["status-bar"]).build();
     let pos = gtk::Label::builder().label("Ln 1, Col 1").halign(gtk::Align::Start).build();
-    let msg = gtk::Label::builder().hexpand(true).halign(gtk::Align::Center).build();
-    let lang = gtk::Label::builder().label("Plain Text  \u{00b7}  UTF-8").halign(gtk::Align::End).build();
+    let msg = gtk::Label::builder()
+        .hexpand(true)
+        .halign(gtk::Align::Center)
+        .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
+        .build();
+    let lang = gtk::Label::builder()
+        .label("Plain Text  \u{00b7}  UTF-8")
+        .halign(gtk::Align::End)
+        .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
+        .build();
     bar.append(&pos);
     bar.append(&msg);
     bar.append(&lang);

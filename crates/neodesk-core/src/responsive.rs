@@ -104,8 +104,34 @@ impl Density {
     }
 }
 
-/// All CSS tier/density classes that should be cleared before applying the active ones.
-pub const ALL_LAYOUT_CLASSES: [&str; 7] = [
+/// Aspect orientation derived from a window or viewport's logical dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    /// Width is greater than or equal to height (`w >= h`).
+    Landscape,
+    /// Height is strictly greater than width (`h > w`).
+    Portrait,
+}
+
+impl Orientation {
+    /// Classify `(width, height)` in logical pixels into an [`Orientation`].
+    #[must_use]
+    pub const fn for_size(width: i32, height: i32) -> Self {
+        if height > width { Self::Portrait } else { Self::Landscape }
+    }
+
+    /// CSS class name representing this orientation.
+    #[must_use]
+    pub const fn css_class(self) -> &'static str {
+        match self {
+            Self::Landscape => "orient-landscape",
+            Self::Portrait => "orient-portrait",
+        }
+    }
+}
+
+/// All CSS tier, density, and orientation classes that should be cleared before applying the active ones.
+pub const ALL_LAYOUT_CLASSES: [&str; 9] = [
     "tier-compact",
     "tier-medium",
     "tier-wide",
@@ -113,6 +139,8 @@ pub const ALL_LAYOUT_CLASSES: [&str; 7] = [
     "density-compact",
     "density-regular",
     "density-spacious",
+    "orient-landscape",
+    "orient-portrait",
 ];
 
 /// Compute a centered content column's target width inside `avail_w`, leaving at least `gutter` on each side and
@@ -228,6 +256,17 @@ mod tests {
         assert_eq!(calculator_body_height(1440, false), 640);
         // Short 400px split fits inside height without clipping
         assert_eq!(calculator_body_height(400, false), 388);
+    }
+
+    #[test]
+    fn orientation_distinguishes_landscape_and_portrait() {
+        assert_eq!(Orientation::for_size(1280, 800), Orientation::Landscape);
+        assert_eq!(Orientation::for_size(640, 400), Orientation::Landscape);
+        assert_eq!(Orientation::for_size(600, 600), Orientation::Landscape);
+        assert_eq!(Orientation::for_size(480, 900), Orientation::Portrait);
+        assert_eq!(Orientation::for_size(720, 1280), Orientation::Portrait);
+        assert_eq!(Orientation::Landscape.css_class(), "orient-landscape");
+        assert_eq!(Orientation::Portrait.css_class(), "orient-portrait");
     }
 
     #[test]

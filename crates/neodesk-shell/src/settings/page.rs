@@ -21,8 +21,10 @@ use crate::ui::a11y;
 
 /// Space between rows.
 pub const ROW_SPACING: i32 = 12;
-/// A slider's and a meter's width.
+/// A slider's and a meter's width on desktop sheets.
 pub const SLIDER_WIDTH_PX: i32 = 220;
+/// A slider's and a meter's width on compact portrait / 2x `HiDPI` sheets.
+pub const COMPACT_SLIDER_WIDTH_PX: i32 = 110;
 /// How often a meter reads its level.
 pub const METER_INTERVAL_MS: u64 = 100;
 /// An app icon's size in a row.
@@ -68,6 +70,7 @@ struct Inner {
     /// The next page has been prepared after this one.
     prepared: Cell<bool>,
     shown: Cell<bool>,
+    compact: Cell<bool>,
 }
 
 /// One page's widgets; [`Page::refresh`] asks for every value again.
@@ -81,7 +84,13 @@ impl Page {
     #[must_use]
     pub fn new(id: &str, send: Send) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, ROW_SPACING);
-        let message = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        let message = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(1)
+            .visible(false)
+            .build();
         message.add_css_class("settings-message");
         let page = Self {
             inner: Rc::new(Inner {
@@ -98,6 +107,7 @@ impl Page {
                 ready: Cell::new(false),
                 prepared: Cell::new(false),
                 shown: Cell::new(false),
+                compact: Cell::new(false),
             }),
         };
         page.inner.expected.borrow_mut().push_back(None); // the build's first refresh
@@ -115,6 +125,21 @@ impl Page {
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.inner.ready.get()
+    }
+
+    /// Toggle compact portrait/narrow sizing on sliders and meters while keeping wide desktop sheets exact.
+    pub fn set_compact(&self, compact: bool) {
+        if self.inner.compact.replace(compact) == compact {
+            return;
+        }
+        let width = if compact { COMPACT_SLIDER_WIDTH_PX } else { SLIDER_WIDTH_PX };
+        for widget in self.inner.widgets.borrow().values() {
+            match widget {
+                Widget::Slider { scale, .. } => scale.set_size_request(width, -1),
+                Widget::Meter { bar, .. } => bar.set_size_request(width, -1),
+                _ => {}
+            }
+        }
     }
 
     /// Whether the page after it has been prepared (see `window::Settings`).
@@ -321,9 +346,23 @@ impl Page {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        text.append(&gtk::Label::builder().label(control.label.as_str()).xalign(0.0).build());
+        text.append(
+            &gtk::Label::builder()
+                .label(control.label.as_str())
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .width_chars(1)
+                .build(),
+        );
         if !control.description.is_empty() {
-            let detail = gtk::Label::builder().label(control.description.as_str()).xalign(0.0).wrap(true).build();
+            let detail = gtk::Label::builder()
+                .label(control.description.as_str())
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .width_chars(1)
+                .build();
             detail.add_css_class("settings-detail");
             text.append(&detail);
         }
@@ -375,7 +414,8 @@ impl Page {
             }
             Kind::Slider { minimum, maximum, step, unit } => {
                 let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, *minimum, *maximum, *step);
-                scale.set_size_request(SLIDER_WIDTH_PX, -1);
+                let width = if self.inner.compact.get() { COMPACT_SLIDER_WIDTH_PX } else { SLIDER_WIDTH_PX };
+                scale.set_size_request(width, -1);
                 scale.set_draw_value(true);
                 let unit = unit.clone();
                 scale.set_format_value_func(move |_, value| format!("{}{unit}", fmt_g(value)));
@@ -409,7 +449,8 @@ impl Page {
             }
             Kind::Meter { level } => {
                 let bar = gtk::LevelBar::builder().min_value(0.0).max_value(1.0).valign(gtk::Align::Center).build();
-                bar.set_size_request(SLIDER_WIDTH_PX, -1);
+                let width = if self.inner.compact.get() { COMPACT_SLIDER_WIDTH_PX } else { SLIDER_WIDTH_PX };
+                bar.set_size_request(width, -1);
                 (bar.clone().upcast(), Widget::Meter { bar, level: level.clone(), timer: RefCell::new(None) })
             }
             Kind::Group { empty } => {

@@ -110,6 +110,7 @@ struct Inner {
     sort: Cell<Sort>,
     faces: [Face; 2],
     card: flip::FlipCard,
+    viewport_h: Cell<i32>,
     showing: Cell<bool>,
     _provider: gtk::CssProvider,
 }
@@ -145,6 +146,7 @@ impl AllApps {
             sort: Cell::new(Sort::Name),
             faces,
             card,
+            viewport_h: Cell::new(800),
             showing: Cell::new(false),
             _provider: style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1),
         });
@@ -318,6 +320,29 @@ impl AllApps {
         }
     }
 
+    /// Adapt the sheet's width, tile columns, and maximum grid height to fit logical viewport `(screen_w, screen_h)`
+    /// cleanly without ever clipping on portrait or 2x `HiDPI` monitors, while keeping standard `1280x800` exact.
+    pub fn fit_to_viewport(&self, screen_w: i32, screen_h: i32) {
+        if screen_w <= 0 || screen_h <= 0 {
+            return;
+        }
+        self.inner.viewport_h.set(screen_h);
+        let target_w = (screen_w - 48).clamp(320, SHEET_WIDTH_PX);
+        self.inner.card.set_size_request(target_w, -1);
+        let cols = if target_w < 500 {
+            3
+        } else if target_w < 680 {
+            4
+        } else {
+            GRID_COLUMNS
+        };
+        for face in &self.inner.faces {
+            face.grid.set_min_children_per_line(cols);
+            face.grid.set_max_children_per_line(cols);
+        }
+        self.fit_rows();
+    }
+
     /// Get ready to show: the current app list, an empty search, the front of the card, `reduced_motion` flips.
     pub fn prepare_to_open(&self, reduced_motion: bool) {
         let mut dirty = false;
@@ -403,7 +428,9 @@ impl AllApps {
             return;
         };
         let row = tile.measure(gtk::Orientation::Vertical, -1).1 + i32::try_from(spacing).unwrap_or(0);
-        let height = GRID_ROWS * row - i32::try_from(spacing).unwrap_or(0); // no spacing under the last row
+        let full_height = GRID_ROWS * row - i32::try_from(spacing).unwrap_or(0); // no spacing under the last row
+        let max_for_screen = (self.inner.viewport_h.get() - 260).max(row.max(100));
+        let height = full_height.min(max_for_screen);
         for face in faces {
             if face.scroller.max_content_height() != height || face.scroller.min_content_height() != height {
                 face.scroller.set_min_content_height(-1); // GTK keeps min <= max at every step
@@ -744,7 +771,14 @@ impl Face {
                 (category, chip)
             })
             .collect();
-        body.append(&chip_row);
+        let chip_scroll = gtk::ScrolledWindow::builder()
+            .child(&chip_row)
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(false)
+            .propagate_natural_height(true)
+            .build();
+        body.append(&chip_scroll);
         let confirm = gtk::Box::builder().spacing(12).visible(false).build();
         confirm.add_css_class("allapps-confirm");
         body.append(&confirm);

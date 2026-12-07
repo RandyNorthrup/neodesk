@@ -21,6 +21,7 @@ import pytest
 from tests import cargo_target
 from tests.ui import shell_driver
 from tests.ui.shell_driver import wait_for
+from tests.ui.shell_goldens import CONFIG
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD_TIMEOUT_S = 1800
@@ -29,7 +30,7 @@ COMPLAINT = re.compile(r"(Gtk|GLib|GLib-GObject|GLib-GIO)-(WARNING|CRITICAL|ERRO
 
 @pytest.fixture(scope="session")
 def responsive_apps_built() -> None:
-    """Build the standalone native apps exercised by responsive layout tests."""
+    """Build the native shell and standalone apps exercised by responsive layout tests."""
     subprocess.run(
         [  # noqa: S607 - cargo from PATH
             "cargo",
@@ -44,6 +45,12 @@ def responsive_apps_built() -> None:
             "-p",
             "neodesk-setup",
             "-p",
+            "neodesk-camera",
+            "-p",
+            "neodesk-edit",
+            "-p",
+            "neodesk-view",
+            "-p",
             "neodesk-shell",
             "--bin",
             "neodesk-calculator",
@@ -53,6 +60,14 @@ def responsive_apps_built() -> None:
             "neodesk-store",
             "--bin",
             "neodesk-setup",
+            "--bin",
+            "neodesk-camera",
+            "--bin",
+            "neodesk-edit",
+            "--bin",
+            "neodesk-view",
+            "--bin",
+            "neodesk-shell",
             "--example",
             "test_input",
         ],
@@ -233,4 +248,109 @@ def test_setup_wizard_fits_zoomed_viewport(tmp_path: Path) -> None:
         assert wait_for(lambda: "Next" in _showing_buttons(shell)), f"setup never opened: {shell.output()[-1500:]}"
         btns = _showing_buttons(shell)
         _assert_inside_viewport(btns["Next"], 640, 400, "Next button")
+        _assert_no_gtk_complaints(shell)
+
+
+@pytest.mark.parametrize(
+    ("sway_cfg", "logical_w", "logical_h"),
+    [
+        ("output HEADLESS-1 resolution 480x900 scale 1\n", 480, 900),
+        ("output HEADLESS-1 resolution 1280x800 scale 2\n", 640, 400),
+    ],
+)
+def test_shell_osk_and_overlays_fit_portrait_and_zoomed(
+    tmp_path: Path,
+    sway_cfg: str,
+    logical_w: int,
+    logical_h: int,
+) -> None:
+    """On-Screen Keyboard, Settings, Task Manager, and All Apps fit cleanly without clipping on portrait & 2x HiDPI."""
+    binary = cargo_target.debug() / "neodesk-shell"
+    with shell_driver.running(
+        tmp_path,
+        CONFIG,
+        command=[str(binary)],
+        sway_config=sway_cfg,
+    ) as shell:
+        assert wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
+
+        # 1. On-Screen Keyboard must never clip its right-most chrome (Hide Keyboard) or Return key.
+        assert shell.request("keyboard", action="open") == {"open": True, "emoji": False}
+        assert wait_for(lambda: bool(shell.showing("Hide Keyboard", "button")))
+        hide_btn = shell.showing("Hide Keyboard", "button")[0]
+        _assert_inside_viewport(hide_btn, logical_w, logical_h, "OSK Hide Keyboard")
+        ret_btn = shell.showing("↵", "button")[0]
+        _assert_inside_viewport(ret_btn, logical_w, logical_h, "OSK Return key")
+        assert shell.request("keyboard", action="close") == {"open": False, "emoji": False}
+
+        # 2. Settings sheet must switch to compact layout and keep Close Settings inside the viewport.
+        shell.request("settings", page="display")
+        assert wait_for(lambda: bool(shell.showing("Close Settings", "button")))
+        _assert_inside_viewport(shell.showing("Close Settings", "button")[0], logical_w, logical_h, "Close Settings")
+        shell.key("Escape")
+        assert wait_for(lambda: not shell.showing("Close Settings", "button"))
+
+        # 3. Task Manager sheet must keep Close Task Manager inside the viewport.
+        shell.request("task-manager", tab="processes")
+        assert wait_for(lambda: bool(shell.showing("Close Task Manager", "button")))
+        _assert_inside_viewport(
+            shell.showing("Close Task Manager", "button")[0], logical_w, logical_h, "Close Task Manager"
+        )
+        shell.key("Escape")
+        assert wait_for(lambda: not shell.showing("Close Task Manager", "button"))
+
+        # 4. All Apps sheet must fit inside narrow portrait & 2x HiDPI viewports.
+        shell.request("all-apps")
+        assert wait_for(lambda: bool(shell.showing("Show favorites", "button")))
+        _assert_inside_viewport(
+            shell.showing("Show favorites", "button")[0], logical_w, logical_h, "All Apps Show favorites"
+        )
+        _assert_no_gtk_complaints(shell)
+
+
+@pytest.mark.parametrize(
+    ("sway_cfg", "logical_w", "logical_h"),
+    [
+        ("output HEADLESS-1 resolution 480x900 scale 1\n", 480, 900),
+        ("output HEADLESS-1 resolution 1280x800 scale 2\n", 640, 400),
+    ],
+)
+def test_camera_and_edit_fit_portrait_and_zoomed(
+    tmp_path: Path,
+    sway_cfg: str,
+    logical_w: int,
+    logical_h: int,
+) -> None:
+    """Camera and Text Editor keep all primary controls inside portrait and 2x-zoomed logical viewports."""
+    cam_dir = tmp_path / "cam"
+    cam_dir.mkdir()
+    cam_bin = cargo_target.debug() / "neodesk-camera"
+    with shell_driver.running(
+        cam_dir,
+        command=[str(cam_bin), "--demo"],
+        ready_line="\0never\0",
+        wait=False,
+        sway_config=sway_cfg,
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+    ) as shell:
+        assert wait_for(lambda: "Video" in _showing_buttons(shell)), f"camera never opened: {shell.output()[-1500:]}"
+        btns = _showing_buttons(shell)
+        _assert_inside_viewport(btns["Photo"], logical_w, logical_h, "Camera Photo")
+        _assert_inside_viewport(btns["Video"], logical_w, logical_h, "Camera Video")
+        _assert_no_gtk_complaints(shell)
+
+    edit_dir = tmp_path / "edit"
+    edit_dir.mkdir()
+    edit_bin = cargo_target.debug() / "neodesk-edit"
+    with shell_driver.running(
+        edit_dir,
+        command=[str(edit_bin)],
+        ready_line="\0never\0",
+        wait=False,
+        sway_config=sway_cfg,
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+    ) as shell:
+        assert wait_for(lambda: "Save" in _showing_buttons(shell)), f"edit never opened: {shell.output()[-1500:]}"
+        btns = _showing_buttons(shell)
+        _assert_inside_viewport(btns["Save"], logical_w, logical_h, "Edit Save")
         _assert_no_gtk_complaints(shell)

@@ -42,7 +42,7 @@ window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #1
 .setup-shortcut { font-family: monospace; font-size: 9.5pt; color: #f0d4cf;
                   background: rgba(183, 110, 121, 0.22); border-radius: 6px; padding: 3px 8px; }
 .setup-error { color: #f59ba3; font-size: 9.5pt; font-weight: 600; }
-window.setup-app.density-compact .setup-card { padding: 16px 18px; margin: 10px; border-radius: 14px; }
+window.setup-app.density-compact .setup-card { padding: 14px 18px; margin: 8px; border-radius: 14px; }
 window.setup-app.density-compact .setup-heading { font-size: 16pt; }
 ";
 

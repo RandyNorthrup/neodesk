@@ -453,10 +453,14 @@ impl Dock {
                 surface.connect_layout(move |_, w, h| {
                     if last.replace((w, h)) != (w, h) {
                         // Force one EGL swap after Wayland configure resizes the layer surface so a still orb
-                        // (animations off) never stays stretched in the previous buffer's dimensions.
+                        // (animations off) never stays stretched in the previous buffer's dimensions, and keep
+                        // the All Applications sheet fitted to the active monitor viewport.
                         let weak_orb = weak_orb.clone();
                         glib::idle_add_local_once(move || {
-                            Self::with(&weak_orb, |dock| dock.inner.orb.widget().queue_render());
+                            Self::with(&weak_orb, |dock| {
+                                dock.inner.orb.widget().queue_render();
+                                dock.inner.sheet.fit_to_viewport(w, h);
+                            });
                         });
                     }
                 });
