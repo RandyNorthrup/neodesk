@@ -15,7 +15,8 @@ import pytest
 from tests.ui import shell_driver
 from tests.ui.shell_driver import wait_for
 
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("player_built")]
+__all__ = ["player_built"]
 
 ROOT = Path(__file__).parents[2]
 BINARY = ROOT / "target" / "debug" / "neodesk-player"
@@ -23,7 +24,7 @@ BUILD_TIMEOUT_S = 300.0
 COMPLAINT = re.compile(r"\b(CRITICAL|WARNING|ERROR)\b.*(Gtk|Gdk|GLib|GObject|Pango|Gsk)")
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def player_built() -> None:
     """Compile neodesk-player and the virtual input helper once for the session."""
     env = os.environ.copy()
