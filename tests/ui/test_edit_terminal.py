@@ -15,7 +15,8 @@ import pytest
 from tests.ui import shell_driver
 from tests.ui.shell_driver import wait_for
 
-pytestmark = pytest.mark.ui
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("edit_and_terminal_built")]
+__all__ = ["edit_and_terminal_built"]
 
 ROOT = Path(__file__).parents[2]
 EDIT_BIN = ROOT / "target" / "debug" / "neodesk-edit"
@@ -24,7 +25,7 @@ BUILD_TIMEOUT_S = 300.0
 COMPLAINT = re.compile(r"\b(CRITICAL|WARNING|ERROR)\b.*(Gtk|Gdk|GLib|GObject|Pango|Gsk)")
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def edit_and_terminal_built() -> None:
     """Compile neodesk-edit, neodesk-terminal, and test_input once for the session."""
     env = os.environ.copy()
