@@ -449,13 +449,13 @@ impl AllApps {
             return;
         };
         let row = tile.measure(gtk::Orientation::Vertical, -1).1 + i32::try_from(spacing).unwrap_or(0);
-        let full_height = GRID_ROWS * row - i32::try_from(spacing).unwrap_or(0); // no spacing under the last row
+        let height = GRID_ROWS * row - i32::try_from(spacing).unwrap_or(0); // no spacing under the last row
         let viewport_h = self.inner.viewport_h.get();
         let height = if viewport_h < 700 {
             let max_for_screen = (viewport_h - 260).max(row.max(100));
-            full_height.min(max_for_screen)
+            height.min(max_for_screen)
         } else {
-            full_height
+            height
         };
         for face in faces {
             if face.scroller.max_content_height() != height || face.scroller.min_content_height() != height {
