@@ -32,6 +32,7 @@ mod mica;
 mod model;
 mod overflow;
 mod portal;
+mod portal_extras;
 mod properties;
 mod quicklook;
 mod ring;

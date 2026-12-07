@@ -592,7 +592,9 @@ pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
 
     let weak = Rc::downgrade(explorer);
     let registered: Rc<RefCell<Option<gio::RegistrationId>>> = Rc::default();
+    let extra_regs: Rc<RefCell<Option<crate::portal_extras::ExtraPortalRegistrations>>> = Rc::default();
     let keep = Rc::clone(&registered);
+    let keep_extras = Rc::clone(&extra_regs);
 
     let id = gio::bus_own_name(
         gio::BusType::Session,
@@ -601,6 +603,7 @@ pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
         move |connection, _| {
             let weak = weak.clone();
             let request_iface = request_iface.clone();
+            let request_iface_extras = request_iface.clone();
             let result = connection
                 .register_object(PORTAL_OBJECT_PATH, &chooser_iface)
                 .method_call(move |conn, _, _, _, method, parameters, invocation| {
@@ -636,11 +639,13 @@ pub fn serve(explorer: &Rc<Explorer>) -> Option<gio::OwnerId> {
             if let Ok(reg) = result {
                 keep.replace(Some(reg));
             }
+            keep_extras.replace(Some(crate::portal_extras::register(&connection, &request_iface_extras)));
         },
         |_, _| {},
         |_, _| {},
     );
     drop(registered);
+    drop(extra_regs);
     Some(id)
 }
 
