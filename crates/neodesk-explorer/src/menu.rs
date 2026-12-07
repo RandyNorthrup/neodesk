@@ -53,7 +53,7 @@ fn icon_of(action: &str) -> Option<String> {
         "open-new-window" | "entry-new-window" => "OpenInWindow",
         "open-in-split" => "OpenInPaneVertical",
         "toggle-split" => "Panes.Vertical",
-        "extract-archive" | "compress-zip" | "compress-tar-zst" => "Actions.Extracting",
+        "extract-archive" | "inspect-archive" | "compress-zip" | "compress-tar-zst" => "Actions.Extracting",
         "pin" | "entry-pin" => "FavoritePin",
         "unpin" | "entry-unpin" => "FavoritePinRemove",
         "add-favorite" => "FavoriteAdd",

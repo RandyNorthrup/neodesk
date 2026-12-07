@@ -28,7 +28,257 @@ use crate::listing;
 pub const BATCH: usize = 200;
 /// At most this many index rows are read per search (a search box, not an export).
 pub const INDEX_LIMIT: usize = 100_000;
-const WALK_ATTRIBUTES: &str = "standard::name,standard::type,standard::is-hidden,standard::is-symlink";
+const WALK_ATTRIBUTES: &str = "standard::name,standard::type,standard::is-hidden,standard::is-symlink,standard::size";
+
+const KIB: u64 = 1024;
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * 1024 * 1024;
+
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "avif", "heic", "tif", "tiff", "ico"];
+const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v", "wmv", "flv", "ts", "ogv"];
+const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "opus", "wav", "m4a", "aac", "wma", "aiff"];
+const ARCHIVE_EXTS: &[&str] = &["zip", "tar", "gz", "tgz", "zst", "tzst", "xz", "txz", "bz2", "tbz2", "7z", "rar"];
+const DOCUMENT_EXTS: &[&str] =
+    &["pdf", "txt", "md", "markdown", "doc", "docx", "odt", "rtf", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp"];
+
+/// High-level file category filter for AQS `kind:<value>` queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// Directories only.
+    Folder,
+    /// Non-directory files.
+    File,
+    /// Image files.
+    Image,
+    /// Video files.
+    Video,
+    /// Audio files.
+    Audio,
+    /// Archive files.
+    Archive,
+    /// Document files.
+    Document,
+}
+
+impl FileKind {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.to_ascii_lowercase().as_str() {
+            "folder" | "folders" | "dir" | "directory" => Some(Self::Folder),
+            "file" | "files" => Some(Self::File),
+            "image" | "images" | "img" | "photo" | "photos" | "picture" | "pictures" => Some(Self::Image),
+            "video" | "videos" | "movie" | "movies" => Some(Self::Video),
+            "audio" | "music" | "sound" => Some(Self::Audio),
+            "archive" | "archives" | "compressed" => Some(Self::Archive),
+            "document" | "documents" | "doc" | "docs" => Some(Self::Document),
+            _ => None,
+        }
+    }
+
+    fn matches(self, name: &str, is_dir: bool) -> bool {
+        match self {
+            Self::Folder => is_dir,
+            Self::File => !is_dir,
+            Self::Image => !is_dir && has_extension_in(name, IMAGE_EXTS),
+            Self::Video => !is_dir && has_extension_in(name, VIDEO_EXTS),
+            Self::Audio => !is_dir && has_extension_in(name, AUDIO_EXTS),
+            Self::Archive => !is_dir && has_extension_in(name, ARCHIVE_EXTS),
+            Self::Document => !is_dir && has_extension_in(name, DOCUMENT_EXTS),
+        }
+    }
+}
+
+/// File size comparison predicate for AQS `size:<op><amount><unit>` queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeFilter {
+    /// Strictly larger than `n` bytes (`size:>10MB`).
+    Greater(u64),
+    /// At least `n` bytes (`size:>=10MB`).
+    GreaterEq(u64),
+    /// Strictly smaller than `n` bytes (`size:<500KB`).
+    Less(u64),
+    /// At most `n` bytes (`size:<=500KB`).
+    LessEq(u64),
+    /// Exactly `n` bytes (`size:=1024B` or `size:0`).
+    Equal(u64),
+}
+
+impl SizeFilter {
+    fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        let (ctor, rest): (fn(u64) -> Self, &str) = if let Some(r) = trimmed.strip_prefix(">=") {
+            (Self::GreaterEq, r)
+        } else if let Some(r) = trimmed.strip_prefix("<=") {
+            (Self::LessEq, r)
+        } else if let Some(r) = trimmed.strip_prefix('>') {
+            (Self::Greater, r)
+        } else if let Some(r) = trimmed.strip_prefix('<') {
+            (Self::Less, r)
+        } else if let Some(r) = trimmed.strip_prefix('=') {
+            (Self::Equal, r)
+        } else {
+            (Self::Equal, trimmed)
+        };
+        parse_byte_size(rest).map(ctor)
+    }
+
+    const fn matches(self, bytes: u64) -> bool {
+        match self {
+            Self::Greater(limit) => bytes > limit,
+            Self::GreaterEq(limit) => bytes >= limit,
+            Self::Less(limit) => bytes < limit,
+            Self::LessEq(limit) => bytes <= limit,
+            Self::Equal(limit) => bytes == limit,
+        }
+    }
+}
+
+fn parse_byte_size(raw: &str) -> Option<u64> {
+    let text = raw.trim().to_ascii_uppercase();
+    if text.is_empty() {
+        return None;
+    }
+    let (num_str, mult) = if let Some(n) = text.strip_suffix("GB").or_else(|| text.strip_suffix('G')) {
+        (n, GIB)
+    } else if let Some(n) = text.strip_suffix("MB").or_else(|| text.strip_suffix('M')) {
+        (n, MIB)
+    } else if let Some(n) = text.strip_suffix("KB").or_else(|| text.strip_suffix('K')) {
+        (n, KIB)
+    } else if let Some(n) = text.strip_suffix('B') {
+        (n, 1)
+    } else {
+        (text.as_str(), 1)
+    };
+    let value: u64 = num_str.trim().parse().ok()?;
+    value.checked_mul(mult)
+}
+
+fn lower_extension(name: &str) -> Option<String> {
+    let dot = name.rfind('.')?;
+    if dot == 0 || dot + 1 >= name.len() {
+        return None;
+    }
+    Some(name[dot + 1..].to_ascii_lowercase())
+}
+
+fn has_extension_in(name: &str, allowed: &[&str]) -> bool {
+    lower_extension(name).is_some_and(|ext| allowed.contains(&ext.as_str()))
+}
+
+/// Structured AQS query parsed from a search box string (`ext:pdf`, `kind:image`, `size:>10MB`, plus name terms).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedQuery {
+    /// Win32 wildcard pattern for the free-text portion, when any name terms were given.
+    pub name_pattern: Option<String>,
+    /// Required lowercase file extensions without leading dot (`ext:pdf`).
+    pub extensions: Vec<String>,
+    /// Required file kind (`kind:folder`, `kind:image`, ...).
+    pub kind: Option<FileKind>,
+    /// Required file size predicates (`size:>10MB`, `size:<500KB`, ...).
+    pub sizes: Vec<SizeFilter>,
+}
+
+impl ParsedQuery {
+    /// Parse a user search string into AQS filters plus optional Win32 name pattern.
+    ///
+    /// Plain queries without AQS prefixes preserve the exact single-pattern [`pattern`] behaviour.
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        let mut extensions = Vec::new();
+        let mut kind = None;
+        let mut sizes = Vec::new();
+        let mut free_tokens = Vec::new();
+        let mut had_structured = false;
+
+        for token in raw.split_whitespace() {
+            if let Some((prefix, value)) = token.split_once(':') {
+                let lower_prefix = prefix.to_ascii_lowercase();
+                match lower_prefix.as_str() {
+                    "ext" | "extension" => {
+                        let clean = value.trim_start_matches('.').to_ascii_lowercase();
+                        if !clean.is_empty() {
+                            extensions.push(clean);
+                            had_structured = true;
+                            continue;
+                        }
+                    }
+                    "kind" | "type" => {
+                        if let Some(parsed_kind) = FileKind::parse(value) {
+                            kind = Some(parsed_kind);
+                            had_structured = true;
+                            continue;
+                        }
+                    }
+                    "size" => {
+                        if let Some(filter) = SizeFilter::parse(value) {
+                            sizes.push(filter);
+                            had_structured = true;
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            free_tokens.push(token);
+        }
+
+        let name_pattern = if !had_structured {
+            Some(pattern(raw))
+        } else if free_tokens.is_empty() {
+            None
+        } else {
+            Some(pattern(&free_tokens.join(" ")))
+        };
+
+        Self { name_pattern, extensions, kind, sizes }
+    }
+
+    /// Pattern passed to the SQLite file index for coarse candidate narrowing.
+    #[must_use]
+    pub fn index_pattern(&self) -> String {
+        if let Some(pat) = &self.name_pattern {
+            pat.clone()
+        } else if self.extensions.len() == 1 {
+            format!("*.{}", self.extensions[0])
+        } else {
+            "*".to_owned()
+        }
+    }
+
+    /// Whether a filesystem entry with `name`, `is_dir`, and `size_bytes` satisfies every filter in this query.
+    #[must_use]
+    pub fn matches_item(&self, name: &str, is_dir: bool, size_bytes: u64) -> bool {
+        if let Some(pat) = &self.name_pattern
+            && !matches(pat, name)
+        {
+            return false;
+        }
+        if !self.extensions.is_empty() {
+            if is_dir {
+                return false;
+            }
+            let Some(ext) = lower_extension(name) else {
+                return false;
+            };
+            if !self.extensions.contains(&ext) {
+                return false;
+            }
+        }
+        if let Some(kind) = self.kind
+            && !kind.matches(name, is_dir)
+        {
+            return false;
+        }
+        if !self.sizes.is_empty() {
+            if is_dir {
+                return false;
+            }
+            if !self.sizes.iter().all(|f| f.matches(size_bytes)) {
+                return false;
+            }
+        }
+        true
+    }
+}
 
 /// Where a result came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,25 +371,30 @@ impl Search {
     /// Run the search, handing results to `found` in batches as they come; returns how many were found. The index
     /// answers first (when there is one and it is ready), then the walk adds what it does not hold.
     pub fn run(&self, cancellable: &gio::Cancellable, mut found: impl FnMut(Vec<Item>, Source)) -> usize {
-        let pattern = pattern(&self.query);
+        let parsed = ParsedQuery::parse(&self.query);
+        let index_pat = parsed.index_pattern();
         let mut seen: HashSet<PathBuf> = HashSet::new();
         let mut total = 0;
         if let Some(db) = &self.index
             && let Ok(rows) =
-                neodesk_indexer::store::entries_under(db, &self.root.to_string_lossy(), &like(&pattern), INDEX_LIMIT)
+                neodesk_indexer::store::entries_under(db, &self.root.to_string_lossy(), &like(&index_pat), INDEX_LIMIT)
         {
             let mut batch = Vec::with_capacity(BATCH);
             for row in rows {
                 if cancellable.is_cancelled() {
                     return total;
                 }
-                if !matches(&pattern, &row.name) {
+                if let Some(pat) = &parsed.name_pattern
+                    && !matches(pat, &row.name)
+                {
                     continue;
                 }
                 let path = PathBuf::from(&row.path);
                 let Ok(item) = listing::item_at(&gio::File::for_path(&path)) else { continue }; // gone since
                 seen.insert(path);
-                if item.visible(self.show_hidden, self.show_dot_files) {
+                if item.visible(self.show_hidden, self.show_dot_files)
+                    && parsed.matches_item(&item.name, item.is_dir, item.size)
+                {
                     batch.push(item);
                 }
                 if batch.len() == BATCH {
@@ -152,12 +407,12 @@ impl Search {
                 found(batch, Source::Index);
             }
         }
-        total + self.walk(&pattern, &seen, cancellable, &mut found)
+        total + self.walk(&parsed, &seen, cancellable, &mut found)
     }
 
     fn walk(
         &self,
-        pattern: &str,
+        parsed: &ParsedQuery,
         seen: &HashSet<PathBuf>,
         cancellable: &gio::Cancellable,
         found: &mut impl FnMut(Vec<Item>, Source),
@@ -179,14 +434,17 @@ impl Search {
             while let Ok(Some(info)) = children.next_file(Some(cancellable)) {
                 let child = folder.child(info.name());
                 let name = info.name();
+                let name_str = name.to_string_lossy();
+                let is_dir = info.file_type() == gio::FileType::Directory;
                 // A hidden folder's contents count as hidden: Files walks into hidden folders, but on Linux a dot
                 // folder (`~/.cache`) holds thousands of files nobody sees, so it is walked only when it is shown.
-                let dot = name.to_string_lossy().starts_with('.');
+                let dot = name_str.starts_with('.');
                 let shown = (self.show_dot_files || !dot) && (self.show_hidden || dot || !info.is_hidden());
-                if info.file_type() == gio::FileType::Directory && !info.is_symlink() && shown {
+                if is_dir && !info.is_symlink() && shown {
                     pending.push_back(child.clone());
                 }
-                if !matches(pattern, &name.to_string_lossy()) {
+                let size_bytes = info.attribute_uint64("standard::size");
+                if !parsed.matches_item(&name_str, is_dir, size_bytes) {
                     continue;
                 }
                 let Some(path) = child.path() else { continue };
@@ -195,6 +453,7 @@ impl Search {
                 }
                 if let Ok(item) = listing::item_at(&child)
                     && item.visible(self.show_hidden, self.show_dot_files)
+                    && parsed.matches_item(&item.name, item.is_dir, item.size)
                 {
                     batch.push(item);
                 }
@@ -281,5 +540,54 @@ mod tests {
         let cancelled = gio::Cancellable::new();
         cancelled.cancel();
         assert_eq!(search(false).run(&cancelled, |_, _| {}), 0);
+    }
+
+    #[test]
+    fn aqs_queries_filter_by_extension_kind_and_size() {
+        let q = ParsedQuery::parse("report ext:pdf size:>10KB");
+        assert_eq!(q.name_pattern.as_deref(), Some("*report*"));
+        assert_eq!(q.extensions, vec!["pdf"]);
+        assert_eq!(q.sizes, vec![SizeFilter::Greater(10 * KIB)]);
+        assert!(q.matches_item("annual-report.pdf", false, 20 * KIB));
+        assert!(!q.matches_item("annual-report.pdf", false, 4 * KIB));
+        assert!(!q.matches_item("annual-report.txt", false, 20 * KIB));
+        assert!(!q.matches_item("report.pdf", true, 20 * KIB));
+
+        let img = ParsedQuery::parse("kind:image size:<=2MB");
+        assert_eq!(img.index_pattern(), "*");
+        assert!(img.matches_item("photo.WEBP", false, MIB));
+        assert!(!img.matches_item("clip.mp4", false, MIB));
+        assert!(!img.matches_item("huge.png", false, 3 * MIB));
+
+        let dirs = ParsedQuery::parse("kind:folder");
+        assert!(dirs.matches_item("Projects", true, 0));
+        assert!(!dirs.matches_item("Projects.txt", false, 10));
+
+        let ext_only = ParsedQuery::parse("ext:.rs");
+        assert_eq!(ext_only.index_pattern(), "*.rs");
+        assert!(ext_only.matches_item("main.rs", false, 500));
+        assert!(!ext_only.matches_item("Cargo.toml", false, 500));
+    }
+
+    #[test]
+    fn search_walk_executes_aqs_filters_against_real_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::write(dir.path().join("docs/big.pdf"), vec![b'a'; 4096]).unwrap();
+        std::fs::write(dir.path().join("docs/tiny.pdf"), b"hi").unwrap();
+        std::fs::write(dir.path().join("docs/photo.png"), vec![b'p'; 4096]).unwrap();
+
+        let search = Search {
+            root: dir.path().to_path_buf(),
+            query: "ext:pdf size:>=1KB".to_owned(),
+            index: None,
+            show_hidden: false,
+            show_dot_files: false,
+        };
+        let mut names = Vec::new();
+        let count = search.run(&gio::Cancellable::new(), |items, _| {
+            names.extend(items.into_iter().map(|i| i.name));
+        });
+        assert_eq!((count, names), (1, vec!["big.pdf".to_owned()]));
     }
 }
