@@ -62,6 +62,7 @@ const PROTECTED_PACKAGES: &[&str] = &[
     "python",
     "gtk4",
     "networkmanager",
+    "greetd",
     "sddm",
 ];
 
@@ -75,6 +76,7 @@ const PROTECTED_STOP_SERVICES: &[&str] = &[
     "dbus.service",
     "dbus-broker.service",
     "polkit.service",
+    "greetd.service",
     "sddm.service",
     "systemd-journald.service",
     "systemd-logind.service",
@@ -112,6 +114,7 @@ struct Environment<'a> {
     tmpfiles_dir: PathBuf,
     faillock_conf: PathBuf,
     timesyncd_dir: PathBuf,
+    greeter_conf: PathBuf,
     sys_net: PathBuf,
     run: &'a mut Runner<'a>,
 }
@@ -131,6 +134,7 @@ impl<'a> Environment<'a> {
             tmpfiles_dir: PathBuf::from("/etc/tmpfiles.d"),
             faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
             timesyncd_dir: PathBuf::from("/etc/systemd/timesyncd.conf.d"),
+            greeter_conf: PathBuf::from("/etc/neodesk/greeter.toml"),
             sys_net: PathBuf::from("/sys/class/net"),
             run,
         }
@@ -537,6 +541,70 @@ fn service(action: &str, unit: &str, env: &mut Environment<'_>) -> Result<(), He
     Ok(())
 }
 
+fn greeter_config(
+    theme: &str,
+    wallpaper: &str,
+    session: &str,
+    hide_users: &str,
+    clock_24h: &str,
+    env: &Environment<'_>,
+) -> Result<(), HelperError> {
+    let _ = model::builtin(theme).map_err(|_| HelperError::Refused(format!("unknown greeter theme '{theme}'")))?;
+    let clean_session = session.trim();
+    if clean_session.is_empty()
+        || clean_session.len() > MAX_THEME_DIR_LEN
+        || clean_session.chars().any(|c| c.is_control() || matches!(c, '"' | '\\'))
+    {
+        return Err(HelperError::Refused(format!("invalid default session '{session}'")));
+    }
+    let hide = match hide_users {
+        "true" => true,
+        "false" => false,
+        _ => return Err(HelperError::Refused(format!("invalid hide_users '{hide_users}'"))),
+    };
+    let clock24 = match clock_24h {
+        "true" => true,
+        "false" => false,
+        _ => return Err(HelperError::Refused(format!("invalid clock_24h '{clock_24h}'"))),
+    };
+    let validated_wp = if wallpaper.is_empty() {
+        String::new()
+    } else {
+        if wallpaper.chars().any(|c| c.is_control() || matches!(c, '"' | '\\')) {
+            return Err(HelperError::Refused("invalid characters in wallpaper path".to_owned()));
+        }
+        let wp_path = Path::new(wallpaper);
+        if !wp_path.is_absolute() || !wp_path.is_file() {
+            return Err(HelperError::Refused(format!("wallpaper '{wallpaper}' must be an existing absolute file")));
+        }
+        let meta = fs::metadata(wp_path)?;
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(HelperError::Refused("wallpaper exceeds maximum allowed size".to_owned()));
+        }
+        let bytes = fs::read(wp_path)?;
+        if !(bytes.starts_with(PNG_MAGIC) || bytes.starts_with(JPEG_MAGIC)) {
+            return Err(HelperError::Refused("wallpaper must be a PNG or JPEG image".to_owned()));
+        }
+        wallpaper.to_owned()
+    };
+    let content = format!(
+        "# NeoDesk native login screen configuration (/etc/neodesk/greeter.toml).\n\
+         theme = \"{theme}\"\n\
+         wallpaper = \"{validated_wp}\"\n\
+         default_session = \"{clean_session}\"\n\
+         hide_users = {hide}\n\
+         clock_24h = {clock24}\n"
+    );
+    if let Some(parent) = env.greeter_conf.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = env.greeter_conf.with_extension("toml.tmp");
+    fs::write(&tmp, content.as_bytes())?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, &env.greeter_conf)?;
+    Ok(())
+}
+
 fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperError> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -580,6 +648,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["service", action, unit] => {
             service(action, unit, env)?;
+            Ok(EXIT_OK)
+        }
+        ["greeter-config", theme, wallpaper, session, hide_users, clock_24h] => {
+            greeter_config(theme, wallpaper, session, hide_users, clock_24h, env)?;
             Ok(EXIT_OK)
         }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
@@ -626,6 +698,7 @@ mod tests {
             tmpfiles_dir: root.join("tmpfiles.d"),
             faillock_conf: root.join("faillock.conf"),
             timesyncd_dir: root.join("timesyncd.conf.d"),
+            greeter_conf: root.join("neodesk/greeter.toml"),
             sys_net: root.join("net"),
             run,
         }
@@ -724,5 +797,45 @@ mod tests {
         assert_eq!(run_with(&words(&["faillock", "99", "600"]), &mut env), EXIT_REFUSED);
         assert_eq!(run_with(&words(&["time-servers", "0.arch.pool.ntp.org 1.arch.pool.ntp.org"]), &mut env), EXIT_OK);
         assert_eq!(run_with(&words(&["time-servers", "bad host;rm"]), &mut env), EXIT_REFUSED);
+    }
+
+    #[test]
+    fn greeter_config_validates_inputs_and_writes_toml() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let wp = dir.path().join("bg.png");
+        fs::write(&wp, [PNG_MAGIC, b"payload"].concat()).expect("png");
+        let bad = dir.path().join("bad.txt");
+        fs::write(&bad, b"not an image").expect("bad");
+        let mut run = |_: &[&str]| 0;
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(
+            run_with(
+                &words(&["greeter-config", "rose-gold", &wp.to_string_lossy(), "Hyprland", "false", "true"]),
+                &mut env
+            ),
+            EXIT_OK
+        );
+        let written = fs::read_to_string(&env.greeter_conf).expect("greeter.toml");
+        assert!(written.contains("theme = \"rose-gold\""));
+        assert!(written.contains("clock_24h = true"));
+
+        assert_eq!(
+            run_with(&words(&["greeter-config", "unknown-theme", "", "Hyprland", "false", "false"]), &mut env),
+            EXIT_REFUSED
+        );
+        assert_eq!(
+            run_with(
+                &words(&["greeter-config", "slate", &bad.to_string_lossy(), "Hyprland", "false", "false"]),
+                &mut env
+            ),
+            EXIT_REFUSED
+        );
+        assert_eq!(
+            run_with(&words(&["greeter-config", "slate", "", "Hyprland\nInject", "false", "false"]), &mut env),
+            EXIT_REFUSED
+        );
+        assert_eq!(run_with(&words(&["service", "stop", "greetd.service"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["remove-package", "greetd"]), &mut env), EXIT_REFUSED);
     }
 }

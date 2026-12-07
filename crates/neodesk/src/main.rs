@@ -20,9 +20,10 @@ use std::process::{Command, ExitCode};
 use std::time::Duration;
 
 use neodesk_core::ipc::{self, IpcError, Request};
+use neodesk_core::migrate;
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::{apply as theme_apply, model as theme_model};
-use neodesk_core::{config, pyrepr};
+use neodesk_core::{config, launching, pyrepr};
 use serde_json::Value;
 
 const VERSION: &str = "0.1.0.dev0"; // as the Python package reports it
@@ -102,6 +103,15 @@ const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
 const EXPLORER_OPEN_OPTION: &str = "--open";
 
+/// Which migration switch `neodesk migrate` executes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MigrateMode {
+    Core,
+    Bar,
+    Desktop,
+    Explorer,
+}
+
 /// What the command line asks for, when it is something this command does itself.
 #[derive(Debug, Clone, PartialEq)]
 enum Native {
@@ -136,6 +146,11 @@ enum Native {
     Camera(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
+    /// `migrate [--rollback] [--bar | --desktop | --explorer]`: native migration CLI.
+    Migrate {
+        mode: MigrateMode,
+        rollback: bool,
+    },
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
@@ -222,6 +237,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["store"] => Native::Store,
         ["camera"] => Native::Camera(Vec::new()),
         ["camera", "--demo"] => Native::Camera(vec!["--demo".to_owned()]),
+        ["migrate", rest @ ..] => parse_migrate(rest)?,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
         {
@@ -229,6 +245,22 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         _ => return None,
     })
+}
+
+/// `neodesk migrate [--rollback] [--bar | --desktop | --explorer]`.
+fn parse_migrate(options: &[&str]) -> Option<Native> {
+    let mut mode: Option<MigrateMode> = None;
+    let mut rollback = false;
+    for &opt in options {
+        match opt {
+            "--rollback" if !rollback => rollback = true,
+            "--bar" if mode.is_none() => mode = Some(MigrateMode::Bar),
+            "--desktop" if mode.is_none() => mode = Some(MigrateMode::Desktop),
+            "--explorer" if mode.is_none() => mode = Some(MigrateMode::Explorer),
+            _ => return None,
+        }
+    }
+    Some(Native::Migrate { mode: mode.unwrap_or(MigrateMode::Core), rollback })
 }
 
 /// `neodesk switcher [--view VIEW] [--preview SECONDS]` (`--print` lists windows: the Python command does that).
@@ -563,6 +595,93 @@ fn beside(name: &str, words: &[String]) -> u8 {
     EXIT_FAILED
 }
 
+fn run_systemctl(args: &[&str]) -> i32 {
+    Command::new("/usr/bin/systemctl")
+        .arg("--user")
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_or(1, |s| s.code().unwrap_or(1))
+}
+
+fn waybar_tool(tool: &str) -> i32 {
+    Command::new(tool)
+        .args(["-x", "waybar"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_or(1, |s| s.code().unwrap_or(1))
+}
+
+fn migrate_command(dirs: &XdgDirs, mode: MigrateMode, rollback: bool) -> u8 {
+    let mut systemctl = run_systemctl;
+    let mut installed = migrate::desktop_entry_installed;
+    let (result, finished) = match mode {
+        MigrateMode::Explorer => {
+            let mut sw =
+                migrate::ExplorerSwitch::new(migrate::ExplorerLayout::of(dirs), &mut systemctl, &mut installed);
+            let res = if rollback { sw.rollback() } else { sw.run() };
+            let msg = if rollback {
+                "Thunar opens folders again (it was never removed)."
+            } else {
+                "File Explorer opens folders now (Super+E, Super+F, the folder default, show in folder)."
+            };
+            (res, msg)
+        }
+        MigrateMode::Desktop => {
+            let mut sw = migrate::DesktopSwitch::new(migrate::DesktopLayout::of(dirs), &mut systemctl, &mut installed);
+            let res = if rollback { sw.rollback() } else { sw.run() };
+            let msg = if rollback {
+                "The prototypes are back."
+            } else {
+                "NeoDesk's power menu, switcher, key OSD and viewer are in use."
+            };
+            (res, msg)
+        }
+        MigrateMode::Bar => {
+            let mut wb_running = || waybar_tool("pgrep") == 0;
+            let mut stop_wb = || {
+                let _ = waybar_tool("pkill");
+            };
+            let mut start_wb = || {
+                let _ = launching::spawn_here(&["waybar".to_owned()]);
+            };
+            let mut sw = migrate::BarSwitch::new(
+                migrate::BarLayout { config_home: dirs.config_home.clone(), state_dir: dirs.state_dir() },
+                &mut systemctl,
+                &mut wb_running,
+                &mut stop_wb,
+                &mut start_wb,
+            );
+            let res = if rollback { sw.rollback() } else { sw.run() };
+            let msg = if rollback { "Waybar is back." } else { "NeoDesk's bar is on (and starts with the session)." };
+            (res, msg)
+        }
+        MigrateMode::Core => {
+            let mut sw = migrate::Migration::new(migrate::Layout::of(dirs), &mut systemctl);
+            let res = if rollback { sw.rollback() } else { sw.run() };
+            let msg =
+                if rollback { "Rolled back." } else { "Migrated. Log out and in once so Hyprland reloads everything." };
+            (res, msg)
+        }
+    };
+    match result {
+        Ok(steps) => {
+            for step in steps {
+                say(&step);
+            }
+            say(finished);
+            EXIT_OK
+        }
+        Err(err) => {
+            let mut stderr = io::stderr().lock();
+            let _ = writeln!(stderr, "neodesk migrate: {err}");
+            EXIT_FAILED
+        }
+    }
+}
+
 fn run(args: &[String]) -> u8 {
     let Some(native) = parse(args) else { return hand_over(args) };
     match &native {
@@ -613,6 +732,7 @@ fn run(args: &[String]) -> u8 {
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
         Native::Theme(action, name) => theme_command(&dirs, &action, name.as_deref()),
+        Native::Migrate { mode, rollback } => migrate_command(&dirs, mode, rollback),
         Native::Surface(request) => surface(&dirs, request),
         Native::Osd(action) => osd(&dirs, &action),
     }
@@ -750,7 +870,8 @@ mod tests {
             "config",
             "config edit",
             "theme apply --unknown",
-            "migrate --desktop",
+            "migrate --bar --desktop",
+            "migrate --unknown",
             "indexer",
             "indexer nope",
             "indexer search -x",
@@ -759,7 +880,6 @@ mod tests {
             "bar now",
             "explorer -n",
             "explorer Documents --select",
-            "migrate --explorer",
             "screenshot",
             "screenshot region",
             "screenshot screen now",

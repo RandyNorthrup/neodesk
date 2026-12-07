@@ -336,7 +336,13 @@ fn build_header() -> HeaderBarWidgets {
 
 impl ViewerWindow {
     /// Build and present a centered preview / editor window for `path`.
+    #[allow(dead_code)] // public entry point alongside open_with_markup
     pub fn open(app: &gtk::Application, path: &Path) -> Rc<Self> {
+        Self::open_with_markup(app, path, false)
+    }
+
+    /// Build and present a centered preview / editor window, optionally starting with the Markup toolbar expanded.
+    pub fn open_with_markup(app: &gtk::Application, path: &Path, open_markup: bool) -> Rc<Self> {
         let (init_w, init_h) = prepare_centered_overlay_geometry();
         let window =
             gtk::ApplicationWindow::builder().application(app).default_width(init_w).default_height(init_h).build();
@@ -443,6 +449,9 @@ impl ViewerWindow {
         this.wire_controllers();
         this.wire_responsive_header();
         this.open_path(&abs);
+        if open_markup {
+            this.markup_toggle.set_active(true);
+        }
         this.window.present();
         this
     }

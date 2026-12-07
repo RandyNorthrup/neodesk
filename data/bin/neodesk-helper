@@ -1,8 +1,0 @@
-#!/usr/bin/python3 -I
-"""Root helper entry point (installed to /usr/lib/neodesk/neodesk-helper, run only through pkexec)."""
-
-import sys
-
-from neodesk.helper.main import main
-
-sys.exit(main())

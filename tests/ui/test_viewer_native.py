@@ -202,6 +202,27 @@ def test_native_viewer_markup_crop_share_and_save_copy(tmp_path: Path) -> None:
         assert not complaints, "GTK/GLib warnings from neodesk-view editor:\n" + "\n".join(complaints)
 
 
+def test_native_viewer_markup_flag_opens_inline_editor(tmp_path: Path) -> None:
+    """Launching neodesk-view with --markup opens directly with the inline Markup & Crop toolbar expanded."""
+    pictures = tmp_path / "pictures"
+    pictures.mkdir()
+    shot = pictures / "shot.png"
+    shot.write_bytes(_make_png(240, 160, (120, 160, 200)))
+
+    with shell_driver.running(
+        tmp_path,
+        command=[str(BINARY), "--markup", str(shot)],
+        ready_line="\0never\0",
+        wait=False,
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+    ) as shell:
+        assert wait_for(lambda: "shot.png" in _frame_titles(shell))
+        assert wait_for(lambda: any(n.get("name") == "Pen" and n.get("showing") for n in shell.tree()))
+        assert any(n.get("name") == "Crop" and n.get("showing") for n in shell.tree())
+        shell.key("Escape")
+        assert wait_for(lambda: shell.process.poll() is not None)
+
+
 def test_native_viewer_without_files_prints_usage_and_exits(tmp_path: Path) -> None:
     """Running neodesk-view with no files prints usage to stderr and exits 0."""
     with headless_sway(tmp_path) as session:

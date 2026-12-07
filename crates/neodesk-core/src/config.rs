@@ -593,7 +593,7 @@ pub const SECTIONS: &[&str] =
     &["appearance", "search", "dock", "wallpaper", "network", "notifications", "bar", "screenshots", "explorer"];
 
 impl Config {
-    fn fields_of(section: &str) -> Option<&'static [Field]> {
+    pub(crate) fn fields_of(section: &str) -> Option<&'static [Field]> {
         Some(match section {
             "appearance" => AppearanceConfig::fields(),
             "search" => SearchConfig::fields(),

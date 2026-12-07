@@ -990,11 +990,33 @@ fn monitor_of(frozen: &Frozen, taken: &Taken) -> Option<String> {
     screen.map(|s| s.name.clone())
 }
 
-/// Open a saved capture: a picture in NeoDesk's image viewer, a video in the default player.
+/// One-shot runtime marker consumed by `neodesk-view` so clicking a screenshot thumbnail opens directly in Markup mode.
+const VIEWER_MARKUP_REQUEST: &str = "neodesk-view-markup.txt";
+
+fn request_viewer_markup(path: &Path) {
+    let Ok(dirs) = neodesk_core::paths::resolve() else {
+        return;
+    };
+    let Some(runtime_dir) = dirs.runtime_dir else {
+        return;
+    };
+    let marker = runtime_dir.join(VIEWER_MARKUP_REQUEST);
+    let _ = std::fs::write(&marker, path.to_string_lossy().as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+/// Open a saved capture: a picture in NeoDesk's image viewer (ready for Markup), a video in the default player.
 fn open_file(path: &Path) {
     let target = path.to_string_lossy().into_owned();
     let is_picture = path.extension().is_some_and(|e| e == save::PICTURE_EXTENSION);
     let viewer = is_picture.then(|| gio_unix::DesktopAppInfo::new(VIEWER).and_then(|app| app.filename())).flatten();
+    if viewer.is_some() {
+        request_viewer_markup(path);
+    }
     let opened = match viewer {
         Some(entry) => neodesk_core::launching::launch_app(
             &entry.to_string_lossy(),
