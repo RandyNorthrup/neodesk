@@ -15,8 +15,8 @@ use neodesk_core::compositor::neodesk::{EVENTS_SOCKET_NAME, SOCKET_NAME};
 use neodesk_core::paths;
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, InputEvent, KeyState,
-    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, InputBackend, InputEvent, KeyState,
+    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
 };
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -25,26 +25,27 @@ use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
 use smithay::input::keyboard::FilterResult;
-use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
+use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
-use smithay::utils::{Rectangle, SERIAL_COUNTER, Transform};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::socket::ListeningSocketSource;
 
+use crate::drm::{self, parse_vt_switch_keysym};
 use crate::handlers::focus_window_under_pointer;
 use crate::ipc;
 use crate::state::{ClientState, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
 
 /// Background backdrop color (deep rose-obsidian matching NeoDesk glass).
-const BACKDROP_RGBA: [f32; 4] = [0.06, 0.04, 0.05, 1.0];
+pub(crate) const BACKDROP_RGBA: [f32; 4] = [0.06, 0.04, 0.05, 1.0];
 /// Solid black used when the session is locked without an active lock surface.
-const LOCKED_BLACK_RGBA: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+pub(crate) const LOCKED_BLACK_RGBA: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// Resolve runtime socket paths cleanly from [`CompConfig`] and `$XDG_RUNTIME_DIR`.
-fn socket_paths(config: &CompConfig) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn socket_paths(config: &CompConfig) -> Result<(PathBuf, PathBuf), String> {
     if let (Some(c), Some(e)) = (&config.ipc_socket, &config.events_socket) {
         return Ok((c.clone(), e.clone()));
     }
@@ -56,13 +57,13 @@ fn socket_paths(config: &CompConfig) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// Remove the compositor's private IPC sockets on clean shutdown.
-fn cleanup_sockets(control: &PathBuf, events: &PathBuf) {
+pub(crate) fn cleanup_sockets(control: &PathBuf, events: &PathBuf) {
     let _ = fs::remove_file(control);
     let _ = fs::remove_file(events);
 }
 
 /// Bind the Wayland listening socket and attach both it and `Display` to `event_loop`.
-fn bind_wayland(
+pub(crate) fn bind_wayland(
     config: &CompConfig,
     display: Display<NeoDeskComp>,
     event_loop: &EventLoop<'static, NeoDeskComp>,
@@ -89,9 +90,19 @@ fn bind_wayland(
 /// # Errors
 /// Returns a descriptive error string if display, sockets, or renderer initialization fails.
 pub fn run(config: &CompConfig) -> Result<(), String> {
-    match config.backend {
+    let resolved = match config.backend {
+        BackendKind::Auto => {
+            let has_parent_display = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+                || std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+            if has_parent_display { BackendKind::Nested } else { BackendKind::Drm }
+        }
+        other => other,
+    };
+    match resolved {
         BackendKind::Headless => run_headless(config),
         BackendKind::Nested => run_nested(config),
+        BackendKind::Drm => drm::run_drm(config),
+        BackendKind::Auto => unreachable!("BackendKind::Auto resolved above"),
     }
 }
 
@@ -244,12 +255,59 @@ fn handle_winit_event(state: &mut NeoDeskComp, output: &Output, event: WinitEven
         WinitEvent::Redraw => {
             state.needs_redraw = true;
         }
-        WinitEvent::Input(input_event) => handle_input(state, output, input_event),
+        WinitEvent::Input(input_event) => dispatch_input(state, input_event, |_| {}),
         WinitEvent::Focus(_) => {}
     }
 }
 
-fn handle_keyboard_input<E: KeyboardKeyEvent<winit::WinitInput>>(state: &mut NeoDeskComp, event: &E) {
+fn clamp_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+    let mut min_x = 0.0_f64;
+    let mut min_y = 0.0_f64;
+    let mut max_x = 1280.0_f64;
+    let mut max_y = 800.0_f64;
+    let mut first = true;
+    for output in &state.outputs {
+        if let Some(geo) = state.space.output_geometry(output) {
+            let lx = f64::from(geo.loc.x);
+            let ly = f64::from(geo.loc.y);
+            let rx = f64::from(geo.loc.x + geo.size.w);
+            let ry = f64::from(geo.loc.y + geo.size.h);
+            if first {
+                min_x = lx;
+                min_y = ly;
+                max_x = rx;
+                max_y = ry;
+                first = false;
+            } else {
+                min_x = min_x.min(lx);
+                min_y = min_y.min(ly);
+                max_x = max_x.max(rx);
+                max_y = max_y.max(ry);
+            }
+        }
+    }
+    Point::from((pos.x.clamp(min_x, (max_x - 1.0).max(min_x)), pos.y.clamp(min_y, (max_y - 1.0).max(min_y))))
+}
+
+fn surface_under_pointer(
+    state: &NeoDeskComp,
+    pos: Point<f64, Logical>,
+) -> Option<(smithay::reexports::wayland_server::protocol::wl_surface::WlSurface, Point<f64, Logical>)> {
+    if state.is_locked() {
+        return state
+            .outputs
+            .first()
+            .and_then(|o| state.lock_surfaces.get(&o.name()))
+            .map(|ls| (ls.wl_surface().clone(), (0.0, 0.0).into()));
+    }
+    state.space.element_under(pos).and_then(|(w, loc)| w.toplevel().map(|t| (t.wl_surface().clone(), loc.to_f64())))
+}
+
+fn handle_keyboard_input<B: InputBackend>(
+    state: &mut NeoDeskComp,
+    event: &B::KeyboardKeyEvent,
+    mut on_vt_switch: impl FnMut(i32),
+) {
     let serial = SERIAL_COUNTER.next_serial();
     let time = InputEventTrait::time_msec(event);
     let key_state = event.state();
@@ -273,6 +331,12 @@ fn handle_keyboard_input<E: KeyboardKeyEvent<winit::WinitInput>>(state: &mut Neo
         if mods.shift {
             m |= Modifiers::SHIFT;
         }
+        if key_state == KeyState::Pressed
+            && let Some(vt) = parse_vt_switch_keysym(m, &name)
+        {
+            on_vt_switch(vt);
+            return FilterResult::Intercept(());
+        }
         let is_super_key = name.eq_ignore_ascii_case("Super_L") || name.eq_ignore_ascii_case("Super_R");
         if key_state == KeyState::Pressed {
             if is_super_key {
@@ -293,30 +357,53 @@ fn handle_keyboard_input<E: KeyboardKeyEvent<winit::WinitInput>>(state: &mut Neo
     });
 }
 
-fn handle_input(state: &mut NeoDeskComp, output: &Output, event: InputEvent<winit::WinitInput>) {
+/// Dispatch any Smithay [`InputEvent`] (shared by both `--nested` winit and bare-metal `--drm` libinput).
+pub(crate) fn dispatch_input<B: InputBackend>(
+    state: &mut NeoDeskComp,
+    event: InputEvent<B>,
+    on_vt_switch: impl FnMut(i32),
+) {
+    state.notify_user_activity();
     match event {
-        InputEvent::Keyboard { event } => handle_keyboard_input(state, &event),
-        InputEvent::PointerMotionAbsolute { event } => {
-            let output_geo = state
-                .space
-                .output_geometry(output)
-                .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
-            let pos = event.position_transformed(output_geo.size);
+        InputEvent::Keyboard { event } => handle_keyboard_input::<B>(state, &event, on_vt_switch),
+        InputEvent::PointerMotion { event } => {
+            let delta = event.delta();
+            let pos = clamp_pointer(state, state.pointer_location + delta);
             state.pointer_location = pos;
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
-            let under = if state.is_locked() {
-                state.lock_surfaces.get(&output.name()).map(|ls| (ls.wl_surface().clone(), (0.0, 0.0).into()))
-            } else {
-                state
-                    .space
-                    .element_under(pos)
-                    .and_then(|(w, loc)| w.toplevel().map(|t| (t.wl_surface().clone(), loc.to_f64())))
-            };
+            let under = surface_under_pointer(state, pos);
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.motion(state, under.clone(), &MotionEvent { location: pos, serial, time });
+                pointer.relative_motion(
+                    state,
+                    under,
+                    &RelativeMotionEvent {
+                        delta,
+                        delta_unaccel: event.delta_unaccel(),
+                        utime: InputEventTrait::time(&event),
+                    },
+                );
+                pointer.frame(state);
+            }
+            state.needs_redraw = true;
+        }
+        InputEvent::PointerMotionAbsolute { event } => {
+            let output_geo = state
+                .outputs
+                .first()
+                .and_then(|o| state.space.output_geometry(o))
+                .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+            let pos = clamp_pointer(state, event.position_transformed(output_geo.size));
+            state.pointer_location = pos;
+            let serial = SERIAL_COUNTER.next_serial();
+            let time = InputEventTrait::time_msec(&event);
+            let under = surface_under_pointer(state, pos);
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
                 pointer.frame(state);
             }
+            state.needs_redraw = true;
         }
         InputEvent::PointerButton { event } => {
             let serial = SERIAL_COUNTER.next_serial();
@@ -330,6 +417,7 @@ fn handle_input(state: &mut NeoDeskComp, output: &Output, event: InputEvent<wini
                 pointer.button(state, &ButtonEvent { button, state: bstate, serial, time });
                 pointer.frame(state);
             }
+            state.needs_redraw = true;
         }
         InputEvent::PointerAxis { event } => {
             let source = event.source();

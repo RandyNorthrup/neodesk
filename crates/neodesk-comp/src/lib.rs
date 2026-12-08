@@ -9,19 +9,25 @@
 //! `neodesk-comp-events.sock`) with zero third-party compositor dependency and zero idle wakeups.
 
 pub mod backend;
+pub mod drm;
 pub mod handlers;
 pub mod ipc;
 pub mod state;
+pub mod xwayland;
 
 use std::path::PathBuf;
 
 /// Which display backend `neodesk-comp` runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendKind {
+    /// Auto-detect: uses [`Self::Nested`] when inside an existing Wayland/X11 session, otherwise [`Self::Drm`].
+    Auto,
     /// Headless software compositor (`PixmanRenderer`) — ideal for automated testing and CI.
     Headless,
     /// Nested desktop window (`winit` + OpenGL ES 2.0 `GlesRenderer`) for live development.
     Nested,
+    /// Bare-metal hardware display via DRM/KMS + GBM + EGL + `libinput` + `libseat` + `udev`.
+    Drm,
 }
 
 /// Startup configuration for a `neodesk-comp` instance.
@@ -50,7 +56,7 @@ pub struct CompConfig {
 impl Default for CompConfig {
     fn default() -> Self {
         Self {
-            backend: BackendKind::Nested,
+            backend: BackendKind::Auto,
             width: 1280,
             height: 800,
             scale: 1.0,

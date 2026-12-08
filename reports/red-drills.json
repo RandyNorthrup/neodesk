@@ -8282,6 +8282,30 @@
       "ok": true,
       "seconds": 229.3,
       "source_revision": "1108d0856e0c7818e042a594d4372e7fc3d1d509+uncommitted"
+    },
+    "neodesk-comp-drm-preferred-mode": {
+      "name": "neodesk-comp-drm-preferred-mode",
+      "claim": "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
+      "path": "crates/neodesk-comp/src/drm.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--lib",
+        "drm::tests"
+      ],
+      "expected": "prefers_edid_preferred_mode_then_highest_resolution_and_refresh",
+      "baseline_exit": 0,
+      "mutated_sha256": "7141e7672e60a7662a7321a0f9c7e0ae0af9cd20a1a2143c918f2c7b2bd93868",
+      "mutated_exit": 101,
+      "observed": "prefers_edid_preferred_mode_then_highest_resolution_and_refresh",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 206.8,
+      "source_revision": "7954496fc7c9627ab57aac641d88d4f0e8f3a856"
     }
   }
 }

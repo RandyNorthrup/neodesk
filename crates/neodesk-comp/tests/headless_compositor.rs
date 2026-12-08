@@ -134,11 +134,28 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
     ev_stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut ev_reader = BufReader::new(ev_stream);
 
-    client.switch_workspace("3")?;
+    client.switch_workspace("3").map_err(|e| format!("switch_workspace: {e}"))?;
     let mut line = String::new();
-    ev_reader.read_line(&mut line)?;
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line event: {e}"))?;
     let decoded: Event = serde_json::from_str(&line)?;
     assert_eq!(decoded, Event::WorkspaceChanged { workspace: "3".to_owned() });
+    line.clear();
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line active_window event: {e}"))?;
+    assert_eq!(
+        serde_json::from_str::<Event>(&line)?,
+        Event::ActiveWindowChanged { address: None, wm_class: None, title: None }
+    );
+
+    assert_eq!(client.send(&Request::GameModeState)?, Reply::GameModeState { enabled: false, vrr_active: false });
+    assert_eq!(client.send(&Request::SetGameMode { enabled: true })?, Reply::Ok);
+    line.clear();
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line game_mode event: {e}"))?;
+    assert_eq!(serde_json::from_str::<Event>(&line)?, Event::GameModeChanged { enabled: true });
+    assert_eq!(client.send(&Request::GameModeState)?, Reply::GameModeState { enabled: true, vrr_active: false });
+    assert_eq!(client.send(&Request::SetGameMode { enabled: false })?, Reply::Ok);
+    line.clear();
+    ev_reader.read_line(&mut line)?;
+    assert_eq!(serde_json::from_str::<Event>(&line)?, Event::GameModeChanged { enabled: false });
 
     let shortcuts_file = config_home.join("neodesk").join("shortcuts.toml");
     std::fs::create_dir_all(shortcuts_file.parent().ok_or("missing parent")?)?;
@@ -420,6 +437,83 @@ fn atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking() -
         }
         assert!(Instant::now() < deadline, "expected locked=true, lock_client_alive=false, got {state:?}");
         thread::sleep(Duration::from_millis(20));
+    }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct GlobalCollector {
+    interfaces: std::collections::BTreeSet<String>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for GlobalCollector {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { interface, .. } = event {
+            state.interfaces.insert(interface);
+        }
+    }
+}
+
+#[test]
+fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-protocols";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<GlobalCollector>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut collector = GlobalCollector::default();
+    queue.roundtrip(&mut collector)?;
+
+    let required = [
+        "wl_compositor",
+        "wl_shm",
+        "wl_seat",
+        "wl_output",
+        "xdg_wm_base",
+        "zwlr_layer_shell_v1",
+        "zxdg_decoration_manager_v1",
+        "wp_fractional_scale_manager_v1",
+        "ext_session_lock_manager_v1",
+        "ext_idle_notifier_v1",
+        "zwp_idle_inhibit_manager_v1",
+        "ext_data_control_manager_v1",
+        "zwlr_data_control_manager_v1",
+        "zwp_text_input_manager_v3",
+        "zwp_virtual_keyboard_manager_v1",
+        "zwp_pointer_constraints_v1",
+        "zwp_relative_pointer_manager_v1",
+        "wp_cursor_shape_manager_v1",
+        "xdg_activation_v1",
+        "ext_foreign_toplevel_list_v1",
+        "wp_presentation",
+        "wp_viewporter",
+        "wp_single_pixel_buffer_manager_v1",
+    ];
+    for iface in required {
+        assert!(
+            collector.interfaces.contains(iface),
+            "neodesk-comp must advertise Wayland protocol '{iface}'; saw {:?}",
+            collector.interfaces
+        );
     }
 
     client.exit_session()?;

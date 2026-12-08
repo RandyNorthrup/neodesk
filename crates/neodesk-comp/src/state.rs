@@ -22,17 +22,32 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState, with_states};
+use smithay::wayland::cursor_shape::CursorShapeManagerState;
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
+use smithay::wayland::idle_notify::IdleNotifierState;
 use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::pointer_constraints::PointerConstraintsState;
+use smithay::wayland::presentation::PresentationState;
+use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataControlState;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
+use smithay::wayland::selection::wlr_data_control::DataControlState as WlrDataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
+use smithay::wayland::text_input::TextInputManagerState;
 use smithay::wayland::viewporter::ViewporterState;
+use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
+use smithay::wayland::xdg_activation::XdgActivationState;
+use smithay::wayland::xwayland_shell::XWaylandShellState;
+use smithay::xwayland::X11Wm;
 
 /// Compositor protocol revision returned by `Ping`.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -78,12 +93,17 @@ pub struct ManagedWindow {
     pub focus_rank: u64,
     /// First non-empty app ID observed when the window mapped.
     pub initial_class: String,
+    /// `ext-foreign-toplevel-list-v1` handle broadcast to bars/docks/switchers.
+    pub foreign_handle: Option<ForeignToplevelHandle>,
 }
 
 impl ManagedWindow {
-    /// Current app ID (`xdg_toplevel.app_id`).
+    /// Current app ID (`xdg_toplevel.app_id` or X11 `WM_CLASS`).
     #[must_use]
     pub fn app_id(&self) -> String {
+        if let Some(x11) = self.window.x11_surface() {
+            return x11.class();
+        }
         let Some(toplevel) = self.window.toplevel() else {
             return String::new();
         };
@@ -97,9 +117,12 @@ impl ManagedWindow {
         })
     }
 
-    /// Current window title (`xdg_toplevel.title`).
+    /// Current window title (`xdg_toplevel.title` or X11 `_NET_WM_NAME`).
     #[must_use]
     pub fn title(&self) -> String {
+        if let Some(x11) = self.window.x11_surface() {
+            return x11.title();
+        }
         let Some(toplevel) = self.window.toplevel() else {
             return String::new();
         };
@@ -138,6 +161,15 @@ pub enum SessionLockState {
     Locked,
 }
 
+/// Native compositor Game Mode and hardware VRR status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GameModeStatus {
+    /// Whether native compositor Game Mode is enabled (VRR + Direct Scanout + idle inhibit).
+    pub enabled: bool,
+    /// Whether at least one bare-metal DRM output currently has hardware VRR enabled.
+    pub vrr_active: bool,
+}
+
 /// Complete live state of `neodesk-comp`.
 pub struct NeoDeskComp {
     /// Wayland display handle.
@@ -168,8 +200,46 @@ pub struct NeoDeskComp {
     pub data_device_state: DataDeviceState,
     /// `zwp_primary_selection` state.
     pub primary_selection_state: PrimarySelectionState,
+    /// `ext-data-control-v1` clipboard manager protocol state (drives `neodesk clipboard` & `wl-clipboard`).
+    pub ext_data_control_state: ExtDataControlState,
+    /// `wlr-data-control-v1` legacy clipboard manager protocol state.
+    pub wlr_data_control_state: WlrDataControlState,
     /// `ext-session-lock-v1` state.
     pub session_lock_state: SessionLockManagerState,
+    /// `ext-idle-notify-v1` idle notification state (drives `neodesk-idle`).
+    pub idle_notifier_state: IdleNotifierState<Self>,
+    /// `zwp-idle-inhibit-v1` idle inhibition manager state.
+    pub idle_inhibit_state: IdleInhibitManagerState,
+    /// Surfaces currently holding an active `zwp_idle_inhibitor_v1`.
+    pub idle_inhibitors: Vec<WlSurface>,
+    /// `zwp-text-input-v3` state (IME and OSK text insertion).
+    pub text_input_state: TextInputManagerState,
+    /// `zwp-virtual-keyboard-v1` state (drives NeoDesk's native On-Screen Keyboard).
+    pub virtual_keyboard_state: VirtualKeyboardManagerState,
+    /// `zwp-pointer-constraints-v1` pointer lock & confinement state (FPS/3D gaming).
+    pub pointer_constraints_state: PointerConstraintsState,
+    /// `zwp-relative-pointer-v1` relative pointer motion state (FPS/3D gaming).
+    pub relative_pointer_state: RelativePointerManagerState,
+    /// `wp-cursor-shape-v1` `HiDPI` cursor shape state.
+    pub cursor_shape_state: CursorShapeManagerState,
+    /// `xdg-activation-v1` launch focus activation state.
+    pub xdg_activation_state: XdgActivationState,
+    /// `wp-presentation-time` frame pacing feedback state.
+    pub presentation_state: PresentationState,
+    /// `zwp-linux-dmabuf-v1` zero-copy GPU buffer state.
+    pub dmabuf_state: DmabufState,
+    /// Active `DmabufGlobal` once a GPU renderer advertises its supported formats.
+    pub dmabuf_global: Option<DmabufGlobal>,
+    /// `ext-foreign-toplevel-list-v1` window list broadcast state.
+    pub foreign_toplevel_list_state: ForeignToplevelListState,
+    /// `xwayland-shell-v1` rootless `XWayland` surface association state.
+    pub xwayland_shell_state: XWaylandShellState,
+    /// Active `X11Wm` instance once rootless `XWayland` reports ready.
+    pub xwm: Option<X11Wm>,
+    /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
+    pub xwayland_display: Option<String>,
+    /// Native compositor Game Mode and hardware VRR state.
+    pub game_mode: GameModeStatus,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -235,7 +305,23 @@ impl NeoDeskComp {
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
+        let ext_data_control_state =
+            ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
+        let wlr_data_control_state =
+            WlrDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
         let session_lock_state = SessionLockManagerState::new::<Self, _>(&display_handle, |_| true);
+        let idle_notifier_state = IdleNotifierState::new(&display_handle, loop_handle.clone());
+        let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(&display_handle);
+        let text_input_state = TextInputManagerState::new::<Self>(&display_handle);
+        let virtual_keyboard_state = VirtualKeyboardManagerState::new::<Self, _>(&display_handle, |_| true);
+        let pointer_constraints_state = PointerConstraintsState::new::<Self>(&display_handle);
+        let relative_pointer_state = RelativePointerManagerState::new::<Self>(&display_handle);
+        let cursor_shape_state = CursorShapeManagerState::new::<Self>(&display_handle);
+        let xdg_activation_state = XdgActivationState::new::<Self>(&display_handle);
+        let presentation_state = PresentationState::new::<Self>(&display_handle, 1); // CLOCK_MONOTONIC
+        let dmabuf_state = DmabufState::new();
+        let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&display_handle);
+        let xwayland_shell_state = XWaylandShellState::new::<Self>(&display_handle);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let viewporter_state = ViewporterState::new::<Self>(&display_handle);
         let single_pixel_buffer_state = SinglePixelBufferState::new::<Self>(&display_handle);
@@ -264,7 +350,26 @@ impl NeoDeskComp {
             fractional_scale_state,
             data_device_state,
             primary_selection_state,
+            ext_data_control_state,
+            wlr_data_control_state,
             session_lock_state,
+            idle_notifier_state,
+            idle_inhibit_state,
+            idle_inhibitors: Vec::new(),
+            text_input_state,
+            virtual_keyboard_state,
+            pointer_constraints_state,
+            relative_pointer_state,
+            cursor_shape_state,
+            xdg_activation_state,
+            presentation_state,
+            dmabuf_state,
+            dmabuf_global: None,
+            foreign_toplevel_list_state,
+            xwayland_shell_state,
+            xwm: None,
+            xwayland_display: None,
+            game_mode: GameModeStatus::default(),
             output_manager_state,
             viewporter_state,
             single_pixel_buffer_state,
@@ -314,10 +419,62 @@ impl NeoDeskComp {
         output.change_current_state(Some(mode), Some(Transform::Normal), Some(scale_val), Some((0, 0).into()));
         output.set_preferred(mode);
         let _global = output.create_global::<Self>(&self.display_handle);
-        self.space.map_output(&output, (0, 0));
         self.outputs.push(output.clone());
+        self.relayout_outputs();
         self.needs_redraw = true;
         output
+    }
+
+    /// Remove a disconnected output (e.g. HDMI/USB-C monitor hot-unplug) and reflow remaining outputs.
+    pub fn remove_output(&mut self, name: &str) -> bool {
+        let Some(pos) = self.outputs.iter().position(|o| o.name() == name) else {
+            return false;
+        };
+        let output = self.outputs.remove(pos);
+        self.space.unmap_output(&output);
+        self.lock_surfaces.remove(name);
+        self.relayout_outputs();
+        self.relayout_workspace();
+        self.needs_redraw = true;
+        true
+    }
+
+    /// Lay out all active outputs left-to-right in logical space so multi-monitor workspaces never overlap.
+    pub fn relayout_outputs(&mut self) {
+        let mut cursor_x = 0_i32;
+        for output in &self.outputs {
+            let width = output.current_mode().map_or(1280, |m| {
+                let scale = output.current_scale().fractional_scale().max(0.25);
+                #[allow(clippy::cast_possible_truncation)] // logical output width fits in i32
+                let logical_w = (f64::from(m.size.w) / scale).round() as i32;
+                logical_w.max(1)
+            });
+            output.change_current_state(None, None, None, Some((cursor_x, 0).into()));
+            self.space.map_output(output, (cursor_x, 0));
+            cursor_x = cursor_x.saturating_add(width);
+        }
+    }
+
+    /// Notify `ext-idle-notify-v1` listeners of fresh user input activity.
+    pub fn notify_user_activity(&mut self) {
+        self.idle_notifier_state.notify_activity(&self.seat);
+    }
+
+    /// Prune dead idle-inhibitor surfaces and synchronize `ext-idle-notify-v1` inhibition state.
+    pub fn sync_idle_inhibitors(&mut self) {
+        self.idle_inhibitors.retain(IsAlive::alive);
+        self.idle_notifier_state.set_is_inhibited(!self.idle_inhibitors.is_empty() || self.game_mode.enabled);
+    }
+
+    /// Enable or disable native compositor Game Mode (VRR + Direct Scanout + idle inhibition).
+    pub fn set_game_mode(&mut self, enabled: bool) {
+        if self.game_mode.enabled == enabled {
+            return;
+        }
+        self.game_mode.enabled = enabled;
+        self.sync_idle_inhibitors();
+        self.emit_event(&Event::GameModeChanged { enabled });
+        self.needs_redraw = true;
     }
 
     /// Monotonic compositor uptime in milliseconds (for Wayland input/frame timestamps).
@@ -358,8 +515,11 @@ impl NeoDeskComp {
             floating: false,
             focus_rank: rank,
             initial_class: String::new(),
+            foreign_handle: None,
         };
         managed.initial_class = managed.app_id();
+        let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
+        managed.foreign_handle = Some(handle);
         let wire = managed.to_wire();
         self.windows.push(managed);
         self.space.map_element(window, (0, 0), true);
@@ -372,15 +532,23 @@ impl NeoDeskComp {
     /// Remove any managed window or lock surface whose underlying Wayland object has been destroyed.
     pub fn prune_closed_windows(&mut self) {
         self.lock_surfaces.retain(|_, surface| surface.alive());
+        self.sync_idle_inhibitors();
         let mut closed = Vec::new();
-        self.windows.retain(|m| {
+        let mut removed_handles = Vec::new();
+        self.windows.retain_mut(|m| {
             let alive = m.window.alive();
             if !alive {
                 self.space.unmap_elem(&m.window);
+                if let Some(handle) = m.foreign_handle.take() {
+                    removed_handles.push(handle);
+                }
                 closed.push(m.address.clone());
             }
             alive
         });
+        for handle in removed_handles {
+            self.foreign_toplevel_list_state.remove_toplevel(&handle);
+        }
         if !closed.is_empty() {
             for address in closed {
                 self.emit_event(&Event::WindowClosed { address });
@@ -450,6 +618,13 @@ impl NeoDeskComp {
             }
             Request::LockState => {
                 Reply::LockState { locked: self.is_locked(), lock_client_alive: !self.lock_surfaces.is_empty() }
+            }
+            Request::SetGameMode { enabled } => {
+                self.set_game_mode(enabled);
+                Reply::Ok
+            }
+            Request::GameModeState => {
+                Reply::GameModeState { enabled: self.game_mode.enabled, vrr_active: self.game_mode.vrr_active }
             }
             Request::ReloadShortcuts => match ShortcutSet::load_or_default(&self.shortcuts_path) {
                 Ok(loaded) => {
@@ -806,6 +981,9 @@ impl NeoDeskComp {
         }
         let mut env: HashMap<String, String> = std::env::vars().collect();
         env.insert("WAYLAND_DISPLAY".to_owned(), self.wayland_socket_name.clone());
+        if let Some(display) = &self.xwayland_display {
+            env.insert("DISPLAY".to_owned(), display.clone());
+        }
         env.insert(
             neodesk_core::compositor::neodesk::SOCKET_VAR.to_owned(),
             self.ipc_socket_path.to_string_lossy().into_owned(),
@@ -834,12 +1012,19 @@ impl NeoDeskComp {
         }
     }
 
-    /// Refresh initial class for a surface on commit once its client sets `app_id`.
+    /// Refresh initial class and `ext-foreign-toplevel-list-v1` metadata when a client updates title/`app_id`.
     pub fn refresh_window_metadata(&mut self, surface: &WlSurface) {
         for managed in &mut self.windows {
             if managed.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()) {
+                let app_id = managed.app_id();
+                let title = managed.title();
                 if managed.initial_class.is_empty() {
-                    managed.initial_class = managed.app_id();
+                    managed.initial_class.clone_from(&app_id);
+                }
+                if let Some(handle) = &managed.foreign_handle {
+                    handle.send_title(&title);
+                    handle.send_app_id(&app_id);
+                    handle.send_done();
                 }
                 break;
             }

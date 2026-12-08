@@ -135,5 +135,6 @@ jobs:
       - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --draft --verify-tag --title "NeoDesk $TAG" --notes-file CHANGELOG.md dist/*
+        run: gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "NeoDesk $TAG" --notes-file CHANGELOG.md dist/*

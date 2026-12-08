@@ -41,6 +41,13 @@ pub fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+fn accept_pending_subscribers(listener: &UnixListener, state: &mut NeoDeskComp) {
+    while let Ok((stream, _)) = listener.accept() {
+        let _ = stream.set_nonblocking(true);
+        state.event_subscribers.push(stream);
+    }
+}
+
 /// Register both the control socket and event broadcast socket on `loop_handle`.
 ///
 /// # Errors
@@ -50,10 +57,23 @@ pub fn register_sockets(
     control_path: &Path,
     events_path: &Path,
 ) -> io::Result<()> {
+    let events = bind_private_socket(events_path)?;
+    let events_for_control = events.try_clone()?;
+
+    loop_handle
+        .insert_source(Generic::new(events, Interest::READ, Mode::Level), |_, listener, state| {
+            accept_pending_subscribers(listener, state);
+            Ok(PostAction::Continue)
+        })
+        .map_err(|err| io::Error::other(err.to_string()))?;
+
     let control = bind_private_socket(control_path)?;
     loop_handle
-        .insert_source(Generic::new(control, Interest::READ, Mode::Level), |_, listener, state| {
+        .insert_source(Generic::new(control, Interest::READ, Mode::Level), move |_, listener, state| {
             while let Ok((mut stream, _)) = listener.accept() {
+                // Drain any pending event subscribers right before each control request so a client
+                // connecting to the events socket immediately before sending a command never misses it.
+                accept_pending_subscribers(&events_for_control, state);
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
                 let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
@@ -62,17 +82,6 @@ pub fn register_sockets(
                     encoded.push('\n');
                     let _ = stream.write_all(encoded.as_bytes());
                 }
-            }
-            Ok(PostAction::Continue)
-        })
-        .map_err(|err| io::Error::other(err.to_string()))?;
-
-    let events = bind_private_socket(events_path)?;
-    loop_handle
-        .insert_source(Generic::new(events, Interest::READ, Mode::Level), |_, listener, state| {
-            while let Ok((stream, _)) = listener.accept() {
-                let _ = stream.set_nonblocking(true);
-                state.event_subscribers.push(stream);
             }
             Ok(PostAction::Continue)
         })
