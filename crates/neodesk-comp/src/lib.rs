@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! `neodesk-comp` — NeoDesk's native pure-Rust Wayland compositor built on Smithay.
+//!
+//! Owns display management, input, global OS shortcuts (`$XDG_CONFIG_HOME/neodesk/shortcuts.toml`),
+//! window tiling/floating/minimising, `wlr-layer-shell` overlays, atomic `ext-session-lock-v1`
+//! lock resilience, and NeoDesk's typed compositor IPC sockets (`neodesk-comp.sock` &
+//! `neodesk-comp-events.sock`) with zero third-party compositor dependency and zero idle wakeups.
+
+pub mod backend;
+pub mod handlers;
+pub mod ipc;
+pub mod state;
+
+use std::path::PathBuf;
+
+/// Which display backend `neodesk-comp` runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackendKind {
+    /// Headless software compositor (`PixmanRenderer`) — ideal for automated testing and CI.
+    Headless,
+    /// Nested desktop window (`winit` + OpenGL ES 2.0 `GlesRenderer`) for live development.
+    Nested,
+}
+
+/// Startup configuration for a `neodesk-comp` instance.
+#[derive(Debug, Clone)]
+pub struct CompConfig {
+    /// Display backend mode.
+    pub backend: BackendKind,
+    /// Initial virtual/nested output width in physical pixels.
+    pub width: i32,
+    /// Initial virtual/nested output height in physical pixels.
+    pub height: i32,
+    /// Output scale factor (e.g. `1.0`, `2.0`).
+    pub scale: f64,
+    /// Output refresh rate in millihertz (e.g. `60_000`).
+    pub refresh_mhz: i32,
+    /// Optional explicit Wayland socket name (defaults to auto-selected `wayland-N`).
+    pub wayland_socket: Option<String>,
+    /// Optional explicit control IPC socket path (defaults to `$XDG_RUNTIME_DIR/neodesk-comp.sock`).
+    pub ipc_socket: Option<PathBuf>,
+    /// Optional explicit event IPC socket path (defaults to `$XDG_RUNTIME_DIR/neodesk-comp-events.sock`).
+    pub events_socket: Option<PathBuf>,
+    /// Optional command spawned automatically once sockets are listening.
+    pub startup_command: Vec<String>,
+}
+
+impl Default for CompConfig {
+    fn default() -> Self {
+        Self {
+            backend: BackendKind::Nested,
+            width: 1280,
+            height: 800,
+            scale: 1.0,
+            refresh_mhz: 60_000,
+            wayland_socket: None,
+            ipc_socket: None,
+            events_socket: None,
+            startup_command: Vec::new(),
+        }
+    }
+}

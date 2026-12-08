@@ -36,6 +36,7 @@ commands:
   camera          open Camera & Photo Booth (selfies and self-videos)
   edit            open NeoDesk Edit (tabbed text & code editor)
   terminal        open NeoDesk Terminal (frosted-glass Wayland terminal)
+  comp            run NeoDesk's native pure-Rust Wayland compositor (neodesk-comp)
   setup           open the First-Run Setup Wizard
   migrate         migrate desktop configs to NeoDesk (or --rollback)
   warm            run the resident desktop host (neodesk-warm.service)
@@ -114,6 +115,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "edit" => "usage: neodesk edit [-h] [FILE...]\n\nOpen native frosted-glass tabbed Text & Codepad Editor.",
         "terminal" => "usage: neodesk terminal [-h] [-e CMD...]\n\nOpen native frosted-glass Wayland Terminal.",
+        "comp" => {
+            "usage: neodesk comp [-h] [--headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay)."
+        }
         "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
         "migrate" => {
             "usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]\n\nMigrate Hyprland, Waybar, or Thunar settings to NeoDesk, or roll back cleanly."

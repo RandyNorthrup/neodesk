@@ -5,6 +5,7 @@ use std::fmt;
 
 pub mod hyprland;
 pub mod hyprland_settings;
+pub mod neodesk;
 
 /// The compositor is not running, refused a request or answered something unexpected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,5 +173,16 @@ pub trait Backend {
         let enabled: Vec<Monitor> = self.monitors()?.into_iter().filter(|m| m.enabled).collect();
         let focused = enabled.iter().find(|m| m.focused).or_else(|| enabled.first());
         focused.cloned().ok_or_else(|| CompositorError("the compositor reports no enabled output".to_owned()))
+    }
+}
+
+/// Select the active compositor backend for this session: native [`neodesk::NeoDeskComp`] when running under
+/// `neodesk-comp`, falling back to [`hyprland::Hyprland`] for legacy Hyprland sessions.
+#[must_use]
+pub fn active_backend() -> Box<dyn Backend> {
+    if let Some(comp) = neodesk::NeoDeskComp::from_env() {
+        Box::new(comp)
+    } else {
+        Box::new(hyprland::Hyprland::default())
     }
 }

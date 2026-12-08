@@ -17,5 +17,6 @@ pub mod pyjson;
 pub mod pyrepr;
 pub mod pyvalue;
 pub mod responsive;
+pub mod shortcuts;
 pub mod text;
 pub mod theme;
