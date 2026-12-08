@@ -1862,6 +1862,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "neodesk-compat"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk4",
+ "neodesk-compat-core",
+ "neodesk-core",
+ "neodesk-services",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neodesk-compat-core"
 version = "0.1.0"
 dependencies = [

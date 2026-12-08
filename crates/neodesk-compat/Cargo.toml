@@ -1,0 +1,23 @@
+[package]
+name = "neodesk-compat"
+description = "Frosted-glass GTK 4 native Windows App Installer, Isolated Prefix Manager, and Game Mode Library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gio.workspace = true
+glib.workspace = true
+gtk.workspace = true
+neodesk-compat-core = { path = "../neodesk-compat-core" }
+neodesk-core = { path = "../neodesk-core" }
+neodesk-services = { path = "../neodesk-services" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

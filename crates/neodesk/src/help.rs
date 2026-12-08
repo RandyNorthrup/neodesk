@@ -37,6 +37,7 @@ commands:
   edit            open NeoDesk Edit (tabbed text & code editor)
   terminal        open NeoDesk Terminal (frosted-glass Wayland terminal)
   comp            run NeoDesk's native pure-Rust Wayland compositor (neodesk-comp)
+  compat          install or manage isolated Windows apps and native Game Mode library
   setup           open the First-Run Setup Wizard
   migrate         migrate desktop configs to NeoDesk (or --rollback)
   warm            run the resident desktop host (neodesk-warm.service)
@@ -118,6 +119,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "comp" => {
             "usage: neodesk comp [-h] [--headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay)."
         }
+        "compat" => {
+            "usage: neodesk compat [-h] [FILE.exe|FILE.msi|FILE.lnk] | [--inspect FILE | --list | --games | --caps | --launch APP_ID | --uninstall APP_ID]\n\nInstall or manage isolated native Windows applications and unified Steam/Heroic games."
+        }
         "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
         "migrate" => {
             "usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]\n\nMigrate Hyprland, Waybar, or Thunar settings to NeoDesk, or roll back cleanly."
@@ -163,6 +167,7 @@ mod tests {
             "osd",
             "clipboard",
             "overview",
+            "compat",
         ] {
             assert!(top.contains(cmd), "top-level help missing {cmd}");
             let sub = render(Some(cmd)).expect("subcommand help");

@@ -4004,6 +4004,24 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-compat-core", "--locked", "--lib", "pe::tests"),
         r"inspects_pe32_and_pe64_and_extracts_embedded_png_icon",
     ),
+    Drill(
+        "helper-sched-mode-refuses-hostile",
+        "neodesk-helper sched-mode only allows lavd or default and refuses hostile mode strings before systemctl",
+        "crates/neodesk-helper/src/main.rs",
+        "    if !SCHED_MODES.contains(&mode) {",
+        "    if false && !SCHED_MODES.contains(&mode) {",
+        (CARGO, "test", "-p", "neodesk-helper", "--locked", "sched_mode_toggles_scx_lavd_and_refuses_hostile_modes"),
+        r"sched_mode_toggles_scx_lavd_and_refuses_hostile_modes",
+    ),
+    Drill(
+        "compat-atomic-uninstall",
+        "neodesk-compat uninstalls isolated Windows app prefixes atomically and removes their .desktop entries",
+        "crates/neodesk-compat/src/lib.rs",
+        "    uninstall_app(&pfx).map_err(|err| format!(\"uninstall '{app_id}' failed: {err}\"))",
+        "    let _ = (&pfx, app_id);\n    Ok(())",
+        (CARGO, "test", "-p", "neodesk-compat", "--locked", "--lib", "installs_lists_and_atomically_uninstalls"),
+        r"installs_lists_and_atomically_uninstalls_windows_app_prefix",
+    ),
 ]
 
 

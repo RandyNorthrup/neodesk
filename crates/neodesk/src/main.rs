@@ -107,6 +107,8 @@ const EDIT: &str = "neodesk-edit";
 const TERMINAL: &str = "neodesk-terminal";
 /// The native pure-Rust Wayland compositor (`neodesk comp`), installed in the same folder as this command.
 const COMP: &str = "neodesk-comp";
+/// The native Windows App Installer & Game Mode runtime manager (`neodesk compat`), beside this command.
+const COMPAT: &str = "neodesk-compat";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -163,6 +165,8 @@ enum Native {
     Terminal(Vec<String>),
     /// `comp [--headless | --nested ...]`: native pure-Rust Wayland compositor runs in this process's place.
     Comp(Vec<String>),
+    /// `compat [FILE.exe | --list | --games | --caps ...]`: native Windows App & Game Mode manager.
+    Compat(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
     /// `migrate [--rollback] [--bar | --desktop | --explorer]`: native migration CLI.
@@ -262,6 +266,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["edit", files @ ..] => Native::Edit(files.iter().map(|w| (*w).to_owned()).collect()),
         ["terminal", rest @ ..] => Native::Terminal(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["comp", rest @ ..] => Native::Comp(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["compat", rest @ ..] => Native::Compat(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["migrate", rest @ ..] => parse_migrate(rest)?,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
@@ -783,6 +788,7 @@ fn run(args: &[String]) -> u8 {
         Native::Edit(files) => return beside(EDIT, files),
         Native::Terminal(rest) => return beside(TERMINAL, rest),
         Native::Comp(rest) => return beside(COMP, rest),
+        Native::Compat(rest) => return beside(COMPAT, rest),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -808,7 +814,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Play(_)
         | Native::Edit(_)
         | Native::Terminal(_)
-        | Native::Comp(_) => EXIT_OK,
+        | Native::Comp(_)
+        | Native::Compat(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
@@ -891,6 +898,7 @@ mod tests {
         assert_eq!(parse(&words("store")), Some(Native::Store));
         assert_eq!(parse(&words("camera")), Some(Native::Camera(Vec::new())));
         assert_eq!(parse(&words("camera --demo")), Some(Native::Camera(vec!["--demo".to_owned()])));
+        assert_eq!(parse(&words("compat --caps")), Some(Native::Compat(vec!["--caps".to_owned()])));
         assert_eq!(parse(&words("theme list")), Some(Native::Theme("list".to_owned(), None)));
         assert_eq!(parse(&words("theme status")), Some(Native::Theme("status".to_owned(), None)));
         assert_eq!(parse(&words("theme apply")), Some(Native::Theme("apply".to_owned(), None)));
