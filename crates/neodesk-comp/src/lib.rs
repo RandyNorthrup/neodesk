@@ -13,6 +13,7 @@ pub mod drm;
 pub mod handlers;
 pub mod ipc;
 pub mod state;
+pub mod xwayland;
 
 use std::path::PathBuf;
 

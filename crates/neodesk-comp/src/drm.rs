@@ -291,6 +291,7 @@ impl DrmRuntime {
             return;
         }
         state.needs_redraw = false;
+        state.game_mode.vrr_active = false;
 
         for gpu in self.devices.values_mut() {
             let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
@@ -347,7 +348,19 @@ impl DrmRuntime {
                 };
 
                 let clear = Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { BACKDROP_RGBA });
-                if let Ok(res) = active.drm_output.render_frame(&mut renderer, &elements, clear, FrameFlags::DEFAULT)
+                let vrr_ok = active.drm_output.with_compositor(|c| {
+                    let _ = c.use_vrr(state.game_mode.enabled);
+                    c.vrr_enabled()
+                });
+                if vrr_ok {
+                    state.game_mode.vrr_active = true;
+                }
+                let frame_flags = if state.game_mode.enabled {
+                    FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
+                } else {
+                    FrameFlags::DEFAULT
+                };
+                if let Ok(res) = active.drm_output.render_frame(&mut renderer, &elements, clear, frame_flags)
                     && !res.is_empty
                     && active.drm_output.queue_frame(()).is_ok()
                 {
@@ -533,6 +546,8 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         DrmSources { session, session_notifier, udev_backend, libinput_ctx, libinput_backend },
         &runtime,
     )?;
+
+    let _ = crate::xwayland::start_xwayland(&mut state);
 
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);

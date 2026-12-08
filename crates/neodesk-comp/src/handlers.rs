@@ -57,7 +57,7 @@ use smithay::{
     delegate_idle_notify, delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_presentation,
     delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock, delegate_shm,
     delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, NeoDeskComp, SessionLockState};
@@ -78,9 +78,13 @@ impl CompositorHandler for NeoDeskComp {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        client
-            .get_data::<ClientState>()
-            .map_or_else(|| unreachable!("every connected client carries ClientState"), |data| &data.compositor_state)
+        if let Some(data) = client.get_data::<ClientState>() {
+            return &data.compositor_state;
+        }
+        if let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            return &data.compositor_state;
+        }
+        unreachable!("every connected client carries ClientState or XWaylandClientData")
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -518,3 +522,4 @@ delegate_output!(NeoDeskComp);
 delegate_fractional_scale!(NeoDeskComp);
 delegate_viewporter!(NeoDeskComp);
 delegate_single_pixel_buffer!(NeoDeskComp);
+delegate_xwayland_shell!(NeoDeskComp);

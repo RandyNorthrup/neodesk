@@ -79,6 +79,7 @@ smithay = { version = "0.7.0", default-features = false, features = [
     "backend_libinput",
     "backend_session_libseat",
     "backend_udev",
+    "xwayland",
     "use_system_lib",
 ] }
 

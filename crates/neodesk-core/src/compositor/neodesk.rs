@@ -205,6 +205,13 @@ pub enum Request {
     },
     /// Query current session-lock state (`locked`, `lock_client_alive`).
     LockState,
+    /// Toggle native compositor Game Mode (hardware VRR, Direct Scanout preference, idle inhibition).
+    SetGameMode {
+        /// Whether Game Mode should be active.
+        enabled: bool,
+    },
+    /// Query current native Game Mode and hardware VRR state.
+    GameModeState,
     /// Reload `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
     ReloadShortcuts,
     /// Request clean compositor shutdown.
@@ -245,6 +252,13 @@ pub enum Reply {
         /// Whether a lock client currently holds the active lock surface.
         lock_client_alive: bool,
     },
+    /// Native Game Mode and hardware VRR state.
+    GameModeState {
+        /// Whether native compositor Game Mode is currently enabled.
+        enabled: bool,
+        /// Whether at least one DRM output currently has hardware VRR enabled.
+        vrr_active: bool,
+    },
     /// Request was refused or failed.
     Error {
         /// Human-readable error message.
@@ -284,6 +298,11 @@ pub enum Event {
     LockChanged {
         /// True when locked.
         locked: bool,
+    },
+    /// Native compositor Game Mode toggled on or off.
+    GameModeChanged {
+        /// True when Game Mode is active.
+        enabled: bool,
     },
 }
 

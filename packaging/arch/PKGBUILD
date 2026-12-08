@@ -121,8 +121,9 @@ package() {
 	install -Dm755 target/release/neodesk-terminal "$pkgdir/usr/bin/neodesk-terminal"
 	install -Dm644 data/applications/org.neodesk.Terminal.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Terminal.desktop"
-	# Native pure-Rust Wayland compositor (`neodesk comp`).
+	# Native pure-Rust Wayland compositor (`neodesk comp`) + Wayland session entry for greeters.
 	install -Dm755 target/release/neodesk-comp "$pkgdir/usr/bin/neodesk-comp"
+	install -Dm644 data/wayland-sessions/neodesk.desktop "$pkgdir/usr/share/wayland-sessions/neodesk.desktop"
 	_install_licences "$pkgdir"
 }
 

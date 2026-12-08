@@ -139,6 +139,23 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
     ev_reader.read_line(&mut line).map_err(|e| format!("read_line event: {e}"))?;
     let decoded: Event = serde_json::from_str(&line)?;
     assert_eq!(decoded, Event::WorkspaceChanged { workspace: "3".to_owned() });
+    line.clear();
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line active_window event: {e}"))?;
+    assert_eq!(
+        serde_json::from_str::<Event>(&line)?,
+        Event::ActiveWindowChanged { address: None, wm_class: None, title: None }
+    );
+
+    assert_eq!(client.send(&Request::GameModeState)?, Reply::GameModeState { enabled: false, vrr_active: false });
+    assert_eq!(client.send(&Request::SetGameMode { enabled: true })?, Reply::Ok);
+    line.clear();
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line game_mode event: {e}"))?;
+    assert_eq!(serde_json::from_str::<Event>(&line)?, Event::GameModeChanged { enabled: true });
+    assert_eq!(client.send(&Request::GameModeState)?, Reply::GameModeState { enabled: true, vrr_active: false });
+    assert_eq!(client.send(&Request::SetGameMode { enabled: false })?, Reply::Ok);
+    line.clear();
+    ev_reader.read_line(&mut line)?;
+    assert_eq!(serde_json::from_str::<Event>(&line)?, Event::GameModeChanged { enabled: false });
 
     let shortcuts_file = config_home.join("neodesk").join("shortcuts.toml");
     std::fs::create_dir_all(shortcuts_file.parent().ok_or("missing parent")?)?;

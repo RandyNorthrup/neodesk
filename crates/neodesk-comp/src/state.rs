@@ -46,6 +46,8 @@ use smithay::wayland::text_input::TextInputManagerState;
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
+use smithay::wayland::xwayland_shell::XWaylandShellState;
+use smithay::xwayland::X11Wm;
 
 /// Compositor protocol revision returned by `Ping`.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -96,9 +98,12 @@ pub struct ManagedWindow {
 }
 
 impl ManagedWindow {
-    /// Current app ID (`xdg_toplevel.app_id`).
+    /// Current app ID (`xdg_toplevel.app_id` or X11 `WM_CLASS`).
     #[must_use]
     pub fn app_id(&self) -> String {
+        if let Some(x11) = self.window.x11_surface() {
+            return x11.class();
+        }
         let Some(toplevel) = self.window.toplevel() else {
             return String::new();
         };
@@ -112,9 +117,12 @@ impl ManagedWindow {
         })
     }
 
-    /// Current window title (`xdg_toplevel.title`).
+    /// Current window title (`xdg_toplevel.title` or X11 `_NET_WM_NAME`).
     #[must_use]
     pub fn title(&self) -> String {
+        if let Some(x11) = self.window.x11_surface() {
+            return x11.title();
+        }
         let Some(toplevel) = self.window.toplevel() else {
             return String::new();
         };
@@ -151,6 +159,15 @@ pub enum SessionLockState {
     Unlocked,
     /// Locked via `ext-session-lock-v1` or `Super+L` — blocks all non-lock surfaces and input.
     Locked,
+}
+
+/// Native compositor Game Mode and hardware VRR status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GameModeStatus {
+    /// Whether native compositor Game Mode is enabled (VRR + Direct Scanout + idle inhibit).
+    pub enabled: bool,
+    /// Whether at least one bare-metal DRM output currently has hardware VRR enabled.
+    pub vrr_active: bool,
 }
 
 /// Complete live state of `neodesk-comp`.
@@ -215,6 +232,14 @@ pub struct NeoDeskComp {
     pub dmabuf_global: Option<DmabufGlobal>,
     /// `ext-foreign-toplevel-list-v1` window list broadcast state.
     pub foreign_toplevel_list_state: ForeignToplevelListState,
+    /// `xwayland-shell-v1` rootless `XWayland` surface association state.
+    pub xwayland_shell_state: XWaylandShellState,
+    /// Active `X11Wm` instance once rootless `XWayland` reports ready.
+    pub xwm: Option<X11Wm>,
+    /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
+    pub xwayland_display: Option<String>,
+    /// Native compositor Game Mode and hardware VRR state.
+    pub game_mode: GameModeStatus,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -296,6 +321,7 @@ impl NeoDeskComp {
         let presentation_state = PresentationState::new::<Self>(&display_handle, 1); // CLOCK_MONOTONIC
         let dmabuf_state = DmabufState::new();
         let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&display_handle);
+        let xwayland_shell_state = XWaylandShellState::new::<Self>(&display_handle);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let viewporter_state = ViewporterState::new::<Self>(&display_handle);
         let single_pixel_buffer_state = SinglePixelBufferState::new::<Self>(&display_handle);
@@ -340,6 +366,10 @@ impl NeoDeskComp {
             dmabuf_state,
             dmabuf_global: None,
             foreign_toplevel_list_state,
+            xwayland_shell_state,
+            xwm: None,
+            xwayland_display: None,
+            game_mode: GameModeStatus::default(),
             output_manager_state,
             viewporter_state,
             single_pixel_buffer_state,
@@ -433,7 +463,18 @@ impl NeoDeskComp {
     /// Prune dead idle-inhibitor surfaces and synchronize `ext-idle-notify-v1` inhibition state.
     pub fn sync_idle_inhibitors(&mut self) {
         self.idle_inhibitors.retain(IsAlive::alive);
-        self.idle_notifier_state.set_is_inhibited(!self.idle_inhibitors.is_empty());
+        self.idle_notifier_state.set_is_inhibited(!self.idle_inhibitors.is_empty() || self.game_mode.enabled);
+    }
+
+    /// Enable or disable native compositor Game Mode (VRR + Direct Scanout + idle inhibition).
+    pub fn set_game_mode(&mut self, enabled: bool) {
+        if self.game_mode.enabled == enabled {
+            return;
+        }
+        self.game_mode.enabled = enabled;
+        self.sync_idle_inhibitors();
+        self.emit_event(&Event::GameModeChanged { enabled });
+        self.needs_redraw = true;
     }
 
     /// Monotonic compositor uptime in milliseconds (for Wayland input/frame timestamps).
@@ -577,6 +618,13 @@ impl NeoDeskComp {
             }
             Request::LockState => {
                 Reply::LockState { locked: self.is_locked(), lock_client_alive: !self.lock_surfaces.is_empty() }
+            }
+            Request::SetGameMode { enabled } => {
+                self.set_game_mode(enabled);
+                Reply::Ok
+            }
+            Request::GameModeState => {
+                Reply::GameModeState { enabled: self.game_mode.enabled, vrr_active: self.game_mode.vrr_active }
             }
             Request::ReloadShortcuts => match ShortcutSet::load_or_default(&self.shortcuts_path) {
                 Ok(loaded) => {
@@ -933,6 +981,9 @@ impl NeoDeskComp {
         }
         let mut env: HashMap<String, String> = std::env::vars().collect();
         env.insert("WAYLAND_DISPLAY".to_owned(), self.wayland_socket_name.clone());
+        if let Some(display) = &self.xwayland_display {
+            env.insert("DISPLAY".to_owned(), display.clone());
+        }
         env.insert(
             neodesk_core::compositor::neodesk::SOCKET_VAR.to_owned(),
             self.ipc_socket_path.to_string_lossy().into_owned(),
