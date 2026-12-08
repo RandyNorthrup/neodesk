@@ -105,6 +105,8 @@ const PLAYER: &str = "neodesk-player";
 const EDIT: &str = "neodesk-edit";
 /// The native frosted-glass Terminal (`neodesk terminal`), installed in the same folder as this command.
 const TERMINAL: &str = "neodesk-terminal";
+/// The native pure-Rust Wayland compositor (`neodesk comp`), installed in the same folder as this command.
+const COMP: &str = "neodesk-comp";
 /// What File Explorer is asked to do: open a window on the paths (none: Home).
 const EXPLORER_OPEN: &str = "open";
 /// File Explorer's option to open a window as it starts (when it was not running yet).
@@ -159,6 +161,8 @@ enum Native {
     Edit(Vec<String>),
     /// `terminal [-e CMD…]`: native GTK 4 frosted-glass Terminal runs in this process's place.
     Terminal(Vec<String>),
+    /// `comp [--headless | --nested ...]`: native pure-Rust Wayland compositor runs in this process's place.
+    Comp(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
     Theme(String, Option<String>),
     /// `migrate [--rollback] [--bar | --desktop | --explorer]`: native migration CLI.
@@ -257,6 +261,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["play", files @ ..] => Native::Play(files.iter().map(|w| (*w).to_owned()).collect()),
         ["edit", files @ ..] => Native::Edit(files.iter().map(|w| (*w).to_owned()).collect()),
         ["terminal", rest @ ..] => Native::Terminal(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["comp", rest @ ..] => Native::Comp(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["migrate", rest @ ..] => parse_migrate(rest)?,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>
@@ -777,6 +782,7 @@ fn run(args: &[String]) -> u8 {
         Native::Play(files) => return beside(PLAYER, files),
         Native::Edit(files) => return beside(EDIT, files),
         Native::Terminal(rest) => return beside(TERMINAL, rest),
+        Native::Comp(rest) => return beside(COMP, rest),
         _ => {}
     }
     let dirs = match paths::resolve() {
@@ -801,7 +807,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Camera(_)
         | Native::Play(_)
         | Native::Edit(_)
-        | Native::Terminal(_) => EXIT_OK,
+        | Native::Terminal(_)
+        | Native::Comp(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &paths),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),

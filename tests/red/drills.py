@@ -3968,6 +3968,24 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "menubar::tests"),
         r"manual_toggle_never_auto_closes_and_persists_across_menu_apps",
     ),
+    Drill(
+        "shortcuts-conflict-detection",
+        "canonical NeoDesk shortcuts.toml conflict detector catches duplicate normalized key combinations",
+        "crates/neodesk-core/src/shortcuts.rs",
+        "            .filter(|(_, ids)| ids.len() > 1)",
+        "            .filter(|(_, ids)| ids.len() > 999)",
+        (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "shortcuts::tests"),
+        r"detects_duplicate_key_conflicts",
+    ),
+    Drill(
+        "neodesk-comp-atomic-lock",
+        "neodesk-comp ext-session-lock-v1 marks session Locked atomically and stays locked if the lock client crashes",
+        "crates/neodesk-comp/src/handlers.rs",
+        "    fn lock(&mut self, confirmation: SessionLocker) {\n        self.lock_status = SessionLockState::Locked;",
+        "    fn lock(&mut self, confirmation: SessionLocker) {\n        self.lock_status = SessionLockState::Unlocked;",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
+        r"atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking",
+    ),
 ]
 
 

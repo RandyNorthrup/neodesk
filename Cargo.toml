@@ -65,6 +65,8 @@ bitflags = "2"
 icu_collator = { version = "2.4", features = ["unstable"] }  # `new_root`: the root collation (English has no tailoring), infallible
 icu_properties = "2.4"
 icu_casemap = "2.4"
+# Native NeoDesk Wayland compositor (crates/neodesk-comp): Smithay 0.7 (MIT), zero C++ compositor dependency.
+smithay = { version = "0.7.0", default-features = false, features = ["wayland_frontend", "desktop", "renderer_pixman", "renderer_glow", "backend_winit", "use_system_lib"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

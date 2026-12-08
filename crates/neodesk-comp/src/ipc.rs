@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Non-blocking `calloop` Unix IPC sockets (`0600`) for `neodesk-comp`.
+//!
+//! - Control socket (`$XDG_RUNTIME_DIR/neodesk-comp.sock`): request/reply JSON protocol backing
+//!   `neodesk_core::compositor::neodesk::NeoDeskComp`.
+//! - Event socket (`$XDG_RUNTIME_DIR/neodesk-comp-events.sock`): zero-polling newline-delimited
+//!   JSON event stream for `neodesk-shell` and `neodesk-bar`.
+
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::time::Duration;
+
+use neodesk_core::compositor::neodesk::{Reply, Request};
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
+
+use crate::state::NeoDeskComp;
+
+const SOCKET_MODE: u32 = 0o600;
+const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Bind a `0600` non-blocking Unix listener at `path`, removing any stale socket first.
+///
+/// # Errors
+/// Returns an `io::Error` if parent directories cannot be created or the socket cannot be bound.
+pub fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(SOCKET_MODE))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
+
+/// Register both the control socket and event broadcast socket on `loop_handle`.
+///
+/// # Errors
+/// Returns an error if either socket fails to bind or register with `calloop`.
+pub fn register_sockets(
+    loop_handle: &LoopHandle<'static, NeoDeskComp>,
+    control_path: &Path,
+    events_path: &Path,
+) -> io::Result<()> {
+    let control = bind_private_socket(control_path)?;
+    loop_handle
+        .insert_source(Generic::new(control, Interest::READ, Mode::Level), |_, listener, state| {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
+                let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
+                let reply = handle_stream(&mut stream, state);
+                if let Ok(mut encoded) = serde_json::to_string(&reply) {
+                    encoded.push('\n');
+                    let _ = stream.write_all(encoded.as_bytes());
+                }
+            }
+            Ok(PostAction::Continue)
+        })
+        .map_err(|err| io::Error::other(err.to_string()))?;
+
+    let events = bind_private_socket(events_path)?;
+    loop_handle
+        .insert_source(Generic::new(events, Interest::READ, Mode::Level), |_, listener, state| {
+            while let Ok((stream, _)) = listener.accept() {
+                let _ = stream.set_nonblocking(true);
+                state.event_subscribers.push(stream);
+            }
+            Ok(PostAction::Continue)
+        })
+        .map_err(|err| io::Error::other(err.to_string()))?;
+
+    Ok(())
+}
+
+fn handle_stream(stream: &mut std::os::unix::net::UnixStream, state: &mut NeoDeskComp) -> Reply {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(0) => Reply::Error { message: "empty request".to_owned() },
+        Ok(_) => match serde_json::from_str::<Request>(&line) {
+            Ok(request) => state.handle_request(request),
+            Err(err) => Reply::Error { message: format!("invalid request JSON: {err}") },
+        },
+        Err(err) => Reply::Error { message: format!("failed reading request: {err}") },
+    }
+}

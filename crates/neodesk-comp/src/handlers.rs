@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Smithay Wayland protocol handler implementations for [`NeoDeskComp`].
+
+use neodesk_core::compositor::neodesk::Event;
+use smithay::backend::renderer::utils::on_commit_buffer_handler;
+use smithay::desktop::{
+    LayerSurface as DesktopLayerSurface, PopupKind, Window, WindowSurfaceType, layer_map_for_output,
+};
+use smithay::input::{Seat, SeatHandler, SeatState};
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{Client, Resource};
+use smithay::utils::{Logical, Rectangle, SERIAL_COUNTER, Serial};
+use smithay::wayland::buffer::BufferHandler;
+use smithay::wayland::compositor::{
+    CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface, with_states,
+};
+use smithay::wayland::fractional_scale::FractionalScaleHandler;
+use smithay::wayland::output::OutputHandler;
+use smithay::wayland::selection::SelectionHandler;
+use smithay::wayland::selection::data_device::{
+    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+};
+use smithay::wayland::selection::primary_selection::{PrimarySelectionHandler, PrimarySelectionState};
+use smithay::wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker};
+use smithay::wayland::shell::wlr_layer::{Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState};
+use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
+use smithay::wayland::shell::xdg::{
+    PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+};
+use smithay::wayland::shm::{ShmHandler, ShmState};
+use smithay::{
+    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_layer_shell, delegate_output,
+    delegate_primary_selection, delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
+    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
+};
+
+use crate::state::{ClientState, NeoDeskComp, SessionLockState};
+
+impl BufferHandler for NeoDeskComp {
+    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+}
+
+impl ShmHandler for NeoDeskComp {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm_state
+    }
+}
+
+impl CompositorHandler for NeoDeskComp {
+    fn compositor_state(&mut self) -> &mut CompositorState {
+        &mut self.compositor_state
+    }
+
+    fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        client
+            .get_data::<ClientState>()
+            .map_or_else(|| unreachable!("every connected client carries ClientState"), |data| &data.compositor_state)
+    }
+
+    fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+        if is_sync_subsurface(surface) {
+            return;
+        }
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+
+        // Send initial configure on first commit for XDG toplevels.
+        if let Some(window) = self
+            .windows
+            .iter()
+            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == root.id()))
+            .map(|m| m.window.clone())
+        {
+            window.on_commit();
+            let initial_done = with_states(&root, |states| {
+                states
+                    .data_map
+                    .get::<XdgToplevelSurfaceData>()
+                    .and_then(|d| d.lock().ok())
+                    .is_some_and(|d| d.initial_configure_sent)
+            });
+            if !initial_done && let Some(toplevel) = window.toplevel() {
+                toplevel.send_configure();
+            }
+            self.refresh_window_metadata(&root);
+        }
+
+        // Send initial configure for XDG popups.
+        self.popups.commit(&root);
+        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(&root) {
+            let initial_done = with_states(&root, |states| {
+                states
+                    .data_map
+                    .get::<smithay::wayland::shell::xdg::XdgPopupSurfaceData>()
+                    .and_then(|d| d.lock().ok())
+                    .is_some_and(|d| d.initial_configure_sent)
+            });
+            if !initial_done {
+                let _ = popup.send_configure();
+            }
+        }
+
+        // Arrange layer surfaces and recompute usable tiled workspace area (respects 30 px bar & menu tray).
+        let mut layers_changed = false;
+        for output in &self.outputs {
+            let mut map = layer_map_for_output(output);
+            if map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).is_some() {
+                map.arrange();
+                layers_changed = true;
+            }
+        }
+        if layers_changed {
+            self.relayout_workspace();
+        }
+
+        self.needs_redraw = true;
+    }
+}
+
+impl XdgShellHandler for NeoDeskComp {
+    fn xdg_shell_state(&mut self) -> &mut XdgShellState {
+        &mut self.xdg_shell_state
+    }
+
+    fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        surface.with_pending_state(|state| {
+            state.states.set(xdg_toplevel::State::Activated);
+        });
+        let window = Window::new_wayland_window(surface);
+        self.register_window(window);
+    }
+
+    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
+        let _ = self.popups.track_popup(PopupKind::Xdg(surface));
+    }
+
+    fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
+
+    fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
+        surface.with_pending_state(|state| {
+            state.geometry = positioner.get_geometry();
+            state.positioner = positioner;
+        });
+        surface.send_repositioned(token);
+    }
+
+    fn toplevel_destroyed(&mut self, _surface: ToplevelSurface) {
+        self.prune_closed_windows();
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        let area = self.usable_work_area();
+        surface.with_pending_state(|state| {
+            state.states.set(xdg_toplevel::State::Maximized);
+            state.size = Some(area.size);
+        });
+        surface.send_pending_configure();
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        surface.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Maximized);
+        });
+        self.relayout_workspace();
+    }
+
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
+        if let Some(m) = self.windows.iter_mut().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)) {
+            m.fullscreen = true;
+        }
+        surface.with_pending_state(|state| {
+            state.states.set(xdg_toplevel::State::Fullscreen);
+        });
+        self.relayout_workspace();
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(m) = self.windows.iter_mut().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)) {
+            m.fullscreen = false;
+        }
+        surface.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Fullscreen);
+        });
+        self.relayout_workspace();
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        let addr =
+            self.windows.iter().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)).map(|w| w.address.clone());
+        if let Some(address) = addr {
+            self.minimise_window_by_address(&address);
+        }
+    }
+}
+
+impl XdgDecorationHandler for NeoDeskComp {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ClientSide);
+        });
+        toplevel.send_pending_configure();
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: zxdg_toplevel_decoration_v1::Mode) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(mode);
+        });
+        toplevel.send_pending_configure();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ClientSide);
+        });
+        toplevel.send_pending_configure();
+    }
+}
+
+impl WlrLayerShellHandler for NeoDeskComp {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.layer_shell_state
+    }
+
+    fn new_layer_surface(&mut self, surface: LayerSurface, output: Option<WlOutput>, _layer: Layer, namespace: String) {
+        let target_output =
+            output.as_ref().and_then(smithay::output::Output::from_resource).or_else(|| self.outputs.first().cloned());
+        let Some(target) = target_output else {
+            return;
+        };
+        let layer_surface = DesktopLayerSurface::new(surface, namespace);
+        let mut map = layer_map_for_output(&target);
+        let _ = map.map_layer(&layer_surface);
+        map.arrange();
+        drop(map);
+        self.relayout_workspace();
+        self.needs_redraw = true;
+    }
+
+    fn new_popup(&mut self, _parent: LayerSurface, popup: PopupSurface) {
+        let _ = self.popups.track_popup(PopupKind::Xdg(popup));
+    }
+
+    fn layer_destroyed(&mut self, surface: LayerSurface) {
+        for output in &self.outputs {
+            let mut map = layer_map_for_output(output);
+            let found =
+                map.layers().find(|l| l.layer_surface().wl_surface().id() == surface.wl_surface().id()).cloned();
+            if let Some(layer) = found {
+                map.unmap_layer(&layer);
+                map.arrange();
+            }
+        }
+        self.relayout_workspace();
+        self.needs_redraw = true;
+    }
+}
+
+impl SessionLockHandler for NeoDeskComp {
+    fn lock_state(&mut self) -> &mut SessionLockManagerState {
+        &mut self.session_lock_state
+    }
+
+    fn lock(&mut self, confirmation: SessionLocker) {
+        self.lock_status = SessionLockState::Locked;
+        self.clear_client_focus();
+        confirmation.lock();
+        self.emit_event(&Event::LockChanged { locked: true });
+        self.needs_redraw = true;
+    }
+
+    fn unlock(&mut self) {
+        self.lock_status = SessionLockState::Unlocked;
+        self.lock_surfaces.clear();
+        self.focus_top_on_active_workspace();
+        self.emit_event(&Event::LockChanged { locked: false });
+        self.needs_redraw = true;
+    }
+
+    fn new_surface(&mut self, surface: LockSurface, wl_output: WlOutput) {
+        let output = smithay::output::Output::from_resource(&wl_output).or_else(|| self.outputs.first().cloned());
+        if let Some(output) = output {
+            let geo: Rectangle<i32, Logical> = self
+                .space
+                .output_geometry(&output)
+                .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+            surface.with_pending_state(|state| {
+                state.size = Some(
+                    (u32::try_from(geo.size.w.max(1)).unwrap_or(1280), u32::try_from(geo.size.h.max(1)).unwrap_or(800))
+                        .into(),
+                );
+            });
+            surface.send_configure();
+            self.focus_lock_surface(surface.wl_surface());
+            self.lock_surfaces.insert(output.name(), surface);
+            self.needs_redraw = true;
+        }
+    }
+}
+
+impl SeatHandler for NeoDeskComp {
+    type KeyboardFocus = WlSurface;
+    type PointerFocus = WlSurface;
+    type TouchFocus = WlSurface;
+
+    fn seat_state(&mut self) -> &mut SeatState<Self> {
+        &mut self.seat_state
+    }
+
+    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+
+    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: smithay::input::pointer::CursorImageStatus) {
+        self.needs_redraw = true;
+    }
+}
+
+impl SelectionHandler for NeoDeskComp {
+    type SelectionUserData = ();
+}
+
+impl ClientDndGrabHandler for NeoDeskComp {}
+impl ServerDndGrabHandler for NeoDeskComp {}
+
+impl DataDeviceHandler for NeoDeskComp {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device_state
+    }
+}
+
+impl PrimarySelectionHandler for NeoDeskComp {
+    fn primary_selection_state(&self) -> &PrimarySelectionState {
+        &self.primary_selection_state
+    }
+}
+
+impl OutputHandler for NeoDeskComp {}
+
+impl FractionalScaleHandler for NeoDeskComp {
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        let scale = self.outputs.first().map_or(1.0, |o| o.current_scale().fractional_scale());
+        with_states(&surface, |states| {
+            smithay::wayland::fractional_scale::with_fractional_scale(states, |fs| {
+                fs.set_preferred_scale(scale);
+            });
+        });
+    }
+}
+
+/// Helper for sending focus after pointer click inside the nested backend.
+pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
+    if state.is_locked() {
+        return;
+    }
+    let pos = state.pointer_location;
+    let hit = state.space.element_under(pos).map(|(w, _)| w.clone());
+    if let Some(window) = hit
+        && let Some(addr) = state.windows.iter().find(|m| m.window == window).map(|m| m.address.clone())
+    {
+        state.focus_window_by_address(&addr);
+    } else if let Some(keyboard) = state.seat.get_keyboard() {
+        keyboard.set_focus(state, None, SERIAL_COUNTER.next_serial());
+    }
+}
+
+delegate_compositor!(NeoDeskComp);
+delegate_shm!(NeoDeskComp);
+delegate_xdg_shell!(NeoDeskComp);
+delegate_xdg_decoration!(NeoDeskComp);
+delegate_layer_shell!(NeoDeskComp);
+delegate_session_lock!(NeoDeskComp);
+delegate_seat!(NeoDeskComp);
+delegate_data_device!(NeoDeskComp);
+delegate_primary_selection!(NeoDeskComp);
+delegate_output!(NeoDeskComp);
+delegate_fractional_scale!(NeoDeskComp);
+delegate_viewporter!(NeoDeskComp);
+delegate_single_pixel_buffer!(NeoDeskComp);
