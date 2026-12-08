@@ -4,10 +4,12 @@
 //! Smithay Wayland protocol handler implementations for [`NeoDeskComp`].
 
 use neodesk_core::compositor::neodesk::Event;
+use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
     LayerSurface as DesktopLayerSurface, PopupKind, Window, WindowSurfaceType, layer_map_for_output,
 };
+use smithay::input::pointer::PointerHandle;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -16,18 +18,29 @@ use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Resource};
-use smithay::utils::{Logical, Rectangle, SERIAL_COUNTER, Serial};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface, with_states,
 };
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
+use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
+use smithay::wayland::idle_inhibit::IdleInhibitHandler;
+use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
 use smithay::wayland::output::OutputHandler;
+use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
     ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
 };
+use smithay::wayland::selection::ext_data_control::{
+    DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
+};
 use smithay::wayland::selection::primary_selection::{PrimarySelectionHandler, PrimarySelectionState};
+use smithay::wayland::selection::wlr_data_control::{
+    DataControlHandler as WlrDataControlHandler, DataControlState as WlrDataControlState,
+};
 use smithay::wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker};
 use smithay::wayland::shell::wlr_layer::{Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
@@ -35,10 +48,16 @@ use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
+use smithay::wayland::xdg_activation::{
+    XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+};
 use smithay::{
-    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_layer_shell, delegate_output,
-    delegate_primary_selection, delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device, delegate_dmabuf,
+    delegate_ext_data_control, delegate_foreign_toplevel_list, delegate_fractional_scale, delegate_idle_inhibit,
+    delegate_idle_notify, delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_presentation,
+    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock, delegate_shm,
+    delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
 };
 
 use crate::state::{ClientState, NeoDeskComp, SessionLockState};
@@ -323,6 +342,8 @@ impl SeatHandler for NeoDeskComp {
     }
 }
 
+impl smithay::wayland::tablet_manager::TabletSeatHandler for NeoDeskComp {}
+
 impl SelectionHandler for NeoDeskComp {
     type SelectionUserData = ();
 }
@@ -342,6 +363,106 @@ impl PrimarySelectionHandler for NeoDeskComp {
     }
 }
 
+impl ExtDataControlHandler for NeoDeskComp {
+    fn data_control_state(&self) -> &ExtDataControlState {
+        &self.ext_data_control_state
+    }
+}
+
+impl WlrDataControlHandler for NeoDeskComp {
+    fn data_control_state(&self) -> &WlrDataControlState {
+        &self.wlr_data_control_state
+    }
+}
+
+impl IdleNotifierHandler for NeoDeskComp {
+    fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
+        &mut self.idle_notifier_state
+    }
+}
+
+impl IdleInhibitHandler for NeoDeskComp {
+    fn inhibit(&mut self, surface: WlSurface) {
+        if !self.idle_inhibitors.iter().any(|s| s.id() == surface.id()) {
+            self.idle_inhibitors.push(surface);
+        }
+        self.sync_idle_inhibitors();
+    }
+
+    fn uninhibit(&mut self, surface: WlSurface) {
+        self.idle_inhibitors.retain(|s| s.id() != surface.id());
+        self.sync_idle_inhibitors();
+    }
+}
+
+impl PointerConstraintsHandler for NeoDeskComp {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        if pointer.current_focus().as_ref().is_some_and(|focused| focused.id() == surface.id()) {
+            with_pointer_constraint(surface, pointer, |constraint| {
+                if let Some(constraint) = constraint {
+                    constraint.activate();
+                }
+            });
+        }
+    }
+
+    fn cursor_position_hint(
+        &mut self,
+        surface: &WlSurface,
+        pointer: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
+    ) {
+        with_pointer_constraint(surface, pointer, |constraint| {
+            if let Some(constraint) = constraint
+                && constraint.is_active()
+            {
+                self.pointer_location = location;
+            }
+        });
+    }
+}
+
+impl XdgActivationHandler for NeoDeskComp {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.xdg_activation_state
+    }
+
+    fn request_activation(
+        &mut self,
+        _token: XdgActivationToken,
+        _token_data: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        if self.is_locked() {
+            return;
+        }
+        let target_addr = self
+            .windows
+            .iter()
+            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()))
+            .map(|m| m.address.clone());
+        if let Some(address) = target_addr {
+            self.restore_window_by_address(&address);
+        }
+    }
+}
+
+impl DmabufHandler for NeoDeskComp {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(&mut self, _global: &DmabufGlobal, _dmabuf: Dmabuf, notifier: ImportNotifier) {
+        let _ = notifier.successful::<Self>();
+    }
+}
+
+impl ForeignToplevelListHandler for NeoDeskComp {
+    fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
+        &mut self.foreign_toplevel_list_state
+    }
+}
+
 impl OutputHandler for NeoDeskComp {}
 
 impl FractionalScaleHandler for NeoDeskComp {
@@ -355,7 +476,7 @@ impl FractionalScaleHandler for NeoDeskComp {
     }
 }
 
-/// Helper for sending focus after pointer click inside the nested backend.
+/// Helper for sending focus after pointer click inside the nested or DRM backend.
 pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
     if state.is_locked() {
         return;
@@ -373,6 +494,7 @@ pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
 
 delegate_compositor!(NeoDeskComp);
 delegate_shm!(NeoDeskComp);
+delegate_dmabuf!(NeoDeskComp);
 delegate_xdg_shell!(NeoDeskComp);
 delegate_xdg_decoration!(NeoDeskComp);
 delegate_layer_shell!(NeoDeskComp);
@@ -380,6 +502,18 @@ delegate_session_lock!(NeoDeskComp);
 delegate_seat!(NeoDeskComp);
 delegate_data_device!(NeoDeskComp);
 delegate_primary_selection!(NeoDeskComp);
+delegate_ext_data_control!(NeoDeskComp);
+delegate_data_control!(NeoDeskComp);
+delegate_idle_notify!(NeoDeskComp);
+delegate_idle_inhibit!(NeoDeskComp);
+delegate_text_input_manager!(NeoDeskComp);
+delegate_virtual_keyboard_manager!(NeoDeskComp);
+delegate_pointer_constraints!(NeoDeskComp);
+delegate_relative_pointer!(NeoDeskComp);
+delegate_cursor_shape!(NeoDeskComp);
+delegate_xdg_activation!(NeoDeskComp);
+delegate_foreign_toplevel_list!(NeoDeskComp);
+delegate_presentation!(NeoDeskComp);
 delegate_output!(NeoDeskComp);
 delegate_fractional_scale!(NeoDeskComp);
 delegate_viewporter!(NeoDeskComp);

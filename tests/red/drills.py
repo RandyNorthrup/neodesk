@@ -3986,6 +3986,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-comp", "--locked", "--test", "headless_compositor"),
         r"atomic_session_lock_stays_locked_if_lock_client_crashes_without_unlocking",
     ),
+    Drill(
+        "neodesk-comp-drm-preferred-mode",
+        "neodesk-comp bare-metal DRM/KMS selects EDID preferred mode before higher-pixel non-preferred modes",
+        "crates/neodesk-comp/src/drm.rs",
+        "        .max_by_key(|&(_, m)| (m.preferred, u64::from(m.width) * u64::from(m.height), m.vrefresh_hz))",
+        "        .max_by_key(|&(_, m)| (false, u64::from(m.width) * u64::from(m.height), m.vrefresh_hz))",
+        (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "drm::tests"),
+        r"prefers_edid_preferred_mode_then_highest_resolution_and_refresh",
+    ),
 ]
 
 

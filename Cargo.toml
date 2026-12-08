@@ -66,7 +66,21 @@ icu_collator = { version = "2.4", features = ["unstable"] }  # `new_root`: the r
 icu_properties = "2.4"
 icu_casemap = "2.4"
 # Native NeoDesk Wayland compositor (crates/neodesk-comp): Smithay 0.7 (MIT), zero C++ compositor dependency.
-smithay = { version = "0.7.0", default-features = false, features = ["wayland_frontend", "desktop", "renderer_pixman", "renderer_glow", "backend_winit", "use_system_lib"] }
+smithay = { version = "0.7.0", default-features = false, features = [
+    "wayland_frontend",
+    "desktop",
+    "renderer_pixman",
+    "renderer_glow",
+    "renderer_multi",
+    "backend_winit",
+    "backend_drm",
+    "backend_gbm",
+    "backend_egl",
+    "backend_libinput",
+    "backend_session_libseat",
+    "backend_udev",
+    "use_system_lib",
+] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

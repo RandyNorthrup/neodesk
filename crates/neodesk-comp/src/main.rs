@@ -15,8 +15,10 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
+            "--auto" => cfg.backend = BackendKind::Auto,
             "--headless" => cfg.backend = BackendKind::Headless,
             "--nested" => cfg.backend = BackendKind::Nested,
+            "--drm" => cfg.backend = BackendKind::Drm,
             "--width" => {
                 let raw = iter.next().ok_or("--width requires a value")?;
                 cfg.width = raw.parse::<i32>().map_err(|_| format!("invalid --width '{raw}'"))?.max(320);
@@ -61,7 +63,7 @@ fn main() -> ExitCode {
         Ok(None) => {
             let _ = std::io::Write::write_all(
                 &mut std::io::stdout(),
-                b"Usage: neodesk-comp [--headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec CMD...]\n",
+                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--width W] [--height H] [--scale S] [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec CMD...]\n",
             );
             ExitCode::SUCCESS
         }
