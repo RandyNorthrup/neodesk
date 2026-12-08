@@ -58,6 +58,10 @@ struct Inner {
     widgets: RefCell<HashMap<ControlId, Widget>>,
     /// The sliders' rows, shown or hidden by what each reads ([`Value::Hidden`]).
     slider_rows: RefCell<HashMap<ControlId, gtk::Box>>,
+    /// Row title labels that wrap only on compact portrait/zoomed sheets (keeping desktop measurement exact).
+    row_labels: RefCell<Vec<gtk::Label>>,
+    /// Row description labels whose `width_chars` shrinks only on compact sheets.
+    detail_labels: RefCell<Vec<gtk::Label>>,
     /// The text fields, to tell Settings' thread which are being typed in.
     entries: RefCell<Vec<(ControlId, gtk::Entry)>>,
     /// Changes sent and not yet answered, by control.
@@ -84,13 +88,7 @@ impl Page {
     #[must_use]
     pub fn new(id: &str, send: Send) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, ROW_SPACING);
-        let message = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(gtk::pango::WrapMode::WordChar)
-            .width_chars(1)
-            .visible(false)
-            .build();
+        let message = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
         message.add_css_class("settings-message");
         let page = Self {
             inner: Rc::new(Inner {
@@ -100,6 +98,8 @@ impl Page {
                 send,
                 widgets: RefCell::new(HashMap::new()),
                 slider_rows: RefCell::new(HashMap::new()),
+                row_labels: RefCell::new(Vec::new()),
+                detail_labels: RefCell::new(Vec::new()),
                 entries: RefCell::new(Vec::new()),
                 in_flight: RefCell::new(HashMap::new()),
                 expected: RefCell::new(VecDeque::new()),
@@ -127,12 +127,22 @@ impl Page {
         self.inner.ready.get()
     }
 
-    /// Toggle compact portrait/narrow sizing on sliders and meters while keeping wide desktop sheets exact.
+    /// Toggle compact portrait/narrow sizing on sliders, meters, and row labels while keeping wide desktop sheets
+    /// exact.
     pub fn set_compact(&self, compact: bool) {
         if self.inner.compact.replace(compact) == compact {
             return;
         }
         let width = if compact { COMPACT_SLIDER_WIDTH_PX } else { SLIDER_WIDTH_PX };
+        let width_chars = if compact { 1 } else { -1 };
+        self.inner.message.set_width_chars(width_chars);
+        for label in self.inner.row_labels.borrow().iter() {
+            label.set_wrap(compact);
+            label.set_width_chars(width_chars);
+        }
+        for label in self.inner.detail_labels.borrow().iter() {
+            label.set_width_chars(width_chars);
+        }
         for widget in self.inner.widgets.borrow().values() {
             match widget {
                 Widget::Slider { scale, .. } => scale.set_size_request(width, -1),
@@ -346,24 +356,27 @@ impl Page {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        text.append(
-            &gtk::Label::builder()
-                .label(control.label.as_str())
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk::pango::WrapMode::WordChar)
-                .width_chars(1)
-                .build(),
-        );
+        let compact = self.inner.compact.get();
+        let width_chars = if compact { 1 } else { -1 };
+        let title = gtk::Label::builder()
+            .label(control.label.as_str())
+            .xalign(0.0)
+            .wrap(compact)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .width_chars(width_chars)
+            .build();
+        self.inner.row_labels.borrow_mut().push(title.clone());
+        text.append(&title);
         if !control.description.is_empty() {
             let detail = gtk::Label::builder()
                 .label(control.description.as_str())
                 .xalign(0.0)
                 .wrap(true)
                 .wrap_mode(gtk::pango::WrapMode::WordChar)
-                .width_chars(1)
+                .width_chars(width_chars)
                 .build();
             detail.add_css_class("settings-detail");
+            self.inner.detail_labels.borrow_mut().push(detail.clone());
             text.append(&detail);
         }
         row.append(&text);
