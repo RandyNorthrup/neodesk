@@ -135,7 +135,7 @@ pub fn parse_steam_acf(content: &str, steamapps_dir: &Path) -> Option<InstalledG
     {
         return None;
     }
-    let install_rel = kv.get("installdir").map(String::as_str).unwrap_or_default();
+    let install_rel = kv.get("installdir").map_or_default(String::as_str);
     let size_bytes = kv.get("sizeondisk").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     Some(InstalledGame {
         launch_argv: vec!["steam".to_owned(), format!("steam://rungameid/{appid}")],
