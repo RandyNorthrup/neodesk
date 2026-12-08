@@ -3995,6 +3995,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-comp", "--locked", "--lib", "drm::tests"),
         r"prefers_edid_preferred_mode_then_highest_resolution_and_refresh",
     ),
+    Drill(
+        "compat-pe-icon-extraction",
+        "pure-Rust PE inspector extracts the highest-resolution RT_GROUP_ICON / RT_ICON resource cleanly",
+        "crates/neodesk-compat-core/src/pe.rs",
+        "            let is_png = payload.starts_with(&PNG_MAGIC);",
+        "            let is_png = false;",
+        (CARGO, "test", "-p", "neodesk-compat-core", "--locked", "--lib", "pe::tests"),
+        r"inspects_pe32_and_pe64_and_extracts_embedded_png_icon",
+    ),
 ]
 
 

@@ -1,0 +1,21 @@
+[package]
+name = "neodesk-compat-core"
+description = "Pure-Rust Windows PE/ICO/LNK inspector, isolated Wine/Proton prefix manager, and Steam/Heroic Game Mode library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bitflags.workspace = true
+neodesk-core = { path = "../neodesk-core" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
