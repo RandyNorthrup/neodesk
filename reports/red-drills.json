@@ -8306,6 +8306,30 @@
       "ok": true,
       "seconds": 206.8,
       "source_revision": "7954496fc7c9627ab57aac641d88d4f0e8f3a856"
+    },
+    "compat-pe-icon-extraction": {
+      "name": "compat-pe-icon-extraction",
+      "claim": "pure-Rust PE inspector extracts the highest-resolution RT_GROUP_ICON / RT_ICON resource cleanly",
+      "path": "crates/neodesk-compat-core/src/pe.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-compat-core",
+        "--locked",
+        "--lib",
+        "pe::tests"
+      ],
+      "expected": "inspects_pe32_and_pe64_and_extracts_embedded_png_icon",
+      "baseline_exit": 0,
+      "mutated_sha256": "20176cbcb7f8eb31e1fd39184fcb806b05210b1995da682496a2fd82b52b3f6f",
+      "mutated_exit": 101,
+      "observed": "inspects_pe32_and_pe64_and_extracts_embedded_png_icon",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 75.9,
+      "source_revision": "7269d2bced7630e23b97b8ba07bcd0d699e855df+uncommitted"
     }
   }
 }
