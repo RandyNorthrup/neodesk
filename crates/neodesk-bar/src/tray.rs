@@ -1004,7 +1004,7 @@ pub(crate) async fn read_dbusmenu(bus: &Connection, bus_name: &str, path: &str) 
     let reply = body.as_ref().and_then(|body| body.deserialize::<Structure<'_>>().ok());
     let entries = reply.as_ref().and_then(|reply| reply.fields().get(1)).map(entries);
     if entries.is_none() {
-        crate::log::warn("the DBusMenu layout could not be read");
+        crate::log::warn("the tray item's menu could not be read");
     }
     entries
 }
