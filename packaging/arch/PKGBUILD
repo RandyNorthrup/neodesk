@@ -23,7 +23,12 @@ optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard
             'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)' 'gimp: Edit in GIMP in the image viewer'
             'bubblewrap: File Explorer'\''s thumbnails (thumbnailers run only in its sandbox)'
             'wf-recorder: screen recording' 'ffmpeg: recording the system sound and the microphone together'
-            'xorg-xwayland: rootless X11 app and Steam/Wine compatibility in neodesk-comp')
+            'xorg-xwayland: rootless X11 app and Steam/Wine compatibility in neodesk-comp'
+            'wine: native Wayland Windows app execution in neodesk-compat'
+            'umu-launcher: GE-Proton unified runtime for Windows apps and games in neodesk-compat'
+            'scx-scheds: sched_ext BPF scx_lavd scheduler for NeoDesk Game Mode'
+            'gamescope: nested Wayland micro-compositor for HDR/upscaled gaming'
+            'mangohud: optional FPS/frame-time HUD overlay for NeoDesk Game Mode')
 makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
@@ -126,6 +131,14 @@ package() {
 	# Native pure-Rust Wayland compositor (`neodesk comp`) + Wayland session entry for greeters.
 	install -Dm755 target/release/neodesk-comp "$pkgdir/usr/bin/neodesk-comp"
 	install -Dm644 data/wayland-sessions/neodesk.desktop "$pkgdir/usr/share/wayland-sessions/neodesk.desktop"
+	# Native Windows App Installer & Game Mode Runtime Manager (`neodesk compat`) + kernel ntsync & MZ binfmt_misc.
+	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
+	install -Dm644 data/applications/org.neodesk.Compat.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
+	install -Dm644 data/compat/modules-load-neodesk-compat.conf \
+		"$pkgdir/usr/lib/modules-load.d/neodesk-compat.conf"
+	install -Dm644 data/compat/binfmt-neodesk-win32.conf \
+		"$pkgdir/usr/lib/binfmt.d/neodesk-win32.conf"
 	_install_licences "$pkgdir"
 }
 

@@ -71,6 +71,8 @@ const LOGIND_ACTIONS: &[&str] =
     &["ignore", "poweroff", "reboot", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate", "lock"];
 const CRITICAL_ACTIONS: &[&str] = &["PowerOff", "Hibernate", "HybridSleep"];
 const MONITOR_MODES: &[&str] = &["on", "off"];
+const SCHED_MODES: &[&str] = &["lavd", "default"];
+const SCX_LAVD_UNIT: &str = "scx_lavd.service";
 const SERVICE_ACTIONS: &[&str] = &["start", "stop", "restart", "reload"];
 const PROTECTED_STOP_SERVICES: &[&str] = &[
     "dbus.service",
@@ -116,6 +118,7 @@ struct Environment<'a> {
     timesyncd_dir: PathBuf,
     greeter_conf: PathBuf,
     sys_net: PathBuf,
+    sched_ext_sysfs: PathBuf,
     run: &'a mut Runner<'a>,
 }
 
@@ -136,6 +139,7 @@ impl<'a> Environment<'a> {
             timesyncd_dir: PathBuf::from("/etc/systemd/timesyncd.conf.d"),
             greeter_conf: PathBuf::from("/etc/neodesk/greeter.toml"),
             sys_net: PathBuf::from("/sys/class/net"),
+            sched_ext_sysfs: PathBuf::from("/sys/kernel/sched_ext"),
             run,
         }
     }
@@ -605,6 +609,29 @@ fn greeter_config(
     Ok(())
 }
 
+/// Switch kernel BPF scheduler for `NeoDesk Game Mode` (`"lavd"` starts `scx_lavd.service`,
+/// `"default"` stops it to restore standard EEVDF for laptop battery efficiency).
+fn sched_mode(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if !SCHED_MODES.contains(&mode) {
+        return Err(HelperError::Refused(format!("scheduler mode must be one of {SCHED_MODES:?}, got {mode:?}")));
+    }
+    if mode == "lavd" {
+        if !env.sched_ext_sysfs.exists() {
+            return Err(HelperError::Failed("host kernel does not expose /sys/kernel/sched_ext".to_owned()));
+        }
+        let code = (env.run)(&[SYSTEMCTL, "start", SCX_LAVD_UNIT]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("systemctl start {SCX_LAVD_UNIT} failed ({code})")));
+        }
+    } else {
+        let code = (env.run)(&[SYSTEMCTL, "stop", SCX_LAVD_UNIT]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("systemctl stop {SCX_LAVD_UNIT} failed ({code})")));
+        }
+    }
+    Ok(())
+}
+
 fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperError> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -654,6 +681,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             greeter_config(theme, wallpaper, session, hide_users, clock_24h, env)?;
             Ok(EXIT_OK)
         }
+        ["sched-mode", mode] => {
+            sched_mode(mode, env)?;
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
 }
@@ -700,8 +731,42 @@ mod tests {
             timesyncd_dir: root.join("timesyncd.conf.d"),
             greeter_conf: root.join("neodesk/greeter.toml"),
             sys_net: root.join("net"),
+            sched_ext_sysfs: root.join("sched_ext"),
             run,
         }
+    }
+
+    #[test]
+    fn sched_mode_toggles_scx_lavd_and_refuses_hostile_modes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        // Without /sys/kernel/sched_ext, lavd fails cleanly without calling systemctl.
+        assert_eq!(run_with(&words(&["sched-mode", "lavd"]), &mut env), EXIT_FAILED);
+        assert_eq!(*calls.borrow(), Vec::<Vec<String>>::new());
+
+        // Hostile modes are refused with EXIT_REFUSED and never invoke systemctl.
+        for hostile in ["", "lavd; rm -rf /", "rusty", "../default", "LAVD"] {
+            assert_eq!(run_with(&words(&["sched-mode", hostile]), &mut env), EXIT_REFUSED, "{hostile}");
+        }
+        assert_eq!(*calls.borrow(), Vec::<Vec<String>>::new());
+
+        // With sched_ext present, lavd starts scx_lavd.service and default stops it.
+        fs::create_dir_all(dir.path().join("sched_ext")).expect("sched_ext");
+        assert_eq!(run_with(&words(&["sched-mode", "lavd"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["sched-mode", "default"]), &mut env), EXIT_OK);
+        assert_eq!(
+            *calls.borrow(),
+            vec![
+                vec![SYSTEMCTL.to_owned(), "start".to_owned(), SCX_LAVD_UNIT.to_owned()],
+                vec![SYSTEMCTL.to_owned(), "stop".to_owned(), SCX_LAVD_UNIT.to_owned()],
+            ]
+        );
     }
 
     fn words(items: &[&str]) -> Vec<String> {
