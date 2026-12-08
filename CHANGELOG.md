@@ -5,6 +5,40 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
+First complete pure-native Rust + GTK 4 release of **NeoDesk** (25 workspace crates, 17 compiled binaries, zero Python runtime dependencies).
+
+### Performance & Enterprise Hardening
+- **Enterprise Reliability, Lock Resilience & Health/Security UI (`neodesk-lock`, `neodesk-shell`, `neodesk-explorer`, `neodesk-store`, `neodesk-services` — #53):**
+  - Eliminated the lid-close/resume Hyprland lock crash by decoupling `neodesk-lock` exit from `gtk4_session_lock` unlock teardown, hardening `IdleManager` sleep-lock coordination & 2 s spawn debounce, and eliminating `neodesk-explorer` clean-exit aborts.
+  - Added the live **Health & Security** tab to Task Manager (SMART disk health, Snapper/Btrfs snapshots, firewall/security audit) and wired `neodesk-store` + Launcher quick actions cleanly with zero fallbacks.
+- **Dynamic Responsive Sizing, Portrait/Landscape Orientation & 2× HiDPI Polish (`neodesk-core`, `neodesk-shell`, `neodesk-camera`, `neodesk-notes`, `neodesk-store`, `neodesk-view`, `neodesk-edit`, `neodesk-calculator`, `neodesk-setup` — #54):**
+  - Added `Orientation` (`Landscape` / `Portrait`) and `Overlay::connect_viewport_resize` backed by an invisible `0×0` viewport sizer so Settings, Task Manager, and All Applications reflow smoothly into compact top-nav / vertical sheets on portrait (`480×900`) and 2× HiDPI (`640×400`) displays while remaining 100% pixel-identical on desktop (`1280×800`) goldens.
+  - Fixed `90°`/`270°` rotated monitor logical geometry (`Monitor::logical_size()`) in On-Screen Keyboard and Image Viewer, capped landscape OSK keycap height, stepped up portrait thumb-friendly key heights, added Camera's short-landscape right-side studio shutter rail, Notes 1-pane drilldown, App Store compact search/cards, Image Viewer overflow action popover, and Text Editor icon-only Save + stacked Find/Replace bar.
+- **Zero-Idle-CPU Desktop & Memory Reclamation (`neodesk-shell`, `neodesk-bar`, `data/systemd/*.service`, `deny.toml`):**
+  - Replaced heap-allocated per-frame uniform vectors in `orb.rs` with fixed stack arrays, reduced resting orb cadence to `12 fps`, and added automatic `30 s` idle deep-sleep (`0.00%` CPU at rest, instant `60 fps` wake).
+  - Rewrote top-bar mic/camera privacy monitoring (`crates/neodesk-bar/src/privacy.rs`) to be **100% event-driven via Linux `inotify`** (`OPEN | CLOSE_WRITE | CLOSE_NOWRITE` on `/dev/video*` and `/dev/snd/pcmC*D*c` via `glib_unix::unix_fd_add_local`) plus cached ALSA capture paths (`0.00%` idle CPU, `<1 ms` wakeup).
+  - Cached Caps Lock LED sysfs paths in `osd/events.rs`, added idle subtree eviction + `memory::settle()` to Settings and Task Manager windows, and wired `return_large_buffers()` + `settle()` into `neodesk-bar` (−30 MB RSS).
+  - Added systemd memory/task ceilings (`MemoryHigh`, `MemoryMax`, `TasksMax`, `OOMScoreAdjust=-200`) across resident units, `NoNewPrivileges=yes` + `PrivateTmp=yes` + `CPUQuota=25%` on `neodesk-indexer.service`, root `deny.toml` supply-chain policy, and upgraded `serde_json` (`1.0.154 → 1.0.157`) resolving `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650`.
+  - Verified live on 2-core Intel MacBook Air: entire 4-service resident desktop dropped from `5.00%` CPU / `353.4 MB` RSS to **`0.00–0.20%` CPU / `304.4 MB` RSS**.
+
+### Added (Waves 1–7)
+- **Native Media, Productivity & Creative Apps:**
+  - **Camera & Photo Booth (`neodesk camera`, `crates/neodesk-camera`):** Selfies, countdown timer, burst, mirror toggle, live video recording, and interactive filmstrip wired into Image Viewer and Media Player.
+  - **Image Preview + Inline Markup/Crop/Share & PDF Preview (`neodesk view`, `crates/neodesk-view`):** Centered overlay with inline freehand/arrow/rect/text markup, crop, share/copy, `--markup` screenshot thumbnail handoff, and off-thread PDF preview & navigation (`org.neodesk.DocumentViewer.desktop`).
+  - **Frosted-Glass Media Player (`neodesk play`, `crates/neodesk-player`):** Native GTK 4 video & audio player (`gtk::Video`/`gtk::MediaFile`), natural sibling playlists, Now Playing glass card, zero idle polling, responsive portrait/2×-zoom layout.
+  - **Text & Codepad Editor (`neodesk edit`, `crates/neodesk-edit`):** Multi-tab GTK 4 editor with single-pass syntax highlighting (Rust, Python, TOML, JSON, Shell, Markdown, Lua), Find & Replace, word wrap, font zoom, and atomic saves.
+  - **Frosted-Glass Terminal (`neodesk terminal`, `crates/neodesk-terminal`):** 100% safe-Rust PTY (`nix::pty::openpty` + `rustix` `tcsetwinsize`), event-driven blocking reader thread (0% idle CPU), VT100/ANSI/256-color/truecolor grid, 2,000-line scrollback, multi-tab, clipboard copy/paste, and live NeoDesk theme palette.
+  - **Universal Responsive Sizing & Centered Layouts:** All native apps dynamically adapt across desktop, portrait, split-pane, and 2× HiDPI viewports (with Calculator contents cleanly centered).
+- **Full XDG Desktop Portal Suite (`crates/neodesk-explorer/src/portal_extras.rs`, `data/portals/neodesk.portal`):** Added `org.freedesktop.impl.portal.Settings` (v2, live `gio::FileMonitor` `SettingChanged` for color-scheme, accent color, contrast, reduced-motion), `Inhibit` (v3), and `Screenshot` (v2) alongside `FileChooser` inside the existing resident `neodesk-explorer` process.
+- **Privacy, Lock Screen, Solar Night Light & DDC/CI:** Live orange mic & green camera privacy dots in `neodesk-bar`; lock screen battery/AC pill and slide-up touch keypad in `neodesk-lock`; offline NOAA solar Night Light with 30-min smooth twilight ramp; validated external monitor hardware brightness via `ddcutil` (`neodesk_services::ddc`).
+- **Enterprise File Explorer, Disks/SMART, Security & Accessibility:**
+  - File Explorer AQS Power Search (`ext:`, `kind:`, `size:> / >= / < / <= / =`) and `.7z` + zip-slip-validated virtual archive inspection (**Inspect Archive Contents**).
+  - On-demand Disks, NVMe/SATA SMART health, and Snapper/Btrfs snapshots (`neodesk_services::disks`), plus on-demand Security & Firewall posture auditing (`neodesk_services::security`).
+  - `Settings → Accessibility`: Hyprland **Screen magnifier** (`cursor:zoom_factor` 1×–3×) and **Sticky keys**, **Slow keys**, and **Bounce keys** (`org.gnome.desktop.a11y.keyboard`).
+- **Pure-Rust Migration & Release Engineering:** Ported `neodesk migrate` (core, `--bar`, `--desktop`, `--explorer`, hunk-level `--rollback`) natively to Rust (`crates/neodesk-core/src/migrate.rs`), added `greeter-config` to `neodesk-helper`, removed legacy Python `data/bin/neodesk-helper`, and updated `.github/workflows/release.yml` for pure-Rust Arch `.pkg.tar.zst`, pinned `PKGBUILD`, CycloneDX 1.6 SBOM, `SHA256SUMS`, and SLSA attestations.
+
 ### Fixed
 - **Emoji Keyboard & Picker** full-color Unicode emoji overhaul (`crates/neodesk-shell/src/emoji/{catalog,window}.rs`, `crates/neodesk-shell/src/keyboard/window.rs`, `packaging/arch/PKGBUILD`):
   - Added `noto-fonts-emoji` as a required Arch package dependency and explicit `"Noto Color Emoji"` font-family styling on all emoji cells, category icons, and the QWERTY `😀` key so every emoji renders in full color instead of monochrome outlines or missing-glyph boxes.
