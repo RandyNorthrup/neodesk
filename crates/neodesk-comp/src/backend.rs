@@ -377,10 +377,8 @@ fn render_nested_frame(
     if state.is_locked() {
         // Atomic lock screen guarantee: NEVER render normal desktop windows while locked.
         let empty: [&smithay::desktop::Space<smithay::desktop::Window>; 0] = [];
-        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = state
-            .lock_surfaces
-            .get(&output.name())
-            .map(|ls| {
+        let elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            state.lock_surfaces.get(&output.name()).map_or_default(|ls| {
                 smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
                     renderer,
                     ls.wl_surface(),
@@ -389,8 +387,7 @@ fn render_nested_frame(
                     1.0,
                     smithay::backend::renderer::element::Kind::Unspecified,
                 )
-            })
-            .unwrap_or_default();
+            });
         let _ = render_output(
             output,
             renderer,
