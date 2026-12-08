@@ -76,6 +76,11 @@ window.store-app .store-search:focus-within {
 }
 
 .store-content { background: #140c0f; padding: 20px 24px 24px 24px; }
+window.store-app.tier-compact .store-content { padding: 12px 14px 16px 14px; }
+window.store-app.tier-compact .store-hero { padding: 14px 16px; margin-bottom: 12px; }
+window.store-app.tier-compact .store-card { padding: 10px 12px; }
+window.store-app.tier-compact button.store-primary-btn,
+window.store-app.tier-compact button.store-secondary-btn { padding: 4px 12px; }
 .store-hero {
     background: linear-gradient(135deg, rgba(183, 110, 121, 0.26) 0%, rgba(43, 26, 30, 0.85) 65%, rgba(26, 16, 19, 0.95) 100%);
     border: 1px solid rgba(224, 191, 184, 0.24);
@@ -311,7 +316,6 @@ impl StoreWindow {
 
         store.wire_signals();
         store.wire_responsive_layout();
-        store.apply_responsive_layout(DEFAULT_WIDTH, DEFAULT_HEIGHT);
         store.highlight_nav(Category::Featured);
         store.render_curated(Category::Featured);
         store.refresh_all();
@@ -421,16 +425,34 @@ impl StoreWindow {
         self.window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
                 let st = weak.clone();
-                let last = Cell::new((DEFAULT_WIDTH, DEFAULT_HEIGHT));
-                surface.connect_layout(move |_, w, h| {
-                    if w > 0 && h > 0 && last.get() != (w, h) {
-                        last.set((w, h));
+                let last = Cell::new((0_i32, 0_i32));
+                surface.connect_layout(move |surf, w, h| {
+                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                        let g = mon.geometry();
+                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
+                    });
+                    if eff_w > 0 && eff_h > 0 && last.get() != (eff_w, eff_h) {
+                        last.set((eff_w, eff_h));
                         if let Some(store) = st.upgrade() {
-                            store.apply_responsive_layout(w, h);
+                            store.apply_responsive_layout(eff_w, eff_h);
                         }
                     }
                 });
             }
+        });
+        let weak_map = Rc::downgrade(self);
+        self.window.connect_map(move |win| {
+            let w_ref = win.clone();
+            let st = weak_map.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(store) = st.upgrade() {
+                    let w = w_ref.width();
+                    let h = w_ref.height();
+                    if w > 0 && h > 0 {
+                        store.apply_responsive_layout(w, h);
+                    }
+                }
+            });
         });
     }
 
@@ -442,6 +464,7 @@ impl StoreWindow {
         }
         self.window.add_css_class(tier.css_class());
         self.window.add_css_class(responsive::Density::for_size(w, h).css_class());
+        self.window.add_css_class(responsive::Orientation::for_size(w, h).css_class());
 
         let collapsible = w < 780;
         self.sidebar_toggle_btn.set_visible(collapsible);
@@ -450,7 +473,15 @@ impl StoreWindow {
         } else {
             self.sidebar_scroll.set_visible(true);
         }
-        let search_w = responsive::centered_clamp_width(w, 160, 360, if collapsible { 90 } else { 140 });
+        // Keep HeaderBar's centered title widget comfortably inside the available header width
+        // (accounts for left buttons + right window controls on narrow portrait & 2x HiDPI screens).
+        let search_w = if w < 540 {
+            (w - 310).clamp(110, 170)
+        } else if collapsible {
+            (w - 300).clamp(160, 290)
+        } else {
+            responsive::centered_clamp_width(w, 180, 360, 140)
+        };
         self.search_entry.set_width_request(search_w);
         self.update_flow_columns();
     }
@@ -765,6 +796,8 @@ impl StoreWindow {
                 .label("Discover hand-picked desktop apps or search thousands of official Arch Linux packages.")
                 .xalign(0.0)
                 .wrap(true)
+                .wrap_mode(pango::WrapMode::WordChar)
+                .width_chars(1)
                 .build();
             hero_sub.add_css_class("store-hero-sub");
             hero.append(&hero_title);
@@ -774,9 +807,21 @@ impl StoreWindow {
 
         let heading_row =
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_bottom(12).build();
-        let heading = gtk::Label::builder().label(title).xalign(0.0).hexpand(true).build();
+        let heading = gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .hexpand(true)
+            .build();
         heading.add_css_class("store-page-title");
-        let sub = gtk::Label::builder().label(subtitle).xalign(1.0).valign(gtk::Align::End).build();
+        let sub = gtk::Label::builder()
+            .label(subtitle)
+            .xalign(1.0)
+            .valign(gtk::Align::End)
+            .ellipsize(pango::EllipsizeMode::End)
+            .width_chars(1)
+            .build();
         sub.add_css_class("store-page-sub");
         heading_row.append(&heading);
         heading_row.append(&sub);
@@ -1075,7 +1120,8 @@ fn build_header() -> (gtk::HeaderBar, gtk::Button, gtk::ToggleButton, gtk::Butto
     refresh_btn.update_property(&[gtk::accessible::Property::Label("Refresh")]);
     header.pack_start(&refresh_btn);
 
-    let search_entry = gtk::SearchEntry::builder().placeholder_text("Search Apps & Packages…").hexpand(true).build();
+    let search_entry =
+        gtk::SearchEntry::builder().placeholder_text("Search Apps & Packages…").hexpand(true).width_chars(8).build();
     search_entry.add_css_class("store-search");
     search_entry.update_property(&[gtk::accessible::Property::Label("Search apps and packages")]);
     header.set_title_widget(Some(&search_entry));
@@ -1120,7 +1166,13 @@ fn build_status_bar() -> (gtk::Box, gtk::Spinner, gtk::Label) {
     status_bar.add_css_class("store-status-bar");
     let spinner = gtk::Spinner::new();
     spinner.set_visible(false);
-    let status_label = gtk::Label::builder().label("Loading App Store Catalog…").xalign(0.0).hexpand(true).build();
+    let status_label = gtk::Label::builder()
+        .label("Loading App Store Catalog…")
+        .xalign(0.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
+        .hexpand(true)
+        .build();
     status_bar.append(&spinner);
     status_bar.append(&status_label);
     (status_bar, spinner, status_label)
@@ -1272,7 +1324,8 @@ fn build_nav_button(category: Category, accent_badge: bool) -> (gtk::Button, gtk
 }
 
 fn content_page() -> (gtk::ScrolledWindow, gtk::Box) {
-    let scroller = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).build();
+    let scroller =
+        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(false).build();
     let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
     inner.add_css_class("store-content");
     scroller.set_child(Some(&inner));

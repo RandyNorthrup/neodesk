@@ -57,6 +57,7 @@ pub const CSS: &str = "
 .tm-perf-tile { padding: 6px 8px; border-radius: 10px; }
 .tm-perf-list row { border-radius: 10px; padding: 2px; }
 .tm-perf-list row:selected { background: rgba(255, 255, 255, 0.13); }
+.tm-compact { padding: 12px; }
 ";
 
 /// Sidebar tabs in Windows Task Manager order.
@@ -250,6 +251,8 @@ struct Inner {
     startup_apps: RefCell<Vec<StartupApp>>,
     timer: RefCell<Option<glib::SourceId>>,
     sidebar: gtk::ListBox,
+    compact_tab_drop: gtk::DropDown,
+    suppress_tab_drop: Cell<bool>,
     stack: gtk::Stack,
     banner: gtk::Label,
     // Processes tab widgets
@@ -272,25 +275,158 @@ struct Inner {
     health_list: gtk::Box,
 }
 
-fn wire_responsive_sheet(surface: &Overlay, sheet: &gtk::Box, sidebar: &gtk::Box) {
-    let sheet_for_layout = sheet.clone();
-    let sidebar_for_layout = sidebar.clone();
-    surface.window().connect_realize(move |win| {
-        if let Some(wl_surface) = win.surface() {
-            let sheet_ref = sheet_for_layout.clone();
-            let side_ref = sidebar_for_layout.clone();
-            let prev_extent = Cell::new((0_i32, 0_i32));
-            wl_surface.connect_layout(move |_, w, h| {
-                if w > 0 && h > 0 && prev_extent.get() != (w, h) {
-                    prev_extent.set((w, h));
-                    let (sw, sh) = neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 340, 320);
-                    sheet_ref.set_size_request(sw, sh);
-                    let side_w = if sw < 700 { (sw / 4).clamp(130, SIDEBAR_PX) } else { SIDEBAR_PX };
-                    side_ref.set_width_request(side_w);
-                }
-            });
+#[allow(clippy::too_many_arguments)]
+fn wire_responsive_sheet(
+    surface: &Overlay,
+    sheet: &gtk::Box,
+    sidebar: &gtk::Box,
+    compact_tab_drop: &gtk::DropDown,
+    summary_strip: &gtk::FlowBox,
+    proc_toolbar: &gtk::Box,
+    svc_toolbar: &gtk::Box,
+    perf_page: &gtk::Box,
+    perf_list: &gtk::ListBox,
+) {
+    let sheet_ref = sheet.clone();
+    let side_ref = sidebar.clone();
+    let drop_ref = compact_tab_drop.clone();
+    let strip_ref = summary_strip.clone();
+    let proc_tb = proc_toolbar.clone();
+    let svc_tb = svc_toolbar.clone();
+    let perf_box = perf_page.clone();
+    let perf_side = perf_list.clone();
+    surface.connect_viewport_resize(move |w, h| {
+        let (sw, sh) = neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 320, 320);
+        let compact = sw < 760;
+        sheet_ref.set_size_request(sw, sh);
+        if compact {
+            sheet_ref.add_css_class("tm-compact");
+            side_ref.set_visible(false);
+            drop_ref.set_visible(true);
+            strip_ref.set_min_children_per_line(2);
+            strip_ref.set_max_children_per_line(2);
+            proc_tb.set_orientation(gtk::Orientation::Vertical);
+            svc_tb.set_orientation(gtk::Orientation::Vertical);
+            perf_box.set_orientation(gtk::Orientation::Vertical);
+            perf_side.set_width_request(-1);
+        } else {
+            sheet_ref.remove_css_class("tm-compact");
+            side_ref.set_width_request(SIDEBAR_PX);
+            side_ref.set_visible(true);
+            drop_ref.set_visible(false);
+            strip_ref.set_min_children_per_line(4);
+            strip_ref.set_max_children_per_line(4);
+            proc_tb.set_orientation(gtk::Orientation::Horizontal);
+            svc_tb.set_orientation(gtk::Orientation::Horizontal);
+            perf_box.set_orientation(gtk::Orientation::Horizontal);
+            perf_side.set_width_request(185);
         }
     });
+}
+
+struct SheetPages {
+    stack: gtk::Stack,
+    summary_strip: gtk::FlowBox,
+    proc_toolbar: gtk::Box,
+    svc_toolbar: gtk::Box,
+    perf_page: gtk::Box,
+    perf_list: gtk::ListBox,
+    perf: PerfWidgets,
+    summary_cpu: gtk::Label,
+    summary_mem: gtk::Label,
+    summary_disk: gtk::Label,
+    summary_net: gtk::Label,
+    proc_list: gtk::Box,
+    proc_search: gtk::SearchEntry,
+    sort_buttons: Vec<(SortBy, gtk::Button)>,
+    startup_list: gtk::Box,
+    startup_refresh: gtk::Button,
+    users_list: gtk::Box,
+    details_list: gtk::Box,
+    details_search: gtk::SearchEntry,
+    services_list: gtk::Box,
+    svc_search: gtk::SearchEntry,
+    svc_user_btn: gtk::Button,
+    svc_sys_btn: gtk::Button,
+    svc_refresh: gtk::Button,
+    health_list: gtk::Box,
+    health_refresh: gtk::Button,
+}
+
+fn build_sheet_pages() -> SheetPages {
+    let stack = gtk::Stack::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .vhomogeneous(false)
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(120)
+        .build();
+    let (
+        proc_page,
+        summary_strip,
+        proc_toolbar,
+        summary_cpu,
+        summary_mem,
+        summary_disk,
+        summary_net,
+        proc_list,
+        proc_search,
+        sort_buttons,
+    ) = build_processes_page();
+    let (perf_page, perf, perf_list) = build_performance_page();
+    let (startup_page, startup_list, startup_refresh) = build_startup_page();
+    let (users_page, users_list) = build_users_page();
+    let (details_page, details_list, details_search) = build_details_page();
+    let (services_page, svc_toolbar, services_list, svc_search, svc_user_btn, svc_sys_btn, svc_refresh) =
+        build_services_page();
+    let (health_page, health_list, health_refresh) = build_health_page();
+    let perf_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .propagate_natural_height(false)
+        .hexpand(true)
+        .vexpand(true)
+        .child(&perf_page)
+        .build();
+    for (page, tab) in [
+        (proc_page.upcast_ref::<gtk::Widget>(), Tab::Processes),
+        (perf_scroll.upcast_ref::<gtk::Widget>(), Tab::Performance),
+        (startup_page.upcast_ref::<gtk::Widget>(), Tab::StartupApps),
+        (users_page.upcast_ref::<gtk::Widget>(), Tab::Users),
+        (details_page.upcast_ref::<gtk::Widget>(), Tab::Details),
+        (services_page.upcast_ref::<gtk::Widget>(), Tab::Services),
+        (health_page.upcast_ref::<gtk::Widget>(), Tab::Health),
+    ] {
+        stack.add_named(page, Some(tab.id()));
+    }
+    SheetPages {
+        stack,
+        summary_strip,
+        proc_toolbar,
+        svc_toolbar,
+        perf_page,
+        perf_list,
+        perf,
+        summary_cpu,
+        summary_mem,
+        summary_disk,
+        summary_net,
+        proc_list,
+        proc_search,
+        sort_buttons,
+        startup_list,
+        startup_refresh,
+        users_list,
+        details_list,
+        details_search,
+        services_list,
+        svc_search,
+        svc_user_btn,
+        svc_sys_btn,
+        svc_refresh,
+        health_list,
+        health_refresh,
+    }
 }
 
 /// The built-in Task Manager overlay.
@@ -319,36 +455,24 @@ impl TaskManager {
         // Right column: top close bar + status banner + view stack.
         let right =
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).hexpand(true).vexpand(true).build();
-        let (top_bar, banner, close_btn) = build_top_bar();
+        let (top_bar, compact_tab_drop, banner, close_btn) = build_top_bar();
         right.append(&top_bar);
 
-        let stack = gtk::Stack::builder()
-            .hexpand(true)
-            .vexpand(true)
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .transition_duration(120)
-            .build();
-
-        let (proc_page, summary_cpu, summary_mem, summary_disk, summary_net, proc_list, proc_search, sort_buttons) =
-            build_processes_page();
-        let (perf_page, perf_widgets, perf_list) = build_performance_page();
-        let (startup_page, startup_list, startup_refresh) = build_startup_page();
-        let (users_page, users_list) = build_users_page();
-        let (details_page, details_list, details_search) = build_details_page();
-        let (services_page, services_list, svc_search, svc_user_btn, svc_sys_btn, svc_refresh) = build_services_page();
-        let (health_page, health_list, health_refresh) = build_health_page();
-
-        stack.add_named(&proc_page, Some(Tab::Processes.id()));
-        stack.add_named(&perf_page, Some(Tab::Performance.id()));
-        stack.add_named(&startup_page, Some(Tab::StartupApps.id()));
-        stack.add_named(&users_page, Some(Tab::Users.id()));
-        stack.add_named(&details_page, Some(Tab::Details.id()));
-        stack.add_named(&services_page, Some(Tab::Services.id()));
-        stack.add_named(&health_page, Some(Tab::Health.id()));
-        right.append(&stack);
+        let pages = build_sheet_pages();
+        right.append(&pages.stack);
         sheet.append(&right);
         surface.set_child(&sheet);
-        wire_responsive_sheet(&surface, &sheet, &sidebar_box);
+        wire_responsive_sheet(
+            &surface,
+            &sheet,
+            &sidebar_box,
+            &compact_tab_drop,
+            &pages.summary_strip,
+            &pages.proc_toolbar,
+            &pages.svc_toolbar,
+            &pages.perf_page,
+            &pages.perf_list,
+        );
 
         let inner = Rc::new(Inner {
             surface,
@@ -367,39 +491,41 @@ impl TaskManager {
             startup_apps: RefCell::new(Vec::new()),
             timer: RefCell::new(None),
             sidebar,
-            stack,
+            compact_tab_drop,
+            suppress_tab_drop: Cell::new(false),
+            stack: pages.stack,
             banner,
-            summary_cpu,
-            summary_mem,
-            summary_disk,
-            summary_net,
-            proc_list,
-            perf: perf_widgets,
-            startup_list,
-            users_list,
-            details_list,
-            services_list,
-            health_list,
+            summary_cpu: pages.summary_cpu,
+            summary_mem: pages.summary_mem,
+            summary_disk: pages.summary_disk,
+            summary_net: pages.summary_net,
+            proc_list: pages.proc_list,
+            perf: pages.perf,
+            startup_list: pages.startup_list,
+            users_list: pages.users_list,
+            details_list: pages.details_list,
+            services_list: pages.services_list,
+            health_list: pages.health_list,
         });
         let tm = Self { inner };
         tm.wire(
             &close_btn,
-            &proc_search,
-            &sort_buttons,
-            &perf_list,
-            &startup_refresh,
-            &details_search,
-            &svc_search,
-            &svc_user_btn,
-            &svc_sys_btn,
-            &svc_refresh,
-            &health_refresh,
+            &pages.proc_search,
+            &pages.sort_buttons,
+            &pages.perf_list,
+            &pages.startup_refresh,
+            &pages.details_search,
+            &pages.svc_search,
+            &pages.svc_user_btn,
+            &pages.svc_sys_btn,
+            &pages.svc_refresh,
+            &pages.health_refresh,
         );
         if let Some(first) = tm.inner.sidebar.row_at_index(0) {
             tm.inner.sidebar.select_row(Some(&first));
         }
-        if let Some(first) = perf_list.row_at_index(0) {
-            perf_list.select_row(Some(&first));
+        if let Some(first) = pages.perf_list.row_at_index(0) {
+            pages.perf_list.select_row(Some(&first));
         }
         tm
     }
@@ -441,6 +567,19 @@ impl TaskManager {
             let Ok(idx) = usize::try_from(row.index()) else { return };
             if let Some(&tab) = Tab::ALL.get(idx) {
                 Self::with(&weak, |tm| tm.switch_tab(tab));
+            }
+        });
+
+        let weak = self.weak();
+        self.inner.compact_tab_drop.connect_selected_notify(move |dd| {
+            if let Ok(idx) = usize::try_from(dd.selected())
+                && let Some(&tab) = Tab::ALL.get(idx)
+            {
+                Self::with(&weak, |tm| {
+                    if !tm.inner.suppress_tab_drop.get() {
+                        tm.select_tab(tab);
+                    }
+                });
             }
         });
 
@@ -650,6 +789,13 @@ impl TaskManager {
 
     fn switch_tab(&self, tab: Tab) {
         self.inner.active_tab.set(tab);
+        if let Some(idx) = Tab::ALL.iter().position(|t| *t == tab).and_then(|i| u32::try_from(i).ok())
+            && self.inner.compact_tab_drop.selected() != idx
+        {
+            self.inner.suppress_tab_drop.set(true);
+            self.inner.compact_tab_drop.set_selected(idx);
+            self.inner.suppress_tab_drop.set(false);
+        }
         self.inner.stack.set_visible_child_name(tab.id());
         match tab {
             Tab::Processes => self.render_processes(),
@@ -1217,9 +1363,15 @@ fn build_sidebar() -> (gtk::Box, gtk::ListBox) {
     (sidebar_box, sidebar)
 }
 
-fn build_top_bar() -> (gtk::Box, gtk::Label, gtk::Button) {
+fn build_top_bar() -> (gtk::Box, gtk::DropDown, gtk::Label, gtk::Button) {
     let top_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let titles: Vec<&str> = Tab::ALL.iter().map(|t| t.title()).collect();
+    let compact_tab_drop = gtk::DropDown::new(Some(gtk::StringList::new(&titles)), gtk::Expression::NONE);
+    compact_tab_drop.set_visible(false);
+    a11y::name(&compact_tab_drop, "Task Manager views", None);
     let banner = label("", &["tm-banner"], 0.0);
+    banner.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    banner.set_width_chars(1);
     banner.set_hexpand(true);
     banner.set_visible(false);
     let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
@@ -1227,10 +1379,11 @@ fn build_top_bar() -> (gtk::Box, gtk::Label, gtk::Button) {
     a11y::name(&close_btn, "Close Task Manager", None);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
+    top_bar.append(&compact_tab_drop);
     top_bar.append(&banner);
     top_bar.append(&spacer);
     top_bar.append(&close_btn);
-    (top_bar, banner, close_btn)
+    (top_bar, compact_tab_drop, banner, close_btn)
 }
 
 fn label(text: &str, css: &[&str], xalign: f32) -> gtk::Label {
@@ -1249,7 +1402,13 @@ fn clear_box(container: &gtk::Box) {
 
 fn scrolled_list() -> (gtk::ScrolledWindow, gtk::Box) {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    let scroll = gtk::ScrolledWindow::builder().hexpand(true).vexpand(true).child(&list).build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .propagate_natural_width(false)
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .child(&list)
+        .build();
     (scroll, list)
 }
 
@@ -1268,16 +1427,35 @@ fn add_stat_pairs(container: &gtk::Box, pairs: &[(&str, String)]) {
 }
 
 #[allow(clippy::type_complexity)]
-fn build_processes_page()
--> (gtk::Box, gtk::Label, gtk::Label, gtk::Label, gtk::Label, gtk::Box, gtk::SearchEntry, Vec<(SortBy, gtk::Button)>) {
+fn build_processes_page() -> (
+    gtk::Box,
+    gtk::FlowBox,
+    gtk::Box,
+    gtk::Label,
+    gtk::Label,
+    gtk::Label,
+    gtk::Label,
+    gtk::Box,
+    gtk::SearchEntry,
+    Vec<(SortBy, gtk::Button)>,
+) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    let strip = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).homogeneous(true).build();
+    let strip = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(2)
+        .max_children_per_line(4)
+        .column_spacing(8)
+        .row_spacing(6)
+        .build();
     let summary_cpu = label("CPU 0%", &["tm-card", "tm-mono"], 0.0);
     let summary_mem = label("Memory 0%", &["tm-card", "tm-mono"], 0.0);
     let summary_disk = label("Disk 0 B/s", &["tm-card", "tm-mono"], 0.0);
     let summary_net = label("Net 0 B/s", &["tm-card", "tm-mono"], 0.0);
     for lbl in [&summary_cpu, &summary_mem, &summary_disk, &summary_net] {
-        strip.append(lbl);
+        lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        lbl.set_width_chars(1);
+        strip.insert(lbl, -1);
     }
     page.append(&strip);
 
@@ -1286,20 +1464,22 @@ fn build_processes_page()
         gtk::SearchEntry::builder().placeholder_text("Filter Processes by Name, PID, or User…").hexpand(true).build();
     a11y::name(&search, "Filter Processes", None);
     toolbar.append(&search);
+    let sort_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     let mut sort_buttons = Vec::new();
     for (mode, text) in
         [(SortBy::Cpu, "Sort: CPU"), (SortBy::Memory, "Memory"), (SortBy::Name, "Name"), (SortBy::Pid, "PID")]
     {
         let btn = gtk::Button::with_label(text);
         btn.add_css_class("flat");
-        toolbar.append(&btn);
+        sort_row.append(&btn);
         sort_buttons.push((mode, btn));
     }
+    toolbar.append(&sort_row);
     page.append(&toolbar);
 
     let (scroll, list) = scrolled_list();
     page.append(&scroll);
-    (page, summary_cpu, summary_mem, summary_disk, summary_net, list, search, sort_buttons)
+    (page, strip, toolbar, summary_cpu, summary_mem, summary_disk, summary_net, list, search, sort_buttons)
 }
 
 fn build_performance_page() -> (gtk::Box, PerfWidgets, gtk::ListBox) {
@@ -1386,25 +1566,28 @@ fn build_details_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry) {
     (page, list, search)
 }
 
-fn build_services_page() -> (gtk::Box, gtk::Box, gtk::SearchEntry, gtk::Button, gtk::Button, gtk::Button) {
+#[allow(clippy::type_complexity)]
+fn build_services_page() -> (gtk::Box, gtk::Box, gtk::Box, gtk::SearchEntry, gtk::Button, gtk::Button, gtk::Button) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let scope_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let user_btn = gtk::Button::with_label("User Services");
     user_btn.add_css_class("flat");
     let sys_btn = gtk::Button::with_label("System Services");
     sys_btn.add_css_class("flat");
-    let search = gtk::SearchEntry::builder().placeholder_text("Filter Systemd Services…").hexpand(true).build();
-    a11y::name(&search, "Filter Services", None);
     let refresh = gtk::Button::with_label("Refresh");
     refresh.add_css_class("flat");
-    toolbar.append(&user_btn);
-    toolbar.append(&sys_btn);
+    scope_row.append(&user_btn);
+    scope_row.append(&sys_btn);
+    scope_row.append(&refresh);
+    let search = gtk::SearchEntry::builder().placeholder_text("Filter Systemd Services…").hexpand(true).build();
+    a11y::name(&search, "Filter Services", None);
+    toolbar.append(&scope_row);
     toolbar.append(&search);
-    toolbar.append(&refresh);
     page.append(&toolbar);
     let (scroll, list) = scrolled_list();
     page.append(&scroll);
-    (page, list, search, user_btn, sys_btn, refresh)
+    (page, toolbar, list, search, user_btn, sys_btn, refresh)
 }
 
 fn build_health_page() -> (gtk::Box, gtk::Box, gtk::Button) {

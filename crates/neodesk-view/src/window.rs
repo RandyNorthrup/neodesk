@@ -205,12 +205,10 @@ fn prepare_centered_overlay_geometry() -> (i32, i32) {
     let (mw, mh) = hypr.monitors().ok().and_then(|mons| mons.into_iter().find(|m| m.focused)).map_or(
         (i64::from(DEFAULT_WIDTH), i64::from(DEFAULT_HEIGHT)),
         |m| {
-            let scale = if m.scale > 0.0 { m.scale } else { 1.0 };
-            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-            let lw = (m.mode.width as f64 / scale).round() as i64;
-            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-            let lh = (m.mode.height as f64 / scale).round() as i64;
-            ((lw * 82 / 100).clamp(640, 1280), (lh * 84 / 100).clamp(460, 860))
+            let (lw, lh) = m.logical_size();
+            let max_w = (lw - 32).max(320);
+            let max_h = (lh - 32).max(280);
+            ((lw * 82 / 100).clamp(360, 1280).min(max_w), (lh * 84 / 100).clamp(300, 860).min(max_h))
         },
     );
     let _ = hypr.ensure_centered_preview_rule("org.neodesk.ImageViewer", mw, mh);
@@ -273,9 +271,13 @@ struct HeaderBarWidgets {
 
 fn build_header() -> HeaderBarWidgets {
     let bar = gtk::HeaderBar::new();
-    let title = gtk::Label::builder().ellipsize(pango::EllipsizeMode::End).max_width_chars(TITLE_MAX_CHARS).build();
+    let title = gtk::Label::builder()
+        .ellipsize(pango::EllipsizeMode::End)
+        .width_chars(1)
+        .max_width_chars(TITLE_MAX_CHARS)
+        .build();
     title.add_css_class("viewer-title");
-    let subtitle = gtk::Label::new(None);
+    let subtitle = gtk::Label::builder().ellipsize(pango::EllipsizeMode::End).width_chars(1).build();
     subtitle.add_css_class("viewer-subtitle");
     let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
     titles.set_valign(gtk::Align::Center);
@@ -338,6 +340,52 @@ fn build_header() -> HeaderBarWidgets {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_overflow_menu_button(
+    rot_left: &gtk::Button,
+    rot_right: &gtk::Button,
+    zoom_in: &gtk::Button,
+    zoom_out: &gtk::Button,
+    fit: &gtk::Button,
+    reveal: &gtk::Button,
+    edit: &gtk::Button,
+) -> gtk::MenuButton {
+    let menu = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .css_classes(["viewer-share-menu"])
+        .build();
+    let popover = gtk::Popover::builder().child(&menu).autohide(true).build();
+    let items: [(&str, &gtk::Button); 7] = [
+        ("Rotate Left (Shift+R)", rot_left),
+        ("Rotate Right (R)", rot_right),
+        ("Zoom In (+)", zoom_in),
+        ("Zoom Out (\u{2212})", zoom_out),
+        ("Fit / Actual Size (F)", fit),
+        ("Show in Folder", reveal),
+        ("Open in Editor (E)", edit),
+    ];
+    for (label, target) in items {
+        let item = gtk::Button::builder().label(label).halign(gtk::Align::Fill).css_classes(["share-item"]).build();
+        let target_ref = target.clone();
+        let pop_ref = popover.clone();
+        item.connect_clicked(move |_| {
+            pop_ref.popdown();
+            target_ref.emit_clicked();
+        });
+        menu.append(&item);
+    }
+    let btn = gtk::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .tooltip_text("More Actions")
+        .popover(&popover)
+        .focusable(false)
+        .visible(false)
+        .build();
+    btn.update_property(&[gtk::accessible::Property::Label("More Actions")]);
+    btn
+}
+
 impl ViewerWindow {
     /// Build and present a centered preview / editor window for `path`.
     #[allow(dead_code)] // public entry point alongside open_with_markup
@@ -360,6 +408,16 @@ impl ViewerWindow {
         let hooks = Rc::new(build_editor_hooks(&weak_slot));
         let share_btn = editor_ui::build_share_button(&hooks);
         header.bar.pack_end(&share_btn);
+        let more_btn = build_overflow_menu_button(
+            &header.rot_left,
+            &header.rot_right,
+            &header.zoom_in,
+            &header.zoom_out,
+            &header.fit,
+            &header.reveal,
+            &header.edit,
+        );
+        header.bar.pack_end(&more_btn);
         let editor_bar = editor_ui::build_editor_bar(&editor_state, &hooks);
 
         let resize_ref = Rc::clone(&weak_slot);
@@ -426,7 +484,17 @@ impl ViewerWindow {
         );
         this.wire_editor_canvas();
         this.wire_controllers();
-        this.wire_responsive_header();
+        this.wire_responsive_header(
+            &more_btn,
+            &header.rot_left,
+            &header.rot_right,
+            &header.zoom_in,
+            &this.zoom_label,
+            &header.zoom_out,
+            &header.fit,
+            &header.reveal,
+            &header.edit,
+        );
         this.open_path(&abs);
         if open_markup {
             this.markup_toggle.set_active(true);
@@ -899,22 +967,68 @@ impl ViewerWindow {
         true
     }
 
-    fn wire_responsive_header(self: &Rc<Self>) {
-        self.window.connect_realize(|win| {
+    #[allow(clippy::too_many_arguments)]
+    fn wire_responsive_header(
+        self: &Rc<Self>,
+        more_btn: &gtk::MenuButton,
+        rot_left: &gtk::Button,
+        rot_right: &gtk::Button,
+        zoom_in: &gtk::Button,
+        zoom_label: &gtk::Label,
+        zoom_out: &gtk::Button,
+        fit: &gtk::Button,
+        reveal: &gtk::Button,
+        edit: &gtk::Button,
+    ) {
+        let win_ref = self.window.clone();
+        let more = more_btn.clone();
+        let overflowed: Vec<gtk::Widget> = vec![
+            rot_left.clone().upcast(),
+            rot_right.clone().upcast(),
+            zoom_in.clone().upcast(),
+            zoom_label.clone().upcast(),
+            zoom_out.clone().upcast(),
+            fit.clone().upcast(),
+            reveal.clone().upcast(),
+            edit.clone().upcast(),
+        ];
+        let apply = Rc::new(move |w: i32| {
+            let narrow = w < 740;
+            let compact = w < 860;
+            if compact {
+                win_ref.add_css_class("compact-header");
+            } else {
+                win_ref.remove_css_class("compact-header");
+            }
+            more.set_visible(narrow);
+            for item in &overflowed {
+                item.set_visible(!narrow);
+            }
+        });
+        let apply_realize = Rc::clone(&apply);
+        self.window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
-                let w_ref = win.clone();
-                let last_compact = Cell::new(false);
-                surface.connect_layout(move |_, w, _| {
-                    let compact = w > 0 && w < 780;
-                    if last_compact.replace(compact) != compact {
-                        if compact {
-                            w_ref.add_css_class("compact-header");
-                        } else {
-                            w_ref.remove_css_class("compact-header");
-                        }
+                let last_w = Cell::new(0_i32);
+                let cb = Rc::clone(&apply_realize);
+                surface.connect_layout(move |surf, w, _| {
+                    let eff_w =
+                        surf.display().monitor_at_surface(surf).map_or(w, |mon| w.min(mon.geometry().width().max(320)));
+                    if eff_w > 0 && last_w.get() != eff_w {
+                        last_w.set(eff_w);
+                        cb(eff_w);
                     }
                 });
             }
+        });
+        self.window.connect_map(move |win| {
+            let w_ref = win.clone();
+            let cb = Rc::clone(&apply);
+            glib::idle_add_local_once(move || {
+                let w = w_ref.width();
+                if w > 0 {
+                    cb(w);
+                }
+            });
         });
     }
 

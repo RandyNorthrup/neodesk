@@ -423,6 +423,7 @@ fn make_layout_updater(
         }
         win.add_css_class(density.css_class());
         win.add_css_class(responsive::WidthTier::for_width(w).css_class());
+        win.add_css_class(responsive::Orientation::for_size(w, h).css_class());
     })
 }
 
@@ -482,10 +483,14 @@ fn wire_surface_resize(
         if let Some(surface) = win.surface() {
             let apply = Rc::clone(&layout);
             let sz = Rc::clone(&size);
-            surface.connect_layout(move |_, w, h| {
-                if w > 0 && h > 0 && sz.get() != (w, h) {
-                    sz.set((w, h));
-                    apply(w, h);
+            surface.connect_layout(move |surf, w, h| {
+                let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                    let g = mon.geometry();
+                    (w.min(g.width().max(260)), h.min(g.height().max(260)))
+                });
+                if eff_w > 0 && eff_h > 0 && sz.get() != (eff_w, eff_h) {
+                    sz.set((eff_w, eff_h));
+                    apply(eff_w, eff_h);
                 }
             });
         }

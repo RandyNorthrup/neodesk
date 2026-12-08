@@ -29,6 +29,7 @@ pub const CSS: &str = "
 .settings-detail { font-size: 9pt; opacity: 0.75; }
 .settings-message { padding: 8px 12px; border-radius: 12px; background: rgba(232, 115, 124, 0.14); }
 .settings-danger { background: #e8737c; color: #1a0f12; }
+.settings-compact { padding: 14px; }
 ";
 
 /// What the window does with what Settings' thread saved or chose (the running surfaces follow).
@@ -45,6 +46,8 @@ const IDLE_RECLAIM_S: u64 = 60;
 struct Inner {
     surface: Overlay,
     list: gtk::ListBox,
+    compact_dropdown: gtk::DropDown,
+    suppress_dropdown: Cell<bool>,
     stack: gtk::Stack,
     pages: RefCell<HashMap<String, Page>>,
     last_page: RefCell<String>,
@@ -61,6 +64,7 @@ struct Inner {
     realized: Cell<bool>,
     /// The other pages are being built, one at a time in idle moments, since Settings was first opened.
     preparing: Cell<bool>,
+    compact: Cell<bool>,
     _css: gtk::CssProvider,
 }
 
@@ -79,6 +83,61 @@ struct Pending {
 #[derive(Clone)]
 pub struct Settings {
     inner: Rc<Inner>,
+}
+
+fn build_compact_bar() -> (gtk::Box, gtk::DropDown, gtk::Button) {
+    let compact_bar = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).visible(false).build();
+    let page_titles: Vec<&str> = PAGES.iter().map(|p| p.title).collect();
+    let compact_dropdown = gtk::DropDown::new(Some(gtk::StringList::new(&page_titles)), gtk::Expression::NONE);
+    compact_dropdown.set_hexpand(true);
+    a11y::name(&compact_dropdown, "Settings pages", None);
+    let compact_close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Center).build();
+    a11y::name(&compact_close, "Close Settings", None);
+    compact_bar.append(&compact_dropdown);
+    compact_bar.append(&compact_close);
+    (compact_bar, compact_dropdown, compact_close)
+}
+
+fn wire_settings_responsive(
+    surface: &Overlay,
+    sheet: &gtk::Box,
+    sidebar: &gtk::Box,
+    compact_bar: &gtk::Box,
+    close: &gtk::Button,
+    settings: &Settings,
+) {
+    let sheet_ref = sheet.clone();
+    let sidebar_ref = sidebar.clone();
+    let compact_ref = compact_bar.clone();
+    let close_ref = close.clone();
+    let weak = Rc::downgrade(&settings.inner);
+    surface.connect_viewport_resize(move |w, h| {
+        let (sw, sh) = neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 320, 320);
+        let compact = sw < 720;
+        sheet_ref.set_size_request(sw, sh);
+        if let Some(inner) = weak.upgrade() {
+            inner.compact.set(compact);
+            for page in inner.pages.borrow().values() {
+                page.set_compact(compact);
+            }
+        }
+        if compact {
+            sheet_ref.set_orientation(gtk::Orientation::Vertical);
+            sheet_ref.set_spacing(10);
+            sheet_ref.add_css_class("settings-compact");
+            sidebar_ref.set_visible(false);
+            close_ref.set_visible(false);
+            compact_ref.set_visible(true);
+        } else {
+            sheet_ref.set_orientation(gtk::Orientation::Horizontal);
+            sheet_ref.set_spacing(COLUMN_GAP_PX);
+            sheet_ref.remove_css_class("settings-compact");
+            sidebar_ref.set_width_request(SIDEBAR_PX);
+            sidebar_ref.set_visible(true);
+            close_ref.set_visible(true);
+            compact_ref.set_visible(false);
+        }
+    });
 }
 
 /// The reply to a request for a page that does not exist (`neodesk.settings.window.Settings.page`'s message).
@@ -119,6 +178,8 @@ impl Settings {
             gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
         list.set_adjustment(Some(&sidebar_scroll.vadjustment()));
         sidebar.append(&sidebar_scroll);
+        let (compact_bar, compact_dropdown, compact_close) = build_compact_bar();
+        sheet.append(&compact_bar);
         sheet.append(&sidebar);
         // Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
         // on into empty space.
@@ -130,6 +191,8 @@ impl Settings {
         let scroller = gtk::ScrolledWindow::builder()
             .child(&stack)
             .hexpand(true)
+            .vexpand(true)
+            .propagate_natural_width(false)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
         sheet.append(&scroller);
@@ -137,29 +200,12 @@ impl Settings {
         a11y::name(&close, "Close Settings", None);
         sheet.append(&close);
         surface.set_child(&sheet);
-        let sheet_for_layout = sheet.clone();
-        let sidebar_for_layout = sidebar.clone();
-        surface.window().connect_realize(move |win| {
-            if let Some(wl_surface) = win.surface() {
-                let sheet_ref = sheet_for_layout.clone();
-                let side_ref = sidebar_for_layout.clone();
-                let prev_extent = Cell::new((0_i32, 0_i32));
-                wl_surface.connect_layout(move |_, w, h| {
-                    if w > 0 && h > 0 && prev_extent.get() != (w, h) {
-                        prev_extent.set((w, h));
-                        let (sw, sh) =
-                            neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 320, 320);
-                        sheet_ref.set_size_request(sw, sh);
-                        let side_w = if sw < 680 { (sw / 3).clamp(140, SIDEBAR_PX) } else { SIDEBAR_PX };
-                        side_ref.set_width_request(side_w);
-                    }
-                });
-            }
-        });
         let settings = Self {
             inner: Rc::new(Inner {
-                surface,
+                surface: surface.clone(),
                 list,
+                compact_dropdown: compact_dropdown.clone(),
+                suppress_dropdown: Cell::new(false),
                 stack,
                 pages: RefCell::new(HashMap::new()),
                 last_page: RefCell::new(PAGES[0].id.to_owned()),
@@ -172,28 +218,46 @@ impl Settings {
                 pending: RefCell::new(None),
                 realized: Cell::new(false),
                 preparing: Cell::new(false),
+                compact: Cell::new(false),
                 _css: css,
             }),
         };
-        let weak = Rc::downgrade(&settings.inner);
-        close.connect_clicked(move |_| {
-            if let Some(inner) = weak.upgrade() {
-                inner.surface.close();
+        wire_settings_responsive(&surface, &sheet, &sidebar, &compact_bar, &close, &settings);
+        settings.wire_chrome(&close, &compact_close, &compact_dropdown);
+        settings
+    }
+
+    fn wire_chrome(&self, close: &gtk::Button, compact_close: &gtk::Button, compact_dropdown: &gtk::DropDown) {
+        for btn in [close, compact_close] {
+            let weak = Rc::downgrade(&self.inner);
+            btn.connect_clicked(move |_| {
+                if let Some(inner) = weak.upgrade() {
+                    inner.surface.close();
+                }
+            });
+        }
+        let weak = Rc::downgrade(&self.inner);
+        compact_dropdown.connect_selected_notify(move |dd| {
+            if let Some(inner) = weak.upgrade()
+                && !inner.suppress_dropdown.get()
+                && let Ok(idx) = usize::try_from(dd.selected())
+                && let Some(info) = PAGES.get(idx)
+            {
+                Self { inner }.show_page(info.id);
             }
         });
-        let weak = Rc::downgrade(&settings.inner);
-        settings.inner.surface.set_on_closed(move || {
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.surface.set_on_closed(move || {
             if let Some(inner) = weak.upgrade() {
                 Self { inner }.closed();
             }
         });
-        let weak = Rc::downgrade(&settings.inner);
-        settings.inner.list.connect_row_selected(move |_, row| {
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.list.connect_row_selected(move |_, row| {
             if let (Some(inner), Some(row)) = (weak.upgrade(), row) {
                 Self { inner }.selected(row);
             }
         });
-        settings
     }
 
     /// The layer surface.
@@ -225,6 +289,7 @@ impl Settings {
             return Some(page.clone());
         }
         let page = Page::new(page_id, Rc::clone(&self.inner.send));
+        page.set_compact(self.inner.compact.get());
         self.inner.stack.add_named(page.root(), Some(page_id));
         self.inner.pages.borrow_mut().insert(page_id.to_owned(), page.clone());
         Some(page)
@@ -312,6 +377,13 @@ impl Settings {
             self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         }
         let index = Self::info(page_id).and_then(|(index, _)| i32::try_from(index).ok());
+        if let Some(idx) = index.and_then(|i| u32::try_from(i).ok())
+            && self.inner.compact_dropdown.selected() != idx
+        {
+            self.inner.suppress_dropdown.set(true);
+            self.inner.compact_dropdown.set_selected(idx);
+            self.inner.suppress_dropdown.set(false);
+        }
         let row = index.and_then(|i| self.inner.list.row_at_index(i));
         if let Some(row) = &row
             && self.inner.list.selected_row().as_ref() != Some(row)

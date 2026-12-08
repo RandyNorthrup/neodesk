@@ -34,8 +34,8 @@ use crate::ui::{flip::FlipCard, style};
 pub const TITLE: &str = "NeoDesk On-Screen Keyboard";
 /// Default keyboard height in logical pixels when spanned across the bottom of the screen.
 pub const DEFAULT_HEIGHT: i32 = 318;
-/// Minimum resizable width in logical pixels (fits ergonomic 10-column portrait layouts cleanly).
-pub const MIN_WIDTH: i32 = 420;
+/// Minimum resizable width in logical pixels (fits ergonomic 10-column portrait & 2x `HiDPI` layouts cleanly).
+pub const MIN_WIDTH: i32 = 360;
 /// Minimum resizable height in logical pixels.
 pub const MIN_HEIGHT: i32 = 240;
 /// Maximum default bottom/top keyboard height on tall portrait monitors.
@@ -44,8 +44,14 @@ const PORTRAIT_MAX_HEIGHT: i32 = 440;
 const SIDE_MAX_WIDTH: i32 = 560;
 /// Width below which the layer pills move onto a clean second header row so chrome buttons never clip.
 const COMPACT_HEADER_MAX_W: i32 = 720;
+/// Width below which the header title hides so all right-side chrome pills fit down to [`MIN_WIDTH`].
+const TITLE_MIN_W: i32 = 460;
 /// Minimum width required to display the secondary hotkey/status hint in the header bar.
 const STATUS_MIN_W: i32 = 840;
+/// Height above which a landscape keyboard caps keycap vertical stretch to preserve ergonomic key proportions.
+const LANDSCAPE_CAP_HEIGHT: i32 = 460;
+/// Height above which a tall portrait keyboard steps up keycap height for comfortable thumb reach.
+const PORTRAIT_GENEROUS_HEIGHT: i32 = 820;
 /// Fallback monitor width when compositor output info is unavailable.
 const FALLBACK_MONITOR_W: i32 = 1280;
 /// Fallback monitor height when compositor output info is unavailable.
@@ -108,7 +114,17 @@ const CSS: &str = "
   font-size: 14px;
 }
 .neodesk-osk-shell.neodesk-osk-portrait-tall .neodesk-osk-key {
-  min-height: 54px;
+  min-height: 58px;
+}
+.neodesk-osk-shell.neodesk-osk-portrait-generous .neodesk-osk-key {
+  min-height: 68px;
+  font-size: 16px;
+}
+.neodesk-osk-shell.neodesk-osk-portrait-generous .neodesk-osk-mod {
+  font-size: 13px;
+}
+.neodesk-osk-shell.neodesk-osk-landscape-capped .neodesk-osk-key {
+  min-height: 64px;
 }
 .neodesk-osk-compact-layers {
   padding: 0 2px 4px 2px;
@@ -629,7 +645,12 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
     let grip = gtk::CenterBox::builder().hexpand(true).css_classes(["neodesk-osk-grip"]).build();
     let left_group =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).valign(gtk::Align::Center).build();
-    let title_label = gtk::Label::builder().label("On-Screen Keyboard").css_classes(["neodesk-osk-title"]).build();
+    let title_label = gtk::Label::builder()
+        .label("On-Screen Keyboard")
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .width_chars(1)
+        .css_classes(["neodesk-osk-title"])
+        .build();
     let mod_badge = gtk::Label::builder().visible(false).css_classes(["neodesk-osk-badge"]).build();
     let status_label = gtk::Label::builder()
         .label("Super+Ctrl+K")
@@ -936,9 +957,11 @@ impl OnScreenKeyboard {
         let next_form = KeyboardFormFactor::for_dimensions(width, height);
         let next_density = KeyboardDensity::for_dimensions(width, height);
         let next_compact_header = width < COMPACT_HEADER_MAX_W;
+        let show_title = width >= TITLE_MIN_W;
         let show_status = width >= STATUS_MIN_W;
         let next_emoji_cols = emoji_columns_for_width(width);
 
+        self.inner.title_label.set_visible(show_title);
         self.inner.status_label.set_visible(show_status);
 
         if next_density != self.inner.density.get() {
@@ -995,14 +1018,28 @@ impl OnScreenKeyboard {
             lbl.set_visible(show_cat_text);
         }
 
+        let portrait_generous = next_form == KeyboardFormFactor::PortraitTall && height >= PORTRAIT_GENEROUS_HEIGHT;
+        let landscape_capped = next_form == KeyboardFormFactor::Landscape && height >= LANDSCAPE_CAP_HEIGHT;
+        if portrait_generous {
+            self.inner.shell.add_css_class("neodesk-osk-portrait-generous");
+        } else {
+            self.inner.shell.remove_css_class("neodesk-osk-portrait-generous");
+        }
+        if landscape_capped {
+            self.inner.shell.add_css_class("neodesk-osk-landscape-capped");
+        } else {
+            self.inner.shell.remove_css_class("neodesk-osk-landscape-capped");
+        }
+
+        let center_vertically = next_form == KeyboardFormFactor::PortraitTall || landscape_capped;
+        self.inner.keys_grid.set_valign(if center_vertically { gtk::Align::Center } else { gtk::Align::Fill });
+
         if next_form != self.inner.form_factor.get() {
             self.inner.form_factor.set(next_form);
             if next_form == KeyboardFormFactor::PortraitTall {
                 self.inner.shell.add_css_class("neodesk-osk-portrait-tall");
-                self.inner.keys_grid.set_valign(gtk::Align::Center);
             } else {
                 self.inner.shell.remove_css_class("neodesk-osk-portrait-tall");
-                self.inner.keys_grid.set_valign(gtk::Align::Fill);
             }
             self.rebuild_keys();
         }
@@ -1013,9 +1050,15 @@ impl OnScreenKeyboard {
         self.inner.window.connect_realize(move |win| {
             let Some(surface) = win.surface() else { return };
             let weak_layout = weak.clone();
-            surface.connect_layout(move |_, width, height| {
+            surface.connect_layout(move |surf, width, height| {
+                let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((width, height), |mon| {
+                    let g = mon.geometry();
+                    let mw = g.width().max(MIN_WIDTH);
+                    let mh = g.height().max(MIN_HEIGHT);
+                    (width.min(mw), height.min(mh))
+                });
                 Self::with(&weak_layout, |this| {
-                    this.apply_dimensions(width, height);
+                    this.apply_dimensions(eff_w, eff_h);
                 });
             });
         });
@@ -2027,7 +2070,7 @@ fn build_emoji_footer() -> (gtk::Box, gtk::Button, gtk::Button, gtk::Button, gtk
         .label("⌨ ABC")
         .can_focus(false)
         .focusable(false)
-        .width_request(92)
+        .width_request(76)
         .height_request(36)
         .css_classes(["neodesk-osk-key", "neodesk-osk-mod"])
         .build();
@@ -2047,7 +2090,7 @@ fn build_emoji_footer() -> (gtk::Box, gtk::Button, gtk::Button, gtk::Button, gtk
         .label("⌫")
         .can_focus(false)
         .focusable(false)
-        .width_request(76)
+        .width_request(60)
         .height_request(36)
         .css_classes(["neodesk-osk-key", "neodesk-osk-mod"])
         .build();
@@ -2057,7 +2100,7 @@ fn build_emoji_footer() -> (gtk::Box, gtk::Button, gtk::Button, gtk::Button, gtk
         .label("↵")
         .can_focus(false)
         .focusable(false)
-        .width_request(88)
+        .width_request(68)
         .height_request(36)
         .css_classes(["neodesk-osk-key", "neodesk-osk-accent"])
         .build();
@@ -2124,14 +2167,13 @@ fn active_monitor_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
     if let Ok(monitors) = Hyprland::default().monitors()
         && let Some(mon) = monitors.iter().find(|m| m.focused).or_else(|| monitors.first())
     {
-        let scale = mon.scale.max(0.5);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-        let logical_w = (mon.mode.width as f64 / scale).round() as i32;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-        let logical_h = (mon.mode.height as f64 / scale).round() as i32;
-        let x = i32::try_from(mon.x).unwrap_or(0);
-        let y = i32::try_from(mon.y).unwrap_or(0);
-        return (x, y, logical_w, logical_h);
+        let (lw, lh) = mon.logical_size();
+        return (
+            i32::try_from(mon.x).unwrap_or(0),
+            i32::try_from(mon.y).unwrap_or(0),
+            i32::try_from(lw).unwrap_or(FALLBACK_MONITOR_W),
+            i32::try_from(lh).unwrap_or(FALLBACK_MONITOR_H),
+        );
     }
     if let Some(mon) = outputs.and_then(Outputs::focused) {
         let (lw, lh) = mon.logical_size();

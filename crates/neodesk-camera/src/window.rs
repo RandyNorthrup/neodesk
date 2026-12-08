@@ -22,7 +22,7 @@ const DEFAULT_WIDTH: i32 = 900;
 const DEFAULT_HEIGHT: i32 = 680;
 const FRAME_POLL_MS: u64 = 33;
 const FILMSTRIP_LIMIT: usize = 20;
-const TIMER_OPTIONS: [(&str, u32); 4] = [("Timer: Off", 0), ("Timer: 3s", 3), ("Timer: 5s", 5), ("Timer: 10s", 10)];
+const TIMER_OPTIONS: [(&str, u32); 4] = [("Off", 0), ("3s", 3), ("5s", 5), ("10s", 10)];
 
 const CSS: &str = r#"
 window.camera-app { background: #140c0f; color: #f5e0dc; }
@@ -114,9 +114,11 @@ button.film-thumb:hover { border-color: #d4949f; background: rgba(183, 110, 121,
 .film-empty { font-size: 9pt; color: rgba(224, 191, 184, 0.55); padding: 12px 4px; }
 
 window.camera-app.density-compact .camera-stage { margin: 6px 8px 4px 8px; border-radius: 12px; }
-window.camera-app.density-compact .camera-controls { padding: 2px 8px 4px 8px; }
+window.camera-app.density-compact .camera-controls { padding: 4px 8px 4px 8px; }
 window.camera-app.density-compact button.shutter-btn { min-width: 46px; min-height: 46px; }
+window.camera-app.density-compact button.mode-pill { padding: 3px 12px; min-height: 26px; font-size: 9pt; }
 window.camera-app.density-compact .camera-filmstrip { padding: 4px 8px; }
+window.camera-app.density-compact .film-empty { padding: 4px 4px; font-size: 8.5pt; }
 "#;
 
 /// Install active theme-recoloured CSS on `display`.
@@ -165,6 +167,9 @@ pub struct CameraWindow {
     photo_mode_btn: gtk::Button,
     video_mode_btn: gtk::Button,
     shutter_btn: gtk::Button,
+    main_pane: gtk::Box,
+    controls_top_row: gtk::Box,
+    film_scroll: gtk::ScrolledWindow,
     filmstrip_box: gtk::Box,
 }
 
@@ -191,9 +196,14 @@ impl CameraWindow {
         let ctrl_parts = build_controls();
         let (film_scroll, filmstrip_box) = build_filmstrip();
 
+        let main_pane =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).hexpand(true).vexpand(true).build();
+        main_pane.append(&stage_parts.overlay);
+        main_pane.append(&ctrl_parts.bar);
+
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&stage_parts.overlay);
-        root.append(&ctrl_parts.bar);
+        root.append(&main_pane);
+        root.append(&ctrl_parts.filter_scroll);
         root.append(&film_scroll);
         window.set_child(Some(&root));
 
@@ -221,6 +231,9 @@ impl CameraWindow {
             photo_mode_btn: ctrl_parts.photo_mode_btn,
             video_mode_btn: ctrl_parts.video_mode_btn,
             shutter_btn: ctrl_parts.shutter_btn,
+            main_pane,
+            controls_top_row: ctrl_parts.top_row,
+            film_scroll,
             filmstrip_box,
         });
 
@@ -322,31 +335,52 @@ impl CameraWindow {
     }
 
     fn wire_responsive(self: &Rc<Self>) {
-        let apply = |win: &gtk::ApplicationWindow, w: i32, h: i32| {
+        let s = Rc::clone(self);
+        let apply = move |w: i32, h: i32| {
             if w <= 0 || h <= 0 {
                 return;
             }
-            if w < 620 || h < 500 {
-                win.add_css_class("density-compact");
+            let short_landscape = w >= 580 && h <= 460;
+            let compact = w < 620 || h < 500;
+            if compact {
+                s.window.add_css_class("density-compact");
             } else {
-                win.remove_css_class("density-compact");
+                s.window.remove_css_class("density-compact");
+            }
+            if short_landscape {
+                s.main_pane.set_orientation(gtk::Orientation::Horizontal);
+                s.controls_top_row.set_orientation(gtk::Orientation::Vertical);
+                s.controls_top_row.set_spacing(10);
+                s.film_scroll.set_height_request(44);
+            } else {
+                s.main_pane.set_orientation(gtk::Orientation::Vertical);
+                s.controls_top_row.set_orientation(gtk::Orientation::Horizontal);
+                s.controls_top_row.set_spacing(16);
+                s.film_scroll.set_height_request(if compact { 58 } else { 82 });
             }
         };
+        let apply_realize = apply.clone();
         self.window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
-                let w_ref = win.clone();
                 let prev = Cell::new((0_i32, 0_i32));
-                surface.connect_layout(move |_, w, h| {
-                    if w > 0 && h > 0 && prev.get() != (w, h) {
-                        prev.set((w, h));
-                        apply(&w_ref, w, h);
+                let cb = apply_realize.clone();
+                surface.connect_layout(move |surf, w, h| {
+                    let (eff_w, eff_h) = surf.display().monitor_at_surface(surf).map_or((w, h), |mon| {
+                        let g = mon.geometry();
+                        (w.min(g.width().max(320)), h.min(g.height().max(300)))
+                    });
+                    if eff_w > 0 && eff_h > 0 && prev.get() != (eff_w, eff_h) {
+                        prev.set((eff_w, eff_h));
+                        cb(eff_w, eff_h);
                     }
                 });
             }
         });
+        let apply_map = apply;
         self.window.connect_map(move |win| {
             let w_ref = win.clone();
-            glib::idle_add_local_once(move || apply(&w_ref, w_ref.width(), w_ref.height()));
+            let cb = apply_map.clone();
+            glib::idle_add_local_once(move || cb(w_ref.width(), w_ref.height()));
         });
     }
 
@@ -732,6 +766,8 @@ fn build_stage() -> StageParts {
 
 struct ControlParts {
     bar: gtk::Box,
+    top_row: gtk::Box,
+    filter_scroll: gtk::ScrolledWindow,
     photo_mode_btn: gtk::Button,
     video_mode_btn: gtk::Button,
     shutter_btn: gtk::Button,
@@ -783,12 +819,15 @@ fn build_controls() -> ControlParts {
     let filter_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Automatic)
         .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .propagate_natural_height(true)
+        .margin_start(8)
+        .margin_end(8)
+        .margin_bottom(4)
         .child(&filter_row)
         .build();
-    bar.append(&filter_scroll);
 
-    ControlParts { bar, photo_mode_btn, video_mode_btn, shutter_btn, filters }
+    ControlParts { bar, top_row, filter_scroll, photo_mode_btn, video_mode_btn, shutter_btn, filters }
 }
 
 fn build_filmstrip() -> (gtk::ScrolledWindow, gtk::Box) {
@@ -798,6 +837,7 @@ fn build_filmstrip() -> (gtk::ScrolledWindow, gtk::Box) {
     let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Automatic)
         .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(false)
         .vexpand(false)
         .height_request(82)
         .child(&strip)

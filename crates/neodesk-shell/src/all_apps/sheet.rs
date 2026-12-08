@@ -87,6 +87,9 @@ struct Face {
     plate: gtk::Box,
     search: gtk::SearchEntry,
     sort_menu: gtk::DropDown,
+    chip_row: gtk::Box,
+    category_bar: gtk::Box,
+    category_menu: gtk::DropDown,
     chips: Vec<(&'static str, gtk::ToggleButton)>,
     confirm: gtk::Box,
     grid: gtk::FlowBox,
@@ -110,6 +113,7 @@ struct Inner {
     sort: Cell<Sort>,
     faces: [Face; 2],
     card: flip::FlipCard,
+    viewport_h: Cell<i32>,
     showing: Cell<bool>,
     _provider: gtk::CssProvider,
 }
@@ -145,6 +149,7 @@ impl AllApps {
             sort: Cell::new(Sort::Name),
             faces,
             card,
+            viewport_h: Cell::new(800),
             showing: Cell::new(false),
             _provider: style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1),
         });
@@ -181,6 +186,18 @@ impl AllApps {
                     inner.sort.set(sort);
                 }
                 Self { inner }.refresh();
+            }
+        });
+        let weak = self.weak();
+        face.category_menu.connect_selected_notify(move |menu| {
+            if let Some(inner) = weak.upgrade() {
+                let cats = model::categories();
+                if let Some(chosen) = usize::try_from(menu.selected()).ok().and_then(|i| cats.get(i).copied())
+                    && *inner.category.borrow() != chosen
+                {
+                    inner.category.replace(chosen.to_owned());
+                    Self { inner }.refresh();
+                }
             }
         });
         for (category, chip) in &face.chips {
@@ -318,6 +335,35 @@ impl AllApps {
         }
     }
 
+    /// Adapt the sheet's width, tile columns, category bar, and maximum grid height to fit logical viewport
+    /// `(screen_w, screen_h)` cleanly without ever clipping on portrait or 2x `HiDPI` monitors, while keeping
+    /// standard `1280x800` desktop geometry and widget roles exact.
+    pub fn fit_to_viewport(&self, screen_w: i32, screen_h: i32) {
+        if screen_w <= 0 || screen_h <= 0 {
+            return;
+        }
+        self.inner.viewport_h.set(screen_h);
+        let compact = screen_w < 880;
+        let target_w = if compact { (screen_w - 48).clamp(320, SHEET_WIDTH_PX) } else { SHEET_WIDTH_PX };
+        self.inner.card.set_size_request(target_w, -1);
+        let cols = if !compact {
+            GRID_COLUMNS
+        } else if target_w < 500 {
+            3
+        } else if target_w < 680 {
+            4
+        } else {
+            GRID_COLUMNS
+        };
+        for face in &self.inner.faces {
+            face.chip_row.set_visible(!compact);
+            face.category_bar.set_visible(compact);
+            face.grid.set_min_children_per_line(cols);
+            face.grid.set_max_children_per_line(cols);
+        }
+        self.fit_rows();
+    }
+
     /// Get ready to show: the current app list, an empty search, the front of the card, `reduced_motion` flips.
     pub fn prepare_to_open(&self, reduced_motion: bool) {
         let mut dirty = false;
@@ -404,6 +450,13 @@ impl AllApps {
         };
         let row = tile.measure(gtk::Orientation::Vertical, -1).1 + i32::try_from(spacing).unwrap_or(0);
         let height = GRID_ROWS * row - i32::try_from(spacing).unwrap_or(0); // no spacing under the last row
+        let viewport_h = self.inner.viewport_h.get();
+        let height = if viewport_h < 700 {
+            let max_for_screen = (viewport_h - 260).max(row.max(100));
+            height.min(max_for_screen)
+        } else {
+            height
+        };
         for face in faces {
             if face.scroller.max_content_height() != height || face.scroller.min_content_height() != height {
                 face.scroller.set_min_content_height(-1); // GTK keeps min <= max at every step
@@ -467,6 +520,12 @@ impl AllApps {
             face.sort_menu.set_selected(selected);
         }
         let category = inner.category.borrow().clone();
+        if let Some(pos) = model::categories().iter().position(|c| *c == category) {
+            let selected = u32::try_from(pos).unwrap_or(0);
+            if face.category_menu.selected() != selected {
+                face.category_menu.set_selected(selected);
+            }
+        }
         for (name, chip) in &face.chips {
             if chip.is_active() != (*name == category) {
                 chip.set_active(*name == category);
@@ -736,8 +795,10 @@ impl Face {
         body.append(&controls);
         let chip_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         a11y::name(&chip_row, "Filter by category", None);
-        let chips: Vec<(&'static str, gtk::ToggleButton)> = model::categories()
-            .into_iter()
+        let cat_labels = model::categories();
+        let chips: Vec<(&'static str, gtk::ToggleButton)> = cat_labels
+            .iter()
+            .copied()
             .map(|category| {
                 let chip = glass::chip(category, category == ALL, || {});
                 chip_row.append(&chip);
@@ -745,6 +806,13 @@ impl Face {
             })
             .collect();
         body.append(&chip_row);
+        let category_bar = gtk::Box::builder().spacing(8).visible(false).build();
+        category_bar.append(&gtk::Label::new(Some("Category")));
+        let category_menu = gtk::DropDown::from_strings(&cat_labels);
+        category_menu.set_hexpand(true);
+        a11y::name(&category_menu, "Filter by category", None);
+        category_bar.append(&category_menu);
+        body.append(&category_bar);
         let confirm = gtk::Box::builder().spacing(12).visible(false).build();
         confirm.add_css_class("allapps-confirm");
         body.append(&confirm);
@@ -799,6 +867,9 @@ impl Face {
             plate,
             search,
             sort_menu,
+            chip_row,
+            category_bar,
+            category_menu,
             chips,
             confirm,
             grid,
