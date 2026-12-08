@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+gio.workspace = true
 neodesk-core = { path = "../neodesk-core" }
 serde_json.workspace = true
 

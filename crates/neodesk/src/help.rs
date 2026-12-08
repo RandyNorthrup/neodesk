@@ -119,7 +119,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]\n\nMigrate Hyprland, Waybar, or Thunar settings to NeoDesk, or roll back cleanly."
         }
         "warm" => "usage: neodesk warm [-h]\n\nRun the resident desktop process (started by neodesk-warm.service).",
-        "bar" => "usage: neodesk bar [-h]\n\nRun the native top bar (started by neodesk-bar.service).",
+        "bar" => {
+            "usage: neodesk bar [-h] [menubar {toggle,show,hide,state}]\n\nRun the native top bar, or toggle/inspect the 30 px slide-out App Menu Bar Tray."
+        }
         "ping" => "usage: neodesk ping [-h]\n\nCheck that the resident desktop host is running and answering.",
         "stats" => "usage: neodesk stats [-h]\n\nPrint key-to-screen latency measurements from the resident host.",
         _ => return None,

@@ -3952,6 +3952,22 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-core", "--locked", "--lib", "text::tests"),
         r"formats_driver_slugs_and_lowercase_device_names_to_title_case",
     ),
+    Drill(
+        "bar-menubar-manual-toggle",
+        "Slide-Out App Menu Bar Tray never auto-closes on focus switches and stays open until manually toggled",
+        "crates/neodesk-bar/src/menubar.rs",
+        "    pub fn set_focus(&mut self, app_id: Option<String>, window_id: Option<u32>) {\n"
+        "        self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());\n"
+        "        self.focused_window_id = window_id;\n"
+        "    }",
+        "    pub fn set_focus(&mut self, app_id: Option<String>, window_id: Option<u32>) {\n"
+        "        self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());\n"
+        "        self.focused_window_id = window_id;\n"
+        "        self.manual_open = false;\n"
+        "    }",
+        (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "menubar::tests"),
+        r"manual_toggle_never_auto_closes_and_persists_across_menu_apps",
+    ),
 ]
 
 
