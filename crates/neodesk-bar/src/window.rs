@@ -56,6 +56,19 @@ window.neodesk-bar .workspaces button.active { color: #ffffff; background: rgba(
 window.neodesk-bar .item { padding: 0 10px; }
 window.neodesk-bar .status { padding: 0 8px; }
 window.neodesk-bar .status label.off { color: rgba(43, 26, 30, 0.45); }
+window.neodesk-bar .menubar-indicator {
+  min-width: 44px;
+  min-height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 240, 243, 0.72);
+  box-shadow: 0 0 6px rgba(255, 224, 230, 0.65), 0 0 2px rgba(43, 26, 30, 0.35);
+  transition: min-width 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+window.neodesk-bar .menubar-indicator.open {
+  min-width: 68px;
+  background: rgba(255, 250, 251, 0.96);
+  box-shadow: 0 0 10px rgba(255, 232, 238, 0.92), 0 0 3px rgba(183, 110, 121, 0.75);
+}
 ";
 
 /// What clicking each item runs (empty: the built-in flyout, where the item has one), from `[bar]`.
@@ -120,6 +133,8 @@ pub struct Wiring {
     pub flyout: Option<OpenFlyout>,
     /// Close the open flyout (a click on the bar but not on an item with a flyout).
     pub close_flyout: Option<Rc<dyn Fn()>>,
+    /// Toggle the slide-out App Menu Bar Tray when open space on the bar is left-clicked.
+    pub toggle_menubar: Option<Rc<dyn Fn()>>,
     /// GTK 3's tooltip browsing, shared by the bars.
     pub browse: Rc<Browse>,
 }
@@ -175,6 +190,8 @@ struct BarInner {
     switch_to: Rc<dyn Fn(i64)>,
     flyout: Option<OpenFlyout>,
     close_flyout: Option<Rc<dyn Fn()>>,
+    toggle_menubar: Option<Rc<dyn Fn()>>,
+    menubar_indicator: gtk4::Box,
 }
 
 /// One monitor's bar.
@@ -199,6 +216,14 @@ impl Bar {
         let workspace_box = gtk4::Box::builder().css_classes(["workspaces"]).build();
         let tooltip = Tooltip::new(monitor, &window, Rc::clone(&wiring.browse));
         let tray_box = gtk4::Box::builder().css_classes(["item", "tray"]).spacing(tray::SPACING_PX).build();
+        let menubar_indicator = gtk4::Box::builder()
+            .css_classes(["menubar-indicator"])
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::End)
+            .margin_bottom(1)
+            .visible(false)
+            .can_target(false)
+            .build();
         let bar = Self(Rc::new(BarInner {
             connector: connector.to_owned(),
             monitor: monitor.clone(),
@@ -216,6 +241,8 @@ impl Bar {
             switch_to: Rc::clone(&wiring.switch_to),
             flyout: wiring.flyout.clone(),
             close_flyout: wiring.close_flyout.clone(),
+            toggle_menubar: wiring.toggle_menubar.clone(),
+            menubar_indicator: menubar_indicator.clone(),
         }));
         let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         for name in RIGHT_ITEMS {
@@ -226,24 +253,47 @@ impl Bar {
         layout.set_start_widget(Some(&workspace_box));
         layout.set_center_widget(Some(&bar.item("clock")));
         layout.set_end_widget(Some(&right));
-        window.set_child(Some(&layout));
+        let overlay = gtk4::Overlay::builder().child(&layout).height_request(HEIGHT_PX).build();
+        overlay.add_overlay(&menubar_indicator);
+        window.set_child(Some(&overlay));
         bar.close_on_other_clicks();
         bar
     }
 
+    /// Show or hide the discreet centered symmetrical menu-bar hairline indicator (with glow state).
+    pub fn set_menubar_indicator(&self, available: bool, open: bool) {
+        self.0.menubar_indicator.set_visible(available);
+        if open {
+            self.0.menubar_indicator.add_css_class("open");
+        } else {
+            self.0.menubar_indicator.remove_css_class("open");
+        }
+    }
+
     /// A click on the bar that is not on an item with a flyout (a workspace, the tray, the bar itself) closes the open
-    /// flyout, as a click anywhere else does; the items' own clicks open, swap or close theirs.
+    /// flyout, as a click anywhere else does; a left click on open bar space also toggles the slide-out App Menu Tray.
     fn close_on_other_clicks(&self) {
         let click = gtk4::GestureClick::new();
         click.set_button(0);
         let weak = Rc::downgrade(&self.0);
-        click.connect_pressed(move |_, _, x, y| {
+        click.connect_pressed(move |gesture, _, x, y| {
             let Some(inner) = weak.upgrade() else { return };
             let picked = inner.window.pick(x, y, gtk4::PickFlags::DEFAULT);
             let items: Vec<gtk4::Widget> = inner.items.borrow().values().cloned().collect();
-            let on_item = picked.is_some_and(|p| items.iter().any(|item| p == *item || p.is_ancestor(item)));
+            let on_item = picked.as_ref().is_some_and(|p| items.iter().any(|item| p == item || p.is_ancestor(item)));
+            let on_workspaces =
+                picked.as_ref().is_some_and(|p| p == &inner.workspace_box || p.is_ancestor(&inner.workspace_box));
+            let on_tray = picked.as_ref().is_some_and(|p| p == &inner.tray || p.is_ancestor(&inner.tray));
             if !on_item && let Some(close) = &inner.close_flyout {
                 close();
+            }
+            if !on_item
+                && !on_workspaces
+                && !on_tray
+                && gesture.current_button() == LEFT_BUTTON
+                && let Some(toggle) = &inner.toggle_menubar
+            {
+                toggle();
             }
         });
         self.0.window.add_controller(click);

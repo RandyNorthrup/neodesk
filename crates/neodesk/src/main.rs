@@ -40,6 +40,7 @@ const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
 /// the toolbar, the focused window, and stopping a recording (the bar's indicator).
 const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
+const MENUBAR_ACTIONS: &[&str] = &["toggle", "show", "hide", "state"];
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
 const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "flip", "emoji", "dock", "position"];
@@ -136,6 +137,8 @@ enum Native {
     Warm,
     /// `bar`: the native bar runs in this process's place.
     Bar,
+    /// `bar menubar [toggle|show|hide|state]`: control the slide-out App Menu Bar Tray over D-Bus.
+    BarMenuBar(String),
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
@@ -239,6 +242,8 @@ fn parse(args: &[String]) -> Option<Native> {
         }
         ["switcher", options @ ..] => Native::Surface(switcher(options)?),
         ["bar"] => Native::Bar,
+        ["bar", "menubar"] => Native::BarMenuBar("toggle".to_owned()),
+        ["bar", "menubar", action] => Native::BarMenuBar(one_of(action, MENUBAR_ACTIONS)?),
         ["explorer", paths @ ..] if paths.iter().all(|w| !w.starts_with('-')) => {
             Native::Explorer(paths.iter().map(|w| (*w).to_owned()).collect())
         }
@@ -697,6 +702,53 @@ fn migrate_command(dirs: &XdgDirs, mode: MigrateMode, rollback: bool) -> u8 {
     }
 }
 
+fn bar_menubar_command(action: &str) -> u8 {
+    let method = match action {
+        "toggle" => "Toggle",
+        "show" => "Show",
+        "hide" => "Hide",
+        "state" => "State",
+        _ => {
+            complain(&format!("unknown menubar action '{action}'"));
+            return EXIT_USAGE;
+        }
+    };
+    let bus = match gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+        Ok(bus) => bus,
+        Err(err) => {
+            complain(&format!("session bus unavailable: {err}"));
+            return EXIT_NOT_RUNNING;
+        }
+    };
+    let reply = bus.call_sync(
+        Some("org.neodesk.Bar.MenuBar"),
+        "/org/neodesk/Bar/MenuBar",
+        "org.neodesk.Bar.MenuBar",
+        method,
+        None,
+        None,
+        gio::DBusCallFlags::NONE,
+        2_000,
+        gio::Cancellable::NONE,
+    );
+    match reply {
+        Ok(variant) => {
+            if action == "state"
+                && let Some((available, open)) = variant.get::<(bool, bool)>()
+            {
+                say(&serde_json::json!({ "available": available, "open": open }).to_string());
+            } else if let Some((open,)) = variant.get::<(bool,)>() {
+                say(&serde_json::json!({ "open": open }).to_string());
+            }
+            EXIT_OK
+        }
+        Err(err) => {
+            complain(&format!("neodesk-bar menubar did not answer: {err}"));
+            EXIT_NOT_RUNNING
+        }
+    }
+}
+
 fn run(args: &[String]) -> u8 {
     let Some(native) = parse(args) else { return hand_over(args) };
     match &native {
@@ -715,6 +767,7 @@ fn run(args: &[String]) -> u8 {
         Native::Indexer(words) => return beside(INDEXER, words),
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
+        Native::BarMenuBar(action) => return bar_menubar_command(action),
         Native::View(files) => return beside(VIEW, files),
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
@@ -739,6 +792,7 @@ fn run(args: &[String]) -> u8 {
         | Native::Indexer(_)
         | Native::Warm
         | Native::Bar
+        | Native::BarMenuBar(_)
         | Native::View(_)
         | Native::Notes
         | Native::Calculator

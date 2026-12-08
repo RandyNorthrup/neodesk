@@ -964,21 +964,11 @@ impl DBusMenu {
     }
 
     async fn about_to_show(&self, item_id: i32) {
-        let target = (self.bus_name.as_str(), self.path.as_str(), MENU, "AboutToShow");
-        let _ = dbus::call(&self.bus, target, &(item_id,), CALL_TIMEOUT).await;
+        dbusmenu_about_to_show(&self.bus, &self.bus_name, &self.path, item_id).await;
     }
 
     async fn read(&self) -> Option<Vec<Entry>> {
-        let target = (self.bus_name.as_str(), self.path.as_str(), MENU, "GetLayout");
-        let reply = dbus::call(&self.bus, target, &(0_i32, -1_i32, Vec::<String>::new()), CALL_TIMEOUT).await;
-        // The reply is (u(ia{sv}av)): a revision and the layout's structure, read as it comes (not as a variant).
-        let body = reply.ok().map(|reply| reply.body());
-        let reply = body.as_ref().and_then(|body| body.deserialize::<Structure<'_>>().ok());
-        let entries = reply.as_ref().and_then(|reply| reply.fields().get(1)).map(entries);
-        if entries.is_none() {
-            crate::log::warn("the tray item's menu could not be read");
-        }
-        entries
+        read_dbusmenu(&self.bus, &self.bus_name, &self.path).await
     }
 
     fn closed(&self, popover: &gtk4::Popover) {
@@ -995,12 +985,37 @@ impl DBusMenu {
 
     /// Tell the app what happened to its menu item (clicked, opened, closed).
     fn event(&self, item_id: i32, kind: &str) {
-        let (bus, name, path) = (self.bus.clone(), self.bus_name.clone(), self.path.clone());
-        let body = (item_id, kind.to_owned(), Value::from(0_i32), 0_u32);
-        dbus::spawn(async move {
-            let _ = dbus::call(&bus, (&name, &path, MENU, "Event"), &body, CALL_TIMEOUT).await;
-        });
+        dbusmenu_event(&self.bus, &self.bus_name, &self.path, item_id, kind);
     }
+}
+
+/// Ask a `com.canonical.dbusmenu` service to populate `item_id` right before display.
+pub(crate) async fn dbusmenu_about_to_show(bus: &Connection, bus_name: &str, path: &str, item_id: i32) {
+    let target = (bus_name, path, MENU, "AboutToShow");
+    let _ = dbus::call(bus, target, &(item_id,), CALL_TIMEOUT).await;
+}
+
+/// Read a full `com.canonical.dbusmenu` tree (`GetLayout(0, -1, [])`) into [`Entry`] rows.
+pub(crate) async fn read_dbusmenu(bus: &Connection, bus_name: &str, path: &str) -> Option<Vec<Entry>> {
+    let target = (bus_name, path, MENU, "GetLayout");
+    let reply = dbus::call(bus, target, &(0_i32, -1_i32, Vec::<String>::new()), CALL_TIMEOUT).await;
+    // The reply is (u(ia{sv}av)): a revision and the layout's structure, read as it comes (not as a variant).
+    let body = reply.ok().map(|reply| reply.body());
+    let reply = body.as_ref().and_then(|body| body.deserialize::<Structure<'_>>().ok());
+    let entries = reply.as_ref().and_then(|reply| reply.fields().get(1)).map(entries);
+    if entries.is_none() {
+        crate::log::warn("the tray item's menu could not be read");
+    }
+    entries
+}
+
+/// Send a `com.canonical.dbusmenu` `Event` (`"clicked"`, `"opened"`, `"closed"`).
+pub(crate) fn dbusmenu_event(bus: &Connection, bus_name: &str, path: &str, item_id: i32, kind: &str) {
+    let (bus, name, path) = (bus.clone(), bus_name.to_owned(), path.to_owned());
+    let body = (item_id, kind.to_owned(), Value::from(0_i32), 0_u32);
+    dbus::spawn(async move {
+        let _ = dbus::call(&bus, (&name, &path, MENU, "Event"), &body, CALL_TIMEOUT).await;
+    });
 }
 
 fn props_of(value: &Value<'_>) -> HashMap<String, Value<'static>> {

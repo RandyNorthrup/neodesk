@@ -1143,6 +1143,7 @@ dependencies = [
 name = "neodesk"
 version = "0.1.0"
 dependencies = [
+ "gio",
  "neodesk-core",
  "serde_json",
  "tempfile",

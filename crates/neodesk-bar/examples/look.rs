@@ -82,6 +82,7 @@ fn show_bar(shot: PathBuf) -> u8 {
         previews: None,
         flyout: None,
         close_flyout: None,
+        toggle_menubar: None,
         browse: Rc::new(Browse::default()),
     };
     let bar = Bar::new(&monitor, &connector, &wiring);
@@ -173,6 +174,7 @@ fn show_icons(folder: PathBuf) -> u8 {
         previews: None,
         flyout: None,
         close_flyout: None,
+        toggle_menubar: None,
         browse: Rc::new(Browse::default()),
     };
     let bar = Bar::new(&monitor, &connector, &wiring);

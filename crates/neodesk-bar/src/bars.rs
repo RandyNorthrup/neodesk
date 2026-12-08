@@ -24,6 +24,7 @@ use crate::flyouts::frame::{Anchor, Menu};
 use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::notifications::NotificationsFlyout;
 use crate::flyouts::sound::SoundFlyout;
+use crate::menubar::{self, MenuBarManager};
 use crate::nm::{self, Event, Nm};
 use crate::notifications::Notifications;
 use crate::power::Power;
@@ -139,6 +140,8 @@ struct Inner {
     recording: Recording,
     /// Live macOS-style microphone / camera privacy dots, on every bar.
     privacy: PrivacyIndicators,
+    /// Slide-out App Menu Bar Tray manager (manual toggle via open bar space or Super+Alt+M).
+    menubar: MenuBarManager,
 }
 
 /// Keeps one bar on every monitor and all of them up to date.
@@ -208,7 +211,7 @@ impl Bars {
             volume: RefCell::new(None),
             power: Power::new(system_bus.clone()),
             notifications: Notifications::new(session_bus.clone()),
-            keep_awake: KeepAwake::new(session_bus, awake_state, awake_lid),
+            keep_awake: KeepAwake::new(session_bus.clone(), awake_state, awake_lid),
             flyout: RefCell::new(None),
             flyout_item: RefCell::new(None),
             wiring: RefCell::new(None),
@@ -220,9 +223,19 @@ impl Bars {
                 xdg.as_ref().and_then(|x| x.socket(neodesk_core::ipc::WARM_SOCKET).ok()),
             ),
             privacy: PrivacyIndicators::new(),
+            menubar: MenuBarManager::start(session_bus),
         }));
         crate::theming::install(display, "bar-recording", recording::CSS, crate::theming::ABOVE_APPLICATION);
         crate::theming::install(display, "bar-privacy", privacy::CSS, crate::theming::ABOVE_APPLICATION);
+        crate::theming::install(display, "bar-menubar", menubar::CSS, crate::theming::ABOVE_APPLICATION);
+        let weak_mb = Rc::downgrade(&bars.0);
+        bars.0.menubar.on_state_changed(move |available, open| {
+            if let Some(inner) = weak_mb.upgrade() {
+                for bar in inner.bars.borrow().values() {
+                    bar.set_menubar_indicator(available, open);
+                }
+            }
+        });
         let weak = Rc::downgrade(&bars.0);
         let volume = Audio::new(Rc::new(move || {
             if let Some(inner) = weak.upgrade() {
@@ -260,6 +273,20 @@ impl Bars {
                 }),
                 &sources::WORKSPACE_EVENTS,
             );
+            let weak_focus = Rc::downgrade(&self.0);
+            hyprland.watch(
+                Rc::new(move || {
+                    if let Some(inner) = weak_focus.upgrade()
+                        && let Some(hypr) = inner.hyprland.as_ref()
+                    {
+                        let (app_id, xid) = read_active_window(hypr);
+                        inner.menubar.set_focus(app_id, xid);
+                    }
+                }),
+                &["activewindow", "activewindowv2", "closewindow"],
+            );
+            let (app_id, xid) = read_active_window(hyprland);
+            self.0.menubar.set_focus(app_id, xid);
         }
         let weak = Rc::downgrade(&self.0);
         sources::watch_minutes(Rc::new(move || {
@@ -337,6 +364,14 @@ impl Bars {
                     }
                 }
             })),
+            toggle_menubar: Some(Rc::new({
+                let weak = Rc::downgrade(&self.0);
+                move || {
+                    if let Some(inner) = weak.upgrade() {
+                        let _ = inner.menubar.toggle();
+                    }
+                }
+            })),
             browse: Rc::new(Browse::default()),
         }
     }
@@ -411,11 +446,13 @@ impl Bars {
         let gone: Vec<String> =
             self.0.bars.borrow().keys().filter(|name| !present.contains_key(*name)).cloned().collect();
         for name in gone {
+            self.0.menubar.detach_monitor(&name);
             if let Some(bar) = self.0.bars.borrow_mut().remove(&name) {
                 bar.close();
             }
         }
         let Some(wiring) = self.0.wiring.borrow().clone() else { return };
+        let (menu_avail, menu_open) = self.0.menubar.state();
         for name in order {
             if self.0.bars.borrow().contains_key(&name) {
                 continue;
@@ -423,12 +460,14 @@ impl Bars {
             let Some(monitor) = present.get(&name) else { continue };
             let bar = Bar::new(monitor, &name, &wiring);
             bar.update(&self.0.state.borrow());
+            bar.set_menubar_indicator(menu_avail, menu_open);
             if let Some(right) = bar.tray().parent().and_downcast::<gtk4::Box>() {
                 self.0.privacy.attach(&right);
                 self.0.recording.attach(&right); // first on the right, as macOS shows it
             }
             self.0.tray.widgets(bar.tray());
             bar.show();
+            self.0.menubar.attach_monitor(&name, monitor);
             self.0.bars.borrow_mut().insert(name, bar);
         }
     }
@@ -553,4 +592,21 @@ fn read_workspaces(hyprland: &Hyprland, previous: &Workspaces) -> Workspaces {
             if err.io { Workspaces::default() } else { previous.clone() }
         }
     }
+}
+
+/// Active window class and optional X11 window ID from `j/activewindow` (called only on focus events).
+fn read_active_window(hyprland: &Hyprland) -> (Option<String>, Option<u32>) {
+    let Ok(raw) = hyprland.request("j/activewindow") else {
+        return (None, None);
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (None, None);
+    };
+    let class = val.get("class").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
+    let xid = val
+        .get("address")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.strip_prefix("0x"))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok());
+    (class, xid)
 }
