@@ -29,6 +29,7 @@ use crate::disk::{InstallTarget, TargetKind, build_partition_plan, low_battery_w
 use crate::engine::{WorkerCommand, start_background_install, validate_account_plan};
 use crate::hardware::CURATED_BUNDLES;
 use crate::live::ExtraUser;
+use crate::showcase::{AUTO_ADVANCE_SECS, SHOWCASE_SLIDES, ShowcaseSlide, next_slide_index, prev_slide_index};
 
 /// Centred glass sheet default width (matches Settings' floating overlay scale).
 pub const SHEET_WIDTH_PX: i32 = 920;
@@ -254,6 +255,45 @@ scrolledwindow.inst-scroll scrollbar slider {
 scrolledwindow.inst-scroll scrollbar slider:hover {
   background: rgba(205, 171, 126, 0.58);
 }
+.inst-showcase-card {
+  background: linear-gradient(155deg, rgba(74, 62, 44, 0.40), rgba(30, 25, 18, 0.72));
+  border: 1px solid rgba(205, 171, 126, 0.34);
+  border-radius: 18px;
+  padding: 26px 32px;
+}
+.inst-showcase-icon {
+  min-width: 70px;
+  min-height: 70px;
+  border-radius: 999px;
+  background: rgba(205, 171, 126, 0.16);
+  border: 1px solid rgba(205, 171, 126, 0.46);
+  color: #cdab7e;
+}
+.inst-showcase-title {
+  font-size: 18.5pt;
+  font-weight: 700;
+  color: #f8f1e6;
+}
+.inst-showcase-body {
+  font-size: 10.5pt;
+  color: rgba(236, 220, 195, 0.86);
+}
+.neodesk-glass button.inst-dot {
+  min-width: 8px;
+  min-height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(205, 171, 126, 0.28);
+  box-shadow: none;
+}
+.neodesk-glass button.inst-dot:hover {
+  background: rgba(205, 171, 126, 0.55);
+}
+.neodesk-glass button.inst-dot.active {
+  min-width: 24px;
+  background: #cdab7e;
+}
 ";
 
 /// Render the combined canonical Sand theme glass CSS and installer overlay styles.
@@ -295,6 +335,7 @@ struct InstallerState {
     recovery_code_lbl: gtk::Label,
     recovery_saved_lbl: gtk::Label,
     done_note_lbl: gtk::Label,
+    showcase_continue_btn: gtk::Button,
     demo_mode: bool,
     demo_recovery_root: Option<PathBuf>,
 }
@@ -437,6 +478,12 @@ fn build_installer_state(
     let recovery_saved_lbl =
         gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["inst-sub"]).build();
     let done_note_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["inst-sub"]).build();
+    let showcase_continue_btn = gtk::Button::builder()
+        .label("Continue to Ready Screen")
+        .halign(gtk::Align::End)
+        .visible(false)
+        .css_classes(["inst-primary"])
+        .build();
 
     Rc::new(InstallerState {
         window: window.clone(),
@@ -454,6 +501,7 @@ fn build_installer_state(
         recovery_code_lbl,
         recovery_saved_lbl,
         done_note_lbl,
+        showcase_continue_btn,
         demo_mode: opts.demo_mode,
         demo_recovery_root: opts.demo_recovery_root,
     })
@@ -492,6 +540,7 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
     stack.add_named(&build_disk_screen(&state), Some("disk"));
     stack.add_named(&build_optional_software_screen(&state), Some("apps"));
     stack.add_named(&build_account_screen(&state), Some("account"));
+    stack.add_named(&build_showcase_screen(&state), Some("showcase"));
     stack.add_named(&build_done_screen(&state), Some("done"));
     stack.set_visible_child_name("disk");
 
@@ -514,6 +563,7 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
         let (title, show_progress) = match name.as_deref() {
             Some("apps") => ("Step 2 of 3 · Optional Software", true),
             Some("account") => ("Step 3 of 3 · Accounts", true),
+            Some("showcase") => ("Installing NeoDesk OS", true),
             Some("done") => ("Complete", false),
             _ => ("Step 1 of 3 · Storage", false),
         };
@@ -727,7 +777,14 @@ fn begin_install_now(state: &Rc<InstallerState>) {
                     "All mandatory components, gaming optimizations, and CNSA 2.0 Post-Quantum TLS/SSH defaults are active.".to_owned()
                 };
                 st_poll.done_note_lbl.set_label(&note);
-                st_poll.stack.set_visible_child_name("done");
+                if st_poll.demo_mode {
+                    st_poll.progress_lbl.set_label(
+                        "Preview install complete — browse the NeoDesk OS showcase or click Continue when ready.",
+                    );
+                    st_poll.showcase_continue_btn.set_visible(true);
+                } else {
+                    st_poll.stack.set_visible_child_name("done");
+                }
                 return glib::ControlFlow::Break;
             }
         }
@@ -1141,6 +1198,7 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
             });
             e_ref.set_visible(false);
             btn.set_sensitive(false);
+            st.stack.set_visible_child_name("showcase");
         }
     });
 
@@ -1155,6 +1213,159 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
     actions.append(&finish_btn);
     outer.append(&actions);
     outer
+}
+
+fn build_showcase_slide_widget(slide: &ShowcaseSlide, idx: usize, total: usize) -> gtk::Box {
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(14)
+        .halign(gtk::Align::Fill)
+        .valign(gtk::Align::Center)
+        .css_classes(["inst-showcase-card"])
+        .build();
+
+    card.append(
+        &gtk::Label::builder()
+            .label(format!("{}  ·  {} OF {total}", slide.category, idx + 1))
+            .halign(gtk::Align::Center)
+            .css_classes(["inst-brand"])
+            .build(),
+    );
+
+    let icon_wrap = gtk::Box::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .css_classes(["inst-showcase-icon"])
+        .build();
+    let icon = gtk::Image::builder()
+        .icon_name(slide.icon_name)
+        .pixel_size(34)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    icon_wrap.append(&icon);
+    card.append(&icon_wrap);
+
+    card.append(
+        &gtk::Label::builder()
+            .label(slide.title)
+            .halign(gtk::Align::Center)
+            .justify(gtk::Justification::Center)
+            .wrap(true)
+            .css_classes(["inst-showcase-title"])
+            .build(),
+    );
+    card.append(
+        &gtk::Label::builder()
+            .label(slide.body)
+            .halign(gtk::Align::Center)
+            .justify(gtk::Justification::Center)
+            .max_width_chars(64)
+            .wrap(true)
+            .css_classes(["inst-showcase-body"])
+            .build(),
+    );
+
+    let badges =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Center).build();
+    for highlight in slide.highlights {
+        badges.append(&gtk::Label::builder().label(highlight).css_classes(["inst-pill"]).build());
+    }
+    card.append(&badges);
+    card
+}
+
+fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
+    let page =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(14).css_classes(["inst-page"]).build();
+
+    let total = SHOWCASE_SLIDES.len();
+    let slide_stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::SlideLeftRight)
+        .transition_duration(260)
+        .vhomogeneous(true)
+        .build();
+    for (idx, slide) in SHOWCASE_SLIDES.iter().enumerate() {
+        slide_stack.add_named(&build_showcase_slide_widget(slide, idx, total), Some(&format!("slide-{idx}")));
+    }
+    slide_stack.set_visible_child_name("slide-0");
+    page.append(&slide_stack);
+
+    let current = Rc::new(Cell::new(0_usize));
+    let dots: Rc<RefCell<Vec<gtk::Button>>> = Rc::new(RefCell::new(Vec::with_capacity(total)));
+    let apply_slide: Rc<dyn Fn(usize)> = Rc::new({
+        let cur = Rc::clone(&current);
+        let stack_ref = slide_stack.clone();
+        let dots_ref = Rc::clone(&dots);
+        move |target_idx: usize| {
+            let idx = target_idx % total.max(1);
+            cur.set(idx);
+            stack_ref.set_visible_child_name(&format!("slide-{idx}"));
+            for (i, dot) in dots_ref.borrow().iter().enumerate() {
+                if i == idx {
+                    dot.add_css_class("active");
+                } else {
+                    dot.remove_css_class("active");
+                }
+            }
+        }
+    });
+
+    let nav = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let prev_btn = gtk::Button::builder().label("Previous").css_classes(["inst-secondary"]).build();
+    let next_btn = gtk::Button::builder().label("Next").css_classes(["inst-secondary"]).build();
+    let dot_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .build();
+
+    for idx in 0..total {
+        let dot = gtk::Button::builder().valign(gtk::Align::Center).css_classes(["inst-dot"]).build();
+        dot.update_property(&[gtk::accessible::Property::Label(&format!("Slide {}", idx + 1))]);
+        if idx == 0 {
+            dot.add_css_class("active");
+        }
+        let go = Rc::clone(&apply_slide);
+        dot.connect_clicked(move |_| go(idx));
+        dots.borrow_mut().push(dot.clone());
+        dot_row.append(&dot);
+    }
+
+    let cur_prev = Rc::clone(&current);
+    let go_prev = Rc::clone(&apply_slide);
+    prev_btn.connect_clicked(move |_| go_prev(prev_slide_index(cur_prev.get(), total)));
+
+    let cur_next = Rc::clone(&current);
+    let go_next = Rc::clone(&apply_slide);
+    next_btn.connect_clicked(move |_| go_next(next_slide_index(cur_next.get(), total)));
+
+    nav.append(&prev_btn);
+    nav.append(&dot_row);
+    nav.append(&next_btn);
+    page.append(&nav);
+
+    let st_done = Rc::clone(state);
+    state.showcase_continue_btn.connect_clicked(move |_| {
+        st_done.stack.set_visible_child_name("done");
+    });
+    page.append(&state.showcase_continue_btn);
+
+    let outer_stack = state.stack.clone();
+    let cur_auto = Rc::clone(&current);
+    let go_auto = Rc::clone(&apply_slide);
+    glib::timeout_add_seconds_local(u32::try_from(AUTO_ADVANCE_SECS).unwrap_or(6), move || {
+        if outer_stack.visible_child_name().as_deref() == Some("showcase") {
+            go_auto(next_slide_index(cur_auto.get(), total));
+        }
+        glib::ControlFlow::Continue
+    });
+
+    page
 }
 
 fn build_done_screen(state: &Rc<InstallerState>) -> gtk::Box {
