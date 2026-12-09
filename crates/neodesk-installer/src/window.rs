@@ -1213,7 +1213,7 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
     outer
 }
 
-fn build_showcase_slide_widget(slide: &ShowcaseSlide, idx: usize, total: usize) -> gtk::Box {
+fn build_showcase_slide_widget(slide: &ShowcaseSlide) -> gtk::Box {
     let card = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(20)
@@ -1253,11 +1253,7 @@ fn build_showcase_slide_widget(slide: &ShowcaseSlide, idx: usize, total: usize) 
     let eyebrow = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
     eyebrow.append(&gtk::Image::builder().icon_name(slide.icon_name).pixel_size(16).build());
     eyebrow.append(
-        &gtk::Label::builder()
-            .label(format!("{}  ·  {} OF {total}", slide.category, idx + 1))
-            .halign(gtk::Align::Start)
-            .css_classes(["inst-brand"])
-            .build(),
+        &gtk::Label::builder().label(slide.category).halign(gtk::Align::Start).css_classes(["inst-brand"]).build(),
     );
     copy_col.append(&eyebrow);
 
@@ -1306,7 +1302,7 @@ fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
         .vhomogeneous(true)
         .build();
     for (idx, slide) in SHOWCASE_SLIDES.iter().enumerate() {
-        slide_stack.add_named(&build_showcase_slide_widget(slide, idx, total), Some(&format!("slide-{idx}")));
+        slide_stack.add_named(&build_showcase_slide_widget(slide), Some(&format!("slide-{idx}")));
     }
     slide_stack.set_visible_child_name("slide-0");
     page.append(&slide_stack);
