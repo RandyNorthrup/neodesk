@@ -11,8 +11,10 @@ def _healthy_results(gamemode_p95_us: float = 50.0, compat_caps_p50_ms: float = 
             "version_ms": {"p50": 4.0},
             "config_check_ms": {"p50": 8.0},
             "compat_caps_ms": {"p50": compat_caps_p50_ms},
+            "compat_recipes_ms": {"p50": 8.0},
             "theme_list_ms": {"p50": 8.0},
         },
+        "indexer": {"status_ms": {"p50": 9.0}},
         "compositor": {
             "startup_ms": 10.0,
             "ping_us": {"p95": 60.0},

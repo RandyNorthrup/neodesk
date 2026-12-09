@@ -3,9 +3,9 @@
 vt = 1
 
 [initial_session]
-command = "/usr/bin/neodesk-comp --auto --exec /usr/bin/neodesk-installer"
+command = "/usr/bin/neodesk-comp --auto --exec /usr/bin/sudo -E /usr/bin/neodesk-installer"
 user = "live"
 
 [default_session]
-command = "/usr/bin/neodesk-comp --auto --exec /usr/bin/neodesk-installer"
+command = "/usr/bin/neodesk-comp --auto --exec /usr/bin/sudo -E /usr/bin/neodesk-installer"
 user = "live"

@@ -43,7 +43,9 @@ BUDGETS: dict[str, float] = {
     "cli_version_p50_ms": 12.0,
     "cli_config_check_p50_ms": 18.0,
     "cli_compat_caps_p50_ms": 15.0,
+    "cli_compat_recipes_p50_ms": 15.0,
     "cli_theme_list_p50_ms": 18.0,
+    "indexer_status_p50_ms": 20.0,
     "comp_startup_ms": 100.0,
     "comp_ipc_ping_p95_us": 250.0,
     "comp_ipc_workspace_switch_p95_us": 250.0,
@@ -72,14 +74,24 @@ def _stats(samples: list[float], scale: float, digits: int = 2) -> dict[str, flo
     }
 
 
-def _time_command(argv: list[str], runs: int) -> dict[str, float]:
+def _time_command(
+    argv: list[str],
+    runs: int,
+    allowed_codes: frozenset[int] = frozenset({0}),
+) -> dict[str, float]:
     # Warm OS page cache and CPU P-state before measuring steady-state CLI cold starts.
     for _ in range(3):
-        subprocess.run(argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)  # noqa: S603
+        res = subprocess.run(argv, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)  # noqa: S603
+        if res.returncode not in allowed_codes:
+            msg = f"{argv!r} exited with {res.returncode} (allowed: {sorted(allowed_codes)})"
+            raise RuntimeError(msg)
     samples: list[float] = []
     for _ in range(runs):
         t0 = time.perf_counter()
-        subprocess.run(argv, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)  # noqa: S603
+        res = subprocess.run(argv, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)  # noqa: S603
+        if res.returncode not in allowed_codes:
+            msg = f"{argv!r} exited with {res.returncode} (allowed: {sorted(allowed_codes)})"
+            raise RuntimeError(msg)
         samples.append(time.perf_counter() - t0)
     return _stats(samples, MS_PER_S)
 
@@ -242,11 +254,14 @@ def check_budgets(results: dict[str, object]) -> list[str]:
     compat = _mapping(results, "compat")
     installer = _mapping(results, "installer")
     explorer = _mapping(results, "explorer")
+    indexer = _mapping(results, "indexer")
     observed: dict[str, float] = {
         "cli_version_p50_ms": _number(_mapping(cli, "version_ms"), "p50"),
         "cli_config_check_p50_ms": _number(_mapping(cli, "config_check_ms"), "p50"),
         "cli_compat_caps_p50_ms": _number(_mapping(cli, "compat_caps_ms"), "p50"),
+        "cli_compat_recipes_p50_ms": _number(_mapping(cli, "compat_recipes_ms"), "p50"),
         "cli_theme_list_p50_ms": _number(_mapping(cli, "theme_list_ms"), "p50"),
+        "indexer_status_p50_ms": _number(_mapping(indexer, "status_ms"), "p50"),
         "comp_startup_ms": _number(comp, "startup_ms"),
         "comp_ipc_ping_p95_us": _number(_mapping(comp, "ping_us"), "p95"),
         "comp_ipc_workspace_switch_p95_us": _number(_mapping(comp, "workspace_switch_us"), "p95"),
@@ -277,10 +292,11 @@ def main() -> int:
     neodesk = _resolve_binary("neodesk", args.release_dir)
     comp = _resolve_binary("neodesk-comp", args.release_dir)
     installer = _resolve_binary("neodesk-installer", args.release_dir)
+    indexer = _resolve_binary("neodesk-indexer", args.release_dir)
 
     with tempfile.TemporaryDirectory(prefix="neodesk-os-bench-") as tmp_str:
         tmp = Path(tmp_str)
-        sample_pe = tmp / "GameLauncher.exe"
+        sample_pe = tmp / "Ableton_Live_12_Suite_Installer.exe"
         _make_sample_pe(sample_pe)
 
         results: dict[str, object] = {
@@ -288,7 +304,11 @@ def main() -> int:
                 "version_ms": _time_command([str(neodesk), "--version"], CLI_RUNS),
                 "config_check_ms": _time_command([str(neodesk), "config", "check"], CLI_RUNS),
                 "compat_caps_ms": _time_command([str(neodesk), "compat", "--caps"], CLI_RUNS),
+                "compat_recipes_ms": _time_command([str(neodesk), "compat", "--recipes"], CLI_RUNS),
                 "theme_list_ms": _time_command([str(neodesk), "theme", "list"], CLI_RUNS),
+            },
+            "indexer": {
+                "status_ms": _time_command([str(indexer), "status"], CLI_RUNS, frozenset({0, 3})),
             },
             "compositor": _bench_compositor(comp, tmp),
             "compat": {

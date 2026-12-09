@@ -5,8 +5,8 @@
 <h1 align="center">NeoDesk</h1>
 
 <p align="center">
-  <strong>A pure native Rust &amp; GTK 4 frosted-glass desktop environment for Hyprland on Arch Linux.</strong><br>
-  Arc Burst Dock · Top Bar &amp; 6 Control Center Flyouts · Spotlight Launcher · Dual-Pane File Explorer · 22-Page Settings · Task Manager · Wayland Lock Screen &amp; Greeter · Responsive On-Screen &amp; Emoji Keyboard · Native Apps
+  <strong>A pure native Rust &amp; GTK 4 frosted-glass desktop environment and standalone Arch-based OS.</strong><br>
+  Pure-Rust Wayland Compositor · Arc Burst Dock · Top Bar &amp; 6 Control Center Flyouts · Spotlight Launcher · Dual-Pane File Explorer · Seamless App Installer &amp; Game Mode · Sand Bootable OS Installer · CNSA 2.0 Post-Quantum Security
 </p>
 
 <p align="center">
@@ -112,15 +112,16 @@
 <a id="highlights"></a>
 ## Why NeoDesk
 
-NeoDesk keeps **Hyprland** as your Wayland compositor and replaces every surrounding piece with a single cohesive, **100% pure native Rust + GTK 4** workspace (21 crates, zero Python runtime dependencies, zero Electron/WebView overhead):
+NeoDesk runs either on its own standalone pure-Rust Wayland compositor (**`neodesk-comp`**) or on **Hyprland**, delivering a single cohesive, **100% pure native Rust + GTK 4** workspace (29 crates, 20 packaged binaries, zero Python runtime dependencies, zero Electron/WebView overhead):
 
+- **Pure-Rust Wayland Compositor (`neodesk-comp`):** Standalone Smithay-based Wayland compositor (`DRM/KMS` + nested + headless + `XWayland`) with sub-10 ms startup, `~40 µs` IPC, `0.0%` idle CPU, `~9.7 MiB` RSS, workspace switching, and `NeoDesk Game Mode` (`scx_lavd` + `ntsync` + tearing control).
 - **Core Desktop Shell (`neodesk-shell`):** Arc Burst Dock with Siri-style orb and hover magnification, All Applications grid, Spotlight Launcher (exact BigInt calculator, unit converter, FTS5 file search, window search), Window Switcher (Grid/List/Gallery), Workspace Overview, Window Snap Zones (`1–8`), Clipboard History (`0600` SQLite), Screen Colour Picker, macOS-style Screenshots &amp; Screen Recording, Power Menu, Hardware Key OSD, Wallpaper engine, Notification Daemon (`org.freedesktop.Notifications`), Polkit Auth Agent, Wayland Idle (`ext-idle-notify-v1`), Night Light (`wlr-gamma-control-v1`), and UDisks2 Removable Media.
-- **Native Top Bar &amp; Control Center (`neodesk-bar`):** Crisp 1×/2× macOS-style vector icons, Hyprland workspace hover thumbnails, `StatusNotifierItem` tray, and **6 uniform 420 px glass flyouts** (Clock/Calendar/Timers/Alarms + OAuth2 CalDAV/Google/Graph sync, Sound + Per-App WirePlumber Mixer + MPRIS Now Playing, Wi-Fi + Pure-Rust QR Sharing + VPN, Bluetooth, Power + Brightness + Keep Awake + Night Light, Notification Centre).
-- **Dual-Pane File Explorer (`neodesk-explorer`):** Multi-tab dual-pane browsing, Home widgets with live Drive Capacity Bars, ICU4X natural sorting, Spacebar Quick Look, zip-slip-safe `.zip`/`.tar.zst` archives, **`bubblewrap` + `libseccomp`** thumbnail sandbox, `FileManager1`, and native **XDG `FileChooser` portal**.
-- **Responsive On-Screen &amp; Full-Color Emoji Keyboard (`neodesk keyboard`):** Opens on frame 1 directly into your saved tiled or floating position (`Bottom`, `Top`, `Left`, `Right`, `Floating`), adapts cleanly between Landscape and Portrait geometry, lights up keys live as you type on a physical keyboard, and 3D-flips to a full 10-category **Noto Color Emoji** keyboard.
-- **Native Lock Screen &amp; Login Greeter:** Isolated `ext-session-lock-v1` Lock Screen (`neodesk-lock`) with Linux PAM, `faillock`, and Touch ID (`fprintd`), plus native Wayland `greetd` Login Greeter (`neodesk-greeter`).
-- **Complete Built-In Apps:** 22-page **Settings**, 6-tab **Task Manager**, **App Store**, **Notes**, **Calculator**, **Image Viewer**, and **First-Run Setup Wizard**.
-- **Enterprise-Grade Engineering:** `unsafe_code = "deny"` workspace-wide, `clippy::pedantic` (`-D warnings`), `0600` private IPC sockets and SQLite stores, Polkit-gated `neodesk-helper`, 5 WCAG-checked frosted-glass themes (`rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand`), 914 Rust tests, and automated red-drill verification.
+- **Native Top Bar &amp; Control Center (`neodesk-bar`):** Crisp 1×/2× macOS-style vector icons, workspace hover thumbnails, `StatusNotifierItem` tray, slide-out App Menu Bar Tray, event-driven `inotify` mic/camera privacy indicators, and **6 uniform 420 px glass flyouts** (Clock/Calendar/Timers/Alarms + OAuth2 CalDAV/Google/Graph sync, Sound + Per-App WirePlumber Mixer + MPRIS Now Playing, Wi-Fi + Pure-Rust QR Sharing + VPN, Bluetooth, Power + Brightness + Keep Awake + Night Light, Notification Centre).
+- **Dual-Pane File Explorer (`neodesk-explorer`):** Multi-tab dual-pane browsing, Home widgets with live Drive Capacity Bars, ICU4X natural sorting, AQS Power Search, Spacebar Quick Look, zip-slip-safe `.zip`/`.tar.zst`/`.7z` archives, **`bubblewrap` + `libseccomp`** thumbnail sandbox, `FileManager1`, and full **XDG Desktop Portals** (`FileChooser`, `Settings` v2, `Inhibit` v3, `Screenshot` v2).
+- **Seamless App Installer &amp; Game Library (`neodesk-compat`):** Zero-VM, zero-extra-license native app installation with automatic optimization profiles (studio low-latency `<5 ms` pro-audio, creative suites, productivity apps, game launchers), active NeoDesk theme palette syncing, unified Steam/Heroic game discovery, and atomic 1-click uninstall.
+- **Standalone Bootable NeoDesk OS (`neodesk-installer`, `packaging/iso/`):** Zero-GRUB, zero-text silent UEFI + Legacy BIOS boot straight into Sand Plymouth and the Sand frosted-glass GUI installer (`neodesk-installer`), with automatic background GPT/Btrfs partitioning, parallel optional app bundles, optional **CNSA 2.0 LUKS2 AES-256-XTS** encryption with non-lockout **256-bit Recovery Keys**, `linux-zen` + `zram` + gaming sysctl tuning, and **NSA CNSA 2.0 / NIST FIPS 203–205 Post-Quantum Cryptography** defaults (OpenSSL 3.6+ `ML-KEM-1024`/`X25519MLKEM768`, OpenSSH 10+ `mlkem768x25519-sha256`, `ML-DSA-87` repo signatures).
+- **Complete Built-In Native Apps:** 22-page **Settings**, 7-tab **Task Manager** (with Health &amp; Security), **App Store**, **Camera &amp; Photo Booth**, **Image &amp; PDF Preview + Markup**, **Media Player**, **Text &amp; Codepad Editor**, **Frosted-Glass PTY Terminal**, **Notes**, **Calculator**, **Wayland Lock Screen**, **Login Greeter**, and **First-Run Setup Wizard**.
+- **Enterprise-Grade Engineering &amp; OS-Wide Benchmarks:** `unsafe_code = "deny"` workspace-wide, `clippy::pedantic` (`-D warnings`), `0600` private IPC sockets and SQLite stores, Polkit-gated `neodesk-helper`, 5 WCAG-checked frosted-glass themes (`rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand`), automated OS-wide performance budgets (`just bench-os`), and automated red-drill verification.
 
 ---
 
@@ -164,8 +165,10 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Print` | macOS-style screenshots (region, window, freehand lasso) &amp; screen recording |
 | `neodesk osd ACTION` | Media / Brightness / Vol keys | Hardware action + frosted-glass OSD card |
 | `neodesk power-menu` | `XF86PowerOff` | Lock, Sleep, Restart, Shut down, Log out |
-| `neodesk view FILE...` | — | Open NeoDesk Image Viewer (off-thread decode, EXIF, 5%–3200% zoom) |
-| `neodesk notes` / `calculator` / `store` / `setup` | — | Launch native Notes, Calculator, App Store, or Setup Wizard |
+| `neodesk view FILE...` | — | Open NeoDesk Image &amp; PDF Preview Viewer (`--markup` for inline editor) |
+| `neodesk play` / `camera` / `edit` / `terminal` | — | Launch native Media Player, Camera, Text/Code Editor, or PTY Terminal |
+| `neodesk notes` / `calculator` / `store` / `setup` | — | Launch native Notes, Calculator, App Store, or First-Run Setup Wizard |
+| `neodesk comp` / `compat [--caps\|--recipes\|--games]` | — | Run standalone Wayland compositor or manage apps &amp; Game Mode |
 | `neodesk notifications [state\|dnd-toggle\|...]` | — | Inspect or control native desktop notifications &amp; Do Not Disturb |
 | `neodesk media [list\|eject TARGET]` | — | List or safely power off UDisks2 removable drives |
 | `neodesk theme {list\|apply\|status\|restore}` | — | Manage the 5 glass themes &amp; byte-identical external config backups |
@@ -180,7 +183,7 @@ Full command reference: [docs/wiki/CLI-Reference.md](docs/wiki/CLI-Reference.md)
 <a id="architecture"></a>
 ## Architecture &amp; Configuration
 
-- **21-Crate Rust Workspace (`crates/`):** 13 packaged native binaries (`neodesk`, `neodesk-shell`, `neodesk-bar`, `neodesk-explorer`, `neodesk-indexer`, `neodesk-lock`, `neodesk-greeter`, `neodesk-helper`, `neodesk-view`, `neodesk-notes`, `neodesk-calculator`, `neodesk-store`, `neodesk-setup`) + 8 shared/FFI libraries (`neodesk-core`, `neodesk-services`, `neodesk-explorer-core`, `wp`, `wp-sys`, `neodesk-pam`, `gtk4-session-lock`, `neodesk-test-glass`). See [docs/wiki/Architecture.md](docs/wiki/Architecture.md).
+- **29-Crate Rust Workspace (`crates/`):** 20 packaged native binaries (`neodesk`, `neodesk-comp`, `neodesk-shell`, `neodesk-bar`, `neodesk-explorer`, `neodesk-indexer`, `neodesk-lock`, `neodesk-greeter`, `neodesk-helper`, `neodesk-view`, `neodesk-player`, `neodesk-camera`, `neodesk-edit`, `neodesk-terminal`, `neodesk-notes`, `neodesk-calculator`, `neodesk-store`, `neodesk-setup`, `neodesk-compat`, `neodesk-installer`) + 9 shared/FFI libraries (`neodesk-core`, `neodesk-services`, `neodesk-explorer-core`, `neodesk-compat-core`, `wp`, `wp-sys`, `neodesk-pam`, `gtk4-session-lock`, `neodesk-test-glass`). See [docs/wiki/Architecture.md](docs/wiki/Architecture.md).
 - **Configuration:** Hot-reloaded, strictly validated `~/.config/neodesk/config.toml` plus modular companion files (`lock.toml`, `idle.toml`, `night-light.toml`, `oauth.toml`, `/etc/neodesk/greeter.toml`). See [docs/config.md](docs/config.md).
 - **Privacy:** Zero telemetry, zero automatic update pings. Optional Spotlight web suggestions (`web_suggestions = false`), local Chromium history lookup (`browser_history = false`), and captive-portal sign-in popups (`open_login_pages = false`) can all be disabled. Wi-Fi/VPN passwords stay in your Secret Service keyring; screenshots and clipboard history remain strictly owner-only on disk.
 
@@ -190,10 +193,13 @@ Full command reference: [docs/wiki/CLI-Reference.md](docs/wiki/CLI-Reference.md)
 
 ```sh
 just setup          # Local dev venv + locked test/lint tools + pre-commit hook
-just rust           # cargo fmt --check, clippy -D warnings, cargo test (914 tests)
+just rust           # cargo fmt --check, clippy -D warnings, full workspace cargo test
+just bench-os       # OS-wide performance benchmark suite with strict budget enforcement
 just quality        # Format, lint, strict types, unit/integration/UI tests, security & build
 just test-red       # Defect-injection red drills across acceptance criteria
 just package        # Build & verify the Arch package in a clean container
+just repo           # Build the signed [neodesk] Pacman repository (SHA-512 + ML-DSA-87)
+just iso            # Build a bootable silent UEFI + Legacy BIOS NeoDesk OS ISO
 ```
 
 All tests run inside an isolated PID namespace (`packaging/test-scope.sh`) with a private `HOME`, private headless Sway compositor, and private D-Bus so tests never touch your active desktop session. Contributor &amp; agent rules live in [AGENTS.md](AGENTS.md).

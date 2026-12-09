@@ -244,6 +244,30 @@ pub fn load_manifest(prefix_path: &Path) -> std::io::Result<AppManifest> {
     toml::from_str(&raw).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
 }
 
+/// Re-sync `neodesk.reg` for every installed application under `dirs` so switching NeoDesk themes
+/// immediately updates installed app palettes on their next launch.
+#[must_use]
+pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -> usize {
+    let root = prefixes_root(dirs);
+    let Ok(entries) = fs::read_dir(root) else {
+        return 0;
+    };
+    let palette = Win32Palette::from_theme(theme);
+    let mut updated = 0;
+    for entry in entries.flatten() {
+        let pfx = entry.path();
+        if pfx.is_dir()
+            && let Ok(manifest) = load_manifest(&pfx)
+        {
+            let reg = render_registry_patch(manifest.driver, Some(palette));
+            if fs::write(pfx.join("neodesk.reg"), reg).is_ok() {
+                updated += 1;
+            }
+        }
+    }
+    updated
+}
+
 /// Atomically uninstall an isolated Windows app: deletes its tracked `.desktop` file, extracted icon,
 /// and entire isolated prefix folder with zero leftover clutter.
 ///
@@ -351,5 +375,37 @@ mod tests {
         assert_ne!(sand.highlight, rose.highlight);
         assert_ne!(sand.highlight, forest.highlight);
         assert_ne!(rose.window_bg, forest.window_bg);
+    }
+
+    #[test]
+    fn sync_installed_app_palettes_updates_every_prefix_reg_on_theme_switch() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().to_path_buf(),
+            config_home: tmp.path().join("config"),
+            data_home: tmp.path().join("data"),
+            state_home: tmp.path().join("state"),
+            cache_home: tmp.path().join("cache"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+        let pfx = prefix_dir(&dirs, "studio-app");
+        let manifest = AppManifest {
+            app_id: "studio-app".to_owned(),
+            name: "Studio App".to_owned(),
+            executable: "studio.exe".to_owned(),
+            args: Vec::new(),
+            engine: WindowsEngine::Wine11,
+            driver: GraphicsDriver::Wayland,
+            dll_overrides: BTreeMap::new(),
+            desktop_entry: None,
+            icon_path: None,
+        };
+        save_manifest(&pfx, &manifest).expect("save manifest");
+
+        let forest = theme_model::builtin("forest-green").expect("forest-green");
+        assert_eq!(sync_installed_app_palettes(&dirs, &forest), 1);
+        let reg = fs::read_to_string(pfx.join("neodesk.reg")).expect("read reg");
+        let expected_hi = format!("\"Hilight\"=\"{} {} {}\"", forest.accent.r, forest.accent.g, forest.accent.b);
+        assert!(reg.contains(&expected_hi), "missing active theme accent in reg:\n{reg}");
     }
 }
