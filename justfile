@@ -26,6 +26,10 @@ repo:
 iso:
     sudo packaging/iso/build-iso.sh
 
+# Run the OS-wide performance benchmark suite against release binaries and enforce budgets.
+bench-os: _tmpdir
+    {{scope}} {{venv}}/python benchmarks/bench_os.py --write-report --check
+
 # Create the development environment (system site packages give access to the distribution's PyGObject/GTK).
 setup:
     test -d .venv || uv venv --system-site-packages .venv

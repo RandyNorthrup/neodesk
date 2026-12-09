@@ -8497,6 +8497,28 @@
       "ok": true,
       "seconds": 130.5,
       "source_revision": "c9a0491d533065b505a6791c88f9b8e3b56b2c7a+uncommitted"
+    },
+    "bench-os-enforces-budgets": {
+      "name": "bench-os-enforces-budgets",
+      "claim": "OS-wide benchmark suite catches latency regressions above production budgets",
+      "path": "benchmarks/bench_os.py",
+      "command": [
+        ".venv/bin/pytest",
+        "-p",
+        "no:cacheprovider",
+        "-q",
+        "tests/unit/test_bench_os.py"
+      ],
+      "expected": "FAILED .*test_os_benchmark_budgets_pass_within_limits_and_flag_regressions",
+      "baseline_exit": 0,
+      "mutated_sha256": "70b5dbb5ebb70d1666774ebdffba173561e9fc5ed53cf5419cf7ed1df1c95b3f",
+      "mutated_exit": 1,
+      "observed": "FAILED tests/unit/test_bench_os.py::test_os_benchmark_budgets_pass_within_limits_and_flag_regressions",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 2.0,
+      "source_revision": "c9a0491d533065b505a6791c88f9b8e3b56b2c7a+uncommitted"
     }
   }
 }

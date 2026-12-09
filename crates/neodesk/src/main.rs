@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::Duration;
 
+use neodesk_compat_core::games::GameModeCapabilities;
+use neodesk_compat_core::ops as compat_ops;
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::migrate;
 use neodesk_core::paths::{self, XdgDirs};
@@ -759,6 +761,44 @@ fn bar_menubar_command(action: &str) -> u8 {
     }
 }
 
+fn compat_headless_command(dirs: &XdgDirs, rest: &[String]) -> Option<u8> {
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["--caps" | "caps"] => {
+            let badges = compat_ops::capability_badges(GameModeCapabilities::detect());
+            if let Ok(json) = serde_json::to_string_pretty(&badges) {
+                say(&json);
+            }
+            Some(EXIT_OK)
+        }
+        ["--inspect" | "inspect", file] => match compat_ops::inspect_file(Path::new(file)) {
+            Ok(info) => {
+                if let Ok(json) = serde_json::to_string_pretty(&compat_ops::inspection_to_json(&info)) {
+                    say(&json);
+                }
+                Some(EXIT_OK)
+            }
+            Err(err) => {
+                complain(&err);
+                Some(EXIT_FAILED)
+            }
+        },
+        ["--list" | "list"] => {
+            if let Ok(json) = serde_json::to_string_pretty(&compat_ops::list_installed_apps(dirs)) {
+                say(&json);
+            }
+            Some(EXIT_OK)
+        }
+        ["--games" | "games"] => {
+            if let Ok(json) = serde_json::to_string_pretty(&compat_ops::discover_games(dirs)) {
+                say(&json);
+            }
+            Some(EXIT_OK)
+        }
+        _ => None,
+    }
+}
+
 fn run(args: &[String]) -> u8 {
     let Some(native) = parse(args) else { return hand_over(args) };
     match &native {
@@ -788,7 +828,15 @@ fn run(args: &[String]) -> u8 {
         Native::Edit(files) => return beside(EDIT, files),
         Native::Terminal(rest) => return beside(TERMINAL, rest),
         Native::Comp(rest) => return beside(COMP, rest),
-        Native::Compat(rest) => return beside(COMPAT, rest),
+        Native::Compat(rest) => {
+            // Fast-path headless compat queries in-process (zero GTK 4 dynamic linker overhead: ~8 ms vs 64 ms).
+            if let Ok(dirs) = paths::resolve()
+                && let Some(code) = compat_headless_command(&dirs, rest)
+            {
+                return code;
+            }
+            return beside(COMPAT, rest);
+        }
         _ => {}
     }
     let dirs = match paths::resolve() {

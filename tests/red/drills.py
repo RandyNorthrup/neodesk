@@ -4074,6 +4074,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "live::tests"),
         r"live_iso_guard_refuses_host_machine_and_non_root",
     ),
+    Drill(
+        "bench-os-enforces-budgets",
+        "OS-wide benchmark suite catches latency regressions above production budgets",
+        "benchmarks/bench_os.py",
+        "        if observed[metric] > limit",
+        "        if False and observed[metric] > limit",
+        _pytest("tests/unit/test_bench_os.py"),
+        r"FAILED .*test_os_benchmark_budgets_pass_within_limits_and_flag_regressions",
+    ),
 ]
 
 

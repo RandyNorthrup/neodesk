@@ -11,5 +11,6 @@
 
 pub mod games;
 pub mod lnk;
+pub mod ops;
 pub mod pe;
 pub mod prefix;

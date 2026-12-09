@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 gio.workspace = true
+neodesk-compat-core = { path = "../neodesk-compat-core" }
 neodesk-core = { path = "../neodesk-core" }
 serde_json.workspace = true
 
