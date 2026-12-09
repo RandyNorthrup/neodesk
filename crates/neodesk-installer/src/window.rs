@@ -1242,20 +1242,13 @@ fn build_showcase_slide_widget(slide: &ShowcaseSlide) -> gtk::Box {
     }
     card.append(&shot_frame);
 
-    // Right: category icon + eyebrow, title, concise description, and feature highlight pills.
+    // Right: headline, concise description, and feature highlight pills.
     let copy_col = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(10)
+        .spacing(12)
         .valign(gtk::Align::Center)
         .hexpand(true)
         .build();
-
-    let eyebrow = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
-    eyebrow.append(&gtk::Image::builder().icon_name(slide.icon_name).pixel_size(16).build());
-    eyebrow.append(
-        &gtk::Label::builder().label(slide.category).halign(gtk::Align::Start).css_classes(["inst-brand"]).build(),
-    );
-    copy_col.append(&eyebrow);
 
     copy_col.append(
         &gtk::Label::builder()
