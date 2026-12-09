@@ -15,7 +15,7 @@ pub const AUTO_ADVANCE_SECS: u64 = 6;
 pub struct ShowcaseSlide {
     /// Short uppercase eyebrow label (e.g. `"DESKTOP"`).
     pub category: &'static str,
-    /// Standard Freedesktop symbolic icon name rendered in the Sand medallion.
+    /// Standard Freedesktop symbolic icon name rendered alongside the category label.
     pub icon_name: &'static str,
     /// Headline for the slide.
     pub title: &'static str,
@@ -23,6 +23,10 @@ pub struct ShowcaseSlide {
     pub body: &'static str,
     /// Three compact feature highlight badges rendered beneath the description.
     pub highlights: [&'static str; 3],
+    /// Embedded PNG desktop capture illustrating this feature (zero personal data).
+    pub screenshot_png: &'static [u8],
+    /// Accessible description of the screenshot.
+    pub screenshot_alt: &'static str,
 }
 
 /// Curated showcase slides introducing NeoDesk OS while installation completes.
@@ -32,35 +36,45 @@ pub const SHOWCASE_SLIDES: &[ShowcaseSlide] = &[
         icon_name: "preferences-desktop-theme-symbolic",
         title: "Meet Your Sand Frosted-Glass Desktop",
         body: "NeoDesk is built from the ground up in pure Rust and GTK 4 for instant responsiveness and 0% idle CPU. Switch between five curated frosted-glass themes anytime, and pull down the discreet App Menu Bar Tray whenever you need classic menus.",
-        highlights: ["5 Frosted-Glass Themes", "0% Idle CPU", "Manual Slide-Out Menu Bar"],
+        highlights: ["5 Frosted-Glass Themes", "0% Idle CPU", "Slide-Out Menu Bar"],
+        screenshot_png: include_bytes!("../../../docs/media/settings-appearance.png"),
+        screenshot_alt: "NeoDesk Settings showing frosted-glass themes and appearance customization",
     },
     ShowcaseSlide {
         category: "APPS & GAMES",
         icon_name: "input-gaming-symbolic",
         title: "Your Favorite Apps & Games, Effortlessly",
-        body: "Double-click installers or launch your Steam and Heroic game libraries directly from one place. Built-in automatic profiles tune Ableton Live, DaVinci Resolve, Affinity, Office, QuickBooks, and PC games while matching your active desktop theme.",
-        highlights: ["1-Click App Installers", "Steam & Heroic Unified", "Automatic Theme Matching"],
+        body: "Install curated apps or launch your Steam and Heroic libraries directly from one place. Built-in automatic profiles tune Ableton Live, DaVinci Resolve, Affinity, Office, QuickBooks, and PC games while matching your active desktop theme.",
+        highlights: ["1-Click Installers", "Steam & Heroic Unified", "Active Theme Matching"],
+        screenshot_png: include_bytes!("../../../docs/media/app-store.png"),
+        screenshot_alt: "NeoDesk App Store displaying curated apps and games in frosted glass",
     },
     ShowcaseSlide {
         category: "PERFORMANCE",
         icon_name: "utilities-system-monitor-symbolic",
         title: "Dialed to the Max Out of the Box",
-        body: "Powered by the low-latency linux-zen kernel, compressed zram memory, gaming CPU scheduling, full Vulkan graphics drivers, and sub-5 ms pro-audio realtime limits—continuously benchmarked across every core service.",
-        highlights: ["linux-zen + zram", "Pro-Audio < 5 ms Limits", "Vulkan Gaming Ready"],
+        body: "Powered by the low-latency linux-zen kernel, compressed zram memory, gaming CPU scheduling, full Vulkan graphics drivers, and sub-5 ms pro-audio realtime limits—monitored in real time with Task Manager.",
+        highlights: ["linux-zen + zram", "Pro-Audio < 5 ms", "Vulkan Gaming Ready"],
+        screenshot_png: include_bytes!("../../../docs/media/task-manager.png"),
+        screenshot_alt: "NeoDesk Task Manager showing live CPU, memory, GPU, and system health telemetry",
     },
     ShowcaseSlide {
-        category: "SECURITY",
+        category: "CONTROL & PRIVACY",
         icon_name: "security-high-symbolic",
         title: "Post-Quantum & Privacy Built In",
-        body: "Every NeoDesk install ships with NSA CNSA 2.0 / NIST FIPS 203–205 Post-Quantum TLS and SSH defaults, automatic Btrfs snapshots, hardware mic and camera privacy indicators, and optional LUKS2 encryption with non-lockout Recovery Keys.",
-        highlights: ["CNSA 2.0 Post-Quantum", "Btrfs System Snapshots", "Hardware Privacy Dots"],
+        body: "Every NeoDesk install ships with NSA CNSA 2.0 / NIST FIPS 203–205 Post-Quantum TLS and SSH defaults, quick Control Center flyouts, hardware mic and camera privacy dots, and optional LUKS2 Recovery Keys.",
+        highlights: ["CNSA 2.0 Post-Quantum", "Btrfs Snapshots", "Hardware Privacy Dots"],
+        screenshot_png: include_bytes!("../../../docs/media/control-center-flyouts.png"),
+        screenshot_alt: "NeoDesk top bar and Control Center flyouts for network, sound, and power",
     },
     ShowcaseSlide {
         category: "BUILT-IN SUITE",
         icon_name: "view-app-grid-symbolic",
         title: "Everything Included, Zero Bloat",
-        body: "Explore native File Explorer, Text Editor, Notes, Image Viewer, Camera, Calculator, App Store, Launcher, Settings, and Task Manager—all unified under one design language with instant startup.",
-        highlights: ["Pure Rust Native Apps", "Unified Search & Launcher", "Built-In Health & Snapshots"],
+        body: "Explore native File Explorer, Text Editor, Notes, Image Viewer, Camera, Calculator, App Store, Launcher, Settings, and Task Manager—all pure Rust + GTK 4 with instant startup.",
+        highlights: ["Pure Rust File Explorer", "Unified Search & Launcher", "Health & Snapshots"],
+        screenshot_png: include_bytes!("../../../docs/media/file-explorer.png"),
+        screenshot_alt: "NeoDesk native File Explorer showing sidebar pins, drives, and frosted-glass layout",
     },
 ];
 
@@ -106,6 +120,12 @@ mod tests {
             assert_ne!(slide.icon_name, "");
             assert_ne!(slide.title, "");
             assert_ne!(slide.body, "");
+            assert_ne!(slide.screenshot_alt, "");
+            assert!(
+                slide.screenshot_png.starts_with(b"\x89PNG\r\n\x1a\n"),
+                "showcase slide '{}' must embed a valid PNG capture",
+                slide.title
+            );
             for badge in slide.highlights {
                 assert_ne!(badge, "");
             }

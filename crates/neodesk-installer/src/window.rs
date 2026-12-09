@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -259,23 +259,21 @@ scrolledwindow.inst-scroll scrollbar slider:hover {
   background: linear-gradient(155deg, rgba(74, 62, 44, 0.40), rgba(30, 25, 18, 0.72));
   border: 1px solid rgba(205, 171, 126, 0.34);
   border-radius: 18px;
-  padding: 26px 32px;
+  padding: 20px 22px;
 }
-.inst-showcase-icon {
-  min-width: 70px;
-  min-height: 70px;
-  border-radius: 999px;
-  background: rgba(205, 171, 126, 0.16);
-  border: 1px solid rgba(205, 171, 126, 0.46);
-  color: #cdab7e;
+.inst-showcase-shot {
+  background: rgba(17, 14, 10, 0.78);
+  border: 1px solid rgba(205, 171, 126, 0.30);
+  border-radius: 12px;
+  padding: 6px;
 }
 .inst-showcase-title {
-  font-size: 18.5pt;
+  font-size: 16.5pt;
   font-weight: 700;
   color: #f8f1e6;
 }
 .inst-showcase-body {
-  font-size: 10.5pt;
+  font-size: 10pt;
   color: rgba(236, 220, 195, 0.86);
 }
 .neodesk-glass button.inst-dot {
@@ -1217,63 +1215,83 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
 
 fn build_showcase_slide_widget(slide: &ShowcaseSlide, idx: usize, total: usize) -> gtk::Box {
     let card = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(14)
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(20)
         .halign(gtk::Align::Fill)
         .valign(gtk::Align::Center)
         .css_classes(["inst-showcase-card"])
         .build();
 
-    card.append(
+    // Left: real NeoDesk desktop screenshot inside a crisp Sand-bordered frame.
+    let shot_frame = gtk::Box::builder()
+        .width_request(400)
+        .height_request(256)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .css_classes(["inst-showcase-shot"])
+        .build();
+    let bytes = glib::Bytes::from_static(slide.screenshot_png);
+    if let Ok(texture) = gdk::Texture::from_bytes(&bytes) {
+        let pic = gtk::Picture::for_paintable(&texture);
+        pic.set_content_fit(gtk::ContentFit::Contain);
+        pic.set_can_shrink(true);
+        pic.set_hexpand(true);
+        pic.set_vexpand(true);
+        pic.set_alternative_text(Some(slide.screenshot_alt));
+        shot_frame.append(&pic);
+    }
+    card.append(&shot_frame);
+
+    // Right: category icon + eyebrow, title, concise description, and feature highlight pills.
+    let copy_col = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .build();
+
+    let eyebrow = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    eyebrow.append(&gtk::Image::builder().icon_name(slide.icon_name).pixel_size(16).build());
+    eyebrow.append(
         &gtk::Label::builder()
             .label(format!("{}  ·  {} OF {total}", slide.category, idx + 1))
-            .halign(gtk::Align::Center)
+            .halign(gtk::Align::Start)
             .css_classes(["inst-brand"])
             .build(),
     );
+    copy_col.append(&eyebrow);
 
-    let icon_wrap = gtk::Box::builder()
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .css_classes(["inst-showcase-icon"])
-        .build();
-    let icon = gtk::Image::builder()
-        .icon_name(slide.icon_name)
-        .pixel_size(34)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    icon_wrap.append(&icon);
-    card.append(&icon_wrap);
-
-    card.append(
+    copy_col.append(
         &gtk::Label::builder()
             .label(slide.title)
-            .halign(gtk::Align::Center)
-            .justify(gtk::Justification::Center)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
             .wrap(true)
             .css_classes(["inst-showcase-title"])
             .build(),
     );
-    card.append(
+    copy_col.append(
         &gtk::Label::builder()
             .label(slide.body)
-            .halign(gtk::Align::Center)
-            .justify(gtk::Justification::Center)
-            .max_width_chars(64)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
             .wrap(true)
             .css_classes(["inst-showcase-body"])
             .build(),
     );
 
-    let badges =
-        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::Center).build();
+    let badges = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(6)
+        .row_spacing(6)
+        .max_children_per_line(3)
+        .halign(gtk::Align::Start)
+        .build();
     for highlight in slide.highlights {
-        badges.append(&gtk::Label::builder().label(highlight).css_classes(["inst-pill"]).build());
+        badges.insert(&gtk::Label::builder().label(highlight).css_classes(["inst-pill"]).build(), -1);
     }
-    card.append(&badges);
+    copy_col.append(&badges);
+    card.append(&copy_col);
     card
 }
 
@@ -1283,8 +1301,8 @@ fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
 
     let total = SHOWCASE_SLIDES.len();
     let slide_stack = gtk::Stack::builder()
-        .transition_type(gtk::StackTransitionType::SlideLeftRight)
-        .transition_duration(260)
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(220)
         .vhomogeneous(true)
         .build();
     for (idx, slide) in SHOWCASE_SLIDES.iter().enumerate() {
@@ -1294,14 +1312,17 @@ fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
     page.append(&slide_stack);
 
     let current = Rc::new(Cell::new(0_usize));
+    let last_change = Rc::new(Cell::new(Instant::now()));
     let dots: Rc<RefCell<Vec<gtk::Button>>> = Rc::new(RefCell::new(Vec::with_capacity(total)));
     let apply_slide: Rc<dyn Fn(usize)> = Rc::new({
         let cur = Rc::clone(&current);
+        let ts = Rc::clone(&last_change);
         let stack_ref = slide_stack.clone();
         let dots_ref = Rc::clone(&dots);
         move |target_idx: usize| {
             let idx = target_idx % total.max(1);
             cur.set(idx);
+            ts.set(Instant::now());
             stack_ref.set_visible_child_name(&format!("slide-{idx}"));
             for (i, dot) in dots_ref.borrow().iter().enumerate() {
                 if i == idx {
@@ -1310,6 +1331,14 @@ fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
                     dot.remove_css_class("active");
                 }
             }
+        }
+    });
+
+    // Reset to Slide 1 with a fresh full countdown whenever the user enters the showcase page.
+    let go_enter = Rc::clone(&apply_slide);
+    state.stack.connect_visible_child_name_notify(move |s| {
+        if s.visible_child_name().as_deref() == Some("showcase") {
+            go_enter(0);
         }
     });
 
@@ -1357,9 +1386,12 @@ fn build_showcase_screen(state: &Rc<InstallerState>) -> gtk::Box {
 
     let outer_stack = state.stack.clone();
     let cur_auto = Rc::clone(&current);
+    let ts_auto = Rc::clone(&last_change);
     let go_auto = Rc::clone(&apply_slide);
-    glib::timeout_add_seconds_local(u32::try_from(AUTO_ADVANCE_SECS).unwrap_or(6), move || {
-        if outer_stack.visible_child_name().as_deref() == Some("showcase") {
+    glib::timeout_add_seconds_local(1, move || {
+        if outer_stack.visible_child_name().as_deref() == Some("showcase")
+            && ts_auto.get().elapsed() >= Duration::from_secs(AUTO_ADVANCE_SECS)
+        {
             go_auto(next_slide_index(cur_auto.get(), total));
         }
         glib::ControlFlow::Continue
