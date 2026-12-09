@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
 use gio::prelude::*;
-use neodesk_core::compositor::Monitor;
 use neodesk_core::compositor::hyprland::parse_monitors;
+use neodesk_core::compositor::neodesk::{Event as CompEvent, NeoDeskComp, Reply, Request, WireWindow, WireWorkspace};
+use neodesk_core::compositor::{Backend, CompositorError, Monitor};
 use serde_json::Value;
 
 use crate::listeners::{Changed, Coalesce};
@@ -139,6 +140,123 @@ fn read_events(hyprland: Weak<HyprlandInner>, lines: &gio::DataInputStream) {
     });
 }
 
+// Native NeoDesk compositor (`neodesk-comp`) ------------------------------------------------------------------------
+
+/// Told every native `neodesk-comp` event decoded from its event broadcast socket.
+pub type NeoDeskListener = Rc<dyn Fn(&CompEvent)>;
+
+/// Async-event + fast-IPC client talking to a running `neodesk-comp` session.
+#[derive(Clone)]
+pub struct NeoDeskClient(Rc<NeoDeskClientInner>);
+
+struct NeoDeskClientInner {
+    backend: NeoDeskComp,
+    events: RefCell<Option<gio::SocketConnection>>,
+    listeners: RefCell<Vec<NeoDeskListener>>,
+    unfollowed: String,
+}
+
+impl NeoDeskClient {
+    /// Connect to the running `neodesk-comp` session (`NEODESK_COMP_SOCKET` or `$XDG_RUNTIME_DIR/neodesk-comp.sock`),
+    /// or return `None` when not running under `neodesk-comp`.
+    #[must_use]
+    pub fn of_session(unfollowed: &str) -> Option<Self> {
+        NeoDeskComp::from_env().map(|backend| Self::new(backend, unfollowed))
+    }
+
+    /// Wrap an explicit [`NeoDeskComp`] socket client.
+    #[must_use]
+    pub fn new(backend: NeoDeskComp, unfollowed: &str) -> Self {
+        Self(Rc::new(NeoDeskClientInner {
+            backend,
+            events: RefCell::new(None),
+            listeners: RefCell::new(Vec::new()),
+            unfollowed: unfollowed.to_owned(),
+        }))
+    }
+
+    /// Underlying synchronous [`NeoDeskComp`] request client.
+    #[must_use]
+    pub fn backend(&self) -> &NeoDeskComp {
+        &self.0.backend
+    }
+
+    /// Send one typed [`Request`] to `neodesk-comp`.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` is unreachable or replies with an error.
+    pub fn send(&self, request: &Request) -> Result<Reply, CompositorError> {
+        self.0.backend.send(request)
+    }
+
+    /// Read all monitors from `neodesk-comp`.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] on IPC error.
+    pub fn monitors(&self) -> Result<Vec<Monitor>, CompositorError> {
+        self.0.backend.monitors()
+    }
+
+    /// Read all workspaces and the active workspace name from `neodesk-comp`.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] on IPC error.
+    pub fn workspaces(&self) -> Result<(Vec<WireWorkspace>, String), CompositorError> {
+        self.0.backend.workspaces()
+    }
+
+    /// Read the currently focused window (with PID and geometry) from `neodesk-comp`.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] on IPC error.
+    pub fn active_window(&self) -> Result<Option<WireWindow>, CompositorError> {
+        self.0.backend.active_window()
+    }
+
+    /// Read all mapped windows (with PID, geometry, and fullscreen state) from `neodesk-comp`.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] on IPC error.
+    pub fn wire_windows(&self) -> Result<Vec<WireWindow>, CompositorError> {
+        self.0.backend.wire_windows()
+    }
+
+    /// Subscribe to real-time [`CompEvent`]s broadcast on `neodesk-comp-events.sock` (one shared GLib connection).
+    pub fn listen(&self, handler: NeoDeskListener) {
+        self.0.listeners.borrow_mut().push(handler);
+        if self.0.events.borrow().is_some() {
+            return;
+        }
+        let client = gio::SocketClient::new();
+        let address = gio::UnixSocketAddress::new(&self.0.backend.events_socket_path());
+        let connection = match SocketClientExt::connect(&client, &address, gio::Cancellable::NONE) {
+            Ok(connection) => connection,
+            Err(err) => {
+                log::warn(&format!("cannot follow neodesk-comp events ({}); {}", err.message(), self.0.unfollowed));
+                return;
+            }
+        };
+        let lines = gio::DataInputStream::new(&connection.input_stream());
+        self.0.events.replace(Some(connection));
+        read_neodesk_events(Rc::downgrade(&self.0), &lines);
+    }
+}
+
+fn read_neodesk_events(comp: Weak<NeoDeskClientInner>, lines: &gio::DataInputStream) {
+    let stream = lines.clone();
+    lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
+        let Ok(Some(line)) = result else { return };
+        let Some(inner) = comp.upgrade() else { return };
+        if let Ok(event) = serde_json::from_str::<CompEvent>(line.trim()) {
+            let listeners: Vec<NeoDeskListener> = inner.listeners.borrow().clone();
+            for listener in listeners {
+                listener(&event);
+            }
+        }
+        read_neodesk_events(comp, &stream);
+    });
+}
+
 // Sway ---------------------------------------------------------------------------------------------------------------
 
 const SWAY_MAGIC: &[u8; 6] = b"i3-ipc";
@@ -229,6 +347,7 @@ pub fn parse_sway_outputs(text: &str) -> Vec<Monitor> {
 // The outputs, kept current ------------------------------------------------------------------------------------------
 
 enum Source {
+    NeoDesk(NeoDeskClient),
     Hyprland(Hyprland),
     Sway(PathBuf),
 }
@@ -245,9 +364,12 @@ struct OutputsInner {
 pub struct Outputs(Rc<OutputsInner>);
 
 impl Outputs {
-    /// Follow the running compositor (Hyprland, or Sway): None under neither.
+    /// Follow the running compositor (`neodesk-comp` first, then Hyprland or Sway): None under none.
     #[must_use]
     pub fn follow() -> Option<Self> {
+        if let Some(comp) = NeoDeskClient::of_session("the focused output is read when asked") {
+            return Some(Self::neodesk(&comp));
+        }
         let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
         let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
         if let Some(folder) = hyprland_dir(runtime.as_deref(), signature.as_deref()) {
@@ -255,6 +377,21 @@ impl Outputs {
         }
         let sway = std::env::var_os("SWAYSOCK").filter(|s| !s.is_empty())?;
         Some(Self::sway(Path::new(&sway)))
+    }
+
+    /// Follow `neodesk-comp`'s outputs.
+    #[must_use]
+    pub fn neodesk(comp: &NeoDeskClient) -> Self {
+        let outputs = Self::new(Source::NeoDesk(comp.clone()));
+        let weak = Rc::downgrade(&outputs.0);
+        comp.listen(Rc::new(move |event| {
+            if matches!(event, CompEvent::WorkspaceChanged { .. } | CompEvent::ActiveWindowChanged { .. })
+                && let Some(inner) = weak.upgrade()
+            {
+                Self(inner).read();
+            }
+        }));
+        outputs
     }
 
     /// Follow Hyprland's outputs.
@@ -315,6 +452,13 @@ impl Outputs {
 
     fn read(&self) {
         let found = match &self.0.source {
+            Source::NeoDesk(comp) => match comp.monitors() {
+                Ok(monitors) => monitors,
+                Err(err) => {
+                    log::warn(&format!("cannot read neodesk-comp outputs: {err}"));
+                    Vec::new()
+                }
+            },
             Source::Hyprland(hyprland) => match hyprland.request("j/monitors all") {
                 Ok(text) => parse_monitors(&text).unwrap_or_default(),
                 Err(err) => {

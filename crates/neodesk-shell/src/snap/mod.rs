@@ -13,6 +13,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_services::compositor::Outputs;
 use serde_json::{Map, Value, json};
 
@@ -339,7 +340,7 @@ impl SnapZones {
     /// Open the overlay, snapshotting the currently focused window and monitor work area first.
     pub fn open(&self) {
         self.refresh_monitor();
-        let target = Hyprland::default().active_window_state().ok().flatten();
+        let target = active_window_state();
         self.inner.target_window.replace(target);
         self.set_hovered(Some(Zone::Left));
         self.inner.surface.open();
@@ -365,15 +366,10 @@ impl SnapZones {
 
     fn apply_zone_and_close(&self, zone: Zone) {
         self.inner.surface.close();
-        let target = self
-            .inner
-            .target_window
-            .borrow_mut()
-            .take()
-            .or_else(|| Hyprland::default().active_window_state().ok().flatten());
+        let target = self.inner.target_window.borrow_mut().take().or_else(active_window_state);
         let Some((address, floating)) = target else { return };
         let rect = zone_rect(self.inner.work_area.get(), zone, self.inner.gap.get());
-        if let Err(err) = Hyprland::default().snap_window(&address, floating, rect.x, rect.y, rect.width, rect.height) {
+        if let Err(err) = snap_window_to_rect(&address, floating, rect) {
             glib::g_warning!("neodesk-shell", "could not snap window to {}: {err}", zone.name());
         }
     }
@@ -399,13 +395,35 @@ impl SnapZones {
                     return Err(format!("unknown snap action {other:?}"));
                 };
                 self.refresh_monitor();
-                let target = Hyprland::default().active_window_state().ok().flatten();
+                let target = active_window_state();
                 self.inner.target_window.replace(target);
                 self.apply_zone_and_close(zone);
                 Ok(json!({ "snapped": zone.name() }))
             }
         }
     }
+}
+
+fn active_window_state() -> Option<(String, bool)> {
+    if let Some(comp) = NeoDeskComp::from_env() {
+        return comp.active_window().ok().flatten().map(|w| (w.address, w.floating));
+    }
+    Hyprland::default().active_window_state().ok().flatten()
+}
+
+fn snap_window_to_rect(
+    address: &str,
+    floating: bool,
+    rect: Rect,
+) -> Result<(), neodesk_core::compositor::CompositorError> {
+    if let Some(comp) = NeoDeskComp::from_env() {
+        let x = i32::try_from(rect.x).unwrap_or(0);
+        let y = i32::try_from(rect.y).unwrap_or(0);
+        let w = i32::try_from(rect.width).unwrap_or(640);
+        let h = i32::try_from(rect.height).unwrap_or(480);
+        return comp.snap_window(address, floating, x, y, w, h);
+    }
+    Hyprland::default().snap_window(address, floating, rect.x, rect.y, rect.width, rect.height)
 }
 
 fn rounded_rect(cr: &gtk::cairo::Context, left: f64, top: f64, width: f64, height: f64, radius: f64) {

@@ -6,7 +6,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
-- **Standalone Pure-Rust Wayland Compositor (`neodesk-comp`, `crates/neodesk-comp` — #58):** Smithay-based Wayland compositor (`DRM/KMS`, nested, headless, `XWayland`) with sub-10 ms startup, `~40 µs` IPC, `0.0%` idle CPU, `~9.7 MiB` RSS, workspace management, atomic `ext-session-lock-v1`, and `NeoDesk Game Mode`.
+- **Standalone Pure-Rust Wayland Compositor (`neodesk-comp`, `crates/neodesk-comp` — #58, #69):** Smithay-based Wayland compositor (`DRM/KMS`, nested, headless, `XWayland`) with sub-10 ms startup, `~40 µs` IPC (`Workspaces`, `ActiveWindow` with client PID, native `SnapWindow`), `0.0%` idle CPU, `~9.7 MiB` RSS, workspace management, atomic `ext-session-lock-v1`, `NeoDesk Game Mode`, and native compositor-first IPC wiring across `neodesk-services` (`Outputs` + `Sight`), `neodesk-bar`, and `neodesk-shell` (Dock, Switcher, Overview, Window Snap, Screenshot window picker).
 - **Seamless Zero-VM App Installer, Automatic Optimization Profiles & Game Library (`neodesk-compat`, `neodesk-compat-core` — #59, #60, #65, #66):**
   - Pure-Rust PE/ICO/LNK parser, isolated per-app runtime lifecycle, unified Steam/Heroic game discovery, `/dev/ntsync` + `scx_lavd` (`neodesk-helper sched-mode`) + `binfmt_misc` integration, and atomic 1-click uninstall.
   - Built-in Automatic App Recipe Engine (Ableton Live, FL Studio, DaVinci Resolve, Affinity Suite, Microsoft Office, QuickBooks Desktop, Adobe Creative, PC Game Launchers, desktop utilities) with sub-5 ms pro-audio PAM limits (`/etc/security/limits.d/98-neodesk-audio.conf`).

@@ -32,7 +32,9 @@ use self::protocol::{
     hyprland_lock_notification_v1::{self, HyprlandLockNotificationV1},
     hyprland_lock_notifier_v1::HyprlandLockNotifierV1,
 };
-use super::Hyprland;
+use neodesk_core::compositor::neodesk::{Event as CompEvent, Reply, Request};
+
+use super::{Hyprland, NeoDeskClient};
 use crate::listeners::{Changed, Coalesce, Listeners};
 use crate::log;
 
@@ -79,6 +81,7 @@ struct Inner {
     wayland: RefCell<Option<(Connection, EventQueue<State>)>>,
     state: RefCell<State>,
     fullscreen: RefCell<BTreeSet<String>>,
+    neodesk: Option<NeoDeskClient>,
     hyprland: Option<Hyprland>,
     listeners: Listeners,
     watch: RefCell<Option<glib::SourceId>>,
@@ -123,19 +126,22 @@ impl State {
 }
 
 impl Sight {
-    /// Follow the compositor of this session (`WAYLAND_DISPLAY`), and its windows through `hyprland` when it is
-    /// Hyprland (its event connection is shared with whoever else follows it).
+    /// Follow the compositor of this session (`WAYLAND_DISPLAY`), preferring native `neodesk-comp` IPC when running
+    /// under `neodesk-comp` and falling back to `hyprland` for legacy Hyprland sessions.
     #[must_use]
     pub fn follow(hyprland: Option<Hyprland>) -> Self {
+        let neodesk = NeoDeskClient::of_session("fullscreen and lock visibility will not follow neodesk-comp");
         let sight = Self(Rc::new(Inner {
             wayland: RefCell::new(None),
             state: RefCell::new(State::default()),
             fullscreen: RefCell::new(BTreeSet::new()),
+            neodesk,
             hyprland,
             listeners: Listeners::default(),
             watch: RefCell::new(None),
         }));
         sight.connect();
+        sight.follow_neodesk();
         sight.follow_hyprland();
         sight
     }
@@ -232,7 +238,60 @@ impl Sight {
         if going { glib::ControlFlow::Continue } else { glib::ControlFlow::Break }
     }
 
+    fn follow_neodesk(&self) {
+        let Some(comp) = self.0.neodesk.clone() else { return };
+        if let Ok(Reply::LockState { locked, .. }) = comp.send(&Request::LockState) {
+            self.0.state.borrow_mut().locked = locked;
+        }
+        self.read_neodesk_fullscreen(&comp);
+        let weak: Weak<Inner> = Rc::downgrade(&self.0);
+        let again = Coalesce::new(Rc::new(move || {
+            if let Some(inner) = weak.upgrade()
+                && let Some(comp) = inner.neodesk.clone()
+            {
+                Self(inner).read_neodesk_fullscreen(&comp);
+            }
+        }));
+        let weak_ev = Rc::downgrade(&self.0);
+        comp.listen(Rc::new(move |event| match event {
+            CompEvent::LockChanged { locked } => {
+                if let Some(inner) = weak_ev.upgrade() {
+                    let mut state = inner.state.borrow_mut();
+                    if state.locked != *locked {
+                        state.locked = *locked;
+                        drop(state);
+                        inner.listeners.notify();
+                    }
+                }
+            }
+            CompEvent::WindowOpened { .. }
+            | CompEvent::WindowClosed { .. }
+            | CompEvent::WorkspaceChanged { .. }
+            | CompEvent::ActiveWindowChanged { .. } => again.poke(),
+            CompEvent::GameModeChanged { .. } => {}
+        }));
+    }
+
+    fn read_neodesk_fullscreen(&self, comp: &NeoDeskClient) {
+        let Ok((workspaces, active)) = comp.workspaces() else { return };
+        let Ok(windows) = comp.wire_windows() else { return };
+        let active_ws: BTreeSet<&str> =
+            workspaces.iter().filter(|w| w.active || w.name == active).map(|w| w.name.as_str()).collect();
+        let found: BTreeSet<String> = windows
+            .into_iter()
+            .filter(|w| w.fullscreen && active_ws.contains(w.workspace.as_str()) && !w.monitor.is_empty())
+            .map(|w| w.monitor)
+            .collect();
+        if *self.0.fullscreen.borrow() != found {
+            self.0.fullscreen.replace(found);
+            self.0.listeners.notify();
+        }
+    }
+
     fn follow_hyprland(&self) {
+        if self.0.neodesk.is_some() {
+            return;
+        }
         let Some(hyprland) = self.0.hyprland.clone() else { return };
         self.read_fullscreen(&hyprland);
         let weak: Weak<Inner> = Rc::downgrade(&self.0);
