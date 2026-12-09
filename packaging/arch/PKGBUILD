@@ -2,7 +2,7 @@
 pkgname=neodesk
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and Settings"
+pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
@@ -71,9 +71,11 @@ package() {
 		"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"
 	install -Dm644 data/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg \
 		"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg"
-	# Native xdg-desktop-portal FileChooser backend hosted by the resident neodesk-explorer process.
+	# Native xdg-desktop-portal FileChooser/Settings/Inhibit/Screenshot backend + neodesk routing.
 	install -Dm644 data/portals/neodesk.portal \
 		"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"
+	install -Dm644 data/portals/neodesk-portals.conf \
+		"$pkgdir/usr/share/xdg-desktop-portal/neodesk-portals.conf"
 	install -Dm644 data/dbus/org.freedesktop.impl.portal.desktop.neodesk.service \
 		"$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.neodesk.service"
 	# Its own icons (ThemedIcons, Fluent glyphs), found beside the program (crates/neodesk-explorer/src/icons.rs).

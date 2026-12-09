@@ -343,7 +343,7 @@ fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
 
 fn build_step_wallpaper(state: &Rc<SetupWindow>) -> gtk::Box {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    page.append(&step_header("Pick a Wallpaper", "Applied to both your Hyprland desktop and the native lock screen."));
+    page.append(&step_header("Pick a Wallpaper", "Applied to both your NeoDesk desktop and the native lock screen."));
 
     let home = paths::resolve().map_or_else(|_| PathBuf::from("/"), |d| d.home);
     let wallpapers = discover_wallpapers(&home);
