@@ -14,7 +14,7 @@ use gtk4::gdk;
 use gtk4::prelude::*;
 use neodesk_bar::bars::{Bars, Feeds};
 use neodesk_bar::nm::Nm;
-use neodesk_bar::sources::{self, Hyprland};
+use neodesk_bar::sources::{self, Hyprland, NeoDeskClient};
 use neodesk_bar::{dbus, log, theming};
 use neodesk_core::config::{self, Config};
 use neodesk_core::config_watch::Follow;
@@ -50,15 +50,16 @@ fn feeds() -> Feeds {
     let system_bus = context.block_on(dbus::connect(zbus::Address::system())).ok();
     let session_bus = context.block_on(dbus::connect(zbus::Address::session())).ok();
     let network = system_bus.clone().map(|bus| context.block_on(Nm::new(bus)));
-    let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
-    let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
-    let folder = sources::hyprland_dir(runtime.as_deref(), signature.as_deref());
-    Feeds {
-        hyprland: folder.filter(|f| f.is_dir()).map(|f| Hyprland::new(f, "the bar will not see workspace changes")),
-        network: network.map(|n: Rc<Nm>| n),
-        system_bus,
-        session_bus,
-    }
+    let neodesk_comp = NeoDeskClient::of_session("the bar will not see workspace or active-window changes");
+    let hyprland = if neodesk_comp.is_none() {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
+        let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
+        let folder = sources::hyprland_dir(runtime.as_deref(), signature.as_deref());
+        folder.filter(|f| f.is_dir()).map(|f| Hyprland::new(f, "the bar will not see workspace changes"))
+    } else {
+        None
+    };
+    Feeds { neodesk_comp, hyprland, network: network.map(|n: Rc<Nm>| n), system_bus, session_bus }
 }
 
 /// Show the bar on every monitor until SIGTERM/SIGINT, until the bar is turned off, or until the compositor goes away.

@@ -133,6 +133,45 @@ pub struct WireWindow {
     pub title: String,
     /// Workspace name (`"1"`..`"9"` or `special:minimized`).
     pub workspace: String,
+    /// Owning client Unix PID when known (used for `AppMenu` matching).
+    #[serde(default)]
+    pub pid: Option<u32>,
+    /// Output connector name hosting this window.
+    #[serde(default)]
+    pub monitor: String,
+    /// Layout X in logical pixels.
+    #[serde(default)]
+    pub x: i32,
+    /// Layout Y in logical pixels.
+    #[serde(default)]
+    pub y: i32,
+    /// Window width in logical pixels.
+    #[serde(default)]
+    pub width: i32,
+    /// Window height in logical pixels.
+    #[serde(default)]
+    pub height: i32,
+    /// Whether the window is floating.
+    #[serde(default)]
+    pub floating: bool,
+    /// Whether the window is fullscreen.
+    #[serde(default)]
+    pub fullscreen: bool,
+}
+
+/// Wire representation of one compositor workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireWorkspace {
+    /// Numeric workspace ID (`1`..`9`, or negative for named workspaces).
+    pub id: i64,
+    /// Display name (`"1"`, `"2"`, ...).
+    pub name: String,
+    /// Connector name of the monitor showing this workspace.
+    pub monitor: String,
+    /// Number of non-minimised windows on this workspace.
+    pub windows: usize,
+    /// Whether this workspace is currently active.
+    pub active: bool,
 }
 
 impl From<WireWindow> for Window {
@@ -157,6 +196,14 @@ impl From<Window> for WireWindow {
             initial_class: w.initial_class,
             title: w.title,
             workspace: w.workspace,
+            pid: None,
+            monitor: String::new(),
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            floating: false,
+            fullscreen: false,
         }
     }
 }
@@ -171,6 +218,25 @@ pub enum Request {
     Monitors,
     /// List all mapped windows (most recently focused first).
     Windows,
+    /// List all workspaces and identify the active one.
+    Workspaces,
+    /// Query the currently focused window (with PID and geometry).
+    ActiveWindow,
+    /// Snap/position a window cleanly to a logical rectangle.
+    SnapWindow {
+        /// Window handle (`Window::address`).
+        address: String,
+        /// Whether to float the window before positioning.
+        floating: bool,
+        /// Target X in logical pixels.
+        x: i32,
+        /// Target Y in logical pixels.
+        y: i32,
+        /// Target width in logical pixels.
+        width: i32,
+        /// Target height in logical pixels.
+        height: i32,
+    },
     /// Focus a window by compositor handle.
     FocusWindow {
         /// Window handle (`Window::address`).
@@ -245,6 +311,18 @@ pub enum Reply {
         /// Mapped windows ordered most-recently-focused first.
         windows: Vec<WireWindow>,
     },
+    /// Workspace list.
+    Workspaces {
+        /// Active and occupied workspaces.
+        workspaces: Vec<WireWorkspace>,
+        /// Name of the active workspace.
+        active: String,
+    },
+    /// Currently focused window metadata (`window: None` when unfocused).
+    ActiveWindow {
+        /// Focused window, if any.
+        window: Option<WireWindow>,
+    },
     /// Session-lock state.
     LockState {
         /// Whether the session is locked (blocks non-lock surfaces & input).
@@ -288,6 +366,9 @@ pub enum Event {
         wm_class: Option<String>,
         /// Focused title (`None` when unfocused).
         title: Option<String>,
+        /// Owning client Unix PID (`None` when unfocused or unknown).
+        #[serde(default)]
+        pid: Option<u32>,
     },
     /// Active workspace changed.
     WorkspaceChanged {
@@ -336,6 +417,69 @@ impl NeoDeskComp {
     #[must_use]
     pub fn socket_path(&self) -> &Path {
         &self.socket
+    }
+
+    /// Derive the companion event-broadcast socket path from environment or sibling of [`Self::socket_path`].
+    #[must_use]
+    pub fn events_socket_path(&self) -> PathBuf {
+        if let Some(raw) = std::env::var_os(EVENTS_SOCKET_VAR)
+            && !raw.is_empty()
+        {
+            return PathBuf::from(raw);
+        }
+        self.socket.parent().map_or_else(|| PathBuf::from(EVENTS_SOCKET_NAME), |dir| dir.join(EVENTS_SOCKET_NAME))
+    }
+
+    /// Query all mapped windows with full geometry, PID, floating, and fullscreen metadata.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` fails to respond.
+    pub fn wire_windows(&self) -> Result<Vec<WireWindow>, CompositorError> {
+        match self.send(&Request::Windows)? {
+            Reply::Windows { windows } => Ok(windows),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected windows reply: {other:?}"))),
+        }
+    }
+
+    /// Query all workspaces and the active workspace name.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` fails to respond.
+    pub fn workspaces(&self) -> Result<(Vec<WireWorkspace>, String), CompositorError> {
+        match self.send(&Request::Workspaces)? {
+            Reply::Workspaces { workspaces, active } => Ok((workspaces, active)),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected workspaces reply: {other:?}"))),
+        }
+    }
+
+    /// Query the currently focused window (with PID and geometry).
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` fails to respond.
+    pub fn active_window(&self) -> Result<Option<WireWindow>, CompositorError> {
+        match self.send(&Request::ActiveWindow)? {
+            Reply::ActiveWindow { window } => Ok(window),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected active_window reply: {other:?}"))),
+        }
+    }
+
+    /// Position and resize a window cleanly in logical pixels (native Window Snap).
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the window is unknown or `neodesk-comp` refuses.
+    pub fn snap_window(
+        &self,
+        address: &str,
+        floating: bool,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::SnapWindow { address: address.to_owned(), floating, x, y, width, height })
     }
 
     /// Send one typed [`Request`] and decode the [`Reply`].
@@ -447,6 +591,7 @@ mod tests {
             address: Some("0x7".into()),
             wm_class: Some("org.neodesk.Terminal".into()),
             title: Some("Terminal".into()),
+            pid: Some(4242),
         };
         let encoded = serde_json::to_string(&ev).expect("encode event");
         let decoded: Event = serde_json::from_str(&encoded).expect("decode event");

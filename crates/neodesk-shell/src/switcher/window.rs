@@ -23,6 +23,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk4_layer_shell::KeyboardMode;
 use neodesk_core::compositor::hyprland::Hyprland;
+use neodesk_core::compositor::neodesk::{Event as CompEvent, NeoDeskComp};
 use neodesk_core::compositor::{Backend, CompositorError, Monitor, Window};
 use neodesk_services::capture;
 use neodesk_services::compositor::{self as services_compositor, hyprland_dir};
@@ -125,14 +126,91 @@ fn view_label(view: View) -> (&'static str, &'static str) {
     }
 }
 
-/// The compositor the switcher lists and focuses windows through: Hyprland's request socket (as `hyprctl` sends
-/// them), or nothing outside Hyprland (every call says so).
+/// Active compositor backend for this session: native [`NeoDeskComp`] when running under `neodesk-comp`,
+/// falling back to [`Hyprland`]'s request socket for legacy Hyprland sessions.
+pub enum SessionBackend {
+    /// Native pure-Rust `neodesk-comp` IPC backend.
+    NeoDesk(NeoDeskComp),
+    /// Legacy Hyprland Unix socket backend.
+    Hyprland(Hyprland),
+}
+
+impl Backend for SessionBackend {
+    fn monitors(&self) -> Result<Vec<Monitor>, CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.monitors(),
+            Self::Hyprland(h) => h.monitors(),
+        }
+    }
+
+    fn exit_session(&self) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.exit_session(),
+            Self::Hyprland(h) => h.exit_session(),
+        }
+    }
+
+    fn windows(&self) -> Result<Vec<Window>, CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.windows(),
+            Self::Hyprland(h) => h.windows(),
+        }
+    }
+
+    fn focus_window(&self, window: &Window) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.focus_window(window),
+            Self::Hyprland(h) => h.focus_window(window),
+        }
+    }
+
+    fn minimise_window(&self, window: &Window) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.minimise_window(window),
+            Self::Hyprland(h) => h.minimise_window(window),
+        }
+    }
+
+    fn restore_window(&self, window: &Window) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.restore_window(window),
+            Self::Hyprland(h) => h.restore_window(window),
+        }
+    }
+
+    fn close_window(&self, window: &Window) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.close_window(window),
+            Self::Hyprland(h) => h.close_window(window),
+        }
+    }
+
+    fn switch_workspace(&self, workspace: &str) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.switch_workspace(workspace),
+            Self::Hyprland(h) => h.switch_workspace(workspace),
+        }
+    }
+
+    fn move_window_to_workspace(&self, window: &Window, workspace: &str) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.move_window_to_workspace(window, workspace),
+            Self::Hyprland(h) => h.move_window_to_workspace(window, workspace),
+        }
+    }
+}
+
+/// The compositor the shell, dock, switcher, and overview talk to: native `neodesk-comp` IPC first,
+/// falling back to Hyprland's request socket in legacy sessions.
 #[must_use]
-pub fn compositor() -> Hyprland {
+pub fn compositor() -> SessionBackend {
+    if let Some(comp) = NeoDeskComp::from_env() {
+        return SessionBackend::NeoDesk(comp);
+    }
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
     let folder = hyprland_dir(runtime.as_deref(), signature.as_deref());
-    Hyprland::new(Box::new(move |args: &[String]| {
+    SessionBackend::Hyprland(Hyprland::new(Box::new(move |args: &[String]| {
         let Some(folder) = &folder else { return Err(CompositorError("Hyprland is not running".to_owned())) };
         let (flags, words): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with('-'));
         let flags: String = flags.iter().map(|f| f.trim_start_matches('-')).collect();
@@ -141,7 +219,7 @@ pub fn compositor() -> Hyprland {
         services_compositor::Hyprland::new(folder.clone(), "")
             .request(&command)
             .map_err(|err| CompositorError(format!("Hyprland did not answer: {err}")))
-    }))
+    })))
 }
 
 /// The open switcher's screen, the area its views get and what their boxes add around a thumbnail.
@@ -617,9 +695,27 @@ impl Switcher {
         (extra_w, extra_h)
     }
 
-    /// Keep the view built for the windows as they are, from Hyprland's events (coalesced; only while hidden), so
-    /// an opening finds its labels measured and its view built and only selects and shows.
+    /// Keep the view built for the windows as they are, from `neodesk-comp` (or Hyprland) events (coalesced; only
+    /// while hidden), so an opening finds its labels measured and its view built and only selects and shows.
     pub fn follow_windows(&self) {
+        if let Some(comp) =
+            services_compositor::NeoDeskClient::of_session("the switcher reads the windows when it opens")
+        {
+            let weak = Rc::downgrade(&self.inner);
+            comp.listen(Rc::new(move |event| {
+                if matches!(
+                    event,
+                    CompEvent::WindowOpened { .. }
+                        | CompEvent::WindowClosed { .. }
+                        | CompEvent::WorkspaceChanged { .. }
+                        | CompEvent::ActiveWindowChanged { .. }
+                ) {
+                    Self::with(&weak, Self::build_ahead);
+                }
+            }));
+            self.build_ahead();
+            return;
+        }
         let runtime = std::env::var("XDG_RUNTIME_DIR").ok();
         let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok();
         let Some(folder) = hyprland_dir(runtime.as_deref(), signature.as_deref()) else { return };

@@ -143,7 +143,7 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
     ev_reader.read_line(&mut line).map_err(|e| format!("read_line active_window event: {e}"))?;
     assert_eq!(
         serde_json::from_str::<Event>(&line)?,
-        Event::ActiveWindowChanged { address: None, wm_class: None, title: None }
+        Event::ActiveWindowChanged { address: None, wm_class: None, title: None, pid: None }
     );
 
     assert_eq!(client.send(&Request::GameModeState)?, Reply::GameModeState { enabled: false, vrr_active: false });
@@ -370,6 +370,19 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
     assert_eq!(wins[0].wm_class, "org.neodesk.TestClient");
     assert_eq!(wins[0].title, "NeoDesk Test Window");
     assert_eq!(wins[0].workspace, "1");
+
+    let (workspaces, active_ws) = client.workspaces()?;
+    assert_eq!(active_ws, "1");
+    assert!(workspaces.iter().any(|w| w.name == "1" && w.active && w.windows == 1));
+
+    let active = client.active_window()?.ok_or("expected focused active window")?;
+    assert_eq!(active.address, wins[0].address);
+    assert_eq!(active.wm_class, "org.neodesk.TestClient");
+    assert_eq!(active.pid, Some(std::process::id()));
+
+    client.snap_window(&wins[0].address, true, 40, 60, 600, 400)?;
+    let snapped = client.active_window()?.ok_or("expected snapped active window")?;
+    assert!(snapped.floating);
 
     client.minimise_window(&wins[0])?;
     assert_eq!(client.windows()?[0].workspace, neodesk_core::compositor::MINIMISED_WORKSPACE);

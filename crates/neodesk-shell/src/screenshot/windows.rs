@@ -1,6 +1,8 @@
 //! The windows on screen at the moment of the key, their frames and which one has the focus, and where the pointer
 //! is: asked of Hyprland's request socket (as `hyprctl` asks), on a worker, as the screen is copied.
 
+use neodesk_core::compositor::Backend;
+use neodesk_core::compositor::neodesk::NeoDeskComp;
 use serde_json::Value;
 
 use super::pixels::Area;
@@ -114,11 +116,34 @@ pub fn scene(clients: &str, monitors: &str, active: &str, cursor: &str) -> Scene
     }
 }
 
-/// What the compositor says at the key: Hyprland's windows and pointer, else Sway's focused output (the test
-/// compositor), else nothing. Blocking: call it off the main loop.
+/// What the compositor says at the key: native `neodesk-comp`, else Hyprland's windows and pointer, else Sway's
+/// focused output (the test compositor), else nothing. Blocking: call it off the main loop.
 #[must_use]
 pub fn ask() -> Scene {
-    ask_hyprland().or_else(ask_sway).unwrap_or_default()
+    ask_neodesk().or_else(ask_hyprland).or_else(ask_sway).unwrap_or_default()
+}
+
+/// Ask a running `neodesk-comp` instance for visible windows on the active workspace and focused window/output.
+#[must_use]
+pub fn ask_neodesk() -> Option<Scene> {
+    let comp = NeoDeskComp::from_env()?;
+    let (_, active_ws) = comp.workspaces().ok()?;
+    let wire_windows = comp.wire_windows().ok()?;
+    let focused = comp.active_window().ok().flatten().map(|w| w.address);
+    let output = comp.focused_monitor().ok().map(|m| m.name);
+    let mut ranked: Vec<(u8, usize, Window)> = wire_windows
+        .into_iter()
+        .enumerate()
+        .filter(|(_, w)| w.workspace == active_ws && w.width > 0 && w.height > 0)
+        .map(|(order, w)| {
+            let tier = u8::from(!w.floating);
+            let frame =
+                Area { x: f64::from(w.x), y: f64::from(w.y), width: f64::from(w.width), height: f64::from(w.height) };
+            (tier, order, Window { address: w.address, title: w.title, class: w.wm_class, frame })
+        })
+        .collect();
+    ranked.sort_by_key(|(tier, order, _)| (*tier, *order));
+    Some(Scene { windows: ranked.into_iter().map(|(_, _, w)| w).collect(), focused, pointer: None, output })
 }
 
 fn ask_sway() -> Option<Scene> {

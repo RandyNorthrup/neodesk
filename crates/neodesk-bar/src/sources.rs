@@ -18,7 +18,7 @@ pub const WORKSPACE_EVENTS: [&str; 4] = ["workspace", "monitor", "focusedmon", "
 const MS_PER_S: i64 = 1000;
 const SECONDS_PER_MINUTE: i64 = 60;
 
-pub use neodesk_services::compositor::{Hyprland, Listener, hyprland_dir};
+pub use neodesk_services::compositor::{Hyprland, Listener, NeoDeskClient, hyprland_dir};
 pub use neodesk_services::listeners::{Changed, Coalesce, Listeners};
 
 // Hyprland ----------------------------------------------------------------------------------------------------------

@@ -3,14 +3,14 @@
 
 //! Core compositor state, window/workspace management, native shortcuts, and atomic session locking.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use neodesk_core::compositor::MINIMISED_WORKSPACE;
-use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMonitor, WireWindow};
+use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMonitor, WireWindow, WireWorkspace};
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::desktop::{PopupManager, Space, Window, layer_map_for_output};
@@ -138,9 +138,10 @@ impl ManagedWindow {
 
     /// Export as NeoDesk's wire window representation.
     #[must_use]
-    pub fn to_wire(&self) -> WireWindow {
+    pub fn to_wire(&self, pid: Option<u32>, monitor: String, bbox: Option<Rectangle<i32, Logical>>) -> WireWindow {
         let wm_class = self.app_id();
         let initial_class = if self.initial_class.is_empty() { wm_class.clone() } else { self.initial_class.clone() };
+        let (x, y, width, height) = bbox.map_or((0, 0, 0, 0), |r| (r.loc.x, r.loc.y, r.size.w, r.size.h));
         WireWindow {
             address: self.address.clone(),
             stable_id: self.stable_id.clone(),
@@ -148,6 +149,14 @@ impl ManagedWindow {
             initial_class,
             title: self.title(),
             workspace: if self.minimised { MINIMISED_WORKSPACE.to_owned() } else { self.workspace.clone() },
+            pid,
+            monitor,
+            x,
+            y,
+            width,
+            height,
+            floating: self.floating,
+            fullscreen: self.fullscreen,
         }
     }
 }
@@ -520,12 +529,14 @@ impl NeoDeskComp {
         managed.initial_class = managed.app_id();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
         managed.foreign_handle = Some(handle);
-        let wire = managed.to_wire();
         self.windows.push(managed);
         self.space.map_element(window, (0, 0), true);
         self.relayout_workspace();
+        let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
         self.focus_window_by_address(&address);
-        self.emit_event(&Event::WindowOpened { window: wire });
+        if let Some(w) = wire {
+            self.emit_event(&Event::WindowOpened { window: w });
+        }
         address
     }
 
@@ -571,6 +582,17 @@ impl NeoDeskComp {
             },
             Request::Monitors => Reply::Monitors { monitors: self.wire_monitors() },
             Request::Windows => Reply::Windows { windows: self.wire_windows() },
+            Request::Workspaces => {
+                Reply::Workspaces { workspaces: self.wire_workspaces(), active: self.active_workspace.clone() }
+            }
+            Request::ActiveWindow => Reply::ActiveWindow { window: self.active_wire_window() },
+            Request::SnapWindow { address, floating, x, y, width, height } => {
+                if self.snap_window_by_address(&address, floating, x, y, width, height) {
+                    Reply::Ok
+                } else {
+                    Reply::Error { message: format!("unknown window '{address}'") }
+                }
+            }
             Request::FocusWindow { address } => {
                 if self.focus_window_by_address(&address) {
                     Reply::Ok
@@ -686,12 +708,91 @@ impl NeoDeskComp {
         matches!(self.lock_status, SessionLockState::Locked)
     }
 
+    fn client_pid_for(&self, m: &ManagedWindow) -> Option<u32> {
+        if let Some(x11) = m.window.x11_surface() {
+            return x11.pid();
+        }
+        let surface = m.window.toplevel().map(smithay::wayland::shell::xdg::ToplevelSurface::wl_surface)?;
+        let client = self.display_handle.get_client(surface.id()).ok()?;
+        let creds = client.get_credentials(&self.display_handle).ok()?;
+        u32::try_from(creds.pid).ok()
+    }
+
+    /// Build a complete [`WireWindow`] snapshot including Unix PID, output connector, and geometry.
+    #[must_use]
+    pub fn wire_window_for(&self, m: &ManagedWindow) -> WireWindow {
+        let pid = self.client_pid_for(m);
+        let bbox = self.space.element_bbox(&m.window);
+        let monitor = self.outputs.first().map_or_default(Output::name);
+        m.to_wire(pid, monitor, bbox)
+    }
+
+    /// Snapshot all active and occupied workspaces sorted numerically (active workspace always included).
+    #[must_use]
+    pub fn wire_workspaces(&self) -> Vec<WireWorkspace> {
+        let monitor = self.outputs.first().map_or_default(Output::name);
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        counts.insert(self.active_workspace.clone(), 0);
+        for m in &self.windows {
+            if !m.minimised && !m.workspace.starts_with("special:") {
+                *counts.entry(m.workspace.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut list: Vec<WireWorkspace> = counts
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (name, windows))| {
+                let id = name.parse::<i64>().unwrap_or_else(|_| -(i64::try_from(idx + 1).unwrap_or(1)));
+                WireWorkspace { active: name == self.active_workspace, id, name, monitor: monitor.clone(), windows }
+            })
+            .collect();
+        list.sort_by_key(|w| w.id);
+        list
+    }
+
+    /// Snapshot the currently focused non-minimised window on the active workspace, if any.
+    #[must_use]
+    pub fn active_wire_window(&self) -> Option<WireWindow> {
+        self.windows
+            .iter()
+            .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+            .max_by_key(|m| m.focus_rank)
+            .map(|m| self.wire_window_for(m))
+    }
+
+    /// Position and resize a window directly in logical pixels (native Window Snap).
+    pub fn snap_window_by_address(
+        &mut self,
+        address: &str,
+        floating: bool,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> bool {
+        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+            return false;
+        };
+        self.windows[idx].floating = floating;
+        self.windows[idx].fullscreen = false;
+        let window = self.windows[idx].window.clone();
+        if let Some(toplevel) = window.toplevel() {
+            toplevel.with_pending_state(|state| {
+                state.size = Some(Size::from((width.max(100), height.max(80))));
+            });
+            toplevel.send_configure();
+        }
+        self.space.map_element(window, Point::from((x, y)), true);
+        self.needs_redraw = true;
+        true
+    }
+
     /// Snapshot all managed windows ordered most-recently-focused first.
     #[must_use]
     pub fn wire_windows(&self) -> Vec<WireWindow> {
         let mut sorted: Vec<&ManagedWindow> = self.windows.iter().collect();
         sorted.sort_by_key(|a| std::cmp::Reverse(a.focus_rank));
-        sorted.into_iter().map(ManagedWindow::to_wire).collect()
+        sorted.into_iter().map(|m| self.wire_window_for(m)).collect()
     }
 
     /// Focus a window by address, switching workspaces or restoring it if minimised.
@@ -709,9 +810,9 @@ impl NeoDeskComp {
         let rank = self.bump_focus_rank();
         self.windows[idx].focus_rank = rank;
         let window = self.windows[idx].window.clone();
-        let wire = self.windows[idx].to_wire();
         self.space.map_element(window.clone(), (0, 0), true);
         self.relayout_workspace();
+        let wire = self.wire_window_for(&self.windows[idx]);
         if !self.is_locked()
             && let Some(keyboard) = self.seat.get_keyboard()
             && let Some(toplevel) = window.toplevel()
@@ -722,6 +823,7 @@ impl NeoDeskComp {
             address: Some(wire.address),
             wm_class: Some(wire.wm_class),
             title: Some(wire.title),
+            pid: wire.pid,
         });
         self.needs_redraw = true;
         true
@@ -858,7 +960,7 @@ impl NeoDeskComp {
             .iter()
             .filter(|m| !m.minimised && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
-            .map(|m| (m.address.clone(), m.window.clone(), m.to_wire()));
+            .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
         if let Some((_, window, wire)) = next {
             if !self.is_locked()
                 && let Some(keyboard) = self.seat.get_keyboard()
@@ -870,6 +972,7 @@ impl NeoDeskComp {
                 address: Some(wire.address),
                 wm_class: Some(wire.wm_class),
                 title: Some(wire.title),
+                pid: wire.pid,
             });
         } else {
             if !self.is_locked()
@@ -877,7 +980,7 @@ impl NeoDeskComp {
             {
                 keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
             }
-            self.emit_event(&Event::ActiveWindowChanged { address: None, wm_class: None, title: None });
+            self.emit_event(&Event::ActiveWindowChanged { address: None, wm_class: None, title: None, pid: None });
         }
     }
 

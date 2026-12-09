@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
+use neodesk_core::compositor::Backend;
+use neodesk_core::compositor::neodesk::Event as CompEvent;
 use neodesk_core::config::BarConfig;
 use neodesk_core::paths;
 use neodesk_services::keep_awake::{self, KeepAwake};
@@ -30,7 +32,7 @@ use crate::notifications::Notifications;
 use crate::power::Power;
 use crate::privacy::{self, PrivacyIndicators};
 use crate::recording::{self, Recording};
-use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, Workspaces};
+use crate::sources::{self, Coalesce, Hyprland, HyprlandBar, NeoDeskClient, Workspace, Workspaces};
 use crate::text::NetworkState;
 use crate::thumbnails::{self, Store};
 use crate::timedate::TimeDate;
@@ -47,7 +49,9 @@ const UPOWER_DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 
 /// Where the bar's state comes from (None: not available here, e.g. no NetworkManager).
 pub struct Feeds {
-    /// Hyprland's sockets.
+    /// Native `neodesk-comp` IPC client (preferred when running under `neodesk-comp`).
+    pub neodesk_comp: Option<NeoDeskClient>,
+    /// Legacy Hyprland sockets (fallback when running under Hyprland).
     pub hyprland: Option<Hyprland>,
     /// NetworkManager.
     pub network: Option<Rc<Nm>>,
@@ -117,6 +121,7 @@ struct Inner {
     settings: RefCell<BarConfig>,
     display: gdk::Display,
     home: PathBuf,
+    neodesk_comp: Option<NeoDeskClient>,
     hyprland: Option<Hyprland>,
     network: Option<Rc<Nm>>,
     bluez: Rc<BlueZ>,
@@ -165,13 +170,16 @@ impl Bars {
     /// Read everything once and start following changes (nothing is shown until `show`).
     #[must_use]
     pub fn new(settings: &BarConfig, display: &gdk::Display, feeds: Feeds, home: PathBuf) -> Self {
-        let Feeds { hyprland, network, system_bus, session_bus } = feeds;
+        let Feeds { neodesk_comp, hyprland, network, system_bus, session_bus } = feeds;
         let bluez = BlueZ::new(system_bus.clone(), session_bus.clone());
         let timedate = TimeDate::new(system_bus.clone());
         let network_notify = Notifier::new(session_bus.clone(), "networkmanager-dmenu", ""); // as its notify-send did
         window::install_css(display);
-        let workspaces =
-            hyprland.as_ref().map_or_else(Workspaces::default, |h| read_workspaces(h, &Workspaces::default()));
+        let workspaces = if let Some(comp) = neodesk_comp.as_ref() {
+            read_neodesk_workspaces(comp, &Workspaces::default())
+        } else {
+            hyprland.as_ref().map_or_else(Workspaces::default, |h| read_workspaces(h, &Workspaces::default()))
+        };
         let state = State {
             workspaces,
             now: now(),
@@ -199,6 +207,7 @@ impl Bars {
             settings: RefCell::new(settings.clone()),
             display: display.clone(),
             home,
+            neodesk_comp,
             hyprland: hyprland.clone(),
             network: network.clone(),
             bluez,
@@ -256,9 +265,33 @@ impl Bars {
         bars
     }
 
-    /// Follow every source that changes what the bars show: Hyprland, the clock, BlueZ and NetworkManager.
-    fn follow_sources(&self) {
-        if let Some(hyprland) = &self.0.hyprland {
+    fn follow_compositor(&self) {
+        if let Some(comp) = &self.0.neodesk_comp {
+            let weak = Rc::downgrade(&self.0);
+            comp.listen(Rc::new(move |event| {
+                let Some(inner) = weak.upgrade() else { return };
+                match event {
+                    CompEvent::WorkspaceChanged { .. }
+                    | CompEvent::WindowOpened { .. }
+                    | CompEvent::WindowClosed { .. } => {
+                        let bars = Bars(inner);
+                        let previous = bars.0.state.borrow().workspaces.clone();
+                        if let Some(c) = bars.0.neodesk_comp.as_ref() {
+                            bars.0.state.borrow_mut().workspaces = read_neodesk_workspaces(c, &previous);
+                        }
+                        bars.refresh();
+                    }
+                    CompEvent::ActiveWindowChanged { wm_class, pid, .. } => {
+                        inner.menubar.set_focus_with_pid(wm_class.clone(), None, *pid);
+                    }
+                    CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } => {}
+                }
+            }));
+            if let Ok(Some(win)) = comp.active_window() {
+                let app_id = (!win.wm_class.is_empty()).then_some(win.wm_class);
+                self.0.menubar.set_focus_with_pid(app_id, None, win.pid);
+            }
+        } else if let Some(hyprland) = &self.0.hyprland {
             let weak = Rc::downgrade(&self.0);
             hyprland.watch(
                 Rc::new(move || {
@@ -288,6 +321,11 @@ impl Bars {
             let (app_id, xid, pid) = read_active_window(hyprland);
             self.0.menubar.set_focus_with_pid(app_id, xid, pid);
         }
+    }
+
+    /// Follow every source that changes what the bars show: `neodesk-comp` (or Hyprland), clock, BlueZ, NM.
+    fn follow_sources(&self) {
+        self.follow_compositor();
         let weak = Rc::downgrade(&self.0);
         sources::watch_minutes(Rc::new(move || {
             if let Some(inner) = weak.upgrade() {
@@ -349,8 +387,12 @@ impl Bars {
         Wiring {
             commands: Commands::of(settings),
             switch_to: Rc::new(move |workspace| {
-                if let Some(hyprland) = weak.upgrade().and_then(|inner| inner.hyprland.clone()) {
-                    hyprland.switch_to(workspace);
+                if let Some(inner) = weak.upgrade() {
+                    if let Some(comp) = inner.neodesk_comp.as_ref() {
+                        let _ = comp.backend().switch_workspace(&workspace.to_string());
+                    } else if let Some(hyprland) = inner.hyprland.as_ref() {
+                        hyprland.switch_to(workspace);
+                    }
                 }
             }),
             run: Rc::new(window::run_command),
@@ -581,6 +623,24 @@ impl Bars {
     pub fn display(&self) -> &gdk::Display {
         &self.0.display
     }
+}
+
+/// The workspaces from `neodesk-comp`, falling back to `previous` on transient IPC failure.
+fn read_neodesk_workspaces(comp: &NeoDeskClient, previous: &Workspaces) -> Workspaces {
+    let Ok((list, active_name)) = comp.workspaces() else {
+        return previous.clone();
+    };
+    let mut all = Vec::with_capacity(list.len());
+    let mut active = HashMap::new();
+    for ws in list {
+        if ws.id > 0 {
+            if ws.active || ws.name == active_name {
+                active.insert(ws.monitor.clone(), ws.id);
+            }
+            all.push(Workspace { id: ws.id, name: ws.name, monitor: ws.monitor });
+        }
+    }
+    Workspaces { all, active }
 }
 
 /// The workspaces now: none when Hyprland's socket failed, `previous` when its answer could not be read.
