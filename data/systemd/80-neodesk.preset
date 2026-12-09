@@ -1,0 +1,4 @@
+enable neodesk-warm.service
+enable neodesk-bar.service
+enable neodesk-indexer.service
+enable neodesk-explorer.service

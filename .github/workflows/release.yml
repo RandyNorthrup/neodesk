@@ -42,7 +42,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Prepare the container
-        run: packaging/ci-prepare.sh
+        run: |
+          # Ensure every mandatory runtime dependency declared in PKGBUILD is installed before unprivileged makepkg.
+          deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]}")"
+          # shellcheck disable=SC2086
+          pacman -S --noconfirm --needed $deps
+          packaging/ci-prepare.sh
       # Fail fast if tag, Cargo.toml workspace version, or CHANGELOG heading disagree.
       - name: Verify tag, Cargo.toml version and CHANGELOG heading agree
         env:
@@ -79,6 +84,8 @@ jobs:
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           cp dist/PKGBUILD "$work/PKGBUILD"
+          cp packaging/arch/neodesk.install "$work/neodesk.install"
+          cp packaging/arch/neodesk.install dist/neodesk.install
           cp "dist/neodesk-$ver-source.tar.gz" "$work/neodesk-$pkgver.tar.gz"
           (cd "$work" && CARGO_INCREMENTAL=0 makepkg -s --noconfirm)
           cp "$work"/neodesk-"$pkgver"-*.pkg.tar.zst dist/

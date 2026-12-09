@@ -49,12 +49,14 @@ pub const PROTECTED: [&str; 20] = [
 ///
 /// Installed automatically by `packaging/arch/PKGBUILD` (`depends`) and enforced during first-run setup
 /// (`neodesk-setup` -> `neodesk-helper install-system-components`).
-pub const MANDATORY_SYSTEM_PACKAGES: [&str; 17] = [
+pub const MANDATORY_SYSTEM_PACKAGES: [&str; 19] = [
     "xorg-xwayland",
     "wine",
     "scx-scheds",
     "gamescope",
     "mangohud",
+    "greetd",
+    "cage",
     "wl-clipboard",
     "networkmanager",
     "bluez",

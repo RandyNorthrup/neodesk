@@ -13,10 +13,11 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
          'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
-         'xorg-xwayland' 'wine' 'scx-scheds' 'gamescope' 'mangohud'
+         'xorg-xwayland' 'wine' 'scx-scheds' 'gamescope' 'mangohud' 'greetd' 'cage'
          'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg'
          'papirus-icon-theme')
+install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml')
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
@@ -58,6 +59,8 @@ package() {
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"
+	install -Dm644 data/systemd/80-neodesk.preset "$pkgdir/usr/lib/systemd/user-preset/80-neodesk.preset"
+	install -Dm644 data/autostart/neodesk-setup.desktop "$pkgdir/etc/xdg/autostart/neodesk-setup.desktop"
 	# File Explorer, resident (neodesk-explorer.service); `neodesk explorer` opens its windows, and runs it from the
 	# command's folder when it is not running. No system-wide org.freedesktop.FileManager1.service: Thunar's is in
 	# /usr/share/dbus-1/services until it is removed, so `neodesk migrate --explorer` writes a per-user one instead.

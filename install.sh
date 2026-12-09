@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# NeoDesk one-command turnkey installer for Arch Linux.
+#
+# Installs the complete NeoDesk desktop environment in a single run:
+#   - All native Rust + GTK 4 binaries (compositor, shell, bar, File Explorer,
+#     Lock Screen, Greeter, Settings, Task Manager, App Store, Windows/Gaming
+#     compatibility manager, and built-in apps)
+#   - Every mandatory system dependency (Wine 11, XWayland, scx_lavd, gamescope,
+#     MangoHud, greetd, cage, NetworkManager, BlueZ, PipeWire, Keyring, UPower,
+#     Power Profiles, fprintd, Bubblewrap, Screen Recording, icon themes)
+#   - Win11 icon theme for File Explorer
+#   - Resident systemd user services, kernel ntsync & MZ binfmt_misc, and greetd
+#
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
+#   ./install.sh [--from-source | --release] [--keep-dm]
+set -euo pipefail
+
+REPO="RandyNorthrup/neodesk"
+RAW_BASE="https://raw.githubusercontent.com/${REPO}/main"
+MODE="auto"
+KEEP_DM=0
+
+while (($# > 0)); do
+	case "$1" in
+	--from-source) MODE="source" ;;
+	--release) MODE="release" ;;
+	--keep-dm) KEEP_DM=1 ;;
+	-h | --help)
+		cat <<'EOF'
+NeoDesk one-command turnkey installer
+
+Usage:
+  curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
+  ./install.sh [--from-source | --release] [--keep-dm]
+
+Options:
+  --from-source  Build and install from the current NeoDesk git checkout
+  --release      Download and install the latest signed GitHub Release package
+  --keep-dm      Keep your current display manager instead of configuring greetd
+  -h, --help     Show this help message
+EOF
+		exit 0
+		;;
+	*)
+		echo "neodesk install: unknown option '$1' (try --help)" >&2
+		exit 2
+		;;
+	esac
+	shift
+done
+
+if [ "$(id -u)" -eq 0 ]; then
+	echo "neodesk install: run as your normal user (not root); sudo will be requested once." >&2
+	exit 1
+fi
+
+if ! command -v pacman >/dev/null 2>&1; then
+	echo "neodesk install: Arch Linux (pacman) is required." >&2
+	exit 1
+fi
+
+echo "==> Installing NeoDesk complete desktop system..."
+sudo -v
+
+SCRIPT_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+	SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+
+if [ "$MODE" = "auto" ]; then
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/arch/PKGBUILD" ] && [ -d "$SCRIPT_DIR/.git" ]; then
+		MODE="source"
+	else
+		MODE="release"
+	fi
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+install_from_source() {
+	local root="$SCRIPT_DIR"
+	local version
+	version="$(sed -n 's/^pkgver=//p' "$root/packaging/arch/PKGBUILD")"
+	echo "==> Building complete NeoDesk package ($version) from local checkout..."
+	cp "$root/packaging/arch/PKGBUILD" "$WORK/PKGBUILD"
+	cp "$root/packaging/arch/neodesk.install" "$WORK/neodesk.install"
+	git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$WORK/neodesk-$version.tar.gz" HEAD
+	(
+		cd "$WORK"
+		CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
+	)
+	local pkgs=("$WORK"/neodesk-[0-9]*.pkg.tar.zst)
+	sudo pacman -U --noconfirm "${pkgs[0]}"
+}
+
+install_from_release() {
+	echo "==> Fetching latest signed NeoDesk Arch release..."
+	sudo pacman -Sy --noconfirm --needed curl python >/dev/null
+	local urls
+	urls="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | python3 -c '
+import json, sys
+rel = json.load(sys.stdin)
+assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+pkg = next((u for n, u in assets.items() if n.startswith("neodesk-") and n.endswith(".pkg.tar.zst")), "")
+sums = assets.get("SHA256SUMS", "")
+if not pkg or not sums:
+    sys.exit("No Arch package or SHA256SUMS found in latest GitHub release")
+print(pkg)
+print(sums)
+')"
+	local pkg_url sums_url pkg_name
+	pkg_url="$(printf '%s\n' "$urls" | sed -n '1p')"
+	sums_url="$(printf '%s\n' "$urls" | sed -n '2p')"
+	pkg_name="$(basename "$pkg_url")"
+	curl -fsSL -o "$WORK/$pkg_name" "$pkg_url"
+	curl -fsSL -o "$WORK/SHA256SUMS" "$sums_url"
+	echo "==> Verifying package SHA-256 checksum..."
+	(cd "$WORK" && sha256sum --check --ignore-missing SHA256SUMS)
+	echo "==> Installing NeoDesk and all mandatory system components..."
+	sudo pacman -Syu --noconfirm
+	sudo pacman -U --noconfirm "$WORK/$pkg_name"
+}
+
+install_win11_icons() {
+	if pacman -Q win11-icon-theme >/dev/null 2>&1; then
+		return 0
+	fi
+	echo "==> Installing File Explorer Win11 icon theme..."
+	local icon_work="$WORK/win11-icons"
+	mkdir -p "$icon_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/win11-icons/PKGBUILD" ]; then
+		cp "$SCRIPT_DIR/packaging/win11-icons/PKGBUILD" "$icon_work/PKGBUILD"
+	else
+		curl -fsSL -o "$icon_work/PKGBUILD" "${RAW_BASE}/packaging/win11-icons/PKGBUILD"
+	fi
+	(cd "$icon_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$icon_work"/win11-icon-theme-neodesk-*.pkg.tar.zst
+}
+
+configure_services() {
+	echo "==> Enabling NeoDesk system and user services..."
+	sudo modprobe ntsync >/dev/null 2>&1 || true
+	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
+	sudo systemctl enable --now \
+		NetworkManager.service \
+		bluetooth.service \
+		power-profiles-daemon.service \
+		seatd.service >/dev/null 2>&1 || true
+
+	if [ "$KEEP_DM" -eq 0 ] && [ -f /usr/share/neodesk/greetd.toml ]; then
+		if [ -f /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.before-neodesk ]; then
+			sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.before-neodesk
+		fi
+		sudo install -Dm644 /usr/share/neodesk/greetd.toml /etc/greetd/config.toml
+		sudo systemctl enable greetd.service >/dev/null 2>&1 || true
+	fi
+
+	if [ -n "${XDG_RUNTIME_DIR:-}" ] && systemctl --user status >/dev/null 2>&1; then
+		systemctl --user daemon-reload || true
+		systemctl --user enable --now \
+			neodesk-warm.service \
+			neodesk-bar.service \
+			neodesk-indexer.service \
+			neodesk-explorer.service || true
+	fi
+}
+
+if [ "$MODE" = "source" ]; then
+	install_from_source
+else
+	install_from_release
+fi
+
+install_win11_icons
+configure_services
+
+echo "==> Verifying installation..."
+neodesk config check
+neodesk setup --check-components
+echo "==> Native Windows & Game Mode capabilities:"
+neodesk compat --caps
+
+cat <<'EOF'
+
+NeoDesk is installed and ready.
+  - All native apps, compositor, Windows app subsystem, Game Mode, and system services are configured.
+  - Reboot or log out and select "NeoDesk" on the login screen (First-Run Setup opens automatically once).
+EOF

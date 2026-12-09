@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=NeoDesk First-Run Setup
+Comment=Launch NeoDesk Setup Wizard once on first login
+Exec=/usr/bin/neodesk-setup --if-needed
+Icon=preferences-system
+Terminal=false
+X-GNOME-Autostart-enabled=true

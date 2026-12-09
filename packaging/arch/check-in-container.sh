@@ -10,7 +10,7 @@ version=$(sed -n 's/^pkgver=//p' "$here/PKGBUILD")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here/PKGBUILD" "$work/"
+cp "$here/PKGBUILD" "$here/neodesk.install" "$work/"
 git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
 
 # The build runs as a fresh "builder" user that owns /build; on exit (pass or fail) the files go back to whoever
@@ -38,9 +38,13 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	neodesk store --help | grep -q "App Store"
 	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp neodesk config check
 	test -f /usr/lib/systemd/user/neodesk-warm.service
+	test -f /usr/lib/systemd/user-preset/80-neodesk.preset
+	test -f /etc/xdg/autostart/neodesk-setup.desktop
 	test -x /usr/bin/neodesk-store
+	test -x /usr/bin/neodesk-compat
 	test -x /usr/lib/neodesk/neodesk-helper
 	test -f /usr/share/polkit-1/actions/org.neodesk.helper.policy
+	neodesk setup --check-components
 	! pacman -Q python-gobject >/dev/null 2>&1
 	# Installed helper refuses a bad request without doing anything (exit 2).
 	set +e; /usr/lib/neodesk/neodesk-helper remove-package "x; rm -rf /"; status=$?; set -e

@@ -1,0 +1,30 @@
+post_install() {
+	if [ -d /run/systemd/system ]; then
+		systemctl --global enable \
+			neodesk-warm.service \
+			neodesk-bar.service \
+			neodesk-indexer.service \
+			neodesk-explorer.service >/dev/null 2>&1 || true
+		systemctl enable \
+			NetworkManager.service \
+			bluetooth.service \
+			power-profiles-daemon.service \
+			seatd.service >/dev/null 2>&1 || true
+		modprobe ntsync >/dev/null 2>&1 || true
+		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
+	fi
+}
+
+post_upgrade() {
+	post_install
+}
+
+pre_remove() {
+	if [ -d /run/systemd/system ]; then
+		systemctl --global disable \
+			neodesk-warm.service \
+			neodesk-bar.service \
+			neodesk-indexer.service \
+			neodesk-explorer.service >/dev/null 2>&1 || true
+	fi
+}
