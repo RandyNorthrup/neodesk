@@ -3956,13 +3956,15 @@ DRILLS = [
         "bar-menubar-manual-toggle",
         "Slide-Out App Menu Bar Tray never auto-closes on focus switches and stays open until manually toggled",
         "crates/neodesk-bar/src/menubar.rs",
-        "    pub fn set_focus(&mut self, app_id: Option<String>, window_id: Option<u32>) {\n"
+        "    pub fn set_focus_with_pid(&mut self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {\n"
         "        self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());\n"
         "        self.focused_window_id = window_id;\n"
+        "        self.focused_pid = pid.filter(|p| *p > 0);\n"
         "    }",
-        "    pub fn set_focus(&mut self, app_id: Option<String>, window_id: Option<u32>) {\n"
+        "    pub fn set_focus_with_pid(&mut self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {\n"
         "        self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());\n"
         "        self.focused_window_id = window_id;\n"
+        "        self.focused_pid = pid.filter(|p| *p > 0);\n"
         "        self.manual_open = false;\n"
         "    }",
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "menubar::tests"),
