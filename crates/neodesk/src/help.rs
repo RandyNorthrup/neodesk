@@ -122,7 +122,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "compat" => {
             "usage: neodesk compat [-h] [FILE.exe|FILE.msi|FILE.lnk] | [--inspect FILE | --list | --games | --caps | --launch APP_ID | --uninstall APP_ID]\n\nInstall or manage isolated native Windows applications and unified Steam/Heroic games."
         }
-        "setup" => "usage: neodesk setup [-h]\n\nOpen the First-Run Setup Wizard.",
+        "setup" => {
+            "usage: neodesk setup [-h] [--if-needed | --check-components | --install-components]\n\nOpen the First-Run Setup Wizard, or verify/install all mandatory system components."
+        }
         "migrate" => {
             "usage: neodesk migrate [-h] [--rollback] [--bar | --desktop | --explorer]\n\nMigrate Hyprland, Waybar, or Thunar settings to NeoDesk, or roll back cleanly."
         }

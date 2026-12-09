@@ -6,29 +6,22 @@ pkgdesc="Glass desktop components for Hyprland: Arc Burst dock, launcher, file i
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
-# Pure native Rust + GTK 4 desktop environment: zero Python runtime dependencies.
-# Every component is a compiled native binary linking GTK 4, gtk4-layer-shell, cairo/pango/gdk-pixbuf/graphene,
-# libGLESv2, WirePlumber, libsoup3, libsecret, SQLite, libseccomp, and PAM.
+# Pure native Rust + GTK 4 full desktop environment: zero Python GTK runtime dependencies.
+# Includes every mandatory native library, compositor backend, Windows app/Game Mode runtime, and core desktop
+# daemon so a fresh Arch install gets a complete turn-key NeoDesk system out of the box.
 depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
-         'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs')
+         'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
+         'xorg-xwayland' 'wine' 'scx-scheds' 'gamescope' 'mangohud'
+         'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
+         'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg'
+         'papirus-icon-theme')
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml')
-optdepends=('papirus-icon-theme: folder icons in the theme colour' 'wl-clipboard: copy calculator results and links'
-            'networkmanager: the Network page' 'bluez: the Bluetooth page'
-            'gnome-keyring: saving Wi-Fi and VPN passwords (any Secret Service works)'
-            'pipewire-pulse: the Sound page (with wireplumber)'
-            'power-profiles-daemon: power modes' 'upower: battery status'
-            'fprintd: fingerprints'
-            'win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)' 'gimp: Edit in GIMP in the image viewer'
-            'bubblewrap: File Explorer'\''s thumbnails (thumbnailers run only in its sandbox)'
-            'wf-recorder: screen recording' 'ffmpeg: recording the system sound and the microphone together'
-            'xorg-xwayland: rootless X11 app and Steam/Wine compatibility in neodesk-comp'
-            'wine: native Wayland Windows app execution in neodesk-compat'
-            'umu-launcher: GE-Proton unified runtime for Windows apps and games in neodesk-compat'
-            'scx-scheds: sched_ext BPF scx_lavd scheduler for NeoDesk Game Mode'
-            'gamescope: nested Wayland micro-compositor for HDR/upscaled gaming'
-            'mangohud: optional FPS/frame-time HUD overlay for NeoDesk Game Mode')
+# Only non-official AUR packages or optional third-party editors remain here.
+optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
+            'umu-launcher: optional GE-Proton runtime for Windows apps and games (AUR)'
+            'gimp: Edit in GIMP in the image viewer')
 makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).

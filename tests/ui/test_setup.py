@@ -47,7 +47,7 @@ __all__ = ["setup_built"]
 
 
 def test_setup_wizard_steps_through_and_writes_configs(tmp_path: Path) -> None:
-    """NeoDesk Setup walks all 5 steps cleanly and writes native configs + completion marker."""
+    """NeoDesk Setup walks all 6 steps (including Mandatory System Components) and writes native configs."""
     with shell_driver.running(
         tmp_path,
         command=[str(SETUP_BIN)],
@@ -61,15 +61,17 @@ def test_setup_wizard_steps_through_and_writes_configs(tmp_path: Path) -> None:
     ) as shell:
         assert wait_for(lambda: bool(shell.showing("Next", "button"))), f"setup never opened: {shell.output()[-1500:]}"
 
-        # Advance through steps 1 -> 5, confirming each step renders before advancing.
-        for step_num in range(2, 6):
+        # Advance through steps 1 -> 6, confirming each step renders before advancing.
+        for step_num in range(2, 7):
             assert shell.act("Next", "button")
-            expected = f"STEP {step_num} OF 5"
+            expected = f"STEP {step_num} OF 6"
 
             def _reached(lbl: str = expected) -> bool:
                 return bool(shell.showing(lbl, "label"))
 
             assert wait_for(_reached), f"did not reach {expected}"
+            if step_num == 5:
+                assert wait_for(lambda: bool(shell.showing("Mandatory System Components", "label")))
         assert wait_for(lambda: bool(shell.showing("Apply & Finish", "button")))
         assert shell.act("Apply & Finish", "button")
 

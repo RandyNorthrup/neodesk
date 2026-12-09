@@ -5,10 +5,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use neodesk_core::config::{self, Value as ConfigValue};
+use neodesk_core::helper::{self, MANDATORY_SYSTEM_PACKAGES, StatusRunner};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model as theme_model;
+
+const PACMAN: &str = "/usr/bin/pacman";
 
 /// Completion marker written under `$XDG_STATE_HOME/neodesk/` once the user finishes first-run setup.
 pub const MARKER_FILE: &str = "setup-complete";
@@ -50,6 +54,34 @@ impl Default for SetupChoices {
             lock_timeout_s: 300,
         }
     }
+}
+
+/// Return the subset of [`MANDATORY_SYSTEM_PACKAGES`] for which `is_installed` reports `false`.
+#[must_use]
+pub fn missing_mandatory_components(is_installed: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
+    MANDATORY_SYSTEM_PACKAGES.iter().copied().filter(|pkg| !is_installed(pkg)).collect()
+}
+
+/// Inspect the host via read-only `pacman -Qq` and return any missing mandatory NeoDesk packages.
+#[must_use]
+pub fn missing_host_components() -> Vec<&'static str> {
+    missing_mandatory_components(&|package| {
+        Command::new(PACMAN)
+            .args(["-Qq", "--", package])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// Ask `neodesk-helper` (via a single Polkit prompt) to install all mandatory system components.
+///
+/// # Errors
+/// Returns a user-facing error if Polkit authorization fails or `pacman` exits non-zero.
+pub fn install_mandatory_components(run: StatusRunner<'_>) -> Result<(), String> {
+    helper::ask(&["install-system-components"], "mandatory system components were not installed", run)
+        .map_err(|err| err.0)
 }
 
 /// Whether first-run setup has already completed for `dirs`.
@@ -184,5 +216,24 @@ mod tests {
         assert!(lock_txt.contains("fingerprint = true"));
         let idle_txt = fs::read_to_string(dirs.config_home.join("neodesk/idle.toml")).expect("idle");
         assert!(idle_txt.contains("lock_timeout_s = 600"));
+    }
+
+    #[test]
+    fn missing_mandatory_components_detects_every_absent_package() {
+        let missing = missing_mandatory_components(&|pkg| pkg != "wine" && pkg != "scx-scheds");
+        assert_eq!(missing, vec!["wine", "scx-scheds"]);
+        let none_missing = missing_mandatory_components(&|_| true);
+        assert_eq!(none_missing, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn install_mandatory_components_invokes_helper_allow_list() {
+        let recorded: std::cell::RefCell<Vec<String>> = std::cell::RefCell::default();
+        let runner = |argv: &[String]| {
+            recorded.borrow_mut().extend_from_slice(argv);
+            Ok((0, String::new()))
+        };
+        install_mandatory_components(&runner).expect("helper install");
+        assert_eq!(*recorded.borrow(), vec![helper::PKEXEC, helper::HELPER, "install-system-components"]);
     }
 }

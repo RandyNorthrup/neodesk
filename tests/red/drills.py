@@ -4022,6 +4022,31 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-compat", "--locked", "--lib", "installs_lists_and_atomically_uninstalls"),
         r"installs_lists_and_atomically_uninstalls_windows_app_prefix",
     ),
+    Drill(
+        "helper-install-system-components",
+        "neodesk-helper install-system-components installs every mandatory full-system Arch package",
+        "crates/neodesk-helper/src/main.rs",
+        "    argv.extend_from_slice(&MANDATORY_SYSTEM_PACKAGES);",
+        "    let _ = MANDATORY_SYSTEM_PACKAGES;",
+        (
+            CARGO,
+            "test",
+            "-p",
+            "neodesk-helper",
+            "--locked",
+            "install_system_components_installs_all_mandatory_packages",
+        ),
+        r"install_system_components_installs_all_mandatory_packages_and_refuses_extra_args",
+    ),
+    Drill(
+        "setup-mandatory-components-check",
+        "neodesk-setup detects every absent mandatory system package during first-run setup",
+        "crates/neodesk-setup/src/model.rs",
+        "    MANDATORY_SYSTEM_PACKAGES.iter().copied().filter(|pkg| !is_installed(pkg)).collect()",
+        "    let _ = (MANDATORY_SYSTEM_PACKAGES, is_installed);\n    Vec::new()",
+        (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
+        r"missing_mandatory_components_detects_every_absent_package",
+    ),
 ]
 
 
