@@ -21,15 +21,19 @@ use smithay::reexports::wayland_server::backend::{ClientData, ClientId, Disconne
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
+use smithay::wayland::alpha_modifier::AlphaModifierState;
 use smithay::wayland::compositor::{CompositorClientState, CompositorState, with_states};
+use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
+use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
+use smithay::wayland::pointer_gestures::PointerGesturesState;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
@@ -48,6 +52,9 @@ use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::X11Wm;
+
+use crate::effects::EffectsState;
+use crate::protocols::ProtocolState;
 
 /// Compositor protocol revision returned by `Ping`.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -220,6 +227,18 @@ pub struct NeoDeskComp {
     pub pointer_constraints_state: PointerConstraintsState,
     /// `zwp-relative-pointer-v1` relative pointer motion state (FPS/3D gaming).
     pub relative_pointer_state: RelativePointerManagerState,
+    /// `zwp-pointer-gestures-v1` touchpad swipe/pinch/hold gesture state.
+    pub pointer_gestures_state: PointerGesturesState,
+    /// `zwp-keyboard-shortcuts-inhibit-v1` game / VM shortcut inhibition state.
+    pub keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
+    /// `wp-content-type-v1` game/video/photo surface hint state.
+    pub content_type_state: ContentTypeState,
+    /// `wp-alpha-modifier-v1` hardware surface opacity state.
+    pub alpha_modifier_state: AlphaModifierState,
+    /// Screencopy, output management, DPMS output power, Night Light gamma, and tearing control state.
+    pub protocols: ProtocolState,
+    /// Theme-matched frosted-glass tint & zero-idle-CPU cubic ease-out animation controller.
+    pub effects: EffectsState,
     /// `wp-cursor-shape-v1` `HiDPI` cursor shape state.
     pub cursor_shape_state: CursorShapeManagerState,
     /// `xdg-activation-v1` launch focus activation state.
@@ -336,7 +355,6 @@ impl NeoDeskComp {
         let shortcuts = ShortcutSet::load_or_default(&shortcuts_path).unwrap_or_default();
 
         Self {
-            display_handle,
             loop_handle,
             loop_signal,
             start_time: Instant::now(),
@@ -360,6 +378,13 @@ impl NeoDeskComp {
             virtual_keyboard_state,
             pointer_constraints_state,
             relative_pointer_state,
+            pointer_gestures_state: PointerGesturesState::new::<Self>(&display_handle),
+            keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&display_handle),
+            content_type_state: ContentTypeState::new::<Self>(&display_handle),
+            alpha_modifier_state: AlphaModifierState::new::<Self>(&display_handle),
+            protocols: ProtocolState::register(&display_handle),
+            effects: EffectsState::load_or_default(),
+            display_handle,
             cursor_shape_state,
             xdg_activation_state,
             presentation_state,
@@ -421,6 +446,7 @@ impl NeoDeskComp {
         let _global = output.create_global::<Self>(&self.display_handle);
         self.outputs.push(output.clone());
         self.relayout_outputs();
+        self.protocols.notify_outputs_changed(&self.outputs);
         self.needs_redraw = true;
         output
     }
@@ -434,6 +460,7 @@ impl NeoDeskComp {
         self.space.unmap_output(&output);
         self.lock_surfaces.remove(name);
         self.relayout_outputs();
+        self.protocols.notify_outputs_changed(&self.outputs);
         self.relayout_workspace();
         self.needs_redraw = true;
         true
@@ -768,7 +795,10 @@ impl NeoDeskComp {
         if self.active_workspace == workspace {
             return;
         }
+        let old_num = self.active_workspace.parse::<i64>().unwrap_or(1);
+        let new_num = workspace.parse::<i64>().unwrap_or(1);
         workspace.clone_into(&mut self.active_workspace);
+        self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
         for m in &self.windows {
             if !m.minimised && m.workspace == self.active_workspace {
                 self.space.map_element(m.window.clone(), (0, 0), false);

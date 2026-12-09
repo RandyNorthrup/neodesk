@@ -28,6 +28,9 @@ use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, Foreig
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
+use smithay::wayland::keyboard_shortcuts_inhibit::{
+    KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitor,
+};
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
 use smithay::wayland::selection::SelectionHandler;
@@ -52,12 +55,14 @@ use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 use smithay::{
-    delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device, delegate_dmabuf,
-    delegate_ext_data_control, delegate_foreign_toplevel_list, delegate_fractional_scale, delegate_idle_inhibit,
-    delegate_idle_notify, delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_presentation,
-    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock, delegate_shm,
-    delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell, delegate_xwayland_shell,
+    delegate_alpha_modifier, delegate_compositor, delegate_content_type, delegate_cursor_shape, delegate_data_control,
+    delegate_data_device, delegate_dmabuf, delegate_ext_data_control, delegate_foreign_toplevel_list,
+    delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify, delegate_keyboard_shortcuts_inhibit,
+    delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
+    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock,
+    delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
+    delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, NeoDeskComp, SessionLockState};
@@ -496,6 +501,16 @@ pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
     }
 }
 
+impl KeyboardShortcutsInhibitHandler for NeoDeskComp {
+    fn keyboard_shortcuts_inhibit_state(&mut self) -> &mut KeyboardShortcutsInhibitState {
+        &mut self.keyboard_shortcuts_inhibit_state
+    }
+
+    fn new_inhibitor(&mut self, inhibitor: KeyboardShortcutsInhibitor) {
+        inhibitor.activate();
+    }
+}
+
 delegate_compositor!(NeoDeskComp);
 delegate_shm!(NeoDeskComp);
 delegate_dmabuf!(NeoDeskComp);
@@ -514,6 +529,10 @@ delegate_text_input_manager!(NeoDeskComp);
 delegate_virtual_keyboard_manager!(NeoDeskComp);
 delegate_pointer_constraints!(NeoDeskComp);
 delegate_relative_pointer!(NeoDeskComp);
+delegate_pointer_gestures!(NeoDeskComp);
+delegate_keyboard_shortcuts_inhibit!(NeoDeskComp);
+delegate_content_type!(NeoDeskComp);
+delegate_alpha_modifier!(NeoDeskComp);
 delegate_cursor_shape!(NeoDeskComp);
 delegate_xdg_activation!(NeoDeskComp);
 delegate_foreign_toplevel_list!(NeoDeskComp);

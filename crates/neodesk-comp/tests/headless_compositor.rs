@@ -507,6 +507,15 @@ fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
         "wp_presentation",
         "wp_viewporter",
         "wp_single_pixel_buffer_manager_v1",
+        "zwlr_screencopy_manager_v1",
+        "zwlr_output_manager_v1",
+        "zwlr_output_power_manager_v1",
+        "zwlr_gamma_control_manager_v1",
+        "wp_tearing_control_manager_v1",
+        "zwp_pointer_gestures_v1",
+        "zwp_keyboard_shortcuts_inhibit_manager_v1",
+        "wp_content_type_manager_v1",
+        "wp_alpha_modifier_v1",
     ];
     for iface in required {
         assert!(
