@@ -674,7 +674,13 @@ fn has_user_xattrs(location: &Location, cancel: &Cancel) -> bool {
     false
 }
 
-fn target_of(request: &Request, index: usize, source: &Location, cancel: &Cancel) -> Result<Location, OpError> {
+fn target_of(
+    request: &Request,
+    index: usize,
+    source: &Location,
+    name: &str,
+    cancel: &Cancel,
+) -> Result<Location, OpError> {
     if let Some(target) = request.targets.get(index) {
         return Ok(target.clone());
     }
@@ -682,7 +688,7 @@ fn target_of(request: &Request, index: usize, source: &Location, cancel: &Cancel
         return trash::original_location(source, cancel);
     }
     match &request.destination {
-        Some(folder) => Ok(folder.child(&source.name())),
+        Some(folder) => Ok(folder.child(name)),
         None => Err(OpError::new(ErrorKind::InvalidRequest, "a copy or move needs a destination folder")),
     }
 }
@@ -698,6 +704,13 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
         return Err(OpError::new(ErrorKind::InvalidRequest, "each source needs one target"));
     }
     let transfers = matches!(request.operation, Operation::Copy | Operation::Move | Operation::Restore);
+    let empty_local_dest = request.operation == Operation::Copy
+        && request.targets.is_empty()
+        && request
+            .destination
+            .as_ref()
+            .and_then(Location::path)
+            .is_some_and(|p| fs::read_dir(&p).is_ok_and(|mut it| it.next().is_none()));
     let mut entries = Vec::with_capacity(request.sources.len());
     let mut conflicts = Vec::new();
     let (mut total_bytes, mut total_items) = (0, 0);
@@ -707,7 +720,7 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
         }
         let what = source.name();
         let (source_info, kind) = facts(source, &what, cancel)?;
-        let target = if transfers { Some(target_of(&request, index, source, cancel)?) } else { None };
+        let target = if transfers { Some(target_of(&request, index, source, &what, cancel)?) } else { None };
         let mut entry = Planned {
             source: source.clone(),
             target: target.clone(),
@@ -719,7 +732,7 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
             rename: false,
         };
         if let Some(target) = &target {
-            let same_place = source.is_same(target);
+            let same_place = !empty_local_dest && source.is_same(target);
             if !same_place && source_info.is_dir && target.is_within(source) {
                 return Err(OpError::new(ErrorKind::IntoItself, MSG_SUBFOLDER));
             }
@@ -727,7 +740,10 @@ pub fn plan(request: Request, cancel: &Cancel) -> Result<Plan, OpError> {
                 continue; // moved to where it is: nothing to do
             }
             entry.same_place = same_place;
-            if !same_place && let Ok((target_info, _)) = facts(target, &target.name(), cancel) {
+            if !empty_local_dest
+                && !same_place
+                && let Ok((target_info, _)) = facts(target, &target.name(), cancel)
+            {
                 entry.conflict = Some(conflicts.len());
                 conflicts.push(Conflict {
                     source: source.clone(),
