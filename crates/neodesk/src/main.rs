@@ -582,6 +582,7 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
             key.clone_into(&mut updated.appearance.theme);
             let _ = config::write(&updated, &dirs.config_file());
         }
+        let _ = neodesk_compat_core::prefix::sync_installed_app_palettes(dirs, &theme);
         if let Ok(socket) = dirs.socket(ipc::WARM_SOCKET) {
             let _ = ipc::call(&socket, &Request::new("theme").with("theme", key), ipc::DEFAULT_TIMEOUT);
         }

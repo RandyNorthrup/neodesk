@@ -1,0 +1,7 @@
+root:x:0:root
+wheel:x:998:live
+video:x:986:live
+input:x:994:live
+audio:x:995:live
+seat:x:970:live
+live:x:1000:

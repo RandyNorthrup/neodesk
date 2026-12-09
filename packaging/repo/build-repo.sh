@@ -15,7 +15,7 @@ if [ "$(id -u)" -eq 0 ]; then
 	exit 1
 fi
 
-work="$(mktemp -d)"
+work="$(mktemp -d -p "${TMPDIR:-/var/tmp}" neodesk-repo-XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 
 version="$(sed -n 's/^pkgver=//p' "$root/packaging/arch/PKGBUILD")"

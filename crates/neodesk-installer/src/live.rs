@@ -276,6 +276,40 @@ pub struct AccountSpec<'a> {
     pub device_label: &'a str,
 }
 
+/// Strip live-ISO-only artifacts from the installed target root and write installed greeter,
+/// sudoers, hostname, and console settings so the freshly installed OS boots cleanly into NeoDesk.
+///
+/// # Errors
+/// Returns a human-readable error on filesystem I/O failure.
+pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
+    for live_only in ["etc/mkinitcpio.conf.d/archiso.conf", "etc/sudoers.d/10-neodesk-live"] {
+        let p = root.join(live_only);
+        if p.exists() {
+            fs::remove_file(&p).map_err(|err| format!("remove live artifact {}: {err}", p.display()))?;
+        }
+    }
+    let installed_greeter = root.join("usr/share/neodesk/greetd.toml");
+    if installed_greeter.is_file() {
+        let greetd_dir = root.join("etc/greetd");
+        fs::create_dir_all(&greetd_dir).map_err(|err| format!("mkdir etc/greetd: {err}"))?;
+        fs::copy(&installed_greeter, greetd_dir.join("config.toml"))
+            .map_err(|err| format!("install greetd config: {err}"))?;
+    }
+    let sudoers_dir = root.join("etc/sudoers.d");
+    fs::create_dir_all(&sudoers_dir).map_err(|err| format!("mkdir etc/sudoers.d: {err}"))?;
+    let wheel_rule = sudoers_dir.join("10-wheel");
+    fs::write(&wheel_rule, "%wheel ALL=(ALL:ALL) ALL\n").map_err(|err| format!("write 10-wheel: {err}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&wheel_rule, fs::Permissions::from_mode(0o440))
+            .map_err(|err| format!("chmod 10-wheel: {err}"))?;
+    }
+    fs::write(root.join("etc/hostname"), "neodesk\n").map_err(|err| format!("write hostname: {err}"))?;
+    fs::write(root.join("etc/vconsole.conf"), "KEYMAP=us\n").map_err(|err| format!("write vconsole.conf: {err}"))?;
+    Ok(())
+}
+
 /// Finalize account, CNSA 2.0 `0600` Desktop Recovery Key, `[multilib]` + GPU drivers + parallel
 /// optional app bundles, unified Limine UEFI+Legacy BIOS bootloader, and cleanly unmount `/mnt`.
 ///
@@ -302,6 +336,22 @@ pub fn finalize_live_target(
     fs::create_dir_all(&mkinit_dir).map_err(|err| format!("mkdir mkinitcpio.conf.d: {err}"))?;
     fs::write(mkinit_dir.join("99-neodesk.conf"), render_mkinitcpio_neodesk_conf())
         .map_err(|err| format!("write mkinitcpio conf: {err}"))?;
+    cleanup_live_artifacts_for_target(root)?;
+    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/userdel", "-r", "live"], None);
+    let _ = run_logged(
+        "/usr/bin/arch-chroot",
+        &[
+            TARGET_MOUNT,
+            "/usr/bin/systemctl",
+            "enable",
+            "greetd.service",
+            "NetworkManager.service",
+            "bluetooth.service",
+            "power-profiles-daemon.service",
+            "seatd.service",
+        ],
+        None,
+    );
 
     emit(0.84, "Creating your user account and saving Recovery Key safely…");
     run_logged(
@@ -400,5 +450,27 @@ mod tests {
         assert!(updated.contains("\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n"));
         let again = enable_multilib_and_parallel_downloads(&updated);
         assert_eq!(again.matches("[multilib]").count(), 1);
+    }
+
+    #[test]
+    fn cleanup_live_artifacts_strips_live_sudoers_and_installs_greeter() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("etc/mkinitcpio.conf.d")).expect("mkdir");
+        fs::create_dir_all(root.join("etc/sudoers.d")).expect("mkdir");
+        fs::create_dir_all(root.join("etc/greetd")).expect("mkdir");
+        fs::create_dir_all(root.join("usr/share/neodesk")).expect("mkdir");
+        fs::write(root.join("etc/mkinitcpio.conf.d/archiso.conf"), "HOOKS=(archiso)\n").expect("write");
+        fs::write(root.join("etc/sudoers.d/10-neodesk-live"), "live ALL=(ALL) NOPASSWD: ALL\n").expect("write");
+        fs::write(root.join("etc/greetd/config.toml"), "command = \"neodesk-installer\"\n").expect("write");
+        fs::write(root.join("usr/share/neodesk/greetd.toml"), "command = \"cage -s -- neodesk-greeter\"\n")
+            .expect("write");
+
+        cleanup_live_artifacts_for_target(root).expect("cleanup");
+        assert!(!root.join("etc/mkinitcpio.conf.d/archiso.conf").exists());
+        assert!(!root.join("etc/sudoers.d/10-neodesk-live").exists());
+        assert!(fs::read_to_string(root.join("etc/greetd/config.toml")).expect("greetd").contains("neodesk-greeter"));
+        assert!(fs::read_to_string(root.join("etc/sudoers.d/10-wheel")).expect("wheel").contains("%wheel"));
+        assert_eq!(fs::read_to_string(root.join("etc/hostname")).expect("hostname"), "neodesk\n");
     }
 }

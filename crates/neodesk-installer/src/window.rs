@@ -56,10 +56,47 @@ window.neodesk-installer {
   border: 1px solid rgba(205, 171, 126, 0.26);
   border-radius: 14px;
   padding: 14px 18px;
+  color: #f8f1e6;
 }
-.inst-card.selected {
+button.inst-card {
+  background: rgba(74, 62, 44, 0.34);
+  border: 1px solid rgba(205, 171, 126, 0.26);
+  border-radius: 14px;
+  padding: 14px 18px;
+  color: #f8f1e6;
+  box-shadow: none;
+}
+button.inst-card:hover {
+  background: rgba(205, 171, 126, 0.16);
+  border-color: rgba(205, 171, 126, 0.55);
+}
+.inst-card.selected,
+button.inst-card.selected {
   background: rgba(205, 171, 126, 0.24);
   border-color: #cdab7e;
+  color: #f8f1e6;
+}
+.inst-card label,
+button.inst-card label {
+  color: #f8f1e6;
+}
+.inst-card label.inst-sub,
+button.inst-card label.inst-sub {
+  color: rgba(236, 220, 195, 0.80);
+}
+window.neodesk-installer entry {
+  background: rgba(17, 14, 10, 0.72);
+  color: #f8f1e6;
+  border: 1px solid rgba(205, 171, 126, 0.34);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+window.neodesk-installer switch {
+  background: rgba(74, 62, 44, 0.65);
+  border: 1px solid rgba(205, 171, 126, 0.40);
+}
+window.neodesk-installer switch:checked {
+  background: #cdab7e;
 }
 .inst-warn {
   background: rgba(186, 118, 56, 0.20);
@@ -150,6 +187,9 @@ struct InstallerState {
 
 /// Build and present the Sand frosted-glass NeoDesk OS installer window.
 pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    }
     let provider = gtk::CssProvider::new();
     provider.load_from_string(SAND_CSS);
     if let Some(display) = gdk::Display::default() {
@@ -161,8 +201,12 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
         .title("Install NeoDesk OS")
         .default_width(WINDOW_WIDTH)
         .default_height(WINDOW_HEIGHT)
+        .decorated(opts.demo_mode)
         .css_classes(["neodesk-installer"])
         .build();
+    if !opts.demo_mode {
+        window.fullscreen();
+    }
 
     let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vexpand(true).build();
     let progress_bar = gtk::ProgressBar::builder().css_classes(["inst-progress"]).build();

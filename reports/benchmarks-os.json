@@ -1,77 +1,93 @@
 {
   "cli": {
     "version_ms": {
-      "p50": 7.95,
-      "p95": 7.99,
-      "p99": 8.02,
-      "max": 8.02
+      "p50": 7.93,
+      "p95": 8.12,
+      "p99": 8.18,
+      "max": 8.18
     },
     "config_check_ms": {
-      "p50": 7.98,
-      "p95": 8.27,
-      "p99": 8.5,
-      "max": 8.5
+      "p50": 7.94,
+      "p95": 8.06,
+      "p99": 8.2,
+      "max": 8.2
     },
     "compat_caps_ms": {
-      "p50": 7.98,
-      "p95": 8.26,
-      "p99": 9.2,
-      "max": 9.2
+      "p50": 7.93,
+      "p95": 8.2,
+      "p99": 8.28,
+      "max": 8.28
+    },
+    "compat_recipes_ms": {
+      "p50": 7.93,
+      "p95": 8.44,
+      "p99": 8.72,
+      "max": 8.72
     },
     "theme_list_ms": {
-      "p50": 7.98,
-      "p95": 8.06,
-      "p99": 8.24,
-      "max": 8.24
+      "p50": 8.0,
+      "p95": 8.09,
+      "p99": 8.19,
+      "max": 8.19
+    }
+  },
+  "indexer": {
+    "status_ms": {
+      "p50": 3.92,
+      "p95": 4.09,
+      "p99": 4.13,
+      "max": 4.13
     }
   },
   "compositor": {
-    "startup_ms": 9.47,
+    "startup_ms": 11.07,
     "ping_us": {
-      "p50": 41.1,
-      "p95": 97.0,
-      "p99": 130.9,
-      "max": 177.1
+      "p50": 46.0,
+      "p95": 72.2,
+      "p99": 96.0,
+      "max": 106.2
     },
     "workspace_switch_us": {
-      "p50": 42.5,
-      "p95": 100.7,
-      "p99": 341.1,
-      "max": 434.7
+      "p50": 54.0,
+      "p95": 82.8,
+      "p99": 112.0,
+      "max": 140.5
     },
     "gamemode_toggle_us": {
-      "p50": 36.1,
-      "p95": 59.6,
-      "p99": 87.5,
-      "max": 149.1
+      "p50": 65.3,
+      "p95": 116.9,
+      "p99": 144.4,
+      "max": 222.4
     },
     "idle_cpu_pct": 0.0,
-    "peak_rss_mb": 9.7
+    "peak_rss_mb": 11.03
   },
   "compat": {
     "pe_inspect_ms": {
-      "p50": 8.14,
-      "p95": 8.73,
-      "p99": 18.77,
-      "max": 18.77
+      "p50": 7.94,
+      "p95": 16.79,
+      "p99": 17.95,
+      "max": 17.95
     }
   },
   "installer": {
     "plan_json_ms": {
-      "p50": 64.43,
-      "p95": 64.81,
-      "p99": 64.95,
-      "max": 64.95
+      "p50": 64.47,
+      "p95": 64.57,
+      "p99": 64.74,
+      "max": 64.74
     }
   },
   "explorer": {
-    "sort_10k_ms": 14.7
+    "sort_10k_ms": 14.8
   },
   "budgets": {
     "cli_version_p50_ms": 12.0,
     "cli_config_check_p50_ms": 18.0,
     "cli_compat_caps_p50_ms": 15.0,
+    "cli_compat_recipes_p50_ms": 15.0,
     "cli_theme_list_p50_ms": 18.0,
+    "indexer_status_p50_ms": 20.0,
     "comp_startup_ms": 100.0,
     "comp_ipc_ping_p95_us": 250.0,
     "comp_ipc_workspace_switch_p95_us": 250.0,

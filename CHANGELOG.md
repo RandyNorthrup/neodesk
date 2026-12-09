@@ -5,6 +5,21 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Standalone Pure-Rust Wayland Compositor (`neodesk-comp`, `crates/neodesk-comp` — #58):** Smithay-based Wayland compositor (`DRM/KMS`, nested, headless, `XWayland`) with sub-10 ms startup, `~40 µs` IPC, `0.0%` idle CPU, `~9.7 MiB` RSS, workspace management, atomic `ext-session-lock-v1`, and `NeoDesk Game Mode`.
+- **Seamless Zero-VM App Installer, Automatic Optimization Profiles & Game Library (`neodesk-compat`, `neodesk-compat-core` — #59, #60, #65, #66):**
+  - Pure-Rust PE/ICO/LNK parser, isolated per-app runtime lifecycle, unified Steam/Heroic game discovery, `/dev/ntsync` + `scx_lavd` (`neodesk-helper sched-mode`) + `binfmt_misc` integration, and atomic 1-click uninstall.
+  - Built-in Automatic App Recipe Engine (Ableton Live, FL Studio, DaVinci Resolve, Affinity Suite, Microsoft Office, QuickBooks Desktop, Adobe Creative, PC Game Launchers, desktop utilities) with sub-5 ms pro-audio PAM limits (`/etc/security/limits.d/98-neodesk-audio.conf`).
+  - Completely invisible abstraction layer (zero Wine/Proton/prefix terminology in user-facing UI, silent logs `WINEDEBUG=-all`, suppressed crash popups `ShowCrashDialog=0`, collapsed **Advanced Options** expander) with dynamic active-theme matching (`neodesk_core::theme::recolour`, `Win32Palette::from_theme`, automatic live theme re-sync on `neodesk theme apply`, and silent registry sync on launch).
+- **Turnkey Single-Command Install (`install.sh`, `packaging/arch/PKGBUILD`, `neodesk-setup` — #61):** One-command installation of all 20 binaries, all 19 mandatory Arch packages, Win11 icons, `greetd` + `cage`, systemd user presets, kernel `ntsync` + `binfmt_misc`, and First-Run Setup verification (`--check-components` / `--install-components`).
+- **Standalone Bootable NeoDesk OS Distro & Sand GUI Installer (`neodesk-installer`, `data/os/`, `packaging/iso/`, `packaging/repo/` — #62, #63, #66):**
+  - Silent, zero-GRUB UEFI (`systemd-boot` `timeout 0`) + Legacy BIOS (`syslinux` `TIMEOUT 0`) live ISO booting directly into Sand Plymouth (`#110e0a` / `#cdab7e`) and the Sand frosted-glass GTK 4 installer (`neodesk-installer`), plus unified silent Limine UEFI+Legacy BIOS installation on target disks.
+  - Automatic background GPT/Btrfs partitioning (`@`, `@home`, `@var-log`, `@snapshots`), destructive confirmation gates, parallel optional app bundles, optional **NSA CNSA 2.0 LUKS2 AES-256-XTS + SHA-512 + Argon2id** disk encryption with non-lockout **256-bit Recovery Keys** saved `0600` to `~/Desktop/NeoDesk-Recovery-Key.txt`, `linux-zen` + `zram` + gaming sysctl tuning, and **NSA CNSA 2.0 / NIST FIPS 203–205 Post-Quantum Cryptography** defaults for OpenSSL, OpenSSH, and signed `[neodesk]` repositories (`just repo`, `just iso`, dual UEFI+BIOS `test-iso-qemu.sh`).
+- **OS-Wide Performance Benchmark Suite & Native Fast Paths (`benchmarks/bench_os.py`, `just bench-os` — #62, #64, #66):**
+  - Automated benchmark suite enforcing production latency, idle CPU, and RSS budgets across CLI, compositor, app inspection, installer, File Explorer sort, and file indexer.
+  - **8.1× faster** zero-GTK headless `neodesk compat` queries (`64.4 ms` → `7.98 ms` p50), **35% faster** File Explorer selection copy (`1.78×` → `1.15×` vs `cp -r`), and zero-alloc `Location::name` fast path.
+- **Manual Slide-Out App Menu Bar Tray (`neodesk-bar`, `neodesk bar menubar` — #57):** Left-aligned hairline indicator with subtle glow and keybinding toggle (`toggle`/`show`/`hide`/`state`) staying open until manually dismissed.
+
 ## [0.1.0] - 2026-12-07
 
 First complete pure-native Rust + GTK 4 release of **NeoDesk** (25 workspace crates, 17 compiled binaries, zero Python runtime dependencies).

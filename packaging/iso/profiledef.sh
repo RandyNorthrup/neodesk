@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NeoDesk OS archiso profile definition.
+# NeoDesk OS archiso-92 profile definition (zero GRUB, silent UEFI + Legacy BIOS).
 # shellcheck disable=SC2034
 iso_name="neodesk-os"
 iso_label="NEODESK_OS"
@@ -8,7 +8,7 @@ iso_application="NeoDesk OS Live & Turnkey Installer"
 iso_version="0.1.0"
 install_dir="arch"
 buildmodes=('iso')
-bootmodes=('bios.syslinux.mbr' 'bios.syslinux.eltorito' 'uefi-x64.systemd-boot.esp' 'uefi-x64.systemd-boot.eltorito')
+bootmodes=('bios.syslinux' 'uefi.systemd-boot')
 arch="x86_64"
 pacman_conf="pacman.conf"
 airootfs_image_type="squashfs"

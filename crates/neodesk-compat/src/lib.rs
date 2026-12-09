@@ -125,9 +125,36 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
         WindowsEngine::Wine11 => "wine",
         WindowsEngine::GeProton => "umu-run",
     };
+    sync_registry_if_needed(&pfx, &env);
     let mut argv = vec![runner.to_owned(), manifest.executable];
     argv.extend(manifest.args);
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({runner}): {err}"))
+}
+
+fn sync_registry_if_needed(pfx: &std::path::Path, env: &HashMap<String, String>) {
+    let reg = pfx.join("neodesk.reg");
+    let stamp = pfx.join(".reg-applied");
+    let Ok(reg_meta) = fs::metadata(&reg) else {
+        return;
+    };
+    let needs_apply = match (reg_meta.modified(), fs::metadata(&stamp).and_then(|m| m.modified())) {
+        (Ok(reg_t), Ok(stamp_t)) => reg_t > stamp_t,
+        _ => true,
+    };
+    if !needs_apply {
+        return;
+    }
+    let applied = std::process::Command::new("wine")
+        .args(["regedit", "/s"])
+        .arg(&reg)
+        .envs(env)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if applied {
+        let _ = fs::write(&stamp, b"ok\n");
+    }
 }
 
 /// Atomically uninstall an isolated Windows app (removes prefix, `.desktop`, and extracted icon).
