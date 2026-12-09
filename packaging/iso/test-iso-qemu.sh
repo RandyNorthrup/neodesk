@@ -28,9 +28,9 @@ for candidate in /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2-ovmf/x64/OV
 	fi
 done
 
-disk="$(mktemp --suffix=.qcow2)"
+disk="$(mktemp --suffix=.raw)"
 trap 'rm -f "$disk"' EXIT
-qemu-img create -f qcow2 "$disk" 24G >/dev/null
+truncate -s 24G "$disk"
 
 accel_args=()
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
@@ -52,9 +52,10 @@ run_boot_test() {
 		"${accel_args[@]}" \
 		-m 2048 \
 		-smp 2 \
+		-vga std \
 		"${fw_args[@]}" \
 		-cdrom "$iso" \
-		-drive "file=$disk,format=qcow2,if=virtio" \
+		-drive "file=$disk,format=raw,if=virtio" \
 		-boot d \
 		-display none \
 		-serial stdio </dev/null || true

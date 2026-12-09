@@ -28,18 +28,24 @@ if [ ! -f "$repo_dir/neodesk.db.tar.zst" ]; then
 	exit 1
 fi
 
-work="$(mktemp -d)"
+work="$(mktemp -d -p "${TMPDIR:-/var/tmp}" neodesk-iso-XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 
 profile="$work/profile"
 cp -a "$here" "$profile"
-mkdir -p "$profile/airootfs/etc/systemd/system/multi-user.target.wants" "$profile/airootfs/home/live"
+mkdir -p "$profile/airootfs/etc/systemd/system/multi-user.target.wants" \
+	"$profile/airootfs/home/live" \
+	"$profile/airootfs/root"
 ln -sf /usr/lib/systemd/system/greetd.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/greetd.service"
 ln -sf /usr/lib/systemd/system/NetworkManager.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sf /usr/lib/systemd/system/seatd.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/seatd.service"
+# Prevent systemd-firstboot from ever displaying a blue TTY prompt on the live ISO.
+ln -sf /dev/null "$profile/airootfs/etc/systemd/system/systemd-firstboot.service"
+ln -sf /usr/share/zoneinfo/UTC "$profile/airootfs/etc/localtime"
+: >"$profile/airootfs/etc/machine-id"
 
 # Point pacman.conf at the caller's repo_dir when overridden via NEODESK_REPO_DIR.
 sed -i "s|file:///var/cache/neodesk-repo|file://$repo_dir|g" "$profile/pacman.conf"

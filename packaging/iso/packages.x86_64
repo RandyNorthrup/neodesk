@@ -11,6 +11,7 @@ mkinitcpio-archiso
 syslinux
 limine
 plymouth
+pipewire-jack
 zram-generator
 btrfs-progs
 dosfstools
