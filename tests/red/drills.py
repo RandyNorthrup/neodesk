@@ -4065,6 +4065,15 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "crypto::tests"),
         r"luks2_command_enforces_cnsa2_aes256_xts_sha512_argon2id",
     ),
+    Drill(
+        "installer-live-guard-refuses-host",
+        "neodesk-installer refuses bare-metal disk writes outside a live ISO or without root privileges",
+        "crates/neodesk-installer/src/live.rs",
+        "    if !live_marker.exists() {",
+        "    if false && !live_marker.exists() {",
+        (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "live::tests"),
+        r"live_iso_guard_refuses_host_machine_and_non_root",
+    ),
 ]
 
 

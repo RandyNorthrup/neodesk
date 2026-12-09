@@ -533,16 +533,14 @@ fn build_account_card(state: &Rc<InstallerState>) -> gtk::Box {
             e_ref.set_label("Enter a valid lowercase username (letters, digits, '_' or '-', not 'root').");
             return;
         }
-        if p_ref.text().is_empty() {
+        let password = p_ref.text().to_string();
+        if password.is_empty() {
             e_ref.set_label("Enter a password for your account.");
             return;
         }
         if let Some(tx) = st.worker_tx.borrow().as_ref() {
-            let _ = tx.send(WorkerCommand::CommitAccount {
-                full_name: n_ref.text().trim().to_owned(),
-                username,
-                has_password: true,
-            });
+            let _ =
+                tx.send(WorkerCommand::CommitAccount { full_name: n_ref.text().trim().to_owned(), username, password });
             e_ref.set_label("Account saved — finalizing installation…");
             btn.set_sensitive(false);
         }

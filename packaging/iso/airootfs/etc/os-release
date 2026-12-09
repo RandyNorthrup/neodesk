@@ -1,0 +1,10 @@
+NAME="NeoDesk OS"
+PRETTY_NAME="NeoDesk OS"
+ID=neodesk
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;205;171;126"
+HOME_URL="https://github.com/RandyNorthrup/neodesk"
+DOCUMENTATION_URL="https://github.com/RandyNorthrup/neodesk/tree/main/docs"
+BUG_REPORT_URL="https://github.com/RandyNorthrup/neodesk/issues"
+LOGO=neodesk

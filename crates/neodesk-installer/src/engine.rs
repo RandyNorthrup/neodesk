@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::crypto::{DESKTOP_RECOVERY_FILENAME, RecoveryKey, render_recovery_key_document, write_recovery_key_file};
 use crate::disk::PartitionPlan;
 use crate::hardware::collect_bundle_packages;
+use crate::live::{self, AccountSpec};
 
 /// Live progress update emitted from the background install worker to the Sand GUI.
 #[derive(Debug, Clone)]
@@ -45,8 +46,8 @@ pub enum WorkerCommand {
         full_name: String,
         /// Validated POSIX lowercase username.
         username: String,
-        /// Password provided (validated non-empty).
-        has_password: bool,
+        /// Account password (piped strictly over stdin in live mode; never logged).
+        password: String,
     },
 }
 
@@ -64,23 +65,20 @@ pub fn valid_username(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
 }
 
-fn drain_worker_commands(
-    rx: &Receiver<WorkerCommand>,
-    bundles: &mut BTreeSet<String>,
-    username: &mut String,
-    committed: &mut bool,
-) {
+struct PendingAccount {
+    full_name: String,
+    username: String,
+    password: String,
+    committed: bool,
+}
+
+fn drain_worker_commands(rx: &Receiver<WorkerCommand>, bundles: &mut BTreeSet<String>, acct: &mut PendingAccount) {
     while let Ok(cmd) = rx.try_recv() {
-        apply_worker_command(cmd, bundles, username, committed);
+        apply_worker_command(cmd, bundles, acct);
     }
 }
 
-fn apply_worker_command(
-    cmd: WorkerCommand,
-    bundles: &mut BTreeSet<String>,
-    username: &mut String,
-    committed: &mut bool,
-) {
+fn apply_worker_command(cmd: WorkerCommand, bundles: &mut BTreeSet<String>, acct: &mut PendingAccount) {
     match cmd {
         WorkerCommand::SetBundle { id, selected } => {
             if selected {
@@ -89,10 +87,12 @@ fn apply_worker_command(
                 bundles.remove(&id);
             }
         }
-        WorkerCommand::CommitAccount { username: u, .. } => {
-            if valid_username(&u) {
-                u.clone_into(username);
-                *committed = true;
+        WorkerCommand::CommitAccount { full_name, username, password } => {
+            if valid_username(&username) && !password.is_empty() {
+                acct.full_name = full_name;
+                acct.username = username;
+                acct.password = password;
+                acct.committed = true;
             }
         }
     }
@@ -101,8 +101,8 @@ fn apply_worker_command(
 /// Spawn the background install worker immediately upon disk confirmation.
 ///
 /// In `demo_mode`, performs a safe, deterministic dry-run (never touches real host block devices);
-/// if `demo_recovery_root` is provided with a [`RecoveryKey`], writes the real `0600` Desktop
-/// Recovery Key file inside that sandbox folder so tests can verify it end-to-end.
+/// in live ISO mode (`!demo_mode`), delegates to [`crate::live`] which enforces root + live-ISO
+/// safety before touching any block device.
 #[must_use]
 pub fn start_background_install(
     plan: &PartitionPlan,
@@ -113,35 +113,120 @@ pub fn start_background_install(
 ) -> (Sender<WorkerCommand>, Receiver<InstallProgress>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
     let (prog_tx, prog_rx) = mpsc::channel::<InstallProgress>();
-    let encrypt_luks2 = plan.encrypt_luks2;
+    let plan_owned = plan.clone();
 
     thread::spawn(move || {
-        run_install_worker(
-            encrypt_luks2,
-            recovery_key.as_ref(),
-            &device_label,
-            demo_mode,
-            demo_recovery_root.as_deref(),
-            &cmd_rx,
-            &prog_tx,
-        );
+        if demo_mode {
+            run_demo_worker(
+                plan_owned.encrypt_luks2,
+                recovery_key.as_ref(),
+                &device_label,
+                demo_recovery_root.as_deref(),
+                &cmd_rx,
+                &prog_tx,
+            );
+        } else {
+            run_live_worker(&plan_owned, recovery_key.as_ref(), &device_label, &cmd_rx, &prog_tx);
+        }
     });
 
     (cmd_tx, prog_rx)
 }
 
-fn run_install_worker(
+fn run_live_worker(
+    plan: &PartitionPlan,
+    recovery_key: Option<&RecoveryKey>,
+    device_label: &str,
+    cmd_rx: &Receiver<WorkerCommand>,
+    prog_tx: &Sender<InstallProgress>,
+) {
+    let mut selected_bundles = BTreeSet::new();
+    let mut acct = PendingAccount {
+        full_name: String::new(),
+        username: String::from("user"),
+        password: String::new(),
+        committed: false,
+    };
+
+    // Wait briefly if LUKS2 encryption is enabled so the user's passphrase is used for slot 0.
+    while plan.encrypt_luks2 && !acct.committed {
+        let _ = prog_tx.send(InstallProgress {
+            fraction: 0.08,
+            status: "Enter your account password to encrypt the drive with CNSA 2.0 LUKS2…".to_owned(),
+            finished: false,
+            error: None,
+        });
+        match cmd_rx.recv_timeout(Duration::from_millis(120)) {
+            Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut acct),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+
+    let mut emit = |fraction: f64, status: &str| {
+        let _ = prog_tx.send(InstallProgress { fraction, status: status.to_owned(), finished: false, error: None });
+    };
+    let mounted = match live::prepare_and_unpack_base(plan, &acct.password, recovery_key, &mut emit) {
+        Ok(m) => m,
+        Err(err) => {
+            let _ = prog_tx.send(InstallProgress {
+                fraction: 0.0,
+                status: "Installation stopped safely".to_owned(),
+                finished: true,
+                error: Some(err),
+            });
+            return;
+        }
+    };
+
+    while !acct.committed {
+        emit(0.70, "Base OS installed — waiting for your account & optional app choices…");
+        match cmd_rx.recv_timeout(Duration::from_millis(120)) {
+            Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut acct),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+    drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
+    let bundle_ids: Vec<String> = selected_bundles.into_iter().collect();
+    let extra_pkgs = collect_bundle_packages(&bundle_ids);
+    let spec =
+        AccountSpec { username: &acct.username, full_name: &acct.full_name, password: &acct.password, device_label };
+    match live::finalize_live_target(plan, &mounted, &spec, recovery_key, &extra_pkgs, &mut emit) {
+        Ok(()) => {
+            let _ = prog_tx.send(InstallProgress {
+                fraction: 1.0,
+                status: "NeoDesk OS is installed and ready to restart.".to_owned(),
+                finished: true,
+                error: None,
+            });
+        }
+        Err(err) => {
+            let _ = prog_tx.send(InstallProgress {
+                fraction: 0.95,
+                status: "Finalization error".to_owned(),
+                finished: true,
+                error: Some(err),
+            });
+        }
+    }
+}
+
+fn run_demo_worker(
     encrypt_luks2: bool,
     recovery_key: Option<&RecoveryKey>,
     device_label: &str,
-    demo_mode: bool,
     demo_recovery_root: Option<&std::path::Path>,
     cmd_rx: &Receiver<WorkerCommand>,
     prog_tx: &Sender<InstallProgress>,
 ) {
     let mut selected_bundles = BTreeSet::new();
-    let mut account_username = String::from("user");
-    let mut account_committed = false;
+    let mut acct = PendingAccount {
+        full_name: String::new(),
+        username: String::from("user"),
+        password: String::new(),
+        committed: false,
+    };
 
     let stages: &[(f64, &str)] = &[
         (0.12, "Preparing disk and Btrfs layout in background…"),
@@ -158,14 +243,14 @@ fn run_install_worker(
         (0.84, "Installing silent UEFI + Legacy BIOS boot loader & Sand splash…"),
     ];
 
-    let step_delay = if demo_mode { Duration::from_millis(180) } else { Duration::from_millis(350) };
+    let step_delay = Duration::from_millis(180);
     for &(fraction, status) in stages {
-        drain_worker_commands(cmd_rx, &mut selected_bundles, &mut account_username, &mut account_committed);
+        drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
         let _ = prog_tx.send(InstallProgress { fraction, status: status.to_owned(), finished: false, error: None });
         thread::sleep(step_delay);
     }
 
-    while !account_committed {
+    while !acct.committed {
         let _ = prog_tx.send(InstallProgress {
             fraction: 0.88,
             status: "Base OS installed — waiting for your account & optional app choices…".to_owned(),
@@ -173,13 +258,13 @@ fn run_install_worker(
             error: None,
         });
         match cmd_rx.recv_timeout(Duration::from_millis(120)) {
-            Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut account_username, &mut account_committed),
+            Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut acct),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
     }
 
-    drain_worker_commands(cmd_rx, &mut selected_bundles, &mut account_username, &mut account_committed);
+    drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
     let bundle_ids: Vec<String> = selected_bundles.into_iter().collect();
     let extra_pkgs = collect_bundle_packages(&bundle_ids);
     if !extra_pkgs.is_empty() {
@@ -194,7 +279,7 @@ fn run_install_worker(
 
     if let (Some(key), Some(root)) = (recovery_key, demo_recovery_root) {
         let desktop_file = root.join("Desktop").join(DESKTOP_RECOVERY_FILENAME);
-        let doc = render_recovery_key_document(key, &account_username, device_label);
+        let doc = render_recovery_key_document(key, &acct.username, device_label);
         if let Err(err) = write_recovery_key_file(&desktop_file, &doc) {
             let _ = prog_tx.send(InstallProgress {
                 fraction: 0.96,
@@ -248,7 +333,7 @@ mod tests {
         tx.send(WorkerCommand::CommitAccount {
             full_name: "Randy Northrup".to_owned(),
             username: "randy".to_owned(),
-            has_password: true,
+            password: "test-password".to_owned(),
         })
         .expect("account");
 
