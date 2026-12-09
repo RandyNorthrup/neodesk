@@ -18,6 +18,14 @@ export TMPDIR := env_var_or_default("NEODESK_TEST_TMP", env_var("HOME") + "/.cac
 install:
     ./install.sh --from-source
 
+# Build the signed [neodesk] Pacman repository (neodesk + win11-icon-theme-neodesk).
+repo:
+    packaging/repo/build-repo.sh
+
+# Build a bootable UEFI + Legacy BIOS NeoDesk OS ISO (requires root & built [neodesk] repo).
+iso:
+    sudo packaging/iso/build-iso.sh
+
 # Create the development environment (system site packages give access to the distribution's PyGObject/GTK).
 setup:
     test -d .venv || uv venv --system-site-packages .venv
@@ -34,8 +42,8 @@ lint:
     {{venv}}/ruff check src tests benchmarks packaging vulture_allowlist.py
     shellcheck --shell=bash --exclude=SC2034,SC2154 packaging/arch/PKGBUILD
     shellcheck --shell=bash packaging/arch/neodesk.install
-    shellcheck install.sh packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
-    shfmt --diff install.sh packaging/*.sh packaging/arch/*.sh packaging/arch/neodesk.install packaging/win11-icons/*.sh
+    shellcheck install.sh packaging/*.sh packaging/arch/*.sh packaging/iso/*.sh packaging/repo/*.sh packaging/win11-icons/*.sh
+    shfmt --diff install.sh packaging/*.sh packaging/arch/*.sh packaging/arch/neodesk.install packaging/iso/*.sh packaging/repo/*.sh packaging/win11-icons/*.sh
     actionlint
     zizmor --offline --min-severity=low .github/workflows
 

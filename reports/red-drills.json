@@ -8473,6 +8473,30 @@
       "ok": true,
       "seconds": 3.3,
       "source_revision": "711cf89f1add8192a39af11ffe512785dd1403c5+uncommitted"
+    },
+    "installer-live-guard-refuses-host": {
+      "name": "installer-live-guard-refuses-host",
+      "claim": "neodesk-installer refuses bare-metal disk writes outside a live ISO or without root privileges",
+      "path": "crates/neodesk-installer/src/live.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-installer",
+        "--locked",
+        "--lib",
+        "live::tests"
+      ],
+      "expected": "live_iso_guard_refuses_host_machine_and_non_root",
+      "baseline_exit": 0,
+      "mutated_sha256": "6055b70ff0af145d27d8de9ab517f02228a2f49f9eaab3622fc95d36bdedcb0b",
+      "mutated_exit": 101,
+      "observed": "live_iso_guard_refuses_host_machine_and_non_root",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 130.5,
+      "source_revision": "c9a0491d533065b505a6791c88f9b8e3b56b2c7a+uncommitted"
     }
   }
 }
