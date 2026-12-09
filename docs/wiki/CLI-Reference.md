@@ -43,12 +43,20 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 |---|---|
 | `neodesk explorer [PATH...]` | Open File Explorer window(s) or tabs |
 | `neodesk settings [PAGE]` | Open Settings (optionally jumping to any of the 22 page slugs) |
-| `neodesk task-manager [TAB]` | Open Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`) |
-| `neodesk view FILE...` | Open one or more images in NeoDesk Image Viewer |
+| `neodesk task-manager [TAB]` | Open Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
+| `neodesk compat [--recipes\|--inspect FILE]` | Open Seamless Apps & Game Library, list automatic recipes, or inspect an installer |
+| `neodesk view FILE...` | Open one or more images or PDFs in NeoDesk Image Viewer |
+| `neodesk play FILE...` | Open video or audio in NeoDesk Media Player |
+| `neodesk camera` | Open NeoDesk Camera & Photo Booth |
+| `neodesk edit [FILE...]` | Open NeoDesk Edit (tabbed text & code editor with native DBusMenu) |
+| `neodesk terminal` | Open NeoDesk Terminal (frosted-glass native Wayland terminal) |
 | `neodesk notes` | Open NeoDesk Notes |
 | `neodesk calculator` | Open NeoDesk Calculator |
 | `neodesk store` | Open NeoDesk App Store |
-| `neodesk setup` | Open the First-Run Setup Wizard |
+| `neodesk setup [--check-components\|--install-components]` | Open the First-Run Setup Wizard or verify mandatory components |
+| `neodesk-installer [--demo]` | Launch the centered Sand frosted-glass NeoDesk OS bare-metal installer |
+| `neodesk comp [--headless\|--nested]` | Run NeoDesk's standalone pure-Rust Wayland compositor (`neodesk-comp`) |
+| `neodesk bar [menubar {toggle\|show\|hide\|state}]` | Run the native Top Bar or toggle/inspect the 30 px Slide-Out App Menu Bar Tray |
 
 ---
 

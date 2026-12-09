@@ -1,10 +1,6 @@
 # Theming & Glass Design
 
-NeoDesk's signature visual language pairs warm, legible dark frosted glass with hardware-accelerated Hyprland backdrop blur and WCAG-compliant contrast floors across every panel, overlay, flyout, and app.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/settings-appearance.png" alt="NeoDesk Settings Appearance" width="88%">
-</p>
+NeoDesk's signature visual language pairs warm, legible dark frosted glass with hardware-accelerated backdrop blur and WCAG-compliant contrast floors across every panel, overlay, flyout, installer, and installed app.
 
 ---
 
@@ -14,11 +10,46 @@ Switch themes instantly from **Settings → Appearance**, `neodesk theme apply <
 
 | Theme | Aesthetic |
 |---|---|
-| **`rose-gold`** *(default)* | Warm rose-gold highlights over deep obsidian glass |
+| **`sand`** | Warm desert-sand champagne accents (`#cdab7e`) over espresso glass (`#110e0a`) — also the signature theme of the NeoDesk OS Installer |
 | **`slate`** | Crisp cool steel-slate neutrals over charcoal glass |
-| **`powder-blue`** | Soft sky-blue accents over midnight glass |
 | **`forest-green`** | Calm emerald-sage accents over deep pine glass |
-| **`sand`** | Warm desert-sand champagne accents over espresso glass |
+| **`powder-blue`** | Soft sky-blue accents over midnight glass |
+| **`rose-gold`** *(default)* | Warm rose-gold highlights over deep obsidian glass |
+
+### Theme Gallery
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-installer.png" alt="Sand Theme — Centered OS Installer" width="100%"><br>
+      <sub><strong>Sand</strong> — Centered frosted-glass OS Installer</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-slate-settings.png" alt="Slate Theme — Settings" width="100%"><br>
+      <sub><strong>Slate</strong> — Settings Appearance</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-forest-green-snap.png" alt="Forest Green Theme — Snap Zones" width="100%"><br>
+      <sub><strong>Forest Green</strong> — Visual Window Snap Zones</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-powder-blue-performance.png" alt="Powder Blue Theme — Task Manager" width="100%"><br>
+      <sub><strong>Powder Blue</strong> — Task Manager Performance</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="Sand Theme — Installed Apps & Game Library" width="100%"><br>
+      <sub><strong>Sand</strong> — Installed Apps &amp; Game Library</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/settings-appearance.png" alt="Rose Gold Theme — Settings" width="100%"><br>
+      <sub><strong>Rose Gold</strong> — Settings Appearance</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -32,14 +63,15 @@ NeoDesk enforces readability guardrails in code (`neodesk-core` + `neodesk-test-
 
 ---
 
-## System-Wide Surface Theming
+## System-Wide & Installed-App Surface Theming
 
-Run `neodesk theme apply [NAME]` to theme external desktop surfaces cleanly while preserving byte-identical backups (`<file>.before-neodesk`):
+Run `neodesk theme apply [NAME]` to theme external desktop surfaces and re-sync every installed compatibility app palette automatically while preserving byte-identical backups (`<file>.before-neodesk`):
 
 - **GTK 3 & GTK 4** (`NeoDesk` + `NeoDesk-Glass` themes)
-- **Icons** (`NeoDesk` accent-tinted folder icon theme built from `papirus-icon-theme`)
-- **Hyprland** window borders & active glow (generated Lua colour table)
-- **Kitty** terminal (`neodesk-theme.conf`)
+- **Installed Apps (`neodesk-compat`)** — automatically re-synced via `Win32Palette::from_theme` on every `neodesk theme apply` and silently synced on launch
+- **Icons** (`NeoDesk` accent-tinted folder icon theme + Win11 icon theme)
+- **Compositor** window borders & active glow (`neodesk-comp` / Hyprland)
+- **Kitty** / **NeoDesk Terminal** (`neodesk-theme.conf`)
 - **Waybar, mako, hyprlock, hyprtoolkit, SDDM** (opt-in via `themed_surfaces` in `config.toml`)
 
 Inspect or restore original files anytime:
@@ -47,6 +79,7 @@ Inspect or restore original files anytime:
 ```sh
 neodesk theme list
 neodesk theme status
+neodesk theme apply sand
 neodesk theme apply slate
 neodesk theme restore
 ```
