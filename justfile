@@ -14,6 +14,10 @@ export PYGOBJECT_STUB_CONFIG := "Gtk4,Gdk4"
 # Test trees (one benchmark builds 200 000 files) go to disk, not a size-limited /tmp.
 export TMPDIR := env_var_or_default("NEODESK_TEST_TMP", env_var("HOME") + "/.cache/neodesk-tests")
 
+# One-command turnkey install of the complete NeoDesk desktop system from this checkout.
+install:
+    ./install.sh --from-source
+
 # Create the development environment (system site packages give access to the distribution's PyGObject/GTK).
 setup:
     test -d .venv || uv venv --system-site-packages .venv
@@ -29,8 +33,9 @@ format-check:
 lint:
     {{venv}}/ruff check src tests benchmarks packaging vulture_allowlist.py
     shellcheck --shell=bash --exclude=SC2034,SC2154 packaging/arch/PKGBUILD
-    shellcheck packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
-    shfmt --diff packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
+    shellcheck --shell=bash packaging/arch/neodesk.install
+    shellcheck install.sh packaging/*.sh packaging/arch/*.sh packaging/win11-icons/*.sh
+    shfmt --diff install.sh packaging/*.sh packaging/arch/*.sh packaging/arch/neodesk.install packaging/win11-icons/*.sh
     actionlint
     zizmor --offline --min-severity=low .github/workflows
 

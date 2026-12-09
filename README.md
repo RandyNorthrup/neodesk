@@ -125,45 +125,21 @@ NeoDesk keeps **Hyprland** as your Wayland compositor and replaces every surroun
 ---
 
 <a id="install"></a>
-## Requirements &amp; Install
+## Turnkey One-Command Install
 
-> **Status:** Active pre-release (`0.1.0.dev0`). Full documentation lives in [docs/install.md](docs/install.md) and the [NeoDesk Wiki](docs/wiki/Home.md).
-
-### System Requirements
-
-- **OS &amp; Compositor:** Arch Linux (or Arch-based) with **Hyprland** (Wayland)
-- **Runtime Libraries (auto-installed via `PKGBUILD`):** `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`
-- **Build Dependency:** `rust` (edition 2024, MSRV 1.99)
-- **Recommended Optionals:** `networkmanager`, `gnome-keyring`, `bluez`, `pipewire-pulse`, `power-profiles-daemon`, `upower`, `fprintd`, `bubblewrap`, `wl-clipboard`, `grim` 1.5+, `wf-recorder`, `ffmpeg`, `papirus-icon-theme`, `greetd`
-
-### Build &amp; Install Arch Package
+NeoDesk installs as a **complete, turn-key Arch Linux desktop system** in a single command — all native Rust + GTK 4 binaries, Wayland compositor (`neodesk-comp`) + `XWayland`, login greeter (`greetd` + `cage`), Windows app &amp; Game Mode subsystem (`wine`, `scx-scheds`, `gamescope`, `mangohud`, `ntsync`, `binfmt_misc`), Win11 icon theme, hardware daemons, and resident services are installed and enabled automatically:
 
 ```sh
-git clone https://github.com/RandyNorthrup/neodesk.git
-cd neodesk
-version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
-work=$(mktemp -d)
-cp packaging/arch/PKGBUILD "$work/"
-git archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk-$version.tar.gz" HEAD
-(cd "$work" && CARGO_BUILD_JOBS=1 makepkg --syncdeps --install)
-rm -rf "$work"
+curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
 ```
 
-### Enable Resident Services
+Or from a local checkout:
 
 ```sh
-systemctl --user enable --now \
-  neodesk-warm.service \
-  neodesk-bar.service \
-  neodesk-indexer.service \
-  neodesk-explorer.service
-
-neodesk ping          # Verify resident host responds
-neodesk config check  # Validate ~/.config/neodesk/config.toml
-neodesk setup         # Optional First-Run Setup Wizard
+git clone https://github.com/RandyNorthrup/neodesk.git && cd neodesk && ./install.sh
 ```
 
-See [docs/install.md](docs/install.md) for `greetd` greeter setup, XDG `FileChooser` portal activation, Hyprland keybindings, and clean uninstall instructions.
+Reboot or log out and choose **NeoDesk** on the login screen — the First-Run Setup Wizard launches automatically on your first login. Full reference and uninstall instructions live in [docs/install.md](docs/install.md) and the [NeoDesk Wiki](docs/wiki/Home.md).
 
 ---
 

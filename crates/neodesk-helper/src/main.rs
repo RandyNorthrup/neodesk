@@ -14,6 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use neodesk_core::helper::MANDATORY_SYSTEM_PACKAGES;
 use neodesk_core::theme::{literals, model};
 
 const EXIT_OK: u8 = 0;
@@ -632,10 +633,19 @@ fn sched_mode(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> 
     Ok(())
 }
 
+/// Install every mandatory official Arch package required for a complete NeoDesk desktop environment in a
+/// single atomic `pacman -S --noconfirm --needed` transaction (hardcoded allow-list; zero user arguments).
+fn install_system_components(env: &mut Environment<'_>) -> i32 {
+    let mut argv = vec![PACMAN, "-S", "--noconfirm", "--needed", "--"];
+    argv.extend_from_slice(&MANDATORY_SYSTEM_PACKAGES);
+    (env.run)(&argv)
+}
+
 fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperError> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["install-package", name] => Ok(if install_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
+        ["install-system-components"] => Ok(if install_system_components(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["remove-package", name] => Ok(if remove_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["sddm-theme", from_key, to_key] => {
             sddm_theme(from_key, to_key, env)?;
@@ -767,6 +777,31 @@ mod tests {
                 vec![SYSTEMCTL.to_owned(), "stop".to_owned(), SCX_LAVD_UNIT.to_owned()],
             ]
         );
+    }
+
+    #[test]
+    fn install_system_components_installs_all_mandatory_packages_and_refuses_extra_args() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        // Extra user arguments must be refused without invoking pacman.
+        assert_eq!(run_with(&words(&["install-system-components", "evil-pkg"]), &mut env), EXIT_REFUSED);
+        assert_eq!(*calls.borrow(), Vec::<Vec<String>>::new());
+
+        // Exact allow-listed action invokes pacman with every mandatory system package.
+        assert_eq!(run_with(&words(&["install-system-components"]), &mut env), EXIT_OK);
+        let invoked = calls.borrow();
+        assert_eq!(invoked.len(), 1);
+        let argv = &invoked[0];
+        assert_eq!(&argv[..5], &[PACMAN, "-S", "--noconfirm", "--needed", "--"]);
+        for pkg in MANDATORY_SYSTEM_PACKAGES {
+            assert!(argv.iter().any(|a| a == pkg), "missing mandatory package {pkg}");
+        }
     }
 
     fn words(items: &[&str]) -> Vec<String> {

@@ -151,8 +151,8 @@ enum Native {
     Notes,
     /// `calculator`: Windows 11-style native GTK 4 Calculator runs in this process's place.
     Calculator,
-    /// `setup`: native GTK 4 first-run setup wizard runs in this process's place.
-    Setup,
+    /// `setup [--check-components | --install-components | --if-needed]`: native first-run setup wizard.
+    Setup(Vec<String>),
     /// `store`: native GTK 4 App Store runs in this process's place.
     Store,
     /// `camera`: native GTK 4 Camera & Photo Booth runs in this process's place.
@@ -258,7 +258,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["view", files @ ..] => Native::View(files.iter().map(|w| (*w).to_owned()).collect()),
         ["notes"] => Native::Notes,
         ["calculator"] => Native::Calculator,
-        ["setup"] => Native::Setup,
+        ["setup", rest @ ..] => Native::Setup(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["store"] => Native::Store,
         ["camera"] => Native::Camera(Vec::new()),
         ["camera", "--demo"] => Native::Camera(vec!["--demo".to_owned()]),
@@ -781,7 +781,7 @@ fn run(args: &[String]) -> u8 {
         Native::View(files) => return beside(VIEW, files),
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
-        Native::Setup => return beside(SETUP, &[]),
+        Native::Setup(rest) => return beside(SETUP, rest),
         Native::Store => return beside(STORE, &[]),
         Native::Camera(extra) => return beside(CAMERA, extra),
         Native::Play(files) => return beside(PLAYER, files),
@@ -808,7 +808,7 @@ fn run(args: &[String]) -> u8 {
         | Native::View(_)
         | Native::Notes
         | Native::Calculator
-        | Native::Setup
+        | Native::Setup(_)
         | Native::Store
         | Native::Camera(_)
         | Native::Play(_)
@@ -894,7 +894,11 @@ mod tests {
         assert_eq!(parse(&words("view photo.png")), Some(Native::View(words("photo.png"))));
         assert_eq!(parse(&words("notes")), Some(Native::Notes));
         assert_eq!(parse(&words("calculator")), Some(Native::Calculator));
-        assert_eq!(parse(&words("setup")), Some(Native::Setup));
+        assert_eq!(parse(&words("setup")), Some(Native::Setup(Vec::new())));
+        assert_eq!(
+            parse(&words("setup --install-components")),
+            Some(Native::Setup(vec!["--install-components".to_owned()]))
+        );
         assert_eq!(parse(&words("store")), Some(Native::Store));
         assert_eq!(parse(&words("camera")), Some(Native::Camera(Vec::new())));
         assert_eq!(parse(&words("camera --demo")), Some(Native::Camera(vec!["--demo".to_owned()])));

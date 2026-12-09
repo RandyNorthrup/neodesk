@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! 5-step frosted-glass GTK 4 First-Run Setup Wizard window for `neodesk-setup`.
+//! 6-step frosted-glass GTK 4 First-Run Setup Wizard window for `neodesk-setup`.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -9,14 +9,18 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use neodesk_core::helper;
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{paths, responsive};
 
-use crate::model::{LOCK_TIMEOUT_PRESETS, SetupChoices, apply_choices, discover_wallpapers};
+use crate::model::{
+    LOCK_TIMEOUT_PRESETS, SetupChoices, apply_choices, discover_wallpapers, install_mandatory_components,
+    missing_host_components,
+};
 
 const DEFAULT_WIDTH: i32 = 760;
 const DEFAULT_HEIGHT: i32 = 540;
-const TOTAL_STEPS: usize = 5;
+const TOTAL_STEPS: usize = 6;
 
 const CSS: &str = r"
 window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #140c0f 75%); color: #f5e0dc; }
@@ -142,7 +146,8 @@ impl SetupWindow {
         state.stack.add_named(&build_step_wallpaper(&state), Some("step-1"));
         state.stack.add_named(&build_step_time_display(&state), Some("step-2"));
         state.stack.add_named(&build_step_security(&state), Some("step-3"));
-        state.stack.add_named(&build_step_ready(&state), Some("step-4"));
+        state.stack.add_named(&build_step_components(), Some("step-4"));
+        state.stack.add_named(&build_step_ready(&state), Some("step-5"));
 
         let s_back = Rc::clone(&state);
         state.back_btn.connect_clicked(move |_| {
@@ -188,8 +193,16 @@ impl SetupWindow {
             .map_or_else(|| "Keep current".to_owned(), |n| n.to_string_lossy().into_owned());
         let lock_txt =
             if c.lock_timeout_s == 0 { "Never".to_owned() } else { format!("{} min", c.lock_timeout_s / 60) };
+        let total = helper::MANDATORY_SYSTEM_PACKAGES.len();
+        let missing_count = missing_host_components().len();
+        let installed_count = total - missing_count;
+        let comp_txt = if missing_count == 0 {
+            format!("Ready ({installed_count}/{total})")
+        } else {
+            format!("{installed_count}/{total} installed ({missing_count} missing)")
+        };
         self.summary_lbl.set_label(&format!(
-            "Theme: {}\nAnimations: {}\nWallpaper: {}\nNight Light: {}\nLock timeout: {} · Fingerprint: {}",
+            "Theme: {}\nAnimations: {}\nWallpaper: {}\nNight Light: {}\nLock timeout: {} · Fingerprint: {}\nSystem components: {comp_txt}",
             c.theme,
             c.animations,
             wp,
@@ -397,6 +410,88 @@ fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
     page.append(&toggle_row("Enable Fingerprint / Touch ID on Lock Screen", true, move |on| {
         s2.choices.borrow_mut().fingerprint = on;
     }));
+    page
+}
+
+fn build_step_components() -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    page.append(&step_header(
+        "Mandatory System Components",
+        "NeoDesk is a complete desktop system: Windows app runtime, Game Mode, Wayland/XWayland, networking, audio, and screen recording are all mandatory components.",
+    ));
+
+    let status_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).build();
+    let list_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["setup-sub"]).build();
+    let install_btn = gtk::Button::builder()
+        .label("Install Mandatory Components")
+        .halign(gtk::Align::Start)
+        .css_classes(["setup-primary-btn"])
+        .build();
+
+    let refresh = {
+        let status_lbl = status_lbl.clone();
+        let list_lbl = list_lbl.clone();
+        let install_btn = install_btn.clone();
+        move || {
+            let total = helper::MANDATORY_SYSTEM_PACKAGES.len();
+            let missing = missing_host_components();
+            if missing.is_empty() {
+                status_lbl
+                    .set_label(&format!("All {total}/{total} mandatory NeoDesk system components are installed."));
+                list_lbl.set_label(
+                    "Ready: Wine 11, XWayland, scx_lavd (sched_ext), gamescope, MangoHud, NetworkManager, BlueZ, PipeWire, Power Profiles, UPower, fprintd, Keyring, Clipboard, Bubblewrap, Screen Recording.",
+                );
+                install_btn.set_visible(false);
+            } else {
+                status_lbl.set_label(&format!(
+                    "{}/{total} mandatory system components installed — {} missing.",
+                    total - missing.len(),
+                    missing.len()
+                ));
+                list_lbl.set_label(&format!("Missing mandatory packages: {}", missing.join(", ")));
+                install_btn.set_visible(true);
+                install_btn.set_sensitive(true);
+            }
+        }
+    };
+    refresh();
+
+    let status_ref = status_lbl.clone();
+    let btn_ref = install_btn.clone();
+    install_btn.connect_clicked(move |_| {
+        btn_ref.set_sensitive(false);
+        status_ref.set_label("Installing mandatory system components via neodesk-helper…");
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        std::thread::spawn(move || {
+            let _ = tx.send(install_mandatory_components(&helper::run_status));
+        });
+        let status_done = status_ref.clone();
+        let btn_done = btn_ref.clone();
+        let refresh_done = refresh.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(120), move || match rx.try_recv() {
+            Ok(Ok(())) => {
+                refresh_done();
+                glib::ControlFlow::Break
+            }
+            Ok(Err(err)) => {
+                status_done.set_label(&format!("Install failed: {err}"));
+                btn_done.set_sensitive(true);
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                btn_done.set_sensitive(true);
+                glib::ControlFlow::Break
+            }
+        });
+    });
+
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    card.add_css_class("setup-row");
+    card.append(&status_lbl);
+    card.append(&list_lbl);
+    card.append(&install_btn);
+    page.append(&card);
     page
 }
 

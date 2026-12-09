@@ -8377,6 +8377,54 @@
       "ok": true,
       "seconds": 186.8,
       "source_revision": "312170798ac60cf4570c1b8ae2ff9351cfffb1f1+uncommitted"
+    },
+    "helper-install-system-components": {
+      "name": "helper-install-system-components",
+      "claim": "neodesk-helper install-system-components installs every mandatory full-system Arch package",
+      "path": "crates/neodesk-helper/src/main.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-helper",
+        "--locked",
+        "install_system_components_installs_all_mandatory_packages"
+      ],
+      "expected": "install_system_components_installs_all_mandatory_packages_and_refuses_extra_args",
+      "baseline_exit": 0,
+      "mutated_sha256": "1d4de23b05165820af10ddf783fd9c9b442ad65bd15d0b46a492274f6e8b6dc1",
+      "mutated_exit": 101,
+      "observed": "install_system_components_installs_all_mandatory_packages_and_refuses_extra_args",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 75.8,
+      "source_revision": "1cff6e7dc2fe31ebd35dcd17362ea766859c4a97+uncommitted"
+    },
+    "setup-mandatory-components-check": {
+      "name": "setup-mandatory-components-check",
+      "claim": "neodesk-setup detects every absent mandatory system package during first-run setup",
+      "path": "crates/neodesk-setup/src/model.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-setup",
+        "--locked",
+        "--bin",
+        "neodesk-setup",
+        "model::tests"
+      ],
+      "expected": "missing_mandatory_components_detects_every_absent_package",
+      "baseline_exit": 0,
+      "mutated_sha256": "b38a5f3c13c7203d53e547eafe1dbc0632a7509fe6208bd11a550d4c91a41870",
+      "mutated_exit": 101,
+      "observed": "missing_mandatory_components_detects_every_absent_package",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 101.7,
+      "source_revision": "1cff6e7dc2fe31ebd35dcd17362ea766859c4a97+uncommitted"
     }
   }
 }

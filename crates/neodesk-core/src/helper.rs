@@ -43,6 +43,34 @@ pub const PROTECTED: [&str; 20] = [
     "sddm",
 ];
 
+/// Official Arch packages required for a complete, turn-key NeoDesk desktop environment (native Wayland
+/// compositor + `XWayland`, Windows app & Game Mode subsystem, audio, networking, Bluetooth, keyring, power,
+/// fingerprints, clipboard, thumbnail sandboxing, icons, and screen recording).
+///
+/// Installed automatically by `packaging/arch/PKGBUILD` (`depends`) and enforced during first-run setup
+/// (`neodesk-setup` -> `neodesk-helper install-system-components`).
+pub const MANDATORY_SYSTEM_PACKAGES: [&str; 19] = [
+    "xorg-xwayland",
+    "wine",
+    "scx-scheds",
+    "gamescope",
+    "mangohud",
+    "greetd",
+    "cage",
+    "wl-clipboard",
+    "networkmanager",
+    "bluez",
+    "gnome-keyring",
+    "pipewire-pulse",
+    "power-profiles-daemon",
+    "upower",
+    "fprintd",
+    "bubblewrap",
+    "wf-recorder",
+    "ffmpeg",
+    "papirus-icon-theme",
+];
+
 /// pkexec's own failures, by exit status.
 #[must_use]
 pub fn pkexec_reason(code: i32) -> Option<&'static str> {
