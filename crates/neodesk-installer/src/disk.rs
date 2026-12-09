@@ -384,7 +384,7 @@ pub fn parse_resizable_partitions(json_text: &str) -> Result<Vec<ResizablePartit
     let mut out = Vec::new();
 
     for disk in &parsed.blockdevices {
-        if disk.dev_type != "disk" || is_live_protected(disk) {
+        if is_live_protected(disk) || disk.dev_type != "disk" {
             continue;
         }
         let disk_path = device_path(disk);
