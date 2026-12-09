@@ -43,7 +43,7 @@ __all__ = ["installer_built"]
 
 
 def test_installer_confirms_data_erasure_and_generates_luks2_recovery_key(tmp_path: Path) -> None:
-    """Sand installer requires confirmation on disks with data, shows 256-bit Recovery Key, and runs cleanly."""
+    """Sand installer requires confirmation on disks with data, shows software step, and displays the Recovery Key."""
     demo_out = tmp_path / "installed-home"
     with shell_driver.running(
         tmp_path,
@@ -64,13 +64,51 @@ def test_installer_confirms_data_erasure_and_generates_luks2_recovery_key(tmp_pa
             f"missing destructive confirmation dialog: {shell.output()[-1500:]}"
         )
 
-        # Confirming immediately launches the background install and shows the 256-bit Recovery Key + parallel bundles.
+        # Confirming immediately launches the background install and opens Step 2 (Optional Software).
         assert shell.act("Confirm Erase & Start Install", "button")
+        assert wait_for(lambda: bool(shell.showing("Choose Optional Software", "label"))), (
+            f"Optional Software step not displayed: {shell.output()[-1500:]}"
+        )
+        assert wait_for(lambda: bool(shell.showing("Continue to Account", "button"))), (
+            f"Continue to Account button missing: {shell.output()[-1500:]}"
+        )
+
+        # Advance to Step 3 (Accounts + 256-bit Recovery Key).
+        assert shell.act("Continue to Account", "button")
         assert wait_for(lambda: bool(shell.showing("Your 256-Bit Disk Encryption Recovery Key", "label"))), (
             f"Recovery Key card not displayed: {shell.output()[-1500:]}"
         )
-        assert wait_for(lambda: bool(shell.showing("PC Gaming Suite", "switch"))), (
-            f"Optional bundles not displayed: {shell.output()[-1500:]}"
+        assert not COMPLAINT.search(shell.output()), f"GTK/GLib warnings: {shell.output()}"
+
+
+def test_installer_advanced_resize_and_move_non_destructive(tmp_path: Path) -> None:
+    """Advanced Resize & Move section offers non-destructive confirmation without erasing existing files."""
+    demo_out = tmp_path / "installed-home-resize"
+    with shell_driver.running(
+        tmp_path,
+        command=[str(INSTALLER_BIN), "--demo", "--demo-out", str(demo_out)],
+        ready_line="\0never\0",
+        wait=False,
+    ) as shell:
+        assert wait_for(lambda: bool(shell.showing("Install NeoDesk OS", "button"))), (
+            f"installer never opened: {shell.output()[-1500:]}"
         )
-        assert shell.act("PC Gaming Suite", "switch")
+
+        # Expand Advanced Resize & Move section and enable non-destructive mode.
+        assert shell.act("Advanced: Resize or Move Partition", "button")
+        assert wait_for(lambda: bool(shell.showing("Use non-destructive resize & move", "switch"))), (
+            f"Resize & Move controls did not expand: {shell.output()[-1500:]}"
+        )
+        assert shell.act("Use non-destructive resize & move", "switch")
+        assert shell.act("Move partition right", "button")
+
+        # Clicking Install now asks for non-destructive Resize confirmation (not destructive Erase).
+        assert shell.act("Install NeoDesk OS", "button")
+        assert wait_for(lambda: bool(shell.showing("Confirm Resize & Start Install", "button"))), (
+            f"missing non-destructive resize confirmation: {shell.output()[-1500:]}"
+        )
+        assert shell.act("Confirm Resize & Start Install", "button")
+        assert wait_for(lambda: bool(shell.showing("Choose Optional Software", "label"))), (
+            f"installer did not advance after resize confirmation: {shell.output()[-1500:]}"
+        )
         assert not COMPLAINT.search(shell.output()), f"GTK/GLib warnings: {shell.output()}"

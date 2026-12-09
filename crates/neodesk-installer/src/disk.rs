@@ -10,8 +10,12 @@ use serde::{Deserialize, Serialize};
 
 /// EFI System Partition size (`1 GiB`) for multi-kernel Unified Kernel Images.
 pub const ESP_SIZE_MIB: u64 = 1024;
+/// One gibibyte (`1024^3` bytes).
+pub const ONE_GIB: u64 = 1024 * 1024 * 1024;
 /// Minimum usable target size (`16 GiB`) to guarantee room for the full NeoDesk OS system.
-pub const MIN_INSTALL_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub const MIN_INSTALL_BYTES: u64 = 16 * ONE_GIB;
+/// Minimum safety headroom (`4 GiB`) kept above existing files when shrinking a partition non-destructively.
+pub const RESIZE_SAFETY_MARGIN_BYTES: u64 = 4 * ONE_GIB;
 /// Optimal Btrfs mount flags for NVMe/SSD gaming performance and compression.
 pub const BTRFS_MOUNT_OPTS: &str = "noatime,compress=zstd:1,space_cache=v2,discard=async";
 
@@ -42,6 +46,8 @@ pub struct LsblkDevice {
     pub tran: Option<String>,
     /// Detected filesystem (`ntfs`, `btrfs`, `ext4`, `vfat`, `BitLocker`, ...).
     pub fstype: Option<String>,
+    /// Used filesystem bytes reported by `lsblk --output FSUSED` (optional when unmounted/NTFS).
+    pub fsused: Option<u64>,
     /// Active mountpoint if mounted.
     pub mountpoint: Option<String>,
     /// All active mountpoints (newer `lsblk` versions).
@@ -58,7 +64,7 @@ pub struct LsblkDevice {
     pub children: Vec<Self>,
 }
 
-/// Whether the user chose to wipe an entire disk or replace one existing partition.
+/// Whether the user chose to wipe a disk, replace a partition, or shrink/move a partition non-destructively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TargetKind {
@@ -66,6 +72,78 @@ pub enum TargetKind {
     WholeDisk,
     /// Delete one existing partition and reuse the disk's EFI System Partition for dual-boot.
     ReplacePartition,
+    /// Non-destructively shrink (and optionally move) an existing partition to install NeoDesk OS alongside it.
+    ResizeAndInstall,
+}
+
+/// Which side of the resized partition receives the newly freed space for NeoDesk OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FreeSpaceSide {
+    /// Keep the existing partition at its current start offset and create NeoDesk OS after it (fastest).
+    After,
+    /// Shrink and shift the existing partition right non-destructively, placing NeoDesk OS before it.
+    Before,
+}
+
+/// Existing partition eligible for safe non-destructive shrink/move alongside NeoDesk OS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResizablePartition {
+    /// Partition device path (`/dev/nvme0n1p2`).
+    pub path: String,
+    /// Parent whole-disk path (`/dev/nvme0n1`).
+    pub parent_disk: String,
+    /// Human-readable label (`Windows · 930 GB (NTFS)`).
+    pub display_name: String,
+    /// Filesystem type (`"ntfs"`, `"ext4"`, `"btrfs"`).
+    pub fstype: String,
+    /// Current total partition size in bytes.
+    pub size_bytes: u64,
+    /// Estimated or probed used bytes inside the filesystem.
+    pub used_bytes: u64,
+    /// Safe lower bound (`used_bytes + RESIZE_SAFETY_MARGIN_BYTES`, rounded up to GiB).
+    pub min_kept_bytes: u64,
+    /// Safe upper bound (`size_bytes - MIN_INSTALL_BYTES`) so NeoDesk OS always has >= 16 GiB.
+    pub max_kept_bytes: u64,
+    /// Existing EFI System Partition on `parent_disk` (preserved for seamless dual-boot).
+    pub existing_esp: Option<String>,
+    /// True if `BitLocker` encryption blocks offline resizing until unlocked in Windows.
+    pub has_bitlocker: bool,
+}
+
+impl ResizablePartition {
+    /// True when this partition has a supported filesystem, an EFI partition, no `BitLocker`,
+    /// and enough free room to carve out at least [`MIN_INSTALL_BYTES`] safely.
+    #[must_use]
+    pub fn can_resize(&self) -> bool {
+        !self.has_bitlocker
+            && self.existing_esp.is_some()
+            && is_resizable_fstype(&self.fstype)
+            && self.min_kept_bytes <= self.max_kept_bytes
+    }
+
+    /// Maximum bytes that can safely be freed for NeoDesk OS without touching existing files.
+    #[must_use]
+    pub const fn max_neodesk_bytes(&self) -> u64 {
+        self.size_bytes.saturating_sub(self.min_kept_bytes)
+    }
+}
+
+/// Non-destructive resize and optional move step executed before creating the NeoDesk OS partition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResizeMoveOp {
+    /// Existing partition to shrink (and optionally shift right).
+    pub source_partition: String,
+    /// Verified filesystem type (`"ntfs"`, `"ext4"`, `"ext3"`, `"ext2"`, `"btrfs"`).
+    pub fstype: String,
+    /// Original partition size in bytes.
+    pub original_bytes: u64,
+    /// New size kept for the existing OS/data partition in bytes.
+    pub new_kept_bytes: u64,
+    /// Newly freed capacity carved out for NeoDesk OS in bytes.
+    pub freed_for_neodesk_bytes: u64,
+    /// Whether the freed space is created after the existing partition (fastest) or before it (move right).
+    pub free_space_side: FreeSpaceSide,
 }
 
 /// Safe, human-readable installation destination presented in the Sand installer UI.
@@ -108,6 +186,41 @@ pub struct PartitionPlan {
     pub reuse_esp: Option<String>,
     /// Btrfs subvolumes created automatically in the background.
     pub subvolumes: Vec<String>,
+    /// Optional non-destructive shrink/move operation performed before creating NeoDesk OS's partition.
+    #[serde(default)]
+    pub resize_move: Option<ResizeMoveOp>,
+}
+
+/// Return true if `fstype` supports safe offline non-destructive shrinking.
+#[must_use]
+pub fn is_resizable_fstype(fstype: &str) -> bool {
+    matches!(fstype.to_ascii_lowercase().as_str(), "ntfs" | "ext4" | "ext3" | "ext2" | "btrfs")
+}
+
+/// Round `bytes` up to the next whole gibibyte boundary (minimum `1 GiB`).
+#[must_use]
+pub const fn round_up_gib(bytes: u64) -> u64 {
+    let gibs = bytes.div_ceil(ONE_GIB);
+    if gibs == 0 { ONE_GIB } else { gibs.saturating_mul(ONE_GIB) }
+}
+
+/// Summarize a non-destructive resize/move choice in one plain-English sentence for the user.
+#[must_use]
+pub fn describe_resize_move(part: &ResizablePartition, neodesk_bytes: u64, side: FreeSpaceSide) -> String {
+    let kept = part.size_bytes.saturating_sub(neodesk_bytes);
+    let from = format_bytes(part.size_bytes);
+    let to = format_bytes(kept);
+    let room = format_bytes(neodesk_bytes);
+    match side {
+        FreeSpaceSide::After => format!(
+            "Keep all files on {}: shrink from {from} to {to} in place, and create a new {room} partition after it for NeoDesk OS.",
+            part.display_name
+        ),
+        FreeSpaceSide::Before => format!(
+            "Keep all files on {}: shrink from {from} to {to} and shift it right safely, creating a new {room} partition before it for NeoDesk OS.",
+            part.display_name
+        ),
+    }
 }
 
 /// Format bytes concisely (`512 GB`, `2.0 TB`).
@@ -240,7 +353,7 @@ pub fn build_partition_plan(target: &InstallTarget, encrypt_luks2: bool) -> Resu
     }
     let reuse_esp = match target.kind {
         TargetKind::WholeDisk => None,
-        TargetKind::ReplacePartition => {
+        TargetKind::ReplacePartition | TargetKind::ResizeAndInstall => {
             let esp = target.existing_esp.clone().ok_or_else(|| {
                 format!(
                     "Partition {} has no EFI System Partition on {} — choose Whole Disk instead",
@@ -257,6 +370,111 @@ pub fn build_partition_plan(target: &InstallTarget, encrypt_luks2: bool) -> Resu
         encrypt_luks2,
         reuse_esp,
         subvolumes: vec!["@".to_owned(), "@home".to_owned(), "@var-log".to_owned(), "@snapshots".to_owned()],
+        resize_move: None,
+    })
+}
+
+/// Parse `lsblk --json --bytes` and return existing partitions eligible for non-destructive shrink/move,
+/// excluding live-USB disks, EFI partitions, and volumes too small to split safely.
+///
+/// # Errors
+/// Returns an error if the JSON output cannot be parsed.
+pub fn parse_resizable_partitions(json_text: &str) -> Result<Vec<ResizablePartition>, String> {
+    let parsed: LsblkOutput = serde_json::from_str(json_text).map_err(|err| format!("parse lsblk JSON: {err}"))?;
+    let mut out = Vec::new();
+
+    for disk in &parsed.blockdevices {
+        if disk.dev_type != "disk" || is_live_protected(disk) {
+            continue;
+        }
+        let disk_path = device_path(disk);
+        let existing_esp = disk.children.iter().find(|c| is_efi_system_partition(c)).map(device_path);
+
+        for part in &disk.children {
+            if part.dev_type != "part" || is_efi_system_partition(part) {
+                continue;
+            }
+            let size_bytes = part.size.unwrap_or(0);
+            if size_bytes < MIN_INSTALL_BYTES.saturating_mul(2) {
+                continue;
+            }
+            let fstype = part.fstype.as_deref().unwrap_or_default().to_ascii_lowercase();
+            let has_bitlocker = fstype == "bitlocker";
+            if !has_bitlocker && !is_resizable_fstype(&fstype) {
+                continue;
+            }
+            // Conservative fallback when an unmounted filesystem has no FSUSED reported: assume 50% used
+            // until the live shrink verifier probes exact cluster bounds.
+            let used_bytes = part.fsused.unwrap_or(size_bytes / 2).min(size_bytes);
+            let min_kept_bytes = round_up_gib(used_bytes.saturating_add(RESIZE_SAFETY_MARGIN_BYTES))
+                .max(MIN_INSTALL_BYTES)
+                .min(size_bytes);
+            let max_kept_bytes = size_bytes.saturating_sub(MIN_INSTALL_BYTES);
+            let label = describe_fs(part.fstype.as_deref(), part.label.as_deref());
+            out.push(ResizablePartition {
+                path: device_path(part),
+                parent_disk: disk_path.clone(),
+                display_name: format!("{label} ({}) · {}", part.name, format_bytes(size_bytes)),
+                fstype,
+                size_bytes,
+                used_bytes,
+                min_kept_bytes,
+                max_kept_bytes,
+                existing_esp: existing_esp.clone(),
+                has_bitlocker,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Build a safe non-destructive resize (and optional move) installation plan.
+///
+/// # Errors
+/// Fails closed if `BitLocker` is present, the filesystem is unsupported, no EFI partition exists,
+/// or the requested split would either cut into existing files + safety headroom or leave NeoDesk OS
+/// with less than [`MIN_INSTALL_BYTES`].
+pub fn build_resize_move_plan(
+    part: &ResizablePartition,
+    neodesk_bytes: u64,
+    side: FreeSpaceSide,
+    encrypt_luks2: bool,
+) -> Result<PartitionPlan, String> {
+    if part.has_bitlocker {
+        return Err("Unlock Windows BitLocker first before shrinking this partition non-destructively.".to_owned());
+    }
+    if !is_resizable_fstype(&part.fstype) {
+        return Err(format!("Filesystem '{}' cannot be shrunk non-destructively.", part.fstype));
+    }
+    let esp = part.existing_esp.clone().ok_or_else(|| {
+        format!("No EFI System Partition was found on {} — choose Whole Disk instead.", part.parent_disk)
+    })?;
+    if neodesk_bytes < MIN_INSTALL_BYTES {
+        return Err("NeoDesk OS needs at least 16 GB of free space.".to_owned());
+    }
+    let new_kept_bytes = part.size_bytes.saturating_sub(neodesk_bytes);
+    if new_kept_bytes < part.min_kept_bytes {
+        return Err(format!(
+            "Cannot shrink {} below {} safely (existing files + 4 GB safety margin).",
+            part.display_name,
+            format_bytes(part.min_kept_bytes)
+        ));
+    }
+    Ok(PartitionPlan {
+        target_path: part.path.clone(),
+        parent_disk: part.parent_disk.clone(),
+        kind: TargetKind::ResizeAndInstall,
+        encrypt_luks2,
+        reuse_esp: Some(esp),
+        subvolumes: vec!["@".to_owned(), "@home".to_owned(), "@var-log".to_owned(), "@snapshots".to_owned()],
+        resize_move: Some(ResizeMoveOp {
+            source_partition: part.path.clone(),
+            fstype: part.fstype.clone(),
+            original_bytes: part.size_bytes,
+            new_kept_bytes,
+            freed_for_neodesk_bytes: neodesk_bytes,
+            free_space_side: side,
+        }),
     })
 }
 
@@ -349,6 +567,41 @@ pub fn demo_targets() -> Vec<InstallTarget> {
     ]
 }
 
+/// Safe synthetic resizable partitions used by `--demo` and UI tests.
+#[must_use]
+pub fn demo_resizable_partitions() -> Vec<ResizablePartition> {
+    let win_size = 930 * ONE_GIB;
+    let win_used = 310 * ONE_GIB;
+    let lin_size = 256 * ONE_GIB;
+    let lin_used = 108 * ONE_GIB;
+    vec![
+        ResizablePartition {
+            path: "/dev/nvme0n1p2".to_owned(),
+            parent_disk: "/dev/nvme0n1".to_owned(),
+            display_name: "Windows / NTFS (nvme0n1p2) · 930 GB".to_owned(),
+            fstype: "ntfs".to_owned(),
+            size_bytes: win_size,
+            used_bytes: win_used,
+            min_kept_bytes: round_up_gib(win_used + RESIZE_SAFETY_MARGIN_BYTES),
+            max_kept_bytes: win_size - MIN_INSTALL_BYTES,
+            existing_esp: Some("/dev/nvme0n1p1".to_owned()),
+            has_bitlocker: false,
+        },
+        ResizablePartition {
+            path: "/dev/nvme0n1p3".to_owned(),
+            parent_disk: "/dev/nvme0n1".to_owned(),
+            display_name: "Linux data (Games · nvme0n1p3) · 256 GB".to_owned(),
+            fstype: "ext4".to_owned(),
+            size_bytes: lin_size,
+            used_bytes: lin_used,
+            min_kept_bytes: round_up_gib(lin_used + RESIZE_SAFETY_MARGIN_BYTES),
+            max_kept_bytes: lin_size - MIN_INSTALL_BYTES,
+            existing_esp: Some("/dev/nvme0n1p1".to_owned()),
+            has_bitlocker: false,
+        },
+    ]
+}
+
 /// Check host laptop battery percentage; returns `Some(pct)` if discharging below 20%.
 #[must_use]
 pub fn low_battery_warning(power_supply_dir: &Path) -> Option<u8> {
@@ -424,5 +677,37 @@ mod tests {
         assert!(conf.contains("rd.luks.name=LUKS-9999=neodesk_root"));
         assert!(conf.contains("nvidia_drm.modeset=1"));
         assert!(conf.contains("term_background: 110e0a"));
+    }
+
+    #[test]
+    fn resize_move_plan_enforces_safety_margin_bitlocker_and_dual_boot_esp() {
+        let parts = demo_resizable_partitions();
+        let win = &parts[0];
+        assert!(win.can_resize());
+
+        // Valid 250 GiB carve-out (both After and Before/Move).
+        let plan_after = build_resize_move_plan(win, 250 * ONE_GIB, FreeSpaceSide::After, true).expect("after plan");
+        assert_eq!(plan_after.kind, TargetKind::ResizeAndInstall);
+        assert_eq!(plan_after.reuse_esp.as_deref(), Some("/dev/nvme0n1p1"));
+        let op = plan_after.resize_move.as_ref().expect("resize op");
+        assert_eq!(op.new_kept_bytes, 680 * ONE_GIB);
+        assert_eq!(op.freed_for_neodesk_bytes, 250 * ONE_GIB);
+        assert_eq!(op.free_space_side, FreeSpaceSide::After);
+
+        let plan_move = build_resize_move_plan(win, 200 * ONE_GIB, FreeSpaceSide::Before, false).expect("move plan");
+        assert_eq!(plan_move.resize_move.as_ref().expect("op").free_space_side, FreeSpaceSide::Before);
+
+        // Refuses shrinking into existing files + 4 GiB margin.
+        let too_big = win.size_bytes - (win.used_bytes + ONE_GIB);
+        assert!(build_resize_move_plan(win, too_big, FreeSpaceSide::After, false).is_err());
+
+        // Refuses carving out less than 16 GiB for NeoDesk OS.
+        assert!(build_resize_move_plan(win, 8 * ONE_GIB, FreeSpaceSide::After, false).is_err());
+
+        // Refuses BitLocker partitions fail-closed.
+        let mut locked = win.clone();
+        locked.has_bitlocker = true;
+        assert!(!locked.can_resize());
+        assert!(build_resize_move_plan(&locked, 200 * ONE_GIB, FreeSpaceSide::After, false).is_err());
     }
 }

@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use gio::prelude::*;
-use neodesk_installer::disk::{InstallTarget, demo_targets, parse_lsblk_targets};
+use neodesk_installer::disk::{
+    InstallTarget, ResizablePartition, demo_resizable_partitions, demo_targets, parse_lsblk_targets,
+    parse_resizable_partitions,
+};
 use neodesk_installer::window::{self, WindowOptions};
 
 const APP_ID: &str = "org.neodesk.Installer";
@@ -21,13 +24,13 @@ fn write_stderr(text: &str) {
     let _ = writeln!(std::io::stderr(), "{text}");
 }
 
-fn discover_live_targets() -> Result<Vec<InstallTarget>, String> {
+fn discover_live_storage() -> Result<(Vec<InstallTarget>, Vec<ResizablePartition>), String> {
     let output = Command::new("/usr/bin/lsblk")
         .args([
             "--json",
             "--bytes",
             "--output",
-            "NAME,PATH,SIZE,TYPE,MODEL,TRAN,FSTYPE,MOUNTPOINT,MOUNTPOINTS,LABEL,PARTLABEL,PARTTYPE",
+            "NAME,PATH,SIZE,TYPE,MODEL,TRAN,FSTYPE,FSUSED,MOUNTPOINT,MOUNTPOINTS,LABEL,PARTLABEL,PARTTYPE",
         ])
         .output()
         .map_err(|err| format!("run lsblk: {err}"))?;
@@ -35,7 +38,7 @@ fn discover_live_targets() -> Result<Vec<InstallTarget>, String> {
         return Err(format!("lsblk failed with status {}", output.status));
     }
     let text = String::from_utf8(output.stdout).map_err(|err| format!("lsblk UTF-8: {err}"))?;
-    parse_lsblk_targets(&text)
+    Ok((parse_lsblk_targets(&text)?, parse_resizable_partitions(&text)?))
 }
 
 fn main() -> ExitCode {
@@ -48,11 +51,11 @@ fn main() -> ExitCode {
     let demo_mode = args.iter().any(|a| a == "--demo");
     let demo_recovery_root = args.windows(2).find(|w| w[0] == "--demo-out").map(|w| PathBuf::from(&w[1]));
 
-    let targets = if demo_mode {
-        demo_targets()
+    let (targets, resizable_partitions) = if demo_mode {
+        (demo_targets(), demo_resizable_partitions())
     } else {
-        match discover_live_targets() {
-            Ok(t) => t,
+        match discover_live_storage() {
+            Ok(found) => found,
             Err(err) => {
                 write_stderr(&format!("neodesk-installer: {err}"));
                 return ExitCode::FAILURE;
@@ -67,7 +70,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let opts = WindowOptions { demo_mode, demo_recovery_root, targets };
+    let opts = WindowOptions { demo_mode, demo_recovery_root, targets, resizable_partitions };
     let app = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(move |app| {
         window::open_window(app, opts.clone());

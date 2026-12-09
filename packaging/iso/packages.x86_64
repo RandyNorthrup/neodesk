@@ -16,6 +16,8 @@ zram-generator
 btrfs-progs
 dosfstools
 e2fsprogs
+ntfs-3g
+parted
 cryptsetup
 squashfs-tools
 arch-install-scripts

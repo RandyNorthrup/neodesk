@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::crypto::{DESKTOP_RECOVERY_FILENAME, RecoveryKey, render_recovery_key_document, write_recovery_key_file};
-use crate::disk::PartitionPlan;
+use crate::disk::{FreeSpaceSide, PartitionPlan, format_bytes};
 use crate::hardware::{collect_selected_packages, packages_for_bundle};
 use crate::live::{self, AccountSpec, ExtraUser, GUEST_USERNAME};
 
@@ -180,7 +180,7 @@ pub fn start_background_install(
     thread::spawn(move || {
         if demo_mode {
             run_demo_worker(
-                plan_owned.encrypt_luks2,
+                &plan_owned,
                 recovery_key.as_ref(),
                 &device_label,
                 demo_recovery_root.as_deref(),
@@ -281,8 +281,54 @@ fn run_live_worker(
     }
 }
 
+fn build_demo_stages(plan: &PartitionPlan) -> Vec<(f64, String)> {
+    let mut stages: Vec<(f64, String)> = Vec::new();
+    if let Some(op) = &plan.resize_move {
+        stages.push((
+            0.08,
+            format!(
+                "Checking & shrinking {} from {} to {} non-destructively…",
+                op.source_partition,
+                format_bytes(op.original_bytes),
+                format_bytes(op.new_kept_bytes)
+            ),
+        ));
+        if op.free_space_side == FreeSpaceSide::Before {
+            stages.push((
+                0.14,
+                format!(
+                    "Shifting {} right (+{}) safely to free space at the front…",
+                    op.source_partition,
+                    format_bytes(op.freed_for_neodesk_bytes)
+                ),
+            ));
+        }
+        stages.push((
+            0.18,
+            format!(
+                "Creating new {} NeoDesk OS partition alongside existing data…",
+                format_bytes(op.freed_for_neodesk_bytes)
+            ),
+        ));
+    } else {
+        stages.push((0.12, "Preparing disk and Btrfs layout in background…".to_owned()));
+    }
+    stages.push((
+        0.28,
+        if plan.encrypt_luks2 {
+            "Formatting CNSA 2.0 LUKS2 AES-256-XTS encryption & enrolling Recovery Key…".to_owned()
+        } else {
+            "Formatting Btrfs subvolumes (@, @home, @snapshots)…".to_owned()
+        },
+    ));
+    stages.push((0.55, "Extracting NeoDesk OS base system (linux-zen, Wayland, Windows & Game Mode)…".to_owned()));
+    stages.push((0.72, "Applying NSA CNSA 2.0 Post-Quantum TLS/SSH & gaming kernel optimizations…".to_owned()));
+    stages.push((0.84, "Installing silent UEFI + Legacy BIOS boot loader & Sand splash…".to_owned()));
+    stages
+}
+
 fn run_demo_worker(
-    encrypt_luks2: bool,
+    plan: &PartitionPlan,
     recovery_key: Option<&RecoveryKey>,
     device_label: &str,
     demo_recovery_root: Option<&std::path::Path>,
@@ -299,37 +345,13 @@ fn run_demo_worker(
         committed: false,
     };
 
-    let stages: &[(f64, &str)] = &[
-        (0.12, "Preparing disk and Btrfs layout in background…"),
-        (
-            0.28,
-            if encrypt_luks2 {
-                "Formatting CNSA 2.0 LUKS2 AES-256-XTS encryption & enrolling Recovery Key…"
-            } else {
-                "Formatting Btrfs subvolumes (@, @home, @snapshots)…"
-            },
-        ),
-        (0.55, "Extracting NeoDesk OS base system (linux-zen, Wayland, Windows & Game Mode)…"),
-        (0.72, "Applying NSA CNSA 2.0 Post-Quantum TLS/SSH & gaming kernel optimizations…"),
-        (0.84, "Installing silent UEFI + Legacy BIOS boot loader & Sand splash…"),
-    ];
+    let stages = build_demo_stages(plan);
 
     let step_delay = Duration::from_millis(180);
-    for &(fraction, status) in stages {
-        if !acct.extra_users.is_empty() || acct.enable_guest {
-            let total = 1 + acct.extra_users.len();
-            let guest_note = if acct.enable_guest { " + sandboxed Guest account" } else { "" };
-            let _ = prog_tx.send(InstallProgress {
-                fraction: 0.91,
-                status: format!("Creating {total} user accounts{guest_note}…"),
-                finished: false,
-                error: None,
-            });
-            thread::sleep(step_delay);
-        }
-
+    for (fraction, status) in &stages {
         drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
-        let _ = prog_tx.send(InstallProgress { fraction, status: status.to_owned(), finished: false, error: None });
+        let _ =
+            prog_tx.send(InstallProgress { fraction: *fraction, status: status.clone(), finished: false, error: None });
         thread::sleep(step_delay);
     }
 

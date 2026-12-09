@@ -25,7 +25,10 @@ use neodesk_core::theme::model;
 use neodesk_core::theme::render::neodesk_css::{self, DEFAULT_BLUR_PX, DEFAULT_RADIUS_PX};
 
 use crate::crypto::{DESKTOP_RECOVERY_FILENAME, RecoveryKey, render_recovery_key_document, write_recovery_key_file};
-use crate::disk::{InstallTarget, TargetKind, build_partition_plan, low_battery_warning};
+use crate::disk::{
+    FreeSpaceSide, InstallTarget, MIN_INSTALL_BYTES, ONE_GIB, ResizablePartition, TargetKind, build_partition_plan,
+    build_resize_move_plan, describe_resize_move, format_bytes, low_battery_warning,
+};
 use crate::engine::{WorkerCommand, start_background_install, validate_account_plan};
 use crate::hardware::CURATED_BUNDLES;
 use crate::live::ExtraUser;
@@ -292,6 +295,45 @@ scrolledwindow.inst-scroll scrollbar slider:hover {
   min-width: 24px;
   background: #cdab7e;
 }
+.neodesk-glass button.inst-seg {
+  font-size: 9pt;
+  font-weight: 600;
+  color: rgba(236, 220, 195, 0.85);
+  background: rgba(74, 62, 44, 0.42);
+  border: 1px solid rgba(205, 171, 126, 0.26);
+  border-radius: 10px;
+  padding: 6px 14px;
+  box-shadow: none;
+}
+.neodesk-glass button.inst-seg:hover {
+  background: rgba(205, 171, 126, 0.16);
+}
+.neodesk-glass button.inst-seg.active {
+  background: #cdab7e;
+  border-color: #cdab7e;
+  color: #110e0a;
+}
+.inst-resize-accent {
+  font-size: 9.5pt;
+  font-weight: 700;
+  color: #cdab7e;
+}
+scale.inst-scale trough {
+  min-height: 7px;
+  border-radius: 999px;
+  background: rgba(74, 62, 44, 0.55);
+}
+scale.inst-scale highlight {
+  border-radius: 999px;
+  background: #cdab7e;
+}
+scale.inst-scale slider {
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 999px;
+  background: #f8f1e6;
+  border: 2px solid #cdab7e;
+}
 ";
 
 /// Render the combined canonical Sand theme glass CSS and installer overlay styles.
@@ -314,13 +356,27 @@ pub struct WindowOptions {
     pub demo_recovery_root: Option<PathBuf>,
     /// Available safe destinations (live USB already excluded).
     pub targets: Vec<InstallTarget>,
+    /// Existing partitions eligible for non-destructive shrink/move alongside NeoDesk OS.
+    pub resizable_partitions: Vec<ResizablePartition>,
+}
+
+#[derive(Debug, Clone)]
+struct ResizeChoice {
+    enabled: bool,
+    part_idx: usize,
+    neodesk_bytes: u64,
+    side: FreeSpaceSide,
 }
 
 struct InstallerState {
     window: gtk::ApplicationWindow,
     stack: gtk::Stack,
     targets: Vec<InstallTarget>,
+    resizable_partitions: Vec<ResizablePartition>,
+    target_buttons: RefCell<Vec<gtk::Button>>,
     selected_idx: Cell<usize>,
+    resize_choice: RefCell<ResizeChoice>,
+    resize_switch: RefCell<Option<gtk::Switch>>,
     encrypt_enabled: Cell<bool>,
     recovery_key: RefCell<Option<RecoveryKey>>,
     worker_tx: RefCell<Option<Sender<WorkerCommand>>>,
@@ -328,6 +384,7 @@ struct InstallerState {
     progress_lbl: gtk::Label,
     confirm_box: gtk::Box,
     confirm_lbl: gtk::Label,
+    confirm_go: gtk::Button,
     recovery_card: gtk::Box,
     recovery_code_lbl: gtk::Label,
     recovery_saved_lbl: gtk::Label,
@@ -464,6 +521,7 @@ fn build_installer_state(
         .css_classes(["inst-warn"])
         .build();
     let confirm_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).build();
+    let confirm_go = gtk::Button::builder().label("Confirm Erase & Start Install").css_classes(["inst-danger"]).build();
     let recovery_card = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
@@ -482,11 +540,22 @@ fn build_installer_state(
         .css_classes(["inst-primary"])
         .build();
 
+    let default_neodesk = opts.resizable_partitions.first().map_or(MIN_INSTALL_BYTES, default_neodesk_bytes_for);
+
     Rc::new(InstallerState {
         window: window.clone(),
         stack: stack.clone(),
         targets: opts.targets,
+        resizable_partitions: opts.resizable_partitions,
+        target_buttons: RefCell::new(Vec::new()),
         selected_idx: Cell::new(0),
+        resize_choice: RefCell::new(ResizeChoice {
+            enabled: false,
+            part_idx: 0,
+            neodesk_bytes: default_neodesk,
+            side: FreeSpaceSide::After,
+        }),
+        resize_switch: RefCell::new(None),
         encrypt_enabled: Cell::new(false),
         recovery_key: RefCell::new(None),
         worker_tx: RefCell::new(None),
@@ -494,6 +563,7 @@ fn build_installer_state(
         progress_lbl,
         confirm_box,
         confirm_lbl,
+        confirm_go,
         recovery_card,
         recovery_code_lbl,
         recovery_saved_lbl,
@@ -502,6 +572,15 @@ fn build_installer_state(
         demo_mode: opts.demo_mode,
         demo_recovery_root: opts.demo_recovery_root,
     })
+}
+
+fn default_neodesk_bytes_for(part: &ResizablePartition) -> u64 {
+    let max_room = part.max_neodesk_bytes();
+    if max_room <= MIN_INSTALL_BYTES {
+        return MIN_INSTALL_BYTES;
+    }
+    let preferred = (max_room / 2).clamp(MIN_INSTALL_BYTES, 250 * ONE_GIB);
+    (preferred / ONE_GIB).max(16).saturating_mul(ONE_GIB)
 }
 
 /// Build and present the Settings-style centred Sand frosted-glass NeoDesk OS installer overlay.
@@ -621,18 +700,18 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
 
     page.append(&build_target_cards(state));
     page.append(&build_encryption_row(state));
+    page.append(&build_resize_move_section(state));
 
-    // Inline destructive confirmation gate for disks with data or existing partitions.
+    // Inline confirmation gate (destructive erase for disks/partitions, or calm non-destructive check for resize/move).
     state.confirm_box.append(&state.confirm_lbl);
     let confirm_actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
     let cancel_confirm = gtk::Button::builder().label("Cancel").css_classes(["inst-secondary"]).build();
     let st_cc = Rc::clone(state);
     cancel_confirm.connect_clicked(move |_| st_cc.confirm_box.set_visible(false));
-    let confirm_go = gtk::Button::builder().label("Confirm Erase & Start Install").css_classes(["inst-danger"]).build();
     let st_go = Rc::clone(state);
-    confirm_go.connect_clicked(move |_| begin_install_now(&st_go));
+    state.confirm_go.connect_clicked(move |_| begin_install_now(&st_go));
     confirm_actions.append(&cancel_confirm);
-    confirm_actions.append(&confirm_go);
+    confirm_actions.append(&state.confirm_go);
     state.confirm_box.append(&confirm_actions);
     page.append(&state.confirm_box);
 
@@ -643,6 +722,29 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
         .build();
     let st_start = Rc::clone(state);
     start_btn.connect_clicked(move |_| {
+        let choice = st_start.resize_choice.borrow().clone();
+        if choice.enabled {
+            let Some(part) = st_start.resizable_partitions.get(choice.part_idx) else { return };
+            match build_resize_move_plan(part, choice.neodesk_bytes, choice.side, st_start.encrypt_enabled.get()) {
+                Ok(_) => {
+                    st_start.confirm_lbl.set_label(&format!(
+                        "Non-destructive resize & install: {}",
+                        describe_resize_move(part, choice.neodesk_bytes, choice.side)
+                    ));
+                    st_start.confirm_go.set_label("Confirm Resize & Start Install");
+                    st_start.confirm_go.remove_css_class("inst-danger");
+                    st_start.confirm_go.add_css_class("inst-primary");
+                    st_start.confirm_go.set_visible(true);
+                    st_start.confirm_box.set_visible(true);
+                }
+                Err(err) => {
+                    st_start.confirm_lbl.set_label(&err);
+                    st_start.confirm_go.set_visible(false);
+                    st_start.confirm_box.set_visible(true);
+                }
+            }
+            return;
+        }
         let Some(target) = st_start.targets.get(st_start.selected_idx.get()) else { return };
         if target.has_data || target.kind == TargetKind::ReplacePartition {
             let action = if target.kind == TargetKind::ReplacePartition {
@@ -652,6 +754,10 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
             };
             let extra = if target.has_bitlocker { " Warning: Windows BitLocker was detected on this drive." } else { "" };
             st_start.confirm_lbl.set_label(&format!("{action}{extra}"));
+            st_start.confirm_go.set_label("Confirm Erase & Start Install");
+            st_start.confirm_go.remove_css_class("inst-primary");
+            st_start.confirm_go.add_css_class("inst-danger");
+            st_start.confirm_go.set_visible(true);
             st_start.confirm_box.set_visible(true);
         } else {
             begin_install_now(&st_start);
@@ -663,7 +769,6 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
 
 fn build_target_cards(state: &Rc<InstallerState>) -> gtk::Box {
     let cards_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    let card_buttons: Rc<RefCell<Vec<gtk::Button>>> = Rc::new(RefCell::new(Vec::new()));
     for (idx, target) in state.targets.iter().enumerate() {
         let btn_inner = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(3).build();
         let kind_tag = if target.kind == TargetKind::WholeDisk { "Whole Disk" } else { "Partition" };
@@ -685,13 +790,17 @@ fn build_target_cards(state: &Rc<InstallerState>) -> gtk::Box {
         if idx == 0 {
             btn.add_css_class("selected");
         }
-        card_buttons.borrow_mut().push(btn.clone());
+        state.target_buttons.borrow_mut().push(btn.clone());
         let st = Rc::clone(state);
-        let btns = Rc::clone(&card_buttons);
         btn.connect_clicked(move |_| {
             st.selected_idx.set(idx);
             st.confirm_box.set_visible(false);
-            for (i, b) in btns.borrow().iter().enumerate() {
+            if let Some(sw) = st.resize_switch.borrow().as_ref()
+                && sw.is_active()
+            {
+                sw.set_active(false);
+            }
+            for (i, b) in st.target_buttons.borrow().iter().enumerate() {
                 if i == idx {
                     b.add_css_class("selected");
                 } else {
@@ -731,15 +840,378 @@ fn build_encryption_row(state: &Rc<InstallerState>) -> gtk::Box {
     enc_row
 }
 
+struct ResizePreviewWidgets {
+    status_pill: gtk::Label,
+    kept_lbl: gtk::Label,
+    neodesk_lbl: gtk::Label,
+    summary_lbl: gtk::Label,
+    bar: gtk::DrawingArea,
+    scale: gtk::Scale,
+    after_btn: gtk::Button,
+    before_btn: gtk::Button,
+}
+
+fn draw_resize_bar(
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    part: &ResizablePartition,
+    neodesk_bytes: u64,
+    side: FreeSpaceSide,
+) {
+    let wf = f64::from(w.max(1));
+    let hf = f64::from(h.max(1));
+    #[expect(clippy::cast_precision_loss, reason = "proportional visual capacity bar")]
+    let total = (part.size_bytes.max(1)) as f64;
+    #[expect(clippy::cast_precision_loss, reason = "proportional visual capacity bar")]
+    let neodesk_frac = (neodesk_bytes as f64 / total).clamp(0.05, 0.90);
+    #[expect(clippy::cast_precision_loss, reason = "proportional visual capacity bar")]
+    let used_frac = (part.used_bytes as f64 / total).clamp(0.02, 1.0 - neodesk_frac);
+
+    // Rounded background track.
+    let _ = cr.save();
+    let r = (hf / 2.0).min(10.0);
+    cr.new_sub_path();
+    cr.arc(wf - r, r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+    cr.arc(wf - r, hf - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+    cr.arc(r, hf - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+    cr.arc(r, r, r, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2);
+    cr.close_path();
+    cr.clip();
+
+    // Base kept partition warm bronze tint.
+    cr.set_source_rgba(0.80, 0.67, 0.49, 0.28);
+    cr.rectangle(0.0, 0.0, wf, hf);
+    let _ = cr.fill();
+
+    let neo_w = wf * neodesk_frac;
+    let used_w = wf * used_frac;
+    match side {
+        FreeSpaceSide::After => {
+            // Existing used data floor on far left.
+            cr.set_source_rgba(0.60, 0.46, 0.30, 0.78);
+            cr.rectangle(0.0, 0.0, used_w, hf);
+            let _ = cr.fill();
+            // New NeoDesk OS space on right in luminous Sand gold.
+            cr.set_source_rgba(0.804, 0.671, 0.494, 0.96);
+            cr.rectangle(wf - neo_w, 0.0, neo_w, hf);
+            let _ = cr.fill();
+        }
+        FreeSpaceSide::Before => {
+            // New NeoDesk OS space on far left in luminous Sand gold.
+            cr.set_source_rgba(0.804, 0.671, 0.494, 0.96);
+            cr.rectangle(0.0, 0.0, neo_w, hf);
+            let _ = cr.fill();
+            // Existing used data shifted right directly after NeoDesk OS.
+            cr.set_source_rgba(0.60, 0.46, 0.30, 0.78);
+            cr.rectangle(neo_w, 0.0, used_w, hf);
+            let _ = cr.fill();
+        }
+    }
+    let _ = cr.restore();
+}
+
+fn sync_resize_preview(state: &Rc<InstallerState>, widgets: &ResizePreviewWidgets) {
+    let choice = state.resize_choice.borrow().clone();
+    let Some(part) = state.resizable_partitions.get(choice.part_idx) else { return };
+    let kept = part.size_bytes.saturating_sub(choice.neodesk_bytes);
+
+    widgets.kept_lbl.set_label(&format!("Kept: {} ({} files safe)", format_bytes(kept), format_bytes(part.used_bytes)));
+    widgets.neodesk_lbl.set_label(&format!("New for NeoDesk OS: {}", format_bytes(choice.neodesk_bytes)));
+    widgets.summary_lbl.set_label(&describe_resize_move(part, choice.neodesk_bytes, choice.side));
+
+    if choice.enabled {
+        widgets.status_pill.set_label(&format!("Active · {}", format_bytes(choice.neodesk_bytes)));
+        widgets.status_pill.add_css_class("has-selection");
+    } else {
+        widgets.status_pill.set_label("Off");
+        widgets.status_pill.remove_css_class("has-selection");
+    }
+
+    if choice.side == FreeSpaceSide::After {
+        widgets.after_btn.add_css_class("active");
+        widgets.before_btn.remove_css_class("active");
+    } else {
+        widgets.before_btn.add_css_class("active");
+        widgets.after_btn.remove_css_class("active");
+    }
+    widgets.bar.queue_draw();
+}
+
+fn update_slider_bounds(scale: &gtk::Scale, part: &ResizablePartition, neodesk_bytes: u64) {
+    let min_gib = 16.0_f64;
+    #[expect(clippy::cast_precision_loss, reason = "slider GiB upper bound")]
+    let max_gib = ((part.max_neodesk_bytes() / ONE_GIB).max(16)) as f64;
+    #[expect(clippy::cast_precision_loss, reason = "slider GiB value")]
+    let val_gib = ((neodesk_bytes / ONE_GIB).max(16)) as f64;
+    scale.set_range(min_gib, max_gib.max(min_gib + 1.0));
+    scale.set_value(val_gib.clamp(min_gib, max_gib));
+}
+
+fn build_resize_move_section(state: &Rc<InstallerState>) -> gtk::Box {
+    let container =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).css_classes(["inst-dropdown"]).build();
+
+    let chevron = gtk::Image::builder().icon_name("pan-end-symbolic").pixel_size(14).build();
+    let title_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    title_col
+        .append(&gtk::Label::builder().label("Advanced: Resize or Move Partition").halign(gtk::Align::Start).build());
+    title_col.append(
+        &gtk::Label::builder()
+            .label("Non-destructively shrink or shift an existing partition to make room without deleting your files.")
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+    let status_pill =
+        gtk::Label::builder().label("Off").valign(gtk::Align::Center).css_classes(["inst-count-pill"]).build();
+
+    let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    hdr.append(&chevron);
+    hdr.append(&title_col);
+    hdr.append(&status_pill);
+    let toggle_btn = gtk::Button::builder().child(&hdr).css_classes(["inst-dropdown-toggle"]).build();
+    toggle_btn.update_property(&[gtk::accessible::Property::Label("Advanced: Resize or Move Partition")]);
+
+    let revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .transition_duration(150)
+        .reveal_child(false)
+        .build();
+    let body = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .css_classes(["inst-dropdown-body"])
+        .build();
+
+    if state.resizable_partitions.is_empty() {
+        body.append(
+            &gtk::Label::builder()
+                .label("No resizable partitions detected on this computer. Select a disk above to install.")
+                .halign(gtk::Align::Start)
+                .wrap(true)
+                .css_classes(["inst-sub"])
+                .build(),
+        );
+    } else {
+        populate_resize_move_body(state, &body, &status_pill);
+    }
+
+    revealer.set_child(Some(&body));
+    let rev_ref = revealer.clone();
+    let chev_ref = chevron.clone();
+    toggle_btn.connect_clicked(move |_| {
+        let open = !rev_ref.reveals_child();
+        rev_ref.set_reveal_child(open);
+        chev_ref.set_icon_name(Some(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }));
+    });
+
+    container.append(&toggle_btn);
+    container.append(&revealer);
+    container
+}
+
+fn populate_resize_move_body(state: &Rc<InstallerState>, body: &gtk::Box, status_pill: &gtk::Label) {
+    let enable_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    enable_row.append(
+        &gtk::Label::builder()
+            .label("Use non-destructive resize & move")
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .build(),
+    );
+    let enable_sw = gtk::Switch::builder().valign(gtk::Align::Center).build();
+    enable_sw.update_property(&[gtk::accessible::Property::Label("Use non-destructive resize & move")]);
+    *state.resize_switch.borrow_mut() = Some(enable_sw.clone());
+    enable_row.append(&enable_sw);
+    body.append(&enable_row);
+
+    let names: Vec<&str> = state.resizable_partitions.iter().map(|p| p.display_name.as_str()).collect();
+    let part_drop = gtk::DropDown::new(Some(gtk::StringList::new(&names)), gtk::Expression::NONE);
+    part_drop.update_property(&[gtk::accessible::Property::Label("Partition to resize")]);
+    body.append(&part_drop);
+
+    let bar = gtk::DrawingArea::builder().content_height(28).hexpand(true).build();
+    let st_draw = Rc::clone(state);
+    bar.set_draw_func(move |_, cr, w, h| {
+        let choice = st_draw.resize_choice.borrow();
+        if let Some(part) = st_draw.resizable_partitions.get(choice.part_idx) {
+            draw_resize_bar(cr, w, h, part, choice.neodesk_bytes, choice.side);
+        }
+    });
+    body.append(&bar);
+
+    let legend = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    let kept_lbl = gtk::Label::builder().halign(gtk::Align::Start).hexpand(true).css_classes(["inst-sub"]).build();
+    let neodesk_lbl = gtk::Label::builder().halign(gtk::Align::End).css_classes(["inst-resize-accent"]).build();
+    legend.append(&kept_lbl);
+    legend.append(&neodesk_lbl);
+    body.append(&legend);
+
+    let presets = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    presets.append(
+        &gtk::Label::builder()
+            .label("Space for NeoDesk OS:")
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 16.0, 256.0, 1.0);
+    scale.set_draw_value(false);
+    scale.add_css_class("inst-scale");
+    scale.update_property(&[gtk::accessible::Property::Label("Space for NeoDesk OS")]);
+    if let Some(first) = state.resizable_partitions.first() {
+        update_slider_bounds(&scale, first, state.resize_choice.borrow().neodesk_bytes);
+    }
+
+    let after_btn = gtk::Button::builder().label("Keep in place (Fastest)").css_classes(["inst-seg", "active"]).build();
+    let before_btn = gtk::Button::builder().label("Move partition right").css_classes(["inst-seg"]).build();
+    let summary_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).css_classes(["inst-sub"]).build();
+
+    let widgets = Rc::new(ResizePreviewWidgets {
+        status_pill: status_pill.clone(),
+        kept_lbl,
+        neodesk_lbl,
+        summary_lbl: summary_lbl.clone(),
+        bar,
+        scale: scale.clone(),
+        after_btn: after_btn.clone(),
+        before_btn: before_btn.clone(),
+    });
+
+    for (label, target_gib) in [("64 GB", Some(64_u64)), ("128 GB", Some(128)), ("Half", None), ("Max", Some(u64::MAX))]
+    {
+        let btn = gtk::Button::builder().label(label).css_classes(["inst-mini"]).build();
+        let st_p = Rc::clone(state);
+        let w_p = Rc::clone(&widgets);
+        btn.connect_clicked(move |_| {
+            let idx = st_p.resize_choice.borrow().part_idx;
+            if let Some(part) = st_p.resizable_partitions.get(idx) {
+                let max_bytes = part.max_neodesk_bytes().max(MIN_INSTALL_BYTES);
+                let desired = match target_gib {
+                    Some(u64::MAX) => max_bytes,
+                    Some(g) => g.saturating_mul(ONE_GIB).clamp(MIN_INSTALL_BYTES, max_bytes),
+                    None => (max_bytes / 2).clamp(MIN_INSTALL_BYTES, max_bytes),
+                };
+                let rounded = (desired / ONE_GIB).max(16).saturating_mul(ONE_GIB);
+                st_p.resize_choice.borrow_mut().neodesk_bytes = rounded;
+                update_slider_bounds(&w_p.scale, part, rounded);
+                sync_resize_preview(&st_p, &w_p);
+            }
+        });
+        presets.append(&btn);
+    }
+    body.append(&presets);
+    body.append(&scale);
+
+    let pos_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    pos_row.append(
+        &gtk::Label::builder()
+            .label("Position:")
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Center)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+    pos_row.append(&after_btn);
+    pos_row.append(&before_btn);
+    body.append(&pos_row);
+    body.append(&summary_lbl);
+
+    wire_resize_controls(state, &enable_sw, &part_drop, &widgets);
+    sync_resize_preview(state, &widgets);
+}
+
+fn wire_resize_controls(
+    state: &Rc<InstallerState>,
+    enable_sw: &gtk::Switch,
+    part_drop: &gtk::DropDown,
+    widgets: &Rc<ResizePreviewWidgets>,
+) {
+    let st_sw = Rc::clone(state);
+    let w_sw = Rc::clone(widgets);
+    enable_sw.connect_state_set(move |_, active| {
+        st_sw.resize_choice.borrow_mut().enabled = active;
+        st_sw.confirm_box.set_visible(false);
+        let sel = st_sw.selected_idx.get();
+        for (i, b) in st_sw.target_buttons.borrow().iter().enumerate() {
+            if !active && i == sel {
+                b.add_css_class("selected");
+            } else {
+                b.remove_css_class("selected");
+            }
+        }
+        sync_resize_preview(&st_sw, &w_sw);
+        glib::Propagation::Proceed
+    });
+
+    let st_drop = Rc::clone(state);
+    let w_drop = Rc::clone(widgets);
+    part_drop.connect_selected_notify(move |dd| {
+        let idx = usize::try_from(dd.selected()).unwrap_or(0);
+        if let Some(part) = st_drop.resizable_partitions.get(idx) {
+            let def = default_neodesk_bytes_for(part);
+            {
+                let mut ch = st_drop.resize_choice.borrow_mut();
+                ch.part_idx = idx;
+                ch.neodesk_bytes = def;
+            }
+            update_slider_bounds(&w_drop.scale, part, def);
+            sync_resize_preview(&st_drop, &w_drop);
+        }
+    });
+
+    let st_slider = Rc::clone(state);
+    let w_slider = Rc::clone(widgets);
+    widgets.scale.connect_value_changed(move |sc| {
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "slider GiB range >= 16")]
+        let gib = (sc.value().round().max(16.0)) as u64;
+        st_slider.resize_choice.borrow_mut().neodesk_bytes = gib.saturating_mul(ONE_GIB);
+        sync_resize_preview(&st_slider, &w_slider);
+    });
+
+    let st_a = Rc::clone(state);
+    let w_a = Rc::clone(widgets);
+    widgets.after_btn.connect_clicked(move |_| {
+        st_a.resize_choice.borrow_mut().side = FreeSpaceSide::After;
+        sync_resize_preview(&st_a, &w_a);
+    });
+
+    let st_b = Rc::clone(state);
+    let w_b = Rc::clone(widgets);
+    widgets.before_btn.connect_clicked(move |_| {
+        st_b.resize_choice.borrow_mut().side = FreeSpaceSide::Before;
+        sync_resize_preview(&st_b, &w_b);
+    });
+}
+
 fn begin_install_now(state: &Rc<InstallerState>) {
-    let Some(target) = state.targets.get(state.selected_idx.get()).cloned() else { return };
     let encrypt = state.encrypt_enabled.get();
-    let Ok(plan) = build_partition_plan(&target, encrypt) else {
-        state
-            .confirm_lbl
-            .set_label("Selected partition has no EFI System Partition on its disk — choose Whole Disk instead.");
-        state.confirm_box.set_visible(true);
-        return;
+    let choice = state.resize_choice.borrow().clone();
+    let (plan, device_label) = if choice.enabled {
+        let Some(part) = state.resizable_partitions.get(choice.part_idx) else { return };
+        match build_resize_move_plan(part, choice.neodesk_bytes, choice.side, encrypt) {
+            Ok(p) => (p, part.display_name.clone()),
+            Err(err) => {
+                state.confirm_lbl.set_label(&err);
+                state.confirm_go.set_visible(false);
+                state.confirm_box.set_visible(true);
+                return;
+            }
+        }
+    } else {
+        let Some(target) = state.targets.get(state.selected_idx.get()).cloned() else { return };
+        let Ok(p) = build_partition_plan(&target, encrypt) else {
+            state
+                .confirm_lbl
+                .set_label("Selected partition has no EFI System Partition on its disk — choose Whole Disk instead.");
+            state.confirm_go.set_visible(false);
+            state.confirm_box.set_visible(true);
+            return;
+        };
+        (p, target.display_name)
     };
 
     let key = if encrypt { RecoveryKey::generate().ok() } else { None };
@@ -753,7 +1225,7 @@ fn begin_install_now(state: &Rc<InstallerState>) {
     (*state.recovery_key.borrow_mut()).clone_from(&key);
 
     let (tx, rx) =
-        start_background_install(&plan, key, target.display_name, state.demo_mode, state.demo_recovery_root.clone());
+        start_background_install(&plan, key, device_label, state.demo_mode, state.demo_recovery_root.clone());
     *state.worker_tx.borrow_mut() = Some(tx);
 
     let st_poll = Rc::clone(state);
