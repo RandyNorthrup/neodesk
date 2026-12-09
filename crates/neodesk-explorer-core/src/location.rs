@@ -87,6 +87,13 @@ impl Location {
     /// Its last part, as a name ("" for a root).
     #[must_use]
     pub fn name(&self) -> String {
+        if let Some(escaped) = self.0.strip_prefix(LOCAL)
+            && !escaped.is_empty()
+            && !escaped.contains(['%', '?', '#'])
+            && is_plain(Path::new(&self.0[7..]))
+        {
+            return escaped.rsplit_once('/').map_or(escaped, |(_, tail)| tail).to_owned();
+        }
         if let Some(name) = self.plain().as_deref().and_then(Path::file_name) {
             return name.to_string_lossy().into_owned();
         }

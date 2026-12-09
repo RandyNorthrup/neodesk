@@ -1,0 +1,86 @@
+{
+  "cli": {
+    "version_ms": {
+      "p50": 7.95,
+      "p95": 7.99,
+      "p99": 8.02,
+      "max": 8.02
+    },
+    "config_check_ms": {
+      "p50": 7.98,
+      "p95": 8.27,
+      "p99": 8.5,
+      "max": 8.5
+    },
+    "compat_caps_ms": {
+      "p50": 7.98,
+      "p95": 8.26,
+      "p99": 9.2,
+      "max": 9.2
+    },
+    "theme_list_ms": {
+      "p50": 7.98,
+      "p95": 8.06,
+      "p99": 8.24,
+      "max": 8.24
+    }
+  },
+  "compositor": {
+    "startup_ms": 9.47,
+    "ping_us": {
+      "p50": 41.1,
+      "p95": 97.0,
+      "p99": 130.9,
+      "max": 177.1
+    },
+    "workspace_switch_us": {
+      "p50": 42.5,
+      "p95": 100.7,
+      "p99": 341.1,
+      "max": 434.7
+    },
+    "gamemode_toggle_us": {
+      "p50": 36.1,
+      "p95": 59.6,
+      "p99": 87.5,
+      "max": 149.1
+    },
+    "idle_cpu_pct": 0.0,
+    "peak_rss_mb": 9.7
+  },
+  "compat": {
+    "pe_inspect_ms": {
+      "p50": 8.14,
+      "p95": 8.73,
+      "p99": 18.77,
+      "max": 18.77
+    }
+  },
+  "installer": {
+    "plan_json_ms": {
+      "p50": 64.43,
+      "p95": 64.81,
+      "p99": 64.95,
+      "max": 64.95
+    }
+  },
+  "explorer": {
+    "sort_10k_ms": 14.7
+  },
+  "budgets": {
+    "cli_version_p50_ms": 12.0,
+    "cli_config_check_p50_ms": 18.0,
+    "cli_compat_caps_p50_ms": 15.0,
+    "cli_theme_list_p50_ms": 18.0,
+    "comp_startup_ms": 100.0,
+    "comp_ipc_ping_p95_us": 250.0,
+    "comp_ipc_workspace_switch_p95_us": 250.0,
+    "comp_ipc_gamemode_toggle_p95_us": 250.0,
+    "comp_idle_cpu_pct": 0.5,
+    "comp_peak_rss_mb": 32.0,
+    "compat_pe_inspect_p50_ms": 15.0,
+    "installer_gui_cold_start_p50_ms": 95.0,
+    "explorer_sort_10k_ms": 35.0
+  },
+  "violations": []
+}
