@@ -1,0 +1,76 @@
+// NeoDesk OS Sand-themed silent Plymouth boot animation.
+// Palette matches src/neodesk/theme/builtin/sand.toml:
+//   bg=#110e0a, deep=#2c2419, accent=#cdab7e, hi=#f8f1e6, light=#ecdcc3.
+
+Window.SetBackgroundTopColor(0.067, 0.055, 0.039);
+Window.SetBackgroundBottomColor(0.118, 0.098, 0.071);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+
+brand_img = Image.Text("NeoDesk", 0.973, 0.945, 0.902, 1.0, "Sans Bold 34");
+brand_sprite = Sprite(brand_img);
+brand_sprite.SetX((screen_w - brand_img.GetWidth()) / 2);
+brand_sprite.SetY((screen_h / 2) - brand_img.GetHeight() - 18);
+
+// Subtle Sand progress bar (zero kernel text, zero log output).
+bar_w = 220;
+bar_h = 4;
+bar_x = (screen_w - bar_w) / 2;
+bar_y = (screen_h / 2) + 24;
+
+track_img = Image.Text(" ", 0.290, 0.243, 0.173, 0.5, "Sans 1");
+track_sprite = Sprite(track_img.Scale(bar_w, bar_h));
+track_sprite.SetX(bar_x);
+track_sprite.SetY(bar_y);
+
+dot_w = 56;
+dot_img = Image.Text(" ", 0.804, 0.671, 0.494, 1.0, "Sans 1");
+dot_sprite = Sprite(dot_img.Scale(dot_w, bar_h));
+dot_sprite.SetY(bar_y);
+
+tick = 0;
+fun refresh_callback() {
+    tick++;
+    phase = (tick % 120) / 120.0;
+    // Smooth back-and-forth pulse across the Sand track.
+    if (phase < 0.5) {
+        pos = phase * 2.0;
+    } else {
+        pos = (1.0 - phase) * 2.0;
+    }
+    dot_sprite.SetX(bar_x + (bar_w - dot_w) * pos);
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+// Clean Sand password / 256-bit Recovery Key prompt for LUKS2 encrypted disks.
+prompt_sprite = Sprite();
+bullets_sprite = Sprite();
+
+fun password_callback(prompt_text, bullet_count) {
+    label = Image.Text("Enter Password or Recovery Key", 0.925, 0.863, 0.765, 1.0, "Sans 14");
+    prompt_sprite.SetImage(label);
+    prompt_sprite.SetX((screen_w - label.GetWidth()) / 2);
+    prompt_sprite.SetY(bar_y + 34);
+    prompt_sprite.SetOpacity(1);
+
+    dots = "";
+    for (i = 0; i < bullet_count; i++) {
+        dots += "*";
+    }
+    if (bullet_count == 0) {
+        dots = " ";
+    }
+    b_img = Image.Text(dots, 0.804, 0.671, 0.494, 1.0, "Monospace 16");
+    bullets_sprite.SetImage(b_img);
+    bullets_sprite.SetX((screen_w - b_img.GetWidth()) / 2);
+    bullets_sprite.SetY(bar_y + 64);
+    bullets_sprite.SetOpacity(1);
+}
+Plymouth.SetDisplayPasswordFunction(password_callback);
+
+fun normal_callback() {
+    prompt_sprite.SetOpacity(0);
+    bullets_sprite.SetOpacity(0);
+}
+Plymouth.SetDisplayNormalFunction(normal_callback);
