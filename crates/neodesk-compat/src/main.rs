@@ -13,6 +13,7 @@ use neodesk_compat::{
     uninstall_installed_app, window,
 };
 use neodesk_compat_core::games::GameModeCapabilities;
+use neodesk_compat_core::recipes;
 use neodesk_core::paths;
 
 const APP_ID: &str = "org.neodesk.Compat";
@@ -39,7 +40,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk] | [--inspect FILE | --list | --games | --caps | --launch APP_ID | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk] | [--inspect FILE | --list | --games | --caps | --recipes | --launch APP_ID | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -72,6 +73,12 @@ fn main() -> ExitCode {
         ["--caps" | "caps"] => {
             let badges = neodesk_compat::capability_badges(GameModeCapabilities::detect());
             if let Ok(json) = serde_json::to_string_pretty(&badges) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--recipes" | "recipes"] => {
+            if let Ok(json) = serde_json::to_string_pretty(recipes::BUILTIN_RECIPES) {
                 write_stdout(&json);
             }
             return ExitCode::SUCCESS;

@@ -8369,14 +8369,14 @@
       ],
       "expected": "installs_lists_and_atomically_uninstalls_windows_app_prefix",
       "baseline_exit": 0,
-      "mutated_sha256": "f9e6f46a1780afefde582c024c4e94f258234b4f309ea7ca563d248b8c84f2a3",
+      "mutated_sha256": "81e26780ae082fec4ebd41729390c7d1eb80097bb5266103f615519db6ca9a96",
       "mutated_exit": 101,
       "observed": "installs_lists_and_atomically_uninstalls_windows_app_prefix",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 186.8,
-      "source_revision": "312170798ac60cf4570c1b8ae2ff9351cfffb1f1+uncommitted"
+      "seconds": 211.7,
+      "source_revision": "82f2174c9b97cba277cf8cd6ab98aaeefa99dcfe+uncommitted"
     },
     "helper-install-system-components": {
       "name": "helper-install-system-components",
@@ -8519,6 +8519,30 @@
       "ok": true,
       "seconds": 2.0,
       "source_revision": "c9a0491d533065b505a6791c88f9b8e3b56b2c7a+uncommitted"
+    },
+    "compat-recipe-auto-detects-ableton-proaudio": {
+      "name": "compat-recipe-auto-detects-ableton-proaudio",
+      "claim": "neodesk-compat automatically matches Ableton Live, DaVinci Resolve, QuickBooks, Office, and Photoshop recipes",
+      "path": "crates/neodesk-compat-core/src/recipes.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-compat-core",
+        "--locked",
+        "--lib",
+        "recipes::tests"
+      ],
+      "expected": "auto_detects_ableton_davinci_quickbooks_office_and_photoshop",
+      "baseline_exit": 0,
+      "mutated_sha256": "2fc33b369a5b12a9fd82fe2952e4a28500d180b9b9a1243c4e06b3861366adcc",
+      "mutated_exit": 101,
+      "observed": "auto_detects_ableton_davinci_quickbooks_office_and_photoshop",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 56.2,
+      "source_revision": "82f2174c9b97cba277cf8cd6ab98aaeefa99dcfe+uncommitted"
     }
   }
 }

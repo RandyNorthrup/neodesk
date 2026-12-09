@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=NeoDesk App Compatibility
-GenericName=Windows App Installer & Game Manager
-Comment=Install, launch, and manage native Windows apps and games without VMs
+Name=NeoDesk App Installer
+GenericName=App Installer & Game Library
+Comment=Install, launch, and manage applications and games seamlessly on NeoDesk
 Exec=neodesk-compat %f
-Icon=application-x-ms-dos-executable
+Icon=application-x-executable
 Terminal=false
 Categories=Utility;
 MimeType=application/x-ms-dos-executable;application/x-msi;application/x-ms-shortcut;application/vnd.microsoft.portable-executable;

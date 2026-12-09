@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::ops as compat_ops;
+use neodesk_compat_core::recipes as compat_recipes;
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::migrate;
 use neodesk_core::paths::{self, XdgDirs};
@@ -791,6 +792,12 @@ fn compat_headless_command(dirs: &XdgDirs, rest: &[String]) -> Option<u8> {
         }
         ["--games" | "games"] => {
             if let Ok(json) = serde_json::to_string_pretty(&compat_ops::discover_games(dirs)) {
+                say(&json);
+            }
+            Some(EXIT_OK)
+        }
+        ["--recipes" | "recipes"] => {
+            if let Ok(json) = serde_json::to_string_pretty(compat_recipes::BUILTIN_RECIPES) {
                 say(&json);
             }
             Some(EXIT_OK)

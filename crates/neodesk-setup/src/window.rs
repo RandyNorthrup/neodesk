@@ -439,7 +439,7 @@ fn build_step_components() -> gtk::Box {
                 status_lbl
                     .set_label(&format!("All {total}/{total} mandatory NeoDesk system components are installed."));
                 list_lbl.set_label(
-                    "Ready: Wine 11, XWayland, scx_lavd (sched_ext), gamescope, MangoHud, NetworkManager, BlueZ, PipeWire, Power Profiles, UPower, fprintd, Keyring, Clipboard, Bubblewrap, Screen Recording.",
+                    "Ready: Native App Runtime, Display Compatibility, Gaming Scheduler, Display Scaling, Performance Overlay, Network, Bluetooth, Studio Audio, Power, Biometrics, Security, Screen Recording.",
                 );
                 install_btn.set_visible(false);
             } else {

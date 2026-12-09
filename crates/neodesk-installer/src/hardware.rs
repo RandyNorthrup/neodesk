@@ -87,7 +87,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "gaming",
         title: "PC Gaming Suite",
-        summary: "Steam, Lutris, Discord, and OBS Studio (pre-tuned for Proton & Game Mode)",
+        summary: "Steam, Lutris, Discord, and OBS Studio (pre-tuned for NeoDesk Game Mode)",
         packages: &["steam", "lutris", "discord", "obs-studio"],
     },
     AppBundle {

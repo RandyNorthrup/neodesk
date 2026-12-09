@@ -15,6 +15,7 @@ use crate::games::{GameModeCapabilities, InstalledGame, parse_heroic_installed_j
 use crate::lnk;
 use crate::pe::{self, Architecture, ExtractedIcon, Subsystem};
 use crate::prefix::{AppManifest, load_manifest, prefixes_root, sanitize_app_id};
+use crate::recipes::{self, AppRecipe};
 
 /// Result of inspecting a Windows binary (`.exe`/`.dll`) or shortcut (`.lnk`) before installing.
 #[derive(Debug, Clone)]
@@ -33,6 +34,8 @@ pub struct FileInspection {
     pub icon: Option<ExtractedIcon>,
     /// Optional target path parsed from a `.lnk` Shell Link.
     pub link_target: Option<String>,
+    /// Automatically matched zero-VM compatibility recipe, if recognized.
+    pub recipe: Option<&'static AppRecipe>,
 }
 
 /// Inspect a local `.exe`, `.dll`, `.msi`, or `.lnk` file safely without executing it.
@@ -41,13 +44,18 @@ pub struct FileInspection {
 /// Returns a human-readable error if the file cannot be read or is unrecognized.
 pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
     let bytes = fs::read(path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
+    let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Windows App");
     let suggested_name = stem.replace(['_', '-'], " ");
     let suggested_id = sanitize_app_id(stem);
+    let recipe = recipes::match_recipe(file_name).or_else(|| recipes::match_recipe(&suggested_name));
 
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
         let parsed = lnk::parse(&bytes).map_err(|err| err.to_string())?;
         let display = parsed.description.filter(|s| !s.trim().is_empty()).unwrap_or(suggested_name);
+        let lnk_recipe = recipe
+            .or_else(|| recipes::match_recipe(&display))
+            .or_else(|| parsed.target_path.as_deref().and_then(recipes::match_recipe));
         return Ok(FileInspection {
             source_path: path.to_path_buf(),
             suggested_id: sanitize_app_id(&display),
@@ -56,6 +64,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             subsystem: None,
             icon: None,
             link_target: parsed.target_path,
+            recipe: lnk_recipe,
         });
     }
 
@@ -68,6 +77,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             subsystem: Some(info.subsystem),
             icon: info.best_icon,
             link_target: None,
+            recipe,
         });
     }
 
@@ -80,6 +90,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             subsystem: Some(Subsystem::Gui),
             icon: None,
             link_target: None,
+            recipe,
         });
     }
 
@@ -130,27 +141,27 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
     games
 }
 
-/// Format host `GameModeCapabilities` as concise human badges for UI & CLI output.
+/// Format host `GameModeCapabilities` as clean, jargon-free performance badges for UI & CLI output.
 #[must_use]
 pub fn capability_badges(caps: GameModeCapabilities) -> Vec<&'static str> {
     let mut out = Vec::new();
     if caps.contains(GameModeCapabilities::NTSYNC) {
-        out.push("Kernel ntsync");
+        out.push("Direct Kernel Sync");
     } else {
-        out.push("fsync fallback");
+        out.push("Standard Sync");
     }
     if caps.contains(GameModeCapabilities::SCHED_EXT) {
         out.push(if caps.contains(GameModeCapabilities::SCX_LAVD) {
-            "sched_ext (scx_lavd ready)"
+            "Gaming Scheduler Ready"
         } else {
-            "sched_ext kernel"
+            "Adaptive Scheduler"
         });
     }
     if caps.contains(GameModeCapabilities::GAMESCOPE) {
-        out.push("gamescope");
+        out.push("Display Scaling");
     }
     if caps.contains(GameModeCapabilities::MANGOHUD) {
-        out.push("MangoHud");
+        out.push("Performance Overlay");
     }
     out
 }
@@ -166,5 +177,6 @@ pub fn inspection_to_json(info: &FileInspection) -> serde_json::Value {
         "subsystem": info.subsystem.map(|s| format!("{s:?}")),
         "has_icon": info.icon.is_some(),
         "link_target": info.link_target,
+        "recipe": info.recipe,
     })
 }

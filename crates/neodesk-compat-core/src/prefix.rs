@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use neodesk_core::paths::{self, XdgDirs};
+use neodesk_core::theme::model as theme_model;
 use serde::{Deserialize, Serialize};
 
 /// Relative subfolder under `$XDG_DATA_HOME/neodesk/` storing isolated Windows prefixes.
@@ -125,6 +126,8 @@ pub fn build_launch_env(manifest: &AppManifest, prefix_path: &Path, has_ntsync: 
     if manifest.driver == GraphicsDriver::Wayland {
         env.insert("DISPLAY".to_owned(), String::new());
     }
+    // Silence internal runtime debug spam so apps launch fast and never expose abstraction logs.
+    env.insert("WINEDEBUG".to_owned(), "-all".to_owned());
     env
 }
 
@@ -153,8 +156,29 @@ pub struct Win32Palette {
     pub button_face: Rgb,
 }
 
+impl Win32Palette {
+    /// Derive a Win32 `Control Panel\Colors` palette directly from the active NeoDesk [`theme_model::Theme`].
+    #[must_use]
+    pub fn from_theme(theme: &theme_model::Theme) -> Self {
+        let to_rgb = |c: theme_model::Rgb| Rgb(c.r, c.g, c.b);
+        let highlight_text =
+            if theme_model::contrast(theme.accent, theme.bg) >= theme_model::contrast(theme.accent, theme.hi) {
+                theme.bg
+            } else {
+                theme.hi
+            };
+        Self {
+            window_bg: to_rgb(theme.bg),
+            window_text: to_rgb(theme.light),
+            highlight: to_rgb(theme.accent),
+            highlight_text: to_rgb(highlight_text),
+            button_face: to_rgb(theme.base),
+        }
+    }
+}
+
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
-/// `winemenubuilder`, and syncing NeoDesk's active theme palette into Win32 controls.
+/// `winemenubuilder`, silencing crash popups, and syncing NeoDesk's active theme palette.
 #[must_use]
 pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palette>) -> String {
     let drv = match driver {
@@ -166,6 +190,10 @@ pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palett
     let _ = write!(out, "\"Graphics\"=\"{drv}\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
     out.push_str("\"winemenubuilder.exe\"=\"\"\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\r\n");
+    out.push_str("\"ShowCrashDialog\"=dword:00000000\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n");
+    out.push_str("\"Decorated\"=\"Y\"\r\n\"Managed\"=\"Y\"\r\n\r\n");
     if let Some(p) = palette {
         out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Colors]\r\n");
         let _ = write!(out, "\"Window\"=\"{}\"\r\n", p.window_bg.win32_spec());
@@ -302,6 +330,7 @@ mod tests {
         );
         assert!(reg.contains("\"Graphics\"=\"wayland\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
+        assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));
 
         let entry = render_desktop_entry(&manifest);
@@ -312,5 +341,15 @@ mod tests {
         assert!(!pfx.exists());
         assert!(!desktop.exists());
         assert!(!icon.exists());
+    }
+
+    #[test]
+    fn palette_follows_every_builtin_neodesk_theme() {
+        let sand = Win32Palette::from_theme(&theme_model::builtin("sand").expect("sand"));
+        let rose = Win32Palette::from_theme(&theme_model::builtin("rose-gold").expect("rose-gold"));
+        let forest = Win32Palette::from_theme(&theme_model::builtin("forest-green").expect("forest-green"));
+        assert_ne!(sand.highlight, rose.highlight);
+        assert_ne!(sand.highlight, forest.highlight);
+        assert_ne!(rose.window_bg, forest.window_bg);
     }
 }
