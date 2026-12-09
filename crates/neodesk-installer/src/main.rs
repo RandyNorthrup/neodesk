@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! `neodesk-installer`: Sand frosted-glass NeoDesk OS bare-metal installer entrypoint.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+
+use gio::prelude::*;
+use neodesk_installer::disk::{InstallTarget, demo_targets, parse_lsblk_targets};
+use neodesk_installer::window::{self, WindowOptions};
+
+const APP_ID: &str = "org.neodesk.Installer";
+
+fn write_stdout(text: &str) {
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+fn write_stderr(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+fn discover_live_targets() -> Result<Vec<InstallTarget>, String> {
+    let output = Command::new("/usr/bin/lsblk")
+        .args([
+            "--json",
+            "--bytes",
+            "--output",
+            "NAME,PATH,SIZE,TYPE,MODEL,TRAN,FSTYPE,MOUNTPOINT,MOUNTPOINTS,LABEL,PARTLABEL,PARTTYPE",
+        ])
+        .output()
+        .map_err(|err| format!("run lsblk: {err}"))?;
+    if !output.status.success() {
+        return Err(format!("lsblk failed with status {}", output.status));
+    }
+    let text = String::from_utf8(output.stdout).map_err(|err| format!("lsblk UTF-8: {err}"))?;
+    parse_lsblk_targets(&text)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+        write_stdout("Usage: neodesk-installer [--demo] [--demo-out DIR] [--plan-json]");
+        return ExitCode::SUCCESS;
+    }
+
+    let demo_mode = args.iter().any(|a| a == "--demo");
+    let demo_recovery_root = args.windows(2).find(|w| w[0] == "--demo-out").map(|w| PathBuf::from(&w[1]));
+
+    let targets = if demo_mode {
+        demo_targets()
+    } else {
+        match discover_live_targets() {
+            Ok(t) => t,
+            Err(err) => {
+                write_stderr(&format!("neodesk-installer: {err}"));
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+
+    if args.iter().any(|a| a == "--plan-json") {
+        if let Ok(json) = serde_json::to_string_pretty(&targets) {
+            write_stdout(&json);
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let opts = WindowOptions { demo_mode, demo_recovery_root, targets };
+    let app = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
+    app.connect_activate(move |app| {
+        window::open_window(app, opts.clone());
+    });
+    let empty: [&str; 0] = [];
+    if app.run_with_args(&empty) == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

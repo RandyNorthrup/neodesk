@@ -31,10 +31,19 @@ impl Location {
     /// The location of a local path (made absolute against nothing: give an absolute path).
     #[must_use]
     pub fn from_path(path: &Path) -> Self {
-        if is_plain(path)
-            && let Ok(uri) = glib::filename_to_uri(path, None)
-        {
-            return Self(uri.to_string());
+        if is_plain(path) {
+            let bytes = path.as_os_str().as_bytes();
+            if bytes.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~'))
+                && let Ok(text) = std::str::from_utf8(bytes)
+            {
+                let mut uri = String::with_capacity(7 + text.len());
+                uri.push_str("file://");
+                uri.push_str(text);
+                return Self(uri);
+            }
+            if let Ok(uri) = glib::filename_to_uri(path, None) {
+                return Self(uri.to_string());
+            }
         }
         Self(gio::File::for_path(path).uri().to_string())
     }
@@ -125,6 +134,10 @@ impl Location {
         let escaped = self.0.strip_prefix(LOCAL)?;
         if escaped.contains(['?', '#']) {
             return None;
+        }
+        if !escaped.contains('%') {
+            let path = PathBuf::from(&self.0[7..]);
+            return is_plain(&path).then_some(path);
         }
         let mut bytes = Vec::with_capacity(escaped.len() + 1);
         bytes.push(b'/');

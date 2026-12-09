@@ -1,0 +1,17 @@
+# NeoDesk OS OpenSSL 3.5+ / 3.6+ Post-Quantum Cryptography & NSA CNSA 2.0 TLS policy.
+# Installed to /usr/share/neodesk/os/openssl-neodesk-pqc.cnf and included in system OpenSSL policy.
+openssl_conf = neodesk_pqc_init
+
+[neodesk_pqc_init]
+ssl_conf = neodesk_ssl_section
+
+[neodesk_ssl_section]
+system_default = neodesk_tls_default
+
+[neodesk_tls_default]
+MinProtocol = TLSv1.2
+CipherString = DEFAULT@SECLEVEL=2
+Ciphersuites = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256
+# Prioritize NIST FIPS 203 ML-KEM hybrid post-quantum key exchange before classical fallbacks.
+Groups = X25519MLKEM768:SecP384r1MLKEM1024:MLKEM1024:X25519:secp384r1
+SignatureAlgorithms = ML-DSA-87:ML-DSA-65:ed25519:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512

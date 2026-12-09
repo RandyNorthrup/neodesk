@@ -18,7 +18,8 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg'
          'papirus-icon-theme')
 install=neodesk.install
-backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml')
+backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
+        'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'umu-launcher: optional GE-Proton runtime for Windows apps and games (AUR)'
@@ -135,6 +136,20 @@ package() {
 		"$pkgdir/usr/lib/modules-load.d/neodesk-compat.conf"
 	install -Dm644 data/compat/binfmt-neodesk-win32.conf \
 		"$pkgdir/usr/lib/binfmt.d/neodesk-win32.conf"
+	# NeoDesk OS bare-metal installer (`neodesk-installer`), performance/gaming/CNSA 2.0 PQC tuning, Sand Plymouth & Limine configs.
+	install -Dm755 target/release/neodesk-installer "$pkgdir/usr/bin/neodesk-installer"
+	install -Dm644 data/os/sysctl/99-neodesk-gaming.conf "$pkgdir/usr/lib/sysctl.d/99-neodesk-gaming.conf"
+	install -Dm644 data/os/zram/99-neodesk-zram.conf "$pkgdir/usr/lib/systemd/zram-generator.conf.d/99-neodesk.conf"
+	install -Dm644 data/os/limits/99-neodesk-nofile.conf "$pkgdir/usr/lib/systemd/system.conf.d/99-neodesk-nofile.conf"
+	install -Dm644 data/os/limits/99-neodesk-nofile.conf "$pkgdir/usr/lib/systemd/user.conf.d/99-neodesk-nofile.conf"
+	install -Dm644 data/os/crypto/90-neodesk-pqc-ssh.conf "$pkgdir/etc/ssh/ssh_config.d/90-neodesk-pqc.conf"
+	install -Dm644 data/os/crypto/90-neodesk-pqc-sshd.conf "$pkgdir/etc/ssh/sshd_config.d/90-neodesk-pqc.conf"
+	install -Dm644 data/os/crypto/openssl-neodesk-pqc.cnf "$pkgdir/usr/share/neodesk/os/openssl-neodesk-pqc.cnf"
+	install -Dm644 data/os/boot/limine-iso.conf "$pkgdir/usr/share/neodesk/os/limine-iso.conf"
+	install -Dm644 data/os/plymouth/neodesk-sand/neodesk-sand.plymouth \
+		"$pkgdir/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.plymouth"
+	install -Dm644 data/os/plymouth/neodesk-sand/neodesk-sand.script \
+		"$pkgdir/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.script"
 	_install_licences "$pkgdir"
 }
 

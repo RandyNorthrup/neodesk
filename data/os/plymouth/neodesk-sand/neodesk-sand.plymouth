@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NeoDesk Sand
+Description=Silent Sand-themed NeoDesk OS loading splash and LUKS2 unlock prompt
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/neodesk-sand
+ScriptFile=/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.script

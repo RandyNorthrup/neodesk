@@ -1,0 +1,76 @@
+"""End-to-end headless Sway UI test for the Sand-themed NeoDesk OS Installer (``neodesk-installer``)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests import cargo_target
+from tests.ui import shell_driver
+from tests.ui.shell_driver import wait_for
+
+INSTALLER_BIN = cargo_target.debug() / "neodesk-installer"
+ROOT = Path(__file__).resolve().parents[2]
+BUILD_TIMEOUT_S = 1800
+COMPLAINT = re.compile(r"(Gtk|GLib|GLib-GObject|GLib-GIO)-(WARNING|CRITICAL|ERROR)")
+
+
+@pytest.fixture(scope="session")
+def installer_built() -> None:
+    """Build ``neodesk-installer`` once for the UI session."""
+    subprocess.run(
+        [  # noqa: S607 - cargo from PATH
+            "cargo",
+            "build",
+            "--locked",
+            "-p",
+            "neodesk-installer",
+            "--bin",
+            "neodesk-installer",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        timeout=BUILD_TIMEOUT_S,
+    )
+
+
+pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("installer_built")]
+__all__ = ["installer_built"]
+
+
+def test_installer_confirms_data_erasure_and_generates_luks2_recovery_key(tmp_path: Path) -> None:
+    """Sand installer requires confirmation on disks with data, shows 256-bit Recovery Key, and runs cleanly."""
+    demo_out = tmp_path / "installed-home"
+    with shell_driver.running(
+        tmp_path,
+        command=[str(INSTALLER_BIN), "--demo", "--demo-out", str(demo_out)],
+        ready_line="\0never\0",
+        wait=False,
+    ) as shell:
+        assert wait_for(lambda: bool(shell.showing("Install NeoDesk OS", "button"))), (
+            f"installer never opened: {shell.output()[-1500:]}"
+        )
+
+        # Toggle CNSA 2.0 LUKS2 disk encryption on.
+        assert shell.act("Encrypt Disk", "switch")
+
+        # Default selected demo disk has Windows data -> must show confirmation modal, not install yet.
+        assert shell.act("Install NeoDesk OS", "button")
+        assert wait_for(lambda: bool(shell.showing("Confirm Erase & Start Install", "button"))), (
+            f"missing destructive confirmation dialog: {shell.output()[-1500:]}"
+        )
+
+        # Confirming immediately launches the background install and shows the 256-bit Recovery Key + parallel bundles.
+        assert shell.act("Confirm Erase & Start Install", "button")
+        assert wait_for(lambda: bool(shell.showing("Your 256-Bit Disk Encryption Recovery Key", "label"))), (
+            f"Recovery Key card not displayed: {shell.output()[-1500:]}"
+        )
+        assert wait_for(lambda: bool(shell.showing("PC Gaming Suite", "switch"))), (
+            f"Optional bundles not displayed: {shell.output()[-1500:]}"
+        )
+        assert shell.act("PC Gaming Suite", "switch")
+        assert not COMPLAINT.search(shell.output()), f"GTK/GLib warnings: {shell.output()}"

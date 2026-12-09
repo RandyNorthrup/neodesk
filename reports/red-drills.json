@@ -8425,6 +8425,54 @@
       "ok": true,
       "seconds": 101.7,
       "source_revision": "1cff6e7dc2fe31ebd35dcd17362ea766859c4a97+uncommitted"
+    },
+    "installer-live-usb-never-wiped": {
+      "name": "installer-live-usb-never-wiped",
+      "claim": "neodesk-installer always excludes the live installer USB disk from selectable destinations",
+      "path": "crates/neodesk-installer/src/disk.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-installer",
+        "--locked",
+        "--lib",
+        "disk::tests"
+      ],
+      "expected": "excludes_live_usb_and_preserves_esp_for_partition_targets",
+      "baseline_exit": 0,
+      "mutated_sha256": "153178f3e3011c6c9cfdceb6ba4fee81f262b094b4dab7dc55cc8f3b6415d661",
+      "mutated_exit": 101,
+      "observed": "excludes_live_usb_and_preserves_esp_for_partition_targets",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 134.5,
+      "source_revision": "711cf89f1add8192a39af11ffe512785dd1403c5+uncommitted"
+    },
+    "installer-cnsa2-luks2-recovery-key": {
+      "name": "installer-cnsa2-luks2-recovery-key",
+      "claim": "neodesk-installer enforces CNSA 2.0 LUKS2 AES-256-XTS (512-bit) + SHA-512 + Argon2id parameters",
+      "path": "crates/neodesk-installer/src/crypto.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-installer",
+        "--locked",
+        "--lib",
+        "crypto::tests"
+      ],
+      "expected": "luks2_command_enforces_cnsa2_aes256_xts_sha512_argon2id",
+      "baseline_exit": 0,
+      "mutated_sha256": "84233a84a546b9c03b0fc999d94c23f230340d94916fb2366963a93f147a641b",
+      "mutated_exit": 101,
+      "observed": "luks2_command_enforces_cnsa2_aes256_xts_sha512_argon2id",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 3.3,
+      "source_revision": "711cf89f1add8192a39af11ffe512785dd1403c5+uncommitted"
     }
   }
 }

@@ -4047,6 +4047,24 @@ DRILLS = [
         (CARGO, "test", "-p", "neodesk-setup", "--locked", "--bin", "neodesk-setup", "model::tests"),
         r"missing_mandatory_components_detects_every_absent_package",
     ),
+    Drill(
+        "installer-live-usb-never-wiped",
+        "neodesk-installer always excludes the live installer USB disk from selectable destinations",
+        "crates/neodesk-installer/src/disk.rs",
+        '        if disk.dev_type != "disk" || is_live_protected(disk) {',
+        '        if disk.dev_type != "disk" {',
+        (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "disk::tests"),
+        r"excludes_live_usb_and_preserves_esp_for_partition_targets",
+    ),
+    Drill(
+        "installer-cnsa2-luks2-recovery-key",
+        "neodesk-installer enforces CNSA 2.0 LUKS2 AES-256-XTS (512-bit) + SHA-512 + Argon2id parameters",
+        "crates/neodesk-installer/src/crypto.rs",
+        'pub const LUKS_KEY_BITS: &str = "512";',
+        'pub const LUKS_KEY_BITS: &str = "256";',
+        (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "crypto::tests"),
+        r"luks2_command_enforces_cnsa2_aes256_xts_sha512_argon2id",
+    ),
 ]
 
 
