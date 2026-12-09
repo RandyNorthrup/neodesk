@@ -263,10 +263,43 @@ pub fn prepare_and_unpack_base(
     })
 }
 
+/// Reserved username for the optional passwordless, non-privileged Guest account.
+pub const GUEST_USERNAME: &str = "guest";
+
+/// Additional user account created alongside the primary administrator during installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraUser {
+    /// Validated lowercase POSIX username.
+    pub username: String,
+    /// Display name written into GECOS.
+    pub full_name: String,
+    /// Account password piped strictly over stdin to `chpasswd`.
+    pub password: String,
+    /// Whether to grant administrator (`wheel` / `sudo`) privileges.
+    pub is_admin: bool,
+}
+
+/// Return the supplementary group list for an installed user (`wheel` granted only to administrators).
+#[must_use]
+pub const fn user_groups(is_admin: bool) -> &'static str {
+    if is_admin { "wheel,video,input,audio,seat" } else { "video,input,audio,seat" }
+}
+
+/// Install a `systemd-tmpfiles` rule that wipes `/home/guest` cleanly on boot for visitor privacy.
+///
+/// # Errors
+/// Returns an error if `/etc/tmpfiles.d/neodesk-guest.conf` cannot be written.
+pub fn write_guest_cleanup_conf(root: &Path) -> Result<(), String> {
+    let dir = root.join("etc/tmpfiles.d");
+    fs::create_dir_all(&dir).map_err(|err| format!("mkdir etc/tmpfiles.d: {err}"))?;
+    let conf = "# NeoDesk OS Guest session reset on boot (visitor privacy)\ne /home/guest 0700 guest guest -\nR! /home/guest/* - - - -\n";
+    fs::write(dir.join("neodesk-guest.conf"), conf).map_err(|err| format!("write neodesk-guest.conf: {err}"))
+}
+
 /// New user account credentials passed cleanly into [`finalize_live_target`] (never logged or put in argv).
 #[derive(Debug, Clone)]
 pub struct AccountSpec<'a> {
-    /// Validated lowercase POSIX username.
+    /// Validated lowercase POSIX username for the primary administrator.
     pub username: &'a str,
     /// Display name written into GECOS.
     pub full_name: &'a str,
@@ -274,6 +307,10 @@ pub struct AccountSpec<'a> {
     pub password: &'a str,
     /// Friendly disk label for the Recovery Key document.
     pub device_label: &'a str,
+    /// Optional additional standard or administrator accounts created during setup.
+    pub extra_users: &'a [ExtraUser],
+    /// Whether to enable the sandboxed, non-admin Guest account.
+    pub enable_guest: bool,
 }
 
 /// Strip live-ISO-only artifacts from the installed target root and write installed greeter,
@@ -307,6 +344,46 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
     }
     fs::write(root.join("etc/hostname"), "neodesk\n").map_err(|err| format!("write hostname: {err}"))?;
     fs::write(root.join("etc/vconsole.conf"), "KEYMAP=us\n").map_err(|err| format!("write vconsole.conf: {err}"))?;
+    Ok(())
+}
+
+fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), String> {
+    run_logged(
+        "/usr/bin/arch-chroot",
+        &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(true), "-c", account.full_name, account.username],
+        None,
+    )?;
+    let chpasswd_input = format!("{}:{}\n", account.username, account.password);
+    run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
+
+    for extra in account.extra_users {
+        run_logged(
+            "/usr/bin/arch-chroot",
+            &[
+                TARGET_MOUNT,
+                "/usr/bin/useradd",
+                "-m",
+                "-G",
+                user_groups(extra.is_admin),
+                "-c",
+                &extra.full_name,
+                &extra.username,
+            ],
+            None,
+        )?;
+        let extra_pass = format!("{}:{}\n", extra.username, extra.password);
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(extra_pass.as_bytes()))?;
+    }
+
+    if account.enable_guest {
+        run_logged(
+            "/usr/bin/arch-chroot",
+            &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(false), "-c", "Guest", GUEST_USERNAME],
+            None,
+        )?;
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/passwd", "-d", GUEST_USERNAME], None)?;
+        write_guest_cleanup_conf(root)?;
+    }
     Ok(())
 }
 
@@ -353,23 +430,8 @@ pub fn finalize_live_target(
         None,
     );
 
-    emit(0.84, "Creating your user account and saving Recovery Key safely…");
-    run_logged(
-        "/usr/bin/arch-chroot",
-        &[
-            TARGET_MOUNT,
-            "/usr/bin/useradd",
-            "-m",
-            "-G",
-            "wheel,video,input,audio,seat",
-            "-c",
-            account.full_name,
-            account.username,
-        ],
-        None,
-    )?;
-    let chpasswd_input = format!("{}:{}\n", account.username, account.password);
-    run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
+    emit(0.84, "Creating user accounts and saving Recovery Key safely…");
+    provision_target_users(root, account)?;
 
     if let Some(rk) = recovery_key {
         let desktop_file = root.join("home").join(account.username).join("Desktop").join(DESKTOP_RECOVERY_FILENAME);
@@ -472,5 +534,18 @@ mod tests {
         assert!(fs::read_to_string(root.join("etc/greetd/config.toml")).expect("greetd").contains("neodesk-greeter"));
         assert!(fs::read_to_string(root.join("etc/sudoers.d/10-wheel")).expect("wheel").contains("%wheel"));
         assert_eq!(fs::read_to_string(root.join("etc/hostname")).expect("hostname"), "neodesk\n");
+    }
+
+    #[test]
+    fn user_groups_and_guest_cleanup_isolate_non_admin_and_guest_accounts() {
+        assert!(user_groups(true).split(',').any(|g| g == "wheel"));
+        assert!(!user_groups(false).split(',').any(|g| g == "wheel"));
+        assert!(user_groups(false).split(',').any(|g| g == "audio"));
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_guest_cleanup_conf(tmp.path()).expect("guest tmpfiles");
+        let conf = fs::read_to_string(tmp.path().join("etc/tmpfiles.d/neodesk-guest.conf")).expect("read");
+        assert!(conf.contains("/home/guest"));
+        assert!(conf.contains("0700 guest guest"));
     }
 }
