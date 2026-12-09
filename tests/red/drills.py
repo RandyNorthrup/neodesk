@@ -4083,6 +4083,15 @@ DRILLS = [
         _pytest("tests/unit/test_bench_os.py"),
         r"FAILED .*test_os_benchmark_budgets_pass_within_limits_and_flag_regressions",
     ),
+    Drill(
+        "compat-recipe-auto-detects-ableton-proaudio",
+        "neodesk-compat automatically matches Ableton Live, DaVinci Resolve, QuickBooks, Office, and Photoshop recipes",
+        "crates/neodesk-compat-core/src/recipes.rs",
+        "    BUILTIN_RECIPES.iter().find(|r| r.match_tokens.iter().any(|tok| lower.contains(tok)))",
+        "    let _ = lower;\n    None",
+        (CARGO, "test", "-p", "neodesk-compat-core", "--locked", "--lib", "recipes::tests"),
+        r"auto_detects_ableton_davinci_quickbooks_office_and_photoshop",
+    ),
 ]
 
 

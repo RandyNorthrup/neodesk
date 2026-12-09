@@ -15,11 +15,13 @@ pub use neodesk_compat_core::ops::{
     FileInspection, capability_badges, discover_games, inspect_file, inspection_to_json, list_installed_apps,
 };
 use neodesk_compat_core::prefix::{
-    AppManifest, GraphicsDriver, WindowsEngine, build_launch_env, kernel_has_ntsync, load_manifest, prefix_dir,
-    render_desktop_entry, render_registry_patch, sanitize_app_id, save_manifest, uninstall_app,
+    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_launch_env, kernel_has_ntsync, load_manifest,
+    prefix_dir, render_desktop_entry, render_registry_patch, sanitize_app_id, save_manifest, uninstall_app,
 };
-use neodesk_core::launching;
+use neodesk_compat_core::recipes;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::theme::model as theme_model;
+use neodesk_core::{config, launching};
 
 /// Create an isolated per-app Windows prefix, write `manifest.toml` & `neodesk.reg`, extract its
 /// icon into `$XDG_DATA_HOME/icons/hicolor/`, and install a clean `.desktop` entry.
@@ -50,8 +52,13 @@ pub fn install_windows_app(
         fs::copy(&inspection.source_path, &installed_bin).map_err(|err| format!("copy payload: {err}"))?;
     }
 
-    // Write native Wayland + winemenubuilder-disabled registry patch.
-    let reg = render_registry_patch(driver, None);
+    // Sync the user's active NeoDesk theme palette + native display + crash-free settings into the app registry.
+    let active_palette = config::load(&dirs.config_file())
+        .ok()
+        .and_then(|cfg| theme_model::builtin(&cfg.appearance.theme).ok())
+        .or_else(|| theme_model::builtin("rose-gold").ok())
+        .map(|theme| Win32Palette::from_theme(&theme));
+    let reg = render_registry_patch(driver, active_palette);
     fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     // Extract icon into user hicolor icon folder if available.
@@ -70,6 +77,8 @@ pub fn install_windows_app(
     fs::create_dir_all(&apps_dir).map_err(|err| format!("create applications dir: {err}"))?;
     let desktop_path = apps_dir.join(format!("neodesk-win-{app_id}.desktop"));
 
+    let dll_overrides = inspection.recipe.map_or_else(BTreeMap::new, recipes::recipe_dll_overrides);
+
     let manifest = AppManifest {
         app_id: app_id.clone(),
         name: clean_name.to_owned(),
@@ -77,7 +86,7 @@ pub fn install_windows_app(
         args: Vec::new(),
         engine,
         driver,
-        dll_overrides: BTreeMap::new(),
+        dll_overrides,
         desktop_entry: Some(desktop_path.clone()),
         icon_path,
     };
@@ -100,6 +109,14 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
         if v.is_empty() {
             env.remove(&k);
         } else {
+            env.insert(k, v);
+        }
+    }
+    if let Some(recipe) = recipes::match_recipe(&manifest.name)
+        .or_else(|| recipes::match_recipe(&manifest.app_id))
+        .or_else(|| recipes::match_recipe(&manifest.executable))
+    {
+        for (k, v) in recipes::recipe_extra_env(recipe) {
             env.insert(k, v);
         }
     }
@@ -175,5 +192,30 @@ mod tests {
         uninstall_installed_app(&dirs, "my-tool").expect("uninstall");
         assert_eq!(list_installed_apps(&dirs), Vec::new());
         assert!(!manifest.desktop_entry.as_ref().expect("desktop path").exists());
+    }
+
+    #[test]
+    fn recipe_dll_overrides_apply_automatically_during_install() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let src_exe = tmp.path().join("Ableton_Live_12_Suite_Installer.exe");
+        let mut pe = vec![0_u8; 0x200];
+        pe[0..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        pe[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        pe[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+        pe[0x98..0x9a].copy_from_slice(&0x020b_u16.to_le_bytes());
+        pe[0x98 + 68..0x98 + 70].copy_from_slice(&2_u16.to_le_bytes());
+        fs::write(&src_exe, &pe).expect("write exe");
+
+        let inspected = inspect_file(&src_exe).expect("inspect PE");
+        let recipe = inspected.recipe.expect("ableton recipe matched");
+        assert_eq!(recipe.id, "ableton-live");
+
+        let manifest =
+            install_windows_app(&dirs, &inspected, "Ableton Live 12", recipe.engine, recipe.driver).expect("install");
+        assert_eq!(manifest.dll_overrides.get("wineasio64").map(String::as_str), Some("native"));
+        assert_eq!(manifest.dll_overrides.get("d3d11").map(String::as_str), Some("native,builtin"));
     }
 }

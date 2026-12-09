@@ -120,7 +120,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk comp [-h] [--headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay)."
         }
         "compat" => {
-            "usage: neodesk compat [-h] [FILE.exe|FILE.msi|FILE.lnk] | [--inspect FILE | --list | --games | --caps | --launch APP_ID | --uninstall APP_ID]\n\nInstall or manage isolated native Windows applications and unified Steam/Heroic games."
+            "usage: neodesk compat [-h] [INSTALLER] | [--inspect FILE | --list | --games | --caps | --recipes | --launch APP_ID | --uninstall APP_ID]\n\nInstall or manage applications, automatic optimization profiles, and your game library."
         }
         "setup" => {
             "usage: neodesk setup [-h] [--if-needed | --check-components | --install-components]\n\nOpen the First-Run Setup Wizard, or verify/install all mandatory system components."

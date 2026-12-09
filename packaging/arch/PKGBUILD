@@ -142,6 +142,7 @@ package() {
 	install -Dm644 data/os/zram/99-neodesk-zram.conf "$pkgdir/usr/lib/systemd/zram-generator.conf.d/99-neodesk.conf"
 	install -Dm644 data/os/limits/99-neodesk-nofile.conf "$pkgdir/usr/lib/systemd/system.conf.d/99-neodesk-nofile.conf"
 	install -Dm644 data/os/limits/99-neodesk-nofile.conf "$pkgdir/usr/lib/systemd/user.conf.d/99-neodesk-nofile.conf"
+	install -Dm644 data/os/limits/98-neodesk-audio.conf "$pkgdir/etc/security/limits.d/98-neodesk-audio.conf"
 	install -Dm644 data/os/crypto/90-neodesk-pqc-ssh.conf "$pkgdir/etc/ssh/ssh_config.d/90-neodesk-pqc.conf"
 	install -Dm644 data/os/crypto/90-neodesk-pqc-sshd.conf "$pkgdir/etc/ssh/sshd_config.d/90-neodesk-pqc.conf"
 	install -Dm644 data/os/crypto/openssl-neodesk-pqc.cnf "$pkgdir/usr/share/neodesk/os/openssl-neodesk-pqc.cnf"

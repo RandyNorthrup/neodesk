@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Frosted-glass GTK 4 Windows App Installer and Game Mode Runtime Manager window.
+//! Seamless, Sand frosted-glass GTK 4 NeoDesk App Installer & Game Library window.
+//!
+//! All internal runtime details are handled automatically in the background so users experience
+//! native, effortless installation and launch with zero abstraction-layer jargon.
 
 use std::path::PathBuf;
 
@@ -9,8 +12,10 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::prefix::{GraphicsDriver, WindowsEngine};
-use neodesk_core::launching;
+use neodesk_compat_core::recipes::SupportTier;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::theme::{model as theme_model, recolour};
+use neodesk_core::{config, launching};
 
 use crate::{
     FileInspection, capability_badges, discover_games, inspect_file, install_windows_app, launch_installed_app,
@@ -20,6 +25,8 @@ use crate::{
 const WINDOW_WIDTH: i32 = 640;
 const WINDOW_HEIGHT: i32 = 520;
 
+// Authored in the canonical source theme (`rose-gold`) so `neodesk_core::theme::recolour`
+// dynamically adapts every colour to whichever NeoDesk theme the user has active.
 const CSS: &str = concat!(
     neodesk_services::shared_css!(),
     "
@@ -28,10 +35,10 @@ window.neodesk-compat-win {
   color: #f3dfd9;
 }
 .compat-header {
-  padding: 16px 20px 10px 20px;
+  padding: 18px 22px 10px 22px;
 }
 .compat-title {
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
   color: #fff2ee;
 }
@@ -46,7 +53,7 @@ window.neodesk-compat-win {
   padding: 14px 16px;
 }
 .compat-chip {
-  background: rgba(183, 110, 121, 0.25);
+  background: rgba(183, 110, 121, 0.24);
   border: 1px solid rgba(224, 191, 184, 0.28);
   border-radius: 999px;
   padding: 3px 10px;
@@ -58,10 +65,10 @@ button.compat-primary {
   color: #ffffff;
   border-radius: 10px;
   padding: 8px 18px;
-  font-weight: 600;
+  font-weight: 700;
 }
 button.compat-danger {
-  background: rgba(196, 69, 77, 0.26);
+  background: rgba(196, 69, 77, 0.24);
   border: 1px solid rgba(229, 115, 115, 0.45);
   color: #ffd6d6;
   border-radius: 10px;
@@ -70,17 +77,35 @@ button.compat-danger {
 "
 );
 
-/// Build and present the frosted-glass `neodesk-compat` GTK 4 window.
+const fn engine_label(engine: WindowsEngine) -> &'static str {
+    match engine {
+        WindowsEngine::Wine11 => "Standard Desktop",
+        WindowsEngine::GeProton => "High-Performance Gaming",
+    }
+}
+
+const fn driver_label(driver: GraphicsDriver) -> &'static str {
+    match driver {
+        GraphicsDriver::Wayland => "Direct Render",
+        GraphicsDriver::X11 => "Legacy Display Mode",
+    }
+}
+
+/// Build and present the theme-matched frosted-glass `neodesk-compat` GTK 4 window.
 pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<PathBuf>) {
+    let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "rose-gold".to_owned(), |c| c.appearance.theme);
+    let themed_css = theme_model::builtin(&theme_name)
+        .and_then(|theme| recolour::recolour(CSS, &theme))
+        .unwrap_or_else(|_| CSS.to_owned());
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(CSS);
+    provider.load_from_string(&themed_css);
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("NeoDesk App Compatibility")
+        .title(if target_file.is_some() { "NeoDesk App Installer" } else { "NeoDesk Apps & Games" })
         .default_width(WINDOW_WIDTH)
         .default_height(WINDOW_HEIGHT)
         .css_classes(["neodesk-compat-win"])
@@ -88,16 +113,15 @@ pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<Pa
 
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
 
-    // Header + live host Game Mode capability chips
     let header =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-header"]).build();
     let title_lbl = gtk::Label::builder()
-        .label(if target_file.is_some() { "Install Windows Application" } else { "Windows Apps & Game Library" })
+        .label(if target_file.is_some() { "Install Application" } else { "Installed Apps & Game Library" })
         .halign(gtk::Align::Start)
         .css_classes(["compat-title"])
         .build();
     let subtitle_lbl = gtk::Label::builder()
-        .label("100% Native OS Subsystem — Zero VMs, Zero RDP, Isolated Prefixes")
+        .label("Seamless native installation, automatic hardware tuning, and one-click launch")
         .halign(gtk::Align::Start)
         .css_classes(["compat-subtitle"])
         .build();
@@ -119,8 +143,8 @@ pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<Pa
                 let err_box = gtk::Box::builder()
                     .orientation(gtk::Orientation::Vertical)
                     .spacing(10)
-                    .margin_start(20)
-                    .margin_end(20)
+                    .margin_start(22)
+                    .margin_end(22)
                     .css_classes(["compat-card"])
                     .build();
                 err_box.append(&gtk::Label::builder().label(&err).wrap(true).halign(gtk::Align::Start).build());
@@ -135,22 +159,56 @@ pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<Pa
     window.present();
 }
 
+fn build_recipe_card(recipe: &neodesk_compat_core::recipes::AppRecipe) -> gtk::Box {
+    let tier_label = match recipe.tier {
+        SupportTier::Native => "Native Edition Available",
+        SupportTier::Verified => "Optimized Profile Ready",
+        SupportTier::Supported => "Automatic Profile Ready",
+    };
+    let recipe_box =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).css_classes(["compat-card"]).build();
+    let mut headline = format!("{}  •  {tier_label}", recipe.display_name);
+    if recipe.realtime_audio {
+        headline.push_str("  •  Sub-5 ms Studio Audio");
+    }
+    recipe_box.append(&gtk::Label::builder().label(&headline).halign(gtk::Align::Start).wrap(true).build());
+    recipe_box.append(
+        &gtk::Label::builder()
+            .label(recipe.notes)
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    if let Some(alt) = recipe.native_alternative {
+        recipe_box.append(
+            &gtk::Label::builder()
+                .label(format!("Also available natively: {alt}"))
+                .halign(gtk::Align::Start)
+                .wrap(true)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+    }
+    recipe_box
+}
+
 fn build_installer_view(window: &gtk::ApplicationWindow, dirs: XdgDirs, info: FileInspection) -> gtk::Box {
     let container = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
-        .margin_start(20)
-        .margin_end(20)
-        .margin_bottom(20)
+        .margin_start(22)
+        .margin_end(22)
+        .margin_bottom(22)
         .build();
 
     let card =
-        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).css_classes(["compat-card"]).build();
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).css_classes(["compat-card"]).build();
 
     let top_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).build();
     let icon_widget =
         info.icon.as_ref().and_then(|ic| gdk::Texture::from_bytes(&glib::Bytes::from(&ic.bytes)).ok()).map_or_else(
-            || gtk::Image::builder().icon_name("application-x-ms-dos-executable").pixel_size(48).build(),
+            || gtk::Image::builder().icon_name("application-x-executable").pixel_size(48).build(),
             |tex| gtk::Image::builder().paintable(&tex).pixel_size(48).build(),
         );
     top_row.append(&icon_widget);
@@ -158,10 +216,14 @@ fn build_installer_view(window: &gtk::ApplicationWindow, dirs: XdgDirs, info: Fi
     let meta_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build();
     let name_entry = gtk::Entry::builder().text(&info.suggested_name).placeholder_text("Application name").build();
     let detail_text = format!(
-        "Source: {}  •  Arch: {}  •  Subsystem: {}",
-        info.source_path.file_name().and_then(|n| n.to_str()).unwrap_or("unknown"),
-        info.arch.map_or_else(|| "Windows".to_owned(), |a| format!("{a:?}")),
-        info.subsystem.map_or_else(|| "Desktop".to_owned(), |s| format!("{s:?}")),
+        "Installer: {}  •  {}",
+        info.source_path.file_name().and_then(|n| n.to_str()).unwrap_or("Application"),
+        info.arch.map_or("Desktop Application", |a| match a {
+            neodesk_compat_core::pe::Architecture::X86_64 => "64-bit Application",
+            neodesk_compat_core::pe::Architecture::X86 => "32-bit Application",
+            neodesk_compat_core::pe::Architecture::Arm64 => "ARM64 Application",
+            neodesk_compat_core::pe::Architecture::Unknown(_) => "Desktop Application",
+        }),
     );
     let detail_lbl = gtk::Label::builder()
         .label(&detail_text)
@@ -174,17 +236,38 @@ fn build_installer_view(window: &gtk::ApplicationWindow, dirs: XdgDirs, info: Fi
     top_row.append(&meta_col);
     card.append(&top_row);
 
+    if let Some(recipe) = info.recipe {
+        card.append(&build_recipe_card(recipe));
+    }
+
+    // Keep runtime overrides tucked inside a collapsed expander so normal users get a clean 1-click install.
+    let engine_dd = gtk::DropDown::from_strings(&["Standard Desktop", "High-Performance Gaming"]);
+    if let Some(recipe) = info.recipe
+        && recipe.engine == WindowsEngine::GeProton
+    {
+        engine_dd.set_selected(1);
+    }
+    let drv_dd = gtk::DropDown::from_strings(&["Direct Render (Recommended)", "Legacy Display Mode"]);
+    if let Some(recipe) = info.recipe
+        && recipe.driver == GraphicsDriver::X11
+    {
+        drv_dd.set_selected(1);
+    }
+
+    let advanced_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(6).build();
     let engine_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    engine_row.append(&gtk::Label::builder().label("Runtime Engine").halign(gtk::Align::Start).hexpand(true).build());
-    let engine_dd = gtk::DropDown::from_strings(&["Wine 11 (Native Wayland)", "GE-Proton (umu-run)"]);
+    engine_row.append(&gtk::Label::builder().label("Performance Mode").halign(gtk::Align::Start).hexpand(true).build());
     engine_row.append(&engine_dd);
-    card.append(&engine_row);
+    advanced_box.append(&engine_row);
 
     let drv_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    drv_row.append(&gtk::Label::builder().label("Graphics Driver").halign(gtk::Align::Start).hexpand(true).build());
-    let drv_dd = gtk::DropDown::from_strings(&["Native Wayland (winewayland.drv)", "X11 Fallback (XWayland)"]);
+    drv_row.append(&gtk::Label::builder().label("Display Pipeline").halign(gtk::Align::Start).hexpand(true).build());
     drv_row.append(&drv_dd);
-    card.append(&drv_row);
+    advanced_box.append(&drv_row);
+
+    let advanced_expander =
+        gtk::Expander::builder().label("Advanced Options").expanded(false).child(&advanced_box).build();
+    card.append(&advanced_expander);
 
     let status_lbl =
         gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).css_classes(["compat-subtitle"]).build();
@@ -196,7 +279,7 @@ fn build_installer_view(window: &gtk::ApplicationWindow, dirs: XdgDirs, info: Fi
     let win_cancel = window.clone();
     cancel_btn.connect_clicked(move |_| win_cancel.close());
 
-    let install_btn = gtk::Button::builder().label("Install Isolated App").css_classes(["compat-primary"]).build();
+    let install_btn = gtk::Button::builder().label("Install App").css_classes(["compat-primary"]).build();
     let status_ref = status_lbl.clone();
     let name_ref = name_entry.clone();
     let eng_ref = engine_dd.clone();
@@ -206,8 +289,10 @@ fn build_installer_view(window: &gtk::ApplicationWindow, dirs: XdgDirs, info: Fi
         let driver = if drv_ref.selected() == 1 { GraphicsDriver::X11 } else { GraphicsDriver::Wayland };
         match install_windows_app(&dirs, &info, &name_ref.text(), engine, driver) {
             Ok(manifest) => {
-                status_ref
-                    .set_label(&format!("Installed '{}' into isolated prefix ({}).", manifest.name, manifest.app_id));
+                status_ref.set_label(&format!(
+                    "Installed '{}' — ready to launch from your Applications menu.",
+                    manifest.name
+                ));
                 btn.set_sensitive(false);
             }
             Err(err) => status_ref.set_label(&format!("Install error: {err}")),
@@ -225,16 +310,16 @@ fn build_manager_view(dirs: &XdgDirs) -> gtk::Box {
     let outer = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .margin_start(20)
-        .margin_end(20)
-        .margin_bottom(20)
+        .margin_start(22)
+        .margin_end(22)
+        .margin_bottom(22)
         .vexpand(true)
         .build();
 
     let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vexpand(true).build();
     let switcher = gtk::StackSwitcher::builder().stack(&stack).halign(gtk::Align::Start).build();
 
-    stack.add_titled(&build_apps_tab(dirs), Some("apps"), "Windows Apps");
+    stack.add_titled(&build_apps_tab(dirs), Some("apps"), "Applications");
     stack.add_titled(&build_games_tab(dirs), Some("games"), "Games");
 
     outer.append(&switcher);
@@ -248,9 +333,7 @@ fn build_apps_tab(dirs: &XdgDirs) -> gtk::ScrolledWindow {
     if installed.is_empty() {
         apps_box.append(
             &gtk::Label::builder()
-                .label(
-                    "No Windows apps installed yet. Double-click any .exe, .msi, or .lnk in File Explorer to install.",
-                )
+                .label("No installed apps yet. Double-click any installer in File Explorer to install.")
                 .wrap(true)
                 .halign(gtk::Align::Start)
                 .css_classes(["compat-subtitle"])
@@ -267,7 +350,7 @@ fn build_apps_tab(dirs: &XdgDirs) -> gtk::ScrolledWindow {
             info_col.append(&gtk::Label::builder().label(&app.name).halign(gtk::Align::Start).build());
             info_col.append(
                 &gtk::Label::builder()
-                    .label(format!("{:?} • {:?}", app.engine, app.driver))
+                    .label(format!("{} • {}", engine_label(app.engine), driver_label(app.driver)))
                     .halign(gtk::Align::Start)
                     .css_classes(["compat-subtitle"])
                     .build(),
