@@ -18,7 +18,7 @@ All notable changes to NeoDesk are recorded here. The format follows
 - **OS-Wide Performance Benchmark Suite & Native Fast Paths (`benchmarks/bench_os.py`, `just bench-os` — #62, #64, #66):**
   - Automated benchmark suite enforcing production latency, idle CPU, and RSS budgets across CLI, compositor, app inspection, installer, File Explorer sort, and file indexer.
   - **8.1× faster** zero-GTK headless `neodesk compat` queries (`64.4 ms` → `7.98 ms` p50), **35% faster** File Explorer selection copy (`1.78×` → `1.15×` vs `cp -r`), and zero-alloc `Location::name` fast path.
-- **Manual Slide-Out App Menu Bar Tray (`neodesk-bar`, `neodesk bar menubar` — #57):** Left-aligned hairline indicator with subtle glow and keybinding toggle (`toggle`/`show`/`hide`/`state`) staying open until manually dismissed.
+- **Manual Slide-Out App Menu Bar Tray (`neodesk-bar`, `neodesk-edit`, `neodesk bar menubar` — #57, #67):** Left-aligned hairline indicator with subtle glow and keybinding toggle (`toggle`/`show`/`hide`/`state`) staying open until manually dismissed; matches `com.canonical.AppMenu.Registrar` windows by Unix PID on Hyprland (async on `zbus`'s executor) and publishes a native `com.canonical.dbusmenu` (`File`, `Edit`, `View`) from `neodesk-edit` with automatic re-registration on bar restart.
 
 ## [0.1.0] - 2026-12-07
 
