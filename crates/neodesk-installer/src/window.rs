@@ -300,9 +300,8 @@ pub fn build_sand_overlay_css() -> String {
     let look = AppearanceConfig::default();
     let blur = u32::try_from(look.glass_blur).unwrap_or(DEFAULT_BLUR_PX);
     let radius = u32::try_from(look.corner_radius).unwrap_or(DEFAULT_RADIUS_PX);
-    let theme_css = model::builtin("sand")
-        .map(|sand| neodesk_css::render(&sand, look.glass_opacity, blur, radius))
-        .unwrap_or_default();
+    let theme_css =
+        model::builtin("sand").map_or_default(|sand| neodesk_css::render(&sand, look.glass_opacity, blur, radius));
     format!("{theme_css}\n{OVERLAY_CSS}")
 }
 
