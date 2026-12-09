@@ -3,6 +3,7 @@
 
 //! `neodesk-edit`: native frosted-glass tabbed Text & Codepad Editor (`neodesk edit [FILE…]`).
 
+mod menubar;
 mod syntax;
 mod window;
 

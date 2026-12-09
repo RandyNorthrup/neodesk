@@ -13,6 +13,7 @@ use neodesk_core::responsive::WidthTier;
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
+use crate::menubar::{MenuAction, MenuRegistration};
 use crate::syntax::{self, Language, TokenKind};
 
 const DEFAULT_WIDTH: i32 = 960;
@@ -129,6 +130,7 @@ pub struct EditorWindow {
     wrap_toggle: gtk::ToggleButton,
     font_pt: Cell<i32>,
     font_css: gtk::CssProvider,
+    menu_reg: RefCell<Option<MenuRegistration>>,
 }
 
 impl EditorWindow {
@@ -212,10 +214,12 @@ impl EditorWindow {
             wrap_toggle,
             font_pt: Cell::new(DEFAULT_FONT_PT),
             font_css,
+            menu_reg: RefCell::new(None),
         });
         this.apply_font();
         this.wire(&new_btn, &open_btn, &save_btn, &find_btn, &find_next_btn, &replace_btn, &replace_all_btn);
         this.wire_responsive(&status_bar, &find_bar, &save_lbl);
+        this.register_menubar(&find_btn);
 
         if initial_files.is_empty() {
             this.add_tab(None);
@@ -330,9 +334,43 @@ impl EditorWindow {
 
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
+            keep.menu_reg.borrow_mut().take();
             keep.tabs.borrow_mut().clear();
             glib::Propagation::Proceed
         });
+    }
+
+    fn register_menubar(self: &Rc<Self>, find_btn: &gtk::ToggleButton) {
+        let weak = Rc::downgrade(self);
+        let find = find_btn.clone();
+        let reg = MenuRegistration::register(Rc::new(move |action| {
+            let Some(this) = weak.upgrade() else { return };
+            match action {
+                MenuAction::NewTab => this.add_tab(None),
+                MenuAction::Open => this.choose_open(),
+                MenuAction::Save => this.save_current(false),
+                MenuAction::SaveAs => this.save_current(true),
+                MenuAction::CloseTab => this.close_current_tab(),
+                MenuAction::FindReplace => {
+                    find.set_active(true);
+                    this.find_entry.grab_focus();
+                }
+                MenuAction::ToggleWrap => this.wrap_toggle.set_active(!this.wrap_toggle.is_active()),
+                MenuAction::ZoomIn => {
+                    this.font_pt.set((this.font_pt.get() + 1).min(MAX_FONT_PT));
+                    this.apply_font();
+                }
+                MenuAction::ZoomOut => {
+                    this.font_pt.set((this.font_pt.get() - 1).max(MIN_FONT_PT));
+                    this.apply_font();
+                }
+                MenuAction::ZoomReset => {
+                    this.font_pt.set(DEFAULT_FONT_PT);
+                    this.apply_font();
+                }
+            }
+        }));
+        self.menu_reg.replace(reg);
     }
 
     fn wire_responsive(&self, status_bar: &gtk::Box, find_bar: &gtk::Box, save_lbl: &gtk::Label) {

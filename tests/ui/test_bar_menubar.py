@@ -10,6 +10,7 @@ Verifies the full product contract in a real headless Sway session:
 """
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -314,3 +315,30 @@ def test_slideout_app_menubar_tray_is_strictly_manual(tmp_path: Path) -> None:
 
     failed = [line for line in results if not line.endswith(": True")]
     assert not failed, "; ".join(failed)
+
+
+def test_appmenu_registrar_matches_hyprland_window_by_pid(tmp_path: Path) -> None:
+    """XWayland/Qt/Electron apps registering via com.canonical.AppMenu.Registrar match by Unix PID on Hyprland."""
+    answers = workspaces_answers("HEADLESS-1", (1, 2), 2) | {
+        "j/activewindow": json.dumps({"class": "vlc", "address": "0x5561abcde000", "pid": os.getpid()}),
+    }
+    with running_bar("native", tmp_path, answers=answers) as drive:
+        bus = _session_bus(drive)
+        assert wait(lambda: _menubar_state(bus) == (False, False))
+
+        app = MockMenuApp(bus)
+        app.export()
+        bus.call_sync(
+            "com.canonical.AppMenu.Registrar",
+            "/com/canonical/AppMenu/Registrar",
+            "com.canonical.AppMenu.Registrar",
+            "RegisterWindow",
+            GLib.Variant("(uo)", (0x04000001, APP_MENU_PATH)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+
+        assert wait(lambda: _menubar_state(bus) == (True, False)), "PID-matched Registrar app did not become available"
+        assert drive.alive()

@@ -279,14 +279,14 @@ impl Bars {
                     if let Some(inner) = weak_focus.upgrade()
                         && let Some(hypr) = inner.hyprland.as_ref()
                     {
-                        let (app_id, xid) = read_active_window(hypr);
-                        inner.menubar.set_focus(app_id, xid);
+                        let (app_id, xid, pid) = read_active_window(hypr);
+                        inner.menubar.set_focus_with_pid(app_id, xid, pid);
                     }
                 }),
                 &["activewindow", "activewindowv2", "closewindow"],
             );
-            let (app_id, xid) = read_active_window(hyprland);
-            self.0.menubar.set_focus(app_id, xid);
+            let (app_id, xid, pid) = read_active_window(hyprland);
+            self.0.menubar.set_focus_with_pid(app_id, xid, pid);
         }
         let weak = Rc::downgrade(&self.0);
         sources::watch_minutes(Rc::new(move || {
@@ -594,13 +594,13 @@ fn read_workspaces(hyprland: &Hyprland, previous: &Workspaces) -> Workspaces {
     }
 }
 
-/// Active window class and optional X11 window ID from `j/activewindow` (called only on focus events).
-fn read_active_window(hyprland: &Hyprland) -> (Option<String>, Option<u32>) {
+/// Active window class, optional X11 window ID, and Unix PID from `j/activewindow` (called only on focus events).
+fn read_active_window(hyprland: &Hyprland) -> (Option<String>, Option<u32>, Option<u32>) {
     let Ok(raw) = hyprland.request("j/activewindow") else {
-        return (None, None);
+        return (None, None, None);
     };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return (None, None);
+        return (None, None, None);
     };
     let class = val.get("class").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()).map(ToOwned::to_owned);
     let xid = val
@@ -608,5 +608,6 @@ fn read_active_window(hyprland: &Hyprland) -> (Option<String>, Option<u32>) {
         .and_then(serde_json::Value::as_str)
         .and_then(|s| s.strip_prefix("0x"))
         .and_then(|hex| u32::from_str_radix(hex, 16).ok());
-    (class, xid)
+    let pid = val.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok());
+    (class, xid, pid)
 }

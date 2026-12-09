@@ -115,9 +115,11 @@ pub struct MenuTarget {
 #[derive(Debug, Default)]
 pub struct MenuRegistry {
     by_window: HashMap<u32, MenuTarget>,
+    by_pid: HashMap<u32, MenuTarget>,
     by_app_id: HashMap<String, MenuTarget>,
     focused_app_id: Option<String>,
     focused_window_id: Option<u32>,
+    focused_pid: Option<u32>,
     /// Strictly manual user toggle (changed ONLY by clicking open bar space or `Super+Alt+M`).
     manual_open: bool,
 }
@@ -126,6 +128,14 @@ impl MenuRegistry {
     /// Register a window ID (`com.canonical.AppMenu.Registrar.RegisterWindow`).
     pub fn register_window(&mut self, window_id: u32, target: MenuTarget) {
         self.by_window.insert(window_id, target);
+    }
+
+    /// Associate a Unix PID with a registered menu target (enables matching XWayland/Qt/Electron
+    /// apps on Wayland compositors like Hyprland whose `activewindow` reports PID rather than X11 XID).
+    pub fn register_pid(&mut self, pid: u32, target: MenuTarget) {
+        if pid > 0 {
+            self.by_pid.insert(pid, target);
+        }
     }
 
     /// Remove a window ID registration.
@@ -151,16 +161,23 @@ impl MenuRegistry {
 
     /// Drop every menu owned by a D-Bus client that disconnected (`NameOwnerChanged`).
     pub fn prune_owner(&mut self, owner: &str) -> bool {
-        let before = self.by_window.len() + self.by_app_id.len();
+        let before = self.by_window.len() + self.by_pid.len() + self.by_app_id.len();
         self.by_window.retain(|_, t| t.owner != owner && t.service != owner);
+        self.by_pid.retain(|_, t| t.owner != owner && t.service != owner);
         self.by_app_id.retain(|_, t| t.owner != owner && t.service != owner);
-        (self.by_window.len() + self.by_app_id.len()) != before
+        (self.by_window.len() + self.by_pid.len() + self.by_app_id.len()) != before
     }
 
     /// Update the currently focused window / app ID (called on compositor focus events).
     pub fn set_focus(&mut self, app_id: Option<String>, window_id: Option<u32>) {
+        self.set_focus_with_pid(app_id, window_id, None);
+    }
+
+    /// Update the currently focused window metadata including its Unix PID.
+    pub fn set_focus_with_pid(&mut self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {
         self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());
         self.focused_window_id = window_id;
+        self.focused_pid = pid.filter(|p| *p > 0);
     }
 
     /// Resolve the active [`MenuTarget`] for the currently focused window (or sole registered app if none focused).
@@ -171,17 +188,22 @@ impl MenuRegistry {
         {
             return Some(t);
         }
+        if let Some(pid) = self.focused_pid
+            && let Some(t) = self.by_pid.get(&pid)
+        {
+            return Some(t);
+        }
         if let Some(app_id) = &self.focused_app_id
             && let Some(t) = self.by_app_id.get(app_id)
         {
             return Some(t);
         }
-        // Fallback when focused metadata lacks an X11 window ID (Wayland/XWayland): match if exactly one active
-        // registration exists or a wildcard "*" registration was provided.
+        // Fallback when focused metadata lacks an X11 window ID (Wayland/XWayland): match if a wildcard "*"
+        // registration was provided or no focus info is available with a single active registration.
         if let Some(t) = self.by_app_id.get("*") {
             return Some(t);
         }
-        if self.focused_app_id.is_none() && self.focused_window_id.is_none() {
+        if self.focused_app_id.is_none() && self.focused_window_id.is_none() && self.focused_pid.is_none() {
             if self.by_app_id.len() == 1 {
                 return self.by_app_id.values().next();
             }
@@ -239,6 +261,7 @@ mod dbus_ifaces {
     use super::{MenuTarget, SharedRegistry, Signal};
 
     pub struct RegistrarInterface {
+        pub bus: zbus::Connection,
         pub registry: SharedRegistry,
         pub notify: mpsc::UnboundedSender<Signal>,
     }
@@ -246,7 +269,7 @@ mod dbus_ifaces {
     #[allow(clippy::unused_self, clippy::needless_pass_by_value)] // zbus::interface requires owned D-Bus args
     #[zbus::interface(name = "com.canonical.AppMenu.Registrar")]
     impl RegistrarInterface {
-        fn register_window(
+        async fn register_window(
             &self,
             window_id: u32,
             menu_object_path: OwnedObjectPath,
@@ -256,11 +279,30 @@ mod dbus_ifaces {
             if sender.is_empty() {
                 return;
             }
+            let target = MenuTarget {
+                service: sender.clone(),
+                object_path: menu_object_path.to_string(),
+                owner: sender.clone(),
+            };
             if let Ok(mut reg) = self.registry.lock() {
-                reg.register_window(
-                    window_id,
-                    MenuTarget { service: sender.clone(), object_path: menu_object_path.to_string(), owner: sender },
-                );
+                reg.register_window(window_id, target.clone());
+            }
+            // Resolve the registering D-Bus peer's Unix PID directly on zbus's executor so Wayland
+            // compositors (Hyprland) match XWayland/Qt/Electron windows reliably without touching GLib's thread.
+            if let Ok(reply) = self
+                .bus
+                .call_method(
+                    Some(crate::dbus::DBUS),
+                    crate::dbus::DBUS_PATH,
+                    Some(crate::dbus::DBUS),
+                    "GetConnectionUnixProcessID",
+                    &(sender.as_str(),),
+                )
+                .await
+                && let Ok(pid) = reply.body().deserialize::<u32>()
+                && let Ok(mut reg) = self.registry.lock()
+            {
+                reg.register_pid(pid, target);
             }
             let _ = self.notify.unbounded_send(Signal::Refresh);
         }
@@ -628,7 +670,11 @@ impl MenuBarManager {
                 let _ = server
                     .at(
                         REGISTRAR_PATH,
-                        dbus_ifaces::RegistrarInterface { registry: Arc::clone(&reg_arc), notify: tx_clone.clone() },
+                        dbus_ifaces::RegistrarInterface {
+                            bus: reg_bus.clone(),
+                            registry: Arc::clone(&reg_arc),
+                            notify: tx_clone.clone(),
+                        },
                     )
                     .await;
                 let _ = reg_bus.request_name(REGISTRAR_BUS).await;
@@ -692,8 +738,13 @@ impl MenuBarManager {
 
     /// Update focused window metadata (from Hyprland or `neodesk-comp` active-window events).
     pub fn set_focus(&self, app_id: Option<String>, window_id: Option<u32>) {
+        self.set_focus_with_pid(app_id, window_id, None);
+    }
+
+    /// Update focused window metadata including its Unix PID.
+    pub fn set_focus_with_pid(&self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {
         if let Ok(mut reg) = self.0.registry.lock() {
-            reg.set_focus(app_id, window_id);
+            reg.set_focus_with_pid(app_id, window_id, pid);
         }
         self.sync_active_menu();
     }
@@ -840,5 +891,23 @@ mod tests {
         assert!(reg.is_available());
         assert!(reg.prune_owner(":1.99"));
         assert!(!reg.is_available());
+    }
+
+    #[test]
+    fn pid_matching_resolves_xwayland_registrar_menus_on_hyprland() {
+        let mut reg = MenuRegistry::default();
+        let target = sample_target(":1.99");
+        reg.register_window(0x0040_0001, target.clone());
+        reg.register_pid(4242, target);
+
+        // Hyprland reports class + PID with no 32-bit X11 window ID.
+        reg.set_focus_with_pid(Some("vlc".into()), None, Some(4242));
+        assert!(reg.is_available());
+        assert!(reg.toggle_manual());
+
+        // Switching to a terminal without a menu hides availability cleanly.
+        reg.set_focus_with_pid(Some("kitty".into()), None, Some(1001));
+        assert!(!reg.is_available());
+        assert!(!reg.is_shown());
     }
 }
