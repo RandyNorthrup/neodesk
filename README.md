@@ -52,6 +52,43 @@
   <img src="docs/media/demo-osk-flip.webp" alt="NeoDesk On-Screen Keyboard 3D Flip Animation between QWERTY and Full-Color Emoji" width="90%">
 </p>
 
+### Five Frosted-Glass Themes
+
+NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest Green**, **Powder Blue**, and **Rose Gold**) applied live across every shell surface, app, top bar, installer, and installed app palette:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-sand-installer.png" alt="NeoDesk Sand Theme — Centered OS Installer" width="100%"><br>
+      <sub><strong>Sand</strong> — Centered frosted-glass NeoDesk OS Installer</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-slate-settings.png" alt="NeoDesk Slate Theme — Settings Appearance" width="100%"><br>
+      <sub><strong>Slate</strong> — 22-page Settings &amp; theme controls</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-forest-green-snap.png" alt="NeoDesk Forest Green Theme — Window Snap Zones" width="100%"><br>
+      <sub><strong>Forest Green</strong> — Instant 1–8 Window Snap Zones</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-powder-blue-performance.png" alt="NeoDesk Powder Blue Theme — Task Manager Performance" width="100%"><br>
+      <sub><strong>Powder Blue</strong> — Live Task Manager Performance graphs</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/theme-sand-compat.png" alt="NeoDesk Sand Theme — Installed Apps & Game Library" width="100%"><br>
+      <sub><strong>Sand</strong> — Seamless Apps &amp; Game Library (<code>neodesk-compat</code>)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/settings-appearance.png" alt="NeoDesk Rose Gold Theme — Settings Appearance" width="100%"><br>
+      <sub><strong>Rose Gold</strong> — Warm rose-gold obsidian frosted glass</sub>
+    </td>
+  </tr>
+</table>
+
 ### Desktop Gallery
 
 <table>

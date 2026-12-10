@@ -4,6 +4,16 @@ Beyond the core shell and File Explorer, NeoDesk includes a cohesive suite of pu
 
 ---
 
+## Seamless Apps & Game Library (`neodesk-compat`)
+
+Install desktop installers and launch your unified **Steam** and **Heroic** game libraries with zero configuration and zero exposed compatibility jargon. Built-in automatic recipes optimize **Ableton Live**, **FL Studio**, **DaVinci Resolve**, **Affinity Suite**, **Microsoft Office**, **QuickBooks Desktop**, **Adobe Creative**, and PC game launchers, automatically matching your active NeoDesk theme palette.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="NeoDesk Installed Apps & Game Library in Sand Theme" width="88%">
+</p>
+
+---
+
 ## App Store (`neodesk store`)
 
 A curated native Arch Linux App Store organized by category (`Featured`, `Browsers & Chat`, `Productivity`, `Media & Audio`, `Graphics & Design`, `Development`, `Gaming`, `Utilities`) with `Installed` and `Updates` views and live pacman package integration.

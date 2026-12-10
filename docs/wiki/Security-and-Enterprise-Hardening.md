@@ -13,6 +13,17 @@ NeoDesk is built with strict memory safety, privilege separation, and zero-trust
 
 ---
 
+## NSA CNSA 2.0 & Post-Quantum Cryptography
+
+NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** post-quantum cryptography defaults out of the box:
+
+- **TLS 1.3 & SSH:** OpenSSL (`X25519MLKEM768` / `ML-KEM-1024`) and OpenSSH (`mlkem768x25519-sha256` + `sntrup761x25519-sha512`, `aes256-gcm`, `chacha20-poly1305`) hybrid post-quantum key exchange enabled by default.
+- **Full-Disk Encryption + Non-Lockout Recovery Keys:** Optional **LUKS2 AES-256-XTS (512-bit key) + SHA-512 + Argon2id** in `neodesk-installer`, automatically enrolling a cryptographically random **256-bit Recovery Key** saved `0600` to `~/Desktop/NeoDesk-Recovery-Key.txt` with a clear disclaimer to move it off-device.
+- **Signed Package Repositories & ISO Checksums:** `[neodesk]` packages are GPG-signed and verified, and ISO builds emit `SHA512SUMS`.
+- **Guest Account Isolation:** Optional Guest sessions run without `wheel`/`sudo` privileges and wipe `/home/guest` automatically on boot via `/etc/tmpfiles.d/neodesk-guest.conf`.
+
+---
+
 ## Privilege Separation & Sandboxing
 
 | Boundary | Protection Mechanism |

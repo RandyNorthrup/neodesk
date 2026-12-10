@@ -10,15 +10,24 @@
 
 ## Bar Elements
 
-- **Left — Hyprland Workspaces:** Active, occupied, and urgent indicators; hovering any workspace pill pops a live thumbnail preview (`preview_width` configurable in `[bar]`).
-- **Center — Clock & Calendar:** Opens the Clock, Calendar, Timers & Alarms flyout.
-- **Right — Vector Status Icons & System Tray:**
+- **Left — Compositor Workspaces:** Active, occupied, and urgent indicators from `neodesk-comp` (or Hyprland); hovering any workspace pill pops a live thumbnail preview (`preview_width` configurable in `[bar]`).
+- **Center — Clock, Calendar & Slide-Out App Menu Bar Indicator:** Opens the Clock, Calendar, Timers & Alarms flyout. When the focused application exports a menu bar (`com.canonical.AppMenu.Registrar` matched by Unix PID or native `org.neodesk.Bar.MenuBar` such as `neodesk-edit`), a discreet centered bottom hairline with a subtle glow appears on the bar.
+- **Right — Vector Status Icons, Hardware Privacy Dots & System Tray:**
+  - **Privacy Indicators:** 100% event-driven Linux `inotify` amber/green dots whenever any process opens a microphone or camera (`/dev/video*`, `/dev/snd/pcmC*D*c`).
   - **Bluetooth:** Rune icon with connected-device dot and detailed tooltip.
   - **Network:** Signal-strength Wi-Fi arcs, wired Ethernet glyph, or VPN lock badge.
   - **Volume:** Percentage + speaker with dynamic 0–3 wave arcs or muted slash.
   - **Battery:** Percentage + filled outline, lightning charging glyph, plug when full, warning red ≤ 20%.
   - **Notifications Bell:** Unread count & Do Not Disturb indicator.
   - **System Tray:** Full `org.kde.StatusNotifierWatcher` / AppIndicator menus.
+
+---
+
+## Strictly Manual Slide-Out App Menu Bar Tray
+
+Clicking open space on the top bar or invoking `neodesk bar menubar toggle` (`Super+Alt+M` under `neodesk-comp`) smoothly slides down a bar-height (`30 px`) left-aligned frosted-glass menu bar (`File  Edit  View …`) flush beneath the top bar:
+- **Zero accidental dismissal:** Clicking inside the app, clicking open space on the slide-out tray itself, picking a menu item, or pressing `Esc` never closes the tray—it stays open until you manually toggle it closed.
+- **Universal app support:** Works with XWayland/Qt/Electron apps (`com.canonical.AppMenu.Registrar`, matched reliably by Unix PID) and native Wayland apps (`org.neodesk.Bar.MenuBar`, implemented natively in `neodesk-edit` with automatic re-registration on bar restart).
 
 ---
 
