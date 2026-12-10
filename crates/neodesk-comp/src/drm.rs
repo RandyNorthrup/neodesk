@@ -50,7 +50,7 @@ use smithay::reexports::wayland_server::Display;
 use smithay::utils::{DeviceFd, Physical, Rectangle};
 
 use crate::CompConfig;
-use crate::backend::{BACKDROP_RGBA, LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, socket_paths};
+use crate::backend::{LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, socket_paths};
 use crate::ipc;
 use crate::state::NeoDeskComp;
 
@@ -298,7 +298,7 @@ impl DrmRuntime {
                 continue;
             };
             for active in gpu.crtcs.values_mut() {
-                if active.waiting_vblank {
+                if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
                     continue;
                 }
                 let elements: Vec<
@@ -347,15 +347,19 @@ impl DrmRuntime {
                     out_elements
                 };
 
-                let clear = Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { BACKDROP_RGBA });
+                let clear =
+                    Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
+                let want_vrr = state.game_mode.enabled
+                    || state.protocols.vrr_for(&active.output.name())
+                    || state.protocols.any_tearing_hint();
                 let vrr_ok = active.drm_output.with_compositor(|c| {
-                    let _ = c.use_vrr(state.game_mode.enabled);
+                    let _ = c.use_vrr(want_vrr);
                     c.vrr_enabled()
                 });
                 if vrr_ok {
                     state.game_mode.vrr_active = true;
                 }
-                let frame_flags = if state.game_mode.enabled {
+                let frame_flags = if state.game_mode.enabled || state.protocols.any_tearing_hint() {
                     FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
                 } else {
                     FrameFlags::DEFAULT

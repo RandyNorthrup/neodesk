@@ -10,8 +10,10 @@
 
 pub mod backend;
 pub mod drm;
+pub mod effects;
 pub mod handlers;
 pub mod ipc;
+pub mod protocols;
 pub mod state;
 pub mod xwayland;
 

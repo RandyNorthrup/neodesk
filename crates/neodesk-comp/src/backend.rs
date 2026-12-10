@@ -40,7 +40,6 @@ use crate::state::{ClientState, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
 
 /// Background backdrop color (deep rose-obsidian matching NeoDesk glass).
-pub(crate) const BACKDROP_RGBA: [f32; 4] = [0.06, 0.04, 0.05, 1.0];
 /// Solid black used when the session is locked without an active lock surface.
 pub(crate) const LOCKED_BLACK_RGBA: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
@@ -498,7 +497,7 @@ fn render_nested_frame(
             [&state.space],
             &custom,
             damage_tracker,
-            Color32F::from(BACKDROP_RGBA),
+            Color32F::from(state.effects.backdrop_rgba),
         );
     }
     drop(framebuffer);
