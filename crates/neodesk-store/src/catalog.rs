@@ -160,6 +160,22 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "web-browser-symbolic",
     },
     CuratedApp {
+        package: "vivaldi",
+        title: "Vivaldi",
+        summary: "Power-user web browser with tab stacks, workspaces, and built-in mail",
+        category: Category::Internet,
+        featured: false,
+        icon: "web-browser-symbolic",
+    },
+    CuratedApp {
+        package: "torbrowser-launcher",
+        title: "Tor Browser",
+        summary: "Anonymous web browsing routed over the encrypted Tor network",
+        category: Category::Internet,
+        featured: false,
+        icon: "web-browser-symbolic",
+    },
+    CuratedApp {
         package: "thunderbird",
         title: "Thunderbird",
         summary: "Full-featured desktop email, calendar, and RSS client",
@@ -182,6 +198,22 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         category: Category::Internet,
         featured: false,
         icon: "dialog-password-symbolic",
+    },
+    CuratedApp {
+        package: "telegram-desktop",
+        title: "Telegram",
+        summary: "Fast cloud-synced messaging, channels, and voice calls",
+        category: Category::Internet,
+        featured: false,
+        icon: "mail-unread-symbolic",
+    },
+    CuratedApp {
+        package: "element-desktop",
+        title: "Element",
+        summary: "End-to-end encrypted Matrix collaboration and team chat client",
+        category: Category::Internet,
+        featured: false,
+        icon: "mail-unread-symbolic",
     },
     // Productivity
     CuratedApp {
@@ -209,6 +241,22 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "accessories-text-editor-symbolic",
     },
     CuratedApp {
+        package: "nextcloud-client",
+        title: "Nextcloud Desktop",
+        summary: "Private cloud file sync client for self-hosted Nextcloud servers",
+        category: Category::Productivity,
+        featured: false,
+        icon: "folder-remote-symbolic",
+    },
+    CuratedApp {
+        package: "xournalpp",
+        title: "Xournal++",
+        summary: "Handwriting, stylus note-taking, and PDF annotation studio",
+        category: Category::Productivity,
+        featured: false,
+        icon: "document-edit-symbolic",
+    },
+    CuratedApp {
         package: "calibre",
         title: "Calibre",
         summary: "E-book library manager, reader, and format converter",
@@ -223,6 +271,14 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         category: Category::Productivity,
         featured: false,
         icon: "accessories-text-editor-symbolic",
+    },
+    CuratedApp {
+        package: "syncthing",
+        title: "Syncthing",
+        summary: "Continuous peer-to-peer encrypted folder synchronization",
+        category: Category::Productivity,
+        featured: false,
+        icon: "folder-remote-symbolic",
     },
     // Media & Audio
     CuratedApp {
@@ -242,6 +298,22 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "camera-video-symbolic",
     },
     CuratedApp {
+        package: "spotify-launcher",
+        title: "Spotify",
+        summary: "Music, podcasts, and curated playlists streaming desktop client",
+        category: Category::Media,
+        featured: true,
+        icon: "audio-x-generic-symbolic",
+    },
+    CuratedApp {
+        package: "strawberry",
+        title: "Strawberry",
+        summary: "Audiophile local music player and library organizer with Hi-Res playback",
+        category: Category::Media,
+        featured: false,
+        icon: "audio-x-generic-symbolic",
+    },
+    CuratedApp {
         package: "obs-studio",
         title: "OBS Studio",
         summary: "Screen recording, compositing, and live broadcasting studio",
@@ -258,9 +330,33 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "audio-x-generic-symbolic",
     },
     CuratedApp {
+        package: "ardour",
+        title: "Ardour",
+        summary: "Professional digital audio workstation for recording, mixing, and mastering",
+        category: Category::Media,
+        featured: false,
+        icon: "audio-x-generic-symbolic",
+    },
+    CuratedApp {
+        package: "lmms",
+        title: "LMMS",
+        summary: "Cross-platform beatmaking, synthesis, and electronic music studio",
+        category: Category::Media,
+        featured: false,
+        icon: "audio-x-generic-symbolic",
+    },
+    CuratedApp {
         package: "kdenlive",
         title: "Kdenlive",
         summary: "Non-linear multi-track video editor with effects and titles",
+        category: Category::Media,
+        featured: false,
+        icon: "camera-video-symbolic",
+    },
+    CuratedApp {
+        package: "shotcut",
+        title: "Shotcut",
+        summary: "Cross-platform timeline video editor with hardware encoding",
         category: Category::Media,
         featured: false,
         icon: "camera-video-symbolic",
@@ -306,6 +402,22 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         featured: false,
         icon: "applications-graphics-symbolic",
     },
+    CuratedApp {
+        package: "darktable",
+        title: "darktable",
+        summary: "Non-destructive RAW photography workflow and virtual lighttable",
+        category: Category::Graphics,
+        featured: false,
+        icon: "applications-graphics-symbolic",
+    },
+    CuratedApp {
+        package: "rawtherapee",
+        title: "RawTherapee",
+        summary: "High-precision RAW photo developer with advanced color science",
+        category: Category::Graphics,
+        featured: false,
+        icon: "applications-graphics-symbolic",
+    },
     // Development
     CuratedApp {
         package: "code",
@@ -332,9 +444,49 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "utilities-terminal-symbolic",
     },
     CuratedApp {
+        package: "helix",
+        title: "Helix",
+        summary: "Post-modern modal editor with built-in tree-sitter and LSP",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
+        package: "godot",
+        title: "Godot Engine",
+        summary: "Open-source 2D and 3D game engine with Vulkan renderer",
+        category: Category::Development,
+        featured: true,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "ghostty",
+        title: "Ghostty",
+        summary: "GPU-accelerated native terminal emulator built for speed",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
         package: "kitty",
         title: "Kitty",
         summary: "Fast GPU-rendered Wayland terminal emulator with tabs",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
+        package: "github-cli",
+        title: "GitHub CLI",
+        summary: "Manage pull requests, issues, releases, and Actions from your terminal",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
+        package: "docker",
+        title: "Docker",
+        summary: "Container runtime and CLI for building and running cloud-native workloads",
         category: Category::Development,
         featured: false,
         icon: "utilities-terminal-symbolic",
@@ -365,6 +517,54 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "applications-games-symbolic",
     },
     CuratedApp {
+        package: "prismlauncher",
+        title: "Prism Launcher",
+        summary: "Custom Minecraft launcher with modpack, instance, and account management",
+        category: Category::Gaming,
+        featured: true,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "mangohud",
+        title: "MangoHud",
+        summary: "Vulkan and OpenGL performance HUD for FPS, frame times, and temps",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "goverlay",
+        title: "GOverlay",
+        summary: "Visual configuration tool for MangoHud and vkBasalt game overlays",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "retroarch",
+        title: "RetroArch",
+        summary: "Unified libretro frontend for classic consoles, shaders, and netplay",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "dolphin-emu",
+        title: "Dolphin Emulator",
+        summary: "High-definition GameCube and Wii emulator with Vulkan graphics",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
+        package: "ppsspp",
+        title: "PPSSPP",
+        summary: "Fast PlayStation Portable emulator with upscaled Vulkan rendering",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    CuratedApp {
         package: "mgba-qt",
         title: "mGBA",
         summary: "Accurate Game Boy Advance, Game Boy, and GBC emulator",
@@ -388,6 +588,54 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         category: Category::Utilities,
         featured: false,
         icon: "dialog-password-symbolic",
+    },
+    CuratedApp {
+        package: "tailscale",
+        title: "Tailscale",
+        summary: "Zero-config WireGuard mesh VPN for secure private networking",
+        category: Category::Utilities,
+        featured: true,
+        icon: "network-vpn-symbolic",
+    },
+    CuratedApp {
+        package: "proton-vpn-gtk-app",
+        title: "Proton VPN",
+        summary: "High-speed Swiss privacy VPN with Secure Core and kill switch",
+        category: Category::Utilities,
+        featured: false,
+        icon: "network-vpn-symbolic",
+    },
+    CuratedApp {
+        package: "qbittorrent",
+        title: "qBittorrent",
+        summary: "Fast, ad-free open-source BitTorrent client with search and RSS",
+        category: Category::Utilities,
+        featured: false,
+        icon: "folder-download-symbolic",
+    },
+    CuratedApp {
+        package: "remmina",
+        title: "Remmina",
+        summary: "Remote desktop client for RDP, VNC, SPICE, and SSH connections",
+        category: Category::Utilities,
+        featured: false,
+        icon: "preferences-desktop-remote-desktop-symbolic",
+    },
+    CuratedApp {
+        package: "virt-manager",
+        title: "Virtual Machine Manager",
+        summary: "Desktop GUI for managing QEMU/KVM virtual machines with SPICE",
+        category: Category::Utilities,
+        featured: false,
+        icon: "computer-symbolic",
+    },
+    CuratedApp {
+        package: "wireshark-qt",
+        title: "Wireshark",
+        summary: "Industry-standard network protocol analyzer and packet inspector",
+        category: Category::Utilities,
+        featured: false,
+        icon: "network-wired-symbolic",
     },
     CuratedApp {
         package: "gparted",
@@ -1006,5 +1254,17 @@ Installed Size  : 61.12 MiB
         assert!(install_package(&hostile, &ok_runner).is_err());
         recorded.extend(calls.into_inner());
         assert_eq!(recorded.len(), 1);
+    }
+
+    #[test]
+    fn curated_catalog_has_unique_valid_packages_across_every_category() {
+        let mut seen = HashSet::new();
+        let mut cats = HashSet::new();
+        for app in CURATED_APPS {
+            assert!(valid_package_name(app.package), "invalid package name: {}", app.package);
+            assert!(seen.insert(app.package), "duplicate curated package: {}", app.package);
+            cats.insert(app.category);
+        }
+        assert!(cats.len() >= 7, "every discover category must be populated");
     }
 }
