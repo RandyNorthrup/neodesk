@@ -3,11 +3,16 @@
 
 //! Backend catalog, search, details, updates, and install/remove operations for **App Store**.
 //!
-//! Queries Arch official repositories (`pacman`) and optional Flatpak installations without requiring root for
+//! Queries Arch official repositories (`pacman`), Flathub (`flatpak`), and official direct-from-vendor
+//! releases (Claude Code, Antigravity CLI, Cursor, Visual Studio Code) without requiring root for
 //! discovery or search. Privileged Arch package installs and removals run exclusively through
 //! `/usr/lib/neodesk/neodesk-helper` via `pkexec` with validated package names and zero shell execution.
 
+#[path = "vendor.rs"]
+pub mod vendor;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -20,6 +25,8 @@ pub const PACMAN: &str = "/usr/bin/pacman";
 pub const CHECKUPDATES: &str = "/usr/bin/checkupdates";
 /// Optional `flatpak` binary.
 pub const FLATPAK: &str = "/usr/bin/flatpak";
+/// Official Flathub repository manifest bootstrapped automatically for user Flatpaks.
+pub const FLATHUB_REMOTE_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
 /// Timeout for read-only repository queries.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(20);
 /// Maximum number of live search results displayed at once.
@@ -103,12 +110,14 @@ impl Category {
 /// Package source shown as a badge on cards and detail views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageSource {
-    /// Official Arch Linux repository (`core`, `extra`, `multilib`).
+    /// Official Arch Linux repository (`core`, `extra`, `multilib`, `neodesk`).
     ArchRepo,
     /// Locally built / AUR / foreign Arch package.
     ArchForeign,
-    /// Flatpak application.
+    /// Verified Flathub sandboxed Flatpak application.
     Flatpak,
+    /// Official direct-from-vendor HTTPS release (SHA-256 / SHA-512 verified, user-space).
+    VendorDirect,
 }
 
 impl PackageSource {
@@ -118,10 +127,88 @@ impl PackageSource {
         match self {
             Self::ArchRepo => "Arch Repo",
             Self::ArchForeign => "Local / AUR",
-            Self::Flatpak => "Flatpak",
+            Self::Flatpak => "Flathub",
+            Self::VendorDirect => "Official Vendor",
         }
     }
 }
+
+/// Curated verified Flathub application offered seamlessly alongside Arch packages.
+#[derive(Debug, Clone, Copy)]
+pub struct FlathubApp {
+    /// Reverse-DNS Flathub application ID (`com.brave.Browser`).
+    pub app_id: &'static str,
+    /// Human-friendly display title.
+    pub title: &'static str,
+    /// Concise one-line tagline shown on cards.
+    pub summary: &'static str,
+    /// Browse category.
+    pub category: Category,
+    /// Whether featured on the Discover landing page.
+    pub featured: bool,
+    /// Symbolic or OEM fallback icon name.
+    pub icon: &'static str,
+}
+
+/// Curated popular verified Flathub desktop applications not in Arch `extra`.
+pub const FLATHUB_APPS: &[FlathubApp] = &[
+    FlathubApp {
+        app_id: "com.brave.Browser",
+        title: "Brave Browser",
+        summary: "Fast Chromium-based browser with built-in ad, tracker, and fingerprint shields",
+        category: Category::Internet,
+        featured: true,
+        icon: "web-browser-symbolic",
+    },
+    FlathubApp {
+        app_id: "com.slack.Slack",
+        title: "Slack",
+        summary: "Team messaging, huddles, and workspace collaboration for modern teams",
+        category: Category::Internet,
+        featured: false,
+        icon: "mail-unread-symbolic",
+    },
+    FlathubApp {
+        app_id: "us.zoom.Zoom",
+        title: "Zoom",
+        summary: "HD video conferencing, webinars, screen sharing, and team chat",
+        category: Category::Internet,
+        featured: false,
+        icon: "camera-video-symbolic",
+    },
+    FlathubApp {
+        app_id: "com.heroicgameslauncher.hgl",
+        title: "Heroic Games Launcher",
+        summary: "Open-source launcher for Epic Games, GOG, and Amazon Games with Proton",
+        category: Category::Gaming,
+        featured: true,
+        icon: "applications-games-symbolic",
+    },
+    FlathubApp {
+        app_id: "com.usebottles.bottles",
+        title: "Bottles",
+        summary: "Sandboxed prefix manager for running Windows apps and games effortlessly",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    FlathubApp {
+        app_id: "com.getpostman.Postman",
+        title: "Postman",
+        summary: "API design, automated testing, and collection collaboration platform",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    FlathubApp {
+        app_id: "com.jetbrains.PyCharm-Community",
+        title: "PyCharm Community",
+        summary: "Intelligent Python IDE from JetBrains with debugger, tests, and refactorings",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+];
 
 /// Curated desktop app metadata enriching raw Arch repository packages.
 #[derive(Debug, Clone, Copy)]
@@ -728,6 +815,65 @@ pub fn valid_package_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'@' | b'.' | b'_' | b'+' | b'-'))
 }
 
+/// Validate a reverse-DNS Flathub / Flatpak application ID (e.g. `com.brave.Browser`).
+#[must_use]
+pub fn valid_flatpak_id(app_id: &str) -> bool {
+    !app_id.is_empty()
+        && app_id.len() <= MAX_PACKAGE_LEN
+        && !app_id.starts_with('-')
+        && !app_id.starts_with('.')
+        && !app_id.ends_with('.')
+        && app_id.contains('.')
+        && !app_id.contains("..")
+        && app_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Parse `flatpak search --columns=application,name,version,description` output into [`AppEntry`] records.
+#[must_use]
+pub fn parse_flatpak_search(output: &str, installed_flatpaks: &HashMap<String, String>) -> Vec<AppEntry> {
+    let curated_by_id: HashMap<&str, &FlathubApp> = FLATHUB_APPS.iter().map(|c| (c.app_id, c)).collect();
+    let mut entries = Vec::new();
+    for line in output.lines().filter(|l| !l.trim().is_empty()) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let Some(&app_id) = cols.first().filter(|id| valid_flatpak_id(id.trim())) else {
+            continue;
+        };
+        let app_id = app_id.trim();
+        let curated = curated_by_id.get(app_id).copied();
+        let title = cols
+            .get(1)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| curated.map(|c| c.title))
+            .unwrap_or(app_id);
+        let version = cols
+            .get(2)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| installed_flatpaks.get(app_id).map(String::as_str))
+            .unwrap_or("");
+        let summary = cols
+            .get(3)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .or_else(|| curated.map(|c| c.summary))
+            .unwrap_or("Verified Flathub application");
+        let icon = curated.map_or("package-x-generic-symbolic", |c| c.icon);
+        entries.push(AppEntry {
+            package: app_id.to_owned(),
+            title: title.to_owned(),
+            summary: summary.to_owned(),
+            repo: "flathub".to_owned(),
+            version: version.to_owned(),
+            source: PackageSource::Flatpak,
+            installed: installed_flatpaks.contains_key(app_id),
+            system: false,
+            icon: icon.to_owned(),
+        });
+    }
+    entries
+}
+
 /// Parse `pacman -Ss` two-line output blocks into [`AppEntry`] records.
 #[must_use]
 pub fn parse_pacman_search(output: &str, installed_set: &HashSet<String>) -> Vec<AppEntry> {
@@ -849,19 +995,23 @@ fn run_query(command: &[&str]) -> Result<String, String> {
 /// Snapshot of installed packages and available repo packages for fast local filtering.
 #[derive(Debug, Clone, Default)]
 pub struct RepoIndex {
-    /// Installed package name -> version.
+    /// Installed Arch package name -> version.
     pub installed: HashMap<String, String>,
-    /// Foreign (AUR / local) installed package names.
+    /// Foreign (AUR / local) installed Arch package names.
     pub foreign: HashSet<String>,
-    /// Available repository package name -> repository name (`core`/`extra`/`multilib`).
+    /// Available Arch repository package name -> repository name (`core`/`extra`/`multilib`/`neodesk`).
     pub available: HashMap<String, String>,
+    /// Installed Flatpak application ID -> version.
+    pub flatpak_installed: HashMap<String, String>,
+    /// True when `/usr/bin/flatpak` is installed on the host.
+    pub has_flatpak: bool,
 }
 
 impl RepoIndex {
-    /// Load current installed and repository package indices via `pacman`.
+    /// Load current installed and repository package indices via `pacman` and `flatpak`.
     #[must_use]
     pub fn load() -> Self {
-        let mut index = Self::default();
+        let mut index = Self { has_flatpak: Path::new(FLATPAK).exists(), ..Self::default() };
         if let Ok(out) = run_query(&[PACMAN, "-Q"]) {
             for line in out.lines() {
                 if let Some((pkg, ver)) = line.split_once(' ') {
@@ -882,13 +1032,24 @@ impl RepoIndex {
                 }
             }
         }
+        if index.has_flatpak
+            && let Ok(out) = run_query(&[FLATPAK, "list", "--app", "--columns=application,version"])
+        {
+            for line in out.lines().filter(|l| !l.trim().is_empty()) {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if let Some(&app_id) = cols.first().filter(|id| !id.trim().is_empty()) {
+                    let version = cols.get(1).map_or("", |s| s.trim());
+                    index.flatpak_installed.insert(app_id.trim().to_owned(), version.to_owned());
+                }
+            }
+        }
         index
     }
 
-    /// Build the curated apps list for `category`, filtered to apps present in the machine's enabled repos or installed.
+    /// Build the curated apps list for `category`, merging Arch repos, Flathub, and Official Vendor Direct apps.
     #[must_use]
     pub fn curated_for(&self, category: Category) -> Vec<AppEntry> {
-        CURATED_APPS
+        let mut entries: Vec<AppEntry> = CURATED_APPS
             .iter()
             .filter(|app| match category {
                 Category::Featured => app.featured,
@@ -920,13 +1081,56 @@ impl RepoIndex {
                     icon: app.icon.to_owned(),
                 }
             })
-            .collect()
+            .collect();
+
+        // Official direct-from-vendor developer tools (Claude Code, Antigravity CLI, Cursor, VS Code).
+        for app in vendor::VENDOR_APPS.iter().filter(|app| match category {
+            Category::Featured => app.featured,
+            other => app.category == other,
+        }) {
+            entries.push(AppEntry {
+                package: app.id.to_owned(),
+                title: app.title.to_owned(),
+                summary: app.summary.to_owned(),
+                repo: "official".to_owned(),
+                version: "latest".to_owned(),
+                source: PackageSource::VendorDirect,
+                installed: vendor::is_installed(app),
+                system: false,
+                icon: app.icon.to_owned(),
+            });
+        }
+
+        // Verified Flathub desktop apps (shown when flatpak is installed or in offline test snapshots).
+        if self.has_flatpak || self.available.is_empty() {
+            for app in FLATHUB_APPS.iter().filter(|app| match category {
+                Category::Featured => app.featured,
+                other => app.category == other,
+            }) {
+                let installed = self.flatpak_installed.contains_key(app.app_id);
+                let version = self.flatpak_installed.get(app.app_id).cloned().unwrap_or_default();
+                entries.push(AppEntry {
+                    package: app.app_id.to_owned(),
+                    title: app.title.to_owned(),
+                    summary: app.summary.to_owned(),
+                    repo: "flathub".to_owned(),
+                    version,
+                    source: PackageSource::Flatpak,
+                    installed,
+                    system: false,
+                    icon: app.icon.to_owned(),
+                });
+            }
+        }
+
+        entries
     }
 
-    /// Explicitly installed user packages (`pacman -Qe`) enriched with curated titles/icons, plus installed Flatpaks.
+    /// Explicitly installed user packages (`pacman -Qe`), installed Flatpaks, and installed Official Vendor apps.
     #[must_use]
     pub fn list_installed(&self) -> Vec<AppEntry> {
         let curated_by_pkg: HashMap<&str, &CuratedApp> = CURATED_APPS.iter().map(|c| (c.package, c)).collect();
+        let flathub_by_id: HashMap<&str, &FlathubApp> = FLATHUB_APPS.iter().map(|c| (c.app_id, c)).collect();
         let mut entries = Vec::new();
         if let Ok(out) = run_query(&[PACMAN, "-Qe"]) {
             for line in out.lines() {
@@ -952,11 +1156,28 @@ impl RepoIndex {
                 });
             }
         }
+        // Include installed Official Vendor Direct apps (Claude Code, Antigravity CLI, Cursor, VS Code).
+        for app in vendor::VENDOR_APPS {
+            if vendor::is_installed(app) {
+                entries.push(AppEntry {
+                    package: app.id.to_owned(),
+                    title: app.title.to_owned(),
+                    summary: app.summary.to_owned(),
+                    repo: "official".to_owned(),
+                    version: "latest".to_owned(),
+                    source: PackageSource::VendorDirect,
+                    installed: true,
+                    system: false,
+                    icon: app.icon.to_owned(),
+                });
+            }
+        }
         // Include Flatpak apps when flatpak is installed.
         if let Ok(out) = run_query(&[FLATPAK, "list", "--app", "--columns=application,name,version,description"]) {
             for line in out.lines().filter(|l| !l.trim().is_empty()) {
                 let cols: Vec<&str> = line.split('\t').collect();
                 if let Some(&app_id) = cols.first().filter(|id| !id.is_empty()) {
+                    let curated = flathub_by_id.get(app_id).copied();
                     let title = cols.get(1).copied().filter(|s| !s.is_empty()).unwrap_or(app_id);
                     let version = cols.get(2).copied().unwrap_or("");
                     let summary = cols.get(3).copied().unwrap_or("Flatpak application");
@@ -964,23 +1185,30 @@ impl RepoIndex {
                         package: app_id.to_owned(),
                         title: title.to_owned(),
                         summary: summary.to_owned(),
-                        repo: "flatpak".to_owned(),
+                        repo: "flathub".to_owned(),
                         version: version.to_owned(),
                         source: PackageSource::Flatpak,
                         installed: true,
                         system: false,
-                        icon: "package-x-generic-symbolic".to_owned(),
+                        icon: curated.map_or("package-x-generic-symbolic", |c| c.icon).to_owned(),
                     });
                 }
             }
         }
-        // Curated desktop apps first, then alphabetical.
-        entries.sort_by_key(|e| (!curated_by_pkg.contains_key(e.package.as_str()), e.title.to_lowercase()));
+        // Curated desktop apps and official vendor tools first, then alphabetical.
+        entries.sort_by_key(|e| {
+            (
+                !curated_by_pkg.contains_key(e.package.as_str())
+                    && !flathub_by_id.contains_key(e.package.as_str())
+                    && e.source != PackageSource::VendorDirect,
+                e.title.to_lowercase(),
+            )
+        });
         entries
     }
 }
 
-/// Live search across Arch official repositories (`pacman -Ss`).
+/// Live search across Arch repositories (`pacman -Ss`), Flathub (`flatpak search`), and Official Vendor Direct apps.
 #[must_use]
 pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
     let trimmed = query.trim();
@@ -995,8 +1223,62 @@ pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
         process::run(&argv, QUERY_TIMEOUT).map_or_default(|out| parse_pacman_search(&out.stdout, &installed_set));
 
     let needle = trimmed.to_lowercase();
-    let curated_set: HashSet<&str> = CURATED_APPS.iter().map(|c| c.package).collect();
-    // Prioritize exact package name match, then prefix match, then curated apps, then alphabetical.
+    let mut seen_pkgs: HashSet<String> = results.iter().map(|e| e.package.clone()).collect();
+
+    // Include matching Official Vendor Direct apps (Claude Code, Antigravity CLI, Cursor, VS Code).
+    for app in vendor::VENDOR_APPS {
+        let hay = format!("{} {} {} {}", app.id, app.title, app.summary, app.bin_name).to_lowercase();
+        if hay.contains(&needle) && seen_pkgs.insert(app.id.to_owned()) {
+            results.push(AppEntry {
+                package: app.id.to_owned(),
+                title: app.title.to_owned(),
+                summary: app.summary.to_owned(),
+                repo: "official".to_owned(),
+                version: "latest".to_owned(),
+                source: PackageSource::VendorDirect,
+                installed: vendor::is_installed(app),
+                system: false,
+                icon: app.icon.to_owned(),
+            });
+        }
+    }
+
+    // Include matching Flathub apps via `flatpak search` (with curated Flathub fallback when offline).
+    if index.has_flatpak {
+        let fp_argv =
+            [FLATPAK, "search", "--columns=application,name,version,description", "--", trimmed].map(str::to_owned);
+        if let Ok(out) = process::run(&fp_argv, QUERY_TIMEOUT) {
+            for entry in parse_flatpak_search(&out.stdout, &index.flatpak_installed) {
+                if seen_pkgs.insert(entry.package.clone()) {
+                    results.push(entry);
+                }
+            }
+        }
+    }
+    for app in FLATHUB_APPS {
+        let hay = format!("{} {} {}", app.app_id, app.title, app.summary).to_lowercase();
+        if hay.contains(&needle) && seen_pkgs.insert(app.app_id.to_owned()) {
+            results.push(AppEntry {
+                package: app.app_id.to_owned(),
+                title: app.title.to_owned(),
+                summary: app.summary.to_owned(),
+                repo: "flathub".to_owned(),
+                version: index.flatpak_installed.get(app.app_id).cloned().unwrap_or_default(),
+                source: PackageSource::Flatpak,
+                installed: index.flatpak_installed.contains_key(app.app_id),
+                system: false,
+                icon: app.icon.to_owned(),
+            });
+        }
+    }
+
+    let curated_set: HashSet<&str> = CURATED_APPS
+        .iter()
+        .map(|c| c.package)
+        .chain(FLATHUB_APPS.iter().map(|c| c.app_id))
+        .chain(vendor::VENDOR_APPS.iter().map(|c| c.id))
+        .collect();
+    // Prioritize exact package/title match, then prefix match, then curated apps, then alphabetical.
     results.sort_by_key(|e| {
         let pkg_lower = e.package.to_lowercase();
         let title_lower = e.title.to_lowercase();
@@ -1009,7 +1291,7 @@ pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
     results
 }
 
-/// Inspect full package metadata (`pacman -Si` / `-Qi`) and find a launchable `.desktop` ID if installed.
+/// Inspect full package metadata (`pacman -Si`/`-Qi`, Flathub, or Official Vendor) and find a launchable `.desktop` ID.
 #[must_use]
 pub fn load_detail(entry: &AppEntry) -> PackageDetail {
     let mut detail = PackageDetail {
@@ -1021,8 +1303,22 @@ pub fn load_detail(entry: &AppEntry) -> PackageDetail {
         depends_on: Vec::new(),
         desktop_id: None,
     };
+    if entry.source == PackageSource::VendorDirect {
+        if let Some(app) = vendor::find_vendor_app(&entry.package) {
+            app.url.clone_into(&mut detail.url);
+            app.license.clone_into(&mut detail.licenses);
+            if entry.installed {
+                detail.desktop_id = app.desktop_id.map(str::to_owned);
+            }
+        }
+        return detail;
+    }
     if entry.source == PackageSource::Flatpak {
-        detail.desktop_id = Some(format!("{}.desktop", entry.package));
+        detail.url = format!("https://flathub.org/apps/{}", entry.package);
+        "Flathub Sandboxed".clone_into(&mut detail.licenses);
+        if entry.installed {
+            detail.desktop_id = Some(format!("{}.desktop", entry.package));
+        }
         return detail;
     }
     let info_out = if entry.installed {
@@ -1089,17 +1385,31 @@ pub fn check_updates() -> Vec<PendingUpdate> {
     Vec::new()
 }
 
-/// Install a package safely via `neodesk-helper` (Arch) or `flatpak`.
+/// Install a package safely via `neodesk-helper` (Arch), Flathub (`flatpak --user`), or Official Vendor Direct.
 ///
 /// # Errors
-/// Invalid package name, administrator cancelled authentication, or package manager error.
+/// Invalid package name/ID, administrator cancelled authentication, or package manager error.
 pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
+    if entry.source == PackageSource::VendorDirect {
+        return vendor::install_vendor_app(&entry.package);
+    }
     if entry.source == PackageSource::Flatpak {
+        if !valid_flatpak_id(&entry.package) {
+            return Err(format!("'{}' is not a valid Flathub application ID", entry.package));
+        }
+        let remote_argv =
+            [FLATPAK, "remote-add", "--user", "--if-not-exists", "flathub", FLATHUB_REMOTE_URL].map(str::to_owned);
+        let (remote_code, remote_out) = run(&remote_argv)?;
+        if remote_code != 0 {
+            return Err(format!("could not enable Flathub remote: {}", remote_out.trim()));
+        }
         let argv = vec![
             FLATPAK.to_owned(),
             "install".to_owned(),
+            "--user".to_owned(),
             "--noninteractive".to_owned(),
             "-y".to_owned(),
+            "flathub".to_owned(),
             "--".to_owned(),
             entry.package.clone(),
         ];
@@ -1113,18 +1423,25 @@ pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), St
         .map_err(|HelperError(msg)| msg)
 }
 
-/// Uninstall a package safely via `neodesk-helper` (Arch) or `flatpak`.
+/// Uninstall a package safely via `neodesk-helper` (Arch), Flathub (`flatpak --user`), or Official Vendor Direct.
 ///
 /// # Errors
-/// Protected system package, invalid package name, cancelled authentication, or package manager error.
+/// Protected system package, invalid package name/ID, cancelled authentication, or package manager error.
 pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
     if entry.system || PROTECTED.contains(&entry.package.as_str()) {
         return Err(format!("{} is protected and cannot be uninstalled", entry.title));
     }
+    if entry.source == PackageSource::VendorDirect {
+        return vendor::uninstall_vendor_app(&entry.package);
+    }
     if entry.source == PackageSource::Flatpak {
+        if !valid_flatpak_id(&entry.package) {
+            return Err(format!("'{}' is not a valid Flathub application ID", entry.package));
+        }
         let argv = vec![
             FLATPAK.to_owned(),
             "uninstall".to_owned(),
+            "--user".to_owned(),
             "--noninteractive".to_owned(),
             "-y".to_owned(),
             "--".to_owned(),
@@ -1273,6 +1590,47 @@ Installed Size  : 61.12 MiB
             assert!(seen.insert(app.package), "duplicate curated package: {}", app.package);
             cats.insert(app.category);
         }
+        for app in FLATHUB_APPS {
+            assert!(valid_flatpak_id(app.app_id), "invalid flathub id: {}", app.app_id);
+            assert!(seen.insert(app.app_id), "duplicate flathub id: {}", app.app_id);
+            cats.insert(app.category);
+        }
+        for app in vendor::VENDOR_APPS {
+            assert!(valid_package_name(app.id), "invalid vendor id: {}", app.id);
+            assert!(seen.insert(app.id), "duplicate vendor id: {}", app.id);
+            cats.insert(app.category);
+        }
         assert!(cats.len() >= 7, "every discover category must be populated");
+    }
+
+    #[test]
+    fn flathub_validation_search_and_bootstrap_install_work_safely() {
+        assert!(valid_flatpak_id("com.brave.Browser"));
+        assert!(valid_flatpak_id("com.heroicgameslauncher.hgl"));
+        for bad in ["", "-y", ".bad", "nodot", "com..evil", "com.evil;rm"] {
+            assert!(!valid_flatpak_id(bad), "expected {bad:?} to be rejected");
+        }
+
+        let sample = "com.brave.Browser\tBrave Browser\t1.80.1\tFast privacy browser\ninvalid-id\tBad\t1.0\tIgnored\n";
+        let installed = HashMap::from([("com.brave.Browser".to_owned(), "1.80.1".to_owned())]);
+        let parsed = parse_flatpak_search(sample, &installed);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].package, "com.brave.Browser");
+        assert!(parsed[0].installed);
+        assert_eq!(parsed[0].source, PackageSource::Flatpak);
+
+        let calls = std::cell::RefCell::new(Vec::new());
+        let ok_runner = |argv: &[String]| {
+            calls.borrow_mut().push(argv.to_vec());
+            Ok((0, String::new()))
+        };
+        assert_eq!(install_package(&parsed[0], &ok_runner), Ok(()));
+        let recorded = calls.borrow();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0][1], "remote-add");
+        assert_eq!(recorded[0][5], FLATHUB_REMOTE_URL);
+        assert_eq!(recorded[1][1], "install");
+        assert_eq!(recorded[1][5], "flathub");
+        assert_eq!(recorded[1][7], "com.brave.Browser");
     }
 }

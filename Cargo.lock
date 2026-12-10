@@ -2140,6 +2140,7 @@ dependencies = [
  "gtk4",
  "neodesk-core",
  "pango",
+ "serde_json",
  "tempfile",
 ]
 

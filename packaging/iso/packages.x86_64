@@ -25,6 +25,7 @@ util-linux
 sudo
 openssh
 openssl
+flatpak
 mesa
 lib32-mesa
 vulkan-icd-loader
