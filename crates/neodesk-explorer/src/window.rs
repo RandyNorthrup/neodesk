@@ -16,6 +16,7 @@ use std::rc::{Rc, Weak};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::launching;
 use neodesk_explorer_core::address::{self, Place, TRASH_URI};
@@ -59,6 +60,47 @@ const DEFAULT_HEIGHT: i32 = 700;
 const BUTTONS_FROM: i32 = 540;
 /// File Explorer's window has the floating pane's chrome (`MainPage.xaml`: `UseFloatingPaneStyle="True"`).
 const FLOATING_PANE: bool = true;
+
+const EXPLORER_MENU_PATH: &str = "/org/neodesk/FileExplorer/Menu";
+const EXPLORER_APP_ID: &str = "org.neodesk.FileExplorer";
+const EXPLORER_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_File",
+        items: &[
+            MenuEntry::Action { id: 101, label: "New Tab", shortcut: Some(&["Control", "t"]) },
+            MenuEntry::Action { id: 102, label: "New Window", shortcut: Some(&["Control", "n"]) },
+            MenuEntry::Separator { id: 103 },
+            MenuEntry::Action { id: 104, label: "New Folder", shortcut: Some(&["Control", "Shift", "n"]) },
+            MenuEntry::Action { id: 105, label: "New File", shortcut: None },
+            MenuEntry::Separator { id: 106 },
+            MenuEntry::Action { id: 107, label: "Close Tab", shortcut: Some(&["Control", "w"]) },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_Edit",
+        items: &[
+            MenuEntry::Action { id: 201, label: "Cut", shortcut: Some(&["Control", "x"]) },
+            MenuEntry::Action { id: 202, label: "Copy", shortcut: Some(&["Control", "c"]) },
+            MenuEntry::Action { id: 203, label: "Paste", shortcut: Some(&["Control", "v"]) },
+            MenuEntry::Separator { id: 204 },
+            MenuEntry::Action { id: 205, label: "Rename", shortcut: Some(&["F2"]) },
+            MenuEntry::Action { id: 206, label: "Delete", shortcut: Some(&["Delete"]) },
+        ],
+    },
+    MenuSection {
+        id: 30,
+        label: "_View",
+        items: &[
+            MenuEntry::Action { id: 301, label: "Refresh", shortcut: Some(&["F5"]) },
+            MenuEntry::Action { id: 302, label: "Home", shortcut: Some(&["Alt", "Home"]) },
+            MenuEntry::Action { id: 303, label: "Search", shortcut: Some(&["Control", "f"]) },
+            MenuEntry::Separator { id: 304 },
+            MenuEntry::Action { id: 305, label: "Properties", shortcut: Some(&["Alt", "Return"]) },
+        ],
+    },
+];
 
 /// One tab of the window and what draws it.
 struct Open {
@@ -132,6 +174,7 @@ pub struct Window {
     shown_suggestions: RefCell<Vec<suggestions::Suggestion>>,
     asking: RefCell<suggestions::Asking>,
     me: RefCell<Weak<Window>>,
+    menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
 /// What a drop of what `target` is offered does on the breadcrumb of the folder `uri` (`on_breadcrumb`).
@@ -227,8 +270,10 @@ impl Window {
             shown_suggestions: RefCell::default(),
             asking: RefCell::default(),
             me: RefCell::default(),
+            menu_reg: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
+        this.install_app_menu();
         this.install_quicklook(&overlay);
         this.install_primary_focus_click();
         this.mica.follow(this.window.upcast_ref());
@@ -1632,6 +1677,38 @@ impl Window {
     }
 
     // ── Actions and keys ───────────────────────────────────────────────────────────────────────────────────────
+
+    fn install_app_menu(&self) {
+        let actions = self.actions.clone();
+        let reg = AppMenuRegistration::register(
+            EXPLORER_APP_ID,
+            EXPLORER_MENU_PATH,
+            EXPLORER_MENU,
+            Rc::new(move |id| {
+                let name = match id {
+                    101 => Some("new-tab"),
+                    102 => Some("new-window"),
+                    104 => Some("new-folder"),
+                    105 => Some("new-file"),
+                    107 => Some("close-tab"),
+                    201 => Some("cut"),
+                    202 => Some("copy"),
+                    203 => Some("paste"),
+                    205 => Some("rename"),
+                    206 => Some("delete"),
+                    301 => Some("refresh"),
+                    302 => Some("go-home"),
+                    303 => Some("search"),
+                    305 => Some("properties"),
+                    _ => None,
+                };
+                if let Some(action_name) = name {
+                    actions.activate_action(action_name, None);
+                }
+            }),
+        );
+        self.menu_reg.replace(reg);
+    }
 
     fn add_action(&self, name: &str, run: impl Fn(&Rc<Self>) + 'static) {
         let action = gio::SimpleAction::new(name, None);

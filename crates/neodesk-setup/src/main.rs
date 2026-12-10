@@ -16,6 +16,7 @@ use neodesk_core::helper;
 const APP_ID: &str = "org.neodesk.Setup";
 
 fn main() -> ExitCode {
+    let _ = neodesk_core::memory::return_large_buffers();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--check-components") {
         let total = helper::MANDATORY_SYSTEM_PACKAGES.len();

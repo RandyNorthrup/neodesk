@@ -15,7 +15,8 @@ use futures_channel::mpsc as async_mpsc;
 use futures_util::StreamExt;
 use gdk_pixbuf::{Pixbuf, PixbufRotation};
 use gtk::prelude::*;
-use gtk::{gdk, glib, pango};
+use gtk::{gdk, gio, glib, pango};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::theme::{model as theme_model, recolour};
@@ -76,6 +77,12 @@ button.share-item:hover { background: rgba(224, 191, 184, 0.14); }
 .viewer-toast { background: rgba(28, 16, 20, 0.92); color: #f8ebe8;
                 border: 1px solid rgba(183, 110, 121, 0.45); border-radius: 999px;
                 padding: 6px 16px; margin-bottom: 18px; font-size: 9.5pt; font-weight: 600; }
+.viewer-empty-title { font-size: 16pt; font-weight: 700; color: #f8ebe8; }
+.viewer-empty-sub { font-size: 10pt; color: rgba(224, 191, 184, 0.70); }
+button.viewer-empty-btn { background: #b76e79; color: #1a0f12; font-weight: 700;
+                          border: 1px solid #b76e79; border-radius: 999px;
+                          padding: 9px 22px; box-shadow: none; }
+button.viewer-empty-btn:hover { background: #c98591; }
 window.viewer.compact-header headerbar button.edit label { font-size: 0; }
 "#;
 
@@ -92,6 +99,47 @@ const FULL_TURN: i32 = 360;
 const DOUBLE_CLICK: i32 = 2;
 const IMAGE_PAGE: &str = "image";
 const MESSAGE_PAGE: &str = "message";
+const EMPTY_PAGE: &str = "empty";
+
+const VIEWER_MENU_PATH: &str = "/org/neodesk/ImageViewer/Menu";
+const VIEWER_APP_ID: &str = "org.neodesk.ImageViewer";
+const VIEWER_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_File",
+        items: &[
+            MenuEntry::Action { id: 101, label: "Open Image or PDF\u{2026}", shortcut: Some(&["Control", "o"]) },
+            MenuEntry::Action { id: 102, label: "Show in File Explorer", shortcut: Some(&["Control", "Return"]) },
+            MenuEntry::Action { id: 103, label: "Open in Editor", shortcut: Some(&["e"]) },
+            MenuEntry::Separator { id: 104 },
+            MenuEntry::Action { id: 105, label: "Close", shortcut: Some(&["Control", "w"]) },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_Image",
+        items: &[
+            MenuEntry::Action { id: 201, label: "Rotate Left", shortcut: Some(&["Shift", "r"]) },
+            MenuEntry::Action { id: 202, label: "Rotate Right", shortcut: Some(&["r"]) },
+            MenuEntry::Separator { id: 203 },
+            MenuEntry::Action { id: 204, label: "Markup & Crop", shortcut: Some(&["m"]) },
+            MenuEntry::Action { id: 205, label: "Copy Image", shortcut: Some(&["Control", "c"]) },
+        ],
+    },
+    MenuSection {
+        id: 30,
+        label: "_View",
+        items: &[
+            MenuEntry::Action { id: 301, label: "Zoom In", shortcut: Some(&["plus"]) },
+            MenuEntry::Action { id: 302, label: "Zoom Out", shortcut: Some(&["minus"]) },
+            MenuEntry::Action { id: 303, label: "Fit / Actual Size", shortcut: Some(&["f"]) },
+            MenuEntry::Separator { id: 304 },
+            MenuEntry::Action { id: 305, label: "Previous Image", shortcut: Some(&["Left"]) },
+            MenuEntry::Action { id: 306, label: "Next Image", shortcut: Some(&["Right"]) },
+            MenuEntry::Action { id: 307, label: "Full Screen", shortcut: Some(&["F11"]) },
+        ],
+    },
+];
 
 /// Work item handed to the single-worker image / PDF decoding thread.
 struct DecodeJob {
@@ -150,6 +198,7 @@ pub struct ViewerWindow {
     pointer: Cell<Option<(f64, f64)>>,
     travel: RefCell<zoom::Travel>,
     me: RefCell<Weak<ViewerWindow>>,
+    menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
 /// Install the viewer CSS (recoloured for the active NeoDesk theme) and dark GTK colour scheme on `display`.
@@ -256,6 +305,7 @@ struct HeaderBarWidgets {
     title: gtk::Label,
     subtitle: gtk::Label,
     zoom_label: gtk::Label,
+    open_button: gtk::Button,
     prev_button: gtk::Button,
     next_button: gtk::Button,
     rot_left: gtk::Button,
@@ -285,10 +335,12 @@ fn build_header() -> HeaderBarWidgets {
     titles.append(&subtitle);
     bar.set_title_widget(Some(&titles));
 
+    let open_button = header_button("document-open-symbolic", "Open Image or PDF (Ctrl+O)", None);
     let prev_button = header_button("go-previous-symbolic", "Previous image (\u{2190})", None);
     let next_button = header_button("go-next-symbolic", "Next image (\u{2192})", None);
     let rot_left = header_button("object-rotate-left-symbolic", "Rotate left (Shift+R)", None);
     let rot_right = header_button("object-rotate-right-symbolic", "Rotate right (R)", None);
+    bar.pack_start(&open_button);
     bar.pack_start(&prev_button);
     bar.pack_start(&next_button);
     bar.pack_start(&rot_left);
@@ -326,6 +378,7 @@ fn build_header() -> HeaderBarWidgets {
         title,
         subtitle,
         zoom_label,
+        open_button,
         prev_button,
         next_button,
         rot_left,
@@ -387,6 +440,11 @@ fn build_overflow_menu_button(
 }
 
 impl ViewerWindow {
+    /// Build and present an empty centered Image Viewer window with a file chooser & drag-and-drop welcome screen.
+    pub fn open_empty(app: &gtk::Application) -> Rc<Self> {
+        Self::build(app, None, false)
+    }
+
     /// Build and present a centered preview / editor window for `path`.
     #[allow(dead_code)] // public entry point alongside open_with_markup
     pub fn open(app: &gtk::Application, path: &Path) -> Rc<Self> {
@@ -395,6 +453,10 @@ impl ViewerWindow {
 
     /// Build and present a centered preview / editor window, optionally starting with the Markup toolbar expanded.
     pub fn open_with_markup(app: &gtk::Application, path: &Path, open_markup: bool) -> Rc<Self> {
+        Self::build(app, Some(path), open_markup)
+    }
+
+    fn build(app: &gtk::Application, initial_path: Option<&Path>, open_markup: bool) -> Rc<Self> {
         let (init_w, init_h) = prepare_centered_overlay_geometry();
         let window =
             gtk::ApplicationWindow::builder().application(app).default_width(init_w).default_height(init_h).build();
@@ -427,36 +489,36 @@ impl ViewerWindow {
                 this.overlay_canvas.queue_draw();
             }
         });
-        let (scroller, overlay_canvas, toast_label, message, stack) = build_canvas_stack(&picture);
+        let (scroller, overlay_canvas, toast_label, message, stack) = build_canvas_stack(&picture, &header.open_button);
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&editor_bar.revealer);
         root.append(&stack);
         window.set_child(Some(&root));
 
-        let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let abs = initial_path.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
         let token = Arc::new(AtomicU64::new(0));
 
         let this = Rc::new(Self {
             window,
-            title: header.title,
-            subtitle: header.subtitle,
-            zoom_label: header.zoom_label,
-            prev_button: header.prev_button,
-            next_button: header.next_button,
+            title: header.title.clone(),
+            subtitle: header.subtitle.clone(),
+            zoom_label: header.zoom_label.clone(),
+            prev_button: header.prev_button.clone(),
+            next_button: header.next_button.clone(),
             picture,
             scroller,
             overlay_canvas,
             editor_state,
             editor_bar,
-            markup_toggle: header.markup_toggle,
+            markup_toggle: header.markup_toggle.clone(),
             toast_label,
             toast_timer: RefCell::new(None),
             current_pixbuf: RefCell::new(None),
             message,
             stack,
-            path: RefCell::new(abs.clone()),
-            images: RefCell::new(vec![abs.clone()]),
+            path: RefCell::new(abs.clone().unwrap_or_default()),
+            images: RefCell::new(abs.clone().map_or_else(Vec::new, |p| vec![p])),
             index: Cell::new(0),
             pdf_pages: Cell::new(0),
             pdf_page: Cell::new(1),
@@ -467,40 +529,38 @@ impl ViewerWindow {
             pointer: Cell::new(None),
             travel: RefCell::default(),
             me: RefCell::default(),
+            menu_reg: RefCell::default(),
         });
         this.me.replace(Rc::downgrade(&this));
         weak_slot.replace(Rc::downgrade(&this));
 
         this.spawn_worker();
-        this.wire_buttons(
-            &header.rot_left,
-            &header.rot_right,
-            &header.edit,
-            &header.reveal,
-            &header.fullscreen,
-            &header.zoom_in,
-            &header.zoom_out,
-            &header.fit,
-        );
+        this.wire_buttons(&header);
         this.wire_editor_canvas();
         this.wire_controllers();
-        this.wire_responsive_header(
-            &more_btn,
-            &header.rot_left,
-            &header.rot_right,
-            &header.zoom_in,
-            &this.zoom_label,
-            &header.zoom_out,
-            &header.fit,
-            &header.reveal,
-            &header.edit,
-        );
-        this.open_path(&abs);
-        if open_markup {
-            this.markup_toggle.set_active(true);
-        }
+        this.wire_drop_target();
+        this.wire_app_menu();
+        this.wire_responsive_header(&more_btn, &header);
+        this.init_content(abs.as_deref(), open_markup);
         this.window.present();
+        neodesk_core::memory::settle();
         this
+    }
+
+    fn init_content(&self, abs: Option<&Path>, open_markup: bool) {
+        if let Some(p) = abs {
+            self.open_path(p);
+            if open_markup {
+                self.markup_toggle.set_active(true);
+            }
+        } else {
+            self.title.set_text("Image Viewer");
+            self.subtitle.set_text("Drop an image or PDF here");
+            self.window.set_title(Some("Image Viewer"));
+            self.prev_button.set_sensitive(false);
+            self.next_button.set_sensitive(false);
+            self.stack.set_visible_child_name(EMPTY_PAGE);
+        }
     }
 
     fn spawn_worker(self: &Rc<Self>) {
@@ -552,18 +612,7 @@ impl ViewerWindow {
         self.worker.replace(Some(tx));
     }
 
-    #[allow(clippy::too_many_arguments)] // wires the fixed header button set
-    fn wire_buttons(
-        self: &Rc<Self>,
-        rot_left: &gtk::Button,
-        rot_right: &gtk::Button,
-        edit: &gtk::Button,
-        reveal: &gtk::Button,
-        fullscreen: &gtk::Button,
-        zoom_in: &gtk::Button,
-        zoom_out: &gtk::Button,
-        fit: &gtk::Button,
-    ) {
+    fn wire_buttons(self: &Rc<Self>, header: &HeaderBarWidgets) {
         let bind = |btn: &gtk::Button, f: fn(&Rc<Self>)| {
             let weak = Rc::downgrade(self);
             btn.connect_clicked(move |_| {
@@ -572,16 +621,17 @@ impl ViewerWindow {
                 }
             });
         };
+        bind(&header.open_button, |w| w.choose_file());
         bind(&self.prev_button, |w| w.step(-1));
         bind(&self.next_button, |w| w.step(1));
-        bind(rot_left, |w| w.rotate(-QUARTER_TURN));
-        bind(rot_right, |w| w.rotate(QUARTER_TURN));
-        bind(edit, |w| w.edit());
-        bind(reveal, |w| w.reveal());
-        bind(fullscreen, |w| w.toggle_fullscreen());
-        bind(zoom_in, |w| w.zoom_by(zoom::ZOOM_STEP, None));
-        bind(zoom_out, |w| w.zoom_by(1.0 / zoom::ZOOM_STEP, None));
-        bind(fit, |w| w.toggle_fit());
+        bind(&header.rot_left, |w| w.rotate(-QUARTER_TURN));
+        bind(&header.rot_right, |w| w.rotate(QUARTER_TURN));
+        bind(&header.edit, |w| w.edit());
+        bind(&header.reveal, |w| w.reveal());
+        bind(&header.fullscreen, |w| w.toggle_fullscreen());
+        bind(&header.zoom_in, |w| w.zoom_by(zoom::ZOOM_STEP, None));
+        bind(&header.zoom_out, |w| w.zoom_by(1.0 / zoom::ZOOM_STEP, None));
+        bind(&header.fit, |w| w.toggle_fit());
     }
 
     fn wire_controllers(self: &Rc<Self>) {
@@ -668,7 +718,75 @@ impl ViewerWindow {
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
             keep.worker.borrow_mut().take();
+            keep.menu_reg.borrow_mut().take();
             glib::Propagation::Proceed
+        });
+    }
+
+    fn wire_drop_target(self: &Rc<Self>) {
+        let drop_target = gtk::DropTarget::new(gio::File::static_type(), gdk::DragAction::COPY);
+        let weak = Rc::downgrade(self);
+        drop_target.connect_drop(move |_, value, _, _| {
+            if let Ok(file) = value.get::<gio::File>()
+                && let Some(path) = file.path()
+                && let Some(this) = weak.upgrade()
+            {
+                this.open_path(&path);
+                return true;
+            }
+            false
+        });
+        self.window.add_controller(drop_target);
+    }
+
+    fn wire_app_menu(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let reg = AppMenuRegistration::register(
+            VIEWER_APP_ID,
+            VIEWER_MENU_PATH,
+            VIEWER_MENU,
+            Rc::new(move |id| {
+                let Some(this) = weak.upgrade() else { return };
+                match id {
+                    101 => this.choose_file(),
+                    102 => this.reveal(),
+                    103 => this.edit(),
+                    105 => this.window.close(),
+                    201 => this.rotate(-QUARTER_TURN),
+                    202 => this.rotate(QUARTER_TURN),
+                    204 => this.markup_toggle.set_active(!this.markup_toggle.is_active()),
+                    205 => this.copy_image_to_clipboard(),
+                    301 => this.zoom_by(zoom::ZOOM_STEP, None),
+                    302 => this.zoom_by(1.0 / zoom::ZOOM_STEP, None),
+                    303 => this.toggle_fit(),
+                    305 => this.step(-1),
+                    306 => this.step(1),
+                    307 => this.toggle_fullscreen(),
+                    _ => {}
+                }
+            }),
+        );
+        self.menu_reg.replace(reg);
+    }
+
+    fn choose_file(&self) {
+        let dialog = gtk::FileDialog::builder().title("Open Image or PDF").modal(true).build();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some("Images & PDFs"));
+        filter.add_mime_type("image/*");
+        filter.add_mime_type("application/pdf");
+        let filters = gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+
+        let weak = self.me.borrow().clone();
+        dialog.open(Some(&self.window), gio::Cancellable::NONE, move |res| {
+            if let Ok(file) = res
+                && let Some(path) = file.path()
+                && let Some(this) = weak.upgrade()
+            {
+                this.open_path(&path);
+            }
         });
     }
 
@@ -924,6 +1042,10 @@ impl ViewerWindow {
             self.window.close();
             return true;
         }
+        if ctrl && matches!(key, gdk::Key::o | gdk::Key::O) {
+            self.choose_file();
+            return true;
+        }
         if ctrl && matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
             self.reveal();
             return true;
@@ -967,30 +1089,18 @@ impl ViewerWindow {
         true
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn wire_responsive_header(
-        self: &Rc<Self>,
-        more_btn: &gtk::MenuButton,
-        rot_left: &gtk::Button,
-        rot_right: &gtk::Button,
-        zoom_in: &gtk::Button,
-        zoom_label: &gtk::Label,
-        zoom_out: &gtk::Button,
-        fit: &gtk::Button,
-        reveal: &gtk::Button,
-        edit: &gtk::Button,
-    ) {
+    fn wire_responsive_header(self: &Rc<Self>, more_btn: &gtk::MenuButton, header: &HeaderBarWidgets) {
         let win_ref = self.window.clone();
         let more = more_btn.clone();
         let overflowed: Vec<gtk::Widget> = vec![
-            rot_left.clone().upcast(),
-            rot_right.clone().upcast(),
-            zoom_in.clone().upcast(),
-            zoom_label.clone().upcast(),
-            zoom_out.clone().upcast(),
-            fit.clone().upcast(),
-            reveal.clone().upcast(),
-            edit.clone().upcast(),
+            header.rot_left.clone().upcast(),
+            header.rot_right.clone().upcast(),
+            header.zoom_in.clone().upcast(),
+            self.zoom_label.clone().upcast(),
+            header.zoom_out.clone().upcast(),
+            header.fit.clone().upcast(),
+            header.reveal.clone().upcast(),
+            header.edit.clone().upcast(),
         ];
         let apply = Rc::new(move |w: i32| {
             let narrow = w < 740;
@@ -1272,6 +1382,7 @@ impl ViewerWindow {
 
 fn build_canvas_stack(
     picture: &ZoomPicture,
+    open_button: &gtk::Button,
 ) -> (gtk::ScrolledWindow, gtk::DrawingArea, gtk::Label, gtk::Label, gtk::Stack) {
     let scroller = gtk::ScrolledWindow::builder().child(picture).hexpand(true).vexpand(true).build();
     scroller.add_css_class("canvas");
@@ -1297,10 +1408,30 @@ fn build_canvas_stack(
         .build();
     message.add_css_class("message");
 
+    let empty = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .build();
+    empty.append(&gtk::Image::builder().icon_name("image-x-generic-symbolic").pixel_size(64).build());
+    empty.append(&gtk::Label::builder().label("Open an Image or PDF").css_classes(["viewer-empty-title"]).build());
+    empty.append(
+        &gtk::Label::builder()
+            .label("Supports PNG, JPEG, WebP, SVG, AVIF, HEIC, GIF, TIFF, and PDF")
+            .css_classes(["viewer-empty-sub"])
+            .build(),
+    );
+    let choose_btn = gtk::Button::builder().label("Choose File\u{2026}").css_classes(["viewer-empty-btn"]).build();
+    let open_clone = open_button.clone();
+    choose_btn.connect_clicked(move |_| open_clone.emit_clicked());
+    empty.append(&choose_btn);
+
     let stack = gtk::Stack::new();
     stack.set_vexpand(true);
     stack.add_named(&overlay, Some(IMAGE_PAGE));
     stack.add_named(&message, Some(MESSAGE_PAGE));
+    stack.add_named(&empty, Some(EMPTY_PAGE));
     (scroller, overlay_canvas, toast_label, message, stack)
 }
 

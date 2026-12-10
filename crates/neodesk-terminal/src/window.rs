@@ -12,6 +12,7 @@ use std::rc::Rc;
 use futures_util::StreamExt;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
@@ -99,6 +100,38 @@ struct TermTab {
     cell_size: Cell<(f64, f64)>,
 }
 
+const TERM_MENU_PATH: &str = "/org/neodesk/Terminal/Menu";
+const TERM_APP_ID: &str = "org.neodesk.Terminal";
+const TERM_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_File",
+        items: &[
+            MenuEntry::Action { id: 101, label: "New Tab", shortcut: Some(&["Control", "Shift", "t"]) },
+            MenuEntry::Action { id: 102, label: "Close Tab", shortcut: Some(&["Control", "Shift", "w"]) },
+            MenuEntry::Separator { id: 103 },
+            MenuEntry::Action { id: 104, label: "Close Window", shortcut: None },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_Edit",
+        items: &[
+            MenuEntry::Action { id: 201, label: "Copy", shortcut: Some(&["Control", "Shift", "c"]) },
+            MenuEntry::Action { id: 202, label: "Paste", shortcut: Some(&["Control", "Shift", "v"]) },
+        ],
+    },
+    MenuSection {
+        id: 30,
+        label: "_View",
+        items: &[
+            MenuEntry::Action { id: 301, label: "Zoom In", shortcut: Some(&["Control", "plus"]) },
+            MenuEntry::Action { id: 302, label: "Zoom Out", shortcut: Some(&["Control", "minus"]) },
+            MenuEntry::Action { id: 303, label: "Reset Zoom", shortcut: Some(&["Control", "0"]) },
+        ],
+    },
+];
+
 /// One frosted-glass NeoDesk Terminal window.
 pub struct TerminalWindow {
     window: gtk::ApplicationWindow,
@@ -107,6 +140,7 @@ pub struct TerminalWindow {
     font_pt: Cell<i32>,
     palette: ThemePalette,
     command: Option<Vec<String>>,
+    menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
 impl TerminalWindow {
@@ -149,11 +183,14 @@ impl TerminalWindow {
             font_pt: Cell::new(DEFAULT_FONT_PT),
             palette: active_palette(),
             command,
+            menu_reg: RefCell::default(),
         });
 
         this.wire(&new_tab, &copy_btn, &paste_btn);
+        this.wire_app_menu();
         this.add_tab();
         this.window.present();
+        neodesk_core::memory::settle();
         this
     }
 
@@ -194,8 +231,46 @@ impl TerminalWindow {
                 }
             }
             keep.tabs.borrow_mut().clear();
+            keep.menu_reg.borrow_mut().take();
             glib::Propagation::Proceed
         });
+    }
+
+    fn wire_app_menu(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let reg = AppMenuRegistration::register(
+            TERM_APP_ID,
+            TERM_MENU_PATH,
+            TERM_MENU,
+            Rc::new(move |id| {
+                let Some(this) = weak.upgrade() else { return };
+                match id {
+                    101 => this.add_tab(),
+                    102 => {
+                        if let Some(tab) = this.current_tab() {
+                            this.close_tab(&tab.area);
+                        }
+                    }
+                    104 => this.window.close(),
+                    201 => this.copy_visible(),
+                    202 => this.paste_clipboard(),
+                    301 => {
+                        this.font_pt.set((this.font_pt.get() + 1).min(MAX_FONT_PT));
+                        this.redraw_all();
+                    }
+                    302 => {
+                        this.font_pt.set((this.font_pt.get() - 1).max(MIN_FONT_PT));
+                        this.redraw_all();
+                    }
+                    303 => {
+                        this.font_pt.set(DEFAULT_FONT_PT);
+                        this.redraw_all();
+                    }
+                    _ => {}
+                }
+            }),
+        );
+        self.menu_reg.replace(reg);
     }
 
     fn current_tab(&self) -> Option<Rc<TermTab>> {

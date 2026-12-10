@@ -10,6 +10,7 @@ use std::time::Duration;
 use glib::translate::IntoGlib;
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, WidthTier};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
@@ -24,6 +25,46 @@ const DEFAULT_HEIGHT: i32 = 680;
 const SIDEBAR_WIDTH: i32 = 210;
 const LIST_WIDTH: i32 = 265;
 const AUTOSAVE_MS: u64 = 400;
+
+const NOTES_MENU_PATH: &str = "/org/neodesk/Notes/Menu";
+const NOTES_APP_ID: &str = "org.neodesk.Notes";
+const NOTES_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_File",
+        items: &[
+            MenuEntry::Action { id: 101, label: "New Note", shortcut: Some(&["Control", "n"]) },
+            MenuEntry::Action { id: 102, label: "Copy as Markdown", shortcut: None },
+            MenuEntry::Separator { id: 103 },
+            MenuEntry::Action { id: 104, label: "Close", shortcut: Some(&["Control", "w"]) },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_Edit",
+        items: &[
+            MenuEntry::Action { id: 201, label: "Search Notes", shortcut: Some(&["Control", "f"]) },
+            MenuEntry::Action { id: 202, label: "Pin / Unpin Note", shortcut: None },
+            MenuEntry::Separator { id: 203 },
+            MenuEntry::Action { id: 204, label: "Move to Trash", shortcut: None },
+        ],
+    },
+    MenuSection {
+        id: 30,
+        label: "_Format",
+        items: &[
+            MenuEntry::Action { id: 301, label: "Checklist Item", shortcut: None },
+            MenuEntry::Action { id: 302, label: "Heading", shortcut: None },
+            MenuEntry::Action { id: 303, label: "Bold", shortcut: None },
+            MenuEntry::Action { id: 304, label: "Italic", shortcut: None },
+        ],
+    },
+    MenuSection {
+        id: 40,
+        label: "_View",
+        items: &[MenuEntry::Action { id: 401, label: "Toggle Folders Sidebar", shortcut: None }],
+    },
+];
 
 const CSS: &str = r#"
 window.notes-app { background: #140c0f; color: #f0d4cf; }
@@ -122,6 +163,7 @@ pub struct NotesWindow {
     restore_button: gtk::Button,
     purge_button: gtk::Button,
     export_button: gtk::Button,
+    menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
 impl NotesWindow {
@@ -138,9 +180,11 @@ impl NotesWindow {
         };
         let state = Self::build(app, store);
         state.wire_signals();
+        state.wire_app_menu();
         state.ensure_welcome_note_if_empty();
         state.refresh_all();
         state.window.present();
+        neodesk_core::memory::settle();
     }
 
     fn build(app: &gtk::Application, store: NoteStore) -> Rc<Self> {
@@ -218,6 +262,7 @@ impl NotesWindow {
             restore_button: editor_parts.restore_btn,
             purge_button: editor_parts.purge_btn,
             export_button: editor_parts.export_btn,
+            menu_reg: RefCell::default(),
         });
 
         wire_header_and_folder_controls(&state, &new_note_btn, &new_folder_entry, &add_folder_btn, &toolbar_btns);
@@ -257,10 +302,40 @@ impl NotesWindow {
         let s = Rc::clone(self);
         self.window.connect_close_request(move |_| {
             s.flush_autosave();
+            s.menu_reg.borrow_mut().take();
             glib::Propagation::Proceed
         });
 
         self.install_shortcuts();
+    }
+
+    fn wire_app_menu(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let reg = AppMenuRegistration::register(
+            NOTES_APP_ID,
+            NOTES_MENU_PATH,
+            NOTES_MENU,
+            Rc::new(move |id| {
+                let Some(this) = weak.upgrade() else { return };
+                match id {
+                    101 => this.create_new_note(),
+                    102 => this.copy_markdown_current(),
+                    104 => this.window.close(),
+                    201 => {
+                        this.search_entry.grab_focus();
+                    }
+                    202 => this.toggle_pin_current(),
+                    204 => this.trash_current(),
+                    301 => this.toggle_checklist_at_cursor(),
+                    302 => this.prefix_current_line("# "),
+                    303 => this.wrap_selection("**"),
+                    304 => this.wrap_selection("*"),
+                    401 => this.folders_toggle_btn.set_active(!this.folders_toggle_btn.is_active()),
+                    _ => {}
+                }
+            }),
+        );
+        self.menu_reg.replace(reg);
     }
 
     fn wire_responsive_layout(self: &Rc<Self>) {

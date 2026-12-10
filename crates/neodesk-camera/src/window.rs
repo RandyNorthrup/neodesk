@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching};
@@ -135,6 +136,28 @@ pub fn install_style(display: &gdk::Display) {
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
+const CAMERA_MENU_PATH: &str = "/org/neodesk/Camera/Menu";
+const CAMERA_APP_ID: &str = "org.neodesk.Camera";
+const CAMERA_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_Camera",
+        items: &[
+            MenuEntry::Action { id: 101, label: "Capture / Record", shortcut: Some(&["space"]) },
+            MenuEntry::Action { id: 102, label: "Photo Mode", shortcut: None },
+            MenuEntry::Action { id: 103, label: "Video Mode", shortcut: None },
+            MenuEntry::Separator { id: 104 },
+            MenuEntry::Action { id: 105, label: "Open Captures Folder", shortcut: None },
+            MenuEntry::Action { id: 106, label: "Close", shortcut: Some(&["Control", "w"]) },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_View",
+        items: &[MenuEntry::Action { id: 201, label: "Mirror Preview", shortcut: None }],
+    },
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CaptureMode {
     Photo,
@@ -171,6 +194,7 @@ pub struct CameraWindow {
     controls_top_row: gtk::Box,
     film_scroll: gtk::ScrolledWindow,
     filmstrip_box: gtk::Box,
+    menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
 impl CameraWindow {
@@ -235,6 +259,7 @@ impl CameraWindow {
             controls_top_row: ctrl_parts.top_row,
             film_scroll,
             filmstrip_box,
+            menu_reg: RefCell::default(),
         });
 
         state.wire_signals(
@@ -245,11 +270,13 @@ impl CameraWindow {
             &stage_parts.demo_btn,
             &ctrl_parts.filters,
         );
+        state.wire_app_menu(&mirror_btn);
         state.wire_responsive();
         state.start_preview();
         state.refresh_filmstrip();
         state.start_frame_pump();
         state.window.present();
+        neodesk_core::memory::settle();
     }
 
     fn wire_signals(
@@ -330,8 +357,32 @@ impl CameraWindow {
         let s = Rc::clone(self);
         self.window.connect_close_request(move |_| {
             s.stop_stream();
+            s.menu_reg.borrow_mut().take();
             glib::Propagation::Proceed
         });
+    }
+
+    fn wire_app_menu(self: &Rc<Self>, mirror_btn: &gtk::ToggleButton) {
+        let weak = Rc::downgrade(self);
+        let mirror_ref = mirror_btn.clone();
+        let reg = AppMenuRegistration::register(
+            CAMERA_APP_ID,
+            CAMERA_MENU_PATH,
+            CAMERA_MENU,
+            Rc::new(move |id| {
+                let Some(this) = weak.upgrade() else { return };
+                match id {
+                    101 => this.trigger_shutter(),
+                    102 => this.set_mode(CaptureMode::Photo),
+                    103 => this.set_mode(CaptureMode::Video),
+                    105 => this.open_captures_folder(),
+                    106 => this.window.close(),
+                    201 => mirror_ref.set_active(!mirror_ref.is_active()),
+                    _ => {}
+                }
+            }),
+        );
+        self.menu_reg.replace(reg);
     }
 
     fn wire_responsive(self: &Rc<Self>) {

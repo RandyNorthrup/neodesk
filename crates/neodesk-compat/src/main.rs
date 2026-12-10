@@ -27,6 +27,7 @@ fn write_stderr(text: &str) {
 }
 
 fn main() -> ExitCode {
+    let _ = neodesk_core::memory::return_large_buffers();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let dirs = match paths::resolve() {
         Ok(d) => d,

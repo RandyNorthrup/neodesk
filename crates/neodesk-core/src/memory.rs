@@ -21,8 +21,12 @@ use std::time::Duration;
 
 use nix::libc;
 
-/// A block this large or larger is a picture or a drawing, not the small allocations of everyday work.
-pub const LARGE: libc::c_int = 1 << 20;
+/// A block this large or larger is mapped directly with `mmap` and unmapped straight back to the kernel when freed.
+pub const LARGE: libc::c_int = 256 * 1024;
+/// Maximum glibc malloc arenas per process so multi-threaded GTK apps never hoard 64 MiB per worker thread.
+const MAX_ARENAS: libc::c_int = 2;
+/// Heap top trim threshold (`128 KiB`) so freed heap bursts return to the OS aggressively.
+const TRIM_THRESHOLD: libc::c_int = 128 * 1024;
 
 /// How long after the last burst of work freed memory is handed back: past a surface's closing and its last frames,
 /// and only once a run of quick openings (a switcher flicked through, OSD keys held) has stopped.
@@ -33,15 +37,19 @@ thread_local! {
     static PENDING: RefCell<Option<glib::Source>> = const { RefCell::new(None) };
 }
 
-/// Make glibc map every block of at least [`LARGE`] by itself, and return it to the system when it is freed; whether
-/// it will.
+/// Configure glibc's allocator for low-footprint desktop apps: cap thread arenas at [`MAX_ARENAS`], trim the heap at
+/// [`TRIM_THRESHOLD`], and `mmap` every block of at least [`LARGE`] directly so freed buffers return to the kernel.
 ///
 /// Call it first in `main`, before any other thread exists.
 #[must_use = "whether the allocator took it"]
 pub fn return_large_buffers() -> bool {
-    // SAFETY: mallopt only changes the allocator's parameters (it takes the allocator's own lock); the parameter
-    // and value are valid for glibc, and no allocation is in flight on another thread (there is none yet).
-    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE) == 1 }
+    // SAFETY: mallopt only changes the allocator's parameters (it takes the allocator's own lock); the parameters
+    // and values are valid for glibc, and no allocation is in flight on another thread (there is none yet).
+    unsafe {
+        let _ = libc::mallopt(libc::M_ARENA_MAX, MAX_ARENAS);
+        let _ = libc::mallopt(libc::M_TRIM_THRESHOLD, TRIM_THRESHOLD);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE) == 1
+    }
 }
 
 /// How long GTK's GPU renderer keeps what it made and has not used since (its default is 15 s).
