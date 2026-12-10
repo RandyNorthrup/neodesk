@@ -339,6 +339,14 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         featured: false,
         icon: "utilities-terminal-symbolic",
     },
+    CuratedApp {
+        package: "xbox-cli",
+        title: "Xbox CLI",
+        summary: "Official Microsoft CLI to build, release, and operate Xbox games from your terminal",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
     // Gaming
     CuratedApp {
         package: "steam",

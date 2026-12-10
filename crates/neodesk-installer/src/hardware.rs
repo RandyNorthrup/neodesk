@@ -135,8 +135,8 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "devtools",
         title: "Developer Tools",
-        summary: "Git, base-devel, Rustup, Python, Node.js, Docker, and Zed editor",
-        packages: &["git", "base-devel", "rustup", "python", "nodejs", "npm", "docker", "zed"],
+        summary: "Git, base-devel, Rustup, Python, Node.js, Docker, Zed editor, and Xbox CLI",
+        packages: &["git", "base-devel", "rustup", "python", "nodejs", "npm", "docker", "zed", "xbox-cli"],
         apps: &[
             AppOption { package: "git", label: "Git" },
             AppOption { package: "base-devel", label: "C/C++ Build Tools" },
@@ -146,6 +146,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
             AppOption { package: "npm", label: "npm" },
             AppOption { package: "docker", label: "Docker" },
             AppOption { package: "zed", label: "Zed Editor" },
+            AppOption { package: "xbox-cli", label: "Xbox CLI" },
         ],
     },
     AppBundle {
@@ -225,12 +226,14 @@ mod tests {
         let picked = BTreeSet::from([
             "steam".to_owned(),
             "ost-bin".to_owned(),
+            "xbox-cli".to_owned(),
             "zed".to_owned(),
             "not-a-curated-pkg".to_owned(),
         ]);
         let pkgs = collect_selected_packages(&picked);
-        assert_eq!(pkgs, vec!["ost-bin", "steam", "zed"]);
+        assert_eq!(pkgs, vec!["ost-bin", "steam", "xbox-cli", "zed"]);
         assert!(packages_for_bundle("productivity").contains(&"ost-bin"));
+        assert!(packages_for_bundle("devtools").contains(&"xbox-cli"));
         for bundle in CURATED_BUNDLES {
             assert_eq!(
                 bundle.apps.len(),
