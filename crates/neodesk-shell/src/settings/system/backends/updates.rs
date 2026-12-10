@@ -199,7 +199,7 @@ fn installed_neodesk_version() -> String {
 }
 
 fn fetch_latest_release() -> Result<NeoDeskRelease, String> {
-    let out = Command::new("/usr/bin/curl")
+    let out = Command::new("curl")
         .args(["-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", RELEASE_API_URL])
         .output()
         .map_err(|err| format!("curl unavailable: {err}"))?;

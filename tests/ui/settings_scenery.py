@@ -127,6 +127,7 @@ def programs(monitors_file: Path = MONITORS) -> dict[str, str]:
         "lpstat": _tool("lpstat", "exit 0\n"),
         "checkupdates": _tool("checkupdates", "exit 2\n"),
         "pacman": _tool("pacman", "exit 1\n"),
+        "curl": _tool("curl", "exit 1\n"),
     }
 
 
