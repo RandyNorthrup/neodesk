@@ -110,10 +110,11 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "productivity",
         title: "Productivity & Office",
-        summary: "LibreOffice, Thunderbird Mail, and Bitwarden password manager",
-        packages: &["libreoffice-fresh", "thunderbird", "bitwarden"],
+        summary: "LibreOffice, OST (Microsoft Teams), Thunderbird Mail, and Bitwarden",
+        packages: &["libreoffice-fresh", "ost-bin", "thunderbird", "bitwarden"],
         apps: &[
             AppOption { package: "libreoffice-fresh", label: "LibreOffice Suite" },
+            AppOption { package: "ost-bin", label: "OST (Microsoft Teams)" },
             AppOption { package: "thunderbird", label: "Thunderbird Mail" },
             AppOption { package: "bitwarden", label: "Bitwarden" },
         ],
@@ -221,9 +222,15 @@ mod tests {
 
     #[test]
     fn collects_individual_curated_packages_and_ignores_unknown_entries() {
-        let picked = BTreeSet::from(["steam".to_owned(), "zed".to_owned(), "not-a-curated-pkg".to_owned()]);
+        let picked = BTreeSet::from([
+            "steam".to_owned(),
+            "ost-bin".to_owned(),
+            "zed".to_owned(),
+            "not-a-curated-pkg".to_owned(),
+        ]);
         let pkgs = collect_selected_packages(&picked);
-        assert_eq!(pkgs, vec!["steam", "zed"]);
+        assert_eq!(pkgs, vec!["ost-bin", "steam", "zed"]);
+        assert!(packages_for_bundle("productivity").contains(&"ost-bin"));
         for bundle in CURATED_BUNDLES {
             assert_eq!(
                 bundle.apps.len(),

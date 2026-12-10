@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the signed [neodesk] Arch Linux Pacman repository containing `neodesk` and
-# `win11-icon-theme-neodesk`, with SHA-512 checksums + optional GPG & NIST FIPS 204
-# ML-DSA-87 (OpenSSL 3.6+) post-quantum signatures.
+# Build the signed [neodesk] Arch Linux Pacman repository containing `neodesk`,
+# `win11-icon-theme-neodesk`, and `ost-bin`, with SHA-512 checksums + optional
+# GPG & NIST FIPS 204 ML-DSA-87 (OpenSSL 3.6+) post-quantum signatures.
 #
 # Usage: packaging/repo/build-repo.sh [OUTPUT_DIR]
 set -euo pipefail
@@ -34,9 +34,15 @@ mkdir -p "$work/win11-icons"
 cp "$root/packaging/win11-icons/PKGBUILD" "$work/win11-icons/"
 (cd "$work/win11-icons" && makepkg --syncdeps --noconfirm)
 
+echo "==> Building ost-bin (Microsoft Teams native client) Arch package..."
+mkdir -p "$work/ost-bin"
+cp "$root/packaging/ost-bin/PKGBUILD" "$work/ost-bin/"
+(cd "$work/ost-bin" && makepkg --syncdeps --noconfirm)
+
 mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
+cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
 
 echo "==> Indexing [neodesk] Pacman repository database..."
 repo_args=()

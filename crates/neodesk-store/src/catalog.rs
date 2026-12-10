@@ -185,6 +185,14 @@ pub const CURATED_APPS: &[CuratedApp] = &[
     },
     // Productivity
     CuratedApp {
+        package: "ost-bin",
+        title: "OST",
+        summary: "Native Linux desktop client for Microsoft Teams: chat, channels, calls, meetings, and calendar",
+        category: Category::Productivity,
+        featured: true,
+        icon: "io.github.RandyNorthrup.ost",
+    },
+    CuratedApp {
         package: "libreoffice-fresh",
         title: "LibreOffice",
         summary: "Complete office suite: Writer, Calc, Impress, and Draw",
