@@ -125,11 +125,21 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
   <tr>
     <td width="50%" align="center">
       <img src="docs/media/app-store.png" alt="NeoDesk Native App Store" width="100%"><br>
-      <sub><strong>Native App Store</strong> — Hand-picked Arch Linux catalog &amp; library management</sub>
+      <sub><strong>Native App Store</strong> — Editorial Today cards, full-color OEM icons, graphic previews &amp; ratings</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/media/notes.png" alt="NeoDesk Notes" width="100%"><br>
-      <sub><strong>NeoDesk Notes</strong> — 3-pane glass notes &amp; checklists backed by 0600 SQLite</sub>
+      <sub><strong>NeoDesk Notes (Forest Green)</strong> — 3-pane glass notes &amp; checklists backed by 0600 SQLite</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/media-player.png" alt="NeoDesk Media Player" width="100%"><br>
+      <sub><strong>Media Player (Slate)</strong> — Arc-curved floating deck clearing the bottom dock</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/image-viewer.png" alt="NeoDesk Image Viewer" width="100%"><br>
+      <sub><strong>Image &amp; PDF Viewer</strong> — Instant file chooser, drag-and-drop, inline Markup &amp; Crop</sub>
     </td>
   </tr>
   <tr>
