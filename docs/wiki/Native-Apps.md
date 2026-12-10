@@ -16,7 +16,7 @@ Install desktop installers and launch your unified **Steam** and **Heroic** game
 
 ## App Store (`neodesk store`)
 
-A curated native Arch Linux App Store organized by category (`Featured`, `Browsers & Chat`, `Productivity`, `Media & Audio`, `Graphics & Design`, `Development`, `Gaming`, `Utilities`) with `Installed` and `Updates` views and live pacman package integration.
+An Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, authentic full-color OEM icons, rich developer descriptions, horizontal **Graphic Preview** galleries, **Ratings & Reviews**, universal slide-down App Menu integration, zero-idle-CPU event dispatch, and one-click Polkit package installs across official Arch Linux repositories.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store.png" alt="NeoDesk App Store" width="88%">
@@ -51,15 +51,18 @@ A 6-tab Windows 11-inspired native system monitor:
 
 ---
 
-## Image Viewer (`neodesk view`)
+## Media Player (`neodesk play`) & Image Viewer (`neodesk view`)
 
-Hardware-accelerated, off-main-thread image viewer supporting PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, SVG, TIFF, and BMP with automatic EXIF orientation:
+| Media Player (Arc-Curved Floating Deck in Slate) | Image & PDF Viewer (Welcome, Drag-and-Drop & Inline Markup) |
+|---|---|
+| ![NeoDesk Media Player](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/media-player.png) | ![NeoDesk Image Viewer](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/image-viewer.png) |
 
-- `←` / `→`, `Space` / `Backspace`, scroll wheel: browse folder in natural order (`img2` before `img10`)
-- `F` or double-click: toggle fit-to-window vs 1:1 actual size
-- `+` / `−`, `Ctrl+Scroll`, touchpad pinch: zoom `5%` to `3200%` anchored under the cursor; drag to pan
-- `R` / `Shift+R`: rotate view without modifying the file
-- `E`: open in GIMP · `Ctrl+Enter`: reveal in File Explorer · `F11`: fullscreen
+- **Media Player:** Hardware-accelerated GTK 4 video & audio playback with a frosted-glass **arc-curved floating transport deck** and interactive seek scrubber positioned cleanly over the bottom Arc Burst dock, plus full slide-down App Menu support.
+- **Image & PDF Viewer:** Opens directly into a file-chooser & drag-and-drop welcome screen when launched without arguments, supporting PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, SVG, TIFF, BMP, and PDF with off-main-thread decoding, `5%`–`3200%` zoom, inline Markup & Crop, and slide-down App Menu controls.
+  - `←` / `→`, `Space` / `Backspace`, scroll wheel: browse folder in natural order (`img2` before `img10`)
+  - `F` or double-click: toggle fit-to-window vs 1:1 actual size · `R` / `Shift+R`: rotate · `M`: Markup & Crop · `E`: open in GIMP · `F11`: fullscreen
+
+Every applicable NeoDesk native app (**File Explorer, App Store, Notes, Calculator, Media Player, Image Viewer, Text Editor, Terminal, Camera**) publishes a native `com.canonical.dbusmenu` menu tree to the manual slide-down **App Menu Bar Tray**.
 
 ---
 

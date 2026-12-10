@@ -12,7 +12,7 @@ NeoDesk is available **both** as a **bootable standalone Arch-based OS ISO (NeoD
 
 Boot the ISO from your BIOS/UEFI boot menu for a **completely silent, zero-GRUB, zero-text** boot directly into the Sand Plymouth splash and the centered Sand frosted-glass GUI installer (`neodesk-installer`):
 
-1. **Step 1 · Storage:** Pick any disk or partition (live USB automatically excluded; destructive confirmation shown for existing data) and optionally toggle **CNSA 2.0 LUKS2 AES-256-XTS** disk encryption with an automatic **256-bit Recovery Key** saved `0600` to `~/Desktop/NeoDesk-Recovery-Key.txt`.
+1. **Step 1 · Storage:** Pick any disk or partition (live USB automatically excluded; destructive confirmation shown for existing data) — or expand **Advanced: Resize or Move Partition** to non-destructively shrink or shift an existing NTFS, ext2/3/4, or Btrfs partition with a live visual split bar, 4 GB safety headroom, and crash-safe `sfdisk --move-data` backup log. Optionally toggle **CNSA 2.0 LUKS2 AES-256-XTS** disk encryption with an automatic **256-bit Recovery Key** saved `0600` to `~/Desktop/NeoDesk-Recovery-Key.txt`.
 2. **Step 2 · Optional Software:** Base OS installation starts immediately in the background while you expand per-category dropdowns (`PC Gaming Suite`, `Productivity & Office`, `Creative Studio`, `Developer Tools`, `Web Browsers`) with individual checkboxes and per-category **Select All / Deselect All** installed in parallel.
 3. **Step 3 · Accounts:** Create your primary administrator, optionally add additional standard/administrator users (`+ Add User`), and toggle the optional sandboxed passwordless **Guest Account**.
 4. **Showcase & Ready:** Browse the interactive NeoDesk OS visual showcase while final packages finish, then reboot straight into NeoDesk OS via silent unified UEFI+BIOS Limine boot.
@@ -47,6 +47,14 @@ cd neodesk
 ```
 
 `install.sh` automatically builds and installs all **20 native binaries**, all **19 mandatory Arch packages**, Win11 icons, `greetd` + `cage`, systemd user presets, kernel `ntsync` + `binfmt_misc`, pro-audio realtime limits (`/etc/security/limits.d/98-neodesk-audio.conf`), and launches **First-Run Setup** (`neodesk setup`).
+
+---
+
+## Updating NeoDesk & System Packages
+
+Open **Settings → System updates** for one-click updates with zero manual terminal commands:
+- **Update NeoDesk now:** Checks official GitHub Releases (`RandyNorthrup/neodesk/releases/latest`), downloads the `.pkg.tar.zst` package + `SHA256SUMS`, verifies the exact 64-hex SHA-256 digest through `neodesk-helper`, installs via Polkit, and restarts resident user services.
+- **Install all system updates:** Runs a Polkit-authenticated system-wide Arch & NeoDesk upgrade directly in Settings (with an optional **Review updates in Terminal** mode for power users).
 
 ---
 
