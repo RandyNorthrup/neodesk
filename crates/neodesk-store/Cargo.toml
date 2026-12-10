@@ -12,6 +12,7 @@ glib.workspace = true
 gtk.workspace = true
 neodesk-core = { path = "../neodesk-core" }
 pango.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
