@@ -26,6 +26,9 @@ sudo
 openssh
 openssl
 flatpak
+gamescope
+gamemode
+mangohud
 mesa
 lib32-mesa
 vulkan-icd-loader

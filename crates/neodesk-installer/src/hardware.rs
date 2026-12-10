@@ -98,11 +98,12 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "gaming",
         title: "PC Gaming Suite",
-        summary: "Steam, Lutris, Prism Launcher, Discord, OBS Studio, MangoHud, GameMode, and emulators",
+        summary: "Steam, Lutris, Prism Launcher, Gamescope, MangoHud, GameMode, Discord, OBS Studio, and emulators",
         packages: &[
             "steam",
             "lutris",
             "prismlauncher",
+            "gamescope",
             "discord",
             "obs-studio",
             "mangohud",
@@ -115,6 +116,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
             AppOption { package: "steam", label: "Steam" },
             AppOption { package: "lutris", label: "Lutris" },
             AppOption { package: "prismlauncher", label: "Prism Launcher (Minecraft)" },
+            AppOption { package: "gamescope", label: "Gamescope Microcompositor" },
             AppOption { package: "discord", label: "Discord" },
             AppOption { package: "obs-studio", label: "OBS Studio" },
             AppOption { package: "mangohud", label: "MangoHud (FPS Overlay)" },

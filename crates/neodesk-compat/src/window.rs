@@ -19,8 +19,9 @@ use neodesk_core::{config, launching};
 
 use crate::{
     FileInspection, capability_badges, discover_games, inspect_file, install_windows_app, launch_installed_app,
-    list_installed_apps, uninstall_installed_app,
+    list_installed_apps, repair_installed_app, uninstall_installed_app,
 };
+use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec};
 
 const WINDOW_WIDTH: i32 = 640;
 const WINDOW_HEIGHT: i32 = 520;
@@ -321,6 +322,7 @@ fn build_manager_view(dirs: &XdgDirs) -> gtk::Box {
 
     stack.add_titled(&build_apps_tab(dirs), Some("apps"), "Applications");
     stack.add_titled(&build_games_tab(dirs), Some("games"), "Games");
+    stack.add_titled(&build_launchers_tab(dirs), Some("launchers"), "Launchers");
 
     outer.append(&switcher);
     outer.append(&stack);
@@ -364,6 +366,19 @@ fn build_apps_tab(dirs: &XdgDirs) -> gtk::ScrolledWindow {
                 let _ = launch_installed_app(&launch_dirs, &launch_id);
             });
 
+            let repair_btn = gtk::Button::builder()
+                .label("Repair")
+                .tooltip_text("Rebuilds the app runtime while keeping your downloaded games untouched")
+                .build();
+            let repair_dirs = dirs.clone();
+            let repair_app_id = app.app_id.clone();
+            repair_btn.connect_clicked(move |btn| {
+                if repair_installed_app(&repair_dirs, &repair_app_id).is_ok() {
+                    btn.set_label("Repaired");
+                    btn.set_sensitive(false);
+                }
+            });
+
             let remove_btn = gtk::Button::builder().label("Uninstall").css_classes(["compat-danger"]).build();
             let rem_dirs = dirs.clone();
             let rem_id = app.app_id.clone();
@@ -375,6 +390,7 @@ fn build_apps_tab(dirs: &XdgDirs) -> gtk::ScrolledWindow {
             });
 
             row.append(&launch_btn);
+            row.append(&repair_btn);
             row.append(&remove_btn);
             apps_box.append(&row);
         }
@@ -422,4 +438,74 @@ fn build_games_tab(dirs: &XdgDirs) -> gtk::ScrolledWindow {
         }
     }
     gtk::ScrolledWindow::builder().child(&games_box).vexpand(true).build()
+}
+
+fn launcher_binary_present(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+}
+
+fn launcher_is_ready(spec: &GameLauncherSpec, installed_ids: &[String]) -> bool {
+    if spec.native_binary.is_some_and(launcher_binary_present) {
+        return true;
+    }
+    installed_ids.iter().any(|id| id == spec.id)
+}
+
+fn build_launchers_tab(dirs: &XdgDirs) -> gtk::ScrolledWindow {
+    let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let installed_ids: Vec<String> = list_installed_apps(dirs).into_iter().map(|m| m.app_id).collect();
+    for spec in GAME_LAUNCHERS {
+        let row = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(10)
+            .css_classes(["compat-card"])
+            .build();
+        let info_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+        let ready = launcher_is_ready(spec, &installed_ids);
+        let status = if ready { "Ready" } else { "Available" };
+        info_col.append(&gtk::Label::builder().label(spec.name).halign(gtk::Align::Start).build());
+        info_col.append(
+            &gtk::Label::builder()
+                .label(format!("{} • {}", status, spec.tagline))
+                .halign(gtk::Align::Start)
+                .wrap(true)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+        row.append(&info_col);
+
+        let btn = if ready {
+            let b = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
+            let d = dirs.clone();
+            let bin = spec.native_binary;
+            let id = spec.id;
+            b.connect_clicked(move |_| {
+                if let Some(native) = bin {
+                    let argv = vec![native.to_owned()];
+                    let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+                } else {
+                    let _ = launch_installed_app(&d, id);
+                }
+            });
+            b
+        } else if spec.native_binary.is_some() || spec.flatpak_id.is_some() {
+            let b = gtk::Button::builder().label("Get in App Store").css_classes(["compat-primary"]).build();
+            b.connect_clicked(move |_| {
+                let argv = vec!["neodesk".to_owned(), "store".to_owned()];
+                let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+            });
+            b
+        } else {
+            let b = gtk::Button::builder().label("Download Installer").build();
+            let url = spec.official_url.to_owned();
+            b.connect_clicked(move |_| {
+                let argv = vec!["xdg-open".to_owned(), url.clone()];
+                let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+            });
+            b
+        };
+        row.append(&btn);
+        box_.append(&row);
+    }
+    gtk::ScrolledWindow::builder().child(&box_).vexpand(true).build()
 }

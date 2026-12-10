@@ -15,8 +15,9 @@ pub use neodesk_compat_core::ops::{
     FileInspection, capability_badges, discover_games, inspect_file, inspection_to_json, list_installed_apps,
 };
 use neodesk_compat_core::prefix::{
-    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_launch_env, kernel_has_ntsync, load_manifest,
-    prefix_dir, render_desktop_entry, render_registry_patch, sanitize_app_id, save_manifest, uninstall_app,
+    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_launch_env, ensure_isolated_library_link,
+    kernel_has_ntsync, load_manifest, prefix_dir, render_desktop_entry, render_registry_patch, repair_environment,
+    sanitize_app_id, save_manifest, uninstall_app,
 };
 use neodesk_compat_core::recipes;
 use neodesk_core::paths::XdgDirs;
@@ -41,7 +42,7 @@ pub fn install_windows_app(
     }
     let app_id = sanitize_app_id(clean_name);
     let pfx_root = prefix_dir(dirs, &app_id);
-    fs::create_dir_all(pfx_root.join("pfx")).map_err(|err| format!("create prefix: {err}"))?;
+    ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated app library: {err}"))?;
 
     // Copy executable payload into isolated prefix so deleting Downloads never breaks the app.
     let file_name = inspection.source_path.file_name().and_then(|n| n.to_str()).unwrap_or("app.exe");
@@ -155,6 +156,19 @@ fn sync_registry_if_needed(pfx: &std::path::Path, env: &HashMap<String, String>)
     if applied {
         let _ = fs::write(&stamp, b"ok\n");
     }
+}
+
+/// Non-destructively repair an installed app or game launcher's runtime while keeping its
+/// downloaded game files inside `library/` untouched.
+///
+/// # Errors
+/// Returns an error if the app does not exist or its runtime cannot be rebuilt.
+pub fn repair_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
+    let pfx = prefix_dir(dirs, app_id);
+    if !pfx.exists() {
+        return Err(format!("unknown installed app '{app_id}'"));
+    }
+    repair_environment(&pfx).map(|_| ()).map_err(|err| format!("repair '{app_id}' failed: {err}"))
 }
 
 /// Atomically uninstall an isolated Windows app (removes prefix, `.desktop`, and extracted icon).

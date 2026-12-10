@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use neodesk_core::paths::XdgDirs;
 
-use crate::games::{GameModeCapabilities, InstalledGame, parse_heroic_installed_json, scan_steamapps_dir};
+use crate::games::{GameModeCapabilities, InstalledGame, parse_heroic_installed_json, scan_all_steam_libraries};
 use crate::lnk;
 use crate::pe::{self, Architecture, ExtractedIcon, Subsystem};
 use crate::prefix::{AppManifest, load_manifest, prefixes_root, sanitize_app_id};
@@ -117,7 +117,8 @@ pub fn list_installed_apps(dirs: &XdgDirs) -> Vec<AppManifest> {
     apps
 }
 
-/// Discover installed Steam and Heroic games under standard XDG directories without polling.
+/// Discover installed Steam (across all secondary drives via `libraryfolders.vdf`) and Heroic
+/// (native + Flathub) games under standard XDG directories without polling.
 #[must_use]
 pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
     let mut games = Vec::new();
@@ -125,13 +126,16 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
         [dirs.data_home.join("Steam").join("steamapps"), dirs.home.join(".steam").join("steam").join("steamapps")]
     {
         if steamapps.is_dir() {
-            games.extend(scan_steamapps_dir(&steamapps));
+            games.extend(scan_all_steam_libraries(&steamapps));
             break;
         }
     }
+    let flatpak_heroic = dirs.home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic");
     for heroic_json in [
         dirs.config_home.join("heroic").join("legendaryConfig").join("legendary").join("installed.json"),
         dirs.config_home.join("heroic").join("gog_store").join("installed.json"),
+        flatpak_heroic.join("legendaryConfig").join("legendary").join("installed.json"),
+        flatpak_heroic.join("gog_store").join("installed.json"),
     ] {
         if let Ok(raw) = fs::read_to_string(&heroic_json) {
             games.extend(parse_heroic_installed_json(&raw));
