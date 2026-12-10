@@ -223,11 +223,11 @@ def test_native_viewer_markup_flag_opens_inline_editor(tmp_path: Path) -> None:
         assert wait_for(lambda: shell.process.poll() is not None)
 
 
-def test_native_viewer_without_files_prints_usage_and_exits(tmp_path: Path) -> None:
-    """Running neodesk-view with no files prints usage to stderr and exits 0."""
+def test_native_viewer_without_files_opens_welcome_screen_and_help_prints_usage(tmp_path: Path) -> None:
+    """Running neodesk-view with no files opens a welcome window with a file picker; --help prints usage."""
     with headless_sway(tmp_path) as session:
         proc = subprocess.run(  # noqa: S603 - our own native binary
-            [str(BINARY)],
+            [str(BINARY), "--help"],
             env=session.env,
             capture_output=True,
             text=True,
@@ -235,5 +235,21 @@ def test_native_viewer_without_files_prints_usage_and_exits(tmp_path: Path) -> N
             check=False,
         )
     assert proc.returncode == 0
-    assert "neodesk view FILE" in proc.stderr
-    assert proc.stdout == ""
+    assert "neodesk view FILE" in proc.stdout
+
+    with shell_driver.running(
+        tmp_path,
+        command=[str(BINARY)],
+        ready_line="\0never\0",
+        wait=False,
+        extra_env={"XDG_DATA_DIRS": "/usr/share"},
+    ) as shell:
+        assert wait_for(lambda: "Image Viewer" in _frame_titles(shell)), (
+            f"viewer never opened: {shell.output()[-1500:]}"
+        )
+        assert wait_for(lambda: any("Open an Image or PDF" in lbl for lbl in _labels(shell)))
+        shell.key("Escape")
+        assert wait_for(lambda: shell.process.poll() is not None)
+        assert shell.process.returncode == 0
+        complaints = [line for line in shell.output().splitlines() if COMPLAINT.search(line)]
+        assert not complaints, "GTK/GLib warnings from neodesk-view:\n" + "\n".join(complaints)

@@ -117,8 +117,9 @@ scale.player-scrub highlight {
   background: #b76e79;
 }
 scale.player-scrub slider {
-  min-width: 12px;
-  min-height: 12px;
+  min-width: 14px;
+  min-height: 14px;
+  margin: 0;
   border-radius: 999px;
   background: #f8ebe8;
   border: 2px solid #b76e79;

@@ -208,7 +208,6 @@ progressbar.store-rating-bar progress {
     background: rgba(18, 11, 14, 0.92);
     border: 1px solid rgba(224, 191, 184, 0.22);
     border-radius: 14px;
-    overflow: hidden;
 }
 .store-preview-caption {
     padding: 10px 12px;
@@ -1174,7 +1173,9 @@ impl StoreWindow {
 
         if let Some(prof) = profile {
             let sub = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-            sub.append(&gtk::Label::builder().label(prof.developer).xalign(0.0).css_classes(["store-dev-line"]).build());
+            sub.append(
+                &gtk::Label::builder().label(prof.developer).xalign(0.0).css_classes(["store-dev-line"]).build(),
+            );
             sub.append(
                 &gtk::Label::builder()
                     .label(format!(

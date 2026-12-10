@@ -686,6 +686,7 @@ fn build_graphic_preview_slide(
         .spacing(0)
         .width_request(310)
         .height_request(184)
+        .overflow(gtk::Overflow::Hidden)
         .css_classes(["store-preview-slide"])
         .build();
 
