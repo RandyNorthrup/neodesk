@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the signed [neodesk] Arch Linux Pacman repository containing `neodesk`,
-# `win11-icon-theme-neodesk`, `ost-bin`, and `xbox-cli`, with SHA-512 checksums
-# + optional GPG & NIST FIPS 204 ML-DSA-87 (OpenSSL 3.6+) post-quantum signatures.
+# `win11-icon-theme-neodesk`, and `ost-bin`, with SHA-512 checksums + optional
+# GPG & NIST FIPS 204 ML-DSA-87 (OpenSSL 3.6+) post-quantum signatures.
 #
 # Usage: packaging/repo/build-repo.sh [OUTPUT_DIR]
 set -euo pipefail
@@ -54,58 +54,10 @@ sed -i -e "s/^pkgver=.*/pkgver=${ost_ver}/" -e "s/^sha256sums_x86_64=.*/sha256su
 echo "==> Building ost-bin ($ost_ver) Arch package from upstream RandyNorthrup/ost..."
 (cd "$work/ost-bin" && makepkg --syncdeps --noconfirm)
 
-echo "==> Resolving latest xbox/cli release for xbox-cli..."
-xbox_meta="$(curl -fsSL https://api.github.com/repos/xbox/cli/releases/latest | python3 -c '
-import json, sys
-rel = json.load(sys.stdin)
-tag = rel.get("tag_name", "")
-digest = ""
-for asset in rel.get("assets", []):
-    if asset.get("name") == "xbox-linux-x64.zip":
-        digest = asset.get("digest", "")
-        break
-print(tag)
-print(digest.removeprefix("sha256:"))
-')"
-xbox_tag="$(printf '%s\n' "$xbox_meta" | sed -n '1p')"
-xbox_sha256="$(printf '%s\n' "$xbox_meta" | sed -n '2p')"
-if [[ ! "$xbox_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
-	echo "build-repo: unexpected xbox/cli release tag: '$xbox_tag'" >&2
-	exit 1
-fi
-if [[ ! "$xbox_sha256" =~ ^[0-9a-f]{64}$ ]]; then
-	echo "build-repo: missing or invalid SHA-256 digest for xbox-linux-x64.zip in xbox/cli $xbox_tag" >&2
-	exit 1
-fi
-xbox_ver="${xbox_tag#v}"
-mkdir -p "$work/xbox-cli"
-cat >"$work/xbox-cli/PKGBUILD" <<EOF
-pkgname=xbox-cli
-pkgver=${xbox_ver}
-pkgrel=1
-pkgdesc='Official Xbox CLI: build, release, and operate Xbox games from your terminal, scripts, and AI agents'
-arch=('x86_64')
-url='https://github.com/xbox/cli'
-license=('MIT')
-depends=('glibc' 'zlib' 'openssl')
-options=('!strip' '!debug')
-source_x86_64=("xbox-cli-\${pkgver}-linux-x64.zip::https://github.com/xbox/cli/releases/download/${xbox_tag}/xbox-linux-x64.zip")
-sha256sums_x86_64=('${xbox_sha256}')
-
-package() {
-	install -Dm755 xbox "\$pkgdir/usr/bin/xbox"
-	install -Dm644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
-	install -Dm644 NOTICE.md "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE.md"
-}
-EOF
-echo "==> Building xbox-cli ($xbox_ver) Arch package from upstream xbox/cli..."
-(cd "$work/xbox-cli" && makepkg --syncdeps --noconfirm)
-
 mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
-cp "$work"/xbox-cli/xbox-cli-*.pkg.tar.zst "$out_dir/"
 
 echo "==> Indexing [neodesk] Pacman repository database..."
 repo_args=()

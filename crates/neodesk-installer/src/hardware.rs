@@ -187,7 +187,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "devtools",
         title: "Developer Tools",
-        summary: "Git, GitHub CLI, Rust, Python/uv, Node.js, Go, Java, Docker, Zed, Code - OSS, Neovim, and Xbox CLI",
+        summary: "Git, GitHub CLI, Rust, Python/uv, Node.js, Go, Java, Docker, Zed, Code - OSS, Vim, Neovim, and Codex",
         packages: &[
             "git",
             "github-cli",
@@ -206,9 +206,10 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
             "podman",
             "zed",
             "code",
+            "vim",
             "neovim",
             "ghostty",
-            "xbox-cli",
+            "openai-codex",
         ],
         apps: &[
             AppOption { package: "git", label: "Git" },
@@ -228,9 +229,10 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
             AppOption { package: "podman", label: "Podman" },
             AppOption { package: "zed", label: "Zed Editor" },
             AppOption { package: "code", label: "Code - OSS (VS Code)" },
+            AppOption { package: "vim", label: "Vim" },
             AppOption { package: "neovim", label: "Neovim" },
             AppOption { package: "ghostty", label: "Ghostty Terminal" },
-            AppOption { package: "xbox-cli", label: "Xbox CLI" },
+            AppOption { package: "openai-codex", label: "OpenAI Codex CLI" },
         ],
     },
     AppBundle {
@@ -360,14 +362,14 @@ mod tests {
         let picked = BTreeSet::from([
             "steam".to_owned(),
             "ost-bin".to_owned(),
-            "xbox-cli".to_owned(),
+            "openai-codex".to_owned(),
             "zed".to_owned(),
             "not-a-curated-pkg".to_owned(),
         ]);
         let pkgs = collect_selected_packages(&picked);
-        assert_eq!(pkgs, vec!["ost-bin", "steam", "xbox-cli", "zed"]);
+        assert_eq!(pkgs, vec!["openai-codex", "ost-bin", "steam", "zed"]);
         assert!(packages_for_bundle("productivity").contains(&"ost-bin"));
-        assert!(packages_for_bundle("devtools").contains(&"xbox-cli"));
+        assert!(packages_for_bundle("devtools").contains(&"openai-codex"));
         for bundle in CURATED_BUNDLES {
             assert_eq!(
                 bundle.apps.len(),

@@ -436,6 +436,14 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "utilities-terminal-symbolic",
     },
     CuratedApp {
+        package: "vim",
+        title: "Vim",
+        summary: "Classic ubiquitous modal text editor for terminal power users",
+        category: Category::Development,
+        featured: false,
+        icon: "utilities-terminal-symbolic",
+    },
+    CuratedApp {
         package: "neovim",
         title: "Neovim",
         summary: "Hyperextensible modal text editor with Lua and LSP support",
@@ -492,11 +500,11 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "utilities-terminal-symbolic",
     },
     CuratedApp {
-        package: "xbox-cli",
-        title: "Xbox CLI",
-        summary: "Official Microsoft CLI to build, release, and operate Xbox games from your terminal",
+        package: "openai-codex",
+        title: "OpenAI Codex CLI",
+        summary: "Terminal coding agent from OpenAI for editing, testing, and shipping code",
         category: Category::Development,
-        featured: false,
+        featured: true,
         icon: "utilities-terminal-symbolic",
     },
     // Gaming
