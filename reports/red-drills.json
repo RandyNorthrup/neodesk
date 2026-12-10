@@ -7528,31 +7528,6 @@
       "seconds": 133.1,
       "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
     },
-    "greeter-sessions-skip-hidden-prioritize-hyprland": {
-      "name": "greeter-sessions-skip-hidden-prioritize-hyprland",
-      "claim": "neodesk-greeter skips Hidden=true desktop sessions and puts Hyprland first",
-      "path": "crates/neodesk-greeter/src/sessions.rs",
-      "command": [
-        "/usr/bin/cargo",
-        "test",
-        "-p",
-        "neodesk-greeter",
-        "--locked",
-        "--bin",
-        "neodesk-greeter",
-        "sessions::tests"
-      ],
-      "expected": "sessions_skip_hidden_and_prioritize_hyprland",
-      "baseline_exit": 0,
-      "mutated_sha256": "dcbe915b0f8398e74e9269165ce0977364d44fb61717786d62b3b110be3f2d75",
-      "mutated_exit": 101,
-      "observed": "sessions_skip_hidden_and_prioritize_hyprland",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 2.5,
-      "source_revision": "06bdd17a5665047364aea9e38a88a5582efe6ca5+uncommitted"
-    },
     "greeter-passwd-skips-system-accounts": {
       "name": "greeter-passwd-skips-system-accounts",
       "claim": "neodesk-greeter filters out system/nologin accounts from the user picker",
@@ -8543,6 +8518,31 @@
       "ok": true,
       "seconds": 56.2,
       "source_revision": "82f2174c9b97cba277cf8cd6ab98aaeefa99dcfe+uncommitted"
+    },
+    "greeter-sessions-skip-hidden-prioritize-neodesk": {
+      "name": "greeter-sessions-skip-hidden-prioritize-neodesk",
+      "claim": "neodesk-greeter skips Hidden=true desktop sessions and puts NeoDesk first",
+      "path": "crates/neodesk-greeter/src/sessions.rs",
+      "command": [
+        "/usr/bin/cargo",
+        "test",
+        "-p",
+        "neodesk-greeter",
+        "--locked",
+        "--bin",
+        "neodesk-greeter",
+        "sessions::tests"
+      ],
+      "expected": "sessions_skip_hidden_and_prioritize_neodesk",
+      "baseline_exit": 0,
+      "mutated_sha256": "0def1d5288d52561089022d6810b67224e29b15f3306c27d51c7a990a57b6079",
+      "mutated_exit": 101,
+      "observed": "sessions_skip_hidden_and_prioritize_neodesk",
+      "restored_exit": 0,
+      "restored_identical": true,
+      "ok": true,
+      "seconds": 190.3,
+      "source_revision": "7ed4db2de2df67cda41a0c2979e95b222eb3e522+uncommitted"
     }
   }
 }

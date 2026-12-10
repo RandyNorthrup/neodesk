@@ -3654,13 +3654,13 @@ DRILLS = [
         r"greetd_ipc_rejects_oversized_frame",
     ),
     Drill(
-        "greeter-sessions-skip-hidden-prioritize-hyprland",
-        "neodesk-greeter skips Hidden=true desktop sessions and puts Hyprland first",
+        "greeter-sessions-skip-hidden-prioritize-neodesk",
+        "neodesk-greeter skips Hidden=true desktop sessions and puts NeoDesk first",
         "crates/neodesk-greeter/src/sessions.rs",
         "    if hidden {\n        return None;\n    }",
         "    if false && hidden {\n        return None;\n    }",
         (CARGO, "test", "-p", "neodesk-greeter", "--locked", "--bin", "neodesk-greeter", "sessions::tests"),
-        r"sessions_skip_hidden_and_prioritize_hyprland",
+        r"sessions_skip_hidden_and_prioritize_neodesk",
     ),
     Drill(
         "greeter-passwd-skips-system-accounts",

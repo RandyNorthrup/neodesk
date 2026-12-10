@@ -285,9 +285,9 @@ impl GreeterWindow {
     fn selected_session(&self) -> SessionEntry {
         let idx = usize::try_from(self.session_drop.selected()).unwrap_or(0);
         self.sessions.get(idx).cloned().unwrap_or_else(|| SessionEntry {
-            name: "Hyprland".to_owned(),
-            cmd: vec!["Hyprland".to_owned()],
-            desktop_name: "hyprland".to_owned(),
+            name: "NeoDesk".to_owned(),
+            cmd: vec!["neodesk-comp".to_owned(), "--auto".to_owned()],
+            desktop_name: "neodesk".to_owned(),
         })
     }
 

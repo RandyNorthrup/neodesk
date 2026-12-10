@@ -23,7 +23,7 @@ pub struct GreeterConfig {
     pub theme: String,
     /// Optional wallpaper image path rendered behind the glass card.
     pub wallpaper: String,
-    /// Preferred session name (e.g. `"Hyprland"`).
+    /// Preferred session name (e.g. `"NeoDesk"`).
     pub default_session: String,
     /// Hide the user list and show a manual username entry instead.
     pub hide_users: bool,
@@ -36,7 +36,7 @@ impl Default for GreeterConfig {
         Self {
             theme: "rose-gold".to_owned(),
             wallpaper: String::new(),
-            default_session: "Hyprland".to_owned(),
+            default_session: "NeoDesk".to_owned(),
             hide_users: false,
             clock_24h: false,
         }
@@ -54,9 +54,9 @@ impl GreeterConfig {
 /// A launchable Wayland desktop session parsed from `.desktop` files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
-    /// Display name (`"Hyprland"`).
+    /// Display name (`"NeoDesk"`).
     pub name: String,
-    /// Parsed argv (`["Hyprland"]` or `["uwsm", "start", ...]`).
+    /// Parsed argv (`["neodesk-comp", "--auto"]`, `["Hyprland"]`, ...).
     pub cmd: Vec<String>,
     /// Session desktop identifier (file stem).
     pub desktop_name: String,
@@ -73,22 +73,32 @@ pub struct UserAccount {
     pub uid: u32,
 }
 
-/// Discover Wayland sessions from `/usr/share/wayland-sessions` (fallback: `Hyprland`).
+/// Discover Wayland sessions from `/usr/share/wayland-sessions` (fallback: `NeoDesk`).
 #[must_use]
 pub fn discover_system_sessions() -> Vec<SessionEntry> {
     let found = discover_sessions_in(Path::new(WAYLAND_SESSIONS_DIR));
     if found.is_empty() {
         vec![SessionEntry {
-            name: "Hyprland".to_owned(),
-            cmd: vec!["Hyprland".to_owned()],
-            desktop_name: "hyprland".to_owned(),
+            name: "NeoDesk".to_owned(),
+            cmd: vec!["neodesk-comp".to_owned(), "--auto".to_owned()],
+            desktop_name: "neodesk".to_owned(),
         }]
     } else {
         found
     }
 }
 
-/// Parse every `.desktop` file inside `dir`, skipping `Hidden=true`/`NoDisplay=true`, prioritizing Hyprland first.
+fn session_priority_rank(name: &str) -> u8 {
+    if name.eq_ignore_ascii_case("neodesk") {
+        0
+    } else if name.eq_ignore_ascii_case("hyprland") {
+        1
+    } else {
+        2
+    }
+}
+
+/// Parse every `.desktop` file inside `dir`, skipping `Hidden=true`/`NoDisplay=true`, prioritizing NeoDesk first.
 #[must_use]
 pub fn discover_sessions_in(dir: &Path) -> Vec<SessionEntry> {
     let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
@@ -108,9 +118,9 @@ pub fn discover_sessions_in(dir: &Path) -> Vec<SessionEntry> {
         }
     }
     sessions.sort_by(|a, b| {
-        let a_hypr = a.name.eq_ignore_ascii_case("hyprland");
-        let b_hypr = b.name.eq_ignore_ascii_case("hyprland");
-        b_hypr.cmp(&a_hypr).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        session_priority_rank(&a.name)
+            .cmp(&session_priority_rank(&b.name))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     sessions
 }
@@ -230,7 +240,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sessions_skip_hidden_and_prioritize_hyprland() {
+    fn sessions_skip_hidden_and_prioritize_neodesk() {
         let dir = tempfile::tempdir().expect("tempdir");
         fs::write(dir.path().join("sway.desktop"), "[Desktop Entry]\nName=Sway\nExec=sway\nType=Application\n")
             .expect("sway");
@@ -239,14 +249,21 @@ mod tests {
             "[Desktop Entry]\nName=Hyprland\nExec=start-hyprland --flag %u\nType=Application\n",
         )
         .expect("hypr");
+        fs::write(
+            dir.path().join("neodesk.desktop"),
+            "[Desktop Entry]\nName=NeoDesk\nExec=neodesk-comp --auto\nType=Application\n",
+        )
+        .expect("neodesk");
         fs::write(dir.path().join("hidden.desktop"), "[Desktop Entry]\nName=Hidden\nExec=bad\nHidden=true\n")
             .expect("hidden");
 
         let sessions = discover_sessions_in(dir.path());
-        assert_eq!(sessions.len(), 2);
-        assert_eq!(sessions[0].name, "Hyprland");
-        assert_eq!(sessions[0].cmd, vec!["start-hyprland", "--flag"]);
-        assert_eq!(sessions[1].name, "Sway");
+        assert_eq!(sessions.len(), 3);
+        assert_eq!(sessions[0].name, "NeoDesk");
+        assert_eq!(sessions[0].cmd, vec!["neodesk-comp", "--auto"]);
+        assert_eq!(sessions[1].name, "Hyprland");
+        assert_eq!(sessions[1].cmd, vec!["start-hyprland", "--flag"]);
+        assert_eq!(sessions[2].name, "Sway");
     }
 
     #[test]

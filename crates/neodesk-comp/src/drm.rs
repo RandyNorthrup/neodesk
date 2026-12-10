@@ -17,6 +17,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use neodesk_core::shortcuts::Modifiers;
@@ -487,6 +488,62 @@ fn register_drm_sources(
     Ok(())
 }
 
+/// Resident NeoDesk systemd user units started automatically when entering a bare-metal DRM session.
+pub const SESSION_USER_SERVICES: [&str; 4] =
+    ["neodesk-warm.service", "neodesk-bar.service", "neodesk-indexer.service", "neodesk-explorer.service"];
+
+/// Build the session environment key/value pairs exported to `systemd --user` and D-Bus activation
+/// when `neodesk-comp` runs as the primary bare-metal Wayland desktop session.
+#[must_use]
+pub fn session_env_pairs(
+    wayland_display: &str,
+    x11_display: Option<&str>,
+    control_socket: &Path,
+    events_socket: &Path,
+) -> Vec<(&'static str, String)> {
+    let mut pairs = vec![
+        ("WAYLAND_DISPLAY", wayland_display.to_owned()),
+        ("XDG_CURRENT_DESKTOP", "neodesk".to_owned()),
+        ("XDG_SESSION_TYPE", "wayland".to_owned()),
+        ("XDG_SESSION_DESKTOP", "neodesk".to_owned()),
+        ("NEODESK_COMP_SOCKET", control_socket.to_string_lossy().into_owned()),
+        ("NEODESK_COMP_EVENTS_SOCKET", events_socket.to_string_lossy().into_owned()),
+    ];
+    if let Some(disp) = x11_display.filter(|d| !d.is_empty()) {
+        pairs.push(("DISPLAY", disp.to_owned()));
+    }
+    pairs
+}
+
+fn export_env_pairs(pairs: &[(&'static str, String)]) {
+    let mut dbus = Command::new("dbus-update-activation-environment");
+    dbus.arg("--systemd");
+    for (k, v) in pairs {
+        dbus.arg(format!("{k}={v}"));
+    }
+    let _ = dbus.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+
+    let mut systemctl = Command::new("systemctl");
+    systemctl.args(["--user", "import-environment"]);
+    for (k, v) in pairs {
+        systemctl.arg(k);
+        systemctl.env(k, v);
+    }
+    let _ = systemctl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+
+fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
+    let pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
+    export_env_pairs(&pairs);
+
+    let mut start = Command::new("systemctl");
+    start.args(["--user", "--no-block", "start"]).args(SESSION_USER_SERVICES);
+    for (k, v) in &pairs {
+        start.env(k, v);
+    }
+    let _ = start.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+}
+
 /// Run `neodesk-comp` directly on bare-metal hardware (DRM/KMS + GBM + EGL + `libinput` + `libseat` + `udev`).
 ///
 /// # Errors
@@ -552,14 +609,22 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     )?;
 
     let _ = crate::xwayland::start_xwayland(&mut state);
+    start_bare_metal_session_services(&state.wayland_socket_name, &control_path, &events_path);
 
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
     }
 
+    let mut exported_x11_display: Option<String> = None;
     while !state.should_quit {
         let _ = display.dispatch_clients(&mut state);
         let _ = display.flush_clients();
+        if state.xwayland_display != exported_x11_display {
+            exported_x11_display.clone_from(&state.xwayland_display);
+            if let Some(disp) = &exported_x11_display {
+                export_env_pairs(&[("DISPLAY", disp.clone())]);
+            }
+        }
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
@@ -636,5 +701,23 @@ mod tests {
         let left = Rectangle::new((0, 0).into(), (1440, 900).into());
         let right = Rectangle::new((1440, 0).into(), (2560, 1440).into());
         assert_eq!(combined_output_bounds(&[left, right]), Rectangle::new((0, 0).into(), (4000, 1440).into()));
+    }
+
+    #[test]
+    fn session_env_pairs_exports_neodesk_wayland_and_optional_x11_display() {
+        let ctrl = Path::new("/run/user/1000/neodesk-comp.sock");
+        let ev = Path::new("/run/user/1000/neodesk-comp.events.sock");
+        let base = session_env_pairs("wayland-1", None, ctrl, ev);
+        assert!(base.contains(&("WAYLAND_DISPLAY", "wayland-1".to_owned())));
+        assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk".to_owned())));
+        assert!(base.contains(&("XDG_SESSION_TYPE", "wayland".to_owned())));
+        assert!(base.contains(&("NEODESK_COMP_SOCKET", ctrl.display().to_string())));
+        assert!(base.contains(&("NEODESK_COMP_EVENTS_SOCKET", ev.display().to_string())));
+        assert!(!base.iter().any(|(k, _)| *k == "DISPLAY"));
+
+        let with_x11 = session_env_pairs("wayland-1", Some(":0"), ctrl, ev);
+        assert!(with_x11.contains(&("DISPLAY", ":0".to_owned())));
+        assert_eq!(SESSION_USER_SERVICES.len(), 4);
+        assert!(SESSION_USER_SERVICES.contains(&"neodesk-bar.service"));
     }
 }
