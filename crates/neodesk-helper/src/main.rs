@@ -633,6 +633,67 @@ fn sched_mode(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> 
     Ok(())
 }
 
+/// Maximum size accepted for a verified local NeoDesk update package (`256 MiB`).
+const MAX_LOCAL_PKG_BYTES: u64 = 256 * 1024 * 1024;
+const SHA256SUM: &str = "/usr/bin/sha256sum";
+
+fn valid_sha256_hex(hex: &str) -> bool {
+    hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), HelperError> {
+    let out = Command::new(SHA256SUM)
+        .arg("--")
+        .arg(path)
+        .output()
+        .map_err(|err| HelperError::Failed(format!("could not run sha256sum: {err}")))?;
+    if !out.status.success() {
+        return Err(HelperError::Failed("sha256sum failed while verifying update package".to_owned()));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let actual = stdout.split_whitespace().next().unwrap_or_default().trim().to_ascii_lowercase();
+    if actual != expected_hex {
+        return Err(HelperError::Refused(format!(
+            "SHA-256 digest mismatch for {} (expected {expected_hex}, got {actual})",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Upgrade all installed Arch Linux and NeoDesk packages in a single Polkit-authenticated transaction.
+fn system_upgrade(env: &mut Environment<'_>) -> i32 {
+    (env.run)(&[PACMAN, "-Syu", "--noconfirm"])
+}
+
+/// Install a locally downloaded `neodesk-*.pkg.tar.zst` package ONLY after verifying its exact SHA-256 digest.
+fn install_verified_package(
+    path_text: &str,
+    expected_sha256: &str,
+    env: &mut Environment<'_>,
+) -> Result<i32, HelperError> {
+    if !valid_sha256_hex(expected_sha256) {
+        return Err(HelperError::Refused("expected SHA-256 must be 64 lowercase hex characters".to_owned()));
+    }
+    let path = Path::new(path_text);
+    if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(HelperError::Refused("update package path must be an absolute normalized path".to_owned()));
+    }
+    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    if !fname.starts_with("neodesk-") || !fname.ends_with(".pkg.tar.zst") {
+        return Err(HelperError::Refused(format!(
+            "'{fname}' is not a NeoDesk Arch package (expected neodesk-*.pkg.tar.zst)"
+        )));
+    }
+    let meta = fs::symlink_metadata(path)
+        .map_err(|err| HelperError::Refused(format!("update package '{}' is not readable: {err}", path.display())))?;
+    if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_LOCAL_PKG_BYTES {
+        return Err(HelperError::Refused("update package must be a non-empty regular file (no symlinks)".to_owned()));
+    }
+    verify_file_sha256(path, expected_sha256)?;
+    Ok((env.run)(&[PACMAN, "-U", "--noconfirm", "--", path_text]))
+}
+
 /// Install every mandatory official Arch package required for a complete NeoDesk desktop environment in a
 /// single atomic `pacman -S --noconfirm --needed` transaction (hardcoded allow-list; zero user arguments).
 fn install_system_components(env: &mut Environment<'_>) -> i32 {
@@ -646,6 +707,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
     match words.as_slice() {
         ["install-package", name] => Ok(if install_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["install-system-components"] => Ok(if install_system_components(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
+        ["system-upgrade"] => Ok(if system_upgrade(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
+        ["install-verified-package", path, sha256] => {
+            Ok(if install_verified_package(path, sha256, env)? == 0 { EXIT_OK } else { EXIT_FAILED })
+        }
         ["remove-package", name] => Ok(if remove_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["sddm-theme", from_key, to_key] => {
             sddm_theme(from_key, to_key, env)?;
@@ -937,5 +1002,57 @@ mod tests {
         );
         assert_eq!(run_with(&words(&["service", "stop", "greetd.service"]), &mut env), EXIT_REFUSED);
         assert_eq!(run_with(&words(&["remove-package", "greetd"]), &mut env), EXIT_REFUSED);
+    }
+
+    #[test]
+    fn system_upgrade_and_verified_package_enforce_sha256_and_filename_guards() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pkg = dir.path().join("neodesk-0.2.0-1-x86_64.pkg.tar.zst");
+        fs::write(&pkg, b"synthetic-neodesk-package-payload").expect("write pkg");
+        let real_sum =
+            String::from_utf8(Command::new(SHA256SUM).arg("--").arg(&pkg).output().expect("sha256sum").stdout)
+                .expect("utf8")
+                .split_whitespace()
+                .next()
+                .expect("hex")
+                .to_owned();
+
+        let seen = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+        let mut run = |argv: &[&str]| {
+            seen.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        // system-upgrade runs pacman -Syu --noconfirm.
+        assert_eq!(run_with(&words(&["system-upgrade"]), &mut env), EXIT_OK);
+        assert_eq!(seen.borrow().last().expect("ran"), &vec![PACMAN, "-Syu", "--noconfirm"]);
+
+        // Refuses wrong filename, bad hex length, and mismatched digest.
+        let other = dir.path().join("evil-1.0.0.pkg.tar.zst");
+        fs::write(&other, b"x").expect("write other");
+        assert_eq!(
+            run_with(&words(&["install-verified-package", &other.to_string_lossy(), &real_sum]), &mut env),
+            EXIT_REFUSED
+        );
+        assert_eq!(
+            run_with(&words(&["install-verified-package", &pkg.to_string_lossy(), "not-hex"]), &mut env),
+            EXIT_REFUSED
+        );
+        let wrong_sum = "0".repeat(64);
+        assert_eq!(
+            run_with(&words(&["install-verified-package", &pkg.to_string_lossy(), &wrong_sum]), &mut env),
+            EXIT_REFUSED
+        );
+
+        // Accepts matching SHA-256 and runs pacman -U --noconfirm.
+        assert_eq!(
+            run_with(&words(&["install-verified-package", &pkg.to_string_lossy(), &real_sum]), &mut env),
+            EXIT_OK
+        );
+        assert_eq!(
+            seen.borrow().last().expect("ran"),
+            &vec![PACMAN, "-U", "--noconfirm", "--", &pkg.to_string_lossy()]
+        );
     }
 }
