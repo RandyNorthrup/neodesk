@@ -100,54 +100,46 @@ window.neodesk-player headerbar togglebutton:checked {
 .player-audio-icon { color: #d4949f; }
 .player-audio-title { font-size: 16pt; font-weight: 700; color: #f8ebe8; }
 .player-audio-meta { font-size: 10pt; color: rgba(224, 191, 184, 0.72); }
-.player-deck-arc {
-  background: linear-gradient(175deg, rgba(36, 20, 25, 0.90), rgba(16, 9, 12, 0.94));
-  border: 1px solid rgba(183, 110, 121, 0.36);
-  border-radius: 34px 34px 22px 22px;
-  padding: 10px 22px 12px 22px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+.player-deck-wrap {
+  background: transparent;
 }
-scale.player-scrub trough {
-  min-height: 5px;
-  border-radius: 999px;
-  background: rgba(224, 191, 184, 0.16);
+.player-deck {
+  background: transparent;
+  padding: 0 18px 10px 18px;
 }
-scale.player-scrub highlight {
-  border-radius: 999px;
-  background: #b76e79;
-}
-scale.player-scrub slider {
-  min-width: 14px;
-  min-height: 14px;
-  margin: 0;
-  border-radius: 999px;
-  background: #f8ebe8;
-  border: 2px solid #b76e79;
-}
-button.player-transport {
+button.player-transport,
+togglebutton.player-transport {
   background: rgba(255, 255, 255, 0.06);
   color: #f4ded9;
-  border: 1px solid rgba(224, 191, 184, 0.18);
+  border: 1px solid rgba(224, 191, 184, 0.16);
   border-radius: 999px;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 34px;
+  min-height: 34px;
   padding: 0 10px;
   box-shadow: none;
 }
-button.player-transport:hover { background: rgba(224, 191, 184, 0.16); }
-button.player-transport.arc-outer { margin-top: 12px; }
-button.player-transport.arc-mid { margin-top: 5px; }
+button.player-transport:hover,
+togglebutton.player-transport:hover { background: rgba(224, 191, 184, 0.16); }
+togglebutton.player-transport:checked {
+  background: rgba(183, 110, 121, 0.42);
+  border-color: #d4949f;
+}
+button.player-transport.arch-shoulder { margin-bottom: 12px; }
+button.player-transport.arch-mid { margin-bottom: 34px; }
 button.player-transport.primary-play {
   background: #b76e79;
   color: #1a0f12;
   border-color: #b76e79;
-  min-width: 46px;
-  min-height: 46px;
-  margin-bottom: 8px;
+  min-width: 42px;
+  min-height: 42px;
+}
+.player-deck button.player-transport.primary-play {
+  margin-bottom: 46px;
 }
 button.player-transport.primary-play:hover { background: #c98591; }
 button.player-transport:disabled { opacity: 0.35; }
-.player-time { font-size: 9pt; color: rgba(224, 191, 184, 0.78); font-feature-settings: "tnum"; }
+.player-time { font-size: 9.5pt; color: rgba(224, 191, 184, 0.78); font-feature-settings: "tnum"; margin-bottom: 6px; }
+.player-mute-wing { margin-bottom: 2px; }
 "#;
 
 /// Install the recoloured NeoDesk Media Player stylesheet on `display`.
@@ -181,8 +173,6 @@ pub struct PlayerWindow {
     mute_btn: gtk::ToggleButton,
     loop_btn: gtk::ToggleButton,
     time_label: gtk::Label,
-    scrubber: gtk::Scale,
-    updating_scrub: Cell<bool>,
     playlist: RefCell<Vec<PathBuf>>,
     index: Cell<usize>,
     media: RefCell<Option<gtk::MediaFile>>,
@@ -249,10 +239,8 @@ impl PlayerWindow {
         let empty_page = build_empty_state(&open_btn);
         stack.add_named(&empty_page, Some(PAGE_EMPTY));
 
-        let (deck, prev_btn, play_btn, next_btn, seek_back, seek_fwd, mute_btn, time_label, scrubber) = build_deck();
+        let (deck, prev_btn, play_btn, next_btn, seek_back, seek_fwd, mute_btn, time_label) = build_deck();
 
-        // Float the arc-shaped frosted-glass transport capsule gracefully above the bottom dock crest
-        // so playback controls mirror NeoDesk's Arc Burst dock and are never obscured by it.
         let overlay = gtk::Overlay::builder().child(&stack).hexpand(true).vexpand(true).build();
         overlay.add_overlay(&deck);
         window.set_child(Some(&overlay));
@@ -271,8 +259,6 @@ impl PlayerWindow {
             mute_btn,
             loop_btn,
             time_label,
-            scrubber,
-            updating_scrub: Cell::new(false),
             playlist: RefCell::new(Vec::new()),
             index: Cell::new(0),
             media: RefCell::new(None),
@@ -380,26 +366,6 @@ impl PlayerWindow {
         });
         self.window.add_controller(keys);
 
-        let w = Rc::downgrade(self);
-        self.scrubber.connect_value_changed(move |sc| {
-            let Some(this) = w.upgrade() else { return };
-            if this.updating_scrub.get() {
-                return;
-            }
-            if let Some(mf) = this.media.borrow().as_ref() {
-                let dur = mf.duration();
-                if dur > 0 {
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        clippy::cast_possible_truncation,
-                        reason = "seek position fraction"
-                    )]
-                    let target = ((dur as f64) * sc.value().clamp(0.0, 1.0)) as i64;
-                    mf.seek(target);
-                }
-            }
-        });
-
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
             keep.stop_current();
@@ -435,20 +401,18 @@ impl PlayerWindow {
         self.menu_reg.replace(reg);
     }
 
-    fn wire_responsive(&self, deck: &gtk::Box, audio_page: &gtk::Box) {
-        let deck_ref = deck.clone();
+    fn wire_responsive(&self, deck: &gtk::Overlay, audio_page: &gtk::Box) {
+        let _ = deck;
         let audio_ref = audio_page.clone();
         let prev = Cell::new((0_i32, 0_i32));
         self.window.connect_realize(move |win| {
             if let Some(surface) = win.surface() {
-                let d = deck_ref.clone();
                 let a = audio_ref.clone();
                 let p = prev.clone();
                 surface.connect_layout(move |_, w, h| {
                     if w > 0 && h > 0 && p.get() != (w, h) {
                         p.set((w, h));
                         let compact = matches!(WidthTier::for_width(w), WidthTier::Compact) || h < 480;
-                        d.set_margin_bottom(if compact { 16 } else { 72 });
                         let pad = if compact { 12 } else { 32 };
                         a.set_margin_start(pad);
                         a.set_margin_end(pad);
@@ -590,13 +554,6 @@ impl PlayerWindow {
         let pos = playlist::format_time_us(pos_us);
         let dur = playlist::format_time_us(dur_us);
         self.time_label.set_text(&format!("{pos} / {dur}"));
-        if dur_us > 0 {
-            #[expect(clippy::cast_precision_loss, reason = "scrubber ratio")]
-            let frac = (pos_us as f64 / dur_us as f64).clamp(0.0, 1.0);
-            self.updating_scrub.set(true);
-            self.scrubber.set_value(frac);
-            self.updating_scrub.set(false);
-        }
     }
 
     fn toggle_play(&self) {
@@ -757,64 +714,141 @@ fn build_empty_state(header_open_btn: &gtk::Button) -> gtk::Box {
     box_
 }
 
-#[allow(clippy::type_complexity)] // fixed tuple of arc-curved transport deck controls
-fn build_deck() -> (
-    gtk::Box,
-    gtk::Button,
-    gtk::Button,
-    gtk::Button,
-    gtk::Button,
-    gtk::Button,
-    gtk::ToggleButton,
-    gtk::Label,
-    gtk::Scale,
-) {
-    let deck = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .halign(gtk::Align::Center)
+struct DeckPalette {
+    top: (f64, f64, f64),
+    bottom: (f64, f64, f64),
+    border: (f64, f64, f64),
+}
+
+fn rgb_unit(rgb: theme_model::Rgb) -> (f64, f64, f64) {
+    (f64::from(rgb.r) / 255.0, f64::from(rgb.g) / 255.0, f64::from(rgb.b) / 255.0)
+}
+
+fn active_deck_palette() -> DeckPalette {
+    let theme_name = paths::resolve()
+        .ok()
+        .and_then(|dirs| config::load(&dirs.config_file()).ok())
+        .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
+    if let Ok(theme) = theme_model::builtin(&theme_name) {
+        return DeckPalette { top: rgb_unit(theme.base), bottom: rgb_unit(theme.bg), border: rgb_unit(theme.accent) };
+    }
+    DeckPalette { top: (0.12, 0.07, 0.09), bottom: (0.06, 0.03, 0.04), border: (0.72, 0.43, 0.47) }
+}
+
+fn draw_arched_deck_bg(cr: &gtk::cairo::Context, width: i32, height: i32) {
+    let w = f64::from(width);
+    let h = f64::from(height);
+    if w <= 1.0 || h <= 1.0 {
+        return;
+    }
+    let wing_h = 56.0_f64.min(h * 0.56);
+    let lift = (h - wing_h - 4.0).clamp(0.0, 50.0);
+    let half_span = (w * 0.28).clamp(130.0, 210.0);
+    let cx = w * 0.5;
+    let x0 = (cx - half_span).max(0.0);
+    let x1 = (cx + half_span).min(w);
+    let top_flat = h - wing_h;
+    let top_apex = top_flat - lift;
+    let bot_apex = h - lift;
+    let cp = (x1 - x0) * 0.22;
+
+    let pal = active_deck_palette();
+    let (tr, tg, tb) = pal.top;
+    let (br, bg, bb) = pal.bottom;
+    let (ar, ag, ab) = pal.border;
+
+    // Closed full-width band whose center smoothly arches up over the bottom-center dock orb.
+    cr.new_path();
+    cr.move_to(0.0, top_flat);
+    cr.line_to(x0, top_flat);
+    cr.curve_to(x0 + cp, top_flat, cx - cp, top_apex, cx, top_apex);
+    cr.curve_to(cx + cp, top_apex, x1 - cp, top_flat, x1, top_flat);
+    cr.line_to(w, top_flat);
+    cr.line_to(w, h);
+    cr.line_to(x1, h);
+    cr.curve_to(x1 - cp, h, cx + cp, bot_apex, cx, bot_apex);
+    cr.curve_to(cx - cp, bot_apex, x0 + cp, h, x0, h);
+    cr.line_to(0.0, h);
+    cr.close_path();
+
+    let grad = gtk::cairo::LinearGradient::new(0.0, top_apex, 0.0, h);
+    grad.add_color_stop_rgba(0.0, tr, tg, tb, 0.94);
+    grad.add_color_stop_rgba(1.0, br, bg, bb, 0.97);
+    let _ = cr.set_source(&grad);
+    let _ = cr.fill();
+
+    // Crisp hairline accent border tracing the top wing + smooth center arch.
+    cr.new_path();
+    cr.move_to(0.0, top_flat + 0.5);
+    cr.line_to(x0, top_flat + 0.5);
+    cr.curve_to(x0 + cp, top_flat + 0.5, cx - cp, top_apex + 0.5, cx, top_apex + 0.5);
+    cr.curve_to(cx + cp, top_apex + 0.5, x1 - cp, top_flat + 0.5, x1, top_flat + 0.5);
+    cr.line_to(w, top_flat + 0.5);
+    cr.set_source_rgba(ar, ag, ab, 0.36);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+
+    // Subtle inner rim under the center arch above the dock launcher orb.
+    cr.new_path();
+    cr.move_to(x0, h - 0.5);
+    cr.curve_to(x0 + cp, h - 0.5, cx - cp, bot_apex - 0.5, cx, bot_apex - 0.5);
+    cr.curve_to(cx + cp, bot_apex - 0.5, x1 - cp, h - 0.5, x1, h - 0.5);
+    cr.set_source_rgba(ar, ag, ab, 0.24);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+}
+
+#[allow(clippy::type_complexity)] // fixed tuple of full-width arched transport deck controls
+fn build_deck()
+-> (gtk::Overlay, gtk::Button, gtk::Button, gtk::Button, gtk::Button, gtk::Button, gtk::ToggleButton, gtk::Label) {
+    let wrap = gtk::Overlay::builder()
+        .halign(gtk::Align::Fill)
         .valign(gtk::Align::End)
-        .margin_bottom(72)
-        .width_request(440)
-        .css_classes(["player-deck-arc"])
+        .hexpand(true)
+        .height_request(112)
+        .css_classes(["player-deck-wrap"])
         .build();
 
-    let scrub_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    let time = gtk::Label::builder().label("0:00 / 0:00").css_classes(["player-time"]).build();
-    let scrubber = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.005);
-    scrubber.set_draw_value(false);
-    scrubber.set_hexpand(true);
-    scrubber.add_css_class("player-scrub");
-    scrubber.update_property(&[gtk::accessible::Property::Label("Playback Position")]);
-    scrub_row.append(&scrubber);
-    scrub_row.append(&time);
+    let backdrop = gtk::DrawingArea::builder().hexpand(true).vexpand(true).can_target(false).build();
+    backdrop.set_draw_func(|_, cr, w, h| draw_arched_deck_bg(cr, w, h));
+    wrap.set_child(Some(&backdrop));
+
+    let deck = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(12)
+        .halign(gtk::Align::Fill)
+        .valign(gtk::Align::End)
+        .hexpand(true)
+        .css_classes(["player-deck"])
+        .build();
 
     let controls = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
+        .spacing(14)
         .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .hexpand(true)
         .build();
     let prev = gtk::Button::builder()
         .icon_name("media-skip-backward-symbolic")
         .tooltip_text("Previous")
-        .valign(gtk::Align::Center)
-        .css_classes(["player-transport", "arc-outer"])
+        .valign(gtk::Align::End)
+        .css_classes(["player-transport", "arch-shoulder"])
         .build();
     prev.update_property(&[gtk::accessible::Property::Label("Previous Track")]);
 
     let seek_back = gtk::Button::builder()
         .icon_name("media-seek-backward-symbolic")
         .tooltip_text("Seek Back 5s")
-        .valign(gtk::Align::Center)
-        .css_classes(["player-transport", "arc-mid"])
+        .valign(gtk::Align::End)
+        .css_classes(["player-transport", "arch-mid"])
         .build();
     seek_back.update_property(&[gtk::accessible::Property::Label("Seek Backward")]);
 
     let play = gtk::Button::builder()
         .icon_name("media-playback-start-symbolic")
         .tooltip_text("Play (Space)")
-        .valign(gtk::Align::Center)
+        .valign(gtk::Align::End)
         .css_classes(["player-transport", "primary-play"])
         .build();
     play.update_property(&[gtk::accessible::Property::Label("Play")]);
@@ -822,35 +856,35 @@ fn build_deck() -> (
     let seek_fwd = gtk::Button::builder()
         .icon_name("media-seek-forward-symbolic")
         .tooltip_text("Seek Forward 5s")
-        .valign(gtk::Align::Center)
-        .css_classes(["player-transport", "arc-mid"])
+        .valign(gtk::Align::End)
+        .css_classes(["player-transport", "arch-mid"])
         .build();
     seek_fwd.update_property(&[gtk::accessible::Property::Label("Seek Forward")]);
 
     let next = gtk::Button::builder()
         .icon_name("media-skip-forward-symbolic")
         .tooltip_text("Next")
-        .valign(gtk::Align::Center)
-        .css_classes(["player-transport", "arc-outer"])
+        .valign(gtk::Align::End)
+        .css_classes(["player-transport", "arch-shoulder"])
         .build();
     next.update_property(&[gtk::accessible::Property::Label("Next Track")]);
 
     let mute = gtk::ToggleButton::builder()
         .icon_name("audio-volume-high-symbolic")
         .tooltip_text("Mute (M)")
-        .valign(gtk::Align::Center)
-        .css_classes(["player-transport", "arc-outer"])
+        .valign(gtk::Align::End)
+        .css_classes(["player-transport", "player-mute-wing"])
         .build();
     mute.update_property(&[gtk::accessible::Property::Label("Mute")]);
 
-    controls.append(&prev);
-    controls.append(&seek_back);
-    controls.append(&play);
-    controls.append(&seek_fwd);
-    controls.append(&next);
-    controls.append(&mute);
+    let time = gtk::Label::builder().label("0:00 / 0:00").valign(gtk::Align::End).css_classes(["player-time"]).build();
 
-    deck.append(&scrub_row);
+    for w in [&prev, &seek_back, &play, &seek_fwd, &next] {
+        controls.append(w);
+    }
+    deck.append(&time);
     deck.append(&controls);
-    (deck, prev, play, next, seek_back, seek_fwd, mute, time, scrubber)
+    deck.append(&mute);
+    wrap.add_overlay(&deck);
+    (wrap, prev, play, next, seek_back, seek_fwd, mute, time)
 }

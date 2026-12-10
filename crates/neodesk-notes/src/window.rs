@@ -91,7 +91,8 @@ window.notes-app button.danger-btn:hover { background: rgba(232, 115, 124, 0.25)
 .notes-section-header { font-size: 8.5pt; font-weight: bold; letter-spacing: 0.08em; color: rgba(224, 191, 184, 0.55);
                         padding: 8px 10px 4px 10px; }
 .folder-row, .note-row { border-radius: 9px; padding: 7px 10px; margin: 2px 4px; background: transparent;
-                         border: 1px solid transparent; }
+                         color: #f5e0dc; border: 1px solid transparent; }
+.folder-row label, .folder-row image { color: #f5e0dc; }
 .folder-row:hover, .note-row:hover { background: rgba(224, 191, 184, 0.08); }
 .folder-row.selected, .note-row.selected { background: rgba(183, 110, 121, 0.28);
                                            border-color: rgba(183, 110, 121, 0.45); }
