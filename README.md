@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/banner.png" alt="NeoDesk — Native Rust & GTK 4 Glass Desktop for Hyprland" width="100%">
+  <img src="docs/media/banner.png" alt="NeoDesk OS — Native Rust & GTK 4 Frosted-Glass Wayland Desktop" width="100%">
 </p>
 
 <h1 align="center">NeoDesk</h1>
@@ -17,7 +17,7 @@
   <a href="https://securityscorecards.dev/viewer/?uri=github.com/RandyNorthrup/neodesk"><img src="https://img.shields.io/ossf-scorecard/github.com/RandyNorthrup/neodesk?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/OSS-Open%20Source%20MIT-2ea44f?style=flat-square" alt="Open Source MIT"></a>
   <img src="https://img.shields.io/badge/Rust-Pure%20Native%20GTK%204-dea584?style=flat-square&logo=rust&logoColor=white" alt="Pure Native Rust + GTK 4">
-  <img src="https://img.shields.io/badge/Wayland-Hyprland%20%7C%20Arch%20Linux-1793d1?style=flat-square&logo=archlinux&logoColor=white" alt="Arch Linux & Hyprland">
+  <img src="https://img.shields.io/badge/Wayland-neodesk--comp%20%7C%20Arch%20Linux-1793d1?style=flat-square&logo=archlinux&logoColor=white" alt="NeoDesk Wayland & Arch Linux">
   <a href="https://github.com/sponsors/RandyNorthrup"><img src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://www.paypal.com/donate/?hosted_button_id=Q9VC7B42R7K82"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=flat-square&logo=paypal&logoColor=white" alt="Donate via PayPal"></a>
 </p>
@@ -94,8 +94,8 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/media/settings-appearance.png" alt="NeoDesk Settings (22 Pages)" width="100%"><br>
-      <sub><strong>22-Page Settings App</strong> — 5 dark-glass themes, blur &amp; contrast controls</sub>
+      <img src="docs/media/settings-updates.png" alt="NeoDesk Settings — One-Click System Updates" width="100%"><br>
+      <sub><strong>One-Click System Updates</strong> — SHA-256 verified NeoDesk releases &amp; Polkit upgrades</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/media/file-explorer.png" alt="NeoDesk Dual-Pane File Explorer" width="100%"><br>

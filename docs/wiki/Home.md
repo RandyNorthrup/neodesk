@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/banner.png" alt="NeoDesk — Native Rust & GTK 4 Glass Desktop for Hyprland" width="100%">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/banner.png" alt="NeoDesk OS — Native Rust & GTK 4 Frosted-Glass Wayland Desktop" width="100%">
 </p>
 
 # Welcome to the NeoDesk Wiki

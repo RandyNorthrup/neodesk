@@ -52,6 +52,10 @@ cd neodesk
 
 ## Updating NeoDesk & System Packages
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/settings-updates.png" alt="NeoDesk Settings — System Updates" width="88%">
+</p>
+
 Open **Settings → System updates** for one-click updates with zero manual terminal commands:
 - **Update NeoDesk now:** Checks official GitHub Releases (`RandyNorthrup/neodesk/releases/latest`), downloads the `.pkg.tar.zst` package + `SHA256SUMS`, verifies the exact 64-hex SHA-256 digest through `neodesk-helper`, installs via Polkit, and restarts resident user services.
 - **Install all system updates:** Runs a Polkit-authenticated system-wide Arch & NeoDesk upgrade directly in Settings (with an optional **Review updates in Terminal** mode for power users).

@@ -16,7 +16,7 @@ Install desktop installers and launch your unified **Steam** and **Heroic** game
 
 ## App Store (`neodesk store`)
 
-An Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, authentic full-color OEM icons, rich developer descriptions, horizontal **Graphic Preview** galleries, **Ratings & Reviews**, universal slide-down App Menu integration, zero-idle-CPU event dispatch, and one-click Polkit package installs across official Arch Linux repositories.
+An Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, authentic full-color OEM icons, rich developer descriptions, horizontal **Graphic Preview** galleries, **Ratings & Reviews**, universal slide-down App Menu integration, zero-idle-CPU event dispatch, and one-click installs across **Arch Official Repos** (`core`/`extra`/`multilib`/`[neodesk]`, including dynamic **OST**), **Flathub** (`flatpak --user`, automatic remote bootstrap — Brave, Slack, Zoom, Heroic Games Launcher, Bottles, Postman, PyCharm), and **Official Vendor Direct** (SHA-256 / SHA-512 verified HTTPS manifests for **Claude Code**, **Antigravity CLI**, **Cursor**, and **Visual Studio Code** — zero pinned versions).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store.png" alt="NeoDesk App Store" width="88%">
