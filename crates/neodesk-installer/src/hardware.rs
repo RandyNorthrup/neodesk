@@ -69,50 +69,93 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
     pkgs.into_iter().collect()
 }
 
-/// One optional curated software bundle offered in parallel during OS installation.
+/// One individually selectable optional application inside a curated category.
+#[derive(Debug, Clone, Copy)]
+pub struct AppOption {
+    /// Official Arch package name installed into the target OS.
+    pub package: &'static str,
+    /// Human-readable label shown next to the checkbox.
+    pub label: &'static str,
+}
+
+/// One optional curated software category offered in parallel during OS installation.
 #[derive(Debug, Clone, Copy)]
 pub struct AppBundle {
     /// Stable bundle identifier.
     pub id: &'static str,
-    /// Human-readable title shown in the Sand installer card.
+    /// Human-readable title shown in the Sand installer dropdown header.
     pub title: &'static str,
     /// Concise one-line description.
     pub summary: &'static str,
-    /// Official Arch packages installed in parallel into the new OS.
+    /// Official Arch packages installed in parallel when the entire bundle is selected.
     pub packages: &'static [&'static str],
+    /// Individually selectable applications inside this category dropdown.
+    pub apps: &'static [AppOption],
 }
 
-/// Curated optional bundles selectable while the base OS installs in the background.
+/// Curated optional categories selectable while the base OS installs in the background.
 pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "gaming",
         title: "PC Gaming Suite",
         summary: "Steam, Lutris, Discord, and OBS Studio (pre-tuned for NeoDesk Game Mode)",
         packages: &["steam", "lutris", "discord", "obs-studio"],
+        apps: &[
+            AppOption { package: "steam", label: "Steam" },
+            AppOption { package: "lutris", label: "Lutris" },
+            AppOption { package: "discord", label: "Discord" },
+            AppOption { package: "obs-studio", label: "OBS Studio" },
+        ],
     },
     AppBundle {
         id: "productivity",
         title: "Productivity & Office",
         summary: "LibreOffice, Thunderbird Mail, and Bitwarden password manager",
         packages: &["libreoffice-fresh", "thunderbird", "bitwarden"],
+        apps: &[
+            AppOption { package: "libreoffice-fresh", label: "LibreOffice Suite" },
+            AppOption { package: "thunderbird", label: "Thunderbird Mail" },
+            AppOption { package: "bitwarden", label: "Bitwarden" },
+        ],
     },
     AppBundle {
         id: "creative",
         title: "Creative Studio",
         summary: "GIMP, Inkscape, Kdenlive video editor, Audacity, and Blender",
         packages: &["gimp", "inkscape", "kdenlive", "audacity", "blender"],
+        apps: &[
+            AppOption { package: "gimp", label: "GIMP" },
+            AppOption { package: "inkscape", label: "Inkscape" },
+            AppOption { package: "kdenlive", label: "Kdenlive" },
+            AppOption { package: "audacity", label: "Audacity" },
+            AppOption { package: "blender", label: "Blender" },
+        ],
     },
     AppBundle {
         id: "devtools",
         title: "Developer Tools",
         summary: "Git, base-devel, Rustup, Python, Node.js, Docker, and Zed editor",
         packages: &["git", "base-devel", "rustup", "python", "nodejs", "npm", "docker", "zed"],
+        apps: &[
+            AppOption { package: "git", label: "Git" },
+            AppOption { package: "base-devel", label: "C/C++ Build Tools" },
+            AppOption { package: "rustup", label: "Rust (rustup)" },
+            AppOption { package: "python", label: "Python" },
+            AppOption { package: "nodejs", label: "Node.js" },
+            AppOption { package: "npm", label: "npm" },
+            AppOption { package: "docker", label: "Docker" },
+            AppOption { package: "zed", label: "Zed Editor" },
+        ],
     },
     AppBundle {
         id: "browsers",
         title: "Web Browsers",
         summary: "Firefox and Chromium pre-installed and ready on first boot",
         packages: &["firefox", "chromium"],
+        apps: &[
+            AppOption { package: "firefox", label: "Firefox" },
+            AppOption { package: "chromium", label: "Chromium" },
+        ],
     },
 ];
 
@@ -126,6 +169,26 @@ pub fn collect_bundle_packages(selected_ids: &[String]) -> Vec<&'static str> {
         }
     }
     pkgs.into_iter().collect()
+}
+
+/// Resolve a deduplicated, sorted allowlist of curated packages from individual package names.
+#[must_use]
+pub fn collect_selected_packages(selected: &BTreeSet<String>) -> Vec<&'static str> {
+    let mut pkgs = BTreeSet::new();
+    for bundle in CURATED_BUNDLES {
+        for app in bundle.apps {
+            if selected.contains(app.package) {
+                pkgs.insert(app.package);
+            }
+        }
+    }
+    pkgs.into_iter().collect()
+}
+
+/// Look up the curated packages belonging to `bundle_id`.
+#[must_use]
+pub fn packages_for_bundle(bundle_id: &str) -> &'static [&'static str] {
+    CURATED_BUNDLES.iter().find(|b| b.id == bundle_id).map_or(&[], |b| b.packages)
 }
 
 #[cfg(test)]
@@ -154,5 +217,20 @@ mod tests {
         assert!(pkgs.contains(&"docker"));
         assert!(pkgs.contains(&"rustup"));
         assert!(!pkgs.contains(&"blender"));
+    }
+
+    #[test]
+    fn collects_individual_curated_packages_and_ignores_unknown_entries() {
+        let picked = BTreeSet::from(["steam".to_owned(), "zed".to_owned(), "not-a-curated-pkg".to_owned()]);
+        let pkgs = collect_selected_packages(&picked);
+        assert_eq!(pkgs, vec!["steam", "zed"]);
+        for bundle in CURATED_BUNDLES {
+            assert_eq!(
+                bundle.apps.len(),
+                bundle.packages.len(),
+                "bundle {} apps and packages must stay in sync",
+                bundle.id
+            );
+        }
     }
 }

@@ -18,7 +18,8 @@ use crate::crypto::{
     render_recovery_key_document, write_recovery_key_file,
 };
 use crate::disk::{
-    BTRFS_MOUNT_OPTS, ESP_SIZE_MIB, PartitionPlan, TargetKind, render_fstab, render_installed_limine_conf,
+    BTRFS_MOUNT_OPTS, ESP_SIZE_MIB, FreeSpaceSide, PartitionPlan, ResizeMoveOp, TargetKind, format_bytes, render_fstab,
+    render_installed_limine_conf,
 };
 use crate::hardware::{GpuVendor, detect_gpus_in, gpu_driver_packages};
 
@@ -172,6 +173,182 @@ pub struct MountedTarget {
     pub esp_uuid: String,
 }
 
+/// Extract the numeric partition index from a Linux device path (`/dev/nvme0n1p2` -> `2`, `/dev/sda3` -> `3`).
+#[must_use]
+pub fn parse_partition_number(part_path: &str) -> Option<u32> {
+    let digits_start = part_path.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + 1);
+    let tail = &part_path[digits_start..];
+    if tail.is_empty() { None } else { tail.parse::<u32>().ok().filter(|&n| n > 0) }
+}
+
+/// Build the exact ordered filesystem check & shrink commands for NTFS or ext2/3/4 partitions.
+///
+/// Btrfs requires an online mounted resize and is handled directly by `apply_resize_and_move`.
+///
+/// # Errors
+/// Returns an error if `fstype` is unsupported or `new_kept_bytes` is smaller than `1 MiB`.
+pub fn filesystem_shrink_steps(part_path: &str, fstype: &str, new_kept_bytes: u64) -> Result<Vec<Vec<String>>, String> {
+    const ONE_MIB: u64 = 1024 * 1024;
+    if new_kept_bytes < ONE_MIB {
+        return Err("refused resize smaller than 1 MiB".to_owned());
+    }
+    let mib = new_kept_bytes / ONE_MIB;
+    match fstype.to_ascii_lowercase().as_str() {
+        "ntfs" => {
+            let bytes_str = new_kept_bytes.to_string();
+            Ok(vec![
+                vec![
+                    "/usr/bin/ntfsresize".to_owned(),
+                    "--no-action".to_owned(),
+                    "--force".to_owned(),
+                    "--size".to_owned(),
+                    bytes_str.clone(),
+                    part_path.to_owned(),
+                ],
+                vec![
+                    "/usr/bin/ntfsresize".to_owned(),
+                    "--force".to_owned(),
+                    "--size".to_owned(),
+                    bytes_str,
+                    part_path.to_owned(),
+                ],
+            ])
+        }
+        "ext4" | "ext3" | "ext2" => Ok(vec![
+            vec!["/usr/bin/e2fsck".to_owned(), "-f".to_owned(), "-p".to_owned(), part_path.to_owned()],
+            vec!["/usr/bin/resize2fs".to_owned(), part_path.to_owned(), format!("{mib}M")],
+        ]),
+        other => Err(format!("unsupported offline shrink filesystem '{other}'")),
+    }
+}
+
+fn read_partition_start_and_end_mib(disk: &str, part_num: u32) -> Result<(u64, u64), String> {
+    let out = run_logged("/usr/bin/parted", &["--machine", "--script", disk, "unit", "MiB", "print"], None)?;
+    let prefix = format!("{part_num}:");
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix(&prefix) {
+            let cols: Vec<&str> = rest.split(':').collect();
+            if cols.len() >= 2 {
+                let start = cols[0].trim_end_matches("MiB").parse::<f64>().ok().map(|v| v.max(0.0));
+                let end = cols[1].trim_end_matches("MiB").parse::<f64>().ok().map(|v| v.max(0.0));
+                if let (Some(s), Some(e)) = (start, end) {
+                    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "parted MiB bounds")]
+                    return Ok((s.floor() as u64, e.ceil() as u64));
+                }
+            }
+        }
+    }
+    Err(format!("could not read partition #{part_num} bounds on {disk}"))
+}
+
+fn next_partition_number(disk: &str) -> Result<u8, String> {
+    let out = run_logged("/usr/bin/parted", &["--machine", "--script", disk, "print"], None)?;
+    let mut max_num: u8 = 0;
+    for line in out.lines() {
+        if let Some(first) = line.split(':').next()
+            && let Ok(n) = first.parse::<u8>()
+        {
+            max_num = max_num.max(n);
+        }
+    }
+    max_num.checked_add(1).ok_or_else(|| format!("partition table full on {disk}"))
+}
+
+/// Non-destructively shrink (and optionally shift right) `op.source_partition`, then create and return
+/// the device path of the new NeoDesk OS partition in the freed unallocated region.
+fn apply_resize_and_move(
+    parent_disk: &str,
+    op: &ResizeMoveOp,
+    emit: &mut dyn FnMut(f64, &str),
+) -> Result<String, String> {
+    const ONE_MIB: u64 = 1024 * 1024;
+    let part_num = parse_partition_number(&op.source_partition)
+        .ok_or_else(|| format!("invalid partition device path '{}'", op.source_partition))?;
+    let (orig_start_mib, orig_end_mib) = read_partition_start_and_end_mib(parent_disk, part_num)?;
+    let kept_mib = op.new_kept_bytes / ONE_MIB;
+    let freed_mib = op.freed_for_neodesk_bytes / ONE_MIB;
+    let new_end_mib = orig_start_mib.saturating_add(kept_mib);
+
+    emit(
+        0.10,
+        &format!(
+            "Checking & shrinking {} from {} to {} without deleting files…",
+            op.source_partition,
+            format_bytes(op.original_bytes),
+            format_bytes(op.new_kept_bytes)
+        ),
+    );
+    let _ = run_logged("/usr/bin/umount", &[&op.source_partition], None);
+
+    if op.fstype.eq_ignore_ascii_case("btrfs") {
+        let tmp_mnt = Path::new("/mnt/neodesk-resize");
+        fs::create_dir_all(tmp_mnt).map_err(|err| format!("mkdir resize mount: {err}"))?;
+        run_logged("/usr/bin/mount", &[&op.source_partition, "/mnt/neodesk-resize"], None)?;
+        let resize_res = run_logged(
+            "/usr/bin/btrfs",
+            &["filesystem", "resize", &format!("{kept_mib}M"), "/mnt/neodesk-resize"],
+            None,
+        );
+        let _ = run_logged("/usr/bin/umount", &["/mnt/neodesk-resize"], None);
+        resize_res?;
+    } else {
+        for step in filesystem_shrink_steps(&op.source_partition, &op.fstype, op.new_kept_bytes)? {
+            let refs: Vec<&str> = step[1..].iter().map(String::as_str).collect();
+            run_logged(&step[0], &refs, None)?;
+        }
+    }
+
+    emit(0.16, "Updating GPT partition table boundary safely…");
+    let part_num_str = part_num.to_string();
+    let new_end_arg = format!("{new_end_mib}MiB");
+    run_logged(
+        "/usr/bin/parted",
+        &["---pretend-input-tty", parent_disk, "resizepart", &part_num_str, &new_end_arg, "Yes"],
+        None,
+    )?;
+
+    let (neodesk_start_mib, neodesk_end_mib) = if op.free_space_side == FreeSpaceSide::Before {
+        emit(
+            0.19,
+            &format!(
+                "Moving {} right by {} non-destructively (with crash-safe backup log)…",
+                op.source_partition,
+                format_bytes(op.freed_for_neodesk_bytes)
+            ),
+        );
+        let move_script = format!("+{freed_mib}M\n");
+        run_logged(
+            "/usr/bin/sfdisk",
+            &[
+                "--move-data",
+                parent_disk,
+                "-N",
+                &part_num_str,
+                "--move-use-fsync",
+                "--backup-file",
+                "/var/log/neodesk-move.bak",
+            ],
+            Some(move_script.as_bytes()),
+        )?;
+        (orig_start_mib, orig_start_mib.saturating_add(freed_mib))
+    } else {
+        (new_end_mib.saturating_add(1), orig_end_mib)
+    };
+
+    emit(0.22, &format!("Creating new {} NeoDesk OS partition…", format_bytes(op.freed_for_neodesk_bytes)));
+    let new_part_num = next_partition_number(parent_disk)?;
+    let start_arg = format!("{neodesk_start_mib}MiB");
+    let end_arg = format!("{neodesk_end_mib}MiB");
+    run_logged(
+        "/usr/bin/parted",
+        &["--script", parent_disk, "mkpart", "NeoDeskOS", "btrfs", &start_arg, &end_arg],
+        None,
+    )?;
+    let _ = run_logged("/usr/bin/partprobe", &[parent_disk], None);
+    let _ = run_logged("/usr/bin/udevadm", &["settle"], None);
+    Ok(partition_path_for(parent_disk, new_part_num))
+}
+
 /// Partition, optionally encrypt with CNSA 2.0 LUKS2 + Recovery Key, create Btrfs subvolumes,
 /// mount under `/mnt`, and unpack the offline NeoDesk OS root image.
 ///
@@ -202,6 +379,12 @@ pub fn prepare_and_unpack_base(
         TargetKind::ReplacePartition => {
             let esp = plan.reuse_esp.clone().ok_or_else(|| "missing EFI System Partition".to_owned())?;
             (esp, plan.target_path.clone())
+        }
+        TargetKind::ResizeAndInstall => {
+            let esp = plan.reuse_esp.clone().ok_or_else(|| "missing EFI System Partition".to_owned())?;
+            let op = plan.resize_move.as_ref().ok_or_else(|| "missing resize/move operation details".to_owned())?;
+            let new_root = apply_resize_and_move(&plan.parent_disk, op, emit)?;
+            (esp, new_root)
         }
     };
 
@@ -263,10 +446,43 @@ pub fn prepare_and_unpack_base(
     })
 }
 
+/// Reserved username for the optional passwordless, non-privileged Guest account.
+pub const GUEST_USERNAME: &str = "guest";
+
+/// Additional user account created alongside the primary administrator during installation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraUser {
+    /// Validated lowercase POSIX username.
+    pub username: String,
+    /// Display name written into GECOS.
+    pub full_name: String,
+    /// Account password piped strictly over stdin to `chpasswd`.
+    pub password: String,
+    /// Whether to grant administrator (`wheel` / `sudo`) privileges.
+    pub is_admin: bool,
+}
+
+/// Return the supplementary group list for an installed user (`wheel` granted only to administrators).
+#[must_use]
+pub const fn user_groups(is_admin: bool) -> &'static str {
+    if is_admin { "wheel,video,input,audio,seat" } else { "video,input,audio,seat" }
+}
+
+/// Install a `systemd-tmpfiles` rule that wipes `/home/guest` cleanly on boot for visitor privacy.
+///
+/// # Errors
+/// Returns an error if `/etc/tmpfiles.d/neodesk-guest.conf` cannot be written.
+pub fn write_guest_cleanup_conf(root: &Path) -> Result<(), String> {
+    let dir = root.join("etc/tmpfiles.d");
+    fs::create_dir_all(&dir).map_err(|err| format!("mkdir etc/tmpfiles.d: {err}"))?;
+    let conf = "# NeoDesk OS Guest session reset on boot (visitor privacy)\ne /home/guest 0700 guest guest -\nR! /home/guest/* - - - -\n";
+    fs::write(dir.join("neodesk-guest.conf"), conf).map_err(|err| format!("write neodesk-guest.conf: {err}"))
+}
+
 /// New user account credentials passed cleanly into [`finalize_live_target`] (never logged or put in argv).
 #[derive(Debug, Clone)]
 pub struct AccountSpec<'a> {
-    /// Validated lowercase POSIX username.
+    /// Validated lowercase POSIX username for the primary administrator.
     pub username: &'a str,
     /// Display name written into GECOS.
     pub full_name: &'a str,
@@ -274,6 +490,10 @@ pub struct AccountSpec<'a> {
     pub password: &'a str,
     /// Friendly disk label for the Recovery Key document.
     pub device_label: &'a str,
+    /// Optional additional standard or administrator accounts created during setup.
+    pub extra_users: &'a [ExtraUser],
+    /// Whether to enable the sandboxed, non-admin Guest account.
+    pub enable_guest: bool,
 }
 
 /// Strip live-ISO-only artifacts from the installed target root and write installed greeter,
@@ -307,6 +527,46 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
     }
     fs::write(root.join("etc/hostname"), "neodesk\n").map_err(|err| format!("write hostname: {err}"))?;
     fs::write(root.join("etc/vconsole.conf"), "KEYMAP=us\n").map_err(|err| format!("write vconsole.conf: {err}"))?;
+    Ok(())
+}
+
+fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), String> {
+    run_logged(
+        "/usr/bin/arch-chroot",
+        &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(true), "-c", account.full_name, account.username],
+        None,
+    )?;
+    let chpasswd_input = format!("{}:{}\n", account.username, account.password);
+    run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
+
+    for extra in account.extra_users {
+        run_logged(
+            "/usr/bin/arch-chroot",
+            &[
+                TARGET_MOUNT,
+                "/usr/bin/useradd",
+                "-m",
+                "-G",
+                user_groups(extra.is_admin),
+                "-c",
+                &extra.full_name,
+                &extra.username,
+            ],
+            None,
+        )?;
+        let extra_pass = format!("{}:{}\n", extra.username, extra.password);
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(extra_pass.as_bytes()))?;
+    }
+
+    if account.enable_guest {
+        run_logged(
+            "/usr/bin/arch-chroot",
+            &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(false), "-c", "Guest", GUEST_USERNAME],
+            None,
+        )?;
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/passwd", "-d", GUEST_USERNAME], None)?;
+        write_guest_cleanup_conf(root)?;
+    }
     Ok(())
 }
 
@@ -353,23 +613,8 @@ pub fn finalize_live_target(
         None,
     );
 
-    emit(0.84, "Creating your user account and saving Recovery Key safely…");
-    run_logged(
-        "/usr/bin/arch-chroot",
-        &[
-            TARGET_MOUNT,
-            "/usr/bin/useradd",
-            "-m",
-            "-G",
-            "wheel,video,input,audio,seat",
-            "-c",
-            account.full_name,
-            account.username,
-        ],
-        None,
-    )?;
-    let chpasswd_input = format!("{}:{}\n", account.username, account.password);
-    run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
+    emit(0.84, "Creating user accounts and saving Recovery Key safely…");
+    provision_target_users(root, account)?;
 
     if let Some(rk) = recovery_key {
         let desktop_file = root.join("home").join(account.username).join("Desktop").join(DESKTOP_RECOVERY_FILENAME);
@@ -472,5 +717,37 @@ mod tests {
         assert!(fs::read_to_string(root.join("etc/greetd/config.toml")).expect("greetd").contains("neodesk-greeter"));
         assert!(fs::read_to_string(root.join("etc/sudoers.d/10-wheel")).expect("wheel").contains("%wheel"));
         assert_eq!(fs::read_to_string(root.join("etc/hostname")).expect("hostname"), "neodesk\n");
+    }
+
+    #[test]
+    fn user_groups_and_guest_cleanup_isolate_non_admin_and_guest_accounts() {
+        assert!(user_groups(true).split(',').any(|g| g == "wheel"));
+        assert!(!user_groups(false).split(',').any(|g| g == "wheel"));
+        assert!(user_groups(false).split(',').any(|g| g == "audio"));
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_guest_cleanup_conf(tmp.path()).expect("guest tmpfiles");
+        let conf = fs::read_to_string(tmp.path().join("etc/tmpfiles.d/neodesk-guest.conf")).expect("read");
+        assert!(conf.contains("/home/guest"));
+        assert!(conf.contains("0700 guest guest"));
+    }
+
+    #[test]
+    fn non_destructive_shrink_steps_verify_before_shrinking_ntfs_and_ext4() {
+        assert_eq!(parse_partition_number("/dev/nvme0n1p2"), Some(2));
+        assert_eq!(parse_partition_number("/dev/sda12"), Some(12));
+        assert_eq!(parse_partition_number("/dev/sda"), None);
+
+        let ntfs_steps = filesystem_shrink_steps("/dev/nvme0n1p2", "ntfs", 680 * 1024 * 1024 * 1024).expect("ntfs");
+        assert_eq!(ntfs_steps.len(), 2);
+        assert!(ntfs_steps[0].contains(&"--no-action".to_owned()));
+        assert!(!ntfs_steps[1].contains(&"--no-action".to_owned()));
+
+        let ext4_steps = filesystem_shrink_steps("/dev/nvme0n1p3", "ext4", 128 * 1024 * 1024 * 1024).expect("ext4");
+        assert_eq!(ext4_steps.len(), 2);
+        assert_eq!(ext4_steps[0][0], "/usr/bin/e2fsck");
+        assert_eq!(ext4_steps[1][0], "/usr/bin/resize2fs");
+
+        assert!(filesystem_shrink_steps("/dev/nvme0n1p4", "xfs", 100 * 1024 * 1024 * 1024).is_err());
     }
 }

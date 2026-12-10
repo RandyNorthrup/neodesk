@@ -13,9 +13,9 @@ use std::thread;
 use std::time::Duration;
 
 use crate::crypto::{DESKTOP_RECOVERY_FILENAME, RecoveryKey, render_recovery_key_document, write_recovery_key_file};
-use crate::disk::PartitionPlan;
-use crate::hardware::collect_bundle_packages;
-use crate::live::{self, AccountSpec};
+use crate::disk::{FreeSpaceSide, PartitionPlan, format_bytes};
+use crate::hardware::{collect_selected_packages, packages_for_bundle};
+use crate::live::{self, AccountSpec, ExtraUser, GUEST_USERNAME};
 
 /// Live progress update emitted from the background install worker to the Sand GUI.
 #[derive(Debug, Clone)]
@@ -33,21 +33,32 @@ pub struct InstallProgress {
 /// Messages sent from the UI to the running background worker while the base OS unpacks.
 #[derive(Debug, Clone)]
 pub enum WorkerCommand {
-    /// Toggle an optional app bundle on/off so the parallel downloader can prefetch immediately.
+    /// Toggle an entire optional app bundle on/off so the parallel downloader can prefetch immediately.
     SetBundle {
         /// Bundle ID (`"gaming"`, `"devtools"`, ...).
         id: String,
         /// Whether the bundle is selected.
         selected: bool,
     },
-    /// Commit user account details once the user clicks "Save Account & Continue".
+    /// Toggle a single curated optional package on/off from a category dropdown checkbox.
+    SetPackage {
+        /// Official Arch package name (`"steam"`, `"zed"`, ...).
+        package: String,
+        /// Whether the package is selected.
+        selected: bool,
+    },
+    /// Commit primary administrator, optional additional users, and guest account setting.
     CommitAccount {
-        /// User full display name.
+        /// Primary administrator full display name.
         full_name: String,
         /// Validated POSIX lowercase username.
         username: String,
         /// Account password (piped strictly over stdin in live mode; never logged).
         password: String,
+        /// Additional standard or administrator accounts created alongside the primary user.
+        extra_users: Vec<ExtraUser>,
+        /// Whether to enable the sandboxed passwordless Guest account.
+        enable_guest: bool,
     },
 }
 
@@ -65,33 +76,84 @@ pub fn valid_username(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
 }
 
+/// Validate the primary administrator, any additional user accounts, and Guest account collision rules.
+///
+/// # Errors
+/// Returns a clear user-facing validation message if any username is invalid/duplicated or a password is blank.
+pub fn validate_account_plan(
+    primary_username: &str,
+    primary_password: &str,
+    extra_users: &[ExtraUser],
+    enable_guest: bool,
+) -> Result<(), String> {
+    if !valid_username(primary_username) {
+        return Err("Enter a valid lowercase username (letters, digits, '_' or '-', not 'root').".to_owned());
+    }
+    if enable_guest && primary_username == GUEST_USERNAME {
+        return Err("Username 'guest' is reserved when the Guest account is enabled.".to_owned());
+    }
+    if primary_password.is_empty() {
+        return Err("Enter a password for your primary administrator account.".to_owned());
+    }
+    let mut seen = BTreeSet::from([primary_username.to_owned()]);
+    for (idx, user) in extra_users.iter().enumerate() {
+        let num = idx + 2;
+        if !valid_username(&user.username) {
+            return Err(format!("User #{num}: enter a valid lowercase username (letters, digits, '_' or '-')."));
+        }
+        if enable_guest && user.username == GUEST_USERNAME {
+            return Err(format!("User #{num}: username 'guest' is reserved when the Guest account is enabled."));
+        }
+        if !seen.insert(user.username.clone()) {
+            return Err(format!("Duplicate username '{}': every user must have a unique username.", user.username));
+        }
+        if user.password.is_empty() {
+            return Err(format!("User #{num} ({}): enter a password.", user.username));
+        }
+    }
+    Ok(())
+}
+
 struct PendingAccount {
     full_name: String,
     username: String,
     password: String,
+    extra_users: Vec<ExtraUser>,
+    enable_guest: bool,
     committed: bool,
 }
 
-fn drain_worker_commands(rx: &Receiver<WorkerCommand>, bundles: &mut BTreeSet<String>, acct: &mut PendingAccount) {
+fn drain_worker_commands(rx: &Receiver<WorkerCommand>, packages: &mut BTreeSet<String>, acct: &mut PendingAccount) {
     while let Ok(cmd) = rx.try_recv() {
-        apply_worker_command(cmd, bundles, acct);
+        apply_worker_command(cmd, packages, acct);
     }
 }
 
-fn apply_worker_command(cmd: WorkerCommand, bundles: &mut BTreeSet<String>, acct: &mut PendingAccount) {
+fn apply_worker_command(cmd: WorkerCommand, packages: &mut BTreeSet<String>, acct: &mut PendingAccount) {
     match cmd {
         WorkerCommand::SetBundle { id, selected } => {
-            if selected {
-                bundles.insert(id);
-            } else {
-                bundles.remove(&id);
+            for pkg in packages_for_bundle(&id) {
+                if selected {
+                    packages.insert((*pkg).to_owned());
+                } else {
+                    packages.remove(*pkg);
+                }
             }
         }
-        WorkerCommand::CommitAccount { full_name, username, password } => {
-            if valid_username(&username) && !password.is_empty() {
+        WorkerCommand::SetPackage { package, selected } => {
+            if selected {
+                packages.insert(package);
+            } else {
+                packages.remove(&package);
+            }
+        }
+        WorkerCommand::CommitAccount { full_name, username, password, extra_users, enable_guest } => {
+            if validate_account_plan(&username, &password, &extra_users, enable_guest).is_ok() {
                 acct.full_name = full_name;
                 acct.username = username;
                 acct.password = password;
+                acct.extra_users = extra_users;
+                acct.enable_guest = enable_guest;
                 acct.committed = true;
             }
         }
@@ -118,7 +180,7 @@ pub fn start_background_install(
     thread::spawn(move || {
         if demo_mode {
             run_demo_worker(
-                plan_owned.encrypt_luks2,
+                &plan_owned,
                 recovery_key.as_ref(),
                 &device_label,
                 demo_recovery_root.as_deref(),
@@ -145,6 +207,8 @@ fn run_live_worker(
         full_name: String::new(),
         username: String::from("user"),
         password: String::new(),
+        extra_users: Vec::new(),
+        enable_guest: false,
         committed: false,
     };
 
@@ -188,10 +252,15 @@ fn run_live_worker(
         }
     }
     drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
-    let bundle_ids: Vec<String> = selected_bundles.into_iter().collect();
-    let extra_pkgs = collect_bundle_packages(&bundle_ids);
-    let spec =
-        AccountSpec { username: &acct.username, full_name: &acct.full_name, password: &acct.password, device_label };
+    let extra_pkgs = collect_selected_packages(&selected_bundles);
+    let spec = AccountSpec {
+        username: &acct.username,
+        full_name: &acct.full_name,
+        password: &acct.password,
+        device_label,
+        extra_users: &acct.extra_users,
+        enable_guest: acct.enable_guest,
+    };
     match live::finalize_live_target(plan, &mounted, &spec, recovery_key, &extra_pkgs, &mut emit) {
         Ok(()) => {
             let _ = prog_tx.send(InstallProgress {
@@ -212,8 +281,54 @@ fn run_live_worker(
     }
 }
 
+fn build_demo_stages(plan: &PartitionPlan) -> Vec<(f64, String)> {
+    let mut stages: Vec<(f64, String)> = Vec::new();
+    if let Some(op) = &plan.resize_move {
+        stages.push((
+            0.08,
+            format!(
+                "Checking & shrinking {} from {} to {} non-destructively…",
+                op.source_partition,
+                format_bytes(op.original_bytes),
+                format_bytes(op.new_kept_bytes)
+            ),
+        ));
+        if op.free_space_side == FreeSpaceSide::Before {
+            stages.push((
+                0.14,
+                format!(
+                    "Shifting {} right (+{}) safely to free space at the front…",
+                    op.source_partition,
+                    format_bytes(op.freed_for_neodesk_bytes)
+                ),
+            ));
+        }
+        stages.push((
+            0.18,
+            format!(
+                "Creating new {} NeoDesk OS partition alongside existing data…",
+                format_bytes(op.freed_for_neodesk_bytes)
+            ),
+        ));
+    } else {
+        stages.push((0.12, "Preparing disk and Btrfs layout in background…".to_owned()));
+    }
+    stages.push((
+        0.28,
+        if plan.encrypt_luks2 {
+            "Formatting CNSA 2.0 LUKS2 AES-256-XTS encryption & enrolling Recovery Key…".to_owned()
+        } else {
+            "Formatting Btrfs subvolumes (@, @home, @snapshots)…".to_owned()
+        },
+    ));
+    stages.push((0.55, "Extracting NeoDesk OS base system (linux-zen, Wayland, Windows & Game Mode)…".to_owned()));
+    stages.push((0.72, "Applying NSA CNSA 2.0 Post-Quantum TLS/SSH & gaming kernel optimizations…".to_owned()));
+    stages.push((0.84, "Installing silent UEFI + Legacy BIOS boot loader & Sand splash…".to_owned()));
+    stages
+}
+
 fn run_demo_worker(
-    encrypt_luks2: bool,
+    plan: &PartitionPlan,
     recovery_key: Option<&RecoveryKey>,
     device_label: &str,
     demo_recovery_root: Option<&std::path::Path>,
@@ -225,28 +340,18 @@ fn run_demo_worker(
         full_name: String::new(),
         username: String::from("user"),
         password: String::new(),
+        extra_users: Vec::new(),
+        enable_guest: false,
         committed: false,
     };
 
-    let stages: &[(f64, &str)] = &[
-        (0.12, "Preparing disk and Btrfs layout in background…"),
-        (
-            0.28,
-            if encrypt_luks2 {
-                "Formatting CNSA 2.0 LUKS2 AES-256-XTS encryption & enrolling Recovery Key…"
-            } else {
-                "Formatting Btrfs subvolumes (@, @home, @snapshots)…"
-            },
-        ),
-        (0.55, "Extracting NeoDesk OS base system (linux-zen, Wayland, Windows & Game Mode)…"),
-        (0.72, "Applying NSA CNSA 2.0 Post-Quantum TLS/SSH & gaming kernel optimizations…"),
-        (0.84, "Installing silent UEFI + Legacy BIOS boot loader & Sand splash…"),
-    ];
+    let stages = build_demo_stages(plan);
 
     let step_delay = Duration::from_millis(180);
-    for &(fraction, status) in stages {
+    for (fraction, status) in &stages {
         drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
-        let _ = prog_tx.send(InstallProgress { fraction, status: status.to_owned(), finished: false, error: None });
+        let _ =
+            prog_tx.send(InstallProgress { fraction: *fraction, status: status.clone(), finished: false, error: None });
         thread::sleep(step_delay);
     }
 
@@ -264,9 +369,20 @@ fn run_demo_worker(
         }
     }
 
+    if !acct.extra_users.is_empty() || acct.enable_guest {
+        let total = 1 + acct.extra_users.len();
+        let guest_note = if acct.enable_guest { " + sandboxed Guest account" } else { "" };
+        let _ = prog_tx.send(InstallProgress {
+            fraction: 0.91,
+            status: format!("Creating {total} user accounts{guest_note}…"),
+            finished: false,
+            error: None,
+        });
+        thread::sleep(step_delay);
+    }
+
     drain_worker_commands(cmd_rx, &mut selected_bundles, &mut acct);
-    let bundle_ids: Vec<String> = selected_bundles.into_iter().collect();
-    let extra_pkgs = collect_bundle_packages(&bundle_ids);
+    let extra_pkgs = collect_selected_packages(&selected_bundles);
     if !extra_pkgs.is_empty() {
         let _ = prog_tx.send(InstallProgress {
             fraction: 0.94,
@@ -334,6 +450,13 @@ mod tests {
             full_name: "Randy Northrup".to_owned(),
             username: "randy".to_owned(),
             password: "test-password".to_owned(),
+            extra_users: vec![ExtraUser {
+                username: "alex".to_owned(),
+                full_name: "Alex".to_owned(),
+                password: "alex-password".to_owned(),
+                is_admin: false,
+            }],
+            enable_guest: true,
         })
         .expect("account");
 
@@ -352,5 +475,33 @@ mod tests {
             .expect("saved recovery key");
         assert!(saved.contains(key.as_str()));
         assert!(saved.contains("OFF this computer"));
+    }
+
+    #[test]
+    fn validate_account_plan_rejects_duplicates_and_guest_collision() {
+        let valid_extra = ExtraUser {
+            username: "sam".to_owned(),
+            full_name: "Sam".to_owned(),
+            password: "secret".to_owned(),
+            is_admin: false,
+        };
+        assert!(validate_account_plan("randy", "pass", std::slice::from_ref(&valid_extra), true).is_ok());
+
+        let dup = ExtraUser {
+            username: "randy".to_owned(),
+            full_name: "Dup".to_owned(),
+            password: "secret".to_owned(),
+            is_admin: false,
+        };
+        assert!(validate_account_plan("randy", "pass", &[dup], false).is_err());
+
+        let guest_clash = ExtraUser {
+            username: "guest".to_owned(),
+            full_name: "Guest".to_owned(),
+            password: "secret".to_owned(),
+            is_admin: false,
+        };
+        assert!(validate_account_plan("randy", "pass", std::slice::from_ref(&guest_clash), true).is_err());
+        assert!(validate_account_plan("randy", "pass", &[guest_clash], false).is_ok());
     }
 }
