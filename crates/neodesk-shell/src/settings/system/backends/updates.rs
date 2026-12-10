@@ -117,7 +117,7 @@ pub fn parse_github_release_json(json_text: &str) -> Result<NeoDeskRelease, Stri
     if parse_semver(&version).is_none() {
         return Err(format!("invalid release tag '{tag}'"));
     }
-    let assets = parsed.get("assets").and_then(serde_json::Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let assets = parsed.get("assets").and_then(serde_json::Value::as_array).map_or_default(Vec::as_slice);
     let asset_pair = |pred: &dyn Fn(&str) -> bool| -> Option<(String, String)> {
         assets.iter().find_map(|a| {
             let name = a.get("name")?.as_str()?;
