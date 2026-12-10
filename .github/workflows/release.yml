@@ -8,6 +8,17 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g. v0.1.0); defaults to current Cargo.toml version"
+        required: false
+        type: string
+      publish:
+        description: "Publish release immediately (false creates a draft for review)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -48,34 +59,50 @@ jobs:
           # shellcheck disable=SC2086
           pacman -S --noconfirm --needed $deps
           packaging/ci-prepare.sh
-      # Fail fast if tag, Cargo.toml workspace version, or CHANGELOG heading disagree.
+      # Resolve tag (git tag on tag push, or explicit/derived tag on manual workflow_dispatch) and verify alignment.
       - name: Verify tag, Cargo.toml version and CHANGELOG heading agree
+        id: meta
         env:
-          TAG: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           cargo_ver="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          if [ "v$cargo_ver" != "$TAG" ]; then
-            echo "::error::tag $TAG does not match Cargo.toml workspace.package.version $cargo_ver"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="${INPUT_TAG:-v$cargo_ver}"
+          else
+            tag="$REF_NAME"
+          fi
+          if [ "v$cargo_ver" != "$tag" ]; then
+            echo "::error::tag $tag does not match Cargo.toml workspace.package.version $cargo_ver"
             exit 1
           fi
           if ! awk -v heading="## [$cargo_ver]" 'index($0, heading) == 1 { found = 1 } END { exit !found }' CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no '## [$cargo_ver]' heading"
             exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$cargo_ver" >> "$GITHUB_OUTPUT"
       - name: Run static and Rust quality gates
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         run: |
           just static
           just rust
-      - name: Build release tarball, Arch package, PKGBUILD and SBOM
+      - name: Build release tarball, Arch package, pacman repo DB, manifest, PKGBUILD and SBOM
         env:
-          TAG: ${{ github.ref_name }}
-        shell: runuser -w TAG -u tester -- env HOME=/home/tester bash -euo pipefail {0}
+          TAG: ${{ steps.meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: runuser -w TAG,REPO,EVENT_NAME -u tester -- env HOME=/home/tester bash -euo pipefail {0}
         run: |
           ver="${TAG#v}"
           pkgver="${ver//-/.}"
           mkdir -p dist
-          git archive --format=tar.gz --prefix="neodesk-$pkgver/" -o "dist/neodesk-$ver-source.tar.gz" "$TAG"
+          archive_ref="HEAD"
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            archive_ref="$TAG"
+          fi
+          git archive --format=tar.gz --prefix="neodesk-$pkgver/" -o "dist/neodesk-$ver-source.tar.gz" "$archive_ref"
           sum="$(sha256sum "dist/neodesk-$ver-source.tar.gz" | cut -d' ' -f1)"
           sed -e "s/^pkgver=.*/pkgver=$pkgver/" \
               -e "s/^sha256sums=.*/sha256sums=('$sum')/" \
@@ -89,9 +116,13 @@ jobs:
           cp "dist/neodesk-$ver-source.tar.gz" "$work/neodesk-$pkgver.tar.gz"
           (cd "$work" && CARGO_INCREMENTAL=0 makepkg -s --noconfirm)
           cp "$work"/neodesk-"$pkgver"-*.pkg.tar.zst dist/
-          python3 - "$ver" <<'PY'
+          pkg_file="$(basename dist/neodesk-"$pkgver"-*.pkg.tar.zst)"
+          pkg_sha="$(sha256sum "dist/$pkg_file" | cut -d' ' -f1)"
+          # Publish a ready-to-use pacman repository index alongside the package so [neodesk] clients update natively.
+          (cd dist && repo-add --quiet neodesk.db.tar.gz "$pkg_file")
+          python3 - "$ver" "$TAG" "$REPO" "$pkg_file" "$pkg_sha" <<'PY'
           import datetime, json, pathlib, sys, tomllib, uuid
-          ver = sys.argv[1]
+          ver, tag, repo, pkg_file, pkg_sha = sys.argv[1:6]
           lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text(encoding="utf-8"))
           components = []
           for pkg in lock.get("package", []):
@@ -106,13 +137,14 @@ jobs:
               if pkg.get("checksum"):
                   comp["hashes"] = [{"alg": "SHA-256", "content": pkg["checksum"]}]
               components.append(comp)
+          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           sbom = {
               "bomFormat": "CycloneDX",
               "specVersion": "1.6",
-              "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'https://github.com/RandyNorthrup/neodesk/releases/tag/v{ver}')}",
+              "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'https://github.com/{repo}/releases/tag/{tag}')}",
               "version": 1,
               "metadata": {
-                  "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "timestamp": now,
                   "component": {
                       "type": "application",
                       "name": "neodesk",
@@ -125,12 +157,25 @@ jobs:
           pathlib.Path(f"dist/neodesk-{ver}.cdx.json").write_text(
               json.dumps(sbom, indent=2) + "\n", encoding="utf-8"
           )
+          manifest = {
+              "version": ver,
+              "tag": tag,
+              "package_name": pkg_file,
+              "package_url": f"https://github.com/{repo}/releases/download/{tag}/{pkg_file}",
+              "package_sha256": pkg_sha,
+              "checksums_url": f"https://github.com/{repo}/releases/download/{tag}/SHA256SUMS",
+              "notes_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "published_at": now,
+          }
+          pathlib.Path("dist/release-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
           PY
-          (cd dist && sha256sum ./*.tar.gz ./*.pkg.tar.zst ./*.cdx.json PKGBUILD > SHA256SUMS)
+          (cd dist && sha256sum ./*.tar.gz ./*.pkg.tar.zst ./*.cdx.json release-manifest.json PKGBUILD > SHA256SUMS)
       - name: Export SBOM path
         id: sbom
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: echo "path=dist/neodesk-${TAG#v}.cdx.json" >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -139,9 +184,19 @@ jobs:
         with:
           subject-path: "dist/*.tar.gz, dist/*.pkg.tar.zst"
           sbom-path: ${{ steps.sbom.outputs.path }}
-      - name: Draft the GitHub release
+      - name: Create or draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "NeoDesk $TAG" --notes-file CHANGELOG.md dist/*
+          TAG: ${{ steps.meta.outputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          args=(release create "$TAG" -R "$REPO" --title "NeoDesk $TAG" --notes-file CHANGELOG.md)
+          if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
+            args+=(--verify-tag)
+          fi
+          if [ "$PUBLISH" != "true" ]; then
+            args+=(--draft)
+          fi
+          gh "${args[@]}" dist/*

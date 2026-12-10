@@ -1,4 +1,4 @@
-//! Settings → System updates: Arch Linux pending upgrades list and interactive terminal updater.
+//! Settings → System updates: NeoDesk OS release updater + Arch Linux system package upgrades.
 
 use std::rc::Rc;
 
@@ -16,6 +16,14 @@ impl UpdatesPage {
     #[must_use]
     pub fn new(backend: Rc<dyn UpdatesBackend>) -> Rc<Self> {
         Rc::new(Self { backend })
+    }
+
+    /// NeoDesk OS release channel status (`"Up to date (NeoDesk v0.1.0)"` or `"NeoDesk v0.2.0 available"`).
+    ///
+    /// # Errors
+    /// Release check failed unexpectedly.
+    pub fn neodesk_status_text(&self) -> Res<String> {
+        Ok(self.backend.neodesk_release_status()?.summary)
     }
 
     /// Status summary string (`"Your system is up to date"` or `"N updates available"`).
@@ -55,16 +63,39 @@ impl UpdatesPage {
     pub fn spec(self: &Rc<Self>) -> PageSpec {
         let page = Rc::clone(self);
         PageSpec::basic_only("updates", "System updates", "software-update-available-symbolic", move || {
-            let (p_status, p_list, b_upgrade) = (Rc::clone(&page), Rc::clone(&page), Rc::clone(&page.backend));
+            let p_neo = Rc::clone(&page);
+            let b_neo = Rc::clone(&page.backend);
+            let p_status = Rc::clone(&page);
+            let b_sys = Rc::clone(&page.backend);
+            let b_term = Rc::clone(&page.backend);
+            let p_list = Rc::clone(&page);
             vec![
                 Section::new(
-                    "Software updates",
+                    "NeoDesk OS release",
                     vec![
-                        info("Status", get(move || p_status.status_text())),
+                        info("NeoDesk status", get(move || p_neo.neodesk_status_text())),
                         action(
-                            "Run system update",
-                            get(move || b_upgrade.launch_upgrade().map(Some)),
-                            "Opens an interactive terminal running sudo pacman -Syu",
+                            "Update NeoDesk now",
+                            get(move || b_neo.install_neodesk_update().map(Some)),
+                            "Downloads the latest official release, verifies SHA-256, and installs via Polkit",
+                            false,
+                        ),
+                    ],
+                ),
+                Section::new(
+                    "System packages",
+                    vec![
+                        info("Arch packages", get(move || p_status.status_text())),
+                        action(
+                            "Install all system updates",
+                            get(move || b_sys.install_system_updates().map(Some)),
+                            "Applies all pending Arch & NeoDesk package updates directly via Polkit",
+                            false,
+                        ),
+                        action(
+                            "Review updates in Terminal",
+                            get(move || b_term.launch_upgrade().map(Some)),
+                            "Opens NeoDesk Terminal running sudo pacman -Syu for interactive review",
                             false,
                         ),
                     ],
@@ -88,7 +119,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::settings::system::backends::updates::PendingUpdate;
+    use crate::settings::system::backends::updates::{PendingUpdate, ReleaseStatus};
 
     struct FakeUpdates {
         items: Vec<PendingUpdate>,
@@ -96,8 +127,22 @@ mod tests {
     }
 
     impl UpdatesBackend for FakeUpdates {
+        fn neodesk_release_status(&self) -> Res<ReleaseStatus> {
+            Ok(ReleaseStatus {
+                installed: "0.1.0".to_owned(),
+                latest: None,
+                update_available: false,
+                summary: "Up to date (NeoDesk v0.1.0)".to_owned(),
+            })
+        }
+        fn install_neodesk_update(&self) -> Res<String> {
+            Ok("up to date".to_owned())
+        }
         fn pending_updates(&self) -> Res<Vec<PendingUpdate>> {
             Ok(self.items.clone())
+        }
+        fn install_system_updates(&self) -> Res<String> {
+            Ok("updated".to_owned())
         }
         fn launch_upgrade(&self) -> Res<String> {
             self.launched.set(true);
@@ -116,6 +161,7 @@ mod tests {
             launched: Cell::new(false),
         });
         let page = UpdatesPage::new(Rc::clone(&fake) as Rc<dyn UpdatesBackend>);
+        assert_eq!(page.neodesk_status_text().expect("neodesk"), "Up to date (NeoDesk v0.1.0)");
         assert_eq!(page.status_text().expect("status"), "1 update available");
         let rows = page.update_rows().expect("rows");
         assert_eq!(rows.len(), 1);
