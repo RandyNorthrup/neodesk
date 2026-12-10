@@ -104,6 +104,8 @@ package() {
 	install -Dm755 target/release/neodesk-notes "$pkgdir/usr/bin/neodesk-notes"
 	install -Dm644 data/applications/org.neodesk.Notes.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Notes.desktop"
+	install -Dm644 data/icons/hicolor/scalable/apps/org.neodesk.Notes.svg \
+		"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.Notes.svg"
 	install -Dm755 target/release/neodesk-calculator "$pkgdir/usr/bin/neodesk-calculator"
 	install -Dm644 data/applications/org.neodesk.Calculator.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Calculator.desktop"

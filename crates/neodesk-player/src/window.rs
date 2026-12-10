@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib, pango};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::WidthTier;
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, launching, paths};
@@ -24,6 +25,40 @@ const SEEK_STEP_US: i64 = 5_000_000;
 const PAGE_VIDEO: &str = "video";
 const PAGE_AUDIO: &str = "audio";
 const PAGE_EMPTY: &str = "empty";
+
+const PLAYER_MENU_PATH: &str = "/org/neodesk/MediaPlayer/Menu";
+const PLAYER_APP_ID: &str = "org.neodesk.MediaPlayer";
+const PLAYER_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_File",
+        items: &[
+            MenuEntry::Action { id: 101, label: "Open Media\u{2026}", shortcut: Some(&["Control", "o"]) },
+            MenuEntry::Action { id: 102, label: "Show in File Explorer", shortcut: None },
+            MenuEntry::Separator { id: 103 },
+            MenuEntry::Action { id: 104, label: "Close", shortcut: Some(&["Escape"]) },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_Playback",
+        items: &[
+            MenuEntry::Action { id: 201, label: "Play / Pause", shortcut: Some(&["space"]) },
+            MenuEntry::Action { id: 202, label: "Previous Track", shortcut: None },
+            MenuEntry::Action { id: 203, label: "Next Track", shortcut: None },
+            MenuEntry::Separator { id: 204 },
+            MenuEntry::Action { id: 205, label: "Seek Backward 5s", shortcut: Some(&["Left"]) },
+            MenuEntry::Action { id: 206, label: "Seek Forward 5s", shortcut: Some(&["Right"]) },
+            MenuEntry::Action { id: 207, label: "Toggle Loop", shortcut: Some(&["l"]) },
+            MenuEntry::Action { id: 208, label: "Toggle Mute", shortcut: Some(&["m"]) },
+        ],
+    },
+    MenuSection {
+        id: 30,
+        label: "_View",
+        items: &[MenuEntry::Action { id: 301, label: "Full Screen", shortcut: Some(&["F11"]) }],
+    },
+];
 
 const CSS: &str = r#"
 window.neodesk-player { background: #0d0809; color: #f0d4cf; }
@@ -65,32 +100,53 @@ window.neodesk-player headerbar togglebutton:checked {
 .player-audio-icon { color: #d4949f; }
 .player-audio-title { font-size: 16pt; font-weight: 700; color: #f8ebe8; }
 .player-audio-meta { font-size: 10pt; color: rgba(224, 191, 184, 0.72); }
-.player-deck {
-  background: linear-gradient(180deg, rgba(24, 14, 17, 0.92), rgba(14, 8, 10, 0.96));
-  border-top: 1px solid rgba(183, 110, 121, 0.28);
-  padding: 8px 14px;
+.player-deck-arc {
+  background: linear-gradient(175deg, rgba(36, 20, 25, 0.90), rgba(16, 9, 12, 0.94));
+  border: 1px solid rgba(183, 110, 121, 0.36);
+  border-radius: 34px 34px 22px 22px;
+  padding: 10px 22px 12px 22px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+scale.player-scrub trough {
+  min-height: 5px;
+  border-radius: 999px;
+  background: rgba(224, 191, 184, 0.16);
+}
+scale.player-scrub highlight {
+  border-radius: 999px;
+  background: #b76e79;
+}
+scale.player-scrub slider {
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 999px;
+  background: #f8ebe8;
+  border: 2px solid #b76e79;
 }
 button.player-transport {
   background: rgba(255, 255, 255, 0.06);
   color: #f4ded9;
-  border: 1px solid rgba(224, 191, 184, 0.16);
+  border: 1px solid rgba(224, 191, 184, 0.18);
   border-radius: 999px;
-  min-width: 34px;
-  min-height: 34px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0 10px;
   box-shadow: none;
 }
 button.player-transport:hover { background: rgba(224, 191, 184, 0.16); }
+button.player-transport.arc-outer { margin-top: 12px; }
+button.player-transport.arc-mid { margin-top: 5px; }
 button.player-transport.primary-play {
   background: #b76e79;
   color: #1a0f12;
   border-color: #b76e79;
-  min-width: 42px;
-  min-height: 42px;
+  min-width: 46px;
+  min-height: 46px;
+  margin-bottom: 8px;
 }
 button.player-transport.primary-play:hover { background: #c98591; }
 button.player-transport:disabled { opacity: 0.35; }
-.player-time { font-size: 9.5pt; color: rgba(224, 191, 184, 0.78); font-feature-settings: "tnum"; }
+.player-time { font-size: 9pt; color: rgba(224, 191, 184, 0.78); font-feature-settings: "tnum"; }
 "#;
 
 /// Install the recoloured NeoDesk Media Player stylesheet on `display`.
@@ -124,11 +180,14 @@ pub struct PlayerWindow {
     mute_btn: gtk::ToggleButton,
     loop_btn: gtk::ToggleButton,
     time_label: gtk::Label,
+    scrubber: gtk::Scale,
+    updating_scrub: Cell<bool>,
     playlist: RefCell<Vec<PathBuf>>,
     index: Cell<usize>,
     media: RefCell<Option<gtk::MediaFile>>,
     demo_mode: Cell<bool>,
     demo_playing: Cell<bool>,
+    menu_reg: RefCell<Option<AppMenuRegistration>>,
 }
 
 impl PlayerWindow {
@@ -189,12 +248,13 @@ impl PlayerWindow {
         let empty_page = build_empty_state(&open_btn);
         stack.add_named(&empty_page, Some(PAGE_EMPTY));
 
-        let (deck, prev_btn, play_btn, next_btn, seek_back, seek_fwd, mute_btn, time_label) = build_deck();
+        let (deck, prev_btn, play_btn, next_btn, seek_back, seek_fwd, mute_btn, time_label, scrubber) = build_deck();
 
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&stack);
-        root.append(&deck);
-        window.set_child(Some(&root));
+        // Float the arc-shaped frosted-glass transport capsule gracefully above the bottom dock crest
+        // so playback controls mirror NeoDesk's Arc Burst dock and are never obscured by it.
+        let overlay = gtk::Overlay::builder().child(&stack).hexpand(true).vexpand(true).build();
+        overlay.add_overlay(&deck);
+        window.set_child(Some(&overlay));
 
         let this = Rc::new(Self {
             window,
@@ -210,14 +270,18 @@ impl PlayerWindow {
             mute_btn,
             loop_btn,
             time_label,
+            scrubber,
+            updating_scrub: Cell::new(false),
             playlist: RefCell::new(Vec::new()),
             index: Cell::new(0),
             media: RefCell::new(None),
             demo_mode: Cell::new(demo),
             demo_playing: Cell::new(false),
+            menu_reg: RefCell::default(),
         });
 
         this.wire_controls(&open_btn, &reveal_btn, &fullscreen_btn, &seek_back, &seek_fwd);
+        this.wire_app_menu();
         this.wire_responsive(&deck, &audio_page);
 
         if let Some(path) = initial_path {
@@ -315,11 +379,59 @@ impl PlayerWindow {
         });
         self.window.add_controller(keys);
 
+        let w = Rc::downgrade(self);
+        self.scrubber.connect_value_changed(move |sc| {
+            let Some(this) = w.upgrade() else { return };
+            if this.updating_scrub.get() {
+                return;
+            }
+            if let Some(mf) = this.media.borrow().as_ref() {
+                let dur = mf.duration();
+                if dur > 0 {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        clippy::cast_possible_truncation,
+                        reason = "seek position fraction"
+                    )]
+                    let target = ((dur as f64) * sc.value().clamp(0.0, 1.0)) as i64;
+                    mf.seek(target);
+                }
+            }
+        });
+
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
             keep.stop_current();
+            keep.menu_reg.borrow_mut().take();
             glib::Propagation::Proceed
         });
+    }
+
+    fn wire_app_menu(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let reg = AppMenuRegistration::register(
+            PLAYER_APP_ID,
+            PLAYER_MENU_PATH,
+            PLAYER_MENU,
+            Rc::new(move |id| {
+                let Some(this) = weak.upgrade() else { return };
+                match id {
+                    101 => this.choose_file(),
+                    102 => this.reveal_current(),
+                    104 => this.window.close(),
+                    201 => this.toggle_play(),
+                    202 => this.step(-1),
+                    203 => this.step(1),
+                    205 => this.seek_by(-SEEK_STEP_US),
+                    206 => this.seek_by(SEEK_STEP_US),
+                    207 => this.loop_btn.set_active(!this.loop_btn.is_active()),
+                    208 => this.mute_btn.set_active(!this.mute_btn.is_active()),
+                    301 => this.toggle_fullscreen(),
+                    _ => {}
+                }
+            }),
+        );
+        self.menu_reg.replace(reg);
     }
 
     fn wire_responsive(&self, deck: &gtk::Box, audio_page: &gtk::Box) {
@@ -334,8 +446,8 @@ impl PlayerWindow {
                 surface.connect_layout(move |_, w, h| {
                     if w > 0 && h > 0 && p.get() != (w, h) {
                         p.set((w, h));
-                        let compact = matches!(WidthTier::for_width(w), WidthTier::Compact) || h < 460;
-                        d.set_spacing(if compact { 6 } else { 12 });
+                        let compact = matches!(WidthTier::for_width(w), WidthTier::Compact) || h < 480;
+                        d.set_margin_bottom(if compact { 16 } else { 72 });
                         let pad = if compact { 12 } else { 32 };
                         a.set_margin_start(pad);
                         a.set_margin_end(pad);
@@ -477,6 +589,13 @@ impl PlayerWindow {
         let pos = playlist::format_time_us(pos_us);
         let dur = playlist::format_time_us(dur_us);
         self.time_label.set_text(&format!("{pos} / {dur}"));
+        if dur_us > 0 {
+            #[expect(clippy::cast_precision_loss, reason = "scrubber ratio")]
+            let frac = (pos_us as f64 / dur_us as f64).clamp(0.0, 1.0);
+            self.updating_scrub.set(true);
+            self.scrubber.set_value(frac);
+            self.updating_scrub.set(false);
+        }
     }
 
     fn toggle_play(&self) {
@@ -637,39 +756,64 @@ fn build_empty_state(header_open_btn: &gtk::Button) -> gtk::Box {
     box_
 }
 
-#[allow(clippy::type_complexity)] // fixed tuple of transport deck controls
-fn build_deck()
--> (gtk::Box, gtk::Button, gtk::Button, gtk::Button, gtk::Button, gtk::Button, gtk::ToggleButton, gtk::Label) {
+#[allow(clippy::type_complexity)] // fixed tuple of arc-curved transport deck controls
+fn build_deck() -> (
+    gtk::Box,
+    gtk::Button,
+    gtk::Button,
+    gtk::Button,
+    gtk::Button,
+    gtk::Button,
+    gtk::ToggleButton,
+    gtk::Label,
+    gtk::Scale,
+) {
     let deck = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
-        .halign(gtk::Align::Fill)
-        .css_classes(["player-deck"])
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .margin_bottom(72)
+        .width_request(440)
+        .css_classes(["player-deck-arc"])
         .build();
+
+    let scrub_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let time = gtk::Label::builder().label("0:00 / 0:00").css_classes(["player-time"]).build();
+    let scrubber = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.005);
+    scrubber.set_draw_value(false);
+    scrubber.set_hexpand(true);
+    scrubber.add_css_class("player-scrub");
+    scrubber.update_property(&[gtk::accessible::Property::Label("Playback Position")]);
+    scrub_row.append(&scrubber);
+    scrub_row.append(&time);
 
     let controls = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(8)
+        .spacing(12)
         .halign(gtk::Align::Center)
-        .hexpand(true)
+        .valign(gtk::Align::Center)
         .build();
     let prev = gtk::Button::builder()
         .icon_name("media-skip-backward-symbolic")
         .tooltip_text("Previous")
-        .css_classes(["player-transport"])
+        .valign(gtk::Align::Center)
+        .css_classes(["player-transport", "arc-outer"])
         .build();
     prev.update_property(&[gtk::accessible::Property::Label("Previous Track")]);
 
     let seek_back = gtk::Button::builder()
         .icon_name("media-seek-backward-symbolic")
         .tooltip_text("Seek Back 5s")
-        .css_classes(["player-transport"])
+        .valign(gtk::Align::Center)
+        .css_classes(["player-transport", "arc-mid"])
         .build();
     seek_back.update_property(&[gtk::accessible::Property::Label("Seek Backward")]);
 
     let play = gtk::Button::builder()
         .icon_name("media-playback-start-symbolic")
         .tooltip_text("Play (Space)")
+        .valign(gtk::Align::Center)
         .css_classes(["player-transport", "primary-play"])
         .build();
     play.update_property(&[gtk::accessible::Property::Label("Play")]);
@@ -677,31 +821,35 @@ fn build_deck()
     let seek_fwd = gtk::Button::builder()
         .icon_name("media-seek-forward-symbolic")
         .tooltip_text("Seek Forward 5s")
-        .css_classes(["player-transport"])
+        .valign(gtk::Align::Center)
+        .css_classes(["player-transport", "arc-mid"])
         .build();
     seek_fwd.update_property(&[gtk::accessible::Property::Label("Seek Forward")]);
 
     let next = gtk::Button::builder()
         .icon_name("media-skip-forward-symbolic")
         .tooltip_text("Next")
-        .css_classes(["player-transport"])
+        .valign(gtk::Align::Center)
+        .css_classes(["player-transport", "arc-outer"])
         .build();
     next.update_property(&[gtk::accessible::Property::Label("Next Track")]);
 
     let mute = gtk::ToggleButton::builder()
         .icon_name("audio-volume-high-symbolic")
         .tooltip_text("Mute (M)")
-        .css_classes(["player-transport"])
+        .valign(gtk::Align::Center)
+        .css_classes(["player-transport", "arc-outer"])
         .build();
     mute.update_property(&[gtk::accessible::Property::Label("Mute")]);
 
-    let time = gtk::Label::builder().label("0:00 / 0:00").css_classes(["player-time"]).build();
+    controls.append(&prev);
+    controls.append(&seek_back);
+    controls.append(&play);
+    controls.append(&seek_fwd);
+    controls.append(&next);
+    controls.append(&mute);
 
-    for w in [&prev, &seek_back, &play, &seek_fwd, &next] {
-        controls.append(w);
-    }
-    deck.append(&time);
+    deck.append(&scrub_row);
     deck.append(&controls);
-    deck.append(&mute);
-    (deck, prev, play, next, seek_back, seek_fwd, mute, time)
+    (deck, prev, play, next, seek_back, seek_fwd, mute, time, scrubber)
 }

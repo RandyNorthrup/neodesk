@@ -88,9 +88,11 @@ fn main() -> ExitCode {
         }
     });
     app.connect_activate(|app| {
-        if app.windows().is_empty() {
-            let _ = std::io::stderr().write_all(USAGE.as_bytes());
+        if let Some(existing) = app.windows().into_iter().next() {
+            existing.present();
+            return;
         }
+        let _ = window::ViewerWindow::open_empty(app);
     });
 
     let arg_refs: Vec<&str> = gapp_args.iter().map(String::as_str).collect();

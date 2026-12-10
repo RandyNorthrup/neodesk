@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sticky-body" x1="0" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#FFE680"/>
+      <stop offset="65%" stop-color="#F7CF52"/>
+      <stop offset="100%" stop-color="#E5B636"/>
+    </linearGradient>
+    <linearGradient id="sticky-top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#E8A920"/>
+      <stop offset="100%" stop-color="#D49514"/>
+    </linearGradient>
+    <linearGradient id="sticky-fold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFF2B3"/>
+      <stop offset="100%" stop-color="#D4A324"/>
+    </linearGradient>
+    <filter id="drop" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#000000" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+  <!-- Main sticky note sheet with folded bottom-right corner -->
+  <g filter="url(#drop)">
+    <path d="M22 14 H106 A8 8 0 0 1 114 22 V86 L86 114 H22 A8 8 0 0 1 14 106 V22 A8 8 0 0 1 22 14 Z"
+          fill="url(#sticky-body)"/>
+    <!-- Adhesive header strip -->
+    <path d="M22 14 H106 A8 8 0 0 1 114 22 V34 H14 V22 A8 8 0 0 1 22 14 Z"
+          fill="url(#sticky-top)"/>
+    <!-- Subtle ruled lines -->
+    <rect x="26" y="48" width="74" height="5" rx="2.5" fill="#9E7418" opacity="0.52"/>
+    <rect x="26" y="63" width="66" height="5" rx="2.5" fill="#9E7418" opacity="0.42"/>
+    <rect x="26" y="78" width="52" height="5" rx="2.5" fill="#9E7418" opacity="0.38"/>
+    <rect x="26" y="93" width="42" height="5" rx="2.5" fill="#9E7418" opacity="0.32"/>
+    <!-- Curled corner shadow + fold flap -->
+    <path d="M86 114 L86 92 A6 6 0 0 1 92 86 L114 86 Z" fill="url(#sticky-fold)"/>
+    <path d="M86 114 L86 92 A6 6 0 0 1 92 86 L114 86" fill="none" stroke="#B68718" stroke-width="1.5" opacity="0.55"/>
+  </g>
+</svg>

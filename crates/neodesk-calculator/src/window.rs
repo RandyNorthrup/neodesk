@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib, pango};
+use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
 use neodesk_core::responsive::{self, Density};
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{config, paths};
@@ -88,6 +89,39 @@ window.calc-app.density-compact .calc-mem-btn { min-height: 20px; font-size: 8pt
 window.calc-app.density-spacious .calc-display { font-size: 36pt; }
 window.calc-app.density-spacious .calc-key { min-height: 52px; font-size: 14pt; }
 "#;
+
+const CALC_MENU_PATH: &str = "/org/neodesk/Calculator/Menu";
+const CALC_APP_ID: &str = "org.neodesk.Calculator";
+const CALC_MENU: &[MenuSection] = &[
+    MenuSection {
+        id: 10,
+        label: "_Mode",
+        items: &[
+            MenuEntry::Action { id: 101, label: "Standard", shortcut: None },
+            MenuEntry::Action { id: 102, label: "Scientific", shortcut: None },
+            MenuEntry::Action { id: 103, label: "Programmer", shortcut: None },
+            MenuEntry::Action { id: 104, label: "Date Calculation", shortcut: None },
+            MenuEntry::Action { id: 105, label: "Unit Converter", shortcut: None },
+        ],
+    },
+    MenuSection {
+        id: 20,
+        label: "_Edit",
+        items: &[
+            MenuEntry::Action { id: 201, label: "Copy Result", shortcut: Some(&["Control", "c"]) },
+            MenuEntry::Action { id: 202, label: "Clear", shortcut: Some(&["Escape"]) },
+        ],
+    },
+    MenuSection {
+        id: 30,
+        label: "_View",
+        items: &[
+            MenuEntry::Action { id: 301, label: "Toggle History", shortcut: None },
+            MenuEntry::Separator { id: 302 },
+            MenuEntry::Action { id: 303, label: "Close", shortcut: Some(&["Control", "w"]) },
+        ],
+    },
+];
 
 /// Install the active NeoDesk theme-recoloured stylesheet on `display`.
 pub fn install_style(display: &gdk::Display) {
@@ -386,8 +420,43 @@ impl CalcWindow {
         window.set_child(Some(&root));
 
         wire_surface_resize(&window, &apply_layout, &last_size);
+        wire_calc_app_menu(&window, &mode_drop, &history_toggle, &state);
         window.present();
+        neodesk_core::memory::settle();
     }
+}
+
+fn wire_calc_app_menu(
+    window: &gtk::ApplicationWindow,
+    mode_drop: &gtk::DropDown,
+    history_toggle: &gtk::ToggleButton,
+    state: &Rc<CalcState>,
+) {
+    let win_ref = window.clone();
+    let mode_ref = mode_drop.clone();
+    let hist_ref = history_toggle.clone();
+    let st_ref = Rc::clone(state);
+    let menu_reg = RefCell::new(AppMenuRegistration::register(
+        CALC_APP_ID,
+        CALC_MENU_PATH,
+        CALC_MENU,
+        Rc::new(move |id| match id {
+            101..=105 => mode_ref.set_selected(u32::try_from(id - 101).unwrap_or(0)),
+            201 => {
+                if let Some(display) = gdk::Display::default() {
+                    display.clipboard().set_text(&st_ref.display_text.borrow());
+                }
+            }
+            202 => st_ref.clear_all(),
+            301 => hist_ref.set_active(!hist_ref.is_active()),
+            303 => win_ref.close(),
+            _ => {}
+        }),
+    ));
+    window.connect_close_request(move |_| {
+        menu_reg.borrow_mut().take();
+        glib::Propagation::Proceed
+    });
 }
 
 fn make_layout_updater(
