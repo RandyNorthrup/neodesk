@@ -201,6 +201,67 @@ pub fn parse_heroic_installed_json(content: &str) -> Vec<InstalledGame> {
     games
 }
 
+/// Parse Steam's `steamapps/libraryfolders.vdf` to discover all configured game library roots
+/// across primary, secondary NVMe/SATA, and external storage drives.
+#[must_use]
+pub fn parse_steam_library_folders(content: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for line in content.lines() {
+        let mut parts = Vec::new();
+        let mut in_quote = false;
+        let mut escaped = false;
+        let mut current = String::new();
+        for ch in line.chars() {
+            if escaped {
+                current.push(ch);
+                escaped = false;
+            } else if ch == '\\' && in_quote {
+                escaped = true;
+            } else if ch == '"' {
+                if in_quote {
+                    parts.push(std::mem::take(&mut current));
+                }
+                in_quote = !in_quote;
+            } else if in_quote {
+                current.push(ch);
+            }
+        }
+        if parts.len() == 2 && parts[0].eq_ignore_ascii_case("path") {
+            let trimmed = parts[1].trim();
+            if !trimmed.is_empty() {
+                let candidate = PathBuf::from(trimmed).join("steamapps");
+                if !dirs.contains(&candidate) {
+                    dirs.push(candidate);
+                }
+            }
+        }
+    }
+    dirs
+}
+
+/// Scan the primary `steamapps/` folder PLUS every secondary drive listed in `libraryfolders.vdf`,
+/// deduplicating by Steam `AppID`.
+#[must_use]
+pub fn scan_all_steam_libraries(primary_steamapps: &Path) -> Vec<InstalledGame> {
+    let mut folders = vec![primary_steamapps.to_path_buf()];
+    if let Ok(vdf) = fs::read_to_string(primary_steamapps.join("libraryfolders.vdf")) {
+        for extra in parse_steam_library_folders(&vdf) {
+            if !folders.contains(&extra) {
+                folders.push(extra);
+            }
+        }
+    }
+    let mut by_id: BTreeMap<String, InstalledGame> = BTreeMap::new();
+    for folder in folders {
+        for game in scan_steamapps_dir(&folder) {
+            by_id.entry(game.id.clone()).or_insert(game);
+        }
+    }
+    let mut games: Vec<InstalledGame> = by_id.into_values().collect();
+    games.sort_by_key(|a| a.name.to_lowercase());
+    games
+}
+
 /// Detect whether a Wayland window's `app_id` / `WM_CLASS` represents an active PC game
 /// (triggering automatic `NeoDesk Game Mode` entry on focus and restoration on exit).
 #[must_use]
@@ -209,6 +270,11 @@ pub fn is_game_window_class(app_id: &str) -> bool {
     lower.starts_with("steam_app_")
         || lower == "gamescope"
         || lower.starts_with("umu-")
+        || matches!(
+            lower.as_str(),
+            "retroarch" | "dolphin-emu" | "ppsspp" | "mgba-qt" | "starcitizen" | "battle.net" | "eadesktop" | "upc"
+        )
+        || lower.contains("prismlauncher")
         || Path::new(&lower).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
 }
 
@@ -264,6 +330,40 @@ mod tests {
         assert!(is_game_window_class("steam_app_1245620"));
         assert!(is_game_window_class("gamescope"));
         assert!(is_game_window_class("Cyberpunk2077.exe"));
+        assert!(is_game_window_class("retroarch"));
+        assert!(is_game_window_class("org.prismlauncher.PrismLauncher"));
         assert!(!is_game_window_class("org.neodesk.FileExplorer"));
+    }
+
+    #[test]
+    fn discovers_steam_games_across_multiple_drives_via_libraryfolders_vdf() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let primary = td.path().join("primary/steamapps");
+        let secondary = td.path().join("nvme-games");
+        let secondary_apps = secondary.join("steamapps");
+        fs::create_dir_all(&primary).expect("mkdir primary");
+        fs::create_dir_all(&secondary_apps).expect("mkdir secondary");
+
+        let vdf = format!(
+            "\"libraryfolders\"\n{{\n  \"0\"\n  {{\n    \"path\" \"{}\"\n  }}\n  \"1\"\n  {{\n    \"path\" \"{}\"\n  }}\n}}\n",
+            td.path().join("primary").display(),
+            secondary.display()
+        );
+        fs::write(primary.join("libraryfolders.vdf"), vdf).expect("write vdf");
+        fs::write(
+            primary.join("appmanifest_100.acf"),
+            "\"AppState\"\n{\n  \"appid\" \"100\"\n  \"name\" \"Primary Game\"\n  \"StateFlags\" \"4\"\n  \"installdir\" \"Primary\"\n}\n",
+        )
+        .expect("write primary acf");
+        fs::write(
+            secondary_apps.join("appmanifest_200.acf"),
+            "\"AppState\"\n{\n  \"appid\" \"200\"\n  \"name\" \"NVMe Drive Game\"\n  \"StateFlags\" \"4\"\n  \"installdir\" \"NVMe\"\n}\n",
+        )
+        .expect("write secondary acf");
+
+        let games = scan_all_steam_libraries(&primary);
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[0].name, "NVMe Drive Game");
+        assert_eq!(games[1].name, "Primary Game");
     }
 }

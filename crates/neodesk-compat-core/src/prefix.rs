@@ -99,6 +99,48 @@ pub fn prefix_dir(dirs: &XdgDirs, app_id: &str) -> PathBuf {
     prefixes_root(dirs).join(sanitize_app_id(app_id))
 }
 
+/// Persistent game/data library directory kept strictly outside `pfx/` so non-destructive
+/// environment repairs rebuild the runtime without touching downloaded games.
+#[must_use]
+pub fn library_dir(prefix_path: &Path) -> PathBuf {
+    prefix_path.join("library")
+}
+
+/// Ensure `<prefix_path>/library` exists and is linked from `<prefix_path>/pfx/drive_c/Games`.
+///
+/// # Errors
+/// Returns an `io::Error` if creating directories or the symlink fails.
+pub fn ensure_isolated_library_link(prefix_path: &Path) -> std::io::Result<PathBuf> {
+    let lib = library_dir(prefix_path);
+    fs::create_dir_all(&lib)?;
+    let drive_c = prefix_path.join("pfx/drive_c");
+    fs::create_dir_all(&drive_c)?;
+    let games_link = drive_c.join("Games");
+    if games_link.symlink_metadata().is_err() {
+        std::os::unix::fs::symlink(&lib, &games_link)?;
+    }
+    Ok(lib)
+}
+
+/// Non-destructively repair an app or game launcher's runtime environment (`pfx/`) while
+/// preserving 100% of `manifest.toml`, desktop entries, and downloaded games in `library/`.
+///
+/// # Errors
+/// Returns an `io::Error` if the app manifest is missing or rebuilding the runtime folder fails.
+pub fn repair_environment(prefix_path: &Path) -> std::io::Result<PathBuf> {
+    let manifest = load_manifest(prefix_path)?;
+    let lib = library_dir(prefix_path);
+    fs::create_dir_all(&lib)?;
+    let pfx = prefix_path.join("pfx");
+    if pfx.exists() {
+        fs::remove_dir_all(&pfx)?;
+    }
+    ensure_isolated_library_link(prefix_path)?;
+    let reg = render_registry_patch(manifest.driver, None);
+    fs::write(prefix_path.join("neodesk.reg"), reg)?;
+    Ok(lib)
+}
+
 /// Whether the host Linux kernel exposes `/dev/ntsync` for native NT synchronization.
 #[must_use]
 pub fn kernel_has_ntsync() -> bool {
@@ -407,5 +449,36 @@ mod tests {
         let reg = fs::read_to_string(pfx.join("neodesk.reg")).expect("read reg");
         let expected_hi = format!("\"Hilight\"=\"{} {} {}\"", forest.accent.r, forest.accent.g, forest.accent.b);
         assert!(reg.contains(&expected_hi), "missing active theme accent in reg:\n{reg}");
+    }
+
+    #[test]
+    fn repair_environment_rebuilds_runtime_without_deleting_downloaded_games() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx_root = td.path().join("battle-net");
+        let manifest = AppManifest {
+            app_id: "battle-net".to_owned(),
+            name: "Battle.net".to_owned(),
+            executable: "Battle.net Launcher.exe".to_owned(),
+            args: Vec::new(),
+            engine: WindowsEngine::GeProton,
+            driver: GraphicsDriver::Wayland,
+            dll_overrides: BTreeMap::new(),
+            desktop_entry: None,
+            icon_path: None,
+        };
+        save_manifest(&pfx_root, &manifest).expect("save manifest");
+        let lib = ensure_isolated_library_link(&pfx_root).expect("link isolated library");
+        let saved_game = lib.join("Diablo IV/Data.pak");
+        fs::create_dir_all(saved_game.parent().expect("parent")).expect("mkdir");
+        fs::write(&saved_game, b"100GB-game-data").expect("write game file");
+        let corrupt_runtime = pfx_root.join("pfx/corrupt.reg");
+        fs::write(&corrupt_runtime, b"broken").expect("write broken runtime");
+
+        let preserved = repair_environment(&pfx_root).expect("repair environment");
+        assert_eq!(preserved, lib);
+        assert!(!corrupt_runtime.exists(), "stale runtime state must be wiped on repair");
+        assert_eq!(fs::read(&saved_game).expect("game file survives repair"), b"100GB-game-data");
+        assert!(pfx_root.join("pfx/drive_c/Games/Diablo IV/Data.pak").is_file());
+        assert!(pfx_root.join("manifest.toml").is_file());
     }
 }

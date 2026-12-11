@@ -158,10 +158,80 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         native_alternative: Some("Affinity Photo, Darktable, or DaVinci Resolve"),
     },
     AppRecipe {
-        id: "game-launchers",
-        display_name: "PC Game Launcher (Battle.net / Epic / EA / GOG)",
+        id: "battle-net",
+        display_name: "Battle.net (Blizzard)",
         tier: SupportTier::Verified,
-        match_tokens: &["battle.net", "battlenet", "epicgames", "gog_galaxy", "eadesktop", "ubisoft"],
+        match_tokens: &["battle.net", "battlenet", "blizzard"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("locationapi", "disabled")],
+        realtime_audio: false,
+        notes: "Automatically tuned for World of Warcraft, Diablo IV, Overwatch 2, and StarCraft II with NeoDesk Game Mode and isolated game storage.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "rockstar-launcher",
+        display_name: "Rockstar Games Launcher",
+        tier: SupportTier::Verified,
+        match_tokens: &["rockstar", "socialclub", "gtav", "rdr2"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("vulkan-1", "native,builtin")],
+        realtime_audio: false,
+        notes: "Automatically configured for GTA V, Red Dead Redemption 2, and Rockstar Social Club with high-throughput Vulkan frame pacing.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "ubisoft-connect",
+        display_name: "Ubisoft Connect",
+        tier: SupportTier::Verified,
+        match_tokens: &["ubisoft", "uplay", "upc"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("libglesv2", "builtin")],
+        realtime_audio: false,
+        notes: "Automatically configured for Assassin's Creed, Rainbow Six, Far Cry, and Ubisoft cloud saves with isolated repairable runtime.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "ea-app",
+        display_name: "EA App",
+        tier: SupportTier::Verified,
+        match_tokens: &["eadesktop", "eaapp", "electronicarts", "originthinsetup"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        realtime_audio: false,
+        notes: "Automatically tuned for EA Play, Battlefield, Apex Legends, and The Sims with low-latency frame pacing and isolated game library.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "star-citizen",
+        display_name: "Star Citizen (RSI Launcher)",
+        tier: SupportTier::Supported,
+        match_tokens: &["rsi-setup", "rsilauncher", "starcitizen", "robertsspaceindustries"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        realtime_audio: false,
+        notes: "Pre-tuned with NeoDesk's high memory-map ceiling, kernel Game Mode scheduling, and isolated game library for Star Citizen.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "game-launchers",
+        display_name: "PC Game Launcher (Epic / GOG / Amazon / itch.io)",
+        tier: SupportTier::Verified,
+        match_tokens: &["epicgames", "gog_galaxy", "amazongames", "itch"],
         engine: WindowsEngine::GeProton,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
@@ -184,6 +254,119 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         realtime_audio: false,
         notes: "Instant native-speed launch with seamless NeoDesk desktop integration.",
         native_alternative: None,
+    },
+];
+
+/// First-class PC Game Launcher entry displayed in NeoDesk's Game Launchers Hub.
+#[derive(Debug, Clone, Copy)]
+pub struct GameLauncherSpec {
+    /// Stable launcher identifier.
+    pub id: &'static str,
+    /// Human-readable launcher title.
+    pub name: &'static str,
+    /// Short tagline shown in the Launchers hub (never exposes abstraction internals).
+    pub tagline: &'static str,
+    /// Native Linux executable name when installed via Arch or Flathub.
+    pub native_binary: Option<&'static str>,
+    /// Native Flatpak application ID when installed via Flathub.
+    pub flatpak_id: Option<&'static str>,
+    /// Official download page URL when installed as an isolated Windows launcher.
+    pub official_url: &'static str,
+    /// Matching [`BUILTIN_RECIPES`] ID for automatic hardware & Game Mode tuning.
+    pub recipe_id: Option<&'static str>,
+}
+
+/// Complete PC Game Launchers Hub matching and exceeding every storefront on modern gaming distros.
+pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
+    GameLauncherSpec {
+        id: "steam",
+        name: "Steam",
+        tagline: "Valve's PC gaming platform with multi-drive library discovery and NeoDesk Game Mode",
+        native_binary: Some("steam"),
+        flatpak_id: None,
+        official_url: "https://store.steampowered.com",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "heroic",
+        name: "Epic Games, GOG & Amazon (Heroic)",
+        tagline: "Unified fast native client for Epic Games Store, GOG, and Amazon Prime libraries",
+        native_binary: Some("heroic"),
+        flatpak_id: Some("com.heroicgameslauncher.hgl"),
+        official_url: "https://heroicgameslauncher.com",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "battle-net",
+        name: "Battle.net",
+        tagline: "Blizzard games (World of Warcraft, Diablo IV, Overwatch 2) with isolated game library",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://download.battle.net",
+        recipe_id: Some("battle-net"),
+    },
+    GameLauncherSpec {
+        id: "rockstar-launcher",
+        name: "Rockstar Games Launcher",
+        tagline: "Grand Theft Auto V and Red Dead Redemption 2 with Vulkan tuning and isolated saves",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://socialclub.rockstargames.com/rockstar-games-launcher",
+        recipe_id: Some("rockstar-launcher"),
+    },
+    GameLauncherSpec {
+        id: "ubisoft-connect",
+        name: "Ubisoft Connect",
+        tagline: "Assassin's Creed, Rainbow Six, and Far Cry with isolated non-destructive repair",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://ubisoftconnect.com",
+        recipe_id: Some("ubisoft-connect"),
+    },
+    GameLauncherSpec {
+        id: "ea-app",
+        name: "EA App",
+        tagline: "EA Play, Battlefield, Apex Legends, and The Sims with automatic Game Mode",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://www.ea.com/ea-app",
+        recipe_id: Some("ea-app"),
+    },
+    GameLauncherSpec {
+        id: "gog-galaxy",
+        name: "GOG Galaxy",
+        tagline: "DRM-free PC game client with cloud saves and achievements",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://www.gog.com/galaxy",
+        recipe_id: Some("game-launchers"),
+    },
+    GameLauncherSpec {
+        id: "star-citizen",
+        name: "Star Citizen (RSI Launcher)",
+        tagline: "Pre-tuned with high memory-map ceiling and low-latency BPF gaming scheduler",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://robertsspaceindustries.com/download",
+        recipe_id: Some("star-citizen"),
+    },
+    GameLauncherSpec {
+        id: "prismlauncher",
+        name: "Minecraft Java & Modpacks (Prism)",
+        tagline: "One-click Modrinth, CurseForge, FTB, and Technic modpack instances",
+        native_binary: Some("prismlauncher"),
+        flatpak_id: None,
+        official_url: "https://prismlauncher.org",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "lutris",
+        name: "Lutris",
+        tagline: "Community game scripts, retro consoles, and custom isolated libraries",
+        native_binary: Some("lutris"),
+        flatpak_id: None,
+        official_url: "https://lutris.net",
+        recipe_id: None,
     },
 ];
 
@@ -238,6 +421,12 @@ mod tests {
         let ps = match_recipe("Photoshop_Set-up.exe").expect("photoshop recipe");
         assert_eq!(ps.tier, SupportTier::Supported);
 
+        assert_eq!(match_recipe("Battle.net-Setup.exe").expect("bnet").id, "battle-net");
+        assert_eq!(match_recipe("Rockstar-Games-Launcher.exe").expect("rockstar").id, "rockstar-launcher");
+        assert_eq!(match_recipe("UbisoftConnectInstaller.exe").expect("ubi").id, "ubisoft-connect");
+        assert_eq!(match_recipe("EAappInstaller.exe").expect("ea").id, "ea-app");
+        assert_eq!(match_recipe("RSI-Setup-2.1.0.exe").expect("star citizen").id, "star-citizen");
+
         assert!(match_recipe("RandomCustomTool.exe").is_none());
     }
 
@@ -252,6 +441,18 @@ mod tests {
                         !lower.contains(word),
                         "recipe '{}' user-facing text must not expose abstraction term '{word}': {text}",
                         recipe.id
+                    );
+                }
+            }
+        }
+        for launcher in GAME_LAUNCHERS {
+            for text in [launcher.name, launcher.tagline] {
+                let lower = text.to_ascii_lowercase();
+                for word in forbidden {
+                    assert!(
+                        !lower.contains(word),
+                        "launcher '{}' user-facing text must not expose abstraction term '{word}': {text}",
+                        launcher.id
                     );
                 }
             }
