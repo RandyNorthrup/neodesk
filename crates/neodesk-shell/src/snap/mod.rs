@@ -446,10 +446,11 @@ fn draw_screen_preview(cr: &gtk::cairo::Context, surface_w: f64, surface_h: f64,
     if w <= 2.0 || h <= 2.0 {
         return;
     }
+    let (red, green, blue) = crate::task_manager::charts::theme_accent();
     rounded_rect(cr, x, y, w, h, 16.0);
-    cr.set_source_rgba(0.88, 0.75, 0.72, 0.16);
+    cr.set_source_rgba(red, green, blue, 0.16);
     let _ = cr.fill_preserve();
-    cr.set_source_rgba(0.94, 0.83, 0.81, 0.65);
+    cr.set_source_rgba(red, green, blue, 0.68);
     cr.set_line_width(2.0);
     let _ = cr.stroke();
 }
@@ -479,7 +480,8 @@ fn draw_mini_zone(cr: &gtk::cairo::Context, w: f64, h: f64, zone: Zone) {
         Zone::Center => (pad + iw * 0.15, pad + ih * 0.1, iw * 0.7, ih * 0.8),
         Zone::Maximize => (pad, pad, iw, ih),
     };
+    let (red, green, blue) = crate::task_manager::charts::theme_accent();
     rounded_rect(cr, zx, zy, zw, zh, 3.5);
-    cr.set_source_rgba(0.94, 0.83, 0.81, 0.78);
+    cr.set_source_rgba(red, green, blue, 0.82);
     let _ = cr.fill();
 }

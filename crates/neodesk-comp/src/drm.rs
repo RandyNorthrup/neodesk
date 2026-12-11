@@ -28,18 +28,21 @@ use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode};
 use smithay::backend::egl::context::ContextPriority;
+use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use smithay::backend::renderer::multigpu::{GpuManager, MultiRenderer};
-use smithay::backend::renderer::{Color32F, ImportDma};
+use smithay::backend::renderer::{Color32F, ImportAll, ImportDma, ImportMem};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
 use smithay::desktop::layer_map_for_output;
 use smithay::desktop::space::space_render_elements;
+use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
@@ -48,7 +51,8 @@ use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode,
 use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::Display;
-use smithay::utils::{DeviceFd, Physical, Rectangle};
+use smithay::utils::{DeviceFd, Physical, Rectangle, Transform};
+use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::CompConfig;
 use crate::backend::{LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, socket_paths};
@@ -57,6 +61,168 @@ use crate::state::NeoDeskComp;
 
 /// Supported primary scanout pixel formats (alpha-first, then opaque fallback).
 const SUPPORTED_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Xrgb8888];
+/// Minimum EDID physical DPI at which bare-metal DRM automatically selects `2.0x` `HiDPI` scaling.
+const HIDPI_THRESHOLD_DPI: f64 = 168.0;
+/// Millimeters per inch for DPI calculation.
+const MM_PER_INCH: f64 = 25.4;
+/// Logical side length of the built-in crisp pointer cursor bitmap.
+const CURSOR_PX: i32 = 20;
+
+smithay::backend::renderer::element::render_elements! {
+    /// Composite element enum rendered front-to-back on bare-metal DRM outputs.
+    DrmElement<R> where R: ImportAll + ImportMem;
+    Surface = WaylandSurfaceRenderElement<R>,
+    Cursor = MemoryRenderBufferRenderElement<R>,
+}
+
+/// Choose an integer output scale from physical mode dimensions and EDID panel size in millimeters.
+///
+/// High-density laptop panels (e.g. 2560×1600 on a 13.3" panel ≈ 227 DPI) automatically receive `2.0x`.
+#[must_use]
+pub fn choose_output_scale(width: i32, _height: i32, phys_size_mm: Option<(u32, u32)>) -> f64 {
+    if let Some((w_mm, _h_mm)) = phys_size_mm
+        && w_mm > 0
+    {
+        let dpi = f64::from(width) * MM_PER_INCH / f64::from(w_mm);
+        if dpi >= HIDPI_THRESHOLD_DPI {
+            return 2.0;
+        }
+    }
+    1.0
+}
+
+/// Append all mapped layer surfaces on `target` in physical coordinates to `out`.
+fn push_layer_elements<R>(
+    layer_map: &smithay::desktop::LayerMap,
+    target: Layer,
+    scale: f64,
+    renderer: &mut R,
+    out: &mut Vec<DrmElement<R>>,
+) where
+    R: ImportAll + ImportMem,
+    R::TextureId: Clone + 'static,
+{
+    for layer in layer_map.layers_on(target) {
+        if let Some(geo) = layer_map.layer_geometry(layer) {
+            #[allow(clippy::cast_possible_truncation)] // physical pixel origin fits in i32
+            let loc = ((f64::from(geo.loc.x) * scale).round() as i32, (f64::from(geo.loc.y) * scale).round() as i32);
+            out.extend(
+                render_elements_from_surface_tree(
+                    renderer,
+                    layer.layer_surface().wl_surface(),
+                    loc,
+                    scale,
+                    1.0,
+                    Kind::Unspecified,
+                )
+                .into_iter()
+                .map(DrmElement::Surface),
+            );
+        }
+    }
+}
+
+/// Build the strict front-to-back render list for one active DRM output:
+/// 1. Pointer cursor (topmost)
+/// 2. `Layer::Overlay` (open dock, launcher, OSD, notifications, settings)
+/// 3. `Layer::Top` (bar, resting dock)
+/// 4. App windows (`space_render_elements`)
+/// 5. `Layer::Bottom`
+/// 6. `Layer::Background` (wallpaper)
+fn build_output_elements<'a>(
+    state: &NeoDeskComp,
+    output: &Output,
+    default_cursor: &MemoryRenderBuffer,
+    renderer: &mut MultiRenderer<'a, 'a, GbmMultiBackend, GbmMultiBackend>,
+) -> Vec<DrmElement<MultiRenderer<'a, 'a, GbmMultiBackend, GbmMultiBackend>>> {
+    let scale = output.current_scale().fractional_scale();
+    if state.is_locked() {
+        // Atomic lock-screen isolation: NEVER draw normal desktop windows while locked.
+        return state
+            .lock_surfaces
+            .get(&output.name())
+            .map_or_default(|ls| {
+                render_elements_from_surface_tree(renderer, ls.wl_surface(), (0, 0), scale, 1.0, Kind::Unspecified)
+            })
+            .into_iter()
+            .map(DrmElement::Surface)
+            .collect();
+    }
+
+    let out_geo =
+        state.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+    let mut out_elements: Vec<DrmElement<MultiRenderer<'a, 'a, GbmMultiBackend, GbmMultiBackend>>> = Vec::new();
+
+    // 1. Cursor element (if pointer is inside this output and not hidden).
+    if out_geo.to_f64().contains(state.pointer_location) {
+        let local = state.pointer_location - out_geo.loc.to_f64();
+        #[allow(clippy::cast_possible_truncation)] // physical pixel coords fit in i32
+        let cursor_phys = ((local.x * scale).round() as i32, (local.y * scale).round() as i32);
+        match &state.cursor_status {
+            CursorImageStatus::Hidden => {}
+            CursorImageStatus::Surface(surf) => {
+                out_elements.extend(
+                    render_elements_from_surface_tree(renderer, surf, cursor_phys, scale, 1.0, Kind::Cursor)
+                        .into_iter()
+                        .map(DrmElement::Surface),
+                );
+            }
+            CursorImageStatus::Named(_) => {
+                if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    (local.x * scale, local.y * scale),
+                    default_cursor,
+                    None,
+                    None,
+                    None,
+                    Kind::Cursor,
+                ) {
+                    out_elements.push(DrmElement::Cursor(elem));
+                }
+            }
+        }
+    }
+
+    let layer_map = layer_map_for_output(output);
+    // 2 & 3. Overlay and Top layers above normal windows.
+    push_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut out_elements);
+    push_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut out_elements);
+
+    // 4. Normal desktop windows.
+    if let Ok(space_elems) = space_render_elements(renderer, [&state.space], output, 1.0) {
+        for elem in space_elems {
+            if let smithay::desktop::space::SpaceRenderElements::Surface(surf_elem) = elem {
+                out_elements.push(DrmElement::Surface(surf_elem));
+            }
+        }
+    }
+
+    // 5 & 6. Bottom and Background (wallpaper) layers beneath windows.
+    push_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut out_elements);
+    push_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut out_elements);
+    out_elements
+}
+
+/// Build a crisp white-outlined obsidian arrow pointer bitmap for bare-metal DRM rendering.
+fn build_default_cursor() -> MemoryRenderBuffer {
+    const W: usize = 20;
+    const H: usize = 20;
+    let mut pixels = vec![0u8; W * H * 4];
+    let set = |buf: &mut [u8], x: usize, y: usize, rgba: [u8; 4]| {
+        let idx = (y * W + x) * 4;
+        buf[idx..idx + 4].copy_from_slice(&rgba);
+    };
+    // Classic clean arrow silhouette: solid dark body with crisp white 1 px outline.
+    for y in 0..17_usize {
+        let max_x = if y < 12 { y } else { 11_usize.saturating_sub((y - 11) * 2) };
+        for x in 0..=max_x.min(W - 1) {
+            let border = x == 0 || x == max_x || y == 16;
+            let colour = if border { [255, 255, 255, 255] } else { [20, 14, 18, 255] };
+            set(&mut pixels, x, y, colour);
+        }
+    }
+    MemoryRenderBuffer::from_slice(&pixels, Fourcc::Abgr8888, (CURSOR_PX, CURSOR_PX), 1, Transform::Normal, None)
+}
 
 type GbmMultiBackend = GbmGlesBackend<GlesRenderer, DrmDeviceFd>;
 type DrmOutMgr = DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
@@ -129,6 +295,7 @@ struct DrmRuntime {
     session: LibSeatSession,
     gpu_manager: GpuManager<GbmMultiBackend>,
     devices: HashMap<u64, GpuDevice>,
+    default_cursor: MemoryRenderBuffer,
     active: bool,
 }
 
@@ -245,7 +412,8 @@ impl DrmRuntime {
             let width = i32::from(drm_mode.size().0);
             let height = i32::from(drm_mode.size().1);
             let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
-            let output = state.add_output(&name, "DRM/KMS Display", width, height, refresh_mhz, 1.0);
+            let scale = choose_output_scale(width, height, info.size());
+            let output = state.add_output(&name, "DRM/KMS Display", width, height, refresh_mhz, scale);
 
             let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
                 state.remove_output(&name);
@@ -253,7 +421,7 @@ impl DrmRuntime {
             };
             let empty_elements: DrmOutputRenderElements<
                 MultiRenderer<'_, '_, GbmMultiBackend, GbmMultiBackend>,
-                WaylandSurfaceRenderElement<MultiRenderer<'_, '_, GbmMultiBackend, GbmMultiBackend>>,
+                DrmElement<MultiRenderer<'_, '_, GbmMultiBackend, GbmMultiBackend>>,
             > = DrmOutputRenderElements::new();
 
             match gpu.output_manager.initialize_output(
@@ -302,51 +470,7 @@ impl DrmRuntime {
                 if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
                     continue;
                 }
-                let elements: Vec<
-                    WaylandSurfaceRenderElement<MultiRenderer<'_, '_, GbmMultiBackend, GbmMultiBackend>>,
-                > = if state.is_locked() {
-                    // Atomic lock-screen isolation: NEVER draw normal desktop windows while locked.
-                    state.lock_surfaces.get(&active.output.name()).map_or_default(|ls| {
-                        render_elements_from_surface_tree(
-                            &mut renderer,
-                            ls.wl_surface(),
-                            (0, 0),
-                            active.output.current_scale().fractional_scale(),
-                            1.0,
-                            Kind::Unspecified,
-                        )
-                    })
-                } else {
-                    let mut out_elements = Vec::new();
-                    let layer_map = layer_map_for_output(&active.output);
-                    for layer in layer_map.layers() {
-                        if let Some(geo) = layer_map.layer_geometry(layer) {
-                            let scale = active.output.current_scale().fractional_scale();
-                            #[allow(clippy::cast_possible_truncation)] // physical pixel origin fits in i32
-                            let loc = (
-                                (f64::from(geo.loc.x) * scale).round() as i32,
-                                (f64::from(geo.loc.y) * scale).round() as i32,
-                            );
-                            out_elements.extend(render_elements_from_surface_tree(
-                                &mut renderer,
-                                layer.layer_surface().wl_surface(),
-                                loc,
-                                scale,
-                                1.0,
-                                Kind::Unspecified,
-                            ));
-                        }
-                    }
-                    drop(layer_map);
-                    if let Ok(space_elems) = space_render_elements(&mut renderer, [&state.space], &active.output, 1.0) {
-                        for elem in space_elems {
-                            if let smithay::desktop::space::SpaceRenderElements::Surface(surf_elem) = elem {
-                                out_elements.push(surf_elem);
-                            }
-                        }
-                    }
-                    out_elements
-                };
+                let elements = build_output_elements(state, &active.output, &self.default_cursor, &mut renderer);
 
                 let clear =
                     Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
@@ -374,6 +498,12 @@ impl DrmRuntime {
                 let time = state.start_time.elapsed();
                 for window in state.space.elements() {
                     window.send_frame(&active.output, time, Some(std::time::Duration::from_millis(16)), |_, _| {
+                        Some(active.output.clone())
+                    });
+                }
+                let layer_map = layer_map_for_output(&active.output);
+                for layer in layer_map.layers() {
+                    layer.send_frame(&active.output, time, Some(std::time::Duration::from_millis(16)), |_, _| {
                         Some(active.output.clone())
                     });
                 }
@@ -466,7 +596,13 @@ fn register_drm_sources(
     let mut vt_session = session;
     event_loop
         .handle()
-        .insert_source(libinput_backend, move |event, (), comp| {
+        .insert_source(libinput_backend, move |mut event, (), comp| {
+            if let InputEvent::DeviceAdded { device } = &mut event
+                && device.config_tap_finger_count() > 0
+            {
+                let _ = device.config_tap_set_enabled(true);
+                let _ = device.config_scroll_set_natural_scroll_enabled(true);
+            }
             dispatch_input(comp, event, |vt| {
                 let _ = vt_session.change_vt(vt);
             });
@@ -503,7 +639,9 @@ pub fn session_env_pairs(
 ) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("WAYLAND_DISPLAY", wayland_display.to_owned()),
-        ("XDG_CURRENT_DESKTOP", "neodesk".to_owned()),
+        // Colon-separated per XDG spec: `neodesk` selects `neodesk-portals.conf` first while `GNOME` lets
+        // Chromium/Electron apps (VS Code, Cursor, Chrome, Slack) auto-detect the unlocked `gnome-keyring`.
+        ("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned()),
         ("XDG_SESSION_TYPE", "wayland".to_owned()),
         ("XDG_SESSION_DESKTOP", "neodesk".to_owned()),
         ("NEODESK_COMP_SOCKET", control_socket.to_string_lossy().into_owned()),
@@ -588,6 +726,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         session: session.clone(),
         gpu_manager,
         devices: HashMap::new(),
+        default_cursor: build_default_cursor(),
         active: session.is_active(),
     }));
 
@@ -697,6 +836,16 @@ mod tests {
     }
 
     #[test]
+    fn chooses_hidpi_scale_for_retina_panels() {
+        // 13.3" 2560x1600 MacBook Air (~286x179 mm ≈ 227 DPI) -> 2.0x
+        assert!((choose_output_scale(2560, 1600, Some((286, 179))) - 2.0).abs() < f64::EPSILON);
+        // 24" 1920x1080 desktop monitor (~527x296 mm ≈ 92 DPI) -> 1.0x
+        assert!((choose_output_scale(1920, 1080, Some((527, 296))) - 1.0).abs() < f64::EPSILON);
+        // Missing EDID physical size -> safe 1.0x default
+        assert!((choose_output_scale(1920, 1080, None) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
     fn computes_multi_monitor_combined_bounds() {
         let left = Rectangle::new((0, 0).into(), (1440, 900).into());
         let right = Rectangle::new((1440, 0).into(), (2560, 1440).into());
@@ -709,7 +858,7 @@ mod tests {
         let ev = Path::new("/run/user/1000/neodesk-comp.events.sock");
         let base = session_env_pairs("wayland-1", None, ctrl, ev);
         assert!(base.contains(&("WAYLAND_DISPLAY", "wayland-1".to_owned())));
-        assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk".to_owned())));
+        assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned())));
         assert!(base.contains(&("XDG_SESSION_TYPE", "wayland".to_owned())));
         assert!(base.contains(&("NEODESK_COMP_SOCKET", ctrl.display().to_string())));
         assert!(base.contains(&("NEODESK_COMP_EVENTS_SOCKET", ev.display().to_string())));

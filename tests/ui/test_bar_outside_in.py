@@ -352,7 +352,7 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
             "hovering refreshes the picture",
             wait(lambda: drive.hyprland.requests.count("j/clients") > captures),
         )
-        say(results, "it hangs 4 px under the bar, slid to stay on screen", box[:2] == (0, BAR_HEIGHT + TOOLTIP_GAP))
+        say(results, "it hangs 4 px under its workspace button", box[:2] == (one["x"], BAR_HEIGHT + TOOLTIP_GAP))
         drive.pointer(400, 15)
         say(results, "leaving the button hides it", wait(lambda: tooltip_box(drive) is None, 2))
         drive.pointer(two["x"] + 4, 15)
@@ -360,6 +360,14 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
             results,
             "the next button's preview shows at once while browsing",
             wait(lambda: tooltip_box(drive) is not None, BROWSE_S),
+        )
+        box2 = tooltip_box(drive)
+        assert box2 is not None
+        say(
+            results,
+            "workspace 2's preview opens directly under workspace 2 at full thumbnail size",
+            box2[:2] == (two["x"], BAR_HEIGHT + TOOLTIP_GAP)
+            and (box2[2] - 2 * TOOLTIP_FRAME, box2[3] - 2 * TOOLTIP_FRAME) == THUMBNAIL,
         )
         drive.click(two["x"] + 4, 15)
         say(results, "a click hides the preview", wait(lambda: tooltip_box(drive) is None, 2))

@@ -11,8 +11,10 @@ Restart=always
 RestartSec=2
 # Never kill user apps or an active neodesk-lock process if the desktop shell restarts.
 KillMode=process
-MemoryHigh=384M
-MemoryMax=640M
+# Protect the interactive shell's hot working set from swap eviction and avoid cgroup memory.high stalls on HiDPI.
+MemoryLow=192M
+MemoryHigh=768M
+MemoryMax=1280M
 TasksMax=128
 OOMScoreAdjust=-200
 

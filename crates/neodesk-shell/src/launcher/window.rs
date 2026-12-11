@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use gio::prelude::*;
 use gtk::prelude::*;
-use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::compositor::{Backend as _, Window as CompositorWindow};
 use neodesk_core::config::SearchConfig;
 use neodesk_core::launching;
@@ -300,21 +299,7 @@ impl Launcher {
             return false;
         }
         self.take_apps();
-        self.inner.state.borrow_mut().windows = Hyprland::default().windows().unwrap_or_default();
-        let history = {
-            let state = self.inner.state.borrow();
-            state
-                .settings
-                .browser_history
-                .then(|| web::profiles(&self.inner.dirs.config_home, &state.settings.browsers))
-        };
-        if let Some(profiles) = history {
-            let stamp = web::stamp(&profiles);
-            if self.inner.state.borrow().websites_stamp.as_ref() != Some(&stamp) {
-                self.inner.state.borrow_mut().websites = None;
-                self.read_websites_once_shown(profiles, stamp);
-            }
-        }
+        self.inner.state.borrow_mut().windows = crate::switcher::window::compositor().windows().unwrap_or_default();
         let height = self
             .inner
             .outputs
@@ -328,40 +313,59 @@ impl Launcher {
         let room = i32::try_from(height).unwrap_or(i32::MAX).saturating_sub(top).saturating_sub(BOTTOM_ROOM_PX);
         self.inner.room.set(room);
         self.inner.chrome.set(None); // the text size may have changed since the last opening
-        self.inner.entry.set_text(query);
+        if self.inner.entry.text().as_str() != query {
+            self.inner.entry.set_text(query);
+        }
         self.refresh(false);
         trace::mark("launcher: results");
         self.inner.surface.open();
         trace::mark("launcher: surface shown");
         self.inner.entry.grab_focus();
         self.inner.entry.set_position(-1);
+        self.refresh_websites_once_shown();
         true
     }
 
-    /// Read the browsers' history once the launcher's first frame is on screen.
+    /// Check browser profile mtimes and read history once the launcher's first frame is on screen.
     ///
-    /// The history is read again only when its files changed (`stamp`): reading two profiles (1 700 and 19 000
-    /// pages) took a core for 130 to 300 ms on the owner's laptop on every opening, competing with the frame. When
-    /// it must be read, the reading starts after the first frame (websites are only searched from the second
-    /// character typed, so that costs nothing).
-    fn read_websites_once_shown(&self, profiles: Vec<PathBuf>, stamp: web::Stamp) {
+    /// Walking browser profile directories and reading two profiles (1 700 and 19 000 pages) took 130 to 300 ms
+    /// on the owner's laptop. Deferring both the mtime check and the worker read until after the first paint keeps
+    /// `Super+Space` free of disk I/O while websites are still ready before the user types a second character.
+    fn refresh_websites_once_shown(&self) {
+        if !self.inner.state.borrow().settings.browser_history {
+            return;
+        }
         let window = self.inner.surface.window().clone();
         let Some(clock) = window.frame_clock() else {
-            self.read_websites(profiles, stamp); // not realized: nothing to wait for
+            self.check_websites(); // not realized: nothing to wait for
             return;
         };
         let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
         let (once, weak) = (Rc::clone(&handler), self.weak());
-        let reading = RefCell::new(Some((profiles, stamp)));
         let id = clock.connect_after_paint(move |clock| {
             if let Some(id) = once.borrow_mut().take() {
                 clock.disconnect(id);
             }
-            if let Some((profiles, stamp)) = reading.borrow_mut().take() {
-                Self::with(&weak, |launcher| launcher.read_websites(profiles, stamp));
-            }
+            Self::with(&weak, Self::check_websites);
         });
         handler.replace(Some(id));
+    }
+
+    fn check_websites(&self) {
+        let history = {
+            let state = self.inner.state.borrow();
+            state
+                .settings
+                .browser_history
+                .then(|| web::profiles(&self.inner.dirs.config_home, &state.settings.browsers))
+        };
+        if let Some(profiles) = history {
+            let stamp = web::stamp(&profiles);
+            if self.inner.state.borrow().websites_stamp.as_ref() != Some(&stamp) {
+                self.inner.state.borrow_mut().websites = None;
+                self.read_websites(profiles, stamp);
+            }
+        }
     }
 
     /// Read the browsers' history and bookmarks off the main loop; their results join the list when ready.
@@ -629,11 +633,11 @@ impl Launcher {
             Kind::Window => {
                 let win = self.inner.state.borrow().windows.iter().find(|w| w.address == row.target).cloned();
                 if let Some(win) = win {
-                    let hypr = Hyprland::default();
+                    let comp = crate::switcher::window::compositor();
                     let res = if neodesk_core::compositor::is_minimised(&win) {
-                        hypr.restore_window(&win)
+                        comp.restore_window(&win)
                     } else {
-                        hypr.focus_window(&win)
+                        comp.focus_window(&win)
                     };
                     if let Err(err) = res {
                         glib::g_warning!("neodesk-shell", "the launcher could not focus the window: {err}");

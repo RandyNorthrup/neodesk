@@ -33,8 +33,8 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 ## Window Snap Zones & Workspace Overview
 
 - **Window Snap Zones (`Super+Z` / `neodesk snap`):** Hover or press `1–8` to snap the focused window into Left/Right Halves, Quarters, Center Focus, or Maximize with a real-time frosted-glass target preview.
-- **Workspace Overview (`Super+Tab` / `neodesk overview`):** Live bird's-eye overview across Hyprland workspaces.
-- **Window Switcher (`F3` / `neodesk switcher`):** Grid, List, and Gallery views with live `grim` window thumbnails.
+- **Workspace Overview (`Super+Tab` / `neodesk overview`):** Live bird's-eye overview across workspaces.
+- **Window Switcher (`F3` / `neodesk switcher`):** Grid, List, and Gallery views with native `ext-image-copy-capture-v1` window thumbnails.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/snap-zones.png" alt="NeoDesk Window Snap Zones" width="88%">
@@ -44,7 +44,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 
 ## Screenshots, Screen Recording, Clipboard & Colour Picker
 
-- **macOS-Style Screenshots & Recording (`Alt+Shift+Super+3/4/5`, `Print`):** Full screen, single isolated window (`hyprland-toplevel-export`), adjustable region, freehand transparent lasso, and video recording with selectable system/mic/mixed audio (`wf-recorder` + `ffmpeg`). Saves to `~/Pictures/Screenshots` and copies to clipboard with a floating bottom-right preview thumbnail.
+- **macOS-Style Screenshots & Recording (`Alt+Shift+Super+3/4/5`, `Print`):** Full screen, single isolated window (native Wayland capture), adjustable region, freehand transparent lasso, and video recording with selectable system/mic/mixed audio (`wf-recorder` + `ffmpeg`). Saves to `~/Pictures/Screenshots` and copies to clipboard with a floating bottom-right preview thumbnail.
 - **Clipboard History (`Super+V` / `neodesk clipboard`):** Local `0600` SQLite clipboard history with instant search, pinning, and clear controls.
 - **Screen Colour Picker (`Super+Shift+C` / `neodesk colour-picker`):** Magnified pixel picker with instant HEX, RGB, HSL copy and swatch history.
 - **Key OSD (`neodesk osd`) & Power Menu (`XF86PowerOff` / `neodesk power-menu`):** Instant rose-gold glass cards for brightness, keyboard backlight, volume, mute, and MPRIS media playback.
@@ -68,7 +68,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super + Shift + C` | `neodesk colour-picker` | Open Screen Colour Picker |
 | `Super + ,` | `neodesk settings` | Open Settings |
 | `Ctrl + Shift + Esc` | `neodesk task-manager` | Open Task Manager |
-| `Super + M` | Hyprland minimize | Minimize window into the Dock |
+| `Super + M` | `neodesk-comp` minimize | Minimize window into the Dock |
 | `Alt + Shift + Super + 3` | `neodesk screenshot screen` | Capture full screen |
 | `Alt + Shift + Super + 4` | `neodesk screenshot selection` | Freeze screen for region / Space window pick |
 | `Alt + Shift + Super + 5` / `Print` | `neodesk screenshot toolbar` | Open full capture & recording toolbar |

@@ -1,6 +1,6 @@
 # Top Bar & Control Center
 
-`neodesk-bar` (`neodesk-bar.service`) is NeoDesk's native GTK 4 + Cairo + `gtk4-layer-shell` top bar. It replaces Waybar with zero external scripting, rendering crisp 1× and 2× HiDPI macOS-style vector status icons, live Hyprland workspace hover thumbnails, a full `StatusNotifierItem` tray, and **six uniform 420 px frosted-glass Control Center flyouts**.
+`neodesk-bar` (`neodesk-bar.service`) is NeoDesk's native GTK 4 + Cairo + `gtk4-layer-shell` top bar. It renders crisp 1× and 2× HiDPI macOS-style vector status icons, live workspace hover thumbnails aligned directly beneath each workspace pill, a full `StatusNotifierItem` tray, and **six uniform 420 px frosted-glass Control Center flyouts**.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/control-center-flyouts.png" alt="NeoDesk Top Bar Control Center Flyouts" width="86%">

@@ -145,6 +145,18 @@ pub fn placement(widget: [f64; 4], pointer_x: f64, size: (i32, i32), bar: (i32, 
     Placement { left: left.min(bar_width - tooltip_width).max(0), top: bottom - bar_height }
 }
 
+/// Left-aligned placement directly below `widget` (used for wide workspace preview flyouts so workspaces 1–5
+/// open underneath their own button rather than all clamping to the left screen edge).
+#[must_use]
+pub fn placement_under(widget: [f64; 4], size: (i32, i32), bar: (i32, i32), padding: i32) -> Placement {
+    let [wx, wy, _ww, wh] = widget;
+    let bottom = py_round(wy + wh) + padding;
+    let (tooltip_width, _height) = size;
+    let (bar_width, bar_height) = bar;
+    let left = py_round(wx).min((bar_width - tooltip_width).max(0)).max(0);
+    Placement { left, top: bottom - bar_height }
+}
+
 /// GTK 3's anchor padding for the cursor size set: MAX (4, size - 32).
 #[must_use]
 pub fn anchor_padding(settings: &gtk4::Settings) -> i32 {
@@ -168,7 +180,8 @@ struct Inner {
     frame: gtk4::Box,
     label: BarLabel,
     owner: RefCell<Option<gtk4::Widget>>,
-    waiting: RefCell<Option<(gtk4::Widget, Query)>>,
+    waiting: RefCell<Option<(gtk4::Widget, Query, bool)>>,
+    align_left: Cell<bool>,
     pointer_x: Cell<f64>,
     timer: RefCell<Option<glib::SourceId>>,
 }
@@ -197,6 +210,7 @@ impl Tooltip {
             label: BarLabel::wrapping(shadow, MAX_WIDTH_CHARS),
             owner: RefCell::new(None),
             waiting: RefCell::new(None),
+            align_left: Cell::new(false),
             pointer_x: Cell::new(0.0),
             timer: RefCell::new(None),
         }))
@@ -238,6 +252,15 @@ impl Tooltip {
 
     /// The pointer entered or moved on `widget` (at `x` in it): (re)start the wait for its tooltip.
     pub fn hover(&self, widget: &gtk4::Widget, x: f64, query: Query) {
+        self.hover_with_align(widget, x, query, false);
+    }
+
+    /// Like [`Tooltip::hover`], but aligns the flyout's left edge directly below `widget` (for workspace previews).
+    pub fn hover_under(&self, widget: &gtk4::Widget, x: f64, query: Query) {
+        self.hover_with_align(widget, x, query, true);
+    }
+
+    fn hover_with_align(&self, widget: &gtk4::Widget, x: f64, query: Query, align_left: bool) {
         #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
         let point = widget.compute_point(&self.0.bar, &graphene::Point::new(x as f32, 0.0));
         self.0.pointer_x.set(point.map_or(x, |p| f64::from(p.x())));
@@ -246,7 +269,7 @@ impl Tooltip {
         }
         self.hide();
         self.cancel();
-        self.0.waiting.replace(Some((widget.clone(), query)));
+        self.0.waiting.replace(Some((widget.clone(), query, align_left)));
         let this = Rc::downgrade(&self.0);
         let source = glib::timeout_add_local_once(self.0.browse.wait(), move || {
             if let Some(inner) = this.upgrade() {
@@ -258,7 +281,7 @@ impl Tooltip {
 
     /// The pointer left `widget`: no tooltip for it.
     pub fn leave(&self, widget: &gtk4::Widget) {
-        let waiting_for = self.0.waiting.borrow().as_ref().map(|(w, _)| w.clone());
+        let waiting_for = self.0.waiting.borrow().as_ref().map(|(w, _, _)| w.clone());
         if waiting_for.as_ref() == Some(widget) {
             self.cancel();
         }
@@ -277,13 +300,20 @@ impl Tooltip {
         self.0.browse.hidden();
     }
 
+    /// Re-measure and reposition an already visible tooltip after its content changed size.
+    pub fn resize_to_content(&self) {
+        let Some(widget) = self.0.owner.borrow().clone() else { return };
+        let Some(content) = self.content() else { return };
+        self.show(&widget, &content, self.0.align_left.get());
+    }
+
     /// `widget`'s tooltip changed: show the new one at once if it is up (Waybar's live tooltips).
     pub fn refresh(&self, widget: &gtk4::Widget, query: &Query) {
         if self.0.owner.borrow().as_ref() != Some(widget) {
             return;
         }
         match query() {
-            Some(content) => self.show(widget, &content),
+            Some(content) => self.show(widget, &content, self.0.align_left.get()),
             None => self.hide(),
         }
     }
@@ -304,16 +334,17 @@ impl Tooltip {
     fn due(&self) {
         self.0.timer.borrow_mut().take();
         let waiting = self.0.waiting.borrow_mut().take();
-        if let Some((widget, query)) = waiting
+        if let Some((widget, query, align_left)) = waiting
             && !frame::any_open() // none while a flyout is on screen
             && let Some(content) = query()
         {
-            self.show(&widget, &content);
+            self.show(&widget, &content, align_left);
         }
     }
 
-    fn show(&self, widget: &gtk4::Widget, content: &gtk4::Widget) {
+    fn show(&self, widget: &gtk4::Widget, content: &gtk4::Widget, align_left: bool) {
         let inner = &self.0;
+        inner.align_left.set(align_left);
         if inner.frame.first_child().as_ref() != Some(content) {
             while let Some(child) = inner.frame.first_child() {
                 inner.frame.remove(&child);
@@ -326,9 +357,16 @@ impl Tooltip {
         let size = (natural.width(), natural.height());
         let bounds = bounds_in(widget, &inner.bar);
         let bar = (inner.bar.width(), inner.bar.height());
-        let at = placement(bounds, inner.pointer_x.get(), size, bar, anchor_padding(&inner.bar.settings()));
+        let padding = anchor_padding(&inner.bar.settings());
+        let at = if align_left {
+            placement_under(bounds, size, bar, padding)
+        } else {
+            placement(bounds, inner.pointer_x.get(), size, bar, padding)
+        };
         layer::anchor(&inner.window, &[Edge::Top, Edge::Left], &[(Edge::Top, at.top), (Edge::Left, at.left)]);
+        inner.window.set_size_request(size.0, size.1);
         inner.window.set_default_size(size.0, size.1); // a shorter text shrinks the tooltip
+        inner.window.queue_resize();
         inner.window.present();
     }
 }
@@ -352,5 +390,10 @@ mod tests {
         // Near the right edge it slides back onto the monitor.
         assert_eq!(placement([1250.0, 0.0, 30.0, 30.0], 1260.0, (200, 30), (1280, 30), 4).left, 1080);
         assert_eq!(py_round(2.5), 2);
+        // Wide workspace previews align cleanly under each workspace button rather than all clamping to 0.
+        assert_eq!(placement_under([10.0, 0.0, 26.0, 30.0], (340, 220), (1280, 30), 4).left, 10);
+        assert_eq!(placement_under([40.0, 0.0, 26.0, 30.0], (340, 220), (1280, 30), 4).left, 40);
+        assert_eq!(placement_under([70.0, 0.0, 26.0, 30.0], (340, 220), (1280, 30), 4).left, 70);
+        assert_eq!(placement_under([1100.0, 0.0, 26.0, 30.0], (340, 220), (1280, 30), 4).left, 940);
     }
 }

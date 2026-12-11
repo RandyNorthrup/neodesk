@@ -331,14 +331,39 @@ fn write_desktop_entry(
     exec: &Path,
     icon: &str,
     comment: &str,
+    mime_types: &str,
 ) -> Result<(), String> {
     let app_dir = dirs.applications_dir();
     fs::create_dir_all(&app_dir).map_err(|e| format!("could not create {}: {e}", app_dir.display()))?;
+    let mime_line = if mime_types.is_empty() { String::new() } else { format!("MimeType={mime_types}\n") };
     let body = format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nComment={comment}\nExec={} %F\nIcon={icon}\nCategories=Development;IDE;\nStartupNotify=true\n",
+        "[Desktop Entry]\nType=Application\nName={name}\nComment={comment}\nExec={} --password-store=gnome-libsecret %F\nIcon={icon}\nCategories=Development;IDE;\n{mime_line}StartupNotify=true\n",
         exec.display()
     );
     fs::write(app_dir.join(file_name), body).map_err(|e| format!("could not write desktop entry {file_name}: {e}"))
+}
+
+/// Ensure `~/.vscode/argv.json` instructs VS Code to use the unlocked OS `gnome-libsecret` keyring
+/// instead of prompting about weaker encryption on custom Wayland compositors.
+fn ensure_vscode_keyring_config(home: &Path) -> Result<(), String> {
+    let dir = home.join(".vscode");
+    fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let path = dir.join("argv.json");
+    let text = match fs::read_to_string(&path) {
+        Ok(existing) => existing,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => "{\n}\n".to_owned(),
+        Err(err) => return Err(format!("could not read {}: {err}", path.display())),
+    };
+    if text.contains("\"password-store\"") {
+        return Ok(());
+    }
+    let Some(close) = text.rfind('}') else {
+        return Ok(());
+    };
+    let before = text[..close].trim_end();
+    let comma = if before.ends_with('{') || before.ends_with(',') { "" } else { "," };
+    let updated = format!("{before}{comma}\n\t\"password-store\": \"gnome-libsecret\"\n}}\n");
+    fs::write(&path, updated).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 fn stage_dir(dirs: &XdgDirs, id: &str) -> Result<PathBuf, String> {
@@ -416,7 +441,15 @@ fn install_cursor(dirs: &XdgDirs) -> Result<(), String> {
         .map_err(|e| format!("could not mark Cursor executable: {e}"))?;
     let bin_link = dirs.home.join(".local/bin/cursor");
     replace_symlink(&dest, &bin_link)?;
-    write_desktop_entry(dirs, "cursor.desktop", "Cursor", &bin_link, "code", "AI-first code editor built on VS Code")?;
+    write_desktop_entry(
+        dirs,
+        "cursor.desktop",
+        "Cursor",
+        &bin_link,
+        "code",
+        "AI-first code editor built on VS Code",
+        "text/plain;inode/directory;x-scheme-handler/cursor;",
+    )?;
     let _ = fs::remove_dir_all(&stage);
     Ok(())
 }
@@ -445,6 +478,8 @@ fn install_vscode(dirs: &XdgDirs) -> Result<(), String> {
     let bin_target = app_dir.join("bin/code");
     let bin_link = dirs.home.join(".local/bin/vscode");
     replace_symlink(&bin_target, &bin_link)?;
+    let _ = replace_symlink(&bin_target, &dirs.home.join(".local/bin/code"));
+    let _ = ensure_vscode_keyring_config(&dirs.home);
     write_desktop_entry(
         dirs,
         "vscode.desktop",
@@ -452,6 +487,7 @@ fn install_vscode(dirs: &XdgDirs) -> Result<(), String> {
         &bin_link,
         "code",
         "Official Microsoft Visual Studio Code",
+        "text/plain;inode/directory;x-scheme-handler/vscode;",
     )?;
     let _ = fs::remove_dir_all(&stage);
     Ok(())
@@ -542,5 +578,23 @@ mod tests {
             r#"{{"productVersion":"1.150.0","url":"https://evil.example/code.tar.gz","sha256hash":"{sha256}"}}"#
         );
         assert!(parse_vscode_manifest(&hostile_vs).is_err());
+    }
+
+    #[test]
+    fn ensures_vscode_keyring_config_without_overwriting_existing_entries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        ensure_vscode_keyring_config(dir.path()).expect("create argv.json");
+        let argv_path = dir.path().join(".vscode/argv.json");
+        let created = fs::read_to_string(&argv_path).expect("read created");
+        assert!(created.contains("\"password-store\": \"gnome-libsecret\""));
+
+        fs::write(&argv_path, "{\n\t\"enable-crash-reporter\": false\n}\n").expect("seed existing");
+        ensure_vscode_keyring_config(dir.path()).expect("append to argv.json");
+        let appended = fs::read_to_string(&argv_path).expect("read appended");
+        assert!(appended.contains("\"enable-crash-reporter\": false,"));
+        assert!(appended.contains("\"password-store\": \"gnome-libsecret\""));
+
+        ensure_vscode_keyring_config(dir.path()).expect("idempotent");
+        assert_eq!(fs::read_to_string(&argv_path).expect("read idempotent"), appended);
     }
 }

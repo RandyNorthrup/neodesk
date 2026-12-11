@@ -119,6 +119,16 @@ fn text_arg(args: &Map<String, Value>, key: &str) -> String {
     args.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
+fn follow_dock_windows(dock: &Dock, hyprland: Option<&neodesk_services::compositor::Hyprland>) {
+    if let Some(comp) =
+        neodesk_services::compositor::NeoDeskClient::of_session("dock running apps will not update live")
+    {
+        dock.follow_neodesk_comp(&comp);
+    } else if let Some(hyprland) = hyprland {
+        dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
+    }
+}
+
 fn set_surface_animations(launcher: &Launcher, snap: &SnapZones, osd: Option<&Osd>, full: bool) {
     launcher.set_animated(full);
     snap.set_animated(full);
@@ -347,9 +357,7 @@ impl Shell {
         crate::memory::settle_when_windows_hide();
         dock.set_pins(&resolve_pins(&cfg.dock, &apps.current().installed, dirs));
         dock.follow_installed_apps(&apps);
-        if let Some(hyprland) = &hyprland {
-            dock.follow_windows(hyprland); // the open apps, and windows asked to be minimised
-        }
+        follow_dock_windows(&dock, hyprland.as_ref());
         let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
         dock.follow_sight(sight.clone());
         let idle = IdleManager::start(dirs, &sight);

@@ -64,9 +64,11 @@ window.neodesk-compat-win {
 button.compat-primary {
   background: linear-gradient(135deg, #c97d88, #9c5360);
   color: #ffffff;
+  border: 1px solid rgba(224, 191, 184, 0.35);
   border-radius: 10px;
   padding: 8px 18px;
   font-weight: 700;
+  box-shadow: none;
 }
 button.compat-danger {
   background: rgba(196, 69, 77, 0.24);
@@ -74,6 +76,42 @@ button.compat-danger {
   color: #ffd6d6;
   border-radius: 10px;
   padding: 6px 12px;
+  box-shadow: none;
+}
+window.neodesk-compat-win stackswitcher {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(224, 191, 184, 0.22);
+  border-radius: 12px;
+  padding: 3px;
+}
+window.neodesk-compat-win stackswitcher > button {
+  background: transparent;
+  color: rgba(243, 223, 217, 0.80);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 6px 16px;
+  font-weight: 600;
+  box-shadow: none;
+}
+window.neodesk-compat-win stackswitcher > button:hover {
+  background: rgba(224, 191, 184, 0.12);
+  color: #fff2ee;
+}
+window.neodesk-compat-win stackswitcher > button:checked {
+  background: rgba(183, 110, 121, 0.42);
+  border-color: rgba(224, 191, 184, 0.48);
+  color: #fff2ee;
+}
+window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger) {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f3dfd9;
+  border: 1px solid rgba(224, 191, 184, 0.22);
+  border-radius: 10px;
+  padding: 6px 14px;
+  box-shadow: none;
+}
+window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):hover {
+  background: rgba(224, 191, 184, 0.16);
 }
 "
 );

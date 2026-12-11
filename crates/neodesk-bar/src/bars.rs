@@ -162,6 +162,25 @@ fn sharpest_scale(display: &gdk::Display) -> i32 {
         .unwrap_or(1)
 }
 
+fn start_previews(
+    settings: &BarConfig,
+    display: &gdk::Display,
+    neodesk_comp: Option<&NeoDeskClient>,
+    hyprland: Option<&Hyprland>,
+    home: &std::path::Path,
+) -> Option<Rc<Store>> {
+    let options = thumbnails::options_of(settings, home);
+    let scale = sharpest_scale(display);
+    let store = if let Some(comp) = neodesk_comp {
+        Store::new_neodesk(comp.clone(), options, scale)
+    } else {
+        Store::new(hyprland?.clone(), options, scale)
+    };
+    thumbnails::install_css(display);
+    store.start();
+    Some(store)
+}
+
 fn now() -> Option<glib::DateTime> {
     glib::DateTime::now_local().ok()
 }
@@ -192,12 +211,7 @@ impl Bars {
         };
         let tray = Tray::new(session_bus.clone());
         traymenu::install_css(display);
-        let previews = hyprland.as_ref().map(|hyprland| {
-            thumbnails::install_css(display);
-            let store = Store::new(hyprland.clone(), thumbnails::options_of(settings, &home), sharpest_scale(display));
-            store.start();
-            store
-        });
+        let previews = start_previews(settings, display, neodesk_comp.as_ref(), hyprland.as_ref(), &home);
         let xdg = paths::resolve().ok();
         let (awake_state, awake_lid) = xdg.as_ref().map_or_default(keep_awake::files);
         // The recording state file lives in the runtime folder (beside the warm socket); without one, the state home.
@@ -462,6 +476,9 @@ impl Bars {
 
     /// One bar per monitor: add bars for new monitors, drop those of monitors that went away.
     pub fn sync(&self) {
+        if let Some(previews) = &self.0.previews {
+            previews.set_scale(sharpest_scale(&self.0.display));
+        }
         let mut present: HashMap<String, gdk::Monitor> = HashMap::new();
         let mut order: Vec<String> = Vec::new();
         for index in 0..self.0.monitors.n_items() {

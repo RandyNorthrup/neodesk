@@ -4,6 +4,9 @@
 //! and rejects exactly what the Python one did.
 
 use std::ffi::OsStr;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -37,13 +40,60 @@ pub fn run_hyprctl(args: &[String]) -> Result<String, CompositorError> {
     run_hyprctl_with(HYPRCTL, std::env::var_os(INSTANCE_VARIABLE).as_deref(), args)
 }
 
+/// Map `hyprctl` CLI arguments onto Hyprland's direct `.socket.sock` wire command.
+fn socket_command(args: &[String]) -> Option<String> {
+    let first = args.first()?.as_str();
+    if first == "-j" {
+        let rest = args.get(1..)?;
+        if rest.is_empty() {
+            return None;
+        }
+        return Some(format!("j/{}", rest.join(" ")));
+    }
+    if matches!(first, "dispatch" | "eval" | "reload" | "keyword") {
+        return Some(args.join(" "));
+    }
+    None
+}
+
+/// Path to Hyprland's request socket for `instance` under `$XDG_RUNTIME_DIR`.
+fn socket_path(instance: &OsStr) -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
+    let mut path = PathBuf::from(runtime);
+    path.push("hypr");
+    path.push(instance);
+    path.push(".socket.sock");
+    Some(path)
+}
+
+/// Send one request directly to Hyprland's Unix socket (sub-millisecond, zero subprocess fork).
+fn request_socket_at(path: &Path, command: &str, timeout: Duration) -> std::io::Result<String> {
+    let mut stream = UnixStream::connect(path)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    stream.write_all(command.as_bytes())?;
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer)?;
+    Ok(String::from_utf8_lossy(&answer).into_owned())
+}
+
 /// [`run_hyprctl`] with the program and the session's instance signature given.
 ///
 /// # Errors
 /// As [`run_hyprctl`].
 pub fn run_hyprctl_with(program: &str, instance: Option<&OsStr>, args: &[String]) -> Result<String, CompositorError> {
-    if instance.is_none_or(OsStr::is_empty) {
+    let Some(sig) = instance.filter(|s| !s.is_empty()) else {
         return Err(CompositorError(format!("not running under Hyprland ({INSTANCE_VARIABLE} is not set)")));
+    };
+    // Talk directly to Hyprland's `.socket.sock` when available (~0.25 ms vs ~7–100 ms subprocess fork).
+    // Falls back to spawning `hyprctl` if the socket is absent (e.g. unit/UI tests with a stub binary).
+    if program == HYPRCTL
+        && let Some(wire) = socket_command(args)
+        && let Some(path) = socket_path(sig)
+        && path.exists()
+        && let Ok(reply) = request_socket_at(&path, &wire, TIMEOUT)
+    {
+        return Ok(reply);
     }
     let command: Vec<String> = std::iter::once(program.to_owned()).chain(args.iter().cloned()).collect();
     let output = process::run(&command, TIMEOUT).map_err(|err: RunError| {
@@ -1742,5 +1792,33 @@ mod tests {
         let recorded2 = calls2.lock().unwrap();
         assert_eq!(recorded2.len(), 2, "expected only clients query + restore_dwindle_split_ratio, got {recorded2:?}");
         assert!(recorded2[1][1].contains("__neodesk_osk_prev_split_ratio"));
+    }
+
+    #[test]
+    fn socket_command_maps_hyprctl_args_and_roundtrips_over_unix_socket() {
+        assert_eq!(socket_command(&args(&["-j", "clients"])).as_deref(), Some("j/clients"));
+        assert_eq!(socket_command(&args(&["-j", "monitors", "all"])).as_deref(), Some("j/monitors all"));
+        assert_eq!(socket_command(&args(&["dispatch", "hl.dsp.exit()"])).as_deref(), Some("dispatch hl.dsp.exit()"));
+        assert_eq!(socket_command(&args(&["eval", "local x = 1"])).as_deref(), Some("eval local x = 1"));
+        assert_eq!(socket_command(&args(&["reload"])).as_deref(), Some("reload"));
+        assert_eq!(socket_command(&args(&["-j"])), None);
+        assert_eq!(socket_command(&args(&["version"])), None);
+
+        let dir = std::env::temp_dir().join(format!("neodesk-hypr-sock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let sock = dir.join(".socket.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock).expect("bind socket");
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 64];
+            let n = conn.read(&mut buf).expect("read");
+            assert_eq!(&buf[..n], b"j/clients");
+            conn.write_all(b"[]").expect("write");
+        });
+        let reply = request_socket_at(&sock, "j/clients", Duration::from_secs(2)).expect("socket reply");
+        assert_eq!(reply, "[]");
+        server.join().expect("server thread");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

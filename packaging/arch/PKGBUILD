@@ -88,6 +88,7 @@ package() {
 		crates/neodesk-explorer/fonts/OFL.txt
 	install -Dm755 target/release/neodesk-helper "$pkgdir/usr/lib/neodesk/neodesk-helper"
 	install -Dm644 data/polkit/org.neodesk.helper.policy "$pkgdir/usr/share/polkit-1/actions/org.neodesk.helper.policy"
+	install -Dm644 data/polkit/50-neodesk-trusted.rules "$pkgdir/usr/share/polkit-1/rules.d/50-neodesk-trusted.rules"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/neodesk-task-manager.desktop "$pkgdir/usr/share/applications/neodesk-task-manager.desktop"
 	# The native image & PDF viewer (`neodesk view`).
