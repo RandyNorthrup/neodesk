@@ -1,0 +1,19 @@
+/* Allow active local administrators (wheel) to install PGP-signed packages from official
+ * repositories (`package-install`) and apply PGP-signed system updates (`system-upgrade`)
+ * via `/usr/lib/neodesk/neodesk-helper` without repeated password prompts.
+ *
+ * Untrusted/local package installation (`install-verified-package`), package removal,
+ * user management, service control, and all other privileged actions still require
+ * administrator authentication (`auth_admin_keep`).
+ */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.neodesk.helper" &&
+        subject.local &&
+        subject.active &&
+        subject.isInGroup("wheel")) {
+        var cmd = action.lookup("command_line") || "";
+        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*)$/.test(cmd)) {
+            return polkit.Result.YES;
+        }
+    }
+});

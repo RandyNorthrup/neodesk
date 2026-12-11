@@ -6,9 +6,10 @@ use std::rc::{Rc, Weak};
 use gtk::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use neodesk_core::paths::XdgDirs;
+use neodesk_services::theming;
 
 use super::catalog::{Category, RecentStore, SkinTone, find_by_glyph, render_glyph, search};
-use crate::ui::{layer, style};
+use crate::ui::layer;
 
 const NAMESPACE: &str = "neodesk-emoji";
 const TITLE: &str = "Emoji & Symbol Picker";
@@ -16,9 +17,13 @@ const PANEL_WIDTH: i32 = 436;
 const PANEL_HEIGHT: i32 = 460;
 
 const CSS: &str = "
+window.neodesk-emoji {
+  background: transparent;
+}
 .neodesk-emoji-panel {
   min-width: 420px;
   padding: 16px 18px 14px 18px;
+  border-radius: 22px;
 }
 .neodesk-emoji-search {
   border-radius: 12px;
@@ -37,7 +42,8 @@ const CSS: &str = "
   border: none;
 }
 .neodesk-glass .neodesk-emoji-cat:checked {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(183, 110, 121, 0.34);
+  border: 1px solid rgba(224, 191, 184, 0.45);
   font-weight: 700;
 }
 .neodesk-glass .neodesk-emoji-tone {
@@ -62,6 +68,15 @@ const CSS: &str = "
 .neodesk-emoji-grid flowboxchild {
   padding: 0;
   border-radius: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  outline: none;
+}
+.neodesk-emoji-grid flowboxchild:selected,
+.neodesk-emoji-grid flowboxchild:focus {
+  background: rgba(183, 110, 121, 0.34);
+  border-color: rgba(224, 191, 184, 0.55);
+  box-shadow: none;
 }
 .neodesk-glass .neodesk-emoji-cell {
   min-width: 42px;
@@ -75,7 +90,7 @@ const CSS: &str = "
 }
 .neodesk-glass .neodesk-emoji-cell:hover,
 .neodesk-glass .neodesk-emoji-cell:focus-visible {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(224, 191, 184, 0.16);
 }
 .neodesk-emoji-status {
   font-size: 12px;
@@ -99,7 +114,6 @@ struct Inner {
     tone: Cell<SkinTone>,
     displayed: RefCell<Vec<DisplayedGlyph>>,
     shown: Cell<bool>,
-    _css: gtk::CssProvider,
 }
 
 /// Resident Emoji & Symbol Picker layer-shell overlay.
@@ -112,14 +126,18 @@ impl EmojiPicker {
     /// Construct the hidden Emoji & Symbol Picker surface.
     #[must_use]
     pub fn new(dirs: &XdgDirs) -> Self {
-        let css = style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 10);
+        if let Some(display) = gtk::gdk::Display::default() {
+            theming::install(&display, "emoji", CSS, theming::ABOVE_APPLICATION);
+        }
         let window = gtk::Window::builder()
             .title(TITLE)
+            .decorated(false)
             .default_width(PANEL_WIDTH)
             .default_height(PANEL_HEIGHT)
             .resizable(false)
             .build();
         window.add_css_class("neodesk-surface");
+        window.add_css_class("neodesk-emoji");
         layer::init(&window, NAMESPACE, Layer::Overlay, KeyboardMode::Exclusive);
         layer::anchor(&window, &[], &[]);
         window.update_property(&[gtk::accessible::Property::Label(TITLE)]);
@@ -189,7 +207,6 @@ impl EmojiPicker {
                 tone: Cell::new(SkinTone::Default),
                 displayed: RefCell::new(Vec::new()),
                 shown: Cell::new(false),
-                _css: css,
             }),
         };
         picker.connect(&cat_buttons, &tone_buttons);

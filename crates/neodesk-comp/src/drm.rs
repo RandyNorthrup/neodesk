@@ -639,7 +639,9 @@ pub fn session_env_pairs(
 ) -> Vec<(&'static str, String)> {
     let mut pairs = vec![
         ("WAYLAND_DISPLAY", wayland_display.to_owned()),
-        ("XDG_CURRENT_DESKTOP", "neodesk".to_owned()),
+        // Colon-separated per XDG spec: `neodesk` selects `neodesk-portals.conf` first while `GNOME` lets
+        // Chromium/Electron apps (VS Code, Cursor, Chrome, Slack) auto-detect the unlocked `gnome-keyring`.
+        ("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned()),
         ("XDG_SESSION_TYPE", "wayland".to_owned()),
         ("XDG_SESSION_DESKTOP", "neodesk".to_owned()),
         ("NEODESK_COMP_SOCKET", control_socket.to_string_lossy().into_owned()),
@@ -856,7 +858,7 @@ mod tests {
         let ev = Path::new("/run/user/1000/neodesk-comp.events.sock");
         let base = session_env_pairs("wayland-1", None, ctrl, ev);
         assert!(base.contains(&("WAYLAND_DISPLAY", "wayland-1".to_owned())));
-        assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk".to_owned())));
+        assert!(base.contains(&("XDG_CURRENT_DESKTOP", "neodesk:GNOME".to_owned())));
         assert!(base.contains(&("XDG_SESSION_TYPE", "wayland".to_owned())));
         assert!(base.contains(&("NEODESK_COMP_SOCKET", ctrl.display().to_string())));
         assert!(base.contains(&("NEODESK_COMP_EVENTS_SOCKET", ev.display().to_string())));

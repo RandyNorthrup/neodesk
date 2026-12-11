@@ -119,7 +119,7 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
     </td>
     <td width="50%" align="center">
       <img src="docs/media/task-manager.png" alt="NeoDesk Task Manager" width="100%"><br>
-      <sub><strong>6-Tab Task Manager</strong> — Processes, per-core Performance graphs, Startup, Users, Details, Services</sub>
+      <sub><strong>7-Tab Task Manager</strong> — Processes, per-core Performance graphs, Startup, Users, Details, Services, Health &amp; Security</sub>
     </td>
   </tr>
   <tr>
@@ -159,7 +159,7 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
 <a id="highlights"></a>
 ## Why NeoDesk
 
-NeoDesk runs either on its own standalone pure-Rust Wayland compositor (**`neodesk-comp`**) or on **Hyprland**, delivering a single cohesive, **100% pure native Rust + GTK 4** workspace (29 crates, 20 packaged binaries, zero Python runtime dependencies, zero Electron/WebView overhead):
+NeoDesk runs natively on its own standalone pure-Rust Wayland compositor (**`neodesk-comp`**), delivering a single cohesive, **100% pure native Rust + GTK 4** workspace (29 crates, 20 packaged binaries, zero Python runtime dependencies, zero Electron/WebView overhead):
 
 - **Pure-Rust Wayland Compositor (`neodesk-comp`):** Standalone Smithay-based Wayland compositor (`DRM/KMS` + nested + headless + `XWayland`) with sub-10 ms startup, `~40 µs` IPC, `0.0%` idle CPU, `~9.7 MiB` RSS, workspace switching, and `NeoDesk Game Mode` (`scx_lavd` + `ntsync` + tearing control).
 - **Core Desktop Shell (`neodesk-shell`):** Arc Burst Dock with Siri-style orb and hover magnification, All Applications grid, Spotlight Launcher (exact BigInt calculator, unit converter, FTS5 file search, window search), Window Switcher (Grid/List/Gallery), Workspace Overview, Window Snap Zones (`1–8`), Clipboard History (`0600` SQLite), Screen Colour Picker, macOS-style Screenshots &amp; Screen Recording, Power Menu, Hardware Key OSD, Wallpaper engine, Notification Daemon (`org.freedesktop.Notifications`), Polkit Auth Agent, Wayland Idle (`ext-idle-notify-v1`), Night Light (`wlr-gamma-control-v1`), and UDisks2 Removable Media.

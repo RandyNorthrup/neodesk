@@ -515,6 +515,23 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
         fs::copy(&installed_greeter, greetd_dir.join("config.toml"))
             .map_err(|err| format!("install greetd config: {err}"))?;
     }
+    // Configure PAM for greetd so logging in automatically unlocks gnome-keyring without a second prompt.
+    let pam_dir = root.join("etc/pam.d");
+    fs::create_dir_all(&pam_dir).map_err(|err| format!("mkdir etc/pam.d: {err}"))?;
+    fs::write(
+        pam_dir.join("greetd"),
+        "#%PAM-1.0\n\
+         auth       requisite  pam_nologin.so\n\
+         auth       include    system-local-login\n\
+         -auth      optional   pam_gnome_keyring.so\n\
+         account    include    system-local-login\n\
+         password   include    system-local-login\n\
+         -password  optional   pam_gnome_keyring.so use_authtok\n\
+         session    optional   pam_keyinit.so force revoke\n\
+         session    include    system-local-login\n\
+         -session   optional   pam_gnome_keyring.so auto_start\n",
+    )
+    .map_err(|err| format!("write etc/pam.d/greetd: {err}"))?;
     let sudoers_dir = root.join("etc/sudoers.d");
     fs::create_dir_all(&sudoers_dir).map_err(|err| format!("mkdir etc/sudoers.d: {err}"))?;
     let wheel_rule = sudoers_dir.join("10-wheel");
@@ -715,6 +732,9 @@ mod tests {
         assert!(!root.join("etc/mkinitcpio.conf.d/archiso.conf").exists());
         assert!(!root.join("etc/sudoers.d/10-neodesk-live").exists());
         assert!(fs::read_to_string(root.join("etc/greetd/config.toml")).expect("greetd").contains("neodesk-greeter"));
+        let pam = fs::read_to_string(root.join("etc/pam.d/greetd")).expect("pam greetd");
+        assert!(pam.contains("pam_gnome_keyring.so"));
+        assert!(pam.contains("pam_gnome_keyring.so auto_start"));
         assert!(fs::read_to_string(root.join("etc/sudoers.d/10-wheel")).expect("wheel").contains("%wheel"));
         assert_eq!(fs::read_to_string(root.join("etc/hostname")).expect("hostname"), "neodesk\n");
     }

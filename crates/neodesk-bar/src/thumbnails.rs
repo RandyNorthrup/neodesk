@@ -22,10 +22,12 @@ use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 use gtk4::prelude::*;
 use gtk4::subclass::prelude::*;
 use gtk4::{gdk, glib};
+use neodesk_core::compositor::Backend;
+use neodesk_core::compositor::neodesk::{Event as CompEvent, WireWindow, WireWorkspace};
 use neodesk_core::config::{self, BarConfig};
 use serde_json::Value;
 
-use crate::sources::{self, Hyprland, py_int, py_str};
+use crate::sources::{self, Hyprland, NeoDeskClient, py_int, py_str};
 use crate::tooltip::{Query, Tooltip};
 use crate::{dbus, log, theming};
 
@@ -223,6 +225,45 @@ pub fn workspace_layout(name: &str, listed: &Value, monitors: &Value, clients: &
     Some(Layout { monitor: Monitor { width, height, scale }, windows: drawing_order(windows) })
 }
 
+/// The monitor and windows of workspace `name` from `neodesk-comp`'s IPC state, or None when it does not exist.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // logical monitor/window coordinates fit exactly in f64
+pub fn neodesk_workspace_layout(
+    name: &str,
+    workspaces: &[WireWorkspace],
+    monitors: &[neodesk_core::compositor::Monitor],
+    clients: &[WireWindow],
+) -> Option<Layout> {
+    let workspace = workspaces.iter().find(|w| w.name == name)?;
+    let found = monitors.iter().find(|m| m.name == workspace.monitor).or_else(|| monitors.first())?;
+    let scale = if found.scale > 0.0 { found.scale } else { 1.0 };
+    let (lw, lh) = found.logical_size();
+    let (origin_x, origin_y) = (found.x as f64, found.y as f64);
+    let mut windows = Vec::new();
+    for (idx, client) in clients.iter().enumerate() {
+        if client.workspace != name || client.width <= 0 || client.height <= 0 {
+            continue;
+        }
+        let layer = if client.fullscreen {
+            FULLSCREEN
+        } else if client.floating {
+            FLOATING
+        } else {
+            TILED
+        };
+        windows.push(Window {
+            stable_id: client.stable_id.clone(),
+            x: f64::from(client.x) - origin_x,
+            y: f64::from(client.y) - origin_y,
+            width: f64::from(client.width),
+            height: f64::from(client.height),
+            layer,
+            focus_history: i64::try_from(idx).unwrap_or(NO_FOCUS_HISTORY),
+        });
+    }
+    Some(Layout { monitor: Monitor { width: lw as f64, height: lh as f64, scale }, windows: drawing_order(windows) })
+}
+
 /// `src` scaled by `factor` with its top-left at `origin`, drawn onto `dest` and clipped to it.
 #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
 fn draw_scaled(src: &Pixbuf, dest: &Pixbuf, origin: (f64, f64), factor: (f64, f64)) {
@@ -347,11 +388,16 @@ pub struct Picture {
     pub scale: i32,
 }
 
+enum PreviewSource {
+    NeoDesk(NeoDeskClient),
+    Hyprland(Hyprland),
+}
+
 /// One thumbnail per workspace, kept fresh (shared by every bar).
 pub struct Store {
-    hyprland: Hyprland,
+    source: PreviewSource,
     options: Arc<Mutex<Options>>,
-    scale: i32,
+    scale: Cell<i32>,
     /// The pictures, by workspace name.
     pub pictures: RefCell<HashMap<String, Picture>>,
     capturing: RefCell<HashSet<String>>,
@@ -365,9 +411,19 @@ pub struct Store {
 }
 
 impl Store {
-    /// A store capturing at `scale` (the sharpest monitor's), with the worker thread started.
+    /// A store capturing at `scale` (the sharpest monitor's) from `hyprland`, with the worker thread started.
     #[must_use]
     pub fn new(hyprland: Hyprland, options: Options, scale: i32) -> Rc<Self> {
+        Self::with_source(PreviewSource::Hyprland(hyprland), options, scale)
+    }
+
+    /// A store capturing at `scale` (the sharpest monitor's) from `neodesk-comp`, with the worker thread started.
+    #[must_use]
+    pub fn new_neodesk(comp: NeoDeskClient, options: Options, scale: i32) -> Rc<Self> {
+        Self::with_source(PreviewSource::NeoDesk(comp), options, scale)
+    }
+
+    fn with_source(source: PreviewSource, options: Options, scale: i32) -> Rc<Self> {
         let (jobs, received) = mpsc::channel();
         let (done, mut results) = async_mpsc::unbounded();
         let shared = Arc::new(Mutex::new(options));
@@ -379,9 +435,9 @@ impl Store {
             log::warn("the thumbnails' worker could not be started: no workspace previews");
         }
         let store = Rc::new(Self {
-            hyprland,
+            source,
             options: shared,
-            scale,
+            scale: Cell::new(scale.max(1)),
             pictures: RefCell::new(HashMap::new()),
             capturing: RefCell::new(HashSet::new()),
             listeners: RefCell::new(Vec::new()),
@@ -403,6 +459,20 @@ impl Store {
         store
     }
 
+    /// Update the sharpest output scale when monitors connect or change scale; re-captures existing thumbnails.
+    pub fn set_scale(&self, scale: i32) {
+        let scale = scale.max(1);
+        if self.scale.get() == scale {
+            return;
+        }
+        self.scale.set(scale);
+        let _ = self.jobs.send(Job::ClearBackdrops);
+        let names: Vec<String> = self.pictures.borrow().keys().cloned().collect();
+        for name in names {
+            self.capture(&name);
+        }
+    }
+
     /// Start telling `listener` which workspace got a new picture; the returned key stops it.
     pub fn listen(&self, listener: Captured) -> u64 {
         let key = self.next_listener.get();
@@ -416,24 +486,33 @@ impl Store {
         self.listeners.borrow_mut().retain(|(k, _)| *k != key);
     }
 
-    /// Capture every workspace, then follow Hyprland.
+    /// Capture every workspace, then follow compositor workspace switches.
     pub fn start(self: &Rc<Self>) {
-        let names = (|| -> Result<(String, Vec<String>), String> {
-            let active: Value =
-                serde_json::from_str(&self.hyprland.request("j/activeworkspace").map_err(|e| e.to_string())?)
+        let names = match &self.source {
+            PreviewSource::NeoDesk(comp) => comp
+                .workspaces()
+                .map(|(list, active)| {
+                    let names =
+                        list.into_iter().map(|w| w.name).filter(|n| !n.starts_with(sources::SPECIAL_PREFIX)).collect();
+                    (active, names)
+                })
+                .map_err(|e| e.to_string()),
+            PreviewSource::Hyprland(hyprland) => (|| -> Result<(String, Vec<String>), String> {
+                let active: Value =
+                    serde_json::from_str(&hyprland.request("j/activeworkspace").map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                let listed: Value = serde_json::from_str(&hyprland.request("j/workspaces").map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
-            let listed: Value =
-                serde_json::from_str(&self.hyprland.request("j/workspaces").map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            let names = listed
-                .as_array()
-                .map_or_default(Vec::as_slice)
-                .iter()
-                .filter_map(|w| w.get("name").map(py_str))
-                .filter(|n| !n.starts_with(sources::SPECIAL_PREFIX))
-                .collect();
-            Ok((active.get("name").map_or_default(py_str), names))
-        })();
+                let names = listed
+                    .as_array()
+                    .map_or_default(Vec::as_slice)
+                    .iter()
+                    .filter_map(|w| w.get("name").map(py_str))
+                    .filter(|n| !n.starts_with(sources::SPECIAL_PREFIX))
+                    .collect();
+                Ok((active.get("name").map_or_default(py_str), names))
+            })(),
+        };
         let names = match names {
             Ok((active, names)) => {
                 self.active.replace(active);
@@ -448,11 +527,24 @@ impl Store {
             self.capture(&name);
         }
         let weak = Rc::downgrade(self);
-        self.hyprland.listen(Rc::new(move |event, data| {
-            if let Some(store) = weak.upgrade() {
-                store.event(event, data);
+        match &self.source {
+            PreviewSource::NeoDesk(comp) => {
+                comp.listen(Rc::new(move |event| {
+                    if let CompEvent::WorkspaceChanged { workspace, .. } = event
+                        && let Some(store) = weak.upgrade()
+                    {
+                        store.workspace_switched(workspace);
+                    }
+                }));
             }
-        }));
+            PreviewSource::Hyprland(hyprland) => {
+                hyprland.listen(Rc::new(move |event, data| {
+                    if let Some(store) = weak.upgrade() {
+                        store.event(event, data);
+                    }
+                }));
+            }
+        }
     }
 
     /// New thumbnail settings: the backdrops are made again and every workspace is captured again.
@@ -474,8 +566,12 @@ impl Store {
         if event != "workspacev2" {
             return;
         }
-        let name = data.split_once(',').map_or(data, |(_, name)| name).to_owned();
-        let left = self.active.replace(name.clone());
+        let name = data.split_once(',').map_or(data, |(_, name)| name);
+        self.workspace_switched(name);
+    }
+
+    fn workspace_switched(self: &Rc<Self>, name: &str) {
+        let left = self.active.replace(name.to_owned());
         if !left.is_empty() && left != name {
             if !self.leaving.borrow().contains(&left) {
                 self.leaving.borrow_mut().push(left);
@@ -499,11 +595,12 @@ impl Store {
 
     /// Re-capture `name` if its picture is older than 1.5 s (on hover).
     pub fn refresh(&self, name: &str) {
+        let output_scale = self.scale.get();
         let stale = self
             .pictures
             .borrow()
             .get(name)
-            .is_none_or(|p| p.scale < self.scale || p.captured_at.elapsed() >= REFRESH_AGE);
+            .is_none_or(|p| p.scale < output_scale || p.captured_at.elapsed() >= REFRESH_AGE);
         if stale {
             self.capture(name);
         }
@@ -515,11 +612,21 @@ impl Store {
             return;
         }
         let read = || -> Result<Option<Layout>, String> {
-            let ask = |what: &str| -> Result<Value, String> {
-                serde_json::from_str(&self.hyprland.request(what).map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())
-            };
-            Ok(workspace_layout(name, &ask("j/workspaces")?, &ask("j/monitors")?, &ask("j/clients")?))
+            match &self.source {
+                PreviewSource::NeoDesk(comp) => {
+                    let (workspaces, _) = comp.workspaces().map_err(|e| e.to_string())?;
+                    let monitors = comp.backend().monitors().map_err(|e| e.to_string())?;
+                    let clients = comp.wire_windows().map_err(|e| e.to_string())?;
+                    Ok(neodesk_workspace_layout(name, &workspaces, &monitors, &clients))
+                }
+                PreviewSource::Hyprland(hyprland) => {
+                    let ask = |what: &str| -> Result<Value, String> {
+                        serde_json::from_str(&hyprland.request(what).map_err(|e| e.to_string())?)
+                            .map_err(|e| e.to_string())
+                    };
+                    Ok(workspace_layout(name, &ask("j/workspaces")?, &ask("j/monitors")?, &ask("j/clients")?))
+                }
+            }
         };
         let layout = match read() {
             Ok(Some(layout)) => layout,
@@ -530,7 +637,7 @@ impl Store {
             }
         };
         let width = self.options.lock().map_or(WIDTH_PX, |o| o.width);
-        let job = Job::Compose { name: name.to_owned(), layout, width_px: width * i64::from(self.scale) };
+        let job = Job::Compose { name: name.to_owned(), layout, width_px: width * i64::from(self.scale.get()) };
         if self.jobs.send(job).is_ok() {
             self.capturing.borrow_mut().insert(name.to_owned());
         }
@@ -544,7 +651,7 @@ impl Store {
         };
         let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
         let texture = gdk::MemoryTexture::new(width, height, format, &bytes, stride).upcast();
-        let picture = Picture { texture, captured_at: Instant::now(), scale: self.scale };
+        let picture = Picture { texture, captured_at: Instant::now(), scale: self.scale.get() };
         self.pictures.borrow_mut().insert(composed.name.clone(), picture);
         let listeners: Vec<Captured> = self.listeners.borrow().iter().map(|(_, l)| Rc::clone(l)).collect();
         for listener in listeners {
@@ -627,8 +734,10 @@ impl Thumbnail {
 
     /// Draw `picture` (resizing when its logical size changed).
     pub fn show_picture(&self, picture: &Picture) {
+        let (width, height) = logical_size(picture);
         let old = self.imp().picture.replace(Some(picture.clone()));
-        if old.is_none_or(|old| logical_size(&old) != logical_size(picture)) {
+        if old.is_none_or(|old| logical_size(&old) != (width, height)) {
+            self.set_size_request(width, height);
             self.queue_resize();
         }
         self.queue_draw();
@@ -687,7 +796,7 @@ impl Preview {
     pub fn hover(self: &Rc<Self>, name: &str, button: &gtk4::Widget, x: f64) {
         let (weak, name) = (Rc::downgrade(self), name.to_owned());
         let query: Query = Rc::new(move || weak.upgrade().and_then(|preview| preview.query(&name)));
-        self.tooltip.hover(button, x, query);
+        self.tooltip.hover_under(button, x, query);
     }
 
     /// The preview of `name` when it shows (a stale picture is captured again), or None before any capture.
@@ -704,6 +813,7 @@ impl Preview {
             && let Some(picture) = self.store.pictures.borrow().get(name).cloned()
         {
             self.thumbnail.show_picture(&picture); // the fresh capture replaces the last one
+            self.tooltip.resize_to_content();
         }
     }
 }
@@ -733,6 +843,66 @@ mod tests {
         assert_eq!(ids, ["b", "a"]); // tiled under floating
         assert_eq!(thumbnail_size(layout.monitor, 640), (640, 400));
         assert!(workspace_layout("9", &listed, &monitors, &clients).is_none());
+    }
+
+    #[test]
+    fn neodesk_workspace_layout_positions_windows_in_logical_pixels() {
+        let workspaces =
+            vec![WireWorkspace { id: 1, name: "1".to_owned(), monitor: "eDP-1".to_owned(), windows: 1, active: true }];
+        let monitors = vec![neodesk_core::compositor::Monitor {
+            name: "eDP-1".to_owned(),
+            description: "Built-in Display".to_owned(),
+            mode: neodesk_core::compositor::Mode { width: 2560, height: 1600, refresh_hz: 60.0 },
+            available_modes: Vec::new(),
+            x: 0,
+            y: 0,
+            scale: 2.0,
+            transform: 0,
+            focused: true,
+            enabled: true,
+            vrr: false,
+            mirror_of: None,
+        }];
+        let clients = vec![
+            WireWindow {
+                address: "1".to_owned(),
+                stable_id: "win-1".to_owned(),
+                wm_class: "app".to_owned(),
+                initial_class: "app".to_owned(),
+                title: "Main".to_owned(),
+                workspace: "1".to_owned(),
+                pid: Some(100),
+                monitor: "eDP-1".to_owned(),
+                x: 10,
+                y: 40,
+                width: 1260,
+                height: 750,
+                floating: false,
+                fullscreen: false,
+            },
+            WireWindow {
+                address: "2".to_owned(),
+                stable_id: "win-hidden".to_owned(),
+                wm_class: "app".to_owned(),
+                initial_class: "app".to_owned(),
+                title: "Hidden".to_owned(),
+                workspace: "special:minimised".to_owned(),
+                pid: Some(101),
+                monitor: "eDP-1".to_owned(),
+                x: 0,
+                y: 0,
+                width: 600,
+                height: 400,
+                floating: true,
+                fullscreen: false,
+            },
+        ];
+        let layout = neodesk_workspace_layout("1", &workspaces, &monitors, &clients).unwrap();
+        assert_eq!(layout.monitor, Monitor { width: 1280.0, height: 800.0, scale: 2.0 });
+        assert_eq!(layout.windows.len(), 1);
+        assert_eq!(layout.windows[0].stable_id, "win-1");
+        assert_eq!((layout.windows[0].x, layout.windows[0].y), (10.0, 40.0));
+        assert!(neodesk_workspace_layout("9", &workspaces, &monitors, &clients).is_none());
     }
 
     #[test]

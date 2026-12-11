@@ -36,11 +36,11 @@ enabled = true
 Then run `systemctl --user restart neodesk-bar.service`.
 
 ### File Explorer does not appear for browser Open/Save dialogs
-Verify `~/.config/xdg-desktop-portal/hyprland-portals.conf` contains:
+Verify `~/.config/xdg-desktop-portal/portals.conf` contains:
 
 ```ini
 [preferred]
-default=hyprland;gtk
+default=gtk
 org.freedesktop.impl.portal.FileChooser=neodesk
 ```
 
@@ -70,13 +70,13 @@ neodesk keyboard position bottom   # or: top, left, right, floating
 ## Frequently Asked Questions
 
 **Does NeoDesk require Python at runtime?**
-No. The Arch package compiles the entire 21-crate Rust workspace into native binaries with zero Python runtime dependencies. Python is used only in the repository's development/CI test harness.
+No. The Arch package compiles the entire 29-crate Rust workspace into 20 native binaries with zero Python runtime dependencies. Python is used only in the repository's development/CI test harness.
 
-**Does NeoDesk replace Hyprland?**
-No. Hyprland remains your Wayland compositor. NeoDesk provides everything *around* the compositor: dock, top bar, control center, launcher, file explorer, settings, task manager, lock screen, login greeter, notification daemon, polkit agent, idle & night light, screenshots, OSK, and native apps.
+**Does NeoDesk have its own Wayland compositor?**
+Yes. NeoDesk ships **`neodesk-comp`**, its own pure-Rust Smithay Wayland compositor (with bare-metal DRM/KMS, HiDPI auto-scaling, layer-shell, `ext-session-lock`, direct scanout / VRR Game Mode, and full MacBook/laptop hardware keybindings), as the default session via `greetd` + `neodesk-greeter`. Hyprland is not required.
 
 **Can I use NeoDesk on non-Arch distros?**
-Arch Linux + Hyprland is the primary supported target, though the Rust workspace builds anywhere GTK 4.24+, `gtk4-layer-shell`, `libwireplumber`, `libnm`, `libsecret`, `libsoup3`, `libseccomp`, and PAM are available.
+NeoDesk OS / Arch Linux (`neodesk-comp`) is the primary supported target, though the Rust workspace builds anywhere GTK 4.24+, `gtk4-layer-shell`, `libwireplumber`, `libnm`, `libsecret`, `libsoup3`, `libseccomp`, and PAM are available.
 
 **Where do I report bugs or request features?**
 Open an issue on [GitHub Issues](https://github.com/RandyNorthrup/neodesk/issues).

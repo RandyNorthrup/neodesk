@@ -10,7 +10,7 @@ NeoDesk ships a fully native, resizable Wayland **On-Screen Keyboard (`neodesk k
 
 ## Highlights
 
-- **Workspace-Tiled Frame-1 Placement:** Opens as a real Hyprland workspace window so surrounding tiled windows automatically resize around it — zero overlapping, zero visual jumping on open!
+- **Workspace-Tiled Frame-1 Placement:** Opens cleanly into the active workspace so surrounding tiled windows automatically resize around it — zero overlapping, zero visual jumping on open!
 - **Persistent Starting Position:** Pick your preferred anchor directly from the keyboard's top-right position selector (`Bottom`, `Top`, `Left`, `Right`, or `Floating`) or via CLI:
   ```sh
   neodesk keyboard position bottom
