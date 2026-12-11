@@ -14,6 +14,7 @@ use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMon
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::desktop::{PopupManager, Space, Window, layer_map_for_output};
+use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::{LoopHandle, LoopSignal};
@@ -294,6 +295,8 @@ pub struct NeoDeskComp {
     pub lock_surfaces: HashMap<String, LockSurface>,
     /// Current pointer position in logical output coordinates.
     pub pointer_location: Point<f64, Logical>,
+    /// Current cursor image requested by the focused client (or default named arrow).
+    pub cursor_status: CursorImageStatus,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
     pub super_chord_dirty: bool,
     /// Native OS shortcuts loaded from `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
@@ -417,6 +420,7 @@ impl NeoDeskComp {
             lock_status: SessionLockState::Unlocked,
             lock_surfaces: HashMap::new(),
             pointer_location: Point::from((0.0, 0.0)),
+            cursor_status: CursorImageStatus::default_named(),
             super_chord_dirty: false,
             shortcuts,
             shortcuts_path,

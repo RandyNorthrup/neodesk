@@ -24,13 +24,16 @@ use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
+use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
 use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
+use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::drm::{self, parse_vt_switch_keysym};
@@ -288,10 +291,61 @@ fn clamp_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Point<f64, Lo
     Point::from((pos.x.clamp(min_x, (max_x - 1.0).max(min_x)), pos.y.clamp(min_y, (max_y - 1.0).max(min_y))))
 }
 
-fn surface_under_pointer(
+/// Hit-test a `wlr-layer-shell` layer on the output containing `pos`, respecting each surface's input region.
+pub(crate) fn layer_surface_under(
     state: &NeoDeskComp,
     pos: Point<f64, Logical>,
-) -> Option<(smithay::reexports::wayland_server::protocol::wl_surface::WlSurface, Point<f64, Logical>)> {
+    target_layer: Layer,
+) -> Option<(WlSurface, Point<f64, Logical>)> {
+    for output in &state.outputs {
+        let Some(out_geo) = state.space.output_geometry(output) else {
+            continue;
+        };
+        if !out_geo.to_f64().contains(pos) {
+            continue;
+        }
+        let local = pos - out_geo.loc.to_f64();
+        let map = layer_map_for_output(output);
+        if let Some(layer) = map.layer_under(target_layer, local)
+            && let Some(layer_geo) = map.layer_geometry(layer)
+        {
+            let layer_origin = out_geo.loc + layer_geo.loc;
+            if let Some((surf, surf_loc)) = layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL) {
+                return Some((surf, (layer_origin + surf_loc).to_f64()));
+            }
+        }
+    }
+    None
+}
+
+/// Hit-test a `wlr-layer-shell` layer and return its toplevel surface plus keyboard interactivity mode.
+pub(crate) fn layer_focus_under(
+    state: &NeoDeskComp,
+    pos: Point<f64, Logical>,
+    target_layer: Layer,
+) -> Option<(WlSurface, KeyboardInteractivity)> {
+    for output in &state.outputs {
+        let Some(out_geo) = state.space.output_geometry(output) else {
+            continue;
+        };
+        if !out_geo.to_f64().contains(pos) {
+            continue;
+        }
+        let local = pos - out_geo.loc.to_f64();
+        let map = layer_map_for_output(output);
+        if let Some(layer) = map.layer_under(target_layer, local)
+            && let Some(layer_geo) = map.layer_geometry(layer)
+        {
+            let layer_origin = out_geo.loc + layer_geo.loc;
+            if layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL).is_some() {
+                return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));
+            }
+        }
+    }
+    None
+}
+
+fn surface_under_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
     if state.is_locked() {
         return state
             .outputs
@@ -299,7 +353,22 @@ fn surface_under_pointer(
             .and_then(|o| state.lock_surfaces.get(&o.name()))
             .map(|ls| (ls.wl_surface().clone(), (0.0, 0.0).into()));
     }
-    state.space.element_under(pos).and_then(|(w, loc)| w.toplevel().map(|t| (t.wl_surface().clone(), loc.to_f64())))
+    for layer in [Layer::Overlay, Layer::Top] {
+        if let Some(hit) = layer_surface_under(state, pos, layer) {
+            return Some(hit);
+        }
+    }
+    if let Some((window, loc)) = state.space.element_under(pos)
+        && let Some((surf, surf_loc)) = window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
+    {
+        return Some((surf, (loc + surf_loc).to_f64()));
+    }
+    for layer in [Layer::Bottom, Layer::Background] {
+        if let Some(hit) = layer_surface_under(state, pos, layer) {
+            return Some(hit);
+        }
+    }
+    None
 }
 
 fn handle_keyboard_input<B: InputBackend>(
@@ -506,5 +575,9 @@ fn render_nested_frame(
     let elapsed = Duration::from_millis(u64::from(state.elapsed_ms()));
     for window in state.space.elements() {
         window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
+    }
+    let layer_map = layer_map_for_output(output);
+    for layer in layer_map.layers() {
+        layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
 }

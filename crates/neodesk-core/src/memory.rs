@@ -53,7 +53,9 @@ pub fn return_large_buffers() -> bool {
 }
 
 /// How long GTK's GPU renderer keeps what it made and has not used since (its default is 15 s).
-pub const GPU_CACHE_S: &str = "3600";
+/// Two minutes keeps active shaders and glyphs warm across repeated openings without hoarding
+/// `HiDPI` full-screen render targets for an hour (which pushed the resident shell past cgroup limits).
+pub const GPU_CACHE_S: &str = "120";
 /// The environment variable GTK reads it from, as its renderer starts.
 const GPU_CACHE_VARIABLE: &str = "GSK_CACHE_TIMEOUT";
 

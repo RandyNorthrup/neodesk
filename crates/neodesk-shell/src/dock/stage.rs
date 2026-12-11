@@ -15,6 +15,18 @@ use std::cell::{Cell, RefCell};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
+/// Whether two [`Place`] values produce the exact same child allocation.
+fn place_eq(a: &Place, b: &Place) -> bool {
+    match (a, b) {
+        (Place::Fill, Place::Fill) | (Place::Centre, Place::Centre) => true,
+        (Place::Rect(ax, ay, aw, ah), Place::Rect(bx, by, bw, bh)) => {
+            (ax - bx).abs() < 1e-4 && (ay - by).abs() < 1e-4 && (aw - bw).abs() < 1e-4 && (ah - bh).abs() < 1e-4
+        }
+        (Place::Transform(at), Place::Transform(bt)) => at == bt,
+        _ => false,
+    }
+}
+
 /// How a child is placed.
 #[derive(Debug, Clone)]
 pub enum Place {
@@ -174,13 +186,38 @@ impl Stage {
         self.queue_allocate();
     }
 
-    /// Place `child` anew.
+    /// Place `child` anew (no-op if its placement is unchanged).
     pub fn place(&self, child: &impl IsA<gtk::Widget>, place: Place) {
         let widget = child.as_ref();
-        if let Some(entry) = self.imp().places.borrow_mut().iter_mut().find(|(c, _)| c == widget) {
+        let mut changed = false;
+        if let Some(entry) = self.imp().places.borrow_mut().iter_mut().find(|(c, _)| c == widget)
+            && !place_eq(&entry.1, &place)
+        {
             entry.1 = place;
+            changed = true;
         }
-        self.queue_allocate();
+        if changed {
+            self.queue_allocate();
+        }
+    }
+
+    /// Update many children's placements in one pass and queue at most a single layout allocation.
+    pub fn place_many<W: IsA<gtk::Widget>>(&self, updates: impl IntoIterator<Item = (W, Place)>) {
+        let mut places = self.imp().places.borrow_mut();
+        let mut changed = false;
+        for (child, place) in updates {
+            let widget = child.as_ref();
+            if let Some(entry) = places.iter_mut().find(|(c, _)| c == widget)
+                && !place_eq(&entry.1, &place)
+            {
+                entry.1 = place;
+                changed = true;
+            }
+        }
+        drop(places);
+        if changed {
+            self.queue_allocate();
+        }
     }
 
     /// Draw `child` just below `sibling` from now on (the drawing order is the children's order).

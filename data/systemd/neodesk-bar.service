@@ -11,8 +11,9 @@ ExecStart=/usr/bin/neodesk bar
 Restart=on-failure
 RestartSec=2
 KillMode=process
-MemoryHigh=256M
-MemoryMax=448M
+MemoryLow=96M
+MemoryHigh=384M
+MemoryMax=640M
 TasksMax=96
 OOMScoreAdjust=-200
 

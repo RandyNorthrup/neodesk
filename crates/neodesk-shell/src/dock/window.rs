@@ -124,6 +124,7 @@ pub fn css(tile_size: i64) -> String {
     let mut css = format!(
         "
 .dock-tile {{ border-radius: {radius}px; border-width: {rim}px; padding: 0; min-width: 0; min-height: 0; }}
+.dock-animating .dock-tile {{ backdrop-filter: none; }}
 .dock-orb {{ background: none; border: none; padding: 0; border-radius: 999px; }}
 .dock-orb:focus-visible {{ box-shadow: 0 0 0 2px #ffffff; }}
 .dock-catcher {{ background: {}; }}
@@ -229,6 +230,9 @@ struct State {
     burst_from_ms: f64,
     finish: Option<glib::SourceId>,
     leave: Option<glib::SourceId>,
+    catcher_paint: Option<glib::SignalHandlerId>,
+    regrow_pending: bool,
+    windows_refresh_pending: bool,
     /// The tiles are rebuilt when the dock rests again (the pins or the open apps changed while it was open).
     pins_stale: bool,
     /// The pinned apps.
@@ -350,6 +354,9 @@ impl Dock {
                 burst_from_ms: 0.0,
                 finish: None,
                 leave: None,
+                catcher_paint: None,
+                regrow_pending: false,
+                windows_refresh_pending: false,
                 pins_stale: false,
                 pins: Vec::new(),
                 windows: Vec::new(),
@@ -749,8 +756,43 @@ impl Dock {
             }
         }));
         let weak = self.weak();
-        hyprland.watch(Rc::new(move || Self::with(&weak, Self::windows_changed)), &WINDOW_EVENTS);
+        hyprland.watch(Rc::new(move || Self::with(&weak, Self::schedule_windows_changed)), &WINDOW_EVENTS);
         self.windows_changed();
+    }
+
+    /// Follow the open windows from native `neodesk-comp` events (no Hyprland required).
+    pub fn follow_neodesk_comp(&self, comp: &neodesk_services::compositor::NeoDeskClient) {
+        let weak = self.weak();
+        comp.listen(Rc::new(move |event| {
+            if matches!(
+                event,
+                neodesk_core::compositor::neodesk::Event::WindowOpened { .. }
+                    | neodesk_core::compositor::neodesk::Event::WindowClosed { .. }
+                    | neodesk_core::compositor::neodesk::Event::ActiveWindowChanged { .. }
+                    | neodesk_core::compositor::neodesk::Event::WorkspaceChanged { .. }
+            ) {
+                Self::with(&weak, Self::schedule_windows_changed);
+            }
+        }));
+        self.windows_changed();
+    }
+
+    /// Coalesce rapid Hyprland window bursts into one idle refresh.
+    fn schedule_windows_changed(&self) {
+        {
+            let mut state = self.inner.state.borrow_mut();
+            if state.windows_refresh_pending {
+                return;
+            }
+            state.windows_refresh_pending = true;
+        }
+        let weak = self.weak();
+        glib::idle_add_local_once(move || {
+            Self::with(&weak, |dock| {
+                dock.inner.state.borrow_mut().windows_refresh_pending = false;
+                dock.windows_changed();
+            });
+        });
     }
 
     /// Read the open windows again and show them.
@@ -1064,12 +1106,21 @@ impl Dock {
             (placements, grown)
         };
         let open = inner.state.borrow().is_open && inner.state.borrow().fold == Fold::None;
+        let mut batch: Vec<(gtk::Button, Place)> = Vec::with_capacity(placements.len());
         for (button, place, opacity) in placements {
-            inner.stage.place(&button, place);
-            button.set_opacity(opacity);
-            button.set_visible(opacity > 0.0);
-            button.set_can_target(open);
+            if (button.opacity() - opacity).abs() > 1e-4 {
+                button.set_opacity(opacity);
+            }
+            let vis = opacity > 0.0;
+            if button.get_visible() != vis {
+                button.set_visible(vis);
+            }
+            if button.can_target() != open {
+                button.set_can_target(open);
+            }
+            batch.push((button, place));
         }
+        inner.stage.place_many(batch);
         self.stack(&grown);
     }
 
@@ -1212,26 +1263,33 @@ impl Dock {
     /// it mapped above the dock for a moment: a pointer resting on the dock left it for the catcher, and the open
     /// dock closed itself after [`LEAVE_CLOSE`] with the pointer still on it (the compositor sends no enter until
     /// the pointer moves).
+    fn cancel_catcher_paint(&self) {
+        if let Some(id) = self.inner.state.borrow_mut().catcher_paint.take()
+            && let Some(clock) = self.inner.window.frame_clock()
+        {
+            clock.disconnect(id);
+        }
+    }
+
     fn show_catcher_under(&self) {
+        self.cancel_catcher_paint();
         let Some(clock) = self.inner.window.frame_clock() else {
             self.inner.catcher.set_visible(true);
             return;
         };
         let weak = self.weak();
-        let handler: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
-        let once = Rc::clone(&handler);
         let id = clock.connect_after_paint(move |clock| {
-            if let Some(id) = once.borrow_mut().take() {
-                clock.disconnect(id);
-            }
             Self::with(&weak, |dock| {
+                if let Some(id) = dock.inner.state.borrow_mut().catcher_paint.take() {
+                    clock.disconnect(id);
+                }
                 let state = dock.inner.state.borrow();
                 if state.is_open && !state.full_screen {
                     dock.inner.catcher.set_visible(true);
                 }
             });
         });
-        handler.replace(Some(id));
+        self.inner.state.borrow_mut().catcher_paint = Some(id);
     }
 
     /// Hide the tiles at once (closing the arc is instant; only opening is animated).
@@ -1248,6 +1306,7 @@ impl Dock {
             state.is_open = false;
             state.fold = Fold::None;
         }
+        self.cancel_catcher_paint();
         self.stop_animation();
         self.inner.catcher.set_visible(false);
         layer::set_layer(&self.inner.window, Layer::Top);
@@ -1278,6 +1337,7 @@ impl Dock {
             state.burst_from_ms = from_ms;
             motion::burst_total_ms(&state.slots, state.apex, state.settings.animation_speed)
         };
+        self.inner.stage.add_css_class("dock-animating");
         let weak = self.weak();
         let id = self.inner.stage.add_tick_callback(move |_, clock| {
             Self::with(&weak, |dock| dock.burst_tick(clock.frame_time()));
@@ -1312,6 +1372,7 @@ impl Dock {
     }
 
     fn stop_animation(&self) {
+        self.inner.stage.remove_css_class("dock-animating");
         let (tick, finish) = {
             let mut state = self.inner.state.borrow_mut();
             (state.burst_tick.take(), state.finish.take())
@@ -1742,6 +1803,7 @@ impl Dock {
         };
         self.place_orb();
         self.stop_animation();
+        self.inner.stage.add_css_class("dock-animating");
         let weak = self.weak();
         let id = self.inner.stage.add_tick_callback(move |_, clock| {
             let mut more = glib::ControlFlow::Break;
@@ -2020,6 +2082,29 @@ impl Dock {
         }
     }
 
+    /// Coalesce high-frequency pointer motion events to at most one tile magnification update per frame.
+    fn schedule_regrow(&self) {
+        if !self.inner.window.is_mapped() {
+            self.regrow();
+            return;
+        }
+        {
+            let mut state = self.inner.state.borrow_mut();
+            if !state.is_open || state.fold != Fold::None || state.burst_tick.is_some() || state.regrow_pending {
+                return;
+            }
+            state.regrow_pending = true;
+        }
+        let weak = self.weak();
+        self.inner.window.add_tick_callback(move |_, _| {
+            Self::with(&weak, |dock| {
+                dock.inner.state.borrow_mut().regrow_pending = false;
+                dock.regrow();
+            });
+            glib::ControlFlow::Break
+        });
+    }
+
     fn distance(state: &State) -> Option<f64> {
         let pointer = state.pointer.filter(|_| state.settings.wake_on_approach && state.fold == Fold::None)?;
         let (cx, cy) = Self::orb_centre_at(state, wake::REST_SCALE); // from the resting orb, the one approached
@@ -2033,7 +2118,7 @@ impl Dock {
         let (ox, oy) = self.inner.stage.origin();
         self.inner.state.borrow_mut().pointer = Some((x - ox, y - oy));
         self.place_orb();
-        self.regrow();
+        self.schedule_regrow();
     }
 
     fn entered(&self, x: f64, y: f64) {

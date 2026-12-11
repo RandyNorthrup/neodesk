@@ -45,7 +45,9 @@ use smithay::wayland::selection::wlr_data_control::{
     DataControlHandler as WlrDataControlHandler, DataControlState as WlrDataControlState,
 };
 use smithay::wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker};
-use smithay::wayland::shell::wlr_layer::{Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState};
+use smithay::wayland::shell::wlr_layer::{
+    KeyboardInteractivity, Layer, LayerSurface, WlrLayerShellHandler, WlrLayerShellState,
+};
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
@@ -140,15 +142,27 @@ impl CompositorHandler for NeoDeskComp {
 
         // Arrange layer surfaces and recompute usable tiled workspace area (respects 30 px bar & menu tray).
         let mut layers_changed = false;
+        let mut exclusive_layer: Option<WlSurface> = None;
         for output in &self.outputs {
             let mut map = layer_map_for_output(output);
-            if map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).is_some() {
+            if let Some(layer) = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).cloned() {
                 map.arrange();
                 layers_changed = true;
+                if matches!(layer.layer(), Layer::Overlay | Layer::Top)
+                    && layer.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive
+                {
+                    exclusive_layer = Some(layer.wl_surface().clone());
+                }
             }
         }
         if layers_changed {
             self.relayout_workspace();
+        }
+        if !self.is_locked()
+            && let Some(layer_surface) = exclusive_layer
+            && let Some(keyboard) = self.seat.get_keyboard()
+        {
+            keyboard.set_focus(self, Some(layer_surface), SERIAL_COUNTER.next_serial());
         }
 
         self.needs_redraw = true;
@@ -279,14 +293,22 @@ impl WlrLayerShellHandler for NeoDeskComp {
     }
 
     fn layer_destroyed(&mut self, surface: LayerSurface) {
+        let destroyed_id = surface.wl_surface().id();
         for output in &self.outputs {
             let mut map = layer_map_for_output(output);
-            let found =
-                map.layers().find(|l| l.layer_surface().wl_surface().id() == surface.wl_surface().id()).cloned();
+            let found = map.layers().find(|l| l.layer_surface().wl_surface().id() == destroyed_id).cloned();
             if let Some(layer) = found {
                 map.unmap_layer(&layer);
                 map.arrange();
             }
+        }
+        let had_focus = self
+            .seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus())
+            .is_some_and(|focused| focused.id() == destroyed_id);
+        if had_focus && !self.is_locked() {
+            self.focus_top_on_active_workspace();
         }
         self.relayout_workspace();
         self.needs_redraw = true;
@@ -346,7 +368,8 @@ impl SeatHandler for NeoDeskComp {
 
     fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: smithay::input::pointer::CursorImageStatus) {
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
+        self.cursor_status = image;
         self.needs_redraw = true;
     }
 }
@@ -491,6 +514,17 @@ pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
         return;
     }
     let pos = state.pointer_location;
+    // Check interactive Overlay/Top layer surfaces first (open dock, launcher, settings, popups).
+    for target_layer in [Layer::Overlay, Layer::Top] {
+        if let Some((surface, interactivity)) = crate::backend::layer_focus_under(state, pos, target_layer) {
+            if interactivity != KeyboardInteractivity::None
+                && let Some(keyboard) = state.seat.get_keyboard()
+            {
+                keyboard.set_focus(state, Some(surface), SERIAL_COUNTER.next_serial());
+            }
+            return;
+        }
+    }
     let hit = state.space.element_under(pos).map(|(w, _)| w.clone());
     if let Some(window) = hit
         && let Some(addr) = state.windows.iter().find(|m| m.window == window).map(|m| m.address.clone())

@@ -10,8 +10,9 @@ ExecStart=/usr/bin/neodesk-explorer
 Restart=on-failure
 RestartSec=2
 KillMode=process
-MemoryHigh=384M
-MemoryMax=768M
+MemoryLow=64M
+MemoryHigh=512M
+MemoryMax=1024M
 TasksMax=128
 
 [Install]
