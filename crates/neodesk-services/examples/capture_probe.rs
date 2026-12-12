@@ -1,6 +1,6 @@
 //! Diagnostic live probe: capture a window by stable id, logging every protocol stage.
-//! Usage: `capture_probe <stable_id>` (needs WAYLAND_DISPLAY of the running session).
-#![allow(clippy::print_stdout, clippy::print_stderr, clippy::unwrap_used)]
+//! Usage: `capture_probe <stable_id>` (needs `WAYLAND_DISPLAY` of the running session).
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -21,11 +21,15 @@ use wayland_protocols::ext::image_capture_source::v1::client::{
 };
 use wayland_protocols::ext::image_copy_capture::v1::client::{
     ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
-    ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1, Options as CaptureOptions},
+    ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options as CaptureOptions},
     ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
 };
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent protocol event flags, not a state machine: a session can report done and later stopped"
+)]
 struct St {
     shm: Option<WlShm>,
     list: Option<ExtForeignToplevelListV1>,
@@ -57,10 +61,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for St {
                 "wl_shm" => state.shm = Some(registry.bind(name, version.min(1), qh, ())),
                 "ext_foreign_toplevel_list_v1" => state.list = Some(registry.bind(name, version.min(1), qh, ())),
                 "ext_foreign_toplevel_image_capture_source_manager_v1" => {
-                    state.source_mgr = Some(registry.bind(name, version.min(1), qh, ()))
+                    state.source_mgr = Some(registry.bind(name, version.min(1), qh, ()));
                 }
                 "ext_image_copy_capture_manager_v1" => {
-                    state.capture_mgr = Some(registry.bind(name, version.min(1), qh, ()))
+                    state.capture_mgr = Some(registry.bind(name, version.min(1), qh, ()));
                 }
                 _ => {}
             }
@@ -264,14 +268,23 @@ fn wait(
 }
 
 fn main() {
-    let id = std::env::args().nth(1).expect("stable_id arg");
-    let conn = Connection::connect_to_env().expect("wayland connect");
+    if let Err(err) = run() {
+        eprintln!("capture_probe: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(id) = std::env::args().nth(1) else {
+        return Err("usage: capture_probe <stable_id>".into());
+    };
+    let conn = Connection::connect_to_env()?;
     let mut queue = conn.new_event_queue::<St>();
     let qh = queue.handle();
     let mut state = St::default();
     let _registry = conn.display().get_registry(&qh, ());
-    queue.roundtrip(&mut state).expect("roundtrip 1");
-    queue.roundtrip(&mut state).expect("roundtrip 2");
+    queue.roundtrip(&mut state)?;
+    queue.roundtrip(&mut state)?;
     eprintln!(
         "globals: shm={} list={} source_mgr={} capture_mgr={}",
         state.shm.is_some(),
@@ -286,8 +299,16 @@ fn main() {
         eprintln!("NO HANDLE for {id}");
         std::process::exit(1);
     };
-    let source = state.source_mgr.as_ref().unwrap().create_source(&handle, &qh, ());
-    let session = state.capture_mgr.as_ref().unwrap().create_session(&source, CaptureOptions::empty(), &qh, ());
+    let source = state
+        .source_mgr
+        .as_ref()
+        .ok_or("compositor has no foreign-toplevel capture source manager global")?
+        .create_source(&handle, &qh, ());
+    let session = state
+        .capture_mgr
+        .as_ref()
+        .ok_or("compositor has no image-copy capture manager global")?
+        .create_session(&source, CaptureOptions::empty(), &qh, ());
     let ok = wait(&conn, &mut queue, &mut state, Duration::from_secs(3), |s| s.session_done || s.session_stopped);
     eprintln!(
         "session wait ok={ok} done={} stopped={} size={}x{} formats={:?}",
@@ -299,21 +320,26 @@ fn main() {
     let (w, h) = (state.width, state.height);
     let stride = w * 4;
     let len = (stride * h) as usize;
-    let file = File::from(memfd_create("probe", MFdFlags::MFD_CLOEXEC).unwrap());
-    file.set_len(len as u64).unwrap();
-    let pool = state.shm.as_ref().unwrap().create_pool(file.as_fd(), len as i32, &qh, ());
+    let file = File::from(memfd_create("probe", MFdFlags::MFD_CLOEXEC)?);
+    file.set_len(len as u64)?;
+    let pool = state.shm.as_ref().ok_or("compositor has no wl_shm global")?.create_pool(
+        file.as_fd(),
+        i32::try_from(len)?,
+        &qh,
+        (),
+    );
     let buffer = pool.create_buffer(
         0,
-        w as i32,
-        h as i32,
-        stride as i32,
+        w.cast_signed(),
+        h.cast_signed(),
+        stride.cast_signed(),
         wayland_client::protocol::wl_shm::Format::Xrgb8888,
         &qh,
         (),
     );
     let frame = session.create_frame(&qh, ());
     frame.attach_buffer(&buffer);
-    frame.damage_buffer(0, 0, w as i32, h as i32);
+    frame.damage_buffer(0, 0, w.cast_signed(), h.cast_signed());
     frame.capture();
     let ok = wait(&conn, &mut queue, &mut state, Duration::from_secs(5), |s| {
         s.frame_ready || s.frame_failed || s.session_stopped
@@ -324,7 +350,7 @@ fn main() {
     );
     if state.frame_ready {
         let mut raw = vec![0u8; len];
-        file.read_exact_at(&mut raw, 0).unwrap();
+        file.read_exact_at(&mut raw, 0)?;
         let _ = file.as_raw_fd();
         let ppm = neodesk_services::capture::shm_to_ppm(
             &raw,
@@ -334,11 +360,12 @@ fn main() {
             neodesk_services::capture::ShmPixelFormat::Xrgb8888,
             state.flip,
         )
-        .expect("ppm");
-        std::fs::write("/tmp/capture_probe.ppm", &ppm).unwrap();
+        .ok_or("ppm conversion failed")?;
+        std::fs::write("/tmp/capture_probe.ppm", &ppm)?;
         let distinct: std::collections::HashSet<u8> = raw.iter().copied().collect();
         println!("OK {}x{} ppm={} bytes distinct={}", w, h, ppm.len(), distinct.len());
     } else {
         std::process::exit(1);
     }
+    Ok(())
 }
