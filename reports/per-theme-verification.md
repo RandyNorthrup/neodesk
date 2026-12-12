@@ -1,7 +1,7 @@
 # Per-theme apply/restore verification — batch record
 
-Date: 2026-12-11. Branch: `fix/dock-shell-perf-freezes`. Status: implemented and compile-verified;
-test execution is owed by the host (see the thumbnail batch record for why).
+Date: 2026-12-11. Branch: `fix/dock-shell-perf-freezes`. Status (2026-12-12): verified; the test passes and
+both of its halves were seen failing in red drills (see "Results").
 
 ## The gap
 
@@ -33,7 +33,21 @@ test execution is owed by the host (see the thumbnail batch record for why).
 External commands are recorded, not executed, as in the rest of this test file (pkexec/SDDM
 cannot run in a test sandbox); every file write, byte and permission is real.
 
-## Gates run here
+## Results (2026-12-12)
+
+Run in the private test session (`packaging/test-scope.sh`, `CARGO_BUILD_JOBS=1`):
+
+- Green: `cargo test -p neodesk-core --locked --test theme_apply
+  every_theme_applies_its_own_colours_to_every_surface_and_restores` exits 0 (1 passed, 2.64 s). All 11 tests of
+  `theme_apply` and every `neodesk-core` target pass (116 tests, exit 0).
+- Red drill 1 (apply half), in a disposable worktree: `literals.rs` hard-coded to Slate's accent `#8a9db6`. The
+  test fails at `theme_apply.rs:365` with `rose-gold waybar colours` (exit 101); restored exactly, it passes
+  (exit 0).
+- Red drill 2 (restore half), in a disposable worktree: `restore_files` stops deleting files the theme created.
+  The test fails at `theme_apply.rs:419` with `rose-gold restore is not byte-identical` (exit 101); restored
+  exactly, it passes (exit 0).
+
+## Gates run here (2026-12-11 session)
 
 `cargo test -p neodesk-core --test theme_apply --no-run`,
 `cargo clippy -p neodesk-core --all-targets -- -D warnings`, `cargo fmt -p neodesk-core`, and

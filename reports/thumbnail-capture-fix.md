@@ -1,7 +1,7 @@
 # Workspace thumbnail capture fix — batch record
 
-Date: 2026-12-11. Branch: `fix/dock-shell-perf-freezes`. Status: implemented and compile-verified;
-test execution is owed by the host (see "Not run here").
+Date: 2026-12-11. Branch: `fix/dock-shell-perf-freezes`. Status (2026-12-12): the headless capture is proven
+by a passing test and its red drill (see "Results"); nested, DRM and the locked-session path are not yet proven.
 
 ## The defect (proven from code)
 
@@ -67,7 +67,29 @@ packaging/test-scope.sh cargo test -p neodesk-comp --test headless_compositor wo
 Expected: pre-fix, the test fails after ~10 s with the never-answered message; fixed, it passes
 with real pixels for both the active and the away window. Record the two outputs here when run.
 
-## Not run here
+## Results (2026-12-12)
+
+Run in the private test session (`packaging/test-scope.sh`, `TMPDIR` as the justfile sets it,
+`CARGO_BUILD_JOBS=1`).
+
+- First run of the test as committed in ba62753: it aborted before any capture. Its client never declared
+  that the `toplevel` event of `ext_foreign_toplevel_list_v1` creates a handle, so wayland-client panicked
+  inside a libwayland callback (`Missing event_created_child specialization for event opcode 0`). Fixed in
+  c225695 with `event_created_child!`.
+- Green: `cargo test -p neodesk-comp --locked --test headless_compositor
+  workspace_thumbnail_captures_active_and_away_window_pixels` exits 0 (1 passed, 0.26 s). The whole crate passes:
+  32 unit tests and 6 headless tests, exit 0.
+- Red drill in a disposable worktree at ba62753 with that commit's `crates/neodesk-comp/src` changes reverted
+  (the pre-fix compositor) and the client fix applied: exit 101, `Error: "the compositor never answered the
+  capture frame within 10 s"` after 10.09 s. With the sources restored exactly: exit 0 (1 passed, 0.40 s).
+- Not covered yet: captures on the nested and DRM backends, captures while the session is locked (AC-CAPTURE-3),
+  and the owner's live check of the bar's thumbnails.
+
+Lesson for drills: a worktree that shares `target/` overwrites the main tree's artifacts of the same crates, and
+Cargo then treats them as fresh, with the worktree's paths baked in. After such a drill, run
+`cargo clean -p <crate>` before trusting a main-tree run.
+
+## Not run here (2026-12-11 session)
 
 `packaging/test-scope.sh` cannot start in this session's sandbox
 (`unshare: mount /proc failed: Operation not permitted`), so no test execution happened here.

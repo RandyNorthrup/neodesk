@@ -89,6 +89,18 @@ Nothing here can be deleted until its replacement runs, or the gates go dark:
 - `crates/neodesk-shell/src/settings/structure.rs:2` — says the settings goldens were produced
   by the Python pages. The goldens stay as reviewed files; the provenance sentence goes.
 
+## Results (2026-12-12)
+
+- Config conformance (Batch P2, "freeze config_cases.json"): the frozen cases now cover `[compositor]` (c71c5b9).
+  Every expected render gained the section, written by hand from the schema; new cases accept the boundaries and
+  reject out-of-range, mistyped and unknown values. `cargo test -p neodesk-core --locked --test conformance`: 4
+  passed, exit 0. Red drill in a disposable worktree: widening `gaps_in`'s maximum from 16 to 24 fails both
+  conformance tests (`conformance.rs:34` and `:77`, exit 101); restored exactly, 4 passed, exit 0.
+- Every `neodesk-core` target passes (116 tests, exit 0) and every `neodesk-comp` target passes (38 tests,
+  exit 0). The three ignored `neodesk-core` tests are child-process helpers that their parent tests launch.
+- Still owed: run the Python suites (`just test`) and the remaining crates on this tree, and audit each deleted test
+  for native behaviour it covered.
+
 ## Order
 
 1. P1 product deletion (one commit; CLI tests updated to assert the native usage error).
