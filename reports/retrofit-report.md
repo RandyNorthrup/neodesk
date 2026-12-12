@@ -52,6 +52,16 @@ and later stopped, so an enum would change behaviour). With no `unwrap` or `expe
 `clippy::unwrap_used` allowance was removed. `cargo clippy --workspace --all-targets -- -D warnings`
 now passes.
 
+PHASE 4 strict types — no change needed. `mypy` (strict plus the extra checks in `mypy.ini`)
+passes on all 261 files. There is no `# type: ignore` anywhere in `src/`; all 55 are in `tests/`,
+every one names its error code, and `warn_unused_ignores` proves none is stale. Explicit `Any` in
+product code is three uses, all at boundaries with no typed alternative: the parsed-TOML cast in
+`config.py` (validated by `Config` immediately after) and the dynamically imported WirePlumber
+GObject module in `osd/audio.py`. Rust types are compiler-enforced and clippy pedantic passes;
+the `unsafe` blocks live in generated bindings (`crates/wp/src/auto/`) and FFI-facing crates, and
+their audit belongs to Phase 7. The `disallow_any_explicit = false` divergence recorded in Phase 2
+stands: banning explicit `Any` outright would force worse code at exactly these boundaries.
+
 ## Debt
 
 - Test execution (`just test`, `just rust`, `just test-red`, `just build`) is unverified in this
