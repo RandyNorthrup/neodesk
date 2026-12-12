@@ -22,6 +22,10 @@ use crate::capture::{
 const DEFAULT_WIDTH: i32 = 900;
 const DEFAULT_HEIGHT: i32 = 680;
 const FRAME_POLL_MS: u64 = 33;
+/// How long the capture flash stays visible.
+const FLASH_DURATION: Duration = Duration::from_millis(140);
+/// How long a toast stays visible before it hides itself.
+const TOAST_HIDE_DELAY: Duration = Duration::from_millis(2400);
 const FILMSTRIP_LIMIT: usize = 20;
 const TIMER_OPTIONS: [(&str, u32); 4] = [("Off", 0), ("3s", 3), ("5s", 5), ("10s", 10)];
 
@@ -633,7 +637,7 @@ impl CameraWindow {
     fn trigger_flash(self: &Rc<Self>) {
         self.flash_box.set_visible(true);
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_millis(140), move || {
+        glib::timeout_add_local_once(FLASH_DURATION, move || {
             if let Some(this) = weak.upgrade() {
                 this.flash_box.set_visible(false);
             }
@@ -705,7 +709,7 @@ impl CameraWindow {
         self.toast_lbl.set_label(msg);
         self.toast_lbl.set_visible(true);
         let lbl = self.toast_lbl.clone();
-        let id = glib::timeout_add_local_once(Duration::from_millis(2400), move || {
+        let id = glib::timeout_add_local_once(TOAST_HIDE_DELAY, move || {
             lbl.set_visible(false);
         });
         self.toast_timer.replace(Some(id));

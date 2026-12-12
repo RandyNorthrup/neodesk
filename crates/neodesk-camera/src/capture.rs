@@ -27,6 +27,12 @@ pub const FRAME_H: usize = 480;
 pub const FRAME_BYTES: usize = FRAME_W * FRAME_H * 3;
 /// Preview frame rate.
 const PREVIEW_FPS: &str = "24";
+/// Interval between synthesized demo frames (about 15 frames per second).
+const DEMO_FRAME_INTERVAL: Duration = Duration::from_millis(66);
+/// How long to wait for the capture child to exit after being asked to stop.
+const CHILD_STOP_TIMEOUT: Duration = Duration::from_secs(3);
+/// How often the capture child's exit is polled while stopping.
+const CHILD_STOP_POLL: Duration = Duration::from_millis(40);
 
 /// Discovered V4L2 camera device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,7 +328,7 @@ impl CameraStream {
                 let frame = synthesize_demo_frame(FRAME_W, FRAME_H, tick);
                 let _ = tx.try_send(frame);
                 tick = tick.wrapping_add(1);
-                thread::sleep(Duration::from_millis(66));
+                thread::sleep(DEMO_FRAME_INTERVAL);
             }
         });
         Self { stop, child_stdin: None, child: None, reader: reader.ok(), rx, recording_path: None }
@@ -426,12 +432,12 @@ impl CameraStream {
             let _ = stdin.flush();
         }
         if let Some(mut child) = self.child.take() {
-            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + CHILD_STOP_TIMEOUT;
             while std::time::Instant::now() < deadline {
                 if let Ok(Some(_)) = child.try_wait() {
                     break;
                 }
-                thread::sleep(Duration::from_millis(40));
+                thread::sleep(CHILD_STOP_POLL);
             }
             let _ = child.kill();
             let _ = child.wait();
