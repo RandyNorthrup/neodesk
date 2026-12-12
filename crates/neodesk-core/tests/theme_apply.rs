@@ -344,6 +344,98 @@ fn a_command_without_an_answer_is_reported_not_raised() {
 }
 
 #[test]
+fn every_theme_applies_its_own_colours_to_every_surface_and_restores() {
+    let themes = model::all_builtin().unwrap();
+    assert_eq!(
+        themes.iter().map(|t| t.key.as_str()).collect::<Vec<_>>(),
+        ["rose-gold", "slate", "powder-blue", "forest-green", "sand"],
+        "the five built-in themes in their documented order"
+    );
+    for applied in &themes {
+        let desktop = desktop();
+        let before = snapshot(&desktop.dirs.config_home);
+        let shared = recorder(0);
+        let mut ctx = context(&desktop, &shared, &desktop.icons);
+        let report = apply::apply_theme(applied, &all(), &mut ctx, &theme("rose-gold")).unwrap();
+        assert_eq!(report.failed, vec![], "{} left a surface failing", applied.key);
+        assert_eq!(report.done, all(), "{} did not apply every surface", applied.key);
+
+        let cfg = &desktop.dirs.config_home;
+        let accent = applied.accent.hex();
+        assert!(
+            read(&cfg.join("neodesk/generated/waybar-colors.css"))
+                .contains(&format!("@define-color neodesk_accent {accent};")),
+            "{} waybar colours",
+            applied.key
+        );
+        assert!(
+            read(&cfg.join("mako/config")).contains(&format!("border-color={accent}")),
+            "{} mako border",
+            applied.key
+        );
+        assert!(
+            read(&cfg.join("hypr/hyprlock.conf")).contains(&format!("outer_color = rgba({}ff)", applied.accent.bare())),
+            "{} hyprlock colour",
+            applied.key
+        );
+        assert!(
+            read(&cfg.join("neodesk/generated/hyprland-colors.lua"))
+                .contains(&format!("accent = \"{}\",", applied.accent.bare())),
+            "{} hyprland colours",
+            applied.key
+        );
+        assert!(
+            read(&cfg.join("kitty/neodesk-theme.conf")).contains(&format!("background {}", applied.bg.hex())),
+            "{} kitty background",
+            applied.key
+        );
+        let data = &desktop.dirs.data_home;
+        let gtk = read(&data.join("themes/NeoDesk/gtk-3.0/gtk.css"));
+        assert!(gtk.contains(&accent) && !gtk.contains("{{"), "{} gtk colours", applied.key);
+        assert!(
+            read(&data.join("icons/NeoDesk/48x48/places/folder.svg")).contains(&accent),
+            "{} folder icon colour",
+            applied.key
+        );
+
+        {
+            let r = shared.lock().unwrap();
+            for expected in [
+                argv(&["pkill", "-USR2", "-x", "waybar"]),
+                argv(&["hyprctl", "reload"]),
+                argv(&["makoctl", "reload"]),
+                argv(&["pkill", "-USR1", "-x", "kitty"]),
+                argv(&[apply::PKEXEC, apply::HELPER, "sddm-theme", "rose-gold", applied.key.as_str()]),
+            ] {
+                assert!(r.calls.contains(&expected), "{}: {expected:?} not run", applied.key);
+            }
+            assert_eq!(r.settings["gtk-theme"], "NeoDesk", "{} gtk-theme setting", applied.key);
+            assert_eq!(r.settings["icon-theme"], "NeoDesk", "{} icon-theme setting", applied.key);
+        }
+
+        let mut ctx = context(&desktop, &shared, &desktop.icons);
+        let report = apply::restore(&mut ctx).unwrap();
+        assert_eq!(report.failed, vec![], "{} restore left a surface failing", applied.key);
+        assert_eq!(snapshot(&desktop.dirs.config_home), before, "{} restore is not byte-identical", applied.key);
+        assert!(!data.join("themes/NeoDesk").exists(), "{} leaves its gtk theme behind", applied.key);
+        assert!(!data.join("icons/NeoDesk").exists(), "{} leaves its icons behind", applied.key);
+        assert_eq!(
+            apply::load_state(&desktop.dirs).unwrap(),
+            apply::State::new(),
+            "{} leaves state behind",
+            applied.key
+        );
+        let r = shared.lock().unwrap();
+        assert_eq!(r.settings["gtk-theme"], "RoseGold", "{} restore gtk-theme", applied.key);
+        assert!(
+            r.calls.contains(&argv(&[apply::PKEXEC, apply::HELPER, "sddm-restore"])),
+            "{} sddm restore not run",
+            applied.key
+        );
+    }
+}
+
+#[test]
 fn the_login_screen_waits_for_the_password_prompt() {
     let desktop = home();
     let shared = recorder(0);
