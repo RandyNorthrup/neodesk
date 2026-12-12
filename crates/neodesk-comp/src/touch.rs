@@ -472,7 +472,8 @@ mod tests {
         let client = std::thread::spawn(move || run_client(client_end, &mapped_tx));
 
         let finger = |x, y| Finger { panel: "event9", slot: 0, x, y };
-        let deadline = Instant::now() + WAIT;
+        // Longer than the client's own wait, so a missing touch fails with the client's report of what it received.
+        let deadline = Instant::now() + 2 * WAIT;
         let mut touched = false;
         while !client.is_finished() {
             assert!(Instant::now() < deadline, "the client did not finish within {WAIT:?}");
