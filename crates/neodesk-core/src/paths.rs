@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 pub const APP_NAME: &str = "neodesk";
 /// The config file's name, under `$XDG_CONFIG_HOME/neodesk`.
 pub const CONFIG_FILE_NAME: &str = "config.toml";
+/// The persisted native monitor layout file, under `$XDG_STATE_HOME/neodesk`.
+pub const MONITORS_FILE_NAME: &str = "monitors.json";
 /// A file NeoDesk creates: readable like any other config file (the umask still applies).
 pub const NEW_FILE_MODE: u32 = 0o644;
 /// What every NeoDesk socket's name ends in.
@@ -83,6 +85,12 @@ impl XdgDirs {
     #[must_use]
     pub fn state_dir(&self) -> PathBuf {
         self.state_home.join(APP_NAME)
+    }
+
+    /// Persistent native monitor layout (`$XDG_STATE_HOME/neodesk/monitors.json`).
+    #[must_use]
+    pub fn monitors_file(&self) -> PathBuf {
+        self.state_dir().join(MONITORS_FILE_NAME)
     }
 
     /// Per-user desktop entries (app overrides live here).

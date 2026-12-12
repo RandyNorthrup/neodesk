@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use neodesk_core::compositor::{CompositorError, Monitor};
+use neodesk_core::compositor::{CompositorError, Mode, Monitor, MonitorConfig};
 pub use neodesk_services::night_light::{
     CONFIG_FILE as SUNSET_FILE, DEFAULT_END, DEFAULT_KELVIN, DEFAULT_START, MAX_KELVIN, MIN_KELVIN,
     NightLightConfig as NightLight,
@@ -57,6 +57,86 @@ pub fn fields_of(monitor: &Monitor) -> Fields {
 #[must_use]
 pub fn float(value: f64) -> Value {
     serde_json::Number::from_f64(value).map_or(Value::from(0), Value::Number)
+}
+
+/// Parse a `WxH@RR.RR` mode string into a [`Mode`] (`"preferred"` yields `None`).
+fn parse_mode_field(raw: &str) -> Result<Option<Mode>, String> {
+    if raw == "preferred" {
+        return Ok(None);
+    }
+    let bad = || format!("invalid display mode '{raw}'");
+    let (size, hz) = raw.split_once('@').ok_or_else(bad)?;
+    let (w, h) = size.split_once('x').ok_or_else(bad)?;
+    let width = w.parse::<i64>().map_err(|_| bad())?;
+    let height = h.parse::<i64>().map_err(|_| bad())?;
+    let refresh_hz = hz.parse::<f64>().map_err(|_| bad())?;
+    Ok(Some(Mode { width, height, refresh_hz }))
+}
+
+/// Parse an `XxY` position string (including negative coordinates) (`"auto"` yields `None`).
+fn parse_position_field(raw: &str) -> Result<Option<(i64, i64)>, String> {
+    if raw == "auto" {
+        return Ok(None);
+    }
+    let bad = || format!("invalid display position '{raw}'");
+    let (x, y) = raw.split_once('x').ok_or_else(bad)?;
+    let x = x.parse::<i64>().map_err(|_| bad())?;
+    let y = y.parse::<i64>().map_err(|_| bad())?;
+    Ok(Some((x, y)))
+}
+
+/// Convert Settings' `hl.monitor` fields for `name` into a compositor-neutral [`MonitorConfig`].
+///
+/// # Errors
+/// Returns a descriptive error if a field carries an unexpected type or malformed mode/position syntax.
+pub fn monitor_config_from_fields(name: &str, fields: &Fields) -> Result<MonitorConfig, String> {
+    if fields.get("disabled") == Some(&Value::Bool(true)) {
+        return Ok(MonitorConfig {
+            name: name.to_owned(),
+            enabled: false,
+            mode: None,
+            position: None,
+            scale: None,
+            transform: None,
+            vrr: None,
+            mirror_of: None,
+        });
+    }
+    let mode = match fields.get("mode") {
+        None => None,
+        Some(Value::String(raw)) => parse_mode_field(raw)?,
+        Some(other) => return Err(format!("invalid display mode {}", neodesk_core::pyvalue::to_str(other))),
+    };
+    let position = match fields.get("position") {
+        None => None,
+        Some(Value::String(raw)) => parse_position_field(raw)?,
+        Some(other) => return Err(format!("invalid display position {}", neodesk_core::pyvalue::to_str(other))),
+    };
+    let scale = match fields.get("scale") {
+        None => None,
+        Some(value) => Some(
+            number_of(value)
+                .ok_or_else(|| format!("invalid display scale {}", neodesk_core::pyvalue::to_str(value)))?,
+        ),
+    };
+    let transform = match fields.get("transform") {
+        None => None,
+        Some(Value::Number(n)) => Some(n.as_i64().ok_or_else(|| format!("invalid display rotation {n}"))?),
+        Some(other) => return Err(format!("invalid display rotation {}", neodesk_core::pyvalue::to_str(other))),
+    };
+    let vrr = match fields.get("vrr") {
+        None => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(Value::Number(n)) => Some(n.as_i64().unwrap_or(0) != 0),
+        Some(other) => return Err(format!("invalid VRR setting {}", neodesk_core::pyvalue::to_str(other))),
+    };
+    let mirror_of = match fields.get("mirror") {
+        None => None,
+        Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(other) => return Err(format!("invalid mirror target {}", neodesk_core::pyvalue::to_str(other))),
+    };
+    Ok(MonitorConfig { name: name.to_owned(), enabled: true, mode, position, scale, transform, vrr, mirror_of })
 }
 
 /// A monitor change that is applied and waits to be kept or reverted.
@@ -299,5 +379,50 @@ mod tests {
         assert_eq!(backlit_screen(&listed, &names(&["eDP-1"])), None, "its screen is not here");
         let not_a_card = light(&root.path().join("cardx-eDP-2").join("panel"));
         assert_eq!(backlit_screen(&not_a_card, &names(&["eDP-1", "eDP-2"])), Some("eDP-1".to_owned()));
+    }
+
+    #[test]
+    fn monitor_fields_convert_to_native_monitor_config_and_reject_malformed_values() {
+        let mut fields = Fields::new();
+        fields.insert("mode".to_owned(), Value::String("3440x1440@100.00".to_owned()));
+        fields.insert("position".to_owned(), Value::String("-1280x200".to_owned()));
+        fields.insert("scale".to_owned(), float(1.25));
+        fields.insert("transform".to_owned(), Value::from(1));
+        fields.insert("vrr".to_owned(), Value::from(1));
+        fields.insert("mirror".to_owned(), Value::String("eDP-1".to_owned()));
+
+        let cfg = monitor_config_from_fields("DP-4", &fields).expect("valid fields");
+        assert_eq!(
+            cfg,
+            MonitorConfig {
+                name: "DP-4".to_owned(),
+                enabled: true,
+                mode: Some(Mode { width: 3440, height: 1440, refresh_hz: 100.0 }),
+                position: Some((-1280, 200)),
+                scale: Some(1.25),
+                transform: Some(1),
+                vrr: Some(true),
+                mirror_of: Some("eDP-1".to_owned()),
+            }
+        );
+
+        let mut disabled = Fields::new();
+        disabled.insert("disabled".to_owned(), Value::Bool(true));
+        let off = monitor_config_from_fields("DP-4", &disabled).expect("disabled");
+        assert!(!off.enabled);
+
+        let mut auto = Fields::new();
+        auto.insert("mode".to_owned(), Value::String("preferred".to_owned()));
+        auto.insert("position".to_owned(), Value::String("auto".to_owned()));
+        let auto_cfg = monitor_config_from_fields("DP-4", &auto).expect("preferred/auto");
+        assert!(auto_cfg.enabled && auto_cfg.mode.is_none() && auto_cfg.position.is_none());
+
+        let mut bad_mode = Fields::new();
+        bad_mode.insert("mode".to_owned(), Value::String("not-a-mode".to_owned()));
+        assert!(monitor_config_from_fields("DP-4", &bad_mode).is_err());
+
+        let mut bad_pos = Fields::new();
+        bad_pos.insert("position".to_owned(), Value::String("left".to_owned()));
+        assert!(monitor_config_from_fields("DP-4", &bad_pos).is_err());
     }
 }

@@ -7,10 +7,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use neodesk_core::compositor::MINIMISED_WORKSPACE;
+use neodesk_core::compositor::monitors::{MonitorStore, validate_monitor_config};
 use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMonitor, WireWindow, WireWorkspace};
+use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
@@ -18,6 +19,7 @@ use smithay::desktop::{PopupManager, Space, Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{LoopHandle, LoopSignal};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
@@ -25,7 +27,9 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
 use smithay::wayland::alpha_modifier::AlphaModifierState;
-use smithay::wayland::compositor::{CompositorClientState, CompositorState, with_states};
+use smithay::wayland::compositor::{
+    CompositorClientState, CompositorState, TraversalAction, with_states, with_surface_tree_downward,
+};
 use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
@@ -39,6 +43,7 @@ use smithay::wayland::pointer_constraints::PointerConstraintsState;
 use smithay::wayland::pointer_gestures::PointerGesturesState;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
+use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataControlState;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
@@ -79,6 +84,9 @@ const TILED_STATES: [xdg_toplevel::State; 4] = [
 ];
 /// Workspace-name prefix for hidden drop-down overlay (scratchpad) windows.
 pub const SCRATCHPAD_PREFIX: &str = "special:";
+/// Grace period between disabling a `wl_output` global (`global_remove`) and freeing it, so clients with an in-flight
+/// `wl_registry.bind` are never killed by a race.
+const GLOBAL_REMOVAL_GRACE: Duration = Duration::from_secs(5);
 
 /// Per-client Wayland state attached when a client connects to the compositor socket.
 #[derive(Default)]
@@ -237,6 +245,151 @@ pub struct GameModeStatus {
     pub vrr_active: bool,
 }
 
+/// Per-output metadata kept for every connected monitor (enabled or disabled).
+#[derive(Debug, Clone)]
+pub struct OutputMeta {
+    /// Human-readable description (from EDID when available).
+    pub description: String,
+    /// Stable EDID identity for `monitors.json` persistence (empty for virtual outputs).
+    pub edid_id: String,
+    /// Every video mode offered by this output.
+    pub available_modes: Vec<WireMode>,
+    /// Whether mode requests must match `available_modes` (true on DRM hardware, false on virtual outputs).
+    pub strict_modes: bool,
+    /// Explicit logical position set by configuration (`None` = automatic left-to-right placement).
+    pub custom_position: Option<Point<i32, Logical>>,
+    /// Output connector this monitor mirrors, if any.
+    pub mirror_of: Option<String>,
+}
+
+/// A connected output turned off at runtime: its `wl_output` global is withdrawn while it stays listed as
+/// `enabled = false` so the user can turn it back on.
+#[derive(Debug, Clone)]
+pub struct DisabledOutput {
+    /// Preserved Smithay output (holds its last mode, scale, transform, and physical properties).
+    pub output: Output,
+}
+
+/// Hardware display change queued by IPC for the DRM backend loop to apply.
+#[derive(Debug, Clone)]
+pub enum DrmMonitorChange {
+    /// Switch an active DRM connector to a new hardware mode.
+    SetMode {
+        /// Connector name.
+        name: String,
+        /// Target video mode.
+        mode: WireMode,
+    },
+    /// Tear down the connector's CRTC so the display switches off.
+    Disable {
+        /// Connector name.
+        name: String,
+    },
+    /// Re-light a previously disabled connector.
+    Enable {
+        /// Connector name.
+        name: String,
+    },
+}
+
+/// Logical size of `output` in compositor coordinates (after fractional scale and 90°/270° rotation).
+#[must_use]
+pub fn logical_output_size(output: &Output) -> Size<i32, Logical> {
+    let mode = output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
+    let scale = output.current_scale().fractional_scale().max(0.25);
+    #[allow(clippy::cast_possible_truncation)] // logical output dimensions fit in i32
+    let w = ((f64::from(mode.size.w) / scale).round() as i32).max(1);
+    #[allow(clippy::cast_possible_truncation)] // logical output dimensions fit in i32
+    let h = ((f64::from(mode.size.h) / scale).round() as i32).max(1);
+    match output.current_transform() {
+        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270 => Size::from((h, w)),
+        _ => Size::from((w, h)),
+    }
+}
+
+/// Convert a `wl_output` transform number (`0..=7`) to Smithay's [`Transform`].
+#[must_use]
+pub const fn transform_from_i64(value: i64) -> Option<Transform> {
+    match value {
+        0 => Some(Transform::Normal),
+        1 => Some(Transform::_90),
+        2 => Some(Transform::_180),
+        3 => Some(Transform::_270),
+        4 => Some(Transform::Flipped),
+        5 => Some(Transform::Flipped90),
+        6 => Some(Transform::Flipped180),
+        7 => Some(Transform::Flipped270),
+        _ => None,
+    }
+}
+
+/// Convert Smithay's [`Transform`] to its `wl_output` transform number (`0..=7`).
+#[must_use]
+pub const fn transform_to_i64(transform: Transform) -> i64 {
+    match transform {
+        Transform::Normal => 0,
+        Transform::_90 => 1,
+        Transform::_180 => 2,
+        Transform::_270 => 3,
+        Transform::Flipped => 4,
+        Transform::Flipped90 => 5,
+        Transform::Flipped180 => 6,
+        Transform::Flipped270 => 7,
+    }
+}
+
+/// Whether two modes represent the same resolution and refresh rate (within 0.5 Hz).
+fn modes_match(a: WireMode, b: Mode) -> bool {
+    a.width == b.width && a.height == b.height && (a.refresh_hz - b.refresh_hz).abs() < 0.5
+}
+
+/// Convert a `Mode` to Smithay's `OutputMode` (millihertz).
+fn output_mode_from_mode(mode: Mode) -> Option<OutputMode> {
+    let w = i32::try_from(mode.width).ok()?;
+    let h = i32::try_from(mode.height).ok()?;
+    #[allow(clippy::cast_possible_truncation)] // refresh rates in mHz fit comfortably in i32
+    let refresh = (mode.refresh_hz * 1000.0).round() as i32;
+    Some(OutputMode { size: (w, h).into(), refresh: refresh.max(1) })
+}
+
+/// Create the primary seat (`seat-0`) with keyboard, pointer and touch capabilities.
+fn init_seat(display_handle: &DisplayHandle) -> (SeatState<NeoDeskComp>, Seat<NeoDeskComp>) {
+    let mut seat_state = SeatState::new();
+    let mut seat = seat_state.new_wl_seat(display_handle, "seat-0");
+    let _ = seat.add_keyboard(smithay::input::keyboard::XkbConfig::default(), 200, 25);
+    seat.add_pointer();
+    seat.add_touch();
+    (seat_state, seat)
+}
+
+/// Load `$XDG_STATE_HOME/neodesk/monitors.json` and return `(path, store)`, logging any parse error.
+fn load_monitor_store() -> (PathBuf, MonitorStore) {
+    let path = paths::resolve().map_or_else(|_| PathBuf::from(paths::MONITORS_FILE_NAME), |dirs| dirs.monitors_file());
+    let store = match MonitorStore::load(&path) {
+        Ok(store) => store,
+        Err(err) => {
+            crate::log_line(&format!("monitor store ignored: {err}"));
+            MonitorStore::default()
+        }
+    };
+    (path, store)
+}
+
+/// Push `scale` to `wp_fractional_scale_v1` across `root` and every subsurface beneath it.
+fn set_tree_fractional_scale(root: &WlSurface, scale: f64) {
+    with_surface_tree_downward(
+        root,
+        (),
+        |_, _, ()| TraversalAction::DoChildren(()),
+        |_, states, ()| {
+            smithay::wayland::fractional_scale::with_fractional_scale(states, |fs| {
+                fs.set_preferred_scale(scale);
+            });
+        },
+        |_, _, ()| true,
+    );
+}
+
 /// Complete live state of `neodesk-comp`.
 pub struct NeoDeskComp {
     /// Wayland display handle.
@@ -339,6 +492,16 @@ pub struct NeoDeskComp {
     pub seat: Seat<Self>,
     /// Active outputs in layout order.
     pub outputs: Vec<Output>,
+    /// Per-connector metadata for every connected output (enabled or disabled).
+    pub output_meta: HashMap<String, OutputMeta>,
+    /// Connected outputs currently turned off at runtime (withdrawn from `wl_output` and layout).
+    pub disabled_outputs: HashMap<String, DisabledOutput>,
+    /// Path to `$XDG_STATE_HOME/neodesk/monitors.json`.
+    pub monitors_store_path: PathBuf,
+    /// Persisted per-monitor configurations keyed by connector + EDID identity.
+    pub monitor_store: MonitorStore,
+    /// Hardware display changes queued by IPC for the DRM backend loop.
+    pub pending_drm_monitor_changes: Vec<DrmMonitorChange>,
     /// Each workspace's dwindle tiling tree (see [`crate::layout`]).
     pub dwindle: HashMap<String, Option<crate::layout::Node>>,
     /// The advertised `wl_output` global of each active output, withdrawn when the output goes away.
@@ -409,15 +572,12 @@ impl NeoDeskComp {
         let wlr_data_control_state =
             WlrDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
 
-        let mut seat_state = SeatState::new();
-        let mut seat = seat_state.new_wl_seat(&display_handle, "seat-0");
-        let _ = seat.add_keyboard(smithay::input::keyboard::XkbConfig::default(), 200, 25);
-        seat.add_pointer();
-        seat.add_touch();
+        let (seat_state, seat) = init_seat(&display_handle);
 
         let shortcuts_path = paths::resolve()
             .map_or_else(|_| PathBuf::from(neodesk_core::shortcuts::FILE_NAME), |dirs| ShortcutSet::path(&dirs));
         let shortcuts = ShortcutSet::load_or_default(&shortcuts_path).unwrap_or_default();
+        let (monitors_store_path, monitor_store) = load_monitor_store();
         let cfg = paths::resolve().ok().and_then(|dirs| config::load(&dirs.config_file()).ok()).unwrap_or_default();
         let gaps = crate::layout::Gaps::from_config(&cfg);
         let cursor_theme = cfg.compositor.cursor_theme.clone();
@@ -475,6 +635,11 @@ impl NeoDeskComp {
             seat_state,
             seat,
             outputs: Vec::new(),
+            output_meta: HashMap::new(),
+            disabled_outputs: HashMap::new(),
+            monitors_store_path,
+            monitor_store,
+            pending_drm_monitor_changes: Vec::new(),
             dwindle: HashMap::new(),
             output_globals: HashMap::new(),
             windows: Vec::new(),
@@ -565,13 +730,46 @@ impl NeoDeskComp {
 
     /// Advertise `output`'s `wl_output` global, add it to the layout and notify output-management clients.
     pub fn register_output(&mut self, output: &Output) {
+        let mode = output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
+        let wire_mode = WireMode {
+            width: i64::from(mode.size.w),
+            height: i64::from(mode.size.h),
+            refresh_hz: f64::from(mode.refresh) / 1000.0,
+        };
+        let meta = OutputMeta {
+            description: output.description(),
+            edid_id: String::new(),
+            available_modes: vec![wire_mode],
+            strict_modes: false,
+            custom_position: None,
+            mirror_of: None,
+        };
+        self.register_output_with_meta(output, meta);
+    }
+
+    /// Advertise `output` with full connector metadata, applying any persisted configuration from `monitors.json`.
+    pub fn register_output_with_meta(&mut self, output: &Output, mut meta: OutputMeta) {
         let name = output.name();
         if self.outputs.iter().any(|o| o.name() == name) {
-            self.remove_output(&name); // a stale entry of the same connector never stays next to the new one
+            let _ = self.detach_output(&name); // a stale entry of the same connector never stays next to the new one
         }
+        self.disabled_outputs.remove(&name);
+
+        if let Some(saved) = self.monitor_store.find(&name, &meta.edid_id).cloned() {
+            self.apply_saved_properties(output, &mut meta, &saved.config);
+            if !saved.config.enabled && !self.outputs.is_empty() {
+                self.output_meta.insert(name.clone(), meta);
+                self.disabled_outputs.insert(name.clone(), DisabledOutput { output: output.clone() });
+                self.protocols.output_power_on.insert(name, false);
+                return;
+            }
+        }
+
         let was_empty = self.outputs.is_empty();
+        self.output_meta.insert(name.clone(), meta);
         let global = output.create_global::<Self>(&self.display_handle);
-        self.output_globals.insert(name, global);
+        self.output_globals.insert(name.clone(), global);
+        self.protocols.output_power_on.insert(name, true);
         self.outputs.push(output.clone());
         self.relayout_outputs();
         if was_empty && let Some(geo) = self.space.output_geometry(output) {
@@ -581,16 +779,53 @@ impl NeoDeskComp {
             ));
         }
         self.output_joined(&output.name());
+        self.sync_output_scales();
         self.protocols.notify_outputs_changed(&self.outputs);
         self.needs_redraw = true;
     }
 
-    /// Remove a disconnected output (e.g. HDMI/USB-C monitor hot-unplug): withdraw its `wl_output` global, close
-    /// the layer surfaces that lived on it (their clients recreate them on a remaining output) and reflow.
-    pub fn remove_output(&mut self, name: &str) -> bool {
-        let Some(pos) = self.outputs.iter().position(|o| o.name() == name) else {
-            return false;
-        };
+    /// Record a connected output that starts disabled (its saved config had `enabled = false` while another output
+    /// is already active): no `wl_output` global is created, but Settings still sees it as off and can enable it.
+    pub fn register_disabled_output(&mut self, output: &Output, meta: OutputMeta) {
+        let name = output.name();
+        self.output_meta.insert(name.clone(), meta);
+        self.disabled_outputs.insert(name.clone(), DisabledOutput { output: output.clone() });
+        self.protocols.output_power_on.insert(name, false);
+    }
+
+    fn apply_saved_properties(&mut self, output: &Output, meta: &mut OutputMeta, cfg: &MonitorConfig) {
+        let mode = cfg.mode.and_then(|wanted| {
+            let offered = !meta.strict_modes || meta.available_modes.iter().any(|m| modes_match(*m, wanted));
+            if offered {
+                let wire = WireMode::from(wanted);
+                if !meta.strict_modes && !meta.available_modes.iter().any(|m| modes_match(*m, wanted)) {
+                    meta.available_modes.push(wire);
+                }
+                output_mode_from_mode(wanted)
+            } else {
+                None
+            }
+        });
+        let transform = cfg.transform.and_then(transform_from_i64);
+        let scale = cfg.scale.map(Scale::Fractional);
+        if mode.is_some() || transform.is_some() || scale.is_some() {
+            output.change_current_state(mode, transform, scale, None);
+        }
+        if let Some((x, y)) = cfg.position
+            && let (Ok(ix), Ok(iy)) = (i32::try_from(x), i32::try_from(y))
+        {
+            meta.custom_position = Some(Point::from((ix, iy)));
+        }
+        if let Some(vrr) = cfg.vrr {
+            self.protocols.output_vrr.insert(output.name(), vrr);
+        }
+    }
+
+    /// Withdraw an active output from Wayland (`wl_output` global, layer surfaces, space, workspace ownership) and
+    /// return it. Used both by physical hot-unplug ([`Self::remove_output`]) and runtime disable
+    /// ([`Self::configure_monitor`]).
+    fn detach_output(&mut self, name: &str) -> Option<Output> {
+        let pos = self.outputs.iter().position(|o| o.name() == name)?;
         let output = self.outputs.remove(pos);
         let orphaned: Vec<smithay::desktop::LayerSurface> = {
             let map = layer_map_for_output(&output);
@@ -601,8 +836,17 @@ impl NeoDeskComp {
             layer.layer_surface().send_close();
         }
         if let Some(global) = self.output_globals.remove(name) {
-            self.display_handle.remove_global::<Self>(global);
+            self.display_handle.disable_global::<Self>(global.clone());
+            let mut deferred = Some(global);
+            let _ =
+                self.loop_handle.insert_source(Timer::from_duration(GLOBAL_REMOVAL_GRACE), move |_, &mut (), state| {
+                    if let Some(id) = deferred.take() {
+                        state.display_handle.remove_global::<Self>(id);
+                    }
+                    TimeoutAction::Drop
+                });
         }
+        self.protocols.output_removed(name);
         self.space.unmap_output(&output);
         self.lock_surfaces.remove(name);
         self.output_left(name);
@@ -610,23 +854,246 @@ impl NeoDeskComp {
         self.protocols.notify_outputs_changed(&self.outputs);
         self.relayout_workspace();
         self.needs_redraw = true;
-        true
+        Some(output)
     }
 
-    /// Lay out all active outputs left-to-right in logical space so multi-monitor workspaces never overlap.
+    /// Remove a disconnected output (e.g. HDMI/USB-C monitor hot-unplug): withdraw its `wl_output` global, close
+    /// the layer surfaces that lived on it (their clients recreate them on a remaining output) and reflow.
+    pub fn remove_output(&mut self, name: &str) -> bool {
+        let detached = self.detach_output(name).is_some();
+        let was_disabled = self.disabled_outputs.remove(name).is_some();
+        self.output_meta.remove(name);
+        detached || was_disabled
+    }
+
+    /// Lay out all active outputs in logical space: outputs with an explicit position keep it; outputs without one
+    /// flow left-to-right without overlapping already-placed outputs.
     pub fn relayout_outputs(&mut self) {
+        let mut placed: Vec<Rectangle<i32, Logical>> = Vec::new();
+        for output in &self.outputs {
+            let size = logical_output_size(output);
+            if let Some(pos) = self.output_meta.get(&output.name()).and_then(|m| m.custom_position) {
+                output.change_current_state(None, None, None, Some(pos));
+                self.space.map_output(output, pos);
+                placed.push(Rectangle::new(pos, size));
+            }
+        }
         let mut cursor_x = 0_i32;
         for output in &self.outputs {
-            let width = output.current_mode().map_or(1280, |m| {
-                let scale = output.current_scale().fractional_scale().max(0.25);
-                #[allow(clippy::cast_possible_truncation)] // logical output width fits in i32
-                let logical_w = (f64::from(m.size.w) / scale).round() as i32;
-                logical_w.max(1)
-            });
-            output.change_current_state(None, None, None, Some((cursor_x, 0).into()));
-            self.space.map_output(output, (cursor_x, 0));
-            cursor_x = cursor_x.saturating_add(width);
+            if self.output_meta.get(&output.name()).and_then(|m| m.custom_position).is_some() {
+                continue;
+            }
+            let size = logical_output_size(output);
+            loop {
+                let candidate = Rectangle::new(Point::from((cursor_x, 0)), size);
+                if let Some(blocker) = placed.iter().find(|r| r.overlaps(candidate)) {
+                    cursor_x = blocker.loc.x.saturating_add(blocker.size.w);
+                } else {
+                    break;
+                }
+            }
+            let pos = Point::from((cursor_x, 0));
+            output.change_current_state(None, None, None, Some(pos));
+            self.space.map_output(output, pos);
+            placed.push(Rectangle::new(pos, size));
+            cursor_x = cursor_x.saturating_add(size.w);
         }
+    }
+
+    /// Preferred fractional scale for `surface`: the scale of the output hosting it (layer surface or mapped window),
+    /// else the focused output, else the first output.
+    #[must_use]
+    pub fn scale_for_surface(&self, surface: &WlSurface) -> f64 {
+        let id = surface.id();
+        for output in &self.outputs {
+            let map = layer_map_for_output(output);
+            if map.layers().any(|l| l.wl_surface().id() == id) {
+                return output.current_scale().fractional_scale();
+            }
+        }
+        if let Some(managed) =
+            self.windows.iter().find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == id))
+            && let Some(output) = self.output_showing(&managed.workspace)
+        {
+            return output.current_scale().fractional_scale();
+        }
+        self.focused_output()
+            .or_else(|| self.outputs.first().cloned())
+            .map_or(1.0, |o| o.current_scale().fractional_scale())
+    }
+
+    /// Push each output's fractional scale to every window and layer surface currently living on that output.
+    pub fn sync_output_scales(&self) {
+        for output in &self.outputs {
+            let scale = output.current_scale().fractional_scale();
+            let surfaces: Vec<WlSurface> =
+                layer_map_for_output(output).layers().map(|l| l.wl_surface().clone()).collect();
+            for surface in surfaces {
+                set_tree_fractional_scale(&surface, scale);
+            }
+        }
+        for managed in &self.windows {
+            if managed.minimised {
+                continue;
+            }
+            if let Some(output) = self.output_showing(&managed.workspace)
+                && let Some(surface) = managed.window.wl_surface()
+            {
+                set_tree_fractional_scale(&surface, output.current_scale().fractional_scale());
+            }
+        }
+    }
+
+    fn validate_monitor_request(&self, cfg: &MonitorConfig) -> Result<(bool, bool), String> {
+        validate_monitor_config(cfg)?;
+        let is_active = self.outputs.iter().any(|o| o.name() == cfg.name);
+        let is_disabled = self.disabled_outputs.contains_key(&cfg.name);
+        if !is_active && !is_disabled {
+            return Err(format!("unknown monitor '{}'", cfg.name));
+        }
+        if let Some(target) = &cfg.mirror_of {
+            let known_target =
+                self.outputs.iter().any(|o| o.name() == *target) || self.disabled_outputs.contains_key(target);
+            if !known_target {
+                return Err(format!("unknown mirror source '{target}'"));
+            }
+            return Err("display mirroring is not yet supported by neodesk-comp".to_owned());
+        }
+        if let Some(wanted_mode) = cfg.mode {
+            let strict_missing = self.output_meta.get(&cfg.name).is_some_and(|meta| {
+                meta.strict_modes && !meta.available_modes.iter().any(|m| modes_match(*m, wanted_mode))
+            });
+            if strict_missing {
+                return Err(format!(
+                    "{} does not offer {}x{}@{:.2}",
+                    cfg.name, wanted_mode.width, wanted_mode.height, wanted_mode.refresh_hz
+                ));
+            }
+            if output_mode_from_mode(wanted_mode).is_none() {
+                return Err(format!(
+                    "mode {}x{}@{:.2} is out of range",
+                    wanted_mode.width, wanted_mode.height, wanted_mode.refresh_hz
+                ));
+            }
+        }
+        if let Some((x, y)) = cfg.position
+            && (i32::try_from(x).is_err() || i32::try_from(y).is_err())
+        {
+            return Err(format!("position {x}x{y} is out of range"));
+        }
+        Ok((is_active, is_disabled))
+    }
+
+    /// Apply a [`MonitorConfig`] to one connected output and persist it to `$XDG_STATE_HOME/neodesk/monitors.json`.
+    ///
+    /// # Errors
+    /// Unknown monitor, invalid or unsupported values, refusing to turn off the last screen, or persistence failure.
+    pub fn configure_monitor(&mut self, cfg: &MonitorConfig) -> Result<(), String> {
+        let (is_active, is_disabled) = self.validate_monitor_request(cfg)?;
+
+        if !cfg.enabled {
+            if is_active {
+                if self.outputs.len() <= 1 {
+                    return Err("the last screen cannot be turned off".to_owned());
+                }
+                if let Some(output) = self.detach_output(&cfg.name) {
+                    self.disabled_outputs.insert(cfg.name.clone(), DisabledOutput { output });
+                    self.protocols.output_power_on.insert(cfg.name.clone(), false);
+                    self.pending_drm_monitor_changes.push(DrmMonitorChange::Disable { name: cfg.name.clone() });
+                }
+            }
+            self.persist_monitor(&cfg.name, false)?;
+            return Ok(());
+        }
+
+        let output = if is_disabled {
+            let Some(disabled) = self.disabled_outputs.remove(&cfg.name) else {
+                return Err(format!("unknown monitor '{}'", cfg.name));
+            };
+            disabled.output
+        } else {
+            let Some(found) = self.outputs.iter().find(|o| o.name() == cfg.name).cloned() else {
+                return Err(format!("unknown monitor '{}'", cfg.name));
+            };
+            found
+        };
+
+        let old_mode = output.current_mode();
+        let new_mode = cfg.mode.and_then(output_mode_from_mode);
+        let new_transform = cfg.transform.and_then(transform_from_i64);
+        let new_scale = cfg.scale.map(Scale::Fractional);
+        if new_mode.is_some() || new_transform.is_some() || new_scale.is_some() {
+            output.change_current_state(new_mode, new_transform, new_scale, None);
+        }
+
+        if let Some(meta) = self.output_meta.get_mut(&cfg.name) {
+            if let Some(wanted_mode) = cfg.mode
+                && !meta.strict_modes
+                && !meta.available_modes.iter().any(|m| modes_match(*m, wanted_mode))
+            {
+                meta.available_modes.push(WireMode::from(wanted_mode));
+            }
+            meta.custom_position =
+                cfg.position.and_then(|(x, y)| Some(Point::from((i32::try_from(x).ok()?, i32::try_from(y).ok()?))));
+            meta.mirror_of = None;
+        }
+        if let Some(vrr) = cfg.vrr {
+            self.protocols.output_vrr.insert(cfg.name.clone(), vrr);
+        }
+
+        if is_disabled {
+            let global = output.create_global::<Self>(&self.display_handle);
+            self.output_globals.insert(cfg.name.clone(), global);
+            self.protocols.output_power_on.insert(cfg.name.clone(), true);
+            self.outputs.push(output);
+            self.relayout_outputs();
+            self.output_joined(&cfg.name);
+            self.sync_output_scales();
+            self.protocols.notify_outputs_changed(&self.outputs);
+            self.pending_drm_monitor_changes.push(DrmMonitorChange::Enable { name: cfg.name.clone() });
+        } else {
+            if let Some(wanted_mode) = cfg.mode
+                && new_mode != old_mode
+            {
+                self.pending_drm_monitor_changes
+                    .push(DrmMonitorChange::SetMode { name: cfg.name.clone(), mode: WireMode::from(wanted_mode) });
+            }
+            self.relayout_outputs();
+            self.relayout_workspace();
+            self.protocols.notify_outputs_changed(&self.outputs);
+        }
+
+        self.needs_redraw = true;
+        self.persist_monitor(&cfg.name, true)
+    }
+
+    fn persist_monitor(&mut self, name: &str, enabled: bool) -> Result<(), String> {
+        let output = self
+            .outputs
+            .iter()
+            .find(|o| o.name() == name)
+            .or_else(|| self.disabled_outputs.get(name).map(|d| &d.output))
+            .ok_or_else(|| format!("unknown monitor '{name}'"))?;
+        let meta = self.output_meta.get(name);
+        let edid = meta.map_or("", |m| m.edid_id.as_str()).to_owned();
+        let mode = output.current_mode().map(|m| Mode {
+            width: i64::from(m.size.w),
+            height: i64::from(m.size.h),
+            refresh_hz: f64::from(m.refresh) / 1000.0,
+        });
+        let position = meta.and_then(|m| m.custom_position).map(|p| (i64::from(p.x), i64::from(p.y)));
+        let saved = MonitorConfig {
+            name: name.to_owned(),
+            enabled,
+            mode,
+            position,
+            scale: Some(output.current_scale().fractional_scale()),
+            transform: Some(transform_to_i64(output.current_transform())),
+            vrr: Some(self.protocols.vrr_for(name)),
+            mirror_of: meta.and_then(|m| m.mirror_of.clone()),
+        };
+        self.monitor_store.upsert(name, &edid, saved);
+        self.monitor_store.save(&self.monitors_store_path)
     }
 
     /// Give an output that joined the layout a workspace of its own: the active one when it is the only output,
@@ -964,6 +1431,10 @@ impl NeoDeskComp {
                 }
                 Err(err) => Reply::Error { message: err.to_string() },
             },
+            Request::ConfigureMonitor { config } => match self.configure_monitor(&config) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
             Request::ExitSession => {
                 self.should_quit = true;
                 self.loop_signal.stop();
@@ -972,43 +1443,45 @@ impl NeoDeskComp {
         }
     }
 
-    /// Snapshot all outputs as [`WireMonitor`] records.
+    /// Snapshot all connected outputs (enabled and disabled) as [`WireMonitor`] records.
     #[must_use]
     pub fn wire_monitors(&self) -> Vec<WireMonitor> {
-        self.outputs
-            .iter()
-            .map(|output| {
-                let mode =
-                    output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
-                let loc = output.current_location();
-                let transform = match output.current_transform() {
-                    Transform::Normal => 0,
-                    Transform::_90 => 1,
-                    Transform::_180 => 2,
-                    Transform::_270 => 3,
-                    Transform::Flipped => 4,
-                    Transform::Flipped90 => 5,
-                    Transform::Flipped180 => 6,
-                    Transform::Flipped270 => 7,
-                };
-                let refresh_hz = f64::from(mode.refresh) / 1000.0;
-                let wire_mode = WireMode { width: i64::from(mode.size.w), height: i64::from(mode.size.h), refresh_hz };
-                WireMonitor {
-                    name: output.name(),
-                    description: output.description(),
-                    mode: wire_mode,
-                    available_modes: vec![wire_mode],
-                    x: i64::from(loc.x),
-                    y: i64::from(loc.y),
-                    scale: output.current_scale().fractional_scale(),
-                    transform,
-                    focused: self.focused_output_name.as_deref() == Some(output.name().as_str()),
-                    enabled: true,
-                    vrr: false,
-                    mirror_of: None,
-                }
-            })
-            .collect()
+        let to_wire = |output: &Output, enabled: bool| -> WireMonitor {
+            let name = output.name();
+            let meta = self.output_meta.get(&name);
+            let mode =
+                output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
+            let loc = output.current_location();
+            let transform = transform_to_i64(output.current_transform());
+            let refresh_hz = f64::from(mode.refresh) / 1000.0;
+            let wire_mode = WireMode { width: i64::from(mode.size.w), height: i64::from(mode.size.h), refresh_hz };
+            let available_modes = meta
+                .map(|m| m.available_modes.clone())
+                .filter(|modes| !modes.is_empty())
+                .unwrap_or_else(|| vec![wire_mode]);
+            let description = meta.map_or_else(|| output.description(), |m| m.description.clone());
+            WireMonitor {
+                name: name.clone(),
+                description,
+                mode: wire_mode,
+                available_modes,
+                x: i64::from(loc.x),
+                y: i64::from(loc.y),
+                scale: output.current_scale().fractional_scale(),
+                transform,
+                focused: enabled && self.focused_output_name.as_deref() == Some(name.as_str()),
+                enabled,
+                vrr: self.protocols.vrr_for(&name),
+                mirror_of: meta.and_then(|m| m.mirror_of.clone()),
+            }
+        };
+        let mut out: Vec<WireMonitor> = self.outputs.iter().map(|o| to_wire(o, true)).collect();
+        let mut disabled: Vec<(&String, &DisabledOutput)> = self.disabled_outputs.iter().collect();
+        disabled.sort_by_key(|(a, _)| *a);
+        for (_, entry) in disabled {
+            out.push(to_wire(&entry.output, false));
+        }
+        out
     }
 
     /// Whether the session is currently locked.
@@ -1269,6 +1742,7 @@ impl NeoDeskComp {
             let output_rect = self.space.output_geometry(&output).unwrap_or(area);
             self.tile_workspace(&workspace, area, output_rect);
         }
+        self.sync_output_scales();
         self.needs_redraw = true;
     }
 

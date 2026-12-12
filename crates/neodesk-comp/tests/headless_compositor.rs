@@ -19,8 +19,8 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
+use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -38,6 +38,7 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
+use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
@@ -1284,6 +1285,418 @@ fn wlr_layer_shell_sends_initial_configure_to_wallpaper_and_bar() -> TestResult 
     wp_layer.destroy();
     wp_surf.destroy();
     queue.roundtrip(&mut lc)?;
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct OutputWatchClient {
+    outputs: Vec<(u32, wl_output::WlOutput)>,
+    removed: Vec<u32>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for OutputWatchClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_registry::Event::Global { name, interface, version } if interface == "wl_output" => {
+                let proxy = reg.bind(name, version.min(wl_output::REQ_RELEASE_SINCE), qh, ());
+                state.outputs.push((name, proxy));
+            }
+            wl_registry::Event::GlobalRemove { name } => {
+                if let Some(pos) = state.outputs.iter().position(|(id, _)| *id == name) {
+                    let (_, proxy) = state.outputs.remove(pos);
+                    if proxy.version() >= wl_output::REQ_RELEASE_SINCE {
+                        proxy.release();
+                    }
+                    state.removed.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for OutputWatchClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        _: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+#[test]
+fn configure_monitor_applies_persists_reloads_and_rejects_invalid_requests() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        "wayland-neodesk-cfgmon-1",
+        "1",
+        &["--output", "1920x1080"],
+    )?;
+    let client = NeoDeskComp::new(&control_sock);
+    assert!(client.supports_configure_monitor());
+
+    let updated = MonitorConfig {
+        name: "HEADLESS-2".to_owned(),
+        enabled: true,
+        mode: Some(Mode { width: 1600, height: 900, refresh_hz: 120.0 }),
+        position: Some((-1280, 100)),
+        scale: Some(1.25),
+        transform: Some(1),
+        vrr: Some(true),
+        mirror_of: None,
+    };
+    client.configure_monitor(&updated)?;
+
+    let monitors = client.monitors()?;
+    let second = monitors.iter().find(|m| m.name == "HEADLESS-2").ok_or("missing HEADLESS-2")?;
+    assert!(second.enabled);
+    assert_eq!(second.mode.width, 1600);
+    assert_eq!(second.mode.height, 900);
+    assert!((second.mode.refresh_hz - 120.0).abs() < 0.1);
+    assert_eq!((second.x, second.y), (-1280, 100));
+    assert!((second.scale - 1.25).abs() < 1e-6);
+    assert_eq!(second.transform, 1);
+    assert!(second.vrr);
+
+    // Persisted atomically to $XDG_STATE_HOME/neodesk/monitors.json
+    let store_path = state_home.join("neodesk").join("monitors.json");
+    assert!(store_path.exists(), "monitors.json must be written");
+    let store = neodesk_core::compositor::monitors::MonitorStore::load(&store_path)?;
+    assert!(store.find("HEADLESS-2", "").is_some(), "HEADLESS-2 saved in monitors.json");
+
+    // Invalid requests fail with clear diagnostics and leave state intact
+    let unknown = MonitorConfig { name: "NO-SUCH-1".to_owned(), ..updated.clone() };
+    assert!(client.configure_monitor(&unknown).unwrap_err().0.contains("unknown monitor"));
+
+    let bad_scale = MonitorConfig { scale: Some(0.0), ..updated.clone() };
+    assert!(client.configure_monitor(&bad_scale).unwrap_err().0.contains("scale"));
+
+    let bad_transform = MonitorConfig { transform: Some(9), ..updated.clone() };
+    assert!(client.configure_monitor(&bad_transform).unwrap_err().0.contains("transform"));
+
+    let self_mirror = MonitorConfig { mirror_of: Some("HEADLESS-2".to_owned()), ..updated.clone() };
+    assert!(client.configure_monitor(&self_mirror).unwrap_err().0.contains("cannot mirror itself"));
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+
+    // Restart with the same state_home and verify persisted configuration is restored automatically
+    let (mut guard2, control_sock2, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        "wayland-neodesk-cfgmon-2",
+        "1",
+        &["--output", "1920x1080"],
+    )?;
+    let client2 = NeoDeskComp::new(&control_sock2);
+    let reloaded = client2.monitors()?;
+    let second2 = reloaded.iter().find(|m| m.name == "HEADLESS-2").ok_or("missing reloaded HEADLESS-2")?;
+    assert_eq!((second2.mode.width, second2.mode.height), (1600, 900));
+    assert_eq!((second2.x, second2.y), (-1280, 100));
+    assert!((second2.scale - 1.25).abs() < 1e-6);
+    assert_eq!(second2.transform, 1);
+    assert!(second2.vrr);
+
+    client2.exit_session()?;
+    assert!(guard2.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn turning_a_monitor_off_keeps_its_workspace_reachable_and_turning_it_on_restores_it() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-mon-toggle";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1920x1080"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // Watch wl_output globals on a real Wayland connection (exercises global_remove + wl_output.release)
+    let watch_stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let watch_conn = Connection::from_socket(watch_stream)?;
+    let mut watch_queue = watch_conn.new_event_queue::<OutputWatchClient>();
+    let _watch_reg = watch_conn.display().get_registry(&watch_queue.handle(), ());
+    let mut watcher = OutputWatchClient::default();
+    watch_queue.roundtrip(&mut watcher)?;
+    assert_eq!(watcher.outputs.len(), 2, "two wl_output globals initially");
+
+    // Map Window 1 on HEADLESS-1 (workspace 1)
+    let conn1 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q1 = conn1.new_event_queue::<ProtoClient>();
+    let _r1 = conn1.display().get_registry(&q1.handle(), ());
+    let mut c1 = ProtoClient::default();
+    q1.roundtrip(&mut c1)?;
+    let s1 = c1.compositor.as_ref().ok_or("c1 compositor")?.create_surface(&q1.handle(), ());
+    let x1 = c1.xdg_wm_base.as_ref().ok_or("c1 xdg")?.get_xdg_surface(&s1, &q1.handle(), ());
+    let t1 = x1.get_toplevel(&q1.handle(), ());
+    t1.set_app_id("org.neodesk.First".to_owned());
+    s1.commit();
+    q1.roundtrip(&mut c1)?;
+
+    // Focus HEADLESS-2 (workspace 2) and map Window 2 there
+    client.switch_workspace("2")?;
+    let conn2 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q2 = conn2.new_event_queue::<ProtoClient>();
+    let _r2 = conn2.display().get_registry(&q2.handle(), ());
+    let mut c2 = ProtoClient::default();
+    q2.roundtrip(&mut c2)?;
+    let s2 = c2.compositor.as_ref().ok_or("c2 compositor")?.create_surface(&q2.handle(), ());
+    let x2 = c2.xdg_wm_base.as_ref().ok_or("c2 xdg")?.get_xdg_surface(&s2, &q2.handle(), ());
+    let t2 = x2.get_toplevel(&q2.handle(), ());
+    t2.set_app_id("org.neodesk.Second".to_owned());
+    s2.commit();
+    q2.roundtrip(&mut c2)?;
+
+    let before = client.wire_windows()?;
+    assert_eq!(before.len(), 2);
+    let win2 = before.iter().find(|w| w.wm_class == "org.neodesk.Second").ok_or("missing Second")?;
+    assert_eq!(win2.workspace, "2");
+    assert!(win2.x >= 1280, "Window 2 starts on HEADLESS-2 (x >= 1280), got {}", win2.x);
+
+    // Turn HEADLESS-2 off
+    let disable = MonitorConfig {
+        name: "HEADLESS-2".to_owned(),
+        enabled: false,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+    };
+    client.configure_monitor(&disable)?;
+
+    // Turning off the last remaining monitor must be refused
+    let disable_last = MonitorConfig { name: "HEADLESS-1".to_owned(), ..disable.clone() };
+    assert!(client.configure_monitor(&disable_last).unwrap_err().0.contains("last screen"));
+
+    // wl_output global for HEADLESS-2 was withdrawn cleanly without disconnecting the watcher
+    watch_queue.roundtrip(&mut watcher)?;
+    assert_eq!(watcher.outputs.len(), 1, "only one wl_output remains after disabling HEADLESS-2");
+    assert_eq!(watcher.removed.len(), 1, "watcher observed global_remove");
+
+    let mons = client.monitors()?;
+    let m1 = mons.iter().find(|m| m.name == "HEADLESS-1").ok_or("m1")?;
+    let m2 = mons.iter().find(|m| m.name == "HEADLESS-2").ok_or("m2")?;
+    assert!(m1.enabled && m1.focused, "focus moved to HEADLESS-1");
+    assert!(!m2.enabled && !m2.focused, "HEADLESS-2 is disabled and unfocused");
+
+    // Both windows are still listed; switching to workspace 2 brings Window 2 onto HEADLESS-1
+    assert_eq!(client.wire_windows()?.len(), 2, "no window lost when monitor turned off");
+    client.switch_workspace("2")?;
+    let on_ws2 = client.wire_windows()?;
+    let moved = on_ws2.iter().find(|w| w.wm_class == "org.neodesk.Second").ok_or("Second still exists")?;
+    assert_eq!(moved.monitor, "HEADLESS-1");
+    assert!(moved.x < 1280 && moved.x + moved.width <= 1280, "Window 2 now tiles on HEADLESS-1: {moved:?}");
+
+    // Turn HEADLESS-2 back on
+    let enable = MonitorConfig { name: "HEADLESS-2".to_owned(), enabled: true, ..disable };
+    client.configure_monitor(&enable)?;
+    watch_queue.roundtrip(&mut watcher)?;
+    assert_eq!(watcher.outputs.len(), 2, "HEADLESS-2 wl_output restored when re-enabled");
+    assert!(client.monitors()?.iter().all(|m| m.enabled), "both monitors enabled again");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct ScaleClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
+    frac_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    scales: Vec<(u32, u32)>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for ScaleClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(reg.bind(name, version.min(5), qh, ())),
+                "xdg_wm_base" => state.xdg_wm_base = Some(reg.bind(name, version.min(5), qh, ())),
+                "wp_fractional_scale_manager_v1" => state.frac_mgr = Some(reg.bind(name, 1, qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for ScaleClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_surface::WlSurface, ()> for ScaleClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for ScaleClient {
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial);
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for ScaleClient {
+    fn event(
+        _: &mut Self,
+        surf: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            surf.ack_configure(serial);
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ScaleClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        _: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> for ScaleClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        _: wp_fractional_scale_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, u32> for ScaleClient {
+    fn event(
+        state: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        tag: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.scales.push((*tag, scale));
+        }
+    }
+}
+
+#[test]
+fn per_output_fractional_scale_follows_each_monitor_and_live_scale_changes() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-frac-scale";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "2", &["--output", "1920x1080@1.25"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ScaleClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut sc = ScaleClient::default();
+    queue.roundtrip(&mut sc)?;
+
+    let comp = sc.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let xdg = sc.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let frac = sc.frac_mgr.as_ref().ok_or("missing wp_fractional_scale_manager_v1")?.clone();
+
+    // Window 1 on HEADLESS-1 (scale 2.0 -> 240/120)
+    let s1 = comp.create_surface(&qh, ());
+    let _f1 = frac.get_fractional_scale(&s1, &qh, 1);
+    let x1 = xdg.get_xdg_surface(&s1, &qh, ());
+    let _t1 = x1.get_toplevel(&qh, ());
+    s1.commit();
+    queue.roundtrip(&mut sc)?;
+    let last_for = |scales: &[(u32, u32)], tag: u32| scales.iter().rev().find(|(t, _)| *t == tag).map(|(_, v)| *v);
+    assert_eq!(last_for(&sc.scales, 1), Some(240), "Window 1 on HEADLESS-1 gets scale 2.0 (240/120)");
+
+    // Switch focus to HEADLESS-2 (scale 1.25 -> 150/120) and open Window 2 there
+    client.switch_workspace("2")?;
+    let s2 = comp.create_surface(&qh, ());
+    let _f2 = frac.get_fractional_scale(&s2, &qh, 2);
+    let x2 = xdg.get_xdg_surface(&s2, &qh, ());
+    let _t2 = x2.get_toplevel(&qh, ());
+    s2.commit();
+    queue.roundtrip(&mut sc)?;
+    assert_eq!(last_for(&sc.scales, 2), Some(150), "Window 2 on HEADLESS-2 gets scale 1.25 (150/120)");
+
+    // Live-change HEADLESS-2 scale to 1.5 -> Window 2 gets 180/120 while Window 1 stays 240/120
+    client.configure_monitor(&MonitorConfig {
+        name: "HEADLESS-2".to_owned(),
+        enabled: true,
+        mode: None,
+        position: None,
+        scale: Some(1.5),
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+    })?;
+    queue.roundtrip(&mut sc)?;
+    assert_eq!(last_for(&sc.scales, 2), Some(180), "Window 2 updates live to 1.5 (180/120)");
+    assert_eq!(last_for(&sc.scales, 1), Some(240), "Window 1 stays at 2.0 (240/120)");
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

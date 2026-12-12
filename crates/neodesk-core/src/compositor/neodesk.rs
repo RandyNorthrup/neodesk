@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Backend, CompositorError, Mode, Monitor, Window};
+use super::{Backend, CompositorError, Mode, Monitor, MonitorConfig, Window};
 
 /// Environment variable set by `neodesk-comp` pointing at its `0600` control socket.
 pub const SOCKET_VAR: &str = "NEODESK_COMP_SOCKET";
@@ -209,7 +209,7 @@ impl From<Window> for WireWindow {
 }
 
 /// Typed control requests accepted by `neodesk-comp`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     /// Health check returning compositor name and protocol version.
@@ -280,6 +280,11 @@ pub enum Request {
     GameModeState,
     /// Reload `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
     ReloadShortcuts,
+    /// Configure a monitor's mode, scale, position, rotation, VRR, enabled state, or mirroring.
+    ConfigureMonitor {
+        /// Desired configuration for one output connector.
+        config: MonitorConfig,
+    },
     /// Request clean compositor shutdown.
     ExitSession,
 }
@@ -565,6 +570,14 @@ impl Backend for NeoDeskComp {
             workspace: workspace.to_owned(),
         })
     }
+
+    fn supports_configure_monitor(&self) -> bool {
+        true
+    }
+
+    fn configure_monitor(&self, config: &MonitorConfig) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::ConfigureMonitor { config: config.clone() })
+    }
 }
 
 #[cfg(test)]
@@ -577,6 +590,22 @@ mod tests {
         let encoded = serde_json::to_string(&req).expect("encode request");
         let decoded: Request = serde_json::from_str(&encoded).expect("decode request");
         assert_eq!(decoded, req);
+
+        let mon_req = Request::ConfigureMonitor {
+            config: MonitorConfig {
+                name: "DP-4".into(),
+                enabled: true,
+                mode: Some(Mode { width: 3440, height: 1440, refresh_hz: 100.0 }),
+                position: Some((1280, 0)),
+                scale: Some(1.25),
+                transform: Some(0),
+                vrr: Some(true),
+                mirror_of: None,
+            },
+        };
+        let encoded = serde_json::to_string(&mon_req).expect("encode configure_monitor");
+        let decoded: Request = serde_json::from_str(&encoded).expect("decode configure_monitor");
+        assert_eq!(decoded, mon_req);
 
         let reply =
             Reply::Pong { compositor: "neodesk-comp".into(), protocol: 1, active_workspace: "1".into(), locked: false };

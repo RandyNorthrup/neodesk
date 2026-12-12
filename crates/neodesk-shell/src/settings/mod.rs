@@ -19,6 +19,7 @@ use std::rc::Rc;
 use futures_util::StreamExt;
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::compositor::hyprland_settings::Store;
+use neodesk_core::compositor::{Backend, active_backend};
 use neodesk_core::paths::XdgDirs;
 
 pub mod arrangement;
@@ -88,12 +89,14 @@ pub struct Shared {
     pub desktop: Rc<Desktop>,
     /// NeoDesk's Hyprland settings (`~/.config/neodesk/generated/hyprland-settings.lua`).
     pub hypr: Rc<RefCell<Store>>,
-    /// The running compositor.
-    pub compositor: Rc<Hyprland>,
+    /// The active compositor (`neodesk-comp` when live, else Hyprland).
+    pub compositor: Rc<dyn Backend>,
+    /// Legacy Hyprland socket client (used only for Hyprland-specific option queries).
+    pub hypr_client: Rc<Hyprland>,
 }
 
 impl Shared {
-    /// What the pages of `desktop` share, talking to the running Hyprland.
+    /// What the pages of `desktop` share, talking to the active compositor.
     #[must_use]
     pub fn new(desktop: &Rc<Desktop>) -> Self {
         let store = Store::new(
@@ -104,7 +107,8 @@ impl Shared {
         Self {
             desktop: Rc::clone(desktop),
             hypr: Rc::new(RefCell::new(store)),
-            compositor: Rc::new(Hyprland::default()),
+            compositor: Rc::from(active_backend()),
+            hypr_client: Rc::new(Hyprland::default()),
         }
     }
 }
@@ -149,7 +153,9 @@ impl Thread {
         let wake_key = wake_key.to_owned();
         let pages = Box::new(move |desktop: &Rc<Desktop>| {
             let shared = Shared::new(desktop);
-            crate::shell::bind_own_keys(&mut shared.hypr.borrow_mut(), &wake_key);
+            if !shared.compositor.supports_configure_monitor() {
+                crate::shell::bind_own_keys(&mut shared.hypr.borrow_mut(), &wake_key);
+            }
             specs_of(&shared)
         });
         let service = service::Service::start(dirs.clone(), effects, pages)?;

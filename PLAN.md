@@ -674,7 +674,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-APPEARANCE",
-      "statement": "Settings › Appearance is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Appearance is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-APPEARANCE-1",
@@ -684,7 +684,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-DOCKSET",
-      "statement": "Settings › Dock is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Dock is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-DOCKSET-1",
@@ -694,7 +694,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-WALLPAPER",
-      "statement": "Settings › Wallpaper is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Wallpaper is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-WALLPAPER-1",
@@ -704,7 +704,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-NETWORK",
-      "statement": "Settings › Network is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Network is fully built with Basic and Advanced settings",
       "priority": "critical",
       "acceptance": [
         "AC-NETWORK-1",
@@ -714,7 +714,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-BLUETOOTH",
-      "statement": "Settings › Bluetooth is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Bluetooth is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-BLUETOOTH-1",
@@ -724,7 +724,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-SOUND",
-      "statement": "Settings › Sound is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Sound is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-SOUND-1",
@@ -734,7 +734,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-DISPLAY",
-      "statement": "Settings › Display is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Display is fully built with Basic and Advanced settings",
       "priority": "critical",
       "acceptance": [
         "AC-DISPLAY-1",
@@ -744,7 +744,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-POWER",
-      "statement": "Settings › Power & battery is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Power & battery is fully built with Basic and Advanced settings",
       "priority": "critical",
       "acceptance": [
         "AC-POWER-1",
@@ -754,7 +754,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-LOCK",
-      "statement": "Settings › Lock & login is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Lock & login is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-LOCK-1",
@@ -764,7 +764,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-NOTIFY",
-      "statement": "Settings › Notifications is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Notifications is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-NOTIFY-1",
@@ -774,7 +774,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-INPUT",
-      "statement": "Settings › Keyboard & touchpad is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Keyboard & touchpad is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-INPUT-1",
@@ -784,7 +784,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-DATETIME",
-      "statement": "Settings › Date & time is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Date & time is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-DATETIME-1",
@@ -794,7 +794,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-PRIVACY",
-      "statement": "Settings › Search & privacy is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a Search & privacy is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-PRIVACY-1",
@@ -804,7 +804,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-ABOUT",
-      "statement": "Settings › About is fully built with Basic and Advanced settings",
+      "statement": "Settings \u203a About is fully built with Basic and Advanced settings",
       "priority": "normal",
       "acceptance": [
         "AC-ABOUT-1"
@@ -822,7 +822,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-INSTALLED",
-      "statement": "Settings › Apps › Installed apps lists apps with Uninstall, Modify and Reset to original",
+      "statement": "Settings \u203a Apps \u203a Installed apps lists apps with Uninstall, Modify and Reset to original",
       "priority": "critical",
       "acceptance": [
         "AC-APPS-1",
@@ -833,7 +833,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "REQ-SET-DEFAULTS",
-      "statement": "Settings › Apps › Default apps sets or resets defaults by role and by file type",
+      "statement": "Settings \u203a Apps \u203a Default apps sets or resets defaults by role and by file type",
       "priority": "critical",
       "acceptance": [
         "AC-DEF-1",
@@ -1374,7 +1374,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-ALLAPPS",
       "given": "An app tile",
       "when": "It is right-clicked (or Menu key)",
-      "then": "A menu offers Open, Add/Remove favorites, Pin/Unpin from dock and Uninstall… (disabled for system apps), each reflecting current state and taking effect",
+      "then": "A menu offers Open, Add/Remove favorites, Pin/Unpin from dock and Uninstall\u2026 (disabled for system apps), each reflecting current state and taking effect",
       "checks": [
         "behavior",
         "red"
@@ -1865,7 +1865,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-SET-SHELL",
       "given": "Settings closed",
       "when": "It is opened from the dock, `neodesk settings [page]` or a link",
-      "then": "The overlay opens on the requested page; Esc, × or a click outside closes it; all navigation works by keyboard",
+      "then": "The overlay opens on the requested page; Esc, \u00d7 or a click outside closes it; all navigation works by keyboard",
       "checks": [
         "behavior",
         "red"
@@ -2159,7 +2159,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-DESK-4",
       "requirement": "REQ-DESKTOP",
-      "given": "A folder with `b 2.png`, `b 10.png`, an unreadable `broken.png`, a JPEG whose EXIF turns it 90° and non-picture or hidden files",
+      "given": "A folder with `b 2.png`, `b 10.png`, an unreadable `broken.png`, a JPEG whose EXIF turns it 90\u00b0 and non-picture or hidden files",
       "when": "`neodesk view \"b 2.png\"` runs (the default app for images) and the user steps, zooms, fits, rotates, leaves full screen and closes, or runs `neodesk view` again",
       "then": "the window steps through those four in natural order (previous/next off at the ends), decoding off the main loop; the unreadable file says \"Cannot show this image\" without widening the window; the photo shows upright and R turns only the view; zoom stays between 5 % and 3200 % around the pointer or centre, a fitted picture is never larger than its actual size, 0/F fit and 1/F give 100 %; a second call opens a window in the running viewer, Ctrl+W closes that window only and Esc leaves full screen, then closes; every compared state matches the prototype pixel for pixel",
       "checks": [
@@ -2878,7 +2878,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "requirement": "REQ-DESKTOP",
       "given": "A light, detailed wallpaper on Hyprland with the owner's blur (frosted blur: owner, 2026-11-23)",
       "when": "Any surface or state is open",
-      "then": "no glass lets the wallpaper's detail through (sharp share ≤ 0.20; frosted panels measure 0.00 to 0.06); nothing is drawn or blurred outside the panels, except the agent prompt's dim of the whole screen; no panel covers the resting orb; only that state's layer surfaces are mapped",
+      "then": "no glass lets the wallpaper's detail through (sharp share \u2264 0.20; frosted panels measure 0.00 to 0.06); nothing is drawn or blurred outside the panels, except the agent prompt's dim of the whole screen; no panel covers the resting orb; only that state's layer surfaces are mapped",
       "checks": [
         "behavior",
         "red"
@@ -5280,7 +5280,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-MULTIMONITOR",
-      "purpose": "Per-monitor workspaces and mirroring in neodesk-comp (owner, 2026-12-12). Done (d453655, EV-MON-1): every monitor shows its own workspace, tiles in its own usable area, focus follows clicks and workspace switches, a dragged window joins the monitor it is dropped on, and headless takes --output for more monitors. Owed, in this order: (1) native monitor configuration: Settings > Display reads monitors from the native compositor but applies every change (mode, scale, rotation, on/off, mirroring) to Hyprland's settings (neodesk-shell settings/system/mod.rs:59), and the Backend trait cannot configure a monitor. Design: a ConfigureMonitor IPC request and a Backend::configure_monitor method; Settings applies through the active compositor (Hyprland keeps its settings path); the layout persists per monitor (connector plus EDID identity) in $XDG_STATE_HOME/neodesk/monitors.json, because config.toml's fixed-key schema cannot hold per-monitor tables; (2) turning a monitor off removes it from the layout and withdraws its wl_output while its workspace stays reachable (the unplug path), and turning it on brings it back (AC-MON-3, and the Night Light regression test of 6b392e7); today an output marked off only stops being drawn (drm.rs:1117), so whether the screen really switches off must be checked on hardware; (3) mirroring with the owner's rules (AC-MON-4): a mirror withdraws its wl_output and shows its source scaled to fit, proven headless through screen capture after TASK-SCREENSHOTS; (4) per-output fractional scale (handlers.rs:602 uses the first output's)",
+      "purpose": "Per-monitor workspaces, configuration, on/off, fractional scale and mirroring in neodesk-comp (owner, 2026-12-12). Done: (a) per-monitor workspaces, tiling, focus, drag-drop and headless --output (d453655, EV-MON-1); (b) native monitor configuration via ConfigureMonitor IPC and Backend::configure_monitor, persisted per connector + VESA EDID identity in $XDG_STATE_HOME/neodesk/monitors.json (new module crates/neodesk-core/src/compositor/monitors.rs: config.toml's fixed-key schema cannot hold per-monitor tables, and sharing the schema/EDID parser in neodesk-core avoids duplicating wire/persistence types across compositor and shell), Settings > Display wired to active_backend() (Hyprland keeps its store), real WireMonitor vrr/enabled/available_modes, and DRM use_mode/EDID/CRTC tear-down; (c) runtime monitor off/on withdrawing wl_output via disable_global + 5s grace timer while keeping workspaces reachable (AC-MON-3, EV-MON-2) plus the Night Light output-removal regression test for 6b392e7 (EV-NL-1); (d) per-output wp-fractional-scale-v1 tracking on map and live scale changes (EV-MON-3). Owed: (1) check on bare-metal hardware that disabling an output switches the physical panel off and that the installed Dec 12 test package works on DP-4/DP-1/Night Light; (2) mirroring with the owner's rules (AC-MON-4), proven headless through screen capture after TASK-SCREENSHOTS.",
       "acceptance": [
         "AC-MON-1",
         "AC-MON-2",
@@ -5291,11 +5291,35 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "depends_on": [],
       "changes": [
         {
+          "path": "crates/neodesk-core/src/compositor/monitors.rs",
+          "action": "create"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/mod.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/neodesk.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/paths.rs",
+          "action": "modify"
+        },
+        {
           "path": "crates/neodesk-comp/src/state.rs",
           "action": "modify"
         },
         {
           "path": "crates/neodesk-comp/src/handlers.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/protocols.rs",
           "action": "modify"
         },
         {
@@ -5309,11 +5333,38 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "crates/neodesk-comp/tests/headless_compositor.rs",
           "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-services/src/night_light.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/mod.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/personal/mod.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/system/mod.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/system/backends/display.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/switcher/window.rs",
+          "action": "modify"
         }
       ],
       "status": "active",
       "evidence": [
-        "EV-MON-1"
+        "EV-MON-1",
+        "EV-MON-2",
+        "EV-MON-3",
+        "EV-NL-1"
       ],
       "blocker": null,
       "superseded_by": null
@@ -5783,21 +5834,194 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "green_exit_code": 0
       },
       "reason": "Partial for AC-TOUCH-1: tap, drag and lift reach the right window on the right monitor; long-press menus, pinch, other scales and NeoDesk's own surfaces are not yet tested; the real touch display is not yet checked"
+    },
+    {
+      "id": "EV-MON-2",
+      "acceptance": [
+        "AC-MON-3"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--test",
+        "headless_compositor"
+      ],
+      "method": "Run 2026-12-12 in the private test session: real 2-monitor headless neodesk-comp with ConfigureMonitor IPC, monitors.json persistence/reload across restart, invalid request rejection, runtime monitor disable (withdraws wl_output via disable_global + 5s grace timer, refuses disabling the last screen, keeps workspace 2 and its window reachable on HEADLESS-1), and re-enable; all 48 neodesk-comp tests, 119 neodesk-core tests, and 9 neodesk-shell display tests pass; cargo fmt --check and cargo clippy -D warnings clean across all 4 crates",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-core/src/compositor/monitors.rs",
+          "sha256": "2f46d4e0cee6fe06af48c7cde83dc848d7b5812827dfdb12da54b3ecbd17d3c7"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/mod.rs",
+          "sha256": "48e68e4927d5f8b2b93d7bc9525eec9c4dd5f7de497989ec500cb19448dbc152"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/neodesk.rs",
+          "sha256": "9dc7a229bd46194389609878ba5f21eb09c3ad90ebd87855bf1af88bcf796413"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "0b9f6ddfb46c0dd950e321ea3297599541053fabcf371b44d9f23bfa9ecb2a6d"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "sha256": "7810b800b9a8fb856326bb6b0d25d8a7b80bca056649e20a5839363836b6e087"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "sha256": "e38be17d8930b219ff371bf063660db32d8b253082299d27c4615606b6b89048"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/system/backends/display.rs",
+          "sha256": "b4f8eb650c54768f75187a95d43ca194c335b6bf303151f99a1b61970ef1d2c7"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/system/mod.rs",
+          "sha256": "b2b3a86517e1de4fa9d0f2eb1904b2bc4676324f2c929d895ee6ade43247dabe"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "state.rs configure_monitor: skip detach_output when disabling a monitor; failed at headless_compositor.rs:1495, exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Covers native monitor configuration, persistence, Settings > Display wiring, and AC-MON-3 headless; bare-metal CRTC power-off still needs a live hardware check"
+    },
+    {
+      "id": "EV-MON-3",
+      "acceptance": [
+        "AC-RESP-2"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--test",
+        "headless_compositor",
+        "per_output_fractional_scale_follows_each_monitor_and_live_scale_changes"
+      ],
+      "method": "Run 2026-12-12 in the private test session: real 2-monitor headless neodesk-comp (2.0x and 1.25x) with a real wp_fractional_scale_manager_v1 client; window on HEADLESS-1 gets 240/120, window on HEADLESS-2 gets 150/120, and live ConfigureMonitor scale change to 1.5 delivers 180/120 to HEADLESS-2 while HEADLESS-1 stays 240/120; 1 passed, all 48 neodesk-comp tests pass",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/src/handlers.rs",
+          "sha256": "3a0dfc06bf5c0dad2b9d63509852cf3317eb78ee55a083002699a87c18893a4d"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "0b9f6ddfb46c0dd950e321ea3297599541053fabcf371b44d9f23bfa9ecb2a6d"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "sha256": "e38be17d8930b219ff371bf063660db32d8b253082299d27c4615606b6b89048"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "handlers.rs new_fractional_scale reverted to self.outputs.first() and sync_output_scales disabled; failed at headless_compositor.rs:1684 'Window 2 on HEADLESS-2 gets scale 1.25 (150/120): left Some(240), right Some(150)', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Partial for AC-RESP-2: proves per-output fractional scale and live scale updates; per-output mixed refresh-rate pacing is still owed"
+    },
+    {
+      "id": "EV-NL-1",
+      "acceptance": [
+        "AC-MON-3"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-services",
+        "--locked",
+        "--lib",
+        "night_light::tests"
+      ],
+      "method": "Run 2026-12-12 in the private test session: regression test for commit 6b392e7 driving real WaylandGamma over a Unix socket pair speaking Wayland wire protocol (both v4 and v1 wl_output servers); verifies v3 bind on v4 server, clean release on global_remove, no illegal release on v1 server, and live Wayland connection preserved in both cases; 5 passed",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-services/src/night_light.rs",
+          "sha256": "ea480aaf4dfd023880dea4c39883246ca61ba0d7305c6540e6acf3dae162fca9"
+        },
+        {
+          "path": "crates/neodesk-comp/src/protocols.rs",
+          "sha256": "cf98c706217de06944f67aa2c83b58e91bea3805e856d93a473728e9a119449a"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "night_light.rs OUTPUT_VERSION reverted to 1 and version guard removed before out.proxy.release(); server returned invalid_method protocol error and closed socket, failing night_light.rs:824 'Night Light must keep its Wayland connection after output removal (v4)', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Closes the owed regression test for 6b392e7 (Night Light surviving runtime output removal)"
     }
   ],
   "checkpoint": {
     "updated": "2026-12-12",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "9da9c10",
+    "code_state": "working-tree-commit-pending-multimonitor-config",
     "verified_tasks": [
       "TASK-THEME-PROOF"
     ],
-    "context": "The 2026-12-11 batches are committed one commit each (b99938f Python removal, ba62753 window capture, 475bbcd never-float/gaps/cursor/settings, e8672c8 per-theme test, 8b823b5 docs truth). On 2026-12-12 every neodesk-core target (116 tests) and every neodesk-comp target (38 tests) passes in the private test session; the thumbnail test needed a client fix (c225695) and the config cases needed [compositor] (c71c5b9); red drills are recorded as EV-* receipts. Run tests with TMPDIR as the justfile sets it ($HOME/.cache/neodesk-tests): the agent harness's long TMPDIR breaks socket paths. A drill worktree that shares target/ leaves stale artifacts with its paths baked in: cargo clean -p <crate> afterwards. VS Code was OOM-killed at 10:22 on 2026-12-12 (7.8 GB machine, rust-analyzer about 2 GB): look at free memory before every build and build with CARGO_BUILD_JOBS=1. Super+G's scratchpad is the owner's own binding on his machine, not a product default.",
+    "context": "Dec 12 test package (547bbc1) backed up to ~/neodesk-rollback/ and installed (takes effect on next logout/login). Native monitor configuration batch completed: ConfigureMonitor IPC + Backend::configure_monitor + EDID-keyed monitors.json persistence (neodesk-core/src/compositor/monitors.rs) + runtime monitor off/on with disable_global 5s grace timer + gamma_owners cleanup + per-output wp-fractional-scale-v1 + Settings > Display wired to active_backend() + Night Light 6b392e7 regression test. Verified: 119 neodesk-core tests, 48 neodesk-comp tests, 5 neodesk-services night_light tests, 9 neodesk-shell display tests, cargo fmt --check, cargo clippy -D warnings across all 4 crates, and 3 red drills (EV-MON-2, EV-MON-3, EV-NL-1). Memory cap scope works cleanly (systemd-run --user --scope -p MemoryMax=2100M -p MemorySwapMax=0).",
     "blockers": [
       "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
       "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
     ],
-    "next_safe_action": "Read reports/handover-2026-12-12.md first. The owner commits PLAN.md and PROJECT_BRIEF.md and installs the test package target/pkgbuild/neodesk-0.1.0-1-x86_64.pkg.tar.zst (built from 547bbc1; commands and rollback in the handover); then check per-monitor workspaces on DP-4, touch on DP-1 and Night Light live (webcam frame, compositor journal) and record it; then native monitor configuration for TASK-MULTIMONITOR (design in its purpose)"
+    "next_safe_action": "1) After the owner logs out/in to test the installed package on DP-4/DP-1/Night Light, record manual evidence (AC-MON-1, AC-TOUCH-1, AC-RESP-3). 2) TASK-SCREENSHOTS: drain zwlr-screencopy-v1 on headless and nested backends so screenshots work on every backend and unlock headless pixel verification of mirroring (AC-MON-4). 3) Finish TASK-MULTIMONITOR mirroring (AC-MON-4) with owner rules, then TASK-COMP-SETTINGS live apply and TASK-MOUSE."
   }
 }
 ```

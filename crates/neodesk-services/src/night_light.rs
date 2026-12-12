@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::fs;
 use std::io::Write;
 use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -269,6 +270,14 @@ struct GammaInner {
     watch: RefCell<Option<glib::SourceId>>,
 }
 
+impl Drop for GammaInner {
+    fn drop(&mut self) {
+        if let Some(source) = self.watch.borrow_mut().take() {
+            source.remove();
+        }
+    }
+}
+
 #[derive(Default)]
 struct GammaState {
     manager: Option<ZwlrGammaControlManagerV1>,
@@ -327,12 +336,34 @@ impl WaylandGamma {
     /// Connect to `WAYLAND_DISPLAY`, bind outputs & `zwlr_gamma_control_manager_v1`, and watch on the GLib loop.
     #[must_use]
     pub fn connect() -> Self {
+        Self::start_with(Connection::connect_to_env().map_err(|err| err.to_string()))
+    }
+
+    /// Connect over an already-opened Wayland Unix socket (used by tests without touching `WAYLAND_DISPLAY`).
+    #[must_use]
+    pub fn connect_to_socket(stream: UnixStream) -> Self {
+        Self::start_with(Connection::from_socket(stream).map_err(|err| err.to_string()))
+    }
+
+    /// Whether the Wayland connection is still live.
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.0.wayland.borrow().is_some()
+    }
+
+    /// Number of outputs currently tracked by Night Light.
+    #[must_use]
+    pub fn output_count(&self) -> usize {
+        self.0.state.borrow().outputs.len()
+    }
+
+    fn start_with(conn: Result<Connection, String>) -> Self {
         let client = Self(Rc::new(GammaInner {
             wayland: RefCell::new(None),
             state: RefCell::new(GammaState::default()),
             watch: RefCell::new(None),
         }));
-        client.start();
+        client.start(conn);
         client
     }
 
@@ -348,8 +379,8 @@ impl WaylandGamma {
         }
     }
 
-    fn start(&self) {
-        let made = Connection::connect_to_env().map_err(|err| err.to_string()).and_then(|connection| {
+    fn start(&self, conn: Result<Connection, String>) {
+        let made = conn.and_then(|connection| {
             let mut queue = connection.new_event_queue::<GammaState>();
             connection.display().get_registry(&queue.handle(), ());
             let mut state = self.0.state.borrow_mut();
@@ -666,5 +697,147 @@ mod tests {
         assert_eq!(effective_kelvin_smooth(22 * 60, 20 * 60, 7 * 60, 3500, 30), Some(3500));
         assert_eq!(effective_kelvin_smooth(6 * 60 + 45, 20 * 60, 7 * 60, 3500, 30), Some(5000));
         assert_eq!(effective_kelvin_smooth(7 * 60, 20 * 60, 7 * 60, 3500, 30), None);
+    }
+
+    /// Encode one Wayland wire message (`object_id`, `opcode`, payload words).
+    fn wl_msg(object_id: u32, opcode: u16, payload: &[u8]) -> Vec<u8> {
+        let total = u16::try_from(8 + payload.len()).expect("short wl message");
+        let mut out = Vec::with_capacity(usize::from(total));
+        out.extend_from_slice(&object_id.to_ne_bytes());
+        out.extend_from_slice(&((u32::from(total) << 16) | u32::from(opcode)).to_ne_bytes());
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn wl_string(text: &str) -> Vec<u8> {
+        let len = u32::try_from(text.len() + 1).expect("short string");
+        let padded = (text.len() + 1).div_ceil(4) * 4;
+        let mut out = Vec::with_capacity(4 + padded);
+        out.extend_from_slice(&len.to_ne_bytes());
+        out.extend_from_slice(text.as_bytes());
+        out.resize(4 + padded, 0);
+        out
+    }
+
+    fn read_wl_msg(stream: &mut UnixStream) -> std::io::Result<(u32, u16, Vec<u8>)> {
+        use std::io::Read as _;
+        let mut hdr = [0u8; 8];
+        stream.read_exact(&mut hdr)?;
+        let obj = u32::from_ne_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+        let word = u32::from_ne_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+        let opcode = u16::try_from(word & 0xFFFF).expect("opcode fits u16");
+        let size = usize::try_from(word >> 16).expect("size fits usize");
+        let mut body = vec![0u8; size.saturating_sub(8)];
+        stream.read_exact(&mut body)?;
+        Ok((obj, opcode, body))
+    }
+
+    fn serve_output_hotplug(
+        mut server_sock: UnixStream,
+        advertised_version: u32,
+    ) -> Result<(Vec<(u32, u32)>, usize), String> {
+        let mut registry_id = 0u32;
+        let mut bound_outputs: Vec<(u32, u32)> = Vec::new();
+        let mut released = 0usize;
+        let mut removed_sent = false;
+
+        loop {
+            let (obj, opcode, body) = match read_wl_msg(&mut server_sock) {
+                Ok(msg) => msg,
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::UnexpectedEof
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::BrokenPipe
+                    ) =>
+                {
+                    break;
+                }
+                Err(err) => return Err(format!("server read failed: {err}")),
+            };
+            if obj == 1 && opcode == 1 {
+                registry_id = u32::from_ne_bytes([body[0], body[1], body[2], body[3]]);
+                for global_name in [10u32, 11u32] {
+                    let mut payload = Vec::new();
+                    payload.extend_from_slice(&global_name.to_ne_bytes());
+                    payload.extend_from_slice(&wl_string("wl_output"));
+                    payload.extend_from_slice(&advertised_version.to_ne_bytes());
+                    server_sock.write_all(&wl_msg(registry_id, 0, &payload)).map_err(|e| e.to_string())?;
+                }
+            } else if obj == 1 && opcode == 0 {
+                let cb_id = u32::from_ne_bytes([body[0], body[1], body[2], body[3]]);
+                server_sock.write_all(&wl_msg(cb_id, 0, &0u32.to_ne_bytes())).map_err(|e| e.to_string())?;
+                server_sock.write_all(&wl_msg(1, 1, &cb_id.to_ne_bytes())).map_err(|e| e.to_string())?;
+            } else if obj == registry_id && opcode == 0 {
+                let iface_len = usize::try_from(u32::from_ne_bytes([body[4], body[5], body[6], body[7]])).unwrap_or(0);
+                let ver_off = 8 + iface_len.div_ceil(4) * 4;
+                let bound_ver =
+                    u32::from_ne_bytes([body[ver_off], body[ver_off + 1], body[ver_off + 2], body[ver_off + 3]]);
+                let new_id =
+                    u32::from_ne_bytes([body[ver_off + 4], body[ver_off + 5], body[ver_off + 6], body[ver_off + 7]]);
+                bound_outputs.push((new_id, bound_ver));
+                if bound_outputs.len() == 2 && !removed_sent {
+                    removed_sent = true;
+                    server_sock.write_all(&wl_msg(registry_id, 1, &11u32.to_ne_bytes())).map_err(|e| e.to_string())?;
+                }
+            } else if let Some(&(_, bound_ver)) = bound_outputs.iter().find(|(id, _)| *id == obj)
+                && opcode == 0
+            {
+                if bound_ver < wl_output::REQ_RELEASE_SINCE {
+                    let mut err_payload = Vec::new();
+                    err_payload.extend_from_slice(&obj.to_ne_bytes());
+                    err_payload.extend_from_slice(&1u32.to_ne_bytes());
+                    err_payload.extend_from_slice(&wl_string("wl_output.release requires version >= 3"));
+                    let _ = server_sock.write_all(&wl_msg(1, 0, &err_payload));
+                    break;
+                }
+                released += 1;
+            }
+        }
+        Ok((bound_outputs, released))
+    }
+
+    /// Regression test for commit 6b392e7: when a monitor's `wl_output` global is removed at runtime, Night Light
+    /// must bind `wl_output` v3 on compositors offering >= 3 and never issue `wl_output.release` on a v1 output,
+    /// keeping its Wayland connection alive in both cases.
+    #[test]
+    fn night_light_survives_runtime_output_removal_without_losing_wayland_connection() {
+        for advertised_version in [4u32, 1u32] {
+            let (client_sock, server_sock) = UnixStream::pair().expect("socketpair");
+            server_sock.set_read_timeout(Some(std::time::Duration::from_secs(3))).expect("timeout");
+            let server = std::thread::spawn(move || serve_output_hotplug(server_sock, advertised_version));
+
+            let ctx = glib::MainContext::default();
+            let gamma = WaylandGamma::connect_to_socket(client_sock);
+            assert!(gamma.is_connected(), "connected on v{advertised_version}");
+            assert_eq!(gamma.output_count(), 2, "two outputs bound initially on v{advertised_version}");
+
+            gamma.set_temperature(None);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while gamma.is_connected() && gamma.output_count() == 2 && std::time::Instant::now() < deadline {
+                ctx.iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            for _ in 0..10 {
+                ctx.iteration(false);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(
+                gamma.is_connected(),
+                "Night Light must keep its Wayland connection after output removal (v{advertised_version})"
+            );
+            assert_eq!(gamma.output_count(), 1, "removed output dropped cleanly (v{advertised_version})");
+            drop(gamma);
+
+            let (bound, released) = server.join().expect("server thread").expect("server protocol ok");
+            let expected_ver = advertised_version.min(wl_output::REQ_RELEASE_SINCE);
+            assert!(
+                bound.iter().all(|(_, v)| *v == expected_ver),
+                "expected bound version {expected_ver}, got {bound:?}"
+            );
+            let expected_releases = usize::from(expected_ver >= wl_output::REQ_RELEASE_SINCE);
+            assert_eq!(released, expected_releases, "release count mismatch on v{advertised_version}");
+        }
     }
 }

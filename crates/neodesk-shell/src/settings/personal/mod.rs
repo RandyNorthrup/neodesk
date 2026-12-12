@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use neodesk_core::compositor::Backend;
 use neodesk_core::desktop_entries;
 
 use super::Shared;
@@ -22,7 +21,7 @@ use pages::appearance::{self, Appearance};
 #[must_use]
 pub fn specs(shared: &Shared) -> Vec<PageSpec> {
     let desktop = &shared.desktop;
-    let compositor: Rc<dyn Backend> = Rc::clone(&shared.compositor) as Rc<dyn Backend>;
+    let compositor = Rc::clone(&shared.compositor);
     vec![
         Appearance::new(
             desktop,

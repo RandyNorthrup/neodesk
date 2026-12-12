@@ -314,6 +314,17 @@ impl ProtocolState {
             self.output_power_on.entry(output.name()).or_insert(true);
         }
     }
+
+    /// Notify gamma-control clients when an output leaves the layout so the owner can re-acquire gamma if the output
+    /// returns later.
+    pub fn output_removed(&mut self, output_name: &str) {
+        if let Some(owner) = self.gamma_owners.remove(output_name)
+            && owner.is_alive()
+        {
+            owner.failed();
+        }
+        self.output_gamma.remove(output_name);
+    }
 }
 
 /// Convert `wl_output::Transform` to Smithay's [`Transform`].

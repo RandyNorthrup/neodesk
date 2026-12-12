@@ -20,6 +20,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
+use neodesk_core::compositor::monitors::{EdidInfo, parse_edid};
+use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
@@ -71,7 +73,7 @@ use crate::decor::{
     self, Decoration, DecorationLook, DrmRenderer, GbmMultiBackend, RoundedSurface, Shaders, premultiplied,
 };
 use crate::ipc;
-use crate::state::NeoDeskComp;
+use crate::state::{DrmMonitorChange, NeoDeskComp, OutputMeta};
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::element::{Element, Id};
 use smithay::backend::renderer::utils::CommitCounter;
@@ -587,8 +589,51 @@ fn mode_summaries(modes: &[DrmMode]) -> Vec<ModeSummary> {
         .collect()
 }
 
-/// Light `conn_handle` on `crtc_handle`, trying its modes best first (EDID preferred, largest, fastest). The output
-/// is advertised to clients only once a modeset succeeds. Returns whether one did.
+/// Convert a connector's DRM modes to a deduplicated list of [`WireMode`]s (largest and fastest first).
+fn wire_modes_of(modes: &[DrmMode]) -> Vec<WireMode> {
+    let mut out: Vec<WireMode> = Vec::new();
+    for idx in ordered_mode_candidates(&mode_summaries(modes)) {
+        let m = modes[idx];
+        let wire = WireMode {
+            width: i64::from(m.size().0),
+            height: i64::from(m.size().1),
+            refresh_hz: f64::from(m.vrefresh()),
+        };
+        if !out
+            .iter()
+            .any(|e| e.width == wire.width && e.height == wire.height && (e.refresh_hz - wire.refresh_hz).abs() < 0.5)
+        {
+            out.push(wire);
+        }
+    }
+    out
+}
+
+/// Read and parse a connector's VESA EDID blob when the kernel exposes it.
+fn read_connector_edid(device: &DrmDevice, conn: connector::Handle) -> Option<EdidInfo> {
+    let props = device.get_properties(conn).ok()?;
+    for (&prop_handle, &raw_value) in props.as_props_and_values().0.iter().zip(props.as_props_and_values().1.iter()) {
+        let Ok(info) = device.get_property(prop_handle) else { continue };
+        if info.name().to_str().ok() == Some("EDID") && raw_value != 0 {
+            let blob = device.get_property_blob(raw_value).ok()?;
+            return parse_edid(&blob);
+        }
+    }
+    None
+}
+
+/// Find the DRM mode on `modes` matching `wanted` (within 0.5 Hz).
+fn find_drm_mode(modes: &[DrmMode], wanted: WireMode) -> Option<DrmMode> {
+    modes.iter().copied().find(|m| {
+        i64::from(m.size().0) == wanted.width
+            && i64::from(m.size().1) == wanted.height
+            && (f64::from(m.vrefresh()) - wanted.refresh_hz).abs() < 0.5
+    })
+}
+
+/// Light `conn_handle` on `crtc_handle`, trying any saved mode from `monitors.json` first and then the connector's
+/// best modes (EDID preferred, largest, fastest). The output is advertised to clients only once a modeset succeeds.
+/// Returns whether one did.
 fn light_connector(
     gpu: &mut GpuDevice,
     renderer: &mut DrmRenderer<'_>,
@@ -601,14 +646,60 @@ fn light_connector(
     let modes = info.modes();
     let empty_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> = DrmOutputRenderElements::new();
     let phys_mm = info.size().map_or((0, 0), |(w, h)| (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)));
-    for idx in ordered_mode_candidates(&mode_summaries(modes)) {
+    let edid = read_connector_edid(gpu.output_manager.device(), conn_handle);
+    let description = edid.as_ref().map_or_else(|| "DRM/KMS Display".to_owned(), EdidInfo::description);
+    let edid_id = edid.as_ref().map_or_else(String::new, EdidInfo::id_string);
+    let available_modes = wire_modes_of(modes);
+    let saved = state.monitor_store.find(name, &edid_id).cloned();
+
+    let mut candidate_indices = ordered_mode_candidates(&mode_summaries(modes));
+    if let Some(wanted) = saved.as_ref().and_then(|s| s.config.mode)
+        && let Some(pos) = candidate_indices.iter().position(|&idx| {
+            let m = modes[idx];
+            i64::from(m.size().0) == wanted.width
+                && i64::from(m.size().1) == wanted.height
+                && (f64::from(m.vrefresh()) - wanted.refresh_hz).abs() < 0.5
+        })
+    {
+        let chosen = candidate_indices.remove(pos);
+        candidate_indices.insert(0, chosen);
+    }
+
+    // If this monitor was previously turned off by the user and another output is already lit, keep its CRTC off
+    // while recording it as disabled so Settings > Display can turn it back on.
+    if saved.as_ref().is_some_and(|s| !s.config.enabled)
+        && !state.outputs.is_empty()
+        && let Some(&idx) = candidate_indices.first()
+    {
+        let drm_mode = modes[idx];
+        let width = i32::from(drm_mode.size().0);
+        let height = i32::from(drm_mode.size().1);
+        let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
+        let scale = saved
+            .as_ref()
+            .and_then(|s| s.config.scale)
+            .unwrap_or_else(|| choose_output_scale(width, height, info.size()));
+        let output = NeoDeskComp::new_output_object(name, &description, width, height, refresh_mhz, scale, phys_mm);
+        let meta = OutputMeta {
+            description,
+            edid_id,
+            available_modes,
+            strict_modes: true,
+            custom_position: None,
+            mirror_of: None,
+        };
+        state.register_disabled_output(&output, meta);
+        log_drm(&format!("{name} starts disabled per saved monitor layout"));
+        return true;
+    }
+
+    for idx in candidate_indices {
         let drm_mode: DrmMode = modes[idx];
         let width = i32::from(drm_mode.size().0);
         let height = i32::from(drm_mode.size().1);
         let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
         let scale = choose_output_scale(width, height, info.size());
-        let output =
-            NeoDeskComp::new_output_object(name, "DRM/KMS Display", width, height, refresh_mhz, scale, phys_mm);
+        let output = NeoDeskComp::new_output_object(name, &description, width, height, refresh_mhz, scale, phys_mm);
         match gpu.output_manager.initialize_output(
             crtc_handle,
             drm_mode,
@@ -620,7 +711,15 @@ fn light_connector(
         ) {
             Ok(drm_output) => {
                 log_drm(&format!("enabled {name} at {width}x{height}@{}Hz (scale {scale})", drm_mode.vrefresh()));
-                state.register_output(&output);
+                let meta = OutputMeta {
+                    description,
+                    edid_id,
+                    available_modes,
+                    strict_modes: true,
+                    custom_position: None,
+                    mirror_of: None,
+                };
+                state.register_output_with_meta(&output, meta);
                 gpu.crtcs.insert(
                     crtc_handle,
                     ActiveCrtc {
@@ -807,6 +906,11 @@ fn remove_unplugged(gpu: &mut GpuDevice, disconnected: &HashSet<String>, state: 
     for crtc_handle in unplugged {
         if let Some(removed) = gpu.crtcs.remove(&crtc_handle) {
             state.remove_output(&removed.connector_name);
+        }
+    }
+    for name in disconnected {
+        if state.disabled_outputs.contains_key(name) {
+            state.remove_output(name);
         }
     }
 }
@@ -1055,6 +1159,9 @@ impl DrmRuntime {
             }
             let early_name = connector_name(info.interface(), info.interface_id());
             still_connected.insert(early_name.clone());
+            if state.disabled_outputs.contains_key(&early_name) {
+                continue; // turned off by the user: keep its CRTC dark until re-enabled
+            }
             if gpu.failed_connectors.contains(&early_name) {
                 continue; // already known unlightable: one log line per plug, not one per udev event
             }
@@ -1083,6 +1190,82 @@ impl DrmRuntime {
         // connector no longer exists is gone too, so its CRTC is freed for the connector that replaced it.
         if !res.connectors().is_empty() {
             remove_vanished(gpu, res.connectors(), state);
+        }
+    }
+
+    /// Apply hardware monitor changes queued by `ConfigureMonitor` IPC (mode switches, CRTC tear-down on disable,
+    /// and re-lighting on enable).
+    fn apply_monitor_changes(&mut self, state: &mut NeoDeskComp) {
+        if !self.active || state.pending_drm_monitor_changes.is_empty() {
+            return;
+        }
+        let changes = std::mem::take(&mut state.pending_drm_monitor_changes);
+        let mut rescan_all = false;
+        for change in changes {
+            match change {
+                DrmMonitorChange::Disable { name } => {
+                    for gpu in self.devices.values_mut() {
+                        let target: Option<crtc::Handle> =
+                            gpu.crtcs.iter().find(|(_, active)| active.connector_name == name).map(|(h, _)| *h);
+                        if let Some(crtc_handle) = target
+                            && let Some(removed) = gpu.crtcs.remove(&crtc_handle)
+                        {
+                            log_drm(&format!("disabled {name}; releasing its CRTC"));
+                            drop(removed);
+                        }
+                    }
+                }
+                DrmMonitorChange::Enable { name } => {
+                    for gpu in self.devices.values_mut() {
+                        gpu.failed_connectors.remove(&name);
+                    }
+                    rescan_all = true;
+                }
+                DrmMonitorChange::SetMode { name, mode } => {
+                    for gpu in self.devices.values_mut() {
+                        let Some(active) = gpu.crtcs.values_mut().find(|a| a.connector_name == name) else {
+                            continue;
+                        };
+                        let Ok(info) = gpu.output_manager.device().get_connector(active.connector, false) else {
+                            continue;
+                        };
+                        let Some(drm_mode) = find_drm_mode(info.modes(), mode) else {
+                            log_drm(&format!(
+                                "requested mode {}x{}@{:.2} not found on {name}",
+                                mode.width, mode.height, mode.refresh_hz
+                            ));
+                            continue;
+                        };
+                        let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
+                            continue;
+                        };
+                        let empty_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> =
+                            DrmOutputRenderElements::new();
+                        if let Err(err) = active.drm_output.use_mode(drm_mode, &mut renderer, &empty_elements) {
+                            log_drm(&format!(
+                                "use_mode {}x{}@{}Hz failed on {name}: {err:?}",
+                                drm_mode.size().0,
+                                drm_mode.size().1,
+                                drm_mode.vrefresh()
+                            ));
+                        } else {
+                            log_drm(&format!(
+                                "switched {name} to {}x{}@{}Hz",
+                                drm_mode.size().0,
+                                drm_mode.size().1,
+                                drm_mode.vrefresh()
+                            ));
+                            state.needs_redraw = true;
+                        }
+                    }
+                }
+            }
+        }
+        if rescan_all {
+            let dev_ids: Vec<u64> = self.devices.keys().copied().collect();
+            for dev_id in dev_ids {
+                self.scan_connectors(dev_id, state);
+            }
         }
     }
 
@@ -1530,6 +1713,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         state.prune_closed_windows();
         {
             let mut rt = runtime.borrow_mut();
+            rt.apply_monitor_changes(&mut state);
             rt.render_all(&mut state);
         }
         // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.

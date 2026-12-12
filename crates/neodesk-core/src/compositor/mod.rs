@@ -3,9 +3,14 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 pub mod hyprland;
 pub mod hyprland_settings;
+pub mod monitors;
 pub mod neodesk;
+
+pub use monitors::MonitorConfig;
 
 /// The compositor is not running, refused a request or answered something unexpected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +25,7 @@ impl fmt::Display for CompositorError {
 impl std::error::Error for CompositorError {}
 
 /// A video mode.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Mode {
     /// Width in pixels.
     pub width: i64,
@@ -163,6 +168,19 @@ pub trait Backend {
     /// The compositor refused or does not support moving windows across workspaces.
     fn move_window_to_workspace(&self, _window: &Window, _workspace: &str) -> Result<(), CompositorError> {
         Err(CompositorError("moving windows across workspaces is not supported".to_owned()))
+    }
+
+    /// Whether this backend applies monitor configuration directly through [`Self::configure_monitor`].
+    fn supports_configure_monitor(&self) -> bool {
+        false
+    }
+
+    /// Apply a display configuration (mode, scale, position, rotation, VRR, enabled, mirroring) to one monitor.
+    ///
+    /// # Errors
+    /// The monitor is unknown, a requested value is invalid or unsupported, or the compositor refused.
+    fn configure_monitor(&self, _config: &MonitorConfig) -> Result<(), CompositorError> {
+        Err(CompositorError("configuring monitors is not supported".to_owned()))
     }
 
     /// The output with keyboard focus (the first enabled one if none reports focus).

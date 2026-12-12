@@ -24,7 +24,7 @@ use gtk::prelude::*;
 use gtk4_layer_shell::KeyboardMode;
 use neodesk_core::compositor::hyprland::Hyprland;
 use neodesk_core::compositor::neodesk::{Event as CompEvent, NeoDeskComp};
-use neodesk_core::compositor::{Backend, CompositorError, Monitor, Window};
+use neodesk_core::compositor::{Backend, CompositorError, Monitor, MonitorConfig, Window};
 use neodesk_services::capture;
 use neodesk_services::compositor::{self as services_compositor, hyprland_dir};
 use neodesk_services::theming;
@@ -196,6 +196,20 @@ impl Backend for SessionBackend {
         match self {
             Self::NeoDesk(c) => c.move_window_to_workspace(window, workspace),
             Self::Hyprland(h) => h.move_window_to_workspace(window, workspace),
+        }
+    }
+
+    fn supports_configure_monitor(&self) -> bool {
+        match self {
+            Self::NeoDesk(c) => c.supports_configure_monitor(),
+            Self::Hyprland(h) => h.supports_configure_monitor(),
+        }
+    }
+
+    fn configure_monitor(&self, config: &MonitorConfig) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.configure_monitor(config),
+            Self::Hyprland(h) => h.configure_monitor(config),
         }
     }
 }

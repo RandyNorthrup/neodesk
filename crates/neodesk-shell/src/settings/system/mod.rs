@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use neodesk_core::compositor::Backend;
 use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
 use neodesk_services::dbus;
 use neodesk_services::keep_awake::{self, KeepAwake};
@@ -53,10 +52,18 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
     let config_home: &Path = &desktop.dirs.config_home;
     let idle = Rc::new(Idle::new(config_home));
     let (desktop_ask, desktop_withdraw) = (Rc::clone(desktop), Rc::clone(desktop));
-    let (compositor, hypr) = (Rc::clone(&shared.compositor), Rc::clone(&shared.hypr));
+    let (compositor_read, compositor_write, hypr) =
+        (Rc::clone(&shared.compositor), Rc::clone(&shared.compositor), Rc::clone(&shared.hypr));
     let display = Display::new(
-        Box::new(move || compositor.monitors()),
-        Box::new(move |name, fields| hypr.borrow_mut().set_monitor(name, fields).map_err(|err| err.to_string())),
+        Box::new(move || compositor_read.monitors()),
+        Box::new(move |name, fields| {
+            if compositor_write.supports_configure_monitor() {
+                let config = backends::display::monitor_config_from_fields(name, &fields)?;
+                compositor_write.configure_monitor(&config).map_err(|err| err.to_string())
+            } else {
+                hypr.borrow_mut().set_monitor(name, fields).map_err(|err| err.to_string())
+            }
+        }),
         Box::new(Backlight::new("backlight", Path::new(SCREENS), "", SystemBus, SCREEN_MINIMUM)),
     );
     let display_page = pages::display::DisplayPage::new(
@@ -77,10 +84,10 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         files: pages::lock::SystemFiles::default(),
     });
     let notifications = Notifications::session();
-    let compositor = Rc::clone(&shared.compositor);
+    let hypr_client = Rc::clone(&shared.hypr_client);
     let keyboard = Keyboard::new(
         Rc::clone(&shared.hypr),
-        Rc::new(move |name: &str| compositor.option(name)),
+        Rc::new(move |name: &str| hypr_client.option(name)),
         &config_home.join("hypr").join("hyprland.lua"),
         Path::new(EVDEV_LST),
     );

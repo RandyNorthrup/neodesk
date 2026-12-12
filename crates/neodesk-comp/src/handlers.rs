@@ -601,7 +601,7 @@ impl OutputHandler for NeoDeskComp {}
 
 impl FractionalScaleHandler for NeoDeskComp {
     fn new_fractional_scale(&mut self, surface: WlSurface) {
-        let scale = self.outputs.first().map_or(1.0, |o| o.current_scale().fractional_scale());
+        let scale = self.scale_for_surface(&surface);
         with_states(&surface, |states| {
             smithay::wayland::fractional_scale::with_fractional_scale(states, |fs| {
                 fs.set_preferred_scale(scale);
