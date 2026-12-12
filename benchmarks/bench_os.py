@@ -1,12 +1,16 @@
 """NeoDesk OS-wide performance benchmark suite.
 
 Measures cold-start CLI latency, pure-Rust Wayland compositor (`neodesk-comp`) startup, IPC
-click/workspace/Game Mode round-trip latency, idle CPU & RSS, Windows PE/icon inspection,
-installer planning, ICU4X natural sorting of 50 000 filenames, and File Explorer copy speed
-vs GNU ``cp -r`` — inside the isolated ``tests.sandbox`` session (never touches the live desktop).
+ping/workspace/Game Mode round-trip latency, idle CPU & RSS, Windows PE inspection and
+installer planning — inside the isolated ``tests.sandbox`` session (never touches the live
+desktop). When the ``sort_timing`` example is built it also measures 10k-name sorting; when
+it is not built the report says so instead of inventing a number.
 
-Writes structured JSON results to ``reports/benchmarks-os.json`` and checks every measurement
-against strict production performance budgets (``--check`` fails non-zero on any regression).
+Every report carries a ``provenance`` block (when, from which commit, on what machine and
+kernel, with how many samples) so a number is never quoted without its origin. Writes
+structured JSON results to ``reports/benchmarks-os.json`` and checks every measurement
+against strict production performance budgets (``--check`` fails non-zero on any regression
+— and on any metric that could not be measured at all).
 """
 
 from __future__ import annotations
@@ -14,12 +18,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import socket
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +41,7 @@ US_PER_S = 1_000_000.0
 STAT_UTIME = 13
 STAT_STIME = 14
 CLI_RUNS = 15
+WARMUP_RUNS = 3
 IPC_RUNS = 200
 IDLE_SAMPLE_S = 1.5
 
@@ -74,13 +81,58 @@ def _stats(samples: list[float], scale: float, digits: int = 2) -> dict[str, flo
     }
 
 
+def _git(*args: str) -> str | None:
+    res = subprocess.run(  # noqa: S603 - fixed git argv, repository-local
+        ["git", "-C", str(ROOT), *args],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def _cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or "unknown"
+
+
+def provenance() -> dict[str, object]:
+    """Where these numbers came from: commit, machine, kernel, load and sample counts."""
+    uname = platform.uname()
+    dirty = _git("status", "--porcelain")
+    return {
+        "measured_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "git_commit": _git("rev-parse", "HEAD") or "unknown",
+        "git_dirty": None if dirty is None else bool(dirty),
+        "os": platform.freedesktop_os_release().get("PRETTY_NAME", uname.system),
+        "kernel": uname.release,
+        "arch": uname.machine,
+        "cpu": _cpu_model(),
+        "cores": os.cpu_count(),
+        "python": platform.python_version(),
+        "loadavg_at_start": [round(v, 2) for v in os.getloadavg()],
+        "samples": {
+            "cli_runs": CLI_RUNS,
+            "warmup_runs": WARMUP_RUNS,
+            "ipc_runs": IPC_RUNS,
+            "idle_sample_s": IDLE_SAMPLE_S,
+        },
+    }
+
+
 def _time_command(
     argv: list[str],
     runs: int,
     allowed_codes: frozenset[int] = frozenset({0}),
 ) -> dict[str, float]:
     # Warm OS page cache and CPU P-state before measuring steady-state CLI cold starts.
-    for _ in range(3):
+    for _ in range(WARMUP_RUNS):
         res = subprocess.run(argv, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)  # noqa: S603
         if res.returncode not in allowed_codes:
             msg = f"{argv!r} exited with {res.returncode} (allowed: {sorted(allowed_codes)})"

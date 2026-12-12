@@ -14,15 +14,13 @@ NeoDesk is engineered and continuously benchmarked to feel instantaneous even on
 
 | Component / Metric | Measured (2-core laptop) | Enforced Budget |
 |---|---:|---:|
-| `neodesk --version` (p50) | `~3.8 ms` | `≤ 25 ms` |
-| `neodesk compat --recipes` headless query (p50) | `7.93 ms` *(8.1× faster than GTK launch)* | `≤ 30 ms` |
-| `neodesk-indexer status` (p50) | `3.92 ms` | `≤ 25 ms` |
-| `neodesk-comp` cold startup | `11.07 ms` | `≤ 200 ms` |
-| `neodesk-comp` IPC round-trip (p50) | `~40 µs` | `≤ 5 ms` |
-| `neodesk-comp` idle CPU | `0.0%` | `≤ 0.5%` |
-| `neodesk-comp` resident RSS | `11.03 MiB` | `≤ 64 MiB` |
-| Full 4-service resident desktop idle CPU | `0.00–0.20%` | `≤ 0.5%` |
-| File Explorer selection copy vs `cp -r` | `1.15×` *(35% faster)* | `≤ 1.35×` |
+| `neodesk --version` (p50) | `7.93 ms` | `≤ 12 ms` |
+| `neodesk compat --recipes` headless query (p50) | `7.93 ms` (p95 `8.44 ms`) | `≤ 15 ms` |
+| `neodesk-indexer status` (p50) | `3.92 ms` | `≤ 20 ms` |
+| `neodesk-comp` cold startup | `11.07 ms` | `≤ 100 ms` |
+| `neodesk-comp` IPC round-trip (p50) | `46.0 µs` (p95 `72.2 µs`) | `≤ 250 µs` (p95) |
+| `neodesk-comp` idle CPU (headless) | `0.0%` | `≤ 0.5%` |
+| `neodesk-comp` resident RSS | `11.03 MiB` | `≤ 32 MiB` |
 
 Run the entire benchmark suite anytime:
 

@@ -53,7 +53,7 @@
   - the dock's burst animation and overlays hold ≥ 55 fps on the reference machine (frame timing during the
     animation) and the orb's idle animation stays under 5 % of one CPU core;
   - switching theme restyles every themed surface listed under Experience, without logging out, in ≤ 3 s;
-  - v0.1.0 installs from its PKGBUILD on a clean Arch + Hyprland machine by following only the README;
+  - v0.1.0 installs from its PKGBUILD on a clean Arch machine by following only the README;
   - the prototype launcher is removed from the owner's machine and Super+Space/F4 run NeoDesk;
   - every quality gate passes in CI on the release tag.
 - **Non-goals:** a floating window manager (every window tiles, see Tiling window management above; Hyprland remains only as the legacy fallback session while `neodesk-comp` is certified); redesigning any existing component: NeoDesk recreates what
@@ -97,7 +97,7 @@
      Uninstall → Confirm removes an app (administrator prompt when required); Modify changes its name, icon or
      command, and Reset to original undoes it; Apps → Default apps sets or resets the app for a role or file type.
   9. Every Settings page changes the real system setting it shows, and the change survives a reboot.
-  10. Install NeoDesk on another Arch + Hyprland machine from the package and bind the keys from the README.
+  10. Install NeoDesk on another Arch machine from the package and bind the keys from the README.
 - Must-have capabilities (v0.1.0): launcher; indexer service; theme system with rose gold default; TOML config with
   documented defaults; warm-start service so the launcher opens within budget; systemd user units; PKGBUILD;
   Hyprland binding instructions; Chromium-family browser data (Chrome, Chromium, Brave, Edge, Vivaldi).
@@ -298,8 +298,8 @@
   Hyprland (the owner previously replaced hyprlauncher for that reason).
 - Selected stack: **Rust** with gtk4-rs (GTK 4.24, gtk4-layer-shell), zbus for D-Bus, SQLite, systemd user
   units — owner decision 2026-11-21 ("fully native: full rewrite"), replacing the Python stack chosen on 2026-11-19.
-  The Python implementation runs until each native component is certified identical (its black-box tests and pixel
-  goldens are the conformance suite), then it is removed. Exact versions are pinned in `PLAN.md`.
+  The Python implementation is removed (owner, 2026-12-11): the desktop is native or it does not ship, and
+  Python remains only as test and benchmark tooling. Exact versions are pinned in `PLAN.md`.
 
 ## Quality and reliability contract
 
