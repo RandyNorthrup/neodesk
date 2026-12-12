@@ -30,6 +30,8 @@ pub const HEIGHT_PX: i32 = 680;
 pub const SIDEBAR_PX: i32 = 195;
 /// Refresh interval while the overlay is open (0 CPU used while closed).
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+/// How often the window polls a worker thread for loaded data.
+const RESULT_POLL: Duration = Duration::from_millis(60);
 /// Maximum process rows rendered in one pass to keep GTK frame times under 4 ms.
 const MAX_VISIBLE_ROWS: usize = 80;
 /// Maximum service rows rendered in one pass.
@@ -831,7 +833,7 @@ impl TaskManager {
             let _ = tx.send((posture, block_devs, snapshots));
         });
         let weak = self.weak();
-        glib::timeout_add_local(Duration::from_millis(60), move || {
+        glib::timeout_add_local(RESULT_POLL, move || {
             let Ok((posture, block_devs, snapshots)) = rx.try_recv() else {
                 return glib::ControlFlow::Continue;
             };
@@ -1246,7 +1248,7 @@ impl TaskManager {
             let _ = tx.send((scope, list_services(scope)));
         });
         let weak = self.weak();
-        glib::timeout_add_local(Duration::from_millis(60), move || {
+        glib::timeout_add_local(RESULT_POLL, move || {
             let Ok((loaded_scope, units)) = rx.try_recv() else { return glib::ControlFlow::Continue };
             Self::with(&weak, |tm| {
                 if tm.inner.service_scope.get() == loaded_scope {
