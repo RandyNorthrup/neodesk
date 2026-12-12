@@ -39,7 +39,8 @@ pub const DEFAULT_START: &str = "20:00";
 pub const DEFAULT_END: &str = "07:00";
 
 const MINUTES_PER_DAY: u16 = 24 * 60;
-const OUTPUT_VERSION: u32 = 1;
+/// `wl_output` version bound: the first with `release`, which an unplugged output needs.
+const OUTPUT_VERSION: u32 = wl_output::REQ_RELEASE_SINCE;
 const GAMMA_MANAGER_VERSION: u32 = 1;
 const HEADER: &str = "# Written by NeoDesk Settings (Display > Night light). Change it there.";
 
@@ -440,7 +441,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for GammaState {
                     if let Some(control) = out.control {
                         control.destroy();
                     }
-                    out.proxy.release();
+                    // An output bound below version 3 has no `release`; the protocol only lets it be dropped.
+                    if out.proxy.version() >= wl_output::REQ_RELEASE_SINCE {
+                        out.proxy.release();
+                    }
                 }
             }
             _ => {}
