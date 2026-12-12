@@ -47,7 +47,7 @@ gobject-sys = "0.22"
 gio-sys = "0.22"
 
 [build-dependencies]
-system-deps = "9"
+system-deps = "10"
 
 [features]
 v0_5_6 = []
