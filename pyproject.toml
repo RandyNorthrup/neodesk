@@ -37,7 +37,7 @@ dev = [
     "pyperf==2.11.0",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "python-dbusmock==0.38.1",
+    "python-dbusmock==0.38.2",
     "ruff==0.17.6",
     "types-pyyaml==6.0.12.20261122",  # packaging/run_workflow_job.py reads the CI workflow
     "vulture==2.16",
