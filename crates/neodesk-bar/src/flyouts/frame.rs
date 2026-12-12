@@ -26,6 +26,10 @@ pub const NAME_MAX: usize = 28;
 /// Uniform logical width shared by every bar flyout panel (Clock, Sound, Wi-Fi, Bluetooth, Power, Notifications).
 pub const FLYOUT_WIDTH: i32 = 420;
 const MAX_LIST_HEIGHT: i32 = 460;
+/// Timeout for asking the warm process to open Settings before launching it directly.
+const SETTINGS_CALL_TIMEOUT: Duration = Duration::from_millis(500);
+/// Settle window before a focus check may dismiss the flyout.
+const FOCUS_SETTLE: Duration = Duration::from_millis(150);
 /// Minimum distance from the screen edges.
 const EDGE_GAP: i32 = 8;
 const ROW_SPACING: i32 = 8;
@@ -340,7 +344,7 @@ pub fn open_settings(page: &str) {
         let req = neodesk_core::ipc::Request::new("settings").with("page", page.as_str());
         let sent = neodesk_core::paths::resolve().is_ok_and(|dirs| {
             dirs.socket(neodesk_core::ipc::WARM_SOCKET)
-                .is_ok_and(|sock| neodesk_core::ipc::call(&sock, &req, Duration::from_millis(500)).is_ok())
+                .is_ok_and(|sock| neodesk_core::ipc::call(&sock, &req, SETTINGS_CALL_TIMEOUT).is_ok())
         });
         if !sent {
             let argv = vec!["neodesk".to_owned(), "settings".to_owned(), page];
@@ -680,7 +684,7 @@ impl Flyout {
                     // never dismiss the flyout; only focus genuinely moving to another client closes it.
                     let weak = Rc::downgrade(&inner);
                     let popup = popup.clone();
-                    let check = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                    let check = glib::timeout_add_local_once(FOCUS_SETTLE, move || {
                         let Some(inner) = weak.upgrade() else { return };
                         inner.focus_check.replace(None);
                         let pointer_on_ours =
