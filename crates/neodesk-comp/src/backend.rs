@@ -15,8 +15,9 @@ use neodesk_core::compositor::neodesk::{EVENTS_SOCKET_NAME, SOCKET_NAME};
 use neodesk_core::paths;
 use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, InputBackend, InputEvent, KeyState,
-    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, GestureBeginEvent, GestureEndEvent,
+    GesturePinchUpdateEvent as BackendPinchUpdate, GestureSwipeUpdateEvent as BackendSwipeUpdate, InputBackend,
+    InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
 };
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -26,20 +27,25 @@ use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
 use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
 use smithay::input::keyboard::FilterResult;
-use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
+use smithay::input::pointer::{
+    AxisFrame, ButtonEvent, CursorImageSurfaceData, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+    GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
+    GestureSwipeUpdateEvent, MotionEvent, RelativeMotionEvent,
+};
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
+use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::drm::{self, parse_vt_switch_keysym};
 use crate::handlers::focus_window_under_pointer;
 use crate::ipc;
-use crate::state::{ClientState, NeoDeskComp};
+use crate::state::{ClientState, GrabMode, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
 
 /// Background backdrop color (deep rose-obsidian matching NeoDesk glass).
@@ -371,6 +377,22 @@ fn surface_under_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Optio
     None
 }
 
+/// Read the logical hotspot `(x, y)` attached to a client-provided cursor `WlSurface`.
+pub(crate) fn surface_cursor_hotspot(surface: &WlSurface) -> Point<i32, Logical> {
+    with_states(surface, |states| {
+        states
+            .data_map
+            .get::<CursorImageSurfaceData>()
+            .and_then(|d| d.lock().ok())
+            .map_or_else(|| Point::from((0, 0)), |attrs| attrs.hotspot)
+    })
+}
+
+/// Linux evdev button code for primary (left) mouse button (`BTN_LEFT`).
+const BTN_LEFT: u32 = 0x110;
+/// Linux evdev button code for secondary (right) mouse button (`BTN_RIGHT`).
+const BTN_RIGHT: u32 = 0x111;
+
 fn handle_keyboard_input<B: InputBackend>(
     state: &mut NeoDeskComp,
     event: &B::KeyboardKeyEvent,
@@ -386,6 +408,7 @@ fn handle_keyboard_input<B: InputBackend>(
     keyboard.input::<(), _>(state, keycode, key_state, serial, time, |comp, mods, keysym| {
         let sym = keysym.modified_sym();
         let name = smithay::input::keyboard::xkb::keysym_get_name(sym);
+        let raw_name = keysym.raw_syms().first().map(|&s| smithay::input::keyboard::xkb::keysym_get_name(s));
         let mut m = Modifiers::NONE;
         if mods.logo {
             m |= Modifiers::SUPER;
@@ -401,6 +424,7 @@ fn handle_keyboard_input<B: InputBackend>(
         }
         if key_state == KeyState::Pressed
             && let Some(vt) = parse_vt_switch_keysym(m, &name)
+                .or_else(|| raw_name.as_deref().and_then(|r| parse_vt_switch_keysym(m, r)))
         {
             on_vt_switch(vt);
             return FilterResult::Intercept(());
@@ -412,12 +436,22 @@ fn handle_keyboard_input<B: InputBackend>(
             } else if mods.logo {
                 comp.super_chord_dirty = true;
             }
-            if comp.try_shortcut(m, &name, false) {
+            if comp.try_shortcut(m, &name, false)
+                || raw_name.as_deref().is_some_and(|raw| raw != name && comp.try_shortcut(m, raw, false))
+            {
                 return FilterResult::Intercept(());
+            }
+            if mods.logo && !is_super_key && !comp.is_locked() {
+                let mut chord = m.tokens().join("+");
+                chord.push('+');
+                chord.push_str(raw_name.as_deref().unwrap_or(&name));
+                crate::log_line(&format!("no shortcut bound to {chord}"));
             }
         } else if is_super_key && !comp.super_chord_dirty {
             let tap_mods = m | Modifiers::SUPER;
-            if comp.try_shortcut(tap_mods, &name, true) {
+            if comp.try_shortcut(tap_mods, &name, true)
+                || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true))
+            {
                 return FilterResult::Intercept(());
             }
         }
@@ -426,6 +460,7 @@ fn handle_keyboard_input<B: InputBackend>(
 }
 
 /// Dispatch any Smithay [`InputEvent`] (shared by both `--nested` winit and bare-metal `--drm` libinput).
+#[allow(clippy::too_many_lines)]
 pub(crate) fn dispatch_input<B: InputBackend>(
     state: &mut NeoDeskComp,
     event: InputEvent<B>,
@@ -438,6 +473,10 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             let delta = event.delta();
             let pos = clamp_pointer(state, state.pointer_location + delta);
             state.pointer_location = pos;
+            if state.active_grab.is_some() {
+                state.update_window_grab();
+                return;
+            }
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
             let under = surface_under_pointer(state, pos);
@@ -464,6 +503,10 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
             let pos = clamp_pointer(state, event.position_transformed(output_geo.size));
             state.pointer_location = pos;
+            if state.active_grab.is_some() {
+                state.update_window_grab();
+                return;
+            }
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
             let under = surface_under_pointer(state, pos);
@@ -478,8 +521,28 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             let time = InputEventTrait::time_msec(&event);
             let button = event.button_code();
             let bstate = event.state();
+            if bstate == ButtonState::Released && state.active_grab.is_some() {
+                state.end_window_grab();
+                return;
+            }
             if bstate == ButtonState::Pressed {
                 focus_window_under_pointer(state);
+                let super_held = state.seat.get_keyboard().is_some_and(|k| k.modifier_state().logo);
+                if super_held
+                    && !state.is_locked()
+                    && (button == BTN_LEFT || button == BTN_RIGHT)
+                    && let Some(addr) = state.focused_window_address()
+                {
+                    state.super_chord_dirty = true;
+                    let mode = if button == BTN_LEFT {
+                        GrabMode::Move
+                    } else {
+                        GrabMode::Resize { top: false, bottom: true, left: false, right: true }
+                    };
+                    if state.begin_window_grab(&addr, mode) {
+                        return;
+                    }
+                }
             }
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.button(state, &ButtonEvent { button, state: bstate, serial, time });
@@ -513,6 +576,105 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.axis(state, frame);
                 pointer.frame(state);
+            }
+        }
+        InputEvent::GestureSwipeBegin { event } => {
+            let serial = SERIAL_COUNTER.next_serial();
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_swipe_begin(
+                    state,
+                    &GestureSwipeBeginEvent {
+                        serial,
+                        time: InputEventTrait::time_msec(&event),
+                        fingers: event.fingers(),
+                    },
+                );
+            }
+        }
+        InputEvent::GestureSwipeUpdate { event } => {
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_swipe_update(
+                    state,
+                    &GestureSwipeUpdateEvent { time: InputEventTrait::time_msec(&event), delta: event.delta() },
+                );
+            }
+        }
+        InputEvent::GestureSwipeEnd { event } => {
+            let serial = SERIAL_COUNTER.next_serial();
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_swipe_end(
+                    state,
+                    &GestureSwipeEndEvent {
+                        serial,
+                        time: InputEventTrait::time_msec(&event),
+                        cancelled: event.cancelled(),
+                    },
+                );
+            }
+        }
+        InputEvent::GesturePinchBegin { event } => {
+            let serial = SERIAL_COUNTER.next_serial();
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_pinch_begin(
+                    state,
+                    &GesturePinchBeginEvent {
+                        serial,
+                        time: InputEventTrait::time_msec(&event),
+                        fingers: event.fingers(),
+                    },
+                );
+            }
+        }
+        InputEvent::GesturePinchUpdate { event } => {
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_pinch_update(
+                    state,
+                    &GesturePinchUpdateEvent {
+                        time: InputEventTrait::time_msec(&event),
+                        delta: event.delta(),
+                        scale: event.scale(),
+                        rotation: event.rotation(),
+                    },
+                );
+            }
+        }
+        InputEvent::GesturePinchEnd { event } => {
+            let serial = SERIAL_COUNTER.next_serial();
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_pinch_end(
+                    state,
+                    &GesturePinchEndEvent {
+                        serial,
+                        time: InputEventTrait::time_msec(&event),
+                        cancelled: event.cancelled(),
+                    },
+                );
+            }
+        }
+        InputEvent::GestureHoldBegin { event } => {
+            let serial = SERIAL_COUNTER.next_serial();
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_hold_begin(
+                    state,
+                    &GestureHoldBeginEvent {
+                        serial,
+                        time: InputEventTrait::time_msec(&event),
+                        fingers: event.fingers(),
+                    },
+                );
+            }
+        }
+        InputEvent::GestureHoldEnd { event } => {
+            let serial = SERIAL_COUNTER.next_serial();
+            if let Some(pointer) = state.seat.get_pointer() {
+                pointer.gesture_hold_end(
+                    state,
+                    &GestureHoldEndEvent {
+                        serial,
+                        time: InputEventTrait::time_msec(&event),
+                        cancelled: event.cancelled(),
+                    },
+                );
             }
         }
         _ => {}

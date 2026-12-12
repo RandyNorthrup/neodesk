@@ -77,6 +77,20 @@ fn request_socket_at(path: &Path, command: &str, timeout: Duration) -> std::io::
     Ok(String::from_utf8_lossy(&answer).into_owned())
 }
 
+/// Whether `hyprctl` on `PATH` is the real system binary (not a test stub in a temporary folder).
+fn path_uses_system_hyprctl() -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return true;
+    };
+    for dir in std::env::split_paths(&paths) {
+        let candidate = dir.join(HYPRCTL);
+        if candidate.is_file() {
+            return candidate.starts_with("/usr/") || candidate.starts_with("/bin/");
+        }
+    }
+    true
+}
+
 /// [`run_hyprctl`] with the program and the session's instance signature given.
 ///
 /// # Errors
@@ -86,8 +100,9 @@ pub fn run_hyprctl_with(program: &str, instance: Option<&OsStr>, args: &[String]
         return Err(CompositorError(format!("not running under Hyprland ({INSTANCE_VARIABLE} is not set)")));
     };
     // Talk directly to Hyprland's `.socket.sock` when available (~0.25 ms vs ~7–100 ms subprocess fork).
-    // Falls back to spawning `hyprctl` if the socket is absent (e.g. unit/UI tests with a stub binary).
+    // Falls back to spawning `hyprctl` if the socket is absent or a test spy binary is first on `PATH`.
     if program == HYPRCTL
+        && path_uses_system_hyprctl()
         && let Some(wire) = socket_command(args)
         && let Some(path) = socket_path(sig)
         && path.exists()

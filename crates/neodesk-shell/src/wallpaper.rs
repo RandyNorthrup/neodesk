@@ -121,6 +121,8 @@ struct Surface {
     window: gtk::Window,
     picture: gtk::Picture,
     provider: gtk::CssProvider,
+    /// Last CSS handed to `provider`: reloading it restyles every widget in the process, so it is skipped.
+    colour_css: String,
 }
 
 type Shown = Option<(PathBuf, f64)>;
@@ -132,6 +134,8 @@ struct State {
     images: HashMap<String, Shown>,
     monitors: gio::ListModel,
     unnamed: Vec<gtk::gdk::Monitor>,
+    /// A monitor-change sync is already queued on the idle loop.
+    sync_queued: bool,
 }
 
 /// Background surfaces for every monitor.
@@ -157,13 +161,23 @@ impl Wallpaper {
                 images: HashMap::new(),
                 monitors: monitors.clone(),
                 unnamed: Vec::new(),
+                sync_queued: false,
             })),
         };
         let weak = Rc::downgrade(&wallpaper.state);
         monitors.connect_items_changed(move |_, _, _, _| {
-            if let Some(state) = weak.upgrade() {
-                Self { state }.sync();
+            // A burst of monitor events (a dock plugging in) becomes one sync, not one restyle per event.
+            let Some(state) = weak.upgrade() else { return };
+            if state.borrow().sync_queued {
+                return;
             }
+            state.borrow_mut().sync_queued = true;
+            let idle_weak = Rc::downgrade(&state);
+            glib::idle_add_local_once(move || {
+                let Some(state) = idle_weak.upgrade() else { return };
+                state.borrow_mut().sync_queued = false;
+                Self { state }.sync();
+            });
         });
         let weak = Rc::downgrade(&wallpaper.state);
         glib::timeout_add_seconds_local(SLIDESHOW_CHECK_S, move || {
@@ -189,7 +203,11 @@ impl Wallpaper {
         let mut present: Vec<(String, gtk::gdk::Monitor)> = Vec::new();
         for monitor in (0..monitors.n_items()).filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>()) {
             match monitor.connector() {
-                Some(name) if !name.is_empty() => present.push((name.to_string(), monitor)),
+                // One surface per connector, however many times the display lists it.
+                Some(name) if !name.is_empty() && !present.iter().any(|(n, _)| n.as_str() == name.as_str()) => {
+                    present.push((name.to_string(), monitor));
+                }
+                Some(_) => {}
                 _ => {
                     // GTK lists a new monitor before it knows its name: its surface is made once it does (made
                     // without a name, it stayed nameless and a second surface came for the name: fixed in both).
@@ -211,11 +229,15 @@ impl Wallpaper {
             state.surfaces.keys().filter(|name| !present.iter().any(|(n, _)| n == *name)).cloned().collect()
         };
         for name in gone {
-            let mut state = self.state.borrow_mut();
-            if let Some(surface) = state.surfaces.remove(&name) {
+            let removed = {
+                let mut state = self.state.borrow_mut();
+                state.images.remove(&name);
+                state.surfaces.remove(&name)
+            };
+            // Destroyed with no borrow held: GTK may run handlers that call back into the wallpaper.
+            if let Some(surface) = removed {
                 surface.window.destroy();
             }
-            state.images.remove(&name);
         }
         for (name, monitor) in &present {
             if !self.state.borrow().surfaces.contains_key(name) {
@@ -232,11 +254,21 @@ impl Wallpaper {
                     surface.provider.clone(),
                 )
             };
-            provider.load_from_string(&format!(
-                "window.wallpaper-{} {{ background: {}; }}",
-                css_name(name),
-                chosen.colour
-            ));
+            let css = format!("window.wallpaper-{} {{ background: {}; }}", css_name(name), chosen.colour);
+            let colour_changed = {
+                let mut state = self.state.borrow_mut();
+                match state.surfaces.get_mut(name) {
+                    Some(surface) if surface.colour_css != css => {
+                        surface.colour_css.clone_from(&css);
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            // No borrow is held past this point: show_image and present borrow the state again.
+            if colour_changed {
+                provider.load_from_string(&css);
+            }
             picture.set_content_fit(content_fit(&chosen.fit));
             self.show_image(name, &picture, chosen.image.as_deref());
             if !window.is_mapped() {
@@ -294,7 +326,7 @@ impl Wallpaper {
         let picture = gtk::Picture::builder().can_shrink(true).hexpand(true).vexpand(true).build();
         window.set_child(Some(&picture));
         let provider = crate::ui::style::add_provider("", gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
-        Surface { window, picture, provider }
+        Surface { window, picture, provider, colour_css: String::new() }
     }
 }
 

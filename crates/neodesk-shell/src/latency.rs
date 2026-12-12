@@ -37,6 +37,16 @@ pub fn started_of(args: &Map<String, Value>) -> Option<f64> {
     }
 }
 
+/// A queued request older than this (seconds, boot clock) is stale: acting on it replays clicks from before a
+/// freeze, so toggles cancel out and the desktop looks broken. Fresh requests arrive in well under a second.
+pub const STALE_REQUEST_S: f64 = 10.0;
+
+/// Whether a request that started at `started` is stale at `at` (requests without a start are never stale).
+#[must_use]
+pub fn is_stale(started: Option<f64>, at: f64) -> bool {
+    started.is_some_and(|started| at - started > STALE_REQUEST_S)
+}
+
 /// Python's `round(value, 1)`.
 fn round1(value: f64) -> f64 {
     neodesk_core::pyrepr::round_digits(value, 1)
@@ -146,6 +156,13 @@ mod tests {
             latency.record("dock", f64::from(u32::try_from(i).unwrap()));
         }
         assert_eq!(counts(&latency.stats())["dock"], SAMPLES_KEPT as u64);
+    }
+
+    #[test]
+    fn stale_requests_are_old_ones_with_a_start() {
+        assert!(!is_stale(None, 100.0));
+        assert!(!is_stale(Some(95.0), 100.0));
+        assert!(is_stale(Some(80.0), 100.0));
     }
 
     #[test]

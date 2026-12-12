@@ -518,6 +518,10 @@ impl Shell {
             Ok(request) => request,
             Err(err) => return send(stream, &ipc::reply_error(&err.to_string())),
         };
+        if latency::is_stale(latency::started_of(&request.args), latency::now()) {
+            glib::g_warning!("neodesk-shell", "dropped a stale {} request queued during a stall", request.cmd);
+            return send(stream, &ipc::reply_error("stale request dropped"));
+        }
         crate::trace::begin(&request.cmd, latency::started_of(&request.args));
         send(stream, &ipc::dispatch(&raw, &self.handlers));
     }

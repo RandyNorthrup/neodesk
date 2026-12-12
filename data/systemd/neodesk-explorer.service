@@ -1,6 +1,7 @@
 [Unit]
 Description=NeoDesk File Explorer (resident, as explorer.exe; opens folders and answers "show in folder")
 Documentation=https://github.com/RandyNorthrup/neodesk
+ConditionUser=!@system
 PartOf=graphical-session.target
 After=graphical-session.target
 

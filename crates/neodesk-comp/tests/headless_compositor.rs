@@ -21,12 +21,13 @@ use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
-use wayland_client::protocol::{wl_compositor, wl_output, wl_registry, wl_surface};
+use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -191,6 +192,7 @@ fn headless_compositor_serves_backend_events_shortcuts_and_cleans_up_sockets() -
 #[derive(Default)]
 struct ProtoClient {
     compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
@@ -213,6 +215,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
             match interface.as_str() {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
+                "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
@@ -226,6 +229,31 @@ impl Dispatch<wl_compositor::WlCompositor, ()> for ProtoClient {
         _: &mut Self,
         _: &wl_compositor::WlCompositor,
         _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_shm::WlShm, ()> for ProtoClient {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
@@ -364,7 +392,33 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
     queue.roundtrip(&mut proto)?;
     assert!(proto.configure_count > 0, "compositor sent initial xdg_surface configure");
 
+    // A real buffer with a client-side shadow: the visible frame is 160x60 at (20, 20) inside a 200x100 buffer.
+    let (buffer_w, buffer_h) = (200, 100);
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(buffer_w * buffer_h * 4)?)?;
+    let pool = proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        buffer_w * buffer_h * 4,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, buffer_w, buffer_h, buffer_w * 4, wl_shm::Format::Argb8888, &qh, ());
+    xdg_surf.set_window_geometry(20, 20, 160, 60);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
     let client = NeoDeskComp::new(&control_sock);
+    // Lay the workspace out again now that the shadow offset is known (leaving and coming back relays it out).
+    client.switch_workspace("2")?;
+    client.switch_workspace("1")?;
+    // Tiled alone on a 1280x800 output: the frame (not the shadow) starts gaps_out + border = 10 px in.
+    let placed = client.wire_windows()?;
+    assert_eq!(
+        (placed[0].x, placed[0].y, placed[0].width, placed[0].height),
+        (10, 10, 160, 60),
+        "the window's frame sits in its tile, its shadow outside"
+    );
     let wins = client.windows()?;
     assert_eq!(wins.len(), 1);
     assert_eq!(wins[0].wm_class, "org.neodesk.TestClient");
@@ -392,6 +446,10 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 
     client.move_window_to_workspace(&wins[0], "2")?;
     assert_eq!(client.windows()?[0].workspace, "2");
+    // Snapped floating to (40, 60), minimised, restored, then sent away: it keeps its place throughout, and a
+    // window on another workspace keeps reporting its frame (workspace thumbnails draw it there).
+    let away = client.wire_windows()?;
+    assert_eq!((away[0].x, away[0].y, away[0].width, away[0].height), (40, 60, 160, 60));
 
     client.close_window(&wins[0])?;
     queue.roundtrip(&mut proto)?;
@@ -517,6 +575,7 @@ fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
         "wp_cursor_shape_manager_v1",
         "xdg_activation_v1",
         "ext_foreign_toplevel_list_v1",
+        "ext_background_effect_manager_v1",
         "wp_presentation",
         "wp_viewporter",
         "wp_single_pixel_buffer_manager_v1",
@@ -537,6 +596,188 @@ fn advertises_complete_desktop_and_gaming_wayland_protocols() -> TestResult {
             collector.interfaces
         );
     }
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct LayerClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    output: Option<wl_output::WlOutput>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    configures: Vec<(u32, u32)>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for LayerClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => {
+                    state.compositor =
+                        Some(reg.bind::<wl_compositor::WlCompositor, _, _>(name, version.min(5), qh, ()));
+                }
+                "wl_output" => {
+                    state.output = Some(reg.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, ()));
+                }
+                "zwlr_layer_shell_v1" => {
+                    state.layer_shell =
+                        Some(reg.bind::<zwlr_layer_shell_v1::ZwlrLayerShellV1, _, _>(name, version.min(4), qh, ()));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for LayerClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_surface::WlSurface, ()> for LayerClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for LayerClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_output::WlOutput,
+        _: wl_output::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for LayerClient {
+    fn event(
+        _: &mut Self,
+        _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for LayerClient {
+    fn event(
+        state: &mut Self,
+        proxy: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, width, height } = event {
+            proxy.ack_configure(serial);
+            state.configures.push((width, height));
+        }
+    }
+}
+
+#[test]
+fn wlr_layer_shell_sends_initial_configure_to_wallpaper_and_bar() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-layers";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<LayerClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut lc = LayerClient::default();
+    queue.roundtrip(&mut lc)?;
+
+    let comp = lc.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shell = lc.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?.clone();
+    let output = lc.output.clone();
+
+    // 1. Wallpaper on Layer::Background anchored to all four edges (expects 1280x800).
+    let wp_surf = comp.create_surface(&qh, ());
+    let wp_layer = shell.get_layer_surface(
+        &wp_surf,
+        output.as_ref(),
+        zwlr_layer_shell_v1::Layer::Background,
+        "neodesk-wallpaper".to_owned(),
+        &qh,
+        (),
+    );
+    wp_layer.set_anchor(
+        zwlr_layer_surface_v1::Anchor::Top
+            | zwlr_layer_surface_v1::Anchor::Bottom
+            | zwlr_layer_surface_v1::Anchor::Left
+            | zwlr_layer_surface_v1::Anchor::Right,
+    );
+    wp_layer.set_exclusive_zone(-1);
+    wp_surf.commit();
+    queue.roundtrip(&mut lc)?;
+    assert!(
+        lc.configures.contains(&(1280, 800)),
+        "wallpaper layer surface must receive initial 1280x800 configure; got {:?}",
+        lc.configures
+    );
+
+    // 2. Top bar on Layer::Top anchored Top|Left|Right with 30px height (expects 1280x30).
+    let bar_surf = comp.create_surface(&qh, ());
+    let bar_layer = shell.get_layer_surface(
+        &bar_surf,
+        output.as_ref(),
+        zwlr_layer_shell_v1::Layer::Top,
+        "neodesk-bar".to_owned(),
+        &qh,
+        (),
+    );
+    bar_layer.set_anchor(
+        zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left | zwlr_layer_surface_v1::Anchor::Right,
+    );
+    bar_layer.set_size(0, 30);
+    bar_layer.set_exclusive_zone(30);
+    bar_surf.commit();
+    queue.roundtrip(&mut lc)?;
+    assert!(
+        lc.configures.contains(&(1280, 30)),
+        "bar layer surface must receive initial 1280x30 configure; got {:?}",
+        lc.configures
+    );
+
+    bar_layer.destroy();
+    bar_surf.destroy();
+    wp_layer.destroy();
+    wp_surf.destroy();
+    queue.roundtrip(&mut lc)?;
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

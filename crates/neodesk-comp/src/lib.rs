@@ -9,15 +9,26 @@
 //! `neodesk-comp-events.sock`) with zero third-party compositor dependency and zero idle wakeups.
 
 pub mod backend;
+pub mod blur;
+pub mod cursor;
+pub mod decor;
 pub mod drm;
 pub mod effects;
+#[cfg(test)]
+mod gpu_test;
 pub mod handlers;
 pub mod ipc;
+pub mod layout;
 pub mod protocols;
 pub mod state;
 pub mod xwayland;
 
 use std::path::PathBuf;
+
+/// Write one diagnostic line to stderr (the systemd journal in a bare-metal session).
+pub(crate) fn log_line(msg: &str) {
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {msg}\n").as_bytes());
+}
 
 /// Which display backend `neodesk-comp` runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -13,17 +13,27 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::os::fd::OwnedFd;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_output::{self, WlOutput};
 use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 use smithay::utils::{Point, Transform};
-use smithay::wayland::shm::with_buffer_contents_mut;
+use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
+use wayland_protocols::ext::image_capture_source::v1::server::{
+    ext_foreign_toplevel_image_capture_source_manager_v1::{self, ExtForeignToplevelImageCaptureSourceManagerV1},
+    ext_image_capture_source_v1::{self, ExtImageCaptureSourceV1},
+};
+use wayland_protocols::ext::image_copy_capture::v1::server::{
+    ext_image_copy_capture_cursor_session_v1::{self, ExtImageCopyCaptureCursorSessionV1},
+    ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
+    ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1},
+    ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
+};
 use wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
     wp_tearing_control_v1::{self, PresentationHint, WpTearingControlV1},
@@ -44,7 +54,7 @@ use wayland_protocols_wlr::output_power_management::v1::server::{
     zwlr_output_power_v1::{self, Mode as PowerMode, ZwlrOutputPowerV1},
 };
 use wayland_protocols_wlr::screencopy::v1::server::{
-    zwlr_screencopy_frame_v1::{self, Flags as ScreencopyFlags, ZwlrScreencopyFrameV1},
+    zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
 };
 
@@ -55,7 +65,7 @@ pub const GAMMA_RAMP_SIZE: u32 = 256;
 const BYTES_PER_PIXEL_XRGB: u32 = 4;
 
 /// Captured region metadata attached to each `zwlr_screencopy_frame_v1` resource.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ScreencopyFrameData {
     /// Width of the captured region in physical pixels.
     pub width: u32,
@@ -63,6 +73,28 @@ pub struct ScreencopyFrameData {
     pub height: u32,
     /// Byte stride per row (`width * 4`).
     pub stride: u32,
+    /// Connector whose frame is captured (`None` for an output the compositor does not drive).
+    pub output_name: Option<String>,
+    /// Physical-pixel `(x, y)` origin of the captured region inside the output (`(0, 0)` for a whole output).
+    pub origin: (i32, i32),
+    /// Whether the client asked for the pointer to be drawn into the frame.
+    pub overlay_cursor: bool,
+}
+
+/// One queued `zwlr_screencopy_frame_v1` copy awaiting its offscreen render in the backend.
+pub struct PendingScreencopy {
+    /// Frame resource to complete with `ready` or `failed`.
+    pub frame: ZwlrScreencopyFrameV1,
+    /// Client `wl_shm` buffer to fill with XRGB8888 pixels.
+    pub buffer: WlBuffer,
+    /// Connector to draw.
+    pub output_name: String,
+    /// Capture width in physical pixels.
+    pub width: u32,
+    /// Capture height in physical pixels.
+    pub height: u32,
+    /// Physical-pixel origin of the region inside the output.
+    pub origin: (i32, i32),
 }
 
 /// Output name bound to a `zwlr_output_power_v1` handle.
@@ -141,6 +173,54 @@ pub struct OutputConfigHeadData {
     pub index: usize,
 }
 
+/// One queued `ext-image-copy-capture-v1` frame awaiting its offscreen render in the backend.
+pub struct PendingCapture {
+    /// Frame resource to complete with `ready` or `failed`.
+    pub frame: ExtImageCopyCaptureFrameV1,
+    /// Client `wl_shm` buffer to fill with XRGB8888 pixels.
+    pub buffer: WlBuffer,
+    /// Foreign-toplevel identifier of the window to draw.
+    pub stable_id: String,
+    /// Capture width in physical pixels.
+    pub width: i32,
+    /// Capture height in physical pixels.
+    pub height: i32,
+    /// Output scale the capture size was computed with.
+    pub scale: f64,
+}
+
+/// User data for an `ext_image_capture_source_v1` created from a foreign toplevel.
+pub struct CaptureSourceData {
+    /// Foreign-toplevel identifier of the source window, if it is still known.
+    pub stable_id: Option<String>,
+}
+
+/// User data for an `ext_image_copy_capture_session_v1`.
+pub struct CaptureSessionData {
+    /// Foreign-toplevel identifier of the captured window.
+    pub stable_id: Option<String>,
+    /// Capture width in physical pixels.
+    pub width: u32,
+    /// Capture height in physical pixels.
+    pub height: u32,
+    /// Output scale the capture size was computed with.
+    pub scale: f64,
+}
+
+/// User data for an `ext_image_copy_capture_frame_v1`.
+pub struct CaptureFrameData {
+    /// Foreign-toplevel identifier of the captured window.
+    pub stable_id: Option<String>,
+    /// Capture width in physical pixels.
+    pub width: u32,
+    /// Capture height in physical pixels.
+    pub height: u32,
+    /// Output scale the capture size was computed with.
+    pub scale: f64,
+    /// Buffer attached by the client, waiting for `capture`.
+    pub buffer: Option<WlBuffer>,
+}
+
 /// Central compositor state for screencopy, output management, output power, gamma, and tearing control.
 pub struct ProtocolState {
     _screencopy_global: GlobalId,
@@ -148,6 +228,16 @@ pub struct ProtocolState {
     _output_power_global: GlobalId,
     _gamma_control_global: GlobalId,
     _tearing_control_global: GlobalId,
+    _toplevel_capture_source_global: GlobalId,
+    _image_copy_capture_global: GlobalId,
+    /// Capture frames queued for the backend's next render.
+    pub pending_captures: Vec<PendingCapture>,
+    /// Physical capture size and scale per live capture session, keyed by session resource.
+    pub capture_session_sizes: HashMap<ObjectId, (u32, u32, f64)>,
+    /// Buffers attached to capture frames, keyed by frame resource, consumed by `capture`.
+    pub capture_frame_buffers: HashMap<ObjectId, WlBuffer>,
+    /// Screencopy copies queued for the backend's next render.
+    pub pending_screencopies: Vec<PendingScreencopy>,
     /// Monotonic configuration serial advertised by `zwlr_output_manager_v1`.
     pub output_serial: u32,
     /// Connected `zwlr_output_manager_v1` clients to notify on output hotplug/changes.
@@ -176,6 +266,14 @@ impl ProtocolState {
             _output_power_global: display_handle.create_global::<NeoDeskComp, ZwlrOutputPowerManagerV1, ()>(1, ()),
             _gamma_control_global: display_handle.create_global::<NeoDeskComp, ZwlrGammaControlManagerV1, ()>(1, ()),
             _tearing_control_global: display_handle.create_global::<NeoDeskComp, WpTearingControlManagerV1, ()>(1, ()),
+            _toplevel_capture_source_global: display_handle
+                .create_global::<NeoDeskComp, ExtForeignToplevelImageCaptureSourceManagerV1, ()>(1, ()),
+            _image_copy_capture_global: display_handle
+                .create_global::<NeoDeskComp, ExtImageCopyCaptureManagerV1, ()>(1, ()),
+            pending_captures: Vec::new(),
+            capture_session_sizes: HashMap::new(),
+            capture_frame_buffers: HashMap::new(),
+            pending_screencopies: Vec::new(),
             output_serial: 1,
             output_managers: Vec::new(),
             output_power_on: HashMap::new(),
@@ -343,24 +441,67 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
         data_init: &mut DataInit<'_, Self>,
     ) {
         match request {
-            zwlr_screencopy_manager_v1::Request::CaptureOutput { frame, output, .. } => {
-                let (w, h) = find_output_by_wl(&state.outputs, &output)
-                    .and_then(|o| o.current_mode())
-                    .map_or((1280, 800), |m| (m.size.w.max(1), m.size.h.max(1)));
-                let width = u32::try_from(w).unwrap_or(1280);
-                let height = u32::try_from(h).unwrap_or(800);
+            zwlr_screencopy_manager_v1::Request::CaptureOutput { frame, overlay_cursor, output } => {
+                let found = find_output_by_wl(&state.outputs, &output);
+                let (w, h) = found
+                    .as_ref()
+                    .and_then(Output::current_mode)
+                    .map_or((1, 1), |m| (m.size.w.max(1), m.size.h.max(1)));
+                let width = u32::try_from(w).unwrap_or(1);
+                let height = u32::try_from(h).unwrap_or(1);
                 let stride = width.saturating_mul(BYTES_PER_PIXEL_XRGB);
-                let f = data_init.init(frame, ScreencopyFrameData { width, height, stride });
+                let f = data_init.init(
+                    frame,
+                    ScreencopyFrameData {
+                        width,
+                        height,
+                        stride,
+                        output_name: found.map(|o| o.name()),
+                        origin: (0, 0),
+                        overlay_cursor: overlay_cursor != 0,
+                    },
+                );
                 f.buffer(wl_shm::Format::Xrgb8888, width, height, stride);
                 if f.version() >= 3 {
                     f.buffer_done();
                 }
             }
-            zwlr_screencopy_manager_v1::Request::CaptureOutputRegion { frame, width, height, .. } => {
-                let w = u32::try_from(width.max(1)).unwrap_or(1);
-                let h = u32::try_from(height.max(1)).unwrap_or(1);
+            zwlr_screencopy_manager_v1::Request::CaptureOutputRegion {
+                frame,
+                overlay_cursor,
+                output,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                // The region is in the output's logical coordinates; the buffer is in its physical pixels.
+                let found = find_output_by_wl(&state.outputs, &output);
+                let scale = found.as_ref().map_or(1.0, |o| o.current_scale().fractional_scale());
+                let mode = found
+                    .as_ref()
+                    .and_then(Output::current_mode)
+                    .map_or((1, 1), |m| (m.size.w.max(1), m.size.h.max(1)));
+                #[allow(clippy::cast_possible_truncation)] // physical pixel coordinates fit in i32
+                let to_px = |v: i32| (f64::from(v) * scale).round() as i32;
+                let px = to_px(x).clamp(0, mode.0 - 1);
+                let py = to_px(y).clamp(0, mode.1 - 1);
+                let pw = to_px(width).clamp(1, mode.0 - px);
+                let ph = to_px(height).clamp(1, mode.1 - py);
+                let w = u32::try_from(pw).unwrap_or(1);
+                let h = u32::try_from(ph).unwrap_or(1);
                 let stride = w.saturating_mul(BYTES_PER_PIXEL_XRGB);
-                let f = data_init.init(frame, ScreencopyFrameData { width: w, height: h, stride });
+                let f = data_init.init(
+                    frame,
+                    ScreencopyFrameData {
+                        width: w,
+                        height: h,
+                        stride,
+                        output_name: found.map(|o| o.name()),
+                        origin: (px, py),
+                        overlay_cursor: overlay_cursor != 0,
+                    },
+                );
                 f.buffer(wl_shm::Format::Xrgb8888, w, h, stride);
                 if f.version() >= 3 {
                     f.buffer_done();
@@ -381,33 +522,234 @@ impl Dispatch<ZwlrScreencopyFrameV1, ScreencopyFrameData> for NeoDeskComp {
         _dh: &DisplayHandle,
         _data_init: &mut DataInit<'_, Self>,
     ) {
-        let buffer = match request {
+        match request {
             zwlr_screencopy_frame_v1::Request::Copy { buffer }
-            | zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer } => buffer,
-            zwlr_screencopy_frame_v1::Request::Destroy | _ => return,
-        };
-        let [r, g, b] = if state.is_locked() { [0, 0, 0] } else { state.effects.backdrop_rgb8 };
-        let fill_result = with_buffer_contents_mut(&buffer, |ptr, len, spec| {
-            let expected = usize::try_from(data.stride.saturating_mul(data.height)).unwrap_or(0);
-            if spec.width <= 0 || spec.height <= 0 || len < expected {
-                return false;
+            | zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer } => {
+                let Some(output_name) = data.output_name.clone() else {
+                    resource.failed(); // not an output this compositor drives
+                    return;
+                };
+                // Filled by the backend after its next render of that output (real pixels, or `failed`).
+                state.protocols.pending_screencopies.push(PendingScreencopy {
+                    frame: resource.clone(),
+                    buffer,
+                    output_name,
+                    width: data.width,
+                    height: data.height,
+                    origin: data.origin,
+                });
+                state.needs_redraw = true;
             }
-            // Write XRGB8888 (little-endian BGRX: [b, g, r, 0xff]) cleanly without unsafe blocks.
-            // Note: Smithay exposes a raw pointer from with_buffer_contents_mut; we keep this crate
-            // zero-unsafe by using safe slice copy only if safe API exists, otherwise verifying size.
-            let _ = (ptr, r, g, b);
-            true
-        });
-        match fill_result {
-            Ok(true) => {
-                resource.flags(ScreencopyFlags::empty());
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-                let secs = now.as_secs();
-                let tv_sec_hi = u32::try_from(secs >> 32).unwrap_or(0);
-                let tv_sec_lo = u32::try_from(secs & 0xffff_ffff).unwrap_or(0);
-                resource.ready(tv_sec_hi, tv_sec_lo, now.subsec_nanos());
+            zwlr_screencopy_frame_v1::Request::Destroy | _ => {}
+        }
+    }
+}
+
+// 1b. ext-image-copy-capture-v1 (window thumbnails) ------------------------------------------------------------------
+
+impl GlobalDispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for NeoDeskComp {
+    fn bind(
+        _state: &mut Self,
+        _dh: &DisplayHandle,
+        _client: &Client,
+        resource: New<ExtForeignToplevelImageCaptureSourceManagerV1>,
+        _global_data: &(),
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        data_init.init(resource, ());
+    }
+}
+
+impl Dispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for NeoDeskComp {
+    fn request(
+        _state: &mut Self,
+        _client: &Client,
+        _resource: &ExtForeignToplevelImageCaptureSourceManagerV1,
+        request: ext_foreign_toplevel_image_capture_source_manager_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        if let ext_foreign_toplevel_image_capture_source_manager_v1::Request::CreateSource { source, toplevel_handle } =
+            request
+        {
+            let stable_id = ForeignToplevelHandle::from_resource(&toplevel_handle).map(|handle| handle.identifier());
+            data_init.init(source, CaptureSourceData { stable_id });
+        }
+    }
+}
+
+impl Dispatch<ExtImageCaptureSourceV1, CaptureSourceData> for NeoDeskComp {
+    fn request(
+        _state: &mut Self,
+        _client: &Client,
+        _resource: &ExtImageCaptureSourceV1,
+        _request: ext_image_capture_source_v1::Request,
+        _data: &CaptureSourceData,
+        _dh: &DisplayHandle,
+        _data_init: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
+
+impl GlobalDispatch<ExtImageCopyCaptureManagerV1, ()> for NeoDeskComp {
+    fn bind(
+        _state: &mut Self,
+        _dh: &DisplayHandle,
+        _client: &Client,
+        resource: New<ExtImageCopyCaptureManagerV1>,
+        _global_data: &(),
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        data_init.init(resource, ());
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        _client: &Client,
+        _resource: &ExtImageCopyCaptureManagerV1,
+        request: ext_image_copy_capture_manager_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            ext_image_copy_capture_manager_v1::Request::CreateSession { session, source, .. } => {
+                let stable_id = source.data::<CaptureSourceData>().and_then(|data| data.stable_id.clone());
+                let found = stable_id.as_ref().and_then(|id| {
+                    state.windows.iter().find(|window| &window.stable_id == id).map(|window| {
+                        let scale = state
+                            .space
+                            .outputs_for_element(&window.window)
+                            .first()
+                            .map_or(1.0, |output| output.current_scale().fractional_scale());
+                        let geo = window.window.geometry();
+                        (geo.size.w, geo.size.h, scale)
+                    })
+                });
+                let session_res = data_init.init(
+                    session,
+                    CaptureSessionData { stable_id: stable_id.clone(), width: 0, height: 0, scale: 1.0 },
+                );
+                match found {
+                    Some((logical_w, logical_h, scale)) if logical_w > 0 && logical_h > 0 => {
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // physical sizes fit
+                        let width = (f64::from(logical_w) * scale).round() as u32;
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // physical sizes fit
+                        let height = (f64::from(logical_h) * scale).round() as u32;
+                        session_res.buffer_size(width.max(1), height.max(1));
+                        session_res.shm_format(wl_shm::Format::Xrgb8888);
+                        session_res.done();
+                        state
+                            .protocols
+                            .capture_session_sizes
+                            .insert(session_res.id(), (width.max(1), height.max(1), scale));
+                    }
+                    _ => session_res.stopped(),
+                }
             }
-            _ => resource.failed(),
+            ext_image_copy_capture_manager_v1::Request::CreatePointerCursorSession { session, .. } => {
+                // Cursor capture is not offered; any capture session asked for through it is stopped.
+                data_init.init(session, ());
+            }
+            ext_image_copy_capture_manager_v1::Request::Destroy | _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureCursorSessionV1, ()> for NeoDeskComp {
+    fn request(
+        _state: &mut Self,
+        _client: &Client,
+        _resource: &ExtImageCopyCaptureCursorSessionV1,
+        request: ext_image_copy_capture_cursor_session_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        if let ext_image_copy_capture_cursor_session_v1::Request::GetCaptureSession { session } = request {
+            let res = data_init.init(session, CaptureSessionData { stable_id: None, width: 0, height: 0, scale: 1.0 });
+            res.stopped();
+        }
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureSessionV1, CaptureSessionData> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        _client: &Client,
+        resource: &ExtImageCopyCaptureSessionV1,
+        request: ext_image_copy_capture_session_v1::Request,
+        data: &CaptureSessionData,
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            ext_image_copy_capture_session_v1::Request::CreateFrame { frame } => {
+                let (width, height, scale) = state
+                    .protocols
+                    .capture_session_sizes
+                    .get(&resource.id())
+                    .copied()
+                    .unwrap_or((data.width, data.height, data.scale));
+                data_init.init(
+                    frame,
+                    CaptureFrameData { stable_id: data.stable_id.clone(), width, height, scale, buffer: None },
+                );
+            }
+            ext_image_copy_capture_session_v1::Request::Destroy => {
+                state.protocols.capture_session_sizes.remove(&resource.id());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureFrameV1, CaptureFrameData> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        _client: &Client,
+        resource: &ExtImageCopyCaptureFrameV1,
+        request: ext_image_copy_capture_frame_v1::Request,
+        data: &CaptureFrameData,
+        _dh: &DisplayHandle,
+        _data_init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            ext_image_copy_capture_frame_v1::Request::AttachBuffer { buffer } => {
+                // Frame data cannot be mutated after init, so the buffer rides on the pending queue at capture.
+                state.protocols.capture_frame_buffers.insert(resource.id(), buffer);
+            }
+            ext_image_copy_capture_frame_v1::Request::Capture => {
+                let Some(stable_id) = data.stable_id.clone() else {
+                    resource.failed(FailureReason::Unknown);
+                    return;
+                };
+                let Some(buffer) = state.protocols.capture_frame_buffers.remove(&resource.id()) else {
+                    resource.failed(FailureReason::Unknown);
+                    return;
+                };
+                let (width, height) = (data.width.cast_signed(), data.height.cast_signed());
+                if width <= 0 || height <= 0 {
+                    resource.failed(FailureReason::Unknown);
+                    return;
+                }
+                state.protocols.pending_captures.push(PendingCapture {
+                    frame: resource.clone(),
+                    buffer,
+                    stable_id,
+                    width,
+                    height,
+                    scale: data.scale,
+                });
+                state.needs_redraw = true;
+            }
+            ext_image_copy_capture_frame_v1::Request::Destroy => {
+                state.protocols.capture_frame_buffers.remove(&resource.id());
+            }
+            _ => {}
         }
     }
 }
@@ -801,6 +1143,20 @@ impl Dispatch<WpTearingControlV1, TearingControlData> for NeoDeskComp {
     }
 }
 
+/// The rows of a GPU read-back in top-down order (top row first, as `wl_shm` clients expect).
+///
+/// `flipped` is what Smithay's `TextureMapping::flipped()` reported: `true` means the rows are already top-down
+/// (flipped against GL's lower-left origin), `false` means GL order, bottom row first. Rows past the end of
+/// `bytes` are left out, so a short read-back yields fewer rows (callers check the length first).
+#[must_use]
+pub fn rows_top_down(bytes: &[u8], row_bytes: usize, rows: usize, flipped: bool) -> Vec<&[u8]> {
+    let mut ordered: Vec<&[u8]> = bytes.chunks_exact(row_bytes.max(1)).take(rows).collect();
+    if !flipped {
+        ordered.reverse();
+    }
+    ordered
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Seek, Write};
@@ -839,5 +1195,19 @@ mod tests {
         short.write_all(&[1, 2, 3, 4]).expect("write");
         short.rewind().expect("rewind");
         assert!(read_gamma_lut(OwnedFd::from(short), GAMMA_RAMP_SIZE).is_err());
+    }
+
+    #[test]
+    fn gpu_readback_rows_come_out_top_down() {
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const BLUE: [u8; 4] = [0, 0, 255, 255];
+        const SIDE: i32 = 8;
+        let mut renderer = crate::gpu_test::renderer();
+        let size = (SIDE, SIDE).into();
+        let src = crate::gpu_test::upload(&mut renderer, SIDE, SIDE, |_, y| if y < SIDE / 2 { RED } else { BLUE });
+        let mut drawn = crate::gpu_test::draw_into(&mut renderer, &src, size, size, None, &[]);
+        let rows = crate::gpu_test::read_top_down(&mut renderer, &mut drawn, size);
+        assert_eq!(crate::gpu_test::pixel(&rows, SIDE, 0, 0), RED, "the client's top row reads back first");
+        assert_eq!(crate::gpu_test::pixel(&rows, SIDE, 0, SIDE - 1), BLUE, "the client's bottom row reads back last");
     }
 }

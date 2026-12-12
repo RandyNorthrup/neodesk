@@ -21,6 +21,8 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use neodesk_core::shortcuts::Modifiers;
+use nix::sys::signal::{SigSet, Signal};
+use nix::sys::signalfd::{SfdFlags, SignalFd};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
 use smithay::backend::drm::compositor::FrameFlags;
@@ -30,34 +32,51 @@ use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode};
 use smithay::backend::egl::context::ContextPriority;
 use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
-use smithay::backend::renderer::element::Kind;
-use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
+use smithay::backend::renderer::Bind;
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
-use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
-use smithay::backend::renderer::multigpu::{GpuManager, MultiRenderer};
-use smithay::backend::renderer::{Color32F, ImportAll, ImportDma, ImportMem};
+use smithay::backend::renderer::element::{AsRenderElements, Kind};
+use smithay::backend::renderer::multigpu::GpuManager;
+use smithay::backend::renderer::{Color32F, ExportMem, ImportDma, Offscreen, TextureMapping};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
-use smithay::desktop::layer_map_for_output;
-use smithay::desktop::space::space_render_elements;
+use smithay::desktop::{Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
-use smithay::reexports::drm::control::connector::{Interface, State as ConnectorState};
+use smithay::reexports::drm::control::connector::{self, Interface, State as ConnectorState};
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
-use smithay::reexports::input::Libinput;
+use smithay::reexports::input::{Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
-use smithay::reexports::wayland_server::Display;
-use smithay::utils::{DeviceFd, Physical, Rectangle, Transform};
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::reexports::wayland_server::protocol::{wl_output, wl_shm};
+use smithay::reexports::wayland_server::{Display, Resource};
+use smithay::utils::{Buffer as BufferCoord, Size};
+use smithay::utils::{DeviceFd, Physical, Rectangle, Scale, Transform};
+use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
+use smithay::wayland::shm::with_buffer_contents_mut;
+use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::Flags as ScreencopyFlags;
 
 use crate::CompConfig;
-use crate::backend::{LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, socket_paths};
+use crate::backend::{
+    LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, socket_paths, surface_cursor_hotspot,
+};
+use crate::cursor::CursorThemeCache;
+use crate::decor::{
+    self, Decoration, DecorationLook, DrmRenderer, GbmMultiBackend, RoundedSurface, Shaders, premultiplied,
+};
 use crate::ipc;
 use crate::state::NeoDeskComp;
+use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
+use smithay::backend::renderer::element::{Element, Id};
+use smithay::backend::renderer::utils::CommitCounter;
+use smithay::reexports::wayland_server::backend::ObjectId;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
 /// Supported primary scanout pixel formats (alpha-first, then opaque fallback).
 const SUPPORTED_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Xrgb8888];
@@ -65,14 +84,15 @@ const SUPPORTED_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Xrgb8888];
 const HIDPI_THRESHOLD_DPI: f64 = 168.0;
 /// Millimeters per inch for DPI calculation.
 const MM_PER_INCH: f64 = 25.4;
-/// Logical side length of the built-in crisp pointer cursor bitmap.
-const CURSOR_PX: i32 = 20;
 
 smithay::backend::renderer::element::render_elements! {
     /// Composite element enum rendered front-to-back on bare-metal DRM outputs.
-    DrmElement<R> where R: ImportAll + ImportMem;
-    Surface = WaylandSurfaceRenderElement<R>,
-    Cursor = MemoryRenderBufferRenderElement<R>,
+    DrmElement<='a, DrmRenderer<'a>>;
+    Surface = WaylandSurfaceRenderElement<DrmRenderer<'a>>,
+    Cursor = MemoryRenderBufferRenderElement<DrmRenderer<'a>>,
+    Rounded = RoundedSurface<'a>,
+    Decoration = Decoration,
+    Blur = crate::blur::BlurElement,
 }
 
 /// Choose an integer output scale from physical mode dimensions and EDID panel size in millimeters.
@@ -91,50 +111,302 @@ pub fn choose_output_scale(width: i32, _height: i32, phys_size_mm: Option<(u32, 
     1.0
 }
 
-/// Append all mapped layer surfaces on `target` in physical coordinates to `out`.
-fn push_layer_elements<R>(
+/// Where a frosted-glass backdrop goes: under the elements pushed before `index`, clipped to `rects`.
+struct BlurMarker {
+    index: usize,
+    surface: ObjectId,
+    rects: Vec<Rectangle<i32, Physical>>,
+}
+
+/// Push one surface tree at `origin` (output physical pixels) and, when it asks for blur, a marker under it.
+fn push_surface_tree<'a>(
+    surface: &WlSurface,
+    origin: smithay::utils::Point<i32, Physical>,
+    scale: f64,
+    renderer: &mut DrmRenderer<'a>,
+    out: &mut Vec<DrmElement<'a>>,
+    markers: &mut Vec<BlurMarker>,
+) {
+    out.extend(
+        render_elements_from_surface_tree(renderer, surface, origin, scale, 1.0, Kind::Unspecified)
+            .into_iter()
+            .map(DrmElement::Surface),
+    );
+    let rects: Vec<Rectangle<i32, Physical>> = crate::blur::blur_rects(surface)
+        .into_iter()
+        .map(|r| {
+            Rectangle::new(origin + r.loc.to_physical_precise_round(scale), r.size.to_physical_precise_round(scale))
+        })
+        .collect();
+    if !rects.is_empty() {
+        markers.push(BlurMarker { index: out.len(), surface: surface.id(), rects });
+    }
+}
+
+/// Append all mapped layer surfaces (and their popups) on `target` in physical coordinates to `out`, recording
+/// where each one that asked for a frosted-glass backdrop needs it.
+fn push_layer_elements<'a>(
     layer_map: &smithay::desktop::LayerMap,
     target: Layer,
     scale: f64,
-    renderer: &mut R,
-    out: &mut Vec<DrmElement<R>>,
-) where
-    R: ImportAll + ImportMem,
-    R::TextureId: Clone + 'static,
-{
-    for layer in layer_map.layers_on(target) {
-        if let Some(geo) = layer_map.layer_geometry(layer) {
-            #[allow(clippy::cast_possible_truncation)] // physical pixel origin fits in i32
-            let loc = ((f64::from(geo.loc.x) * scale).round() as i32, (f64::from(geo.loc.y) * scale).round() as i32);
-            out.extend(
-                render_elements_from_surface_tree(
+    renderer: &mut DrmRenderer<'a>,
+    out: &mut Vec<DrmElement<'a>>,
+    markers: &mut Vec<BlurMarker>,
+) {
+    for layer in layer_map.layers_on(target).rev() {
+        let Some(geo) = layer_map.layer_geometry(layer) else { continue };
+        let origin: smithay::utils::Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
+        let surface = layer.wl_surface();
+        for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
+            let offset: smithay::utils::Point<i32, Physical> =
+                (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+            push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
+        }
+        push_surface_tree(surface, origin, scale, renderer, out, markers);
+    }
+}
+
+/// A surface's cached blurred backdrop, rebuilt only when what lies behind it changes.
+pub(crate) struct BlurCacheEntry {
+    id: Id,
+    commit: CommitCounter,
+    area: Rectangle<i32, Physical>,
+    signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)>,
+    texture: smithay::backend::renderer::gles::GlesTexture,
+}
+
+/// Insert a blurred backdrop under every surface in `markers` (deepest first, so a panel over another panel blurs
+/// the lower panel together with its own backdrop, as Hyprland does).
+#[allow(clippy::too_many_arguments)] // one call site in the frame builder
+#[allow(clippy::mutable_key_type)] // ObjectId hashes by its immutable protocol id; interior state is not hashed
+fn apply_blur<'a>(
+    elements: &mut Vec<DrmElement<'a>>,
+    markers: Vec<BlurMarker>,
+    output_size: Size<i32, Physical>,
+    scale: f64,
+    clear: Color32F,
+    shaders: &Shaders,
+    cache: &mut HashMap<ObjectId, BlurCacheEntry>,
+    renderer: &mut DrmRenderer<'a>,
+) {
+    for marker in markers.into_iter().rev() {
+        let Some(bbox) = marker.rects.iter().copied().reduce(Rectangle::merge) else { continue };
+        let pad = crate::blur::BLUR_REACH_PX;
+        let grown = Rectangle::new(
+            (bbox.loc.x - pad, bbox.loc.y - pad).into(),
+            (bbox.size.w + 2 * pad, bbox.size.h + 2 * pad).into(),
+        );
+        let Some(area) = grown.intersection(Rectangle::from_size(output_size)) else { continue };
+        let scale_f = Scale::from(scale);
+        let signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)> = elements[marker.index..]
+            .iter()
+            .map(|e| (e.id().clone(), e.current_commit(), e.geometry(scale_f)))
+            .filter(|(_, _, geo)| geo.overlaps(area))
+            .collect();
+        let reusable = cache.get(&marker.surface).is_some_and(|c| c.area == area && c.signature == signature);
+        if !reusable {
+            let backdrop = render_backdrop(&elements[marker.index..], area, scale, clear, shaders, renderer);
+            match backdrop {
+                Some(texture) => {
+                    let entry = cache.entry(marker.surface.clone()).or_insert_with(|| BlurCacheEntry {
+                        id: Id::new(),
+                        commit: CommitCounter::default(),
+                        area,
+                        signature: Vec::new(),
+                        texture: texture.clone(),
+                    });
+                    entry.commit.increment();
+                    entry.area = area;
+                    entry.signature = signature;
+                    entry.texture = texture;
+                }
+                None => continue,
+            }
+        }
+        let Some(entry) = cache.get(&marker.surface) else { continue };
+        let blur = crate::blur::BlurElement::new(
+            entry.id.clone(),
+            entry.commit,
+            entry.texture.clone(),
+            area,
+            &marker.rects,
+            &shaders.blur,
+        );
+        elements.insert(marker.index, DrmElement::Blur(blur));
+    }
+}
+
+/// Render `behind` (output-positioned elements) inside `area` offscreen, then blur it.
+fn render_backdrop<'a>(
+    behind: &[DrmElement<'a>],
+    area: Rectangle<i32, Physical>,
+    scale: f64,
+    clear: Color32F,
+    shaders: &Shaders,
+    renderer: &mut DrmRenderer<'a>,
+) -> Option<smithay::backend::renderer::gles::GlesTexture> {
+    let relocated: Vec<RelocateRenderElement<&DrmElement<'a>>> = behind
+        .iter()
+        .map(|e| RelocateRenderElement::from_element(e, (-area.loc.x, -area.loc.y), Relocate::Relative))
+        .collect();
+    let mut texture: smithay::backend::renderer::gles::GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, (area.size.w, area.size.h).into()).ok()?;
+    {
+        let mut framebuffer = renderer.bind(&mut texture).ok()?;
+        let mut tracker = OutputDamageTracker::new(area.size, scale, Transform::Normal);
+        tracker.render_output(renderer, &mut framebuffer, 0, &relocated, clear).ok()?;
+    }
+    crate::blur::kawase(renderer.as_mut(), &shaders.blur, texture, area.size).ok()
+}
+
+/// A window's stable decoration identity, so the damage tracker redraws its border only when it changes.
+pub(crate) struct DecorCacheEntry {
+    id: Id,
+    commit: CommitCounter,
+    look: Option<DecorationLook>,
+}
+
+/// Everything needed to draw one window as it looked under Hyprland: rounded content, border, glow.
+struct WindowLook<'s> {
+    shaders: &'s Shaders,
+    focused: bool,
+    accent: [f32; 4],
+    light: [f32; 4],
+}
+
+/// Append one window front-to-back: its popups, its rounded content, then its border and glow underneath.
+#[allow(clippy::too_many_arguments)] // one call site in the frame builder, grouped per-window geometry
+fn push_window_elements<'a>(
+    window: &Window,
+    address: &str,
+    win_loc: smithay::utils::Point<i32, smithay::utils::Logical>,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    scale: f64,
+    look: Option<&WindowLook<'_>>,
+    decor_cache: &mut HashMap<String, DecorCacheEntry>,
+    renderer: &mut DrmRenderer<'a>,
+    out: &mut Vec<DrmElement<'a>>,
+) {
+    let Some(surface) = window.wl_surface() else { return };
+    let geo = window.geometry();
+    let render_loc: smithay::utils::Point<i32, Physical> =
+        (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
+    // Popups (menus, tooltips) above the window and never clipped.
+    for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(&surface) {
+        let offset: smithay::utils::Point<i32, Physical> =
+            (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+        out.extend(
+            render_elements_from_surface_tree(
+                renderer,
+                popup.wl_surface(),
+                render_loc + offset,
+                scale,
+                1.0,
+                Kind::Unspecified,
+            )
+            .into_iter()
+            .map(DrmElement::Surface),
+        );
+    }
+    let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified);
+    let Some(look) = look else {
+        out.extend(surfaces.into_iter().map(DrmElement::Surface));
+        return;
+    };
+    let content_loc: smithay::utils::Point<i32, Physical> = (win_loc - out_geo.loc).to_physical_precise_round(scale);
+    let content_size = geo.size.to_f64().to_physical(scale).to_i32_round();
+    let content = Rectangle::new(content_loc, content_size);
+    #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
+    let radius = (f64::from(crate::layout::ROUNDING) * scale) as f32;
+    out.extend(
+        surfaces
+            .into_iter()
+            .map(|e| DrmElement::Rounded(RoundedSurface::new(e, look.shaders, content.to_f64(), radius))),
+    );
+    #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
+    let border = (f64::from(crate::layout::BORDER_SIZE) * scale) as f32;
+    #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
+    let glow_range = if look.focused { (f64::from(decor::GLOW_RANGE) * scale) as f32 } else { 0.0 };
+    let (color_a, color_b, glow) = if look.focused {
+        let glow = [look.accent[0], look.accent[1], look.accent[2], decor::GLOW_ALPHA];
+        (premultiplied(look.accent), premultiplied(look.light), premultiplied(glow))
+    } else {
+        let inactive = premultiplied(decor::INACTIVE_BORDER);
+        (inactive, inactive, [0.0; 4])
+    };
+    let decoration = DecorationLook { content, radius, border, color_a, color_b, glow, glow_range };
+    let entry = decor_cache.entry(address.to_owned()).or_insert_with(|| DecorCacheEntry {
+        id: Id::new(),
+        commit: CommitCounter::default(),
+        look: None,
+    });
+    if entry.look != Some(decoration) {
+        entry.look = Some(decoration);
+        entry.commit.increment();
+    }
+    out.push(DrmElement::Decoration(Decoration::new(entry.id.clone(), entry.commit, decoration, look.shaders)));
+}
+
+/// Append the pointer cursor (client surface with its hotspot, or the themed Xcursor image) if it is on this output.
+fn push_cursor_element<'a>(
+    state: &NeoDeskComp,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    scale: f64,
+    cursor_cache: &mut CursorThemeCache,
+    renderer: &mut DrmRenderer<'a>,
+    out_elements: &mut Vec<DrmElement<'a>>,
+) {
+    if out_geo.to_f64().contains(state.pointer_location) {
+        let local = state.pointer_location - out_geo.loc.to_f64();
+        match &state.cursor_status {
+            CursorImageStatus::Hidden => {}
+            CursorImageStatus::Surface(surf) => {
+                let hot = surface_cursor_hotspot(surf);
+                #[allow(clippy::cast_possible_truncation)] // physical pixel coords fit in i32
+                let cursor_phys = (
+                    ((local.x - f64::from(hot.x)) * scale).round() as i32,
+                    ((local.y - f64::from(hot.y)) * scale).round() as i32,
+                );
+                out_elements.extend(
+                    render_elements_from_surface_tree(renderer, surf, cursor_phys, scale, 1.0, Kind::Cursor)
+                        .into_iter()
+                        .map(DrmElement::Surface),
+                );
+            }
+            CursorImageStatus::Named(icon) => {
+                let image = cursor_cache.get(*icon, scale);
+                let pos = (local.x * scale - f64::from(image.hotspot.0), local.y * scale - f64::from(image.hotspot.1));
+                if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    layer.layer_surface().wl_surface(),
-                    loc,
-                    scale,
-                    1.0,
-                    Kind::Unspecified,
-                )
-                .into_iter()
-                .map(DrmElement::Surface),
-            );
+                    pos,
+                    &image.buffer,
+                    None,
+                    None,
+                    None,
+                    Kind::Cursor,
+                ) {
+                    out_elements.push(DrmElement::Cursor(elem));
+                }
+            }
         }
     }
 }
 
 /// Build the strict front-to-back render list for one active DRM output:
 /// 1. Pointer cursor (topmost)
-/// 2. `Layer::Overlay` (open dock, launcher, OSD, notifications, settings)
-/// 3. `Layer::Top` (bar, resting dock)
-/// 4. App windows (`space_render_elements`)
-/// 5. `Layer::Bottom`
-/// 6. `Layer::Background` (wallpaper)
+/// 2. `Layer::Overlay` & `Layer::Top` (bar, dock, launcher, OSD, popups)
+/// 3. Mapped app windows (popups, rounded content, border and glow) overlapping this output
+/// 4. `Layer::Bottom` & `Layer::Background` (wallpaper)
+///
+/// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
+/// never self-deadlock on the output's `Mutex<LayerMap>`.
 fn build_output_elements<'a>(
     state: &NeoDeskComp,
     output: &Output,
-    default_cursor: &MemoryRenderBuffer,
-    renderer: &mut MultiRenderer<'a, 'a, GbmMultiBackend, GbmMultiBackend>,
-) -> Vec<DrmElement<MultiRenderer<'a, 'a, GbmMultiBackend, GbmMultiBackend>>> {
+    shaders: Option<&Shaders>,
+    caches: &mut RenderCaches,
+    renderer: &mut DrmRenderer<'a>,
+) -> Vec<DrmElement<'a>> {
     let scale = output.current_scale().fractional_scale();
     if state.is_locked() {
         // Atomic lock-screen isolation: NEVER draw normal desktop windows while locked.
@@ -151,80 +423,79 @@ fn build_output_elements<'a>(
 
     let out_geo =
         state.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
-    let mut out_elements: Vec<DrmElement<MultiRenderer<'a, 'a, GbmMultiBackend, GbmMultiBackend>>> = Vec::new();
+    let mut out_elements: Vec<DrmElement<'a>> = Vec::new();
 
-    // 1. Cursor element (if pointer is inside this output and not hidden).
-    if out_geo.to_f64().contains(state.pointer_location) {
-        let local = state.pointer_location - out_geo.loc.to_f64();
-        #[allow(clippy::cast_possible_truncation)] // physical pixel coords fit in i32
-        let cursor_phys = ((local.x * scale).round() as i32, (local.y * scale).round() as i32);
-        match &state.cursor_status {
-            CursorImageStatus::Hidden => {}
-            CursorImageStatus::Surface(surf) => {
-                out_elements.extend(
-                    render_elements_from_surface_tree(renderer, surf, cursor_phys, scale, 1.0, Kind::Cursor)
-                        .into_iter()
-                        .map(DrmElement::Surface),
-                );
-            }
-            CursorImageStatus::Named(_) => {
-                if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    (local.x * scale, local.y * scale),
-                    default_cursor,
-                    None,
-                    None,
-                    None,
-                    Kind::Cursor,
-                ) {
-                    out_elements.push(DrmElement::Cursor(elem));
-                }
-            }
-        }
+    // 1. Cursor element (crisp HiDPI system Xcursor theme or client surface with accurate hotspot).
+    push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut out_elements);
+
+    // 2 & 3. Overlay and Top layers above normal windows (guard dropped immediately).
+    let mut markers: Vec<BlurMarker> = Vec::new();
+    {
+        let layer_map = layer_map_for_output(output);
+        push_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut out_elements, &mut markers);
+        push_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut out_elements, &mut markers);
     }
 
-    let layer_map = layer_map_for_output(output);
-    // 2 & 3. Overlay and Top layers above normal windows.
-    push_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut out_elements);
-    push_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut out_elements);
-
-    // 4. Normal desktop windows.
-    if let Ok(space_elems) = space_render_elements(renderer, [&state.space], output, 1.0) {
-        for elem in space_elems {
-            if let smithay::desktop::space::SpaceRenderElements::Surface(surf_elem) = elem {
-                out_elements.push(DrmElement::Surface(surf_elem));
-            }
+    // 4. Normal desktop windows, front-to-back, each drawn as under Hyprland (rounded, bordered, focus glow).
+    let focused_id =
+        state.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus()).map(|surface| surface.id());
+    for window in state.space.elements().rev() {
+        let Some(win_loc) = state.space.element_location(window) else {
+            continue;
+        };
+        let mut bbox = window.bbox();
+        let geom_loc = window.geometry().loc;
+        bbox.loc += win_loc - geom_loc;
+        if !out_geo.overlaps(bbox) {
+            continue;
         }
+        let managed = state.windows.iter().find(|m| m.window == *window);
+        let fullscreen = managed.is_some_and(|m| m.fullscreen);
+        let address = managed.map_or_else(String::new, |m| m.address.clone());
+        let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
+        let look = shaders.filter(|_| !fullscreen && !address.is_empty()).map(|shaders| WindowLook {
+            shaders,
+            focused,
+            accent: state.effects.accent_rgba,
+            light: state.effects.light_rgba,
+        });
+        push_window_elements(
+            window,
+            &address,
+            win_loc,
+            out_geo,
+            scale,
+            look.as_ref(),
+            &mut caches.decor,
+            renderer,
+            &mut out_elements,
+        );
     }
 
     // 5 & 6. Bottom and Background (wallpaper) layers beneath windows.
-    push_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut out_elements);
-    push_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut out_elements);
+    {
+        let layer_map = layer_map_for_output(output);
+        push_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut out_elements, &mut markers);
+        push_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut out_elements, &mut markers);
+    }
+    // Frosted glass: blurred backdrops under the panels that asked for them (never under app windows).
+    if let Some(shaders) = shaders
+        && !markers.is_empty()
+        && let Some(mode) = output.current_mode()
+    {
+        let clear = Color32F::from(state.effects.backdrop_rgba);
+        apply_blur(&mut out_elements, markers, mode.size, scale, clear, shaders, &mut caches.blur, renderer);
+    }
     out_elements
 }
 
-/// Build a crisp white-outlined obsidian arrow pointer bitmap for bare-metal DRM rendering.
-fn build_default_cursor() -> MemoryRenderBuffer {
-    const W: usize = 20;
-    const H: usize = 20;
-    let mut pixels = vec![0u8; W * H * 4];
-    let set = |buf: &mut [u8], x: usize, y: usize, rgba: [u8; 4]| {
-        let idx = (y * W + x) * 4;
-        buf[idx..idx + 4].copy_from_slice(&rgba);
-    };
-    // Classic clean arrow silhouette: solid dark body with crisp white 1 px outline.
-    for y in 0..17_usize {
-        let max_x = if y < 12 { y } else { 11_usize.saturating_sub((y - 11) * 2) };
-        for x in 0..=max_x.min(W - 1) {
-            let border = x == 0 || x == max_x || y == 16;
-            let colour = if border { [255, 255, 255, 255] } else { [20, 14, 18, 255] };
-            set(&mut pixels, x, y, colour);
-        }
-    }
-    MemoryRenderBuffer::from_slice(&pixels, Fourcc::Abgr8888, (CURSOR_PX, CURSOR_PX), 1, Transform::Normal, None)
+/// Per-runtime render caches kept across frames.
+pub(crate) struct RenderCaches {
+    cursor: CursorThemeCache,
+    decor: HashMap<String, DecorCacheEntry>,
+    blur: HashMap<ObjectId, BlurCacheEntry>,
 }
 
-type GbmMultiBackend = GbmGlesBackend<GlesRenderer, DrmDeviceFd>;
 type DrmOutMgr = DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
 type ManagedDrmOutput = DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
 
@@ -241,6 +512,56 @@ pub struct ModeSummary {
     pub preferred: bool,
 }
 
+/// Write one diagnostic line to stderr (the systemd journal once [`attach_journal`] has run).
+fn log_drm(msg: &str) {
+    crate::log_line(msg);
+}
+
+/// journald's native stdout stream socket.
+const JOURNAL_STREAM_SOCKET: &str = "/run/systemd/journal/stdout";
+/// Syslog identifier the compositor's journal lines carry.
+const JOURNAL_IDENTIFIER: &str = "neodesk-comp";
+/// journald stream priority for the compositor's output (6 = info).
+const JOURNAL_PRIORITY: u8 = 6;
+
+/// Send stdout and stderr (the compositor's, Mesa's, `Xwayland`'s) to the systemd journal when the session
+/// launcher (greetd) left them on the VT, so every bare-metal session is diagnosable with `journalctl`.
+fn attach_journal() {
+    if std::env::var_os("JOURNAL_STREAM").is_some() {
+        return; // already a journal stream (systemd unit or systemd-cat)
+    }
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(JOURNAL_STREAM_SOCKET) else {
+        return; // no journald: keep the inherited descriptors
+    };
+    // Stream header: identifier, unit id, priority, level prefix, forward to syslog, kmsg, console.
+    let header = format!("{JOURNAL_IDENTIFIER}\n\n{JOURNAL_PRIORITY}\n0\n0\n0\n0\n");
+    if std::io::Write::write_all(&mut stream, header.as_bytes()).is_err() {
+        return;
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Read);
+    if nix::unistd::dup2_stdout(&stream).is_ok() {
+        let _ = nix::unistd::dup2_stderr(&stream);
+    }
+}
+
+/// Order candidate modes from highest-priority (EDID `PREFERRED`, then highest pixel area and highest
+/// refresh rate such as 120 Hz / 100 Hz) down through safer fallback refresh rates if the kernel rejects a mode.
+#[must_use]
+pub fn ordered_mode_candidates(modes: &[ModeSummary]) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..modes.len()).collect();
+    indices.sort_by(|&a, &b| {
+        let ma = modes[a];
+        let mb = modes[b];
+        let area_a = u64::from(ma.width) * u64::from(ma.height);
+        let area_b = u64::from(mb.width) * u64::from(mb.height);
+        mb.preferred
+            .cmp(&ma.preferred)
+            .then_with(|| area_b.cmp(&area_a))
+            .then_with(|| mb.vrefresh_hz.cmp(&ma.vrefresh_hz))
+    });
+    indices
+}
+
 /// Choose the best display mode from a connector's EDID list:
 /// 1. EDID `PREFERRED` mode (if multiple, highest resolution then highest refresh rate).
 /// 2. Otherwise highest pixel area, breaking ties by highest refresh rate.
@@ -251,6 +572,356 @@ pub fn choose_preferred_mode(modes: &[ModeSummary]) -> Option<usize> {
         .enumerate()
         .max_by_key(|&(_, m)| (m.preferred, u64::from(m.width) * u64::from(m.height), m.vrefresh_hz))
         .map(|(idx, _)| idx)
+}
+
+/// Summarise a connector's DRM modes for [`ordered_mode_candidates`].
+fn mode_summaries(modes: &[DrmMode]) -> Vec<ModeSummary> {
+    modes
+        .iter()
+        .map(|m| ModeSummary {
+            width: m.size().0,
+            height: m.size().1,
+            vrefresh_hz: m.vrefresh(),
+            preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
+        })
+        .collect()
+}
+
+/// Light `conn_handle` on `crtc_handle`, trying its modes best first (EDID preferred, largest, fastest). The output
+/// is advertised to clients only once a modeset succeeds. Returns whether one did.
+fn light_connector(
+    gpu: &mut GpuDevice,
+    renderer: &mut DrmRenderer<'_>,
+    state: &mut NeoDeskComp,
+    conn_handle: connector::Handle,
+    crtc_handle: crtc::Handle,
+    info: &connector::Info,
+    name: &str,
+) -> bool {
+    let modes = info.modes();
+    let empty_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> = DrmOutputRenderElements::new();
+    let phys_mm = info.size().map_or((0, 0), |(w, h)| (i32::try_from(w).unwrap_or(0), i32::try_from(h).unwrap_or(0)));
+    for idx in ordered_mode_candidates(&mode_summaries(modes)) {
+        let drm_mode: DrmMode = modes[idx];
+        let width = i32::from(drm_mode.size().0);
+        let height = i32::from(drm_mode.size().1);
+        let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
+        let scale = choose_output_scale(width, height, info.size());
+        let output =
+            NeoDeskComp::new_output_object(name, "DRM/KMS Display", width, height, refresh_mhz, scale, phys_mm);
+        match gpu.output_manager.initialize_output(
+            crtc_handle,
+            drm_mode,
+            &[conn_handle],
+            &output,
+            None,
+            renderer,
+            &empty_elements,
+        ) {
+            Ok(drm_output) => {
+                log_drm(&format!("enabled {name} at {width}x{height}@{}Hz (scale {scale})", drm_mode.vrefresh()));
+                state.register_output(&output);
+                gpu.crtcs.insert(
+                    crtc_handle,
+                    ActiveCrtc {
+                        connector: conn_handle,
+                        connector_name: name.to_owned(),
+                        output,
+                        drm_output,
+                        waiting_vblank: false,
+                        failed_frames: 0,
+                    },
+                );
+                state.needs_redraw = true;
+                return true;
+            }
+            Err(err) => {
+                log_drm(&format!("mode {width}x{height}@{}Hz failed on {name}: {err:?}", drm_mode.vrefresh()));
+            }
+        }
+    }
+    false
+}
+
+/// Reuse an already-bound CRTC on `info` or pick the first unused compatible CRTC.
+fn pick_connector_crtc(
+    output_manager: &DrmOutMgr,
+    res: &smithay::reexports::drm::control::ResourceHandles,
+    info: &connector::Info,
+    used_crtcs: &HashSet<crtc::Handle>,
+    active_crtcs: &HashMap<crtc::Handle, ActiveCrtc>,
+) -> Option<crtc::Handle> {
+    let current =
+        info.current_encoder().and_then(|enc| output_manager.device().get_encoder(enc).ok()).and_then(|enc| enc.crtc());
+    current.filter(|c| !used_crtcs.contains(c) || active_crtcs.contains_key(c)).or_else(|| {
+        info.encoders().iter().find_map(|&enc_handle| {
+            let enc = output_manager.device().get_encoder(enc_handle).ok()?;
+            res.filter_crtcs(enc.possible_crtcs()).into_iter().find(|c| !used_crtcs.contains(c))
+        })
+    })
+}
+
+/// Remember a connector that lit (retry it freely) or failed every mode (skip it until it disconnects).
+fn finish_connector(gpu: &mut GpuDevice, name: &str, lit: bool) {
+    if lit {
+        gpu.failed_connectors.remove(name);
+    } else {
+        gpu.failed_connectors.insert(name.to_owned());
+        log_drm(&format!("{name} is connected but no mode could be set; it is not offered to apps"));
+    }
+}
+
+/// Complete every queued window capture: draw the window offscreen, read the pixels back, fill the client's
+/// buffer, then answer `ready` (with the real `transform`) or `failed`.
+fn fulfill_pending_captures(state: &mut NeoDeskComp, renderer: &mut DrmRenderer<'_>) {
+    let pending = std::mem::take(&mut state.protocols.pending_captures);
+    for capture in pending {
+        match render_window_capture(state, renderer, &capture) {
+            Some(()) => {
+                // Rows were written top-down (`protocols::rows_top_down`), exactly as the window shows.
+                capture.frame.transform(wl_output::Transform::Normal);
+                capture.frame.ready();
+            }
+            None => capture.frame.failed(wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_capture_frame_v1::FailureReason::Unknown),
+        }
+    }
+}
+
+/// Draw one window into an offscreen buffer and copy it into the client's `wl_shm` buffer.
+/// Returns `None` when any step failed.
+#[allow(unsafe_code)] // Smithay hands back the shm buffer as a raw pointer; every write is bounds-checked first
+fn render_window_capture(
+    state: &mut NeoDeskComp,
+    renderer: &mut DrmRenderer<'_>,
+    capture: &crate::protocols::PendingCapture,
+) -> Option<()> {
+    let managed = state.windows.iter().find(|window| window.stable_id == capture.stable_id)?;
+    let window = managed.window.clone();
+    if capture.width <= 0 || capture.height <= 0 {
+        return None;
+    }
+    // The window's geometry (its visible frame, without client-side shadows) starts at the buffer's top-left.
+    let geometry_offset: smithay::utils::Point<i32, Physical> = smithay::utils::Point::<i32, Physical>::default()
+        - window.geometry().loc.to_f64().to_physical(capture.scale).to_i32_round();
+    let elements: Vec<WaylandSurfaceRenderElement<DrmRenderer<'_>>> =
+        AsRenderElements::<DrmRenderer<'_>>::render_elements::<WaylandSurfaceRenderElement<DrmRenderer<'_>>>(
+            &window,
+            renderer,
+            geometry_offset,
+            Scale::from(capture.scale),
+            1.0,
+        );
+    let size: Size<i32, BufferCoord> = (capture.width, capture.height).into();
+    let mut target: smithay::backend::renderer::gles::GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, size).ok()?;
+    let mut framebuffer = renderer.bind(&mut target).ok()?;
+    let mut tracker = OutputDamageTracker::new((capture.width, capture.height), capture.scale, Transform::Normal);
+    tracker.render_output(renderer, &mut framebuffer, 0, &elements, Color32F::TRANSPARENT).ok()?;
+    let mapping = renderer.copy_framebuffer(&framebuffer, Rectangle::from_size(size), Fourcc::Xrgb8888).ok()?;
+    let flipped = mapping.flipped();
+    let bytes = renderer.map_texture(&mapping).ok()?;
+    let row_bytes = usize::try_from(capture.width).ok()?.checked_mul(4)?;
+    let height = usize::try_from(capture.height).ok()?;
+    if bytes.len() < row_bytes.checked_mul(height)? {
+        return None;
+    }
+    let copied = with_buffer_contents_mut(&capture.buffer, |ptr, len, spec| {
+        if spec.format != wl_shm::Format::Xrgb8888 || spec.width != capture.width || spec.height != capture.height {
+            return false;
+        }
+        let stride = usize::try_from(spec.stride).unwrap_or(0);
+        if stride < row_bytes || len < stride.saturating_mul(height) {
+            return false;
+        }
+        // SAFETY: `ptr`/`len` describe the client's shm buffer; every write stays within `len` rows of `stride`.
+        let dst = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        for (row, src) in crate::protocols::rows_top_down(bytes, row_bytes, height, flipped).into_iter().enumerate() {
+            dst[row * stride..row * stride + row_bytes].copy_from_slice(src);
+        }
+        true
+    });
+    copied.ok().and_then(|ok| ok.then_some(()))
+}
+
+/// Fail every queued screencopy of an output that is no longer driven: it can never be answered with pixels.
+fn fail_orphaned_screencopies(devices: &HashMap<u64, GpuDevice>, state: &mut NeoDeskComp) {
+    let driven: HashSet<String> =
+        devices.values().flat_map(|gpu| gpu.crtcs.values().map(|a| a.connector_name.clone())).collect();
+    let (live, orphaned): (Vec<_>, Vec<_>) = std::mem::take(&mut state.protocols.pending_screencopies)
+        .into_iter()
+        .partition(|p| driven.contains(&p.output_name));
+    state.protocols.pending_screencopies = live;
+    for pending in orphaned {
+        pending.frame.failed();
+    }
+}
+
+/// Count a refused frame on `active`: log the first and every 300th, and queue a full reset after
+/// [`FAILED_FRAMES_BEFORE_RESET`] in a row so a stuck output cannot spin the loop and flood the journal.
+fn note_failed_frame(
+    active: &mut ActiveCrtc,
+    resets: &mut Vec<crtc::Handle>,
+    crtc_handle: crtc::Handle,
+    what: &str,
+    err: &dyn std::fmt::Debug,
+) {
+    active.failed_frames = active.failed_frames.saturating_add(1);
+    if active.failed_frames == 1 || active.failed_frames.is_multiple_of(300) {
+        log_drm(&format!("{what} failed on {} ({} in a row): {err:?}", active.connector_name, active.failed_frames));
+    }
+    if active.failed_frames == FAILED_FRAMES_BEFORE_RESET {
+        resets.push(crtc_handle);
+    }
+}
+
+/// Answer every queued `zwlr_screencopy_frame_v1` copy of `output` with real pixels: `elements` (exactly what
+/// was just submitted to the display) are drawn into an offscreen buffer the size of the output, read back and
+/// copied into each client's `wl_shm` buffer, top row first. Any step failing answers `failed`, never fake pixels.
+fn fulfill_output_screencopies<'a>(
+    state: &mut NeoDeskComp,
+    renderer: &mut DrmRenderer<'a>,
+    output: &Output,
+    elements: &[DrmElement<'a>],
+    clear: Color32F,
+) {
+    let name = output.name();
+    let (mine, rest): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut state.protocols.pending_screencopies).into_iter().partition(|p| p.output_name == name);
+    state.protocols.pending_screencopies = rest;
+    if mine.is_empty() {
+        return;
+    }
+    let readback = output.current_mode().and_then(|mode| {
+        let size: Size<i32, BufferCoord> = (mode.size.w, mode.size.h).into();
+        let mut target: smithay::backend::renderer::gles::GlesTexture =
+            renderer.create_buffer(Fourcc::Abgr8888, size).ok()?;
+        let mut framebuffer = renderer.bind(&mut target).ok()?;
+        let mut tracker =
+            OutputDamageTracker::new(mode.size, output.current_scale().fractional_scale(), Transform::Normal);
+        tracker.render_output(renderer, &mut framebuffer, 0, elements, clear).ok()?;
+        let mut regions_read = Vec::with_capacity(mine.len());
+        for pending in &mine {
+            let (Ok(w), Ok(h)) = (i32::try_from(pending.width), i32::try_from(pending.height)) else {
+                regions_read.push(None);
+                continue;
+            };
+            let region = Rectangle::new(pending.origin.into(), (w, h).into());
+            let read = renderer.copy_framebuffer(&framebuffer, region, Fourcc::Xrgb8888).ok().and_then(|mapping| {
+                let flipped = mapping.flipped();
+                renderer.map_texture(&mapping).ok().map(|bytes| (bytes.to_vec(), flipped))
+            });
+            regions_read.push(read);
+        }
+        Some(regions_read)
+    });
+    let now = smithay::reexports::rustix::time::clock_gettime(smithay::reexports::rustix::time::ClockId::Monotonic);
+    let secs = u64::try_from(now.tv_sec).unwrap_or(0);
+    let nanos = u32::try_from(now.tv_nsec).unwrap_or(0);
+    for (idx, pending) in mine.into_iter().enumerate() {
+        let pixels = readback.as_ref().and_then(|copies| copies.get(idx).cloned().flatten());
+        let written = pixels.is_some_and(|(bytes, flipped)| {
+            write_shm_rows(&pending.buffer, &bytes, pending.width, pending.height, flipped)
+        });
+        if written {
+            pending.frame.flags(ScreencopyFlags::empty());
+            pending.frame.ready(
+                u32::try_from(secs >> 32).unwrap_or(0),
+                u32::try_from(secs & 0xffff_ffff).unwrap_or(0),
+                nanos,
+            );
+        } else {
+            pending.frame.failed();
+        }
+    }
+}
+
+/// Copy `bytes` (tightly packed XRGB8888 rows in the order `flipped` describes, see `protocols::rows_top_down`) into an XRGB8888 `wl_shm` buffer
+/// of exactly `width` x `height`, top row first. Returns whether the buffer matched and was filled.
+#[allow(unsafe_code)] // Smithay hands back the shm buffer as a raw pointer; every write is bounds-checked first
+fn write_shm_rows(buffer: &WlBuffer, bytes: &[u8], width: u32, height: u32, flipped: bool) -> bool {
+    let (Ok(row_bytes), Ok(rows)) = (usize::try_from(width).map(|w| w * 4), usize::try_from(height)) else {
+        return false;
+    };
+    if bytes.len() < row_bytes.saturating_mul(rows) {
+        return false;
+    }
+    with_buffer_contents_mut(buffer, |ptr, len, spec| {
+        let expected = (i32::try_from(width).unwrap_or(-1), i32::try_from(height).unwrap_or(-1));
+        if spec.format != wl_shm::Format::Xrgb8888 || (spec.width, spec.height) != expected {
+            return false;
+        }
+        let stride = usize::try_from(spec.stride).unwrap_or(0);
+        let offset = usize::try_from(spec.offset).unwrap_or(usize::MAX);
+        if stride < row_bytes || offset.saturating_add(stride.saturating_mul(rows)) > len {
+            return false;
+        }
+        // SAFETY: `ptr`/`len` describe the client's mapped shm pool; every write below stays inside
+        // `offset + rows * stride <= len`, checked above.
+        let dst = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+        for (row, src) in crate::protocols::rows_top_down(bytes, row_bytes, rows, flipped).into_iter().enumerate() {
+            let start = offset + row * stride;
+            dst[start..start + row_bytes].copy_from_slice(src);
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// Remove the outputs whose connectors this scan positively saw disconnected. A connector that is merely
+/// absent (a device mid-reset can enumerate none) never removes a live output.
+fn remove_unplugged(gpu: &mut GpuDevice, disconnected: &HashSet<String>, state: &mut NeoDeskComp) {
+    let unplugged: Vec<crtc::Handle> = gpu
+        .crtcs
+        .iter()
+        .filter(|(_, active)| disconnected.contains(&active.connector_name))
+        .map(|(handle, _)| *handle)
+        .collect();
+    for crtc_handle in unplugged {
+        if let Some(removed) = gpu.crtcs.remove(&crtc_handle) {
+            state.remove_output(&removed.connector_name);
+        }
+    }
+}
+
+/// Remove outputs whose DRM connector object no longer exists in a non-empty connector list.
+fn remove_vanished(gpu: &mut GpuDevice, present: &[connector::Handle], state: &mut NeoDeskComp) {
+    let vanished: Vec<crtc::Handle> = gpu
+        .crtcs
+        .iter()
+        .filter(|(_, active)| !present.contains(&active.connector))
+        .map(|(handle, _)| *handle)
+        .collect();
+    for crtc_handle in vanished {
+        if let Some(removed) = gpu.crtcs.remove(&crtc_handle) {
+            log_drm(&format!("{} no longer exists; its output is removed", removed.connector_name));
+            state.remove_output(&removed.connector_name);
+        }
+    }
+}
+
+/// Keep one CRTC per connector. The survivor is the entry whose output is the one advertised to clients (the
+/// most recently lit); every other entry driving the same connector is torn down.
+fn dedupe_connectors(gpu: &mut GpuDevice, state: &NeoDeskComp) {
+    let mut by_connector: HashMap<connector::Handle, Vec<crtc::Handle>> = HashMap::new();
+    for (handle, active) in &gpu.crtcs {
+        by_connector.entry(active.connector).or_default().push(*handle);
+    }
+    for (_, mut handles) in by_connector {
+        if handles.len() < 2 {
+            continue;
+        }
+        handles.sort_by_key(|h| u32::from(*h));
+        let survivor = handles
+            .iter()
+            .copied()
+            .find(|h| gpu.crtcs.get(h).is_some_and(|a| state.outputs.contains(&a.output)))
+            .unwrap_or(handles[0]);
+        for handle in handles.into_iter().filter(|h| *h != survivor) {
+            if let Some(removed) = gpu.crtcs.remove(&handle) {
+                log_drm(&format!("{} was driven by a second CRTC; the duplicate is removed", removed.connector_name));
+            }
+        }
+    }
 }
 
 /// Format a Linux DRM connector into standard Wayland output naming (`eDP-1`, `HDMI-A-1`, `DP-2`, ...).
@@ -277,17 +948,29 @@ pub fn parse_vt_switch_keysym(modifiers: Modifiers, keysym_name: &str) -> Option
 
 /// Per-CRTC live scanout surface attached to a physical DRM connector and Smithay [`Output`].
 struct ActiveCrtc {
+    connector: connector::Handle,
     connector_name: String,
     output: Output,
     drm_output: ManagedDrmOutput,
     waiting_vblank: bool,
+    /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
+    failed_frames: u32,
 }
+
+/// Consecutive refused frames after which an output is torn down and lit again from scratch.
+const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
 
 /// One physical DRM GPU card managed by the bare-metal backend.
 struct GpuDevice {
     render_node: DrmNode,
     output_manager: DrmOutMgr,
     crtcs: HashMap<crtc::Handle, ActiveCrtc>,
+    /// Connectors where every mode failed: not retried until they disconnect (or the session reactivates).
+    failed_connectors: HashSet<String>,
+    /// Window decoration shaders compiled on this GPU (`None` until the first frame, or if the driver refused).
+    shaders: Option<Shaders>,
+    /// Whether compiling the shaders already failed (logged once; windows are then drawn undecorated).
+    shaders_failed: bool,
 }
 
 /// Runtime state shared across `calloop` callbacks inside [`run_drm`].
@@ -295,17 +978,40 @@ struct DrmRuntime {
     session: LibSeatSession,
     gpu_manager: GpuManager<GbmMultiBackend>,
     devices: HashMap<u64, GpuDevice>,
-    default_cursor: MemoryRenderBuffer,
+    caches: RenderCaches,
+    keyboards: Vec<InputDevice>,
+    last_leds: Option<Led>,
     active: bool,
 }
 
 impl DrmRuntime {
-    fn open_gpu(&mut self, dev_id: u64, path: &Path, state: &mut NeoDeskComp) -> Result<(), String> {
-        if self.devices.contains_key(&dev_id) {
+    /// Synchronise hardware keyboard LEDs (`Caps Lock`, `Num Lock`) from current XKB modifier state.
+    fn sync_keyboard_leds(&mut self, state: &NeoDeskComp, force: bool) {
+        let mut leds = Led::empty();
+        if let Some(kbd) = state.seat.get_keyboard() {
+            let mods = kbd.modifier_state();
+            if mods.caps_lock {
+                leds |= Led::CAPSLOCK;
+            }
+            if mods.num_lock {
+                leds |= Led::NUMLOCK;
+            }
+        }
+        if !force && self.last_leds == Some(leds) {
+            return;
+        }
+        self.last_leds = Some(leds);
+        for dev in &mut self.keyboards {
+            dev.led_update(leds);
+        }
+    }
+    fn open_gpu(runtime: &Rc<RefCell<Self>>, dev_id: u64, path: &Path, state: &mut NeoDeskComp) -> Result<(), String> {
+        let mut rt = runtime.borrow_mut();
+        if rt.devices.contains_key(&dev_id) {
             return Ok(());
         }
         let node = DrmNode::from_path(path).map_err(|err| format!("DRM node {}: {err}", path.display()))?;
-        let raw_fd = self
+        let raw_fd = rt
             .session
             .open(path, OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK)
             .map_err(|err| format!("libseat open {}: {err}", path.display()))?;
@@ -316,19 +1022,24 @@ impl DrmRuntime {
 
         let render_node =
             node.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok).unwrap_or(node);
-        self.gpu_manager
+        rt.gpu_manager
             .as_mut()
             .add_node(render_node, gbm.clone())
             .map_err(|err| format!("EGL add_node {}: {err}", path.display()))?;
 
         let render_formats: Vec<_> = {
-            let renderer = self
+            let renderer = rt
                 .gpu_manager
                 .single_renderer(&render_node)
                 .map_err(|err| format!("GPU renderer {}: {err}", path.display()))?;
             let formats: Vec<_> = renderer.dmabuf_formats().into_iter().collect();
             if state.dmabuf_global.is_none() && !formats.is_empty() {
-                let global = state.dmabuf_state.create_global::<NeoDeskComp>(&state.display_handle, formats.clone());
+                let global = match DmabufFeedbackBuilder::new(render_node.dev_id(), formats.clone()).build() {
+                    Ok(feedback) => state
+                        .dmabuf_state
+                        .create_global_with_default_feedback::<NeoDeskComp>(&state.display_handle, &feedback),
+                    Err(_) => state.dmabuf_state.create_global::<NeoDeskComp>(&state.display_handle, formats.clone()),
+                };
                 state.dmabuf_global = Some(global);
             }
             formats
@@ -339,20 +1050,53 @@ impl DrmRuntime {
         let output_manager =
             DrmOutputManager::new(drm_device, allocator, exporter, Some(gbm), SUPPORTED_FORMATS, render_formats);
 
-        let gpu = GpuDevice { render_node, output_manager, crtcs: HashMap::new() };
-        self.devices.insert(dev_id, gpu);
-        self.scan_connectors(dev_id, state);
+        let gpu = GpuDevice {
+            render_node,
+            output_manager,
+            crtcs: HashMap::new(),
+            failed_connectors: HashSet::new(),
+            shaders: None,
+            shaders_failed: false,
+        };
+        rt.devices.insert(dev_id, gpu);
+        rt.scan_connectors(dev_id, state);
+        drop(rt);
 
-        // Register VBlank page-flip completion handler on the main calloop.
+        // Register real kernel VBlank page-flip completion handler for THIS GPU/CRTC on the main calloop.
+        let rt_vblank = Rc::downgrade(runtime);
         let _ = state.loop_handle.insert_source(notifier, move |event, _meta, comp| {
-            if matches!(event, DrmEvent::VBlank(_) | DrmEvent::Error(_)) {
-                comp.needs_redraw = true;
+            if let Some(rt_rc) = rt_vblank.upgrade() {
+                let mut rt = rt_rc.borrow_mut();
+                match event {
+                    DrmEvent::VBlank(crtc_handle) => {
+                        if let Some(gpu) = rt.devices.get_mut(&dev_id)
+                            && let Some(active) = gpu.crtcs.get_mut(&crtc_handle)
+                        {
+                            let _ = active.drm_output.frame_submitted();
+                            active.waiting_vblank = false;
+                        }
+                        comp.needs_redraw = true;
+                    }
+                    DrmEvent::Error(_) => {
+                        if let Some(gpu) = rt.devices.get_mut(&dev_id) {
+                            for active in gpu.crtcs.values_mut() {
+                                let _ = active.drm_output.frame_submitted();
+                                active.waiting_vblank = false;
+                            }
+                        }
+                        comp.needs_redraw = true;
+                    }
+                }
             }
         });
         Ok(())
     }
 
     fn scan_connectors(&mut self, dev_id: u64, state: &mut NeoDeskComp) {
+        // Paused means not DRM master, so every modeset would fail; the reactivation scan retries instead.
+        if !self.active {
+            return;
+        }
         let Some(gpu) = self.devices.get_mut(&dev_id) else {
             return;
         };
@@ -360,98 +1104,57 @@ impl DrmRuntime {
             return;
         };
 
-        let mut connected_crtcs = HashSet::new();
         let mut used_crtcs: HashSet<crtc::Handle> = gpu.crtcs.keys().copied().collect();
-
+        let mut still_connected: HashSet<String> = HashSet::new();
+        let mut disconnected: HashSet<String> = HashSet::new();
+        // A connector is driven by at most one CRTC: drop any duplicate entry before lighting anything.
+        dedupe_connectors(gpu, state);
         for &conn_handle in res.connectors() {
             let Ok(info) = gpu.output_manager.device().get_connector(conn_handle, true) else {
                 continue;
             };
             if info.state() != ConnectorState::Connected {
+                disconnected.insert(connector_name(info.interface(), info.interface_id()));
                 continue;
             }
-            let modes = info.modes();
-            let summaries: Vec<ModeSummary> = modes
-                .iter()
-                .map(|m| ModeSummary {
-                    width: m.size().0,
-                    height: m.size().1,
-                    vrefresh_hz: m.vrefresh(),
-                    preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
-                })
-                .collect();
-            let Some(best_idx) = choose_preferred_mode(&summaries) else {
+            if gpu.crtcs.values().any(|active| active.connector == conn_handle) {
+                still_connected.insert(connector_name(info.interface(), info.interface_id()));
+                continue; // already lit: never light the same connector on a second CRTC
+            }
+            let candidates = ordered_mode_candidates(&mode_summaries(info.modes()));
+            if candidates.is_empty() {
+                continue;
+            }
+            let early_name = connector_name(info.interface(), info.interface_id());
+            still_connected.insert(early_name.clone());
+            if gpu.failed_connectors.contains(&early_name) {
+                continue; // already known unlightable: one log line per plug, not one per udev event
+            }
+
+            let Some(crtc_handle) = pick_connector_crtc(&gpu.output_manager, &res, &info, &used_crtcs, &gpu.crtcs)
+            else {
                 continue;
             };
-            let drm_mode: DrmMode = modes[best_idx];
-
-            // Reuse existing CRTC if already bound to this connector, otherwise pick first free compatible CRTC.
-            let current_crtc = info
-                .current_encoder()
-                .and_then(|enc| gpu.output_manager.device().get_encoder(enc).ok())
-                .and_then(|enc| enc.crtc());
-
-            let chosen_crtc =
-                current_crtc.filter(|c| !used_crtcs.contains(c) || gpu.crtcs.contains_key(c)).or_else(|| {
-                    info.encoders().iter().find_map(|&enc_handle| {
-                        let enc = gpu.output_manager.device().get_encoder(enc_handle).ok()?;
-                        res.filter_crtcs(enc.possible_crtcs()).into_iter().find(|c| !used_crtcs.contains(c))
-                    })
-                });
-
-            let Some(crtc_handle) = chosen_crtc else {
-                continue;
-            };
-            connected_crtcs.insert(crtc_handle);
-
             if gpu.crtcs.contains_key(&crtc_handle) {
                 continue;
             }
 
-            let name = connector_name(info.interface(), info.interface_id());
-            let width = i32::from(drm_mode.size().0);
-            let height = i32::from(drm_mode.size().1);
-            let refresh_mhz = i32::try_from(drm_mode.vrefresh().saturating_mul(1000)).unwrap_or(60_000);
-            let scale = choose_output_scale(width, height, info.size());
-            let output = state.add_output(&name, "DRM/KMS Display", width, height, refresh_mhz, scale);
-
+            let name = early_name;
             let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
-                state.remove_output(&name);
                 continue;
             };
-            let empty_elements: DrmOutputRenderElements<
-                MultiRenderer<'_, '_, GbmMultiBackend, GbmMultiBackend>,
-                DrmElement<MultiRenderer<'_, '_, GbmMultiBackend, GbmMultiBackend>>,
-            > = DrmOutputRenderElements::new();
-
-            match gpu.output_manager.initialize_output(
-                crtc_handle,
-                drm_mode,
-                &[conn_handle],
-                &output,
-                None,
-                &mut renderer,
-                &empty_elements,
-            ) {
-                Ok(drm_output) => {
-                    used_crtcs.insert(crtc_handle);
-                    gpu.crtcs.insert(
-                        crtc_handle,
-                        ActiveCrtc { connector_name: name, output, drm_output, waiting_vblank: false },
-                    );
-                }
-                Err(_) => {
-                    state.remove_output(&name);
-                }
+            let lit = light_connector(gpu, &mut renderer, state, conn_handle, crtc_handle, &info, &name);
+            if lit {
+                used_crtcs.insert(crtc_handle);
             }
+            finish_connector(gpu, &name, lit);
         }
-
-        // Remove outputs whose connectors were physically unplugged.
-        let unplugged: Vec<crtc::Handle> = gpu.crtcs.keys().copied().filter(|c| !connected_crtcs.contains(c)).collect();
-        for crtc_handle in unplugged {
-            if let Some(removed) = gpu.crtcs.remove(&crtc_handle) {
-                state.remove_output(&removed.connector_name);
-            }
+        gpu.failed_connectors.retain(|name| still_connected.contains(name));
+        remove_unplugged(gpu, &disconnected, state);
+        // MST connectors (a dock's monitor) are destroyed outright on unplug or re-enumeration: an output whose
+        // connector no longer exists is gone too, so its CRTC is freed for the connector that replaced it.
+        if !res.connectors().is_empty() {
+            remove_vanished(gpu, res.connectors(), state);
         }
     }
 
@@ -462,15 +1165,32 @@ impl DrmRuntime {
         state.needs_redraw = false;
         state.game_mode.vrr_active = false;
 
-        for gpu in self.devices.values_mut() {
+        let mut captures_pending = !state.protocols.pending_captures.is_empty();
+        let mut resets: Vec<(u64, crtc::Handle)> = Vec::new();
+        for (dev_id, gpu) in &mut self.devices {
             let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
                 continue;
             };
-            for active in gpu.crtcs.values_mut() {
+            if captures_pending {
+                fulfill_pending_captures(state, &mut renderer);
+                captures_pending = false;
+            }
+            if gpu.shaders.is_none() && !gpu.shaders_failed {
+                match Shaders::compile(renderer.as_mut()) {
+                    Ok(shaders) => gpu.shaders = Some(shaders),
+                    Err(err) => {
+                        gpu.shaders_failed = true;
+                        log_drm(&format!("window decoration shaders failed to compile: {err:?}"));
+                    }
+                }
+            }
+            let mut gpu_resets: Vec<crtc::Handle> = Vec::new();
+            for (crtc_handle, active) in &mut gpu.crtcs {
                 if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
                     continue;
                 }
-                let elements = build_output_elements(state, &active.output, &self.default_cursor, &mut renderer);
+                let elements =
+                    build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
 
                 let clear =
                     Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
@@ -489,11 +1209,19 @@ impl DrmRuntime {
                 } else {
                     FrameFlags::DEFAULT
                 };
-                if let Ok(res) = active.drm_output.render_frame(&mut renderer, &elements, clear, frame_flags)
-                    && !res.is_empty
-                    && active.drm_output.queue_frame(()).is_ok()
-                {
-                    active.waiting_vblank = true;
+                match active.drm_output.render_frame(&mut renderer, &elements, clear, frame_flags) {
+                    Ok(res) if !res.is_empty => match active.drm_output.queue_frame(()) {
+                        Ok(()) => {
+                            active.waiting_vblank = true;
+                            active.failed_frames = 0;
+                        }
+                        Err(err) => note_failed_frame(active, &mut gpu_resets, *crtc_handle, "queue_frame", &err),
+                    },
+                    Ok(_) => active.failed_frames = 0,
+                    Err(err) => note_failed_frame(active, &mut gpu_resets, *crtc_handle, "render_frame", &err),
+                }
+                if !state.protocols.pending_screencopies.is_empty() {
+                    fulfill_output_screencopies(state, &mut renderer, &active.output, &elements, clear);
                 }
                 let time = state.start_time.elapsed();
                 for window in state.space.elements() {
@@ -508,16 +1236,41 @@ impl DrmRuntime {
                     });
                 }
             }
+            resets.extend(gpu_resets.into_iter().map(|crtc| (*dev_id, crtc)));
         }
+        fail_orphaned_screencopies(&self.devices, state);
+        // A copy of an output that was waiting for its vblank is answered on the next frame.
+        if !state.protocols.pending_screencopies.is_empty() {
+            state.needs_redraw = true;
+        }
+        let live: HashSet<&str> = state.windows.iter().map(|m| m.address.as_str()).collect();
+        self.caches.decor.retain(|address, _| live.contains(address.as_str()));
+        self.caches.blur.retain(|surface, _| state.display_handle.object_info(surface.clone()).is_ok());
+        self.reset_failed_outputs(&resets, state);
     }
 
-    fn clear_vblank_flags(&mut self) {
-        for gpu in self.devices.values_mut() {
-            for active in gpu.crtcs.values_mut() {
-                let _ = active.drm_output.frame_submitted();
-                active.waiting_vblank = false;
+    /// Tear down outputs the kernel kept refusing frames for and light their connectors again from scratch.
+    fn reset_failed_outputs(&mut self, resets: &[(u64, crtc::Handle)], state: &mut NeoDeskComp) {
+        if resets.is_empty() {
+            return;
+        }
+        let mut devices: Vec<u64> = Vec::new();
+        for (dev_id, crtc_handle) in resets {
+            let Some(gpu) = self.devices.get_mut(dev_id) else { continue };
+            if let Some(removed) = gpu.crtcs.remove(crtc_handle) {
+                log_drm(&format!("{} kept refusing frames; relighting it", removed.connector_name));
+                gpu.failed_connectors.remove(&removed.connector_name);
+                state.remove_output(&removed.connector_name);
+                drop(removed);
+            }
+            if !devices.contains(dev_id) {
+                devices.push(*dev_id);
             }
         }
+        for dev_id in devices {
+            self.scan_connectors(dev_id, state);
+        }
+        state.needs_redraw = true;
     }
 
     fn pause(&mut self) {
@@ -531,10 +1284,17 @@ impl DrmRuntime {
         self.active = true;
         for gpu in self.devices.values_mut() {
             let _ = gpu.output_manager.activate(true);
+            // A connector plugged in while paused was never lit: give it a fresh chance now.
+            gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
                 active.waiting_vblank = false;
             }
         }
+        let device_ids: Vec<u64> = self.devices.keys().copied().collect();
+        for dev_id in device_ids {
+            self.scan_connectors(dev_id, state);
+        }
+        self.sync_keyboard_leds(state, true);
         state.needs_redraw = true;
     }
 }
@@ -573,20 +1333,17 @@ fn register_drm_sources(
     let rt_udev = Rc::clone(runtime);
     event_loop
         .handle()
-        .insert_source(udev_backend, move |event, (), comp| {
-            let mut rt = rt_udev.borrow_mut();
-            match event {
-                UdevEvent::Added { device_id, path } => {
-                    let _ = rt.open_gpu(device_id, &path, comp);
-                }
-                UdevEvent::Changed { device_id } => {
-                    rt.scan_connectors(device_id, comp);
-                }
-                UdevEvent::Removed { device_id } => {
-                    if let Some(removed) = rt.devices.remove(&device_id) {
-                        for active in removed.crtcs.into_values() {
-                            comp.remove_output(&active.connector_name);
-                        }
+        .insert_source(udev_backend, move |event, (), comp| match event {
+            UdevEvent::Added { device_id, path } => {
+                let _ = DrmRuntime::open_gpu(&rt_udev, device_id, &path, comp);
+            }
+            UdevEvent::Changed { device_id } => {
+                rt_udev.borrow_mut().scan_connectors(device_id, comp);
+            }
+            UdevEvent::Removed { device_id } => {
+                if let Some(removed) = rt_udev.borrow_mut().devices.remove(&device_id) {
+                    for active in removed.crtcs.into_values() {
+                        comp.remove_output(&active.connector_name);
                     }
                 }
             }
@@ -594,20 +1351,53 @@ fn register_drm_sources(
         .map_err(|err| format!("failed registering udev source: {err}"))?;
 
     let mut vt_session = session;
+    let rt_input = Rc::clone(runtime);
     event_loop
         .handle()
         .insert_source(libinput_backend, move |mut event, (), comp| {
-            if let InputEvent::DeviceAdded { device } = &mut event
-                && device.config_tap_finger_count() > 0
-            {
-                let _ = device.config_tap_set_enabled(true);
-                let _ = device.config_scroll_set_natural_scroll_enabled(true);
+            let mut sync_leds_force = false;
+            let mut is_keyboard_event = false;
+            match &mut event {
+                InputEvent::DeviceAdded { device } => {
+                    if device.config_tap_finger_count() > 0 {
+                        let _ = device.config_tap_set_enabled(true);
+                        let _ = device.config_scroll_set_natural_scroll_enabled(true);
+                    }
+                    if device.has_capability(DeviceCapability::Keyboard) {
+                        rt_input.borrow_mut().keyboards.push(device.clone());
+                        sync_leds_force = true;
+                    }
+                }
+                InputEvent::DeviceRemoved { device } => {
+                    rt_input.borrow_mut().keyboards.retain(|d| d != device);
+                }
+                InputEvent::Keyboard { .. } => {
+                    is_keyboard_event = true;
+                }
+                _ => {}
             }
             dispatch_input(comp, event, |vt| {
                 let _ = vt_session.change_vt(vt);
             });
+            if is_keyboard_event || sync_leds_force {
+                rt_input.borrow_mut().sync_keyboard_leds(comp, sync_leds_force);
+            }
         })
         .map_err(|err| format!("failed registering libinput source: {err}"))?;
+
+    let mut mask = SigSet::empty();
+    mask.add(Signal::SIGINT);
+    mask.add(Signal::SIGTERM);
+    if mask.thread_block().is_ok()
+        && let Ok(sigfd) = SignalFd::with_flags(&mask, SfdFlags::SFD_NONBLOCK | SfdFlags::SFD_CLOEXEC)
+    {
+        let _ = event_loop.handle().insert_source(Generic::new(sigfd, Interest::READ, Mode::Level), |_, sfd, comp| {
+            let _ = sfd.read_signal();
+            comp.should_quit = true;
+            comp.loop_signal.stop();
+            Ok(PostAction::Remove)
+        });
+    }
 
     let display_fd = display
         .backend()
@@ -659,7 +1449,7 @@ fn export_env_pairs(pairs: &[(&'static str, String)]) {
     for (k, v) in pairs {
         dbus.arg(format!("{k}={v}"));
     }
-    let _ = dbus.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let _ = dbus.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 
     let mut systemctl = Command::new("systemctl");
     systemctl.args(["--user", "import-environment"]);
@@ -667,7 +1457,7 @@ fn export_env_pairs(pairs: &[(&'static str, String)]) {
         systemctl.arg(k);
         systemctl.env(k, v);
     }
-    let _ = systemctl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let _ = systemctl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
@@ -682,11 +1472,28 @@ fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Pat
     let _ = start.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
+fn stop_bare_metal_session_services() {
+    let _ = Command::new("systemctl")
+        .args([
+            "--user",
+            "--no-block",
+            "stop",
+            "neodesk-warm.service",
+            "neodesk-bar.service",
+            "neodesk-explorer.service",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 /// Run `neodesk-comp` directly on bare-metal hardware (DRM/KMS + GBM + EGL + `libinput` + `libseat` + `udev`).
 ///
 /// # Errors
 /// Returns a descriptive error string if the TTY seat, `udev`, `libinput`, DRM/EGL, or IPC sockets fail.
 pub fn run_drm(config: &CompConfig) -> Result<(), String> {
+    attach_journal();
     let mut event_loop: EventLoop<'static, NeoDeskComp> =
         EventLoop::try_new().map_err(|err| format!("calloop init failed: {err}"))?;
     let display: Display<NeoDeskComp> = Display::new().map_err(|err| format!("Wayland display init failed: {err}"))?;
@@ -726,18 +1533,27 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         session: session.clone(),
         gpu_manager,
         devices: HashMap::new(),
-        default_cursor: build_default_cursor(),
+        caches: RenderCaches { cursor: CursorThemeCache::new(), decor: HashMap::new(), blur: HashMap::new() },
+        keyboards: Vec::new(),
+        last_leds: None,
         active: session.is_active(),
     }));
 
     // Open primary boot GPU first so its render node owns the default DmabufGlobal.
     if let Some(primary) = &primary_gpu
         && let Some((dev_id, path)) = initial_gpus.iter().find(|(_, p)| p == primary)
+        && let Err(err) = DrmRuntime::open_gpu(&runtime, *dev_id, path, &mut state)
     {
-        let _ = runtime.borrow_mut().open_gpu(*dev_id, path, &mut state);
+        log_drm(&format!("primary GPU {} failed: {err}", path.display()));
     }
     for (dev_id, path) in &initial_gpus {
-        let _ = runtime.borrow_mut().open_gpu(*dev_id, path, &mut state);
+        if let Err(err) = DrmRuntime::open_gpu(&runtime, *dev_id, path, &mut state) {
+            log_drm(&format!("GPU {} failed: {err}", path.display()));
+        }
+    }
+    if runtime.borrow().devices.is_empty() {
+        cleanup_sockets(&control_path, &events_path);
+        return Err("no usable DRM/KMS GPU could be opened".to_owned());
     }
 
     register_drm_sources(
@@ -769,12 +1585,14 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         state.prune_closed_windows();
         {
             let mut rt = runtime.borrow_mut();
-            rt.clear_vblank_flags();
             rt.render_all(&mut state);
         }
-        let _ = event_loop.dispatch(None, &mut state);
+        // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.
+        let _ = display.flush_clients();
+        let _ = event_loop.dispatch(Some(std::time::Duration::from_millis(16)), &mut state);
     }
 
+    stop_bare_metal_session_services();
     cleanup_sockets(&control_path, &events_path);
     Ok(())
 }
@@ -801,6 +1619,17 @@ pub fn combined_output_bounds(rects: &[Rectangle<i32, Physical>]) -> Rectangle<i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordered_mode_candidates_tries_highest_refresh_then_falls_back_cleanly() {
+        let modes = [
+            ModeSummary { width: 3440, height: 1440, vrefresh_hz: 60, preferred: false },
+            ModeSummary { width: 3440, height: 1440, vrefresh_hz: 120, preferred: true },
+            ModeSummary { width: 3440, height: 1440, vrefresh_hz: 100, preferred: false },
+            ModeSummary { width: 1920, height: 1080, vrefresh_hz: 60, preferred: false },
+        ];
+        assert_eq!(ordered_mode_candidates(&modes), vec![1, 2, 0, 3]);
+    }
 
     #[test]
     fn prefers_edid_preferred_mode_then_highest_resolution_and_refresh() {

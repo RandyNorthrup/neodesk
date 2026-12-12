@@ -1855,6 +1855,7 @@ name = "neodesk-comp"
 version = "0.1.0"
 dependencies = [
  "neodesk-core",
+ "nix",
  "serde_json",
  "smithay",
  "tempfile",

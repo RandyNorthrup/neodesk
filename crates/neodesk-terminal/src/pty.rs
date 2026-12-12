@@ -14,6 +14,13 @@ use futures_channel::mpsc;
 use nix::pty::{OpenptyResult, Winsize, openpty};
 use rustix::termios::{Winsize as RustixWinsize, tcsetwinsize};
 
+/// util-linux program that starts the shell in a new session.
+const SETSID: &str = "setsid";
+/// Makes the PTY (the child's stdin) its controlling terminal.
+const SETSID_CTTY_FLAG: &str = "--ctty";
+/// Shell used when `$SHELL` is unset.
+const DEFAULT_SHELL: &str = "/bin/bash";
+
 /// Active PTY session bound to one user shell process.
 pub struct PtySession {
     master_writer: Arc<Mutex<File>>,
@@ -39,16 +46,19 @@ impl PtySession {
         let slave_out = slave.try_clone().map_err(|e| format!("dup slave stdout: {e}"))?;
         let slave_err: OwnedFd = slave;
 
-        let mut cmd = if let Some(argv) = command
-            && let Some((prog, rest)) = argv.split_first()
+        // The child runs in a new session whose controlling terminal is the PTY (util-linux `setsid --ctty`), so
+        // job control, Ctrl+C/Ctrl+Z and full-screen programs work, and it never inherits the compositor's VT.
+        let mut cmd = Command::new(SETSID);
+        cmd.arg(SETSID_CTTY_FLAG);
+        if let Some(argv) = command
+            && !argv.is_empty()
         {
-            let mut c = Command::new(prog);
-            c.args(rest);
-            c
+            cmd.args(argv);
         } else {
-            let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/bash".to_owned());
-            Command::new(shell)
-        };
+            let shell =
+                std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_SHELL.to_owned());
+            cmd.arg(shell);
+        }
         cmd.env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .stdin(Stdio::from(slave_in))

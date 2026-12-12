@@ -1,6 +1,7 @@
 [Unit]
 Description=NeoDesk bar (in place of Waybar: workspaces with thumbnails, clock, status items, tray)
 Documentation=https://github.com/RandyNorthrup/neodesk
+ConditionUser=!@system
 PartOf=graphical-session.target
 After=graphical-session.target
 

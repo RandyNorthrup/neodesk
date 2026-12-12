@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 neodesk-core = { path = "../neodesk-core" }
+nix = { workspace = true, features = ["signal", "fs"] }
 serde_json.workspace = true
 smithay.workspace = true
 wayland-protocols = { workspace = true, features = ["server", "staging"] }

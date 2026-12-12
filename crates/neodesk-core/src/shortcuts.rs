@@ -174,6 +174,13 @@ pub enum Action {
     LockSession,
     /// Quit the compositor session cleanly.
     ExitSession,
+    /// Drop-down overlay window: show/hide the window whose `app_id` matches, or start `command` if none is open.
+    Scratchpad {
+        /// Wayland `app_id` (or X11 class) of the overlay window.
+        app_id: String,
+        /// Program and arguments started when no such window exists.
+        command: Vec<String>,
+    },
     /// Spawn a program with arguments (never through a shell).
     Command(Vec<String>),
 }
@@ -216,6 +223,11 @@ impl Action {
                 ["focus", "down"] => Ok(Self::FocusDirection(Direction::Down)),
                 ["lock-session"] => Ok(Self::LockSession),
                 ["exit-session"] => Ok(Self::ExitSession),
+                ["scratchpad", app_id, prog, rest @ ..] => {
+                    let mut command = vec![(*prog).to_owned()];
+                    command.extend(rest.iter().map(|s| (*s).to_owned()));
+                    Ok(Self::Scratchpad { app_id: (*app_id).to_owned(), command })
+                }
                 _ => Err(ShortcutError::InvalidAction(format!("unknown built-in action '{trimmed}'"))),
             };
         }
@@ -242,6 +254,7 @@ impl Action {
             Self::FocusDirection(Direction::Down) => "@focus down".to_owned(),
             Self::LockSession => "@lock-session".to_owned(),
             Self::ExitSession => "@exit-session".to_owned(),
+            Self::Scratchpad { app_id, command } => format!("@scratchpad {app_id} {}", command.join(" ")),
             Self::Command(argv) => argv.join(" "),
         }
     }
@@ -306,7 +319,7 @@ impl Default for ShortcutSet {
 }
 
 impl ShortcutSet {
-    /// Default NeoDesk OS shortcuts — portable across every machine, zero compositor glue.
+    /// Default NeoDesk OS shortcuts — the owner's key scheme, portable across every machine, zero compositor glue.
     #[must_use]
     pub fn defaults() -> Self {
         let mut bindings = Vec::new();
@@ -317,22 +330,29 @@ impl ShortcutSet {
         };
         push("dock-toggle", "Toggle Dock", "Super+Super_L", true, "neodesk dock toggle");
         push("launcher", "Open Launcher", "Super+space", false, "neodesk launcher");
-        push("menubar-toggle", "Toggle App Menu Bar Tray", "Super+Alt+m", false, "neodesk bar menubar toggle");
-        push("minimise-focused", "Minimise Focused Window", "Super+m", false, "@minimise-focused");
-        push("close-focused", "Close Focused Window", "Super+q", false, "@close-focused");
-        push("toggle-fullscreen", "Toggle Fullscreen", "Super+f", false, "@toggle-fullscreen");
-        push("toggle-floating", "Toggle Floating", "Super+v", false, "@toggle-floating");
-        push("snap-zones", "Toggle Window Snap Zones", "Super+Alt+s", false, "neodesk snap toggle");
-        push("keyboard", "Toggle On-Screen Keyboard", "Super+Ctrl+k", false, "neodesk keyboard toggle");
-        push("clipboard", "Open Clipboard History", "Super+Shift+v", false, "neodesk clipboard toggle");
-        push("overview", "Workspace Overview", "Super+Tab", false, "neodesk overview");
         push("terminal", "Open Terminal", "Super+Return", false, "neodesk terminal");
+        push("terminal-q", "Open Terminal", "Super+q", false, "neodesk terminal");
         push("explorer", "Open File Explorer", "Super+e", false, "neodesk explorer");
-        push("settings", "Open Settings", "Super+i", false, "neodesk settings");
+        push("files", "Open Files", "Super+f", false, "neodesk explorer");
         push("task-manager", "Open Task Manager", "Super+s", false, "neodesk task-manager");
         push("lock-session", "Lock Screen", "Super+l", false, "@lock-session");
-        push("screenshot-selection", "Screenshot Selection", "Print", false, "neodesk screenshot selection");
-        push("screenshot-screen", "Screenshot Screen", "Shift+Print", false, "neodesk screenshot screen");
+        push("close-focused", "Close Focused Window", "Super+c", false, "@close-focused");
+        push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
+        push("minimise-focused", "Minimise Focused Window", "Super+m", false, "@minimise-focused");
+        push("menubar-toggle", "Toggle App Menu Bar Tray", "Super+Alt+m", false, "neodesk bar menubar toggle");
+        push("clipboard", "Open Clipboard History", "Super+Shift+v", false, "neodesk clipboard toggle");
+        push("snap-zones", "Toggle Window Snap Zones", "Super+Alt+s", false, "neodesk snap toggle");
+        push("keyboard", "Toggle On-Screen Keyboard", "Super+Ctrl+k", false, "neodesk keyboard toggle");
+        push("screenshot-screen", "Screenshot Screen", "Super+Alt+Shift+3", false, "neodesk screenshot screen");
+        push(
+            "screenshot-selection",
+            "Screenshot Selection",
+            "Super+Alt+Shift+4",
+            false,
+            "neodesk screenshot selection",
+        );
+        push("screenshot-toolbar", "Screenshot Toolbar", "Super+Alt+Shift+5", false, "neodesk screenshot toolbar");
+        push("screenshot-print", "Screenshot Toolbar", "Print", false, "neodesk screenshot toolbar");
         push("volume-up", "Volume Up", "XF86AudioRaiseVolume", false, "neodesk osd volume-up");
         push("volume-down", "Volume Down", "XF86AudioLowerVolume", false, "neodesk osd volume-down");
         push("volume-mute", "Mute Audio", "XF86AudioMute", false, "neodesk osd mute");
@@ -519,6 +539,37 @@ mod tests {
         let dock = defaults.match_input(Modifiers::SUPER, "Super_L", true).expect("Super release tap matches");
         assert_eq!(dock.id, "dock-toggle");
         assert!(defaults.match_input(Modifiers::SUPER, "Super_L", false).is_none());
+    }
+
+    #[test]
+    fn defaults_follow_the_owner_key_scheme() {
+        let d = ShortcutSet::defaults();
+        let action = |m: Modifiers, key: &str| d.match_input(m, key, false).map(|s| s.action.to_spec());
+        assert_eq!(action(Modifiers::SUPER, "q").as_deref(), Some("neodesk terminal"));
+        assert_eq!(action(Modifiers::SUPER, "Return").as_deref(), Some("neodesk terminal"));
+        assert_eq!(action(Modifiers::SUPER, "f").as_deref(), Some("neodesk explorer"));
+        assert_eq!(action(Modifiers::SUPER, "c").as_deref(), Some("@close-focused"));
+        assert_eq!(action(Modifiers::SUPER_SHIFT, "e").as_deref(), Some("@exit-session"));
+        let screen = Modifiers::SUPER | Modifiers::ALT | Modifiers::SHIFT;
+        assert_eq!(action(screen, "3").as_deref(), Some("neodesk screenshot screen"));
+        assert_eq!(action(screen, "4").as_deref(), Some("neodesk screenshot selection"));
+        assert_eq!(action(screen, "5").as_deref(), Some("neodesk screenshot toolbar"));
+        assert_eq!(action(Modifiers::NONE, "Print").as_deref(), Some("neodesk screenshot toolbar"));
+        assert!(action(Modifiers::SUPER, "v").is_none(), "floating has no key");
+    }
+
+    #[test]
+    fn scratchpad_action_round_trips_and_rejects_missing_command() {
+        let parsed = Action::parse("@scratchpad io.mgba.mGBA env QT_QPA_PLATFORMTHEME=qt5ct mgba-qt").expect("valid");
+        assert_eq!(
+            parsed,
+            Action::Scratchpad {
+                app_id: "io.mgba.mGBA".to_owned(),
+                command: vec!["env".into(), "QT_QPA_PLATFORMTHEME=qt5ct".into(), "mgba-qt".into()],
+            }
+        );
+        assert_eq!(Action::parse(&parsed.to_spec()).expect("round trip"), parsed);
+        assert!(matches!(Action::parse("@scratchpad io.mgba.mGBA"), Err(ShortcutError::InvalidAction(_))));
     }
 
     #[test]

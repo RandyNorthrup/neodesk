@@ -3,7 +3,7 @@
 
 //! Core compositor state, window/workspace management, native shortcuts, and atomic session locking.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -18,7 +18,8 @@ use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::{LoopHandle, LoopSignal};
-use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
@@ -64,7 +65,18 @@ pub const COMPOSITOR_NAME: &str = "neodesk-comp";
 /// Default initial workspace name.
 pub const DEFAULT_WORKSPACE: &str = "1";
 /// Inner gap between tiled windows in logical pixels.
-pub const TILE_GAP_PX: i32 = 8;
+/// The `xdg_toplevel` states a tiled window carries (GTK then drops its own shadow and corner rounding, and the
+/// compositor draws the border and rounding instead, as Hyprland does).
+const TILED_STATES: [xdg_toplevel::State; 4] = [
+    xdg_toplevel::State::TiledLeft,
+    xdg_toplevel::State::TiledRight,
+    xdg_toplevel::State::TiledTop,
+    xdg_toplevel::State::TiledBottom,
+];
+/// Workspace-name prefix for hidden drop-down overlay (scratchpad) windows.
+pub const SCRATCHPAD_PREFIX: &str = "special:";
+/// Fraction of the usable work area a newly opened scratchpad overlay window covers.
+const SCRATCHPAD_FRACTION: f64 = 0.7;
 
 /// Per-client Wayland state attached when a client connects to the compositor socket.
 #[derive(Default)]
@@ -103,6 +115,9 @@ pub struct ManagedWindow {
     pub initial_class: String,
     /// `ext-foreign-toplevel-list-v1` handle broadcast to bars/docks/switchers.
     pub foreign_handle: Option<ForeignToplevelHandle>,
+    /// Where the window's frame (its geometry) last was on screen: reported while it sits on another workspace,
+    /// so workspace thumbnails show it where it will reappear (as Hyprland reported `at`/`size`).
+    pub last_frame: Option<Rectangle<i32, Logical>>,
 }
 
 impl ManagedWindow {
@@ -146,10 +161,10 @@ impl ManagedWindow {
 
     /// Export as NeoDesk's wire window representation.
     #[must_use]
-    pub fn to_wire(&self, pid: Option<u32>, monitor: String, bbox: Option<Rectangle<i32, Logical>>) -> WireWindow {
+    pub fn to_wire(&self, pid: Option<u32>, monitor: String, frame: Option<Rectangle<i32, Logical>>) -> WireWindow {
         let wm_class = self.app_id();
         let initial_class = if self.initial_class.is_empty() { wm_class.clone() } else { self.initial_class.clone() };
-        let (x, y, width, height) = bbox.map_or((0, 0, 0, 0), |r| (r.loc.x, r.loc.y, r.size.w, r.size.h));
+        let (x, y, width, height) = frame.map_or((0, 0, 0, 0), |r| (r.loc.x, r.loc.y, r.size.w, r.size.h));
         WireWindow {
             address: self.address.clone(),
             stable_id: self.stable_id.clone(),
@@ -176,6 +191,39 @@ pub enum SessionLockState {
     Unlocked,
     /// Locked via `ext-session-lock-v1` or `Super+L` — blocks all non-lock surfaces and input.
     Locked,
+}
+
+/// Interactive pointer move or resize operation in progress on a managed window.
+#[derive(Debug, Clone)]
+pub struct WindowGrab {
+    /// Address of the window being moved or resized.
+    pub address: String,
+    /// Move vs edge resize mode.
+    pub mode: GrabMode,
+    /// Pointer position in logical coordinates when the grab began.
+    pub start_pointer: Point<f64, Logical>,
+    /// Window origin in logical coordinates when the grab began.
+    pub initial_loc: Point<i32, Logical>,
+    /// Window size in logical coordinates when the grab began.
+    pub initial_size: Size<i32, Logical>,
+}
+
+/// Interactive window grab kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrabMode {
+    /// Dragging the window by its titlebar or `Super+LeftDrag`.
+    Move,
+    /// Resizing the window from one or two edges (`xdg_toplevel::ResizeEdge`).
+    Resize {
+        /// Whether resizing from the top edge.
+        top: bool,
+        /// Whether resizing from the bottom edge.
+        bottom: bool,
+        /// Whether resizing from the left edge.
+        left: bool,
+        /// Whether resizing from the right edge.
+        right: bool,
+    },
 }
 
 /// Native compositor Game Mode and hardware VRR status.
@@ -275,12 +323,18 @@ pub struct NeoDeskComp {
     pub viewporter_state: ViewporterState,
     /// `wp-single-pixel-buffer-v1` state.
     pub single_pixel_buffer_state: SinglePixelBufferState,
+    /// `ext_background_effect_manager_v1` global (frosted-glass blur behind panels).
+    pub background_effect_global: GlobalId,
     /// Input seat manager.
     pub seat_state: SeatState<Self>,
     /// Primary seat (`seat-0`).
     pub seat: Seat<Self>,
     /// Active outputs in layout order.
     pub outputs: Vec<Output>,
+    /// Each workspace's dwindle tiling tree (see [`crate::layout`]).
+    pub dwindle: HashMap<String, Option<crate::layout::Node>>,
+    /// The advertised `wl_output` global of each active output, withdrawn when the output goes away.
+    pub output_globals: HashMap<String, GlobalId>,
     /// Managed windows across all workspaces (including minimised windows).
     pub windows: Vec<ManagedWindow>,
     /// Active workspace name (`"1"`..`"9"` or named).
@@ -297,6 +351,10 @@ pub struct NeoDeskComp {
     pub pointer_location: Point<f64, Logical>,
     /// Current cursor image requested by the focused client (or default named arrow).
     pub cursor_status: CursorImageStatus,
+    /// Active interactive pointer window move/resize grab, if any.
+    pub active_grab: Option<WindowGrab>,
+    /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
+    pub scratchpad_apps: HashSet<String>,
     /// Tracks whether any non-modifier key was pressed while Super was held (for lone Super-tap).
     pub super_chord_dirty: bool,
     /// Native OS shortcuts loaded from `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
@@ -328,34 +386,11 @@ impl NeoDeskComp {
         ipc_socket_path: PathBuf,
         events_socket_path: PathBuf,
     ) -> Self {
-        let compositor_state = CompositorState::new::<Self>(&display_handle);
-        let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
-        let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
-        let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
-        let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
-        let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
-        let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
         let ext_data_control_state =
             ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
         let wlr_data_control_state =
             WlrDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
-        let session_lock_state = SessionLockManagerState::new::<Self, _>(&display_handle, |_| true);
-        let idle_notifier_state = IdleNotifierState::new(&display_handle, loop_handle.clone());
-        let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(&display_handle);
-        let text_input_state = TextInputManagerState::new::<Self>(&display_handle);
-        let virtual_keyboard_state = VirtualKeyboardManagerState::new::<Self, _>(&display_handle, |_| true);
-        let pointer_constraints_state = PointerConstraintsState::new::<Self>(&display_handle);
-        let relative_pointer_state = RelativePointerManagerState::new::<Self>(&display_handle);
-        let cursor_shape_state = CursorShapeManagerState::new::<Self>(&display_handle);
-        let xdg_activation_state = XdgActivationState::new::<Self>(&display_handle);
-        let presentation_state = PresentationState::new::<Self>(&display_handle, 1); // CLOCK_MONOTONIC
-        let dmabuf_state = DmabufState::new();
-        let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&display_handle);
-        let xwayland_shell_state = XWaylandShellState::new::<Self>(&display_handle);
-        let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
-        let viewporter_state = ViewporterState::new::<Self>(&display_handle);
-        let single_pixel_buffer_state = SinglePixelBufferState::new::<Self>(&display_handle);
 
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, "seat-0");
@@ -367,52 +402,55 @@ impl NeoDeskComp {
         let shortcuts = ShortcutSet::load_or_default(&shortcuts_path).unwrap_or_default();
 
         Self {
-            loop_handle,
-            loop_signal,
-            start_time: Instant::now(),
-            space: Space::default(),
-            popups: PopupManager::default(),
-            compositor_state,
-            shm_state,
-            xdg_shell_state,
-            layer_shell_state,
-            xdg_decoration_state,
-            fractional_scale_state,
-            data_device_state,
+            compositor_state: CompositorState::new::<Self>(&display_handle),
+            shm_state: ShmState::new::<Self>(&display_handle, vec![]),
+            xdg_shell_state: XdgShellState::new::<Self>(&display_handle),
+            layer_shell_state: WlrLayerShellState::new::<Self>(&display_handle),
+            xdg_decoration_state: XdgDecorationState::new::<Self>(&display_handle),
+            fractional_scale_state: FractionalScaleManagerState::new::<Self>(&display_handle),
+            data_device_state: DataDeviceState::new::<Self>(&display_handle),
             primary_selection_state,
             ext_data_control_state,
             wlr_data_control_state,
-            session_lock_state,
-            idle_notifier_state,
-            idle_inhibit_state,
+            session_lock_state: SessionLockManagerState::new::<Self, _>(&display_handle, |_| true),
+            idle_notifier_state: IdleNotifierState::new(&display_handle, loop_handle.clone()),
+            idle_inhibit_state: IdleInhibitManagerState::new::<Self>(&display_handle),
             idle_inhibitors: Vec::new(),
-            text_input_state,
-            virtual_keyboard_state,
-            pointer_constraints_state,
-            relative_pointer_state,
+            text_input_state: TextInputManagerState::new::<Self>(&display_handle),
+            virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&display_handle, |_| true),
+            pointer_constraints_state: PointerConstraintsState::new::<Self>(&display_handle),
+            relative_pointer_state: RelativePointerManagerState::new::<Self>(&display_handle),
             pointer_gestures_state: PointerGesturesState::new::<Self>(&display_handle),
             keyboard_shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&display_handle),
             content_type_state: ContentTypeState::new::<Self>(&display_handle),
             alpha_modifier_state: AlphaModifierState::new::<Self>(&display_handle),
             protocols: ProtocolState::register(&display_handle),
             effects: EffectsState::load_or_default(),
-            display_handle,
-            cursor_shape_state,
-            xdg_activation_state,
-            presentation_state,
-            dmabuf_state,
+            cursor_shape_state: CursorShapeManagerState::new::<Self>(&display_handle),
+            xdg_activation_state: XdgActivationState::new::<Self>(&display_handle),
+            presentation_state: PresentationState::new::<Self>(&display_handle, 1),
+            dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
-            foreign_toplevel_list_state,
-            xwayland_shell_state,
+            foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
+            xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
             xwayland_display: None,
             game_mode: GameModeStatus::default(),
-            output_manager_state,
-            viewporter_state,
-            single_pixel_buffer_state,
+            output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
+            viewporter_state: ViewporterState::new::<Self>(&display_handle),
+            single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
+            background_effect_global: crate::blur::register(&display_handle),
+            display_handle,
+            loop_handle,
+            loop_signal,
+            start_time: Instant::now(),
+            space: Space::default(),
+            popups: PopupManager::default(),
             seat_state,
             seat,
             outputs: Vec::new(),
+            dwindle: HashMap::new(),
+            output_globals: HashMap::new(),
             windows: Vec::new(),
             active_workspace: DEFAULT_WORKSPACE.to_owned(),
             next_window_id: 1,
@@ -421,6 +459,8 @@ impl NeoDeskComp {
             lock_surfaces: HashMap::new(),
             pointer_location: Point::from((0.0, 0.0)),
             cursor_status: CursorImageStatus::default_named(),
+            active_grab: None,
+            scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
             shortcuts,
             shortcuts_path,
@@ -443,10 +483,44 @@ impl NeoDeskComp {
         refresh_mhz: i32,
         scale: f64,
     ) -> Output {
+        self.add_output_with_phys(name, description, width, height, refresh_mhz, scale, (0, 0))
+    }
+
+    /// Register an output including its EDID physical panel dimensions in millimeters (`(w_mm, h_mm)`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_output_with_phys(
+        &mut self,
+        name: &str,
+        description: &str,
+        width: i32,
+        height: i32,
+        refresh_mhz: i32,
+        scale: f64,
+        phys_mm: (i32, i32),
+    ) -> Output {
+        let output = Self::new_output_object(name, description, width, height, refresh_mhz, scale, phys_mm);
+        self.register_output(&output);
+        output
+    }
+
+    /// Build an [`Output`] with its mode, scale and physical size, WITHOUT advertising it to clients: a display is
+    /// only announced once its modeset has succeeded ([`Self::register_output`]), so a connector that cannot be lit
+    /// never appears to apps as a phantom monitor.
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn new_output_object(
+        name: &str,
+        description: &str,
+        width: i32,
+        height: i32,
+        refresh_mhz: i32,
+        scale: f64,
+        phys_mm: (i32, i32),
+    ) -> Output {
         let output = Output::new(
             name.to_owned(),
             PhysicalProperties {
-                size: (0, 0).into(),
+                size: phys_mm.into(),
                 subpixel: Subpixel::Unknown,
                 make: "NeoDesk".to_owned(),
                 model: description.to_owned(),
@@ -456,20 +530,48 @@ impl NeoDeskComp {
         let scale_val = if scale > 0.0 { Scale::Fractional(scale) } else { Scale::Integer(1) };
         output.change_current_state(Some(mode), Some(Transform::Normal), Some(scale_val), Some((0, 0).into()));
         output.set_preferred(mode);
-        let _global = output.create_global::<Self>(&self.display_handle);
-        self.outputs.push(output.clone());
-        self.relayout_outputs();
-        self.protocols.notify_outputs_changed(&self.outputs);
-        self.needs_redraw = true;
         output
     }
 
-    /// Remove a disconnected output (e.g. HDMI/USB-C monitor hot-unplug) and reflow remaining outputs.
+    /// Advertise `output`'s `wl_output` global, add it to the layout and notify output-management clients.
+    pub fn register_output(&mut self, output: &Output) {
+        let name = output.name();
+        if self.outputs.iter().any(|o| o.name() == name) {
+            self.remove_output(&name); // a stale entry of the same connector never stays next to the new one
+        }
+        let was_empty = self.outputs.is_empty();
+        let global = output.create_global::<Self>(&self.display_handle);
+        self.output_globals.insert(name, global);
+        self.outputs.push(output.clone());
+        self.relayout_outputs();
+        if was_empty && let Some(geo) = self.space.output_geometry(output) {
+            self.pointer_location = Point::from((
+                f64::from(geo.loc.x) + f64::from(geo.size.w) * 0.5,
+                f64::from(geo.loc.y) + f64::from(geo.size.h) * 0.5,
+            ));
+        }
+        self.protocols.notify_outputs_changed(&self.outputs);
+        self.needs_redraw = true;
+    }
+
+    /// Remove a disconnected output (e.g. HDMI/USB-C monitor hot-unplug): withdraw its `wl_output` global, close
+    /// the layer surfaces that lived on it (their clients recreate them on a remaining output) and reflow.
     pub fn remove_output(&mut self, name: &str) -> bool {
         let Some(pos) = self.outputs.iter().position(|o| o.name() == name) else {
             return false;
         };
         let output = self.outputs.remove(pos);
+        let orphaned: Vec<smithay::desktop::LayerSurface> = {
+            let map = layer_map_for_output(&output);
+            map.layers().cloned().collect()
+        };
+        for layer in orphaned {
+            layer_map_for_output(&output).unmap_layer(&layer);
+            layer.layer_surface().send_close();
+        }
+        if let Some(global) = self.output_globals.remove(name) {
+            self.display_handle.remove_global::<Self>(global);
+        }
         self.space.unmap_output(&output);
         self.lock_surfaces.remove(name);
         self.relayout_outputs();
@@ -542,12 +644,11 @@ impl NeoDeskComp {
         self.next_window_id = self.next_window_id.saturating_add(1);
         let rank = self.bump_focus_rank();
         let address = format!("0x{id:x}");
-        let stable_id = format!("neodesk-win-{id}");
         let workspace = self.active_workspace.clone();
         let mut managed = ManagedWindow {
             id,
             address: address.clone(),
-            stable_id,
+            stable_id: String::new(),
             window: window.clone(),
             workspace,
             minimised: false,
@@ -556,9 +657,12 @@ impl NeoDeskComp {
             focus_rank: rank,
             initial_class: String::new(),
             foreign_handle: None,
+            last_frame: None,
         };
         managed.initial_class = managed.app_id();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
+        // Capture looks windows up by the foreign-toplevel identifier, so the IPC stable id must be that value.
+        managed.stable_id = handle.identifier();
         managed.foreign_handle = Some(handle);
         self.windows.push(managed);
         self.space.map_element(window, (0, 0), true);
@@ -753,9 +857,18 @@ impl NeoDeskComp {
     #[must_use]
     pub fn wire_window_for(&self, m: &ManagedWindow) -> WireWindow {
         let pid = self.client_pid_for(m);
-        let bbox = self.space.element_bbox(&m.window);
+        let frame = self.space.element_geometry(&m.window).or(m.last_frame);
         let monitor = self.outputs.first().map_or_default(Output::name);
-        m.to_wire(pid, monitor, bbox)
+        m.to_wire(pid, monitor, frame)
+    }
+
+    /// Record where every window on screen is, before any of them leaves it.
+    fn remember_frames(&mut self) {
+        for managed in &mut self.windows {
+            if let Some(frame) = self.space.element_geometry(&managed.window) {
+                managed.last_frame = Some(frame);
+            }
+        }
     }
 
     /// Snapshot all active and occupied workspaces sorted numerically (active workspace always included).
@@ -841,7 +954,12 @@ impl NeoDeskComp {
         let rank = self.bump_focus_rank();
         self.windows[idx].focus_rank = rank;
         let window = self.windows[idx].window.clone();
-        self.space.map_element(window.clone(), (0, 0), true);
+        if self.space.element_location(&window).is_some() {
+            self.space.raise_element(&window, true);
+        } else {
+            let back = self.windows[idx].last_frame.map_or_else(Point::default, |frame| frame.loc);
+            self.space.map_element(window.clone(), back, true);
+        }
         self.relayout_workspace();
         let wire = self.wire_window_for(&self.windows[idx]);
         if !self.is_locked()
@@ -866,6 +984,7 @@ impl NeoDeskComp {
             return false;
         };
         if !self.windows[idx].minimised {
+            self.remember_frames();
             self.windows[idx].minimised = true;
             self.space.unmap_elem(&self.windows[idx].window);
             self.relayout_workspace();
@@ -901,13 +1020,15 @@ impl NeoDeskComp {
         if self.active_workspace == workspace {
             return;
         }
+        self.remember_frames();
         let old_num = self.active_workspace.parse::<i64>().unwrap_or(1);
         let new_num = workspace.parse::<i64>().unwrap_or(1);
         workspace.clone_into(&mut self.active_workspace);
         self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
         for m in &self.windows {
             if !m.minimised && m.workspace == self.active_workspace {
-                self.space.map_element(m.window.clone(), (0, 0), false);
+                // Floating windows come back where they were; tiled ones are placed by the relayout below.
+                self.space.map_element(m.window.clone(), m.last_frame.map_or_else(Point::default, |f| f.loc), false);
             } else {
                 self.space.unmap_elem(&m.window);
             }
@@ -923,10 +1044,12 @@ impl NeoDeskComp {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
+        self.remember_frames();
         workspace.clone_into(&mut self.windows[idx].workspace);
         self.windows[idx].minimised = false;
         if workspace == self.active_workspace {
-            self.space.map_element(self.windows[idx].window.clone(), (0, 0), false);
+            let back = self.windows[idx].last_frame.map_or_else(Point::default, |frame| frame.loc);
+            self.space.map_element(self.windows[idx].window.clone(), back, false);
         } else {
             self.space.unmap_elem(&self.windows[idx].window);
         }
@@ -950,41 +1073,138 @@ impl NeoDeskComp {
     /// Tile all non-minimised, non-floating windows on the active workspace inside [`Self::usable_work_area`].
     pub fn relayout_workspace(&mut self) {
         let area = self.usable_work_area();
-        let visible: Vec<usize> = self
+        let workspace = self.active_workspace.clone();
+        let tiled: Vec<String> = self
             .windows
             .iter()
-            .enumerate()
-            .filter(|(_, m)| !m.minimised && m.workspace == self.active_workspace)
-            .map(|(i, _)| i)
+            .filter(|m| !m.minimised && !m.floating && !m.fullscreen && m.workspace == workspace)
+            .map(|m| m.address.clone())
             .collect();
-        if visible.is_empty() {
-            return;
-        }
-        let count = i32::try_from(visible.len()).unwrap_or(1).max(1);
-        let total_gap = TILE_GAP_PX * (count + 1);
-        let tile_w = ((area.size.w - total_gap) / count).max(120);
-        let tile_h = (area.size.h - TILE_GAP_PX * 2).max(120);
-        for (slot, idx) in visible.into_iter().enumerate() {
-            let slot_i32 = i32::try_from(slot).unwrap_or(0);
-            let managed = &self.windows[idx];
-            let (loc, size) = if managed.fullscreen {
-                let out_size =
-                    self.outputs.first().and_then(|o| self.space.output_geometry(o)).map_or(area.size, |g| g.size);
-                (Point::from((0, 0)), out_size)
+        let focused = self
+            .windows
+            .iter()
+            .filter(|m| tiled.contains(&m.address))
+            .max_by_key(|m| m.focus_rank)
+            .map(|m| m.address.clone());
+        let tree = self.dwindle.entry(workspace.clone()).or_default();
+        let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area);
+        let output_rect = self.outputs.first().and_then(|o| self.space.output_geometry(o)).unwrap_or(area);
+        for managed in self.windows.iter().filter(|m| !m.minimised && m.workspace == workspace) {
+            let placed = if managed.fullscreen {
+                Some((output_rect, false))
             } else {
-                let x = area.loc.x + TILE_GAP_PX + slot_i32 * (tile_w + TILE_GAP_PX);
-                let y = area.loc.y + TILE_GAP_PX;
-                (Point::from((x, y)), Size::from((tile_w, tile_h)))
+                cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             };
-            self.space.map_element(managed.window.clone(), loc, false);
+            let Some((rect, tiled_state)) = placed else {
+                if let Some(toplevel) = managed.window.toplevel() {
+                    // Floating windows keep their own size and draw their own shadow, as under Hyprland.
+                    toplevel.with_pending_state(|state| {
+                        for edge in TILED_STATES {
+                            state.states.unset(edge);
+                        }
+                    });
+                    toplevel.send_pending_configure();
+                }
+                continue;
+            };
+            // The window's visible content (its geometry, not its CSD shadow) goes exactly into the cell: a space
+            // location is where the geometry starts (Smithay subtracts the shadow offset when it renders).
+            self.space.map_element(managed.window.clone(), rect.loc, false);
             if let Some(toplevel) = managed.window.toplevel() {
                 toplevel.with_pending_state(|state| {
-                    state.size = Some(size);
+                    state.size = Some(rect.size);
+                    for edge in TILED_STATES {
+                        if tiled_state {
+                            state.states.set(edge);
+                        } else {
+                            state.states.unset(edge);
+                        }
+                    }
                 });
                 toplevel.send_pending_configure();
             }
         }
         self.needs_redraw = true;
+    }
+
+    /// Begin an interactive move or resize grab on the window identified by `address`.
+    pub fn begin_window_grab(&mut self, address: &str, mode: GrabMode) -> bool {
+        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+            return false;
+        };
+        if self.windows[idx].fullscreen {
+            return false;
+        }
+        self.windows[idx].floating = true;
+        let window = self.windows[idx].window.clone();
+        let initial_loc = self.space.element_location(&window).unwrap_or_else(|| Point::from((0, 0)));
+        let initial_size = self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size);
+        self.active_grab = Some(WindowGrab {
+            address: address.to_owned(),
+            mode,
+            start_pointer: self.pointer_location,
+            initial_loc,
+            initial_size,
+        });
+        self.space.raise_element(&window, true);
+        true
+    }
+
+    /// Apply the current pointer position to any active interactive window move/resize grab.
+    pub fn update_window_grab(&mut self) {
+        let Some(grab) = self.active_grab.clone() else {
+            return;
+        };
+        #[allow(clippy::cast_possible_truncation)] // logical pointer delta fits in i32
+        let dx = (self.pointer_location.x - grab.start_pointer.x).round() as i32;
+        #[allow(clippy::cast_possible_truncation)] // logical pointer delta fits in i32
+        let dy = (self.pointer_location.y - grab.start_pointer.y).round() as i32;
+        let Some(managed) = self.windows.iter().find(|w| w.address == grab.address) else {
+            self.active_grab = None;
+            return;
+        };
+        let window = managed.window.clone();
+        match grab.mode {
+            GrabMode::Move => {
+                let next_loc = Point::from((grab.initial_loc.x + dx, grab.initial_loc.y + dy));
+                self.space.map_element(window, next_loc, false);
+            }
+            GrabMode::Resize { top, bottom, left, right } => {
+                let mut x = grab.initial_loc.x;
+                let mut y = grab.initial_loc.y;
+                let mut w = grab.initial_size.w;
+                let mut h = grab.initial_size.h;
+                if right {
+                    w = (grab.initial_size.w + dx).max(160);
+                }
+                if left {
+                    let next_w = (grab.initial_size.w - dx).max(160);
+                    x = grab.initial_loc.x + (grab.initial_size.w - next_w);
+                    w = next_w;
+                }
+                if bottom {
+                    h = (grab.initial_size.h + dy).max(120);
+                }
+                if top {
+                    let next_h = (grab.initial_size.h - dy).max(120);
+                    y = grab.initial_loc.y + (grab.initial_size.h - next_h);
+                    h = next_h;
+                }
+                self.space.map_element(window.clone(), Point::from((x, y)), false);
+                if let Some(toplevel) = window.toplevel() {
+                    toplevel.with_pending_state(|s| {
+                        s.size = Some(Size::from((w, h)));
+                    });
+                    toplevel.send_pending_configure();
+                }
+            }
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Finish any active interactive window grab.
+    pub fn end_window_grab(&mut self) {
+        self.active_grab = None;
     }
 
     /// Focus the most recently focused visible window on the active workspace (or clear focus if none).
@@ -1033,10 +1253,12 @@ impl NeoDeskComp {
         if self.is_locked() {
             return false; // never execute desktop shortcuts while locked
         }
-        let Some(action) = self.shortcuts.match_input(modifiers, keysym_name, is_release).map(|s| s.action.clone())
+        let Some((id, action)) =
+            self.shortcuts.match_input(modifiers, keysym_name, is_release).map(|s| (s.id.clone(), s.action.clone()))
         else {
             return false;
         };
+        crate::log_line(&format!("shortcut {id}: {}", action.to_spec()));
         self.execute_action(&action);
         true
     }
@@ -1087,8 +1309,55 @@ impl NeoDeskComp {
                 self.should_quit = true;
                 self.loop_signal.stop();
             }
+            Action::Scratchpad { app_id, command } => self.toggle_scratchpad(app_id, command),
             Action::Command(argv) => self.spawn_client(argv),
         }
+    }
+
+    /// Show or hide the drop-down overlay window whose `app_id` is `app_id`, starting `command` if none exists.
+    pub fn toggle_scratchpad(&mut self, app_id: &str, command: &[String]) {
+        self.scratchpad_apps.insert(app_id.to_owned());
+        let Some(idx) = self.windows.iter().position(|w| w.app_id() == app_id) else {
+            self.spawn_client(command);
+            return;
+        };
+        let address = self.windows[idx].address.clone();
+        let showing = !self.windows[idx].minimised && self.windows[idx].workspace == self.active_workspace;
+        if showing {
+            self.remember_frames();
+            self.windows[idx].workspace = format!("{SCRATCHPAD_PREFIX}{app_id}");
+            self.space.unmap_elem(&self.windows[idx].window);
+            self.focus_top_on_active_workspace();
+        } else {
+            self.windows[idx].minimised = false;
+            self.windows[idx].workspace.clone_from(&self.active_workspace);
+            self.center_floating(&address);
+            self.focus_window_by_address(&address);
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Float the window at `address` and centre it in the usable work area at its current (or a default) size.
+    pub fn center_floating(&mut self, address: &str) {
+        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
+            return;
+        };
+        self.windows[idx].floating = true;
+        let area = self.usable_work_area();
+        let window = self.windows[idx].window.clone();
+        let size = window.geometry().size;
+        #[allow(clippy::cast_possible_truncation)] // fraction of a logical work area fits in i32
+        let fallback = Size::from((
+            (f64::from(area.size.w) * SCRATCHPAD_FRACTION).round() as i32,
+            (f64::from(area.size.h) * SCRATCHPAD_FRACTION).round() as i32,
+        ));
+        let size = if size.w > 0 && size.h > 0 { size } else { fallback };
+        let loc = Point::from((
+            area.loc.x + (area.size.w - size.w).max(0) / 2,
+            area.loc.y + (area.size.h - size.h).max(0) / 2,
+        ));
+        self.space.map_element(window, loc, true);
+        self.needs_redraw = true;
     }
 
     /// Cycle focus horizontally/vertically across visible windows on the active workspace.
@@ -1151,12 +1420,16 @@ impl NeoDeskComp {
 
     /// Refresh initial class and `ext-foreign-toplevel-list-v1` metadata when a client updates title/`app_id`.
     pub fn refresh_window_metadata(&mut self, surface: &WlSurface) {
+        let mut newly_classed_scratchpad: Option<String> = None;
         for managed in &mut self.windows {
             if managed.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()) {
                 let app_id = managed.app_id();
                 let title = managed.title();
                 if managed.initial_class.is_empty() {
                     managed.initial_class.clone_from(&app_id);
+                    if self.scratchpad_apps.contains(&app_id) {
+                        newly_classed_scratchpad = Some(managed.address.clone());
+                    }
                 }
                 if let Some(handle) = &managed.foreign_handle {
                     handle.send_title(&title);
@@ -1165,6 +1438,10 @@ impl NeoDeskComp {
                 }
                 break;
             }
+        }
+        if let Some(address) = newly_classed_scratchpad {
+            self.center_floating(&address);
+            self.relayout_workspace();
         }
     }
 

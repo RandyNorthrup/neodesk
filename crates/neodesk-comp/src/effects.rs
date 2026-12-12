@@ -66,6 +66,8 @@ pub struct EffectsState {
     pub backdrop_rgb8: [u8; 3],
     /// Theme accent RGBA (`accent` token for active borders & focus highlights).
     pub accent_rgba: [f32; 4],
+    /// Theme light RGBA (`light` token: the far end of the focused window's border gradient).
+    pub light_rgba: [f32; 4],
     /// Frosted-glass blur radius in logical pixels (`10..=48`).
     pub glass_blur_px: u32,
     /// Frosted-glass surface opacity (`0.88..=1.0`).
@@ -95,14 +97,15 @@ impl EffectsState {
     #[must_use]
     pub fn from_config(cfg: &Config) -> Self {
         let theme = model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("sand")).ok();
-        let (backdrop_rgba, bg_bytes, accent_rgba) = theme
-            .map_or((DEFAULT_BACKDROP, [17, 14, 10], [0.804, 0.671, 0.494, 1.0]), |t| {
-                (rgb_to_rgba_f32(t.bg), [t.bg.r, t.bg.g, t.bg.b], rgb_to_rgba_f32(t.accent))
+        let (backdrop_rgba, bg_bytes, accent_rgba, light_rgba) = theme
+            .map_or((DEFAULT_BACKDROP, [17, 14, 10], [0.804, 0.671, 0.494, 1.0], [0.878, 0.749, 0.722, 1.0]), |t| {
+                (rgb_to_rgba_f32(t.bg), [t.bg.r, t.bg.g, t.bg.b], rgb_to_rgba_f32(t.accent), rgb_to_rgba_f32(t.light))
             });
         Self {
             backdrop_rgba,
             backdrop_rgb8: bg_bytes,
             accent_rgba,
+            light_rgba,
             glass_blur_px: u32::try_from(cfg.appearance.glass_blur).unwrap_or(22),
             glass_opacity: cfg.appearance.glass_opacity,
             corner_radius_px: u32::try_from(cfg.appearance.corner_radius).unwrap_or(24),

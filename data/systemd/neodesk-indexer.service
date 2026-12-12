@@ -1,6 +1,7 @@
 [Unit]
 Description=NeoDesk file index (live file and folder names for the launcher)
 Documentation=https://github.com/RandyNorthrup/neodesk
+ConditionUser=!@system
 
 [Service]
 ExecStart=/usr/bin/neodesk indexer serve
