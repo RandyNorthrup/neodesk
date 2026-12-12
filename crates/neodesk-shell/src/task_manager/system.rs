@@ -19,6 +19,8 @@ use nix::unistd::{Pid, SysconfVar, sysconf};
 pub const HISTORY_LEN: usize = 60;
 /// Maximum unit name length accepted by `systemctl` / `neodesk-helper service`.
 const MAX_UNIT_LEN: usize = 128;
+/// Timeout for the systemctl unit listing.
+const LIST_UNITS_TIMEOUT: Duration = Duration::from_secs(5);
 /// Systemd binary path (no PATH lookup or shell).
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
 /// Renice binary path (no PATH lookup or shell).
@@ -1023,7 +1025,7 @@ pub fn list_services(scope: ServiceScope) -> Vec<ServiceUnit> {
             .into_iter()
             .map(str::to_owned),
     );
-    let Ok(out) = process::run(&argv, Duration::from_secs(5)) else { return Vec::new() };
+    let Ok(out) = process::run(&argv, LIST_UNITS_TIMEOUT) else { return Vec::new() };
     parse_systemctl_units(&out.stdout, scope)
 }
 
