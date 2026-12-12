@@ -21,6 +21,8 @@ use crate::model::{
 const DEFAULT_WIDTH: i32 = 760;
 const DEFAULT_HEIGHT: i32 = 540;
 const TOTAL_STEPS: usize = 6;
+/// How often the window polls the mandatory-component install status.
+const STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 const CSS: &str = r"
 window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #140c0f 75%); color: #f5e0dc; }
@@ -468,7 +470,7 @@ fn build_step_components() -> gtk::Box {
         let status_done = status_ref.clone();
         let btn_done = btn_ref.clone();
         let refresh_done = refresh.clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(120), move || match rx.try_recv() {
+        glib::timeout_add_local(STATUS_POLL, move || match rx.try_recv() {
             Ok(Ok(())) => {
                 refresh_done();
                 glib::ControlFlow::Break
