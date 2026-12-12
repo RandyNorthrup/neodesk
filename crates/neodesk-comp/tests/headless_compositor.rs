@@ -544,6 +544,12 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for CaptureClient {
             state.handles.push((String::new(), toplevel));
         }
     }
+
+    // `toplevel` creates a handle object, and wayland-client needs its type and user data up front.
+    wayland_client::event_created_child!(CaptureClient, ExtForeignToplevelListV1, [
+        wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::EVT_TOPLEVEL_OPCODE
+            => (ExtForeignToplevelHandleV1, ()),
+    ]);
 }
 
 impl Dispatch<ExtForeignToplevelHandleV1, ()> for CaptureClient {
