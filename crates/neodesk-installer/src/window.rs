@@ -39,6 +39,8 @@ pub const SHEET_WIDTH_PX: i32 = 920;
 /// Centred glass sheet default height (matches Settings' floating overlay scale).
 pub const SHEET_HEIGHT_PX: i32 = 640;
 const SHEET_MIN_W: i32 = 340;
+/// How often the window polls install progress updates.
+const PROGRESS_POLL: Duration = Duration::from_millis(80);
 const SHEET_MIN_H: i32 = 340;
 const ALL_EDGES: [Edge; 4] = [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom];
 
@@ -1229,7 +1231,7 @@ fn begin_install_now(state: &Rc<InstallerState>) {
     *state.worker_tx.borrow_mut() = Some(tx);
 
     let st_poll = Rc::clone(state);
-    glib::timeout_add_local(Duration::from_millis(80), move || {
+    glib::timeout_add_local(PROGRESS_POLL, move || {
         while let Ok(prog) = rx.try_recv() {
             st_poll.progress_bar.set_fraction(prog.fraction);
             st_poll.progress_lbl.set_label(&prog.status);
