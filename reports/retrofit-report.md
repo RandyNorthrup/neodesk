@@ -103,12 +103,52 @@ naming the FFI surface, so nothing changed. Sanitizers are not wired: Rust ASan/
 nightly toolchain with `-Zsanitizer`, this repo pins stable, and adding a nightly CI job is an
 owner decision — recorded under Not done, not silently skipped.
 
+PHASE 8 documentation — every `just` command the README documents exists with the documented
+meaning (`bench-os`, `iso`, `package`, `quality`, `repo`, `rust`, `setup`, `test-red`), the
+install commands name files that exist, and nothing the retrofit changed is documented
+differently. Install commands themselves were not executed here (they change the desktop).
+`CHANGELOG.md` gained a retrofit entry under Unreleased. `PLAN.md`'s JSON ledger was left
+untouched (it is machine-managed evidence, and no new requirement was created). `AGENTS.md`
+already carries the scan-and-reuse and red-drill rules. Final gate run: Ruff format and check,
+mypy strict, vulture, `cargo fmt --check`, workspace clippy `-D warnings` and `cargo check` all
+pass.
+
+## Compliance checklist
+
+- PASS — Formatter clean, whole tree (Ruff 261 files; `cargo fmt --check`)
+- PASS — Linter clean at max strictness, warnings as errors (Ruff `ALL`; clippy pedantic `-D warnings`)
+- PASS — Type checker clean at strict (mypy strict plus extras, 261 files; Rust compiler)
+- PASS — No dead code, verified (vulture proved live by drill; deptry; compiler dead-code)
+- DEFERRED — No unused Cargo dependencies: `cargo-machete` not installed. Host: `cargo machete`
+- PASS — No magic numbers outside the idiomatic allowlist (Phase 6; kept literals listed there)
+- PASS — No commented-out legacy code (Ruff `ERA001`; manual Rust scan)
+- PASS — No silent fallbacks or placeholder production code (no TODO/FIXME/todo! found; hits are UI placeholder text and the theme-template feature)
+- PASS — No unjustified Any / ignore / suppression (Phase 4 inventory; every suppression coded and reasoned)
+- PASS — Secret scan clean over reachable history (gitleaks, all commits including the retrofit's)
+- PASS — Dependency audit clean (osv-scanner both lockfiles; pip-audit with hashes; documented osv filters stand)
+- PASS — Lockfiles committed; CI installs in locked mode (`uv.lock`, `Cargo.lock`, `--locked` throughout)
+- PASS — CI actions pinned to SHAs, least-privilege permissions, zizmor clean
+- DEFERRED — Sanitizers wired and passing: needs a nightly `-Zsanitizer` CI job; owner decision
+- NOT RUN — Tests pass with coverage floor: floor 93 is configured, but the suite cannot execute in this environment (see Debt)
+- PARTIAL — Red drills: the vulture drill was executed here with exact restoration; the maintained set (`just test-red`) cannot execute here
+- PASS — Canonical code enhanced; no parallel implementation (constants reused or added in place; no new modules)
+- PARTIAL — Build succeeds: `cargo check` passes; `uv build` cannot run here (see Not done)
+- DEFERRED — Pre-commit installed: config exists and is correct; hook not installed in this clone. Host: `just setup`
+- PASS — CI runs the same gates as local (same `just` recipes in containers)
+- PASS — README commands verified (existence and meaning; install commands not executed in the sandbox)
+- PASS — CHANGELOG updated
+
 ## Debt
 
 - Test execution (`just test`, `just rust`, `just test-red`, `just build`) is unverified in this
   environment and must be run on the host before the retrofit can be called verified. Owner: whoever
-  lands this branch. Next action: run `just quality-ci` on the host at the Phase 8 checkpoint.
+  lands this branch. Next action: run `just quality-ci` on the host.
 
 ## Not done
 
-- Nothing yet. Later phases append below.
+- Full test suite, red-drill set and package build — blocked here because `packaging/test-scope.sh`
+  cannot create its PID namespace inside the agent sandbox and the sdist trips over sandbox device
+  files. Host: `just quality-ci` and `just build`.
+- Unused Cargo dependency check — `cargo-machete` is not installed. Host: `cargo machete`.
+- Sanitizer CI job (nightly `-Zsanitizer`) — owner decision; the repo pins stable Rust.
+- Pre-commit hook installation in this clone. Host: `just setup`.
