@@ -87,6 +87,8 @@ window.viewer.compact-header headerbar button.edit label { font-size: 0; }
 "#;
 
 const DEFAULT_WIDTH: i32 = 1100;
+/// How long a toast stays visible before it hides itself.
+const TOAST_HIDE_DELAY: std::time::Duration = std::time::Duration::from_millis(2400);
 const DEFAULT_HEIGHT: i32 = 760;
 const TITLE_MAX_CHARS: i32 = 40;
 const BUTTON_SPACING: i32 = 6;
@@ -1370,7 +1372,7 @@ impl ViewerWindow {
         self.toast_label.set_text(msg);
         self.toast_label.set_visible(true);
         let weak = self.me.borrow().clone();
-        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(2400), move || {
+        let id = glib::timeout_add_local_once(TOAST_HIDE_DELAY, move || {
             if let Some(this) = weak.upgrade() {
                 this.toast_timer.borrow_mut().take();
                 this.toast_label.set_visible(false);
