@@ -572,7 +572,7 @@ section! {
         backend: String = s("auto"), Kind::Str(Some(COMPOSITOR_BACKENDS)),
             "Compositor that runs the desktop: 'auto' uses the native compositor when its socket is live, else Hyprland";
         gaps_in: i64 = 2, Kind::Int(Some((Limit::Int(0), Limit::Int(16)))),
-            "Gap between neighbouring windows in logical pixels (0 = windows touch)";
+            "Gap between neighbouring windows in logical pixels; 0 lets windows touch";
         gaps_out: i64 = 4, Kind::Int(Some((Limit::Int(0), Limit::Int(32)))),
             "Gap between the windows and the screen edges in logical pixels";
         cursor_theme: String = String::new(), Kind::Str(None),

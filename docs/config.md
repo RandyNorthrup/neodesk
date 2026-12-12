@@ -150,6 +150,22 @@ Dual-pane native File Explorer (`neodesk-explorer.service`). All settings hot-re
 
 Captures save to `$XDG_PICTURES_DIR/Screenshots` (owner-only permissions) and copy to the Wayland clipboard.
 
+### `[compositor]`
+
+NeoDesk's own tiling compositor (`neodesk-comp`). Every window tiles; no window floats. Settings → Appearance → Windows
+edits these keys.
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `backend` | `"auto"` | `auto`, `native`, `hyprland` | Compositor NeoDesk's programs talk to: `auto` uses `neodesk-comp` when its socket is live, else Hyprland; read by each program when it starts |
+| `gaps_in` | `2` | `0` to `16` | Gap between neighbouring windows in logical pixels (`0` lets windows touch) |
+| `gaps_out` | `4` | `0` to `32` | Gap between the windows and the screen edges in logical pixels |
+| `cursor_theme` | `""` | cursor theme name | Mouse cursor theme (empty: the system cursor theme) |
+| `cursor_size` | `24` | `12` to `128` | Mouse cursor size in pixels |
+| `game_mode` | `false` | `true`, `false` | Starts with Game Mode on; Game Mode holds off idle dimming, locking and sleep |
+
+`neodesk-comp` reads the gaps, the cursor and Game Mode when it starts: a change applies after the compositor restarts.
+
 ---
 
 ## Companion Config & State Files
