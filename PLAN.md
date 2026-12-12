@@ -3281,9 +3281,9 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     {
       "id": "AC-MON-4",
       "requirement": "REQ-MULTIMONITOR",
-      "given": "Monitor B set to mirror monitor A",
-      "when": "Both are on, then mirroring is turned off",
-      "then": "B shows A's picture scaled to fit with its aspect ratio kept and shows no workspace of its own; with mirroring off, B shows its own workspace again",
+      "given": "Any monitor set to mirror any other: one source mirrored to several monitors, and separate mirror pairs at once (owner, 2026-12-12)",
+      "when": "They are on; mirroring is turned off; a monitor is asked to mirror itself, to close a cycle, or to leave no monitor showing a workspace",
+      "then": "Each mirror shows its source's picture scaled to fit with its aspect ratio kept, at its own refresh rate, and shows no workspace of its own; a mirror of a mirror shows the original source; with mirroring off a monitor shows its own workspace again; the refused requests fail with a message naming why and change nothing",
       "checks": [
         "behavior",
         "red"
@@ -4892,7 +4892,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-PY-REMOVAL",
-      "purpose": "Python out of the OS (owner, 2026-12-11): src/neodesk deleted, neodesk-core owns the theme assets, the CLI's python3 fallback gone, install.sh parses the release with jq (commit b99938f; reports/python-removal-plan.md). Owed: run every suite on this tree; audit each deleted test for native behaviour it covered (tests/ui/test_shell_dock_windows.py, tests/integration/test_bar_audio.py, tests/integration/test_osd_volume.py, tests/unit/test_helper.py among them) and replace lost coverage with Rust or outside-in tests",
+      "purpose": "Python out of the OS (owner, 2026-12-11): src/neodesk deleted, neodesk-core owns the theme assets, the CLI's python3 fallback gone, install.sh parses the release with jq (commit b99938f; reports/python-removal-plan.md). The deleted-test audit is done (9da9c10). Owed: run the Python suites and the remaining crates on this tree; port the native coverage the deletion lost: the dock UI journeys of tests/ui/test_shell_dock_windows.py (AC-DOCK-11, AC-DOCK-12), the systemd unit checks of tests/unit/test_units.py, the native audio source against real PipeWire from tests/integration/test_bar_audio.py, and the migration cases of tests/unit/test_migrate*.py against the native command (AC-MIG-1, AC-MIG-2)",
       "acceptance": [
         "AC-NATIVE-1"
       ],
@@ -5212,16 +5212,39 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-TOUCH",
-      "purpose": "Native touchscreen support: neodesk-comp has none today (no touch device on its seat and no touch event handling; only touchpad gestures, backend.rs:614); then touch on every NeoDesk surface, edge swipes and the on-screen keyboard (owner, 2026-12-12)",
+      "purpose": "Native touchscreen support (owner, 2026-12-12). Done (3184a16, 232146c, 547bbc1; EV-TOUCH-1): the seat offers wl_touch; down, motion, up, cancel and frame reach the surface under each finger on the monitor the panel belongs to (udev WL_OUTPUT, else EDID size match within 15 %, else the focused monitor); the first finger focuses like a click. New module crates/neodesk-comp/src/touch.rs: matching a touch device to its monitor and delivering touches is a responsibility of its own beside generic input dispatch in backend.rs. Owed: long-press context menus and pinch, edge swipes and momentum (AC-TOUCH-2), the on-screen keyboard (AC-TOUCH-3), rotated panels (touch maps onto the logical monitor as wlroots does; a rotated panel needs a udev calibration matrix today), and the owner's check on his touch display (DP-1)",
       "acceptance": [
         "AC-TOUCH-1",
         "AC-TOUCH-2",
         "AC-TOUCH-3"
       ],
       "depends_on": [],
-      "changes": [],
-      "status": "planned",
-      "evidence": [],
+      "changes": [
+        {
+          "path": "crates/neodesk-comp/src/touch.rs",
+          "action": "create"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/handlers.rs",
+          "action": "modify"
+        }
+      ],
+      "status": "active",
+      "evidence": [
+        "EV-TOUCH-1"
+      ],
       "blocker": null,
       "superseded_by": null
     },
@@ -5257,7 +5280,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-MULTIMONITOR",
-      "purpose": "Per-monitor workspaces and mirroring in neodesk-comp (owner, 2026-12-12). Today one global workspace tiles only into the first output's usable area (state.rs:1091-1097, state.rs:1117), other outputs are only laid out to the right (state.rs:598-611), mirror_of is always None (state.rs:846), and the headless backend has a single output (backend.rs:160)",
+      "purpose": "Per-monitor workspaces and mirroring in neodesk-comp (owner, 2026-12-12). Done (d453655, EV-MON-1): every monitor shows its own workspace, tiles in its own usable area, focus follows clicks and workspace switches, a dragged window joins the monitor it is dropped on, and headless takes --output for more monitors. Owed, in this order: (1) native monitor configuration: Settings > Display reads monitors from the native compositor but applies every change (mode, scale, rotation, on/off, mirroring) to Hyprland's settings (neodesk-shell settings/system/mod.rs:59), and the Backend trait cannot configure a monitor. Design: a ConfigureMonitor IPC request and a Backend::configure_monitor method; Settings applies through the active compositor (Hyprland keeps its settings path); the layout persists per monitor (connector plus EDID identity) in $XDG_STATE_HOME/neodesk/monitors.json, because config.toml's fixed-key schema cannot hold per-monitor tables; (2) turning a monitor off removes it from the layout and withdraws its wl_output while its workspace stays reachable (the unplug path), and turning it on brings it back (AC-MON-3, and the Night Light regression test of 6b392e7); today an output marked off only stops being drawn (drm.rs:1117), so whether the screen really switches off must be checked on hardware; (3) mirroring with the owner's rules (AC-MON-4): a mirror withdraws its wl_output and shows its source scaled to fit, proven headless through screen capture after TASK-SCREENSHOTS; (4) per-output fractional scale (handlers.rs:602 uses the first output's)",
       "acceptance": [
         "AC-MON-1",
         "AC-MON-2",
@@ -5266,9 +5289,32 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-RESP-2"
       ],
       "depends_on": [],
-      "changes": [],
+      "changes": [
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/handlers.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/main.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "action": "modify"
+        }
+      ],
       "status": "active",
-      "evidence": [],
+      "evidence": [
+        "EV-MON-1"
+      ],
       "blocker": null,
       "superseded_by": null
     },
@@ -5615,12 +5661,134 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "green_exit_code": 0
       },
       "reason": "Partial for AC-TILE-2: config validation and the defaults are proven; the 2 * gaps_in spacing between neighbouring windows is not yet tested"
+    },
+    {
+      "id": "EV-MON-1",
+      "acceptance": [
+        "AC-MON-1",
+        "AC-MON-2"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--test",
+        "headless_compositor",
+        "every_monitor_shows_its_own_workspace_and_its_windows_tile_on_it"
+      ],
+      "method": "Run 2026-12-12 at d453655 in the private test session: the real headless compositor with two monitors (1280x800 and --output 1920x1080) and real xdg_toplevel clients; each monitor shows its own workspace, the first is focused, a window tiles on the focused monitor (frame at x 6 and x 1286), switching to the workspace the other monitor shows focuses it without moving anything, and a window moved to the second monitor's workspace tiles beside the other there with no frame crossing x 1280; 1 passed, and all 41 neodesk-comp tests pass",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "sha256": "4ccfe359ee9e29a7748aa19a5b21889fc95e25537618974f885ec7e9165bec59"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "4fd028e1ae50fb024278f5fb0a1095a4332d4dcdc3534fdd01d62a6391a99cbc"
+        },
+        {
+          "path": "crates/neodesk-comp/src/handlers.rs",
+          "sha256": "a291e87c5e5f8d4932b9426b4a6c06a6167791fbbcbc2035c700ddfa2588e15d"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "sha256": "63c1ab90e5d4aba4118a5b8c27d074030a9af631ea3da5e2b1fadf3cc07dc918"
+        },
+        {
+          "path": "crates/neodesk-comp/src/main.rs",
+          "sha256": "0fda17b562c48f84fa61b954aadad690e451d8327303ea2dad6022aed5c6d670"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "disposable git worktree at d453655",
+        "defects": [
+          "usable_area_of without the output's position (the root cause of the owner's black second monitor); the second monitor's window landed at (6, 6) instead of (1286, 6), headless_compositor.rs:596, exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Covers AC-MON-1 and AC-MON-2 on two static monitors; connecting and unplugging at runtime (AC-MON-3) needs runtime output changes"
+    },
+    {
+      "id": "EV-TOUCH-1",
+      "acceptance": [
+        "AC-TOUCH-1"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--lib",
+        "touch"
+      ],
+      "method": "Run 2026-12-12 at 547bbc1 in the private test session: unit tests of the device-to-monitor rules (size match, connected and stale WL_OUTPUT hints, no size, no close match, monitors without EDID sizes), and an end-to-end test that drives the real compositor state with libinput-style touches while a real Wayland client on a second monitor (the touch display, x 1280) receives down at (13.2, 4.8) on its own window, motion to (32.4, 15.6), up and frames, with focus on the laptop panel when the finger comes down; 4 passed, all 45 neodesk-comp tests pass, clippy -D warnings and rustfmt clean",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/src/touch.rs",
+          "sha256": "d3f3b7addcf353fe76460158a0d2c8377e85fa17c3309a552b52abcd5b1583b6"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "7777b806102d04df122e2704e56239783a43f5fb40ef168c53a01da29a0c6a75"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "sha256": "76444e1030cc93c0828638b3d82c459bc2d604cf2a7b79fae995e66845d46568"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "sha256": "fcb0b75ae2e833cc0277ef0a4b34bbb0d2d2441f23824a80ca7468f0b9ee5f93"
+        },
+        {
+          "path": "crates/neodesk-comp/src/handlers.rs",
+          "sha256": "f04bce762e40d9b8252da991632cfa7db613e50e674d30fc4aba37f7a8860d4b"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "disposable git worktree at 547bbc1",
+        "defects": [
+          "device-to-monitor matching given no monitors, so a touch falls back to the focused laptop panel; the window received nothing: 'no complete touch sequence within 10s: []', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Partial for AC-TOUCH-1: tap, drag and lift reach the right window on the right monitor; long-press menus, pinch, other scales and NeoDesk's own surfaces are not yet tested; the real touch display is not yet checked"
     }
   ],
   "checkpoint": {
     "updated": "2026-12-12",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "c71c5b9",
+    "code_state": "9da9c10",
     "verified_tasks": [
       "TASK-THEME-PROOF"
     ],
@@ -5629,7 +5797,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
       "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
     ],
-    "next_safe_action": "Audit the deleted Python tests for lost native coverage and run the remaining crates and the Python suites one at a time (TASK-PY-REMOVAL); then answer screencopy on every backend (TASK-SCREENSHOTS)"
+    "next_safe_action": "Read reports/handover-2026-12-12.md first. The owner commits PLAN.md and PROJECT_BRIEF.md and installs the test package target/pkgbuild/neodesk-0.1.0-1-x86_64.pkg.tar.zst (built from 547bbc1; commands and rollback in the handover); then check per-monitor workspaces on DP-4, touch on DP-1 and Night Light live (webcam frame, compositor journal) and record it; then native monitor configuration for TASK-MULTIMONITOR (design in its purpose)"
   }
 }
 ```
