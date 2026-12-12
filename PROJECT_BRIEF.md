@@ -44,6 +44,7 @@
     design is agreed with the owner before it is built;
   - **native desktop apps, portals & enterprise diagnostics** (owner, 2026-12-06/07: "all of it get started", with performance and resource preservation as a top priority): **Image & PDF Preview** with inline markup/crop/share (`neodesk-view`), **Camera & Photo Booth** (`neodesk-camera`), **Media Player** (`neodesk-player`), **Text & Codepad Editor** (`neodesk-edit`), **Frosted-Glass PTY Terminal** (`neodesk-terminal`), **Notes** (`neodesk-notes`), **Calculator** (`neodesk-calculator`), **App Store** (`neodesk-store`), **First-Run Setup Wizard** (`neodesk-setup`), full **XDG Desktop Portals** (`FileChooser`, `Settings` v2, `Inhibit` v3, `Screenshot` v2), **event-driven `inotify` mic/camera privacy indicators**, **solar Night Light** & **DDC/CI external monitor brightness**, **File Explorer AQS search & virtual archive inspection**, on-demand **Disks/SMART/Snapshots** and **Security/Firewall posture**, and **Accessibility** screen magnifier + Sticky/Slow/Bounce keys — all engineered for ~0% idle CPU and minimal RSS;
   - **OS-Wide Performance & Benchmarking Mandate (owner, 2026-12-08 — no exceptions):** Every component, process, service, click, drag, drop, transition, compositor frame, file operation, boot phase, and gaming workload (1%/0.1% frame-time lows, input-to-photon latency, idle CPU/RSS) must be continuously measured, benchmarked, and dialed to peak production efficiency so NeoDesk OS beats every competing desktop and gaming OS across the board.
+  - **Tiling window management (owner, 2026-12-11):** every window tiles in the dwindle tree of NeoDesk's own Smithay compositor (`neodesk-comp`, owner pivot 2026-12-07); no window floats ever — snaps, the scratchpad and pointer drags reorder tiles instead of floating, and window gaps are small and user-configurable.
   - one config file for all of it.
 - **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
   - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);
@@ -55,7 +56,7 @@
   - v0.1.0 installs from its PKGBUILD on a clean Arch + Hyprland machine by following only the README;
   - the prototype launcher is removed from the owner's machine and Super+Space/F4 run NeoDesk;
   - every quality gate passes in CI on the release tag.
-- **Non-goals:** writing a compositor (Hyprland stays); redesigning any existing component: NeoDesk recreates what
+- **Non-goals:** a floating window manager (every window tiles, see Tiling window management above; Hyprland remains only as the legacy fallback session while `neodesk-comp` is certified); redesigning any existing component: NeoDesk recreates what
   the owner built, same look and behaviour, and changes it only when he asks; Firefox support in v0.1.0; non-Arch distributions and non-Hyprland compositors being tested or
   promised in v0.1.0; light themes (except File Explorer's own light palette, owner 2026-11-23); Shift+click
   quick-action menus on dock
