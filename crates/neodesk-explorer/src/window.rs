@@ -52,6 +52,8 @@ use crate::tab::{self, Layout, Tab};
 const COPIED_FILES: &str = "x-special/gnome-copied-files";
 const URI_LIST: &str = "text/uri-list";
 const CLIPBOARD_LIMIT: usize = 4 * 1024 * 1024;
+/// How often the window polls an archive worker thread for its result.
+const ARCHIVE_POLL: std::time::Duration = std::time::Duration::from_millis(60);
 const TAB_KEYS: u32 = 9;
 const DEFAULT_WIDTH: i32 = 1100;
 const DEFAULT_HEIGHT: i32 = 700;
@@ -2528,7 +2530,7 @@ impl Window {
         });
         let weak = self.me.borrow().clone();
         let target_tab = Rc::downgrade(&tab);
-        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+        glib::timeout_add_local(ARCHIVE_POLL, move || {
             let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
             if let Some(window) = weak.upgrade() {
                 match result {
@@ -2562,7 +2564,7 @@ impl Window {
         });
         let weak = self.me.borrow().clone();
         let target_tab = Rc::downgrade(&tab);
-        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+        glib::timeout_add_local(ARCHIVE_POLL, move || {
             let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
             if let Some(window) = weak.upgrade() {
                 match result {
@@ -2594,7 +2596,7 @@ impl Window {
             let _ = tx.send(archive::list_entries(&archive_path));
         });
         let weak = self.me.borrow().clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+        glib::timeout_add_local(ARCHIVE_POLL, move || {
             let Ok(result) = rx.try_recv() else { return glib::ControlFlow::Continue };
             if let Some(window) = weak.upgrade() {
                 match result {
