@@ -25,6 +25,11 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
     ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
 };
 
+/// How long to wait for the capture session to report its buffer size.
+const SESSION_WAIT: Duration = Duration::from_secs(3);
+/// How long to wait for a captured frame to arrive.
+const FRAME_WAIT: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -309,7 +314,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .ok_or("compositor has no image-copy capture manager global")?
         .create_session(&source, CaptureOptions::empty(), &qh, ());
-    let ok = wait(&conn, &mut queue, &mut state, Duration::from_secs(3), |s| s.session_done || s.session_stopped);
+    let ok = wait(&conn, &mut queue, &mut state, SESSION_WAIT, |s| s.session_done || s.session_stopped);
     eprintln!(
         "session wait ok={ok} done={} stopped={} size={}x{} formats={:?}",
         state.session_done, state.session_stopped, state.width, state.height, state.formats
@@ -341,9 +346,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     frame.attach_buffer(&buffer);
     frame.damage_buffer(0, 0, w.cast_signed(), h.cast_signed());
     frame.capture();
-    let ok = wait(&conn, &mut queue, &mut state, Duration::from_secs(5), |s| {
-        s.frame_ready || s.frame_failed || s.session_stopped
-    });
+    let ok = wait(&conn, &mut queue, &mut state, FRAME_WAIT, |s| s.frame_ready || s.frame_failed || s.session_stopped);
     eprintln!(
         "frame wait ok={ok} ready={} failed={} stopped={} flip={}",
         state.frame_ready, state.frame_failed, state.session_stopped, state.flip
