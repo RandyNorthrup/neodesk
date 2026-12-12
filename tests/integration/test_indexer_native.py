@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import config, ipc, paths
 from tests import index_seed
 from tests.integration.indexer_scenario import START_TIMEOUT_S, Service, cli, ready
+from tests.neodesk import ipc, paths
+from tests.neodesk.config_write import write_config
 
 pytestmark = pytest.mark.integration
 
@@ -41,8 +42,7 @@ def tree(xdg_env: paths.XdgDirs) -> paths.XdgDirs:
         path.write_text(rel)
     (xdg_env.home / "Documents" / "link-to-code").symlink_to(xdg_env.home / "code")
     os.close(os.open(os.fsencode(xdg_env.home / "Documents") + b"/not-\xff-utf8", os.O_CREAT | os.O_WRONLY, 0o600))
-    cfg = config.with_value(config.DEFAULT, "search", "excluded_folders", ("~/Private",))
-    config.write(cfg, xdg_env.config_file)
+    write_config(xdg_env.config_file, {("search", "excluded_folders"): ["~/Private"]})
     return xdg_env
 
 

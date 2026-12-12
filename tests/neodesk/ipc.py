@@ -24,8 +24,6 @@ WARM_SOCKET = "warm"  # the resident host's socket (neodesk.warm serves it; ever
 MAX_MESSAGE = 64 * 1024
 HEADER = struct.Struct(">I")
 DEFAULT_TIMEOUT_S = 2.0
-PROC = Path("/proc")
-_STAT_FIELD = 21  # starttime in /proc/<pid>/stat, counted after the command name (fields 3 on)
 SOCKET_MODE = 0o600
 LISTEN_BACKLOG = 16
 CLIENT_TIMEOUT_S = 1.0
@@ -108,18 +106,6 @@ def receive(sock: socket.socket) -> dict[str, JsonValue]:
         raise ProtocolError(msg)
     return decode_body(_read_exact(sock, size))
 
-
-def process_started(pid: int | str = "self", proc: Path = PROC) -> float | None:
-    """When process ``pid`` started, on the boot clock in seconds (None when the kernel cannot say)."""
-    try:
-        stat = (proc / str(pid) / "stat").read_text(encoding="ascii")
-    except OSError:
-        return None
-    fields = stat.rsplit(")", 1)[-1].split()  # the command name may contain spaces and parentheses
-    try:
-        return int(fields[_STAT_FIELD - 2]) / os.sysconf("SC_CLK_TCK")
-    except IndexError, ValueError:
-        return None
 
 
 def call(path: Path, request: Request, timeout: float = DEFAULT_TIMEOUT_S) -> JsonValue:

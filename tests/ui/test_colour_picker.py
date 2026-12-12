@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import ipc
+from tests.neodesk import ipc
 from tests.ui.shell_driver import BINARY, running, wait_for
 from tests.ui.shell_goldens import CONFIG
 

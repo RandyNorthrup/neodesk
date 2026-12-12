@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from neodesk import ipc
 from tests import cargo_target
+from tests.neodesk import ipc
 from tests.ui.harness import SWAY_CONFIG, Session, headless_sway
 
 if TYPE_CHECKING:

@@ -21,8 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from neodesk import ipc
 from tests.images import save_png
+from tests.neodesk import ipc
 from tests.ui import explorer_driver, hyprland_nest, shell_driver
 from tests.ui.explorer_driver import explorer_built
 from tests.ui.shell_driver import decode_ppm, wait_for

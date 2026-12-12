@@ -1,6 +1,6 @@
 //! Every Settings page's structure (sections, labels, descriptions, ranges, options) as the reviewed golden files
-//! write it (`tests/unit/test_settings_golden.py`'s `render`): each page's test renders the native page with the
-//! same fakes and compares it with `tests/golden/settings/<page>.txt`, which the Python pages produced.
+//! write it: each page's test renders the native page with the same fakes and compares it with
+//! `tests/golden/settings/<page>.txt`.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;

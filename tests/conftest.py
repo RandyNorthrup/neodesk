@@ -19,7 +19,7 @@ sandbox.enter()
 
 import pytest  # noqa: E402 - the session is entered before anything else is loaded
 
-from neodesk import paths  # noqa: E402
+from tests.neodesk import paths  # noqa: E402
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

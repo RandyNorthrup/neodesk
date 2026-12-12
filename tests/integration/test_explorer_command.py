@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import paths
 from tests.integration.indexer_scenario import CARGO, ROOT, native_dir
 from tests.integration.test_native_cli import environment, serve
+from tests.neodesk import paths
 
 pytestmark = pytest.mark.skipif(CARGO is None, reason="the Rust toolchain builds the native command")
 EXPLORER_SOCKET = "explorer"  # neodesk_core::ipc::EXPLORER_SOCKET

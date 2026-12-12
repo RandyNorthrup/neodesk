@@ -37,13 +37,13 @@ setup:
     {{venv}}/pre-commit install
 
 format:
-    {{venv}}/ruff format src tests benchmarks packaging vulture_allowlist.py
+    {{venv}}/ruff format tests benchmarks packaging
 
 format-check:
-    {{venv}}/ruff format --check src tests benchmarks packaging vulture_allowlist.py
+    {{venv}}/ruff format --check tests benchmarks packaging
 
 lint:
-    {{venv}}/ruff check src tests benchmarks packaging vulture_allowlist.py
+    {{venv}}/ruff check tests benchmarks packaging
     shellcheck --shell=bash --exclude=SC2034,SC2154 packaging/arch/PKGBUILD
     shellcheck --shell=bash packaging/arch/neodesk.install
     shellcheck install.sh packaging/*.sh packaging/arch/*.sh packaging/iso/*.sh packaging/repo/*.sh packaging/win11-icons/*.sh
@@ -66,46 +66,27 @@ test-integration: _tmpdir
 test-ui: _tmpdir
     {{scope}} {{venv}}/pytest tests/ui
 
-# All tests with branch coverage; fails below the floor in pyproject.toml, and on any skipped test.
+# All tests; fails on any skipped test.
 test: _tmpdir
-    {{scope}} {{venv}}/pytest --forbid-skips --cov --cov-report=term-missing --cov-fail-under=$({{venv}}/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['coverage']['report']['fail_under'])")
+    {{scope}} {{venv}}/pytest --forbid-skips
 
-# One of CI's parallel test jobs, `just test-shard 2/6` (tests/shards.py): `test` split by whole files. A shard's
-# coverage is only part of the suite's, so its floor is not judged here (0) but by `coverage-report` over every shard's
-# data, left in coverage-data/. Extra pytest args (e.g. `-m "not gpu"` on GPU-less CI runners) can follow the shard.
+# One of CI's parallel test jobs, `just test-shard 2/6` (tests/shards.py): `test` split by whole files.
+# Extra pytest args (e.g. `-m "not gpu"` on GPU-less CI runners) can follow the shard.
 [positional-arguments]
 test-shard shard *extra: _tmpdir
-    {{scope}} {{venv}}/pytest --shard "$1" --forbid-skips --cov --cov-report= --cov-fail-under=0 "${@:2}"
-    mkdir -p coverage-data
-    mv .coverage "coverage-data/shard-$(tr / - <<< "$1")"
-
-# The coverage of every shard's data in coverage-data/ together; fails below the floor in pyproject.toml.
-coverage-report:
-    {{venv}}/coverage combine coverage-data/*
-    {{venv}}/coverage report
-
-# Mutation testing on the unit-tested modules; any surviving mutant fails.
-mutation: _tmpdir
-    rm -rf mutants
-    {{scope}} {{venv}}/mutmut run
-    {{venv}}/python tests/red/check_mutants.py
+    {{scope}} {{venv}}/pytest --shard "$1" --forbid-skips "${@:2}"
 
 deadcode:
     {{venv}}/vulture
-    {{venv}}/deptry src
 
 security-audit: _tmpdir
-    {{venv}}/bandit -q -c pyproject.toml -r src
     uv export --locked --format requirements-txt --no-emit-project -q -o .audit-requirements.txt
     {{venv}}/pip-audit -r .audit-requirements.txt --require-hashes --disable-pip --progress-spinner off; status=$?; rm -f .audit-requirements.txt; exit $status
     # Semgrep runs from its own isolated, pinned tool environment: its bundled telemetry/MCP dependencies are not
     # part of NeoDesk's lock (PLAN.md, Resolved technical decisions).
-    uvx --from semgrep==1.185.0 semgrep scan --error --quiet --metrics=off --config semgrep/rules.yml src
+    uvx --from semgrep==1.185.0 semgrep scan --error --quiet --metrics=off --config semgrep/rules.yml tests benchmarks packaging
     gitleaks git --redact --no-banner .
     osv-scanner scan source --config osv-scanner.toml --lockfile uv.lock --lockfile Cargo.lock
-
-build:
-    uv build --out-dir dist
 
 # Build and install-check the Arch package in a clean container (namcap must report no errors).
 package:
@@ -140,9 +121,9 @@ deny-explorer:
 mutants-explorer:
     {{scope}} cargo mutants --jobs 1
 
-quality: format-check lint typecheck rust test deadcode security-audit build
+quality: format-check lint typecheck rust test deadcode security-audit
 
 # The gates that run no test (CI's "checks" job; `quality` runs them too).
-static: format-check lint typecheck deadcode security-audit build
+static: format-check lint typecheck deadcode security-audit
 
-quality-ci: quality test-red mutation package
+quality-ci: quality test-red package

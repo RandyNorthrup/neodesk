@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -27,8 +28,6 @@ from typing import Any
 
 import pytest
 
-from neodesk import config
-from neodesk.theme import model
 from tests.ui import explorer_driver, shell_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.test_explorer import focused, row, select, wait_title
@@ -120,6 +119,26 @@ def tokens(theme: str) -> dict[str, str]:
     return found
 
 
+def _default_accent() -> tuple[int, int, int]:
+    """The default theme's accent, from the crate's own theme file."""
+    theme_file = explorer_driver.ROOT / "crates" / "neodesk-core" / "src" / "theme" / "builtin" / "rose-gold.toml"
+    accent = tomllib.loads(theme_file.read_text(encoding="utf-8"))["accent"]
+    return (int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16))
+
+
+def _mix(colour: tuple[int, int, int], other: tuple[int, int, int], amount: float) -> tuple[int, int, int]:
+    """Per-channel mix with ties-to-even rounding, as the Rust theme model does."""
+    return (
+        round(colour[0] + (other[0] - colour[0]) * amount),
+        round(colour[1] + (other[1] - colour[1]) * amount),
+        round(colour[2] + (other[2] - colour[2]) * amount),
+    )
+
+
+def _hex(colour: tuple[int, int, int]) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*colour)
+
+
 @dataclass
 class Spec:
     """The spec's values for one theme."""
@@ -130,10 +149,10 @@ class Spec:
     def __post_init__(self) -> None:
         self.table = tokens(self.theme)
         # the accent family, as File Explorer derives it (style.rs: Fluent's steps from the NeoDesk theme's accent)
-        accent = model.builtin(config.DEFAULT.appearance.theme).accent
+        accent = _default_accent()
         for step, amount in enumerate((0.25, 0.5, 0.75), 1):
-            self.table[f"SystemAccentColorLight{step}"] = accent.mix(model.Rgb(255, 255, 255), amount).hex
-            self.table[f"SystemAccentColorDark{step}"] = accent.mix(model.Rgb(0, 0, 0), amount).hex
+            self.table[f"SystemAccentColorLight{step}"] = _hex(_mix(accent, (255, 255, 255), amount))
+            self.table[f"SystemAccentColorDark{step}"] = _hex(_mix(accent, (0, 0, 0), amount))
 
     def value(self, name: str) -> str:
         value = self.table[name]

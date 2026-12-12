@@ -9,8 +9,8 @@ import pytest
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
-from neodesk import paths  # noqa: E402
 from tests.images import load_png  # noqa: E402 - after gi.require_version, as the imports above
+from tests.neodesk import paths  # noqa: E402
 from tests.ui import flyout_states, native_bar  # noqa: E402
 from tests.ui.test_bar import _differing  # noqa: E402
 

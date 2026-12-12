@@ -97,19 +97,14 @@ install_from_source() {
 
 install_from_release() {
 	echo "==> Fetching latest signed NeoDesk Arch release..."
-	sudo pacman -Sy --noconfirm --needed curl python >/dev/null
+	sudo pacman -Sy --noconfirm --needed curl jq >/dev/null
 	local urls
-	urls="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | python3 -c '
-import json, sys
-rel = json.load(sys.stdin)
-assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-pkg = next((u for n, u in assets.items() if n.startswith("neodesk-") and n.endswith(".pkg.tar.zst")), "")
-sums = assets.get("SHA256SUMS", "")
-if not pkg or not sums:
-    sys.exit("No Arch package or SHA256SUMS found in latest GitHub release")
-print(pkg)
-print(sums)
-')"
+	urls="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | jq -r '
+		.assets // [] | map({(.name): .browser_download_url}) | add // {} as $assets
+		| [($assets | to_entries | map(select(.key | startswith("neodesk-") and endswith(".pkg.tar.zst"))) | first | .value // ""),
+		   ($assets["SHA256SUMS"] // "")]
+		| if .[0] == "" or .[1] == "" then error("No Arch package or SHA256SUMS found in latest GitHub release") else .[] end
+	')"
 	local pkg_url sums_url pkg_name
 	pkg_url="$(printf '%s\n' "$urls" | sed -n '1p')"
 	sums_url="$(printf '%s\n' "$urls" | sed -n '2p')"

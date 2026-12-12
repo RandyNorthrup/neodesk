@@ -13,8 +13,8 @@ from dbusmock import DBusTestCase
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf  # noqa: E402 - must follow gi.require_version
 
-from neodesk import paths  # noqa: E402
 from tests.images import load_png  # noqa: E402
+from tests.neodesk import paths  # noqa: E402
 from tests.ui import native_bar  # noqa: E402
 
 pytestmark = pytest.mark.ui

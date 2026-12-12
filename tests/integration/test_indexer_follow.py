@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk import config, paths
 from tests.integration.indexer_scenario import IMPLEMENTATIONS, START_TIMEOUT_S, Service, names
+from tests.neodesk import paths
+from tests.neodesk.config_write import write_config
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -30,7 +31,7 @@ MAX_QUEUED_EVENTS = Path("/proc/sys/fs/inotify/max_queued_events")
 
 
 def follow(dirs: paths.XdgDirs, *folders: str) -> None:
-    config.write(config.with_value(config.DEFAULT, "search", "indexed_folders", folders), dirs.config_file)
+    write_config(dirs.config_file, {("search", "indexed_folders"): list(folders)})
 
 
 @pytest.fixture

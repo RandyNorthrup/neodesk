@@ -1,6 +1,6 @@
 //! Theme tokens and the colour arithmetic every renderer shares.
 //!
-//! A theme is a small TOML file (the built-in ones are `src/neodesk/theme/builtin/*.toml`, read at build time) with
+//! A theme is a small TOML file (the built-in ones are `src/theme/builtin/*.toml` in this crate, read at build time) with
 //! eight named colours and four orb colours. Renderers only ever see a validated [`Theme`]; nothing else in NeoDesk
 //! hard-codes a palette.
 
@@ -24,11 +24,11 @@ const CONTRAST_OFFSET: f64 = 0.05;
 
 /// The built-in theme files, by key, in [`config::THEME_NAMES`] order.
 const BUILTIN: [(&str, &str); 5] = [
-    ("rose-gold", include_str!("../../../../src/neodesk/theme/builtin/rose-gold.toml")),
-    ("slate", include_str!("../../../../src/neodesk/theme/builtin/slate.toml")),
-    ("powder-blue", include_str!("../../../../src/neodesk/theme/builtin/powder-blue.toml")),
-    ("forest-green", include_str!("../../../../src/neodesk/theme/builtin/forest-green.toml")),
-    ("sand", include_str!("../../../../src/neodesk/theme/builtin/sand.toml")),
+    ("rose-gold", include_str!("builtin/rose-gold.toml")),
+    ("slate", include_str!("builtin/slate.toml")),
+    ("powder-blue", include_str!("builtin/powder-blue.toml")),
+    ("forest-green", include_str!("builtin/forest-green.toml")),
+    ("sand", include_str!("builtin/sand.toml")),
 ];
 
 /// A theme file is missing, malformed or has an invalid colour; the message is the Python reference's.

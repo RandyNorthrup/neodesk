@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import config, ipc, paths
 from tests.integration.indexer_scenario import CARGO, ROOT, Service, native_dir
+from tests.neodesk import ipc, paths
+from tests.neodesk.config_write import write_config
 
 pytestmark = pytest.mark.skipif(CARGO is None, reason="the Rust toolchain builds the native command")
 SCAN_TIME = re.compile(r"'last_scan_s': [0-9.e-]+")
@@ -73,11 +74,11 @@ def test_a_blur_below_the_minimum_is_read_as_it_but_does_not_check_out(native: P
     where = f"{xdg_env.config_file}:2: appearance.glass_blur"
     checked = same(native, ["config", "check"], env)
     assert checked.returncode == 1
-    assert checked.stderr == f"neodesk: {where}: expected a value from {config.GLASS_BLUR_MIN} to 48, got 0\n"
+    assert checked.stderr == f"neodesk: {where}: expected a value from {10} to 48, got 0\n"
     shown = same(native, ["config", "show"], env)
     assert shown.returncode == 0
-    assert f"appearance.glass_blur = {config.GLASS_BLUR_MIN}\n" in shown.stdout
-    assert shown.stderr == f"{where}: 0 is below the minimum; {config.GLASS_BLUR_MIN} is used\n"
+    assert f"appearance.glass_blur = {10}\n" in shown.stdout
+    assert shown.stderr == f"{where}: 0 is below the minimum; {10} is used\n"
 
 
 def test_without_a_host_the_messages_and_codes_match(native: Path, xdg_env: paths.XdgDirs) -> None:
@@ -208,7 +209,7 @@ def test_the_indexer_commands_match_with_a_service(native: Path, xdg_env: paths.
         assert SCAN_TIME.sub("", ours.stdout) == SCAN_TIME.sub("", reference.stdout)
         assert ours.stdout.startswith("{'files': 3, 'folders': 3, 'watched': 4, 'last_scan_s': ")
         assert same(native, ["indexer", "rebuild"], env).stdout == "rebuilding\n"
-        config.write(config.DEFAULT, xdg_env.config_file)
+        write_config(xdg_env.config_file, {})
         xdg_env.config_file.write_text("[search]\nindexed_folders = ['Music']\n", encoding="utf-8")
         refused = same(native, ["indexer", "rebuild"], env)
         assert (refused.returncode, refused.stderr) == (

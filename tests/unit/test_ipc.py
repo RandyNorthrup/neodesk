@@ -11,7 +11,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from neodesk import ipc
+from tests.neodesk import ipc
 
 if TYPE_CHECKING:
     from pathlib import Path

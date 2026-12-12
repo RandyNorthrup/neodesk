@@ -3,12 +3,12 @@
 
 /// Every packaged template: (file name, text).
 pub const TEMPLATES: [(&str, &str); 6] = [
-    ("gtk3.css", include_str!("../../../../src/neodesk/theme/templates/gtk3.css")),
-    ("gtk3-glass.css", include_str!("../../../../src/neodesk/theme/templates/gtk3-glass.css")),
-    ("mako.conf", include_str!("../../../../src/neodesk/theme/templates/mako.conf")),
-    ("hyprlock.conf", include_str!("../../../../src/neodesk/theme/templates/hyprlock.conf")),
-    ("hyprtoolkit.conf", include_str!("../../../../src/neodesk/theme/templates/hyprtoolkit.conf")),
-    ("waybar.css", include_str!("../../../../src/neodesk/theme/templates/waybar.css")),
+    ("gtk3.css", include_str!("templates/gtk3.css")),
+    ("gtk3-glass.css", include_str!("templates/gtk3-glass.css")),
+    ("mako.conf", include_str!("templates/mako.conf")),
+    ("hyprlock.conf", include_str!("templates/hyprlock.conf")),
+    ("hyprtoolkit.conf", include_str!("templates/hyprtoolkit.conf")),
+    ("waybar.css", include_str!("templates/waybar.css")),
 ];
 
 /// A packaged template by its file name (`gtk3.css`, `mako.conf`, …).

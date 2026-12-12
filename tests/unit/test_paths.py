@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import paths
+from tests.neodesk import paths
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "neodesk"
 

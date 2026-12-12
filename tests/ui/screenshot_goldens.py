@@ -12,8 +12,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from neodesk import ipc
 from tests.images import save_png
+from tests.neodesk import ipc
 from tests.ui.harness import Session
 from tests.ui.shell_driver import Screen, Shell, extents, running, wait_for
 from tests.ui.shell_goldens import load, save, settled

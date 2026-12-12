@@ -80,7 +80,6 @@ const OSD_ACTIONS: &[&str] = &[
     "show-media",
 ];
 /// The interpreter the Python command runs with (the one its package is installed for).
-const PYTHON: &str = "/usr/bin/python3";
 /// The native file index's program, installed in the same folder as this command.
 const INDEXER: &str = "neodesk-indexer";
 const INDEXER_ACTIONS: &[&str] = &["serve", "status", "rebuild", "search"];
@@ -598,18 +597,8 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
     if report.failed.is_empty() { EXIT_OK } else { EXIT_FAILED }
 }
 
-/// Fall back to the legacy Python reference CLI when installed (dev/test environments); on a pure-Rust Arch
-/// install with no Python `neodesk` module present, print a clean native usage error instead of a traceback.
+/// Anything the native command does not implement is a usage error; there is no other CLI to hand it to.
 fn hand_over(args: &[String]) -> u8 {
-    let python_available = Command::new(PYTHON)
-        .args(["-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('neodesk') else 1)"])
-        .status()
-        .is_ok_and(|s| s.success());
-    if python_available {
-        let err = Command::new(PYTHON).arg("-m").arg("neodesk").args(args.iter().map(OsString::from)).exec();
-        complain(&format!("cannot run the Python command: {err}"));
-        return EXIT_FAILED;
-    }
     if args.is_empty() {
         say(help::TOP_LEVEL);
     } else {
@@ -1006,7 +995,7 @@ mod tests {
     }
 
     #[test]
-    fn anything_else_goes_to_the_python_command() {
+    fn anything_else_is_not_a_native_command() {
         for line in [
             "",
             "dock",

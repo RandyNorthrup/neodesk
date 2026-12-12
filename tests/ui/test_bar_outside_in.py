@@ -124,7 +124,6 @@ pytestmark = pytest.mark.ui
 ROOT = Path(__file__).parents[2]
 PIPEWIRE = shutil.which("pipewire") or "/usr/bin/pipewire"
 PW_METADATA = shutil.which("pw-metadata") or "/usr/bin/pw-metadata"
-PW_CLI = shutil.which("pw-cli") or "/usr/bin/pw-cli"
 PIPEWIRE_CONFIG = ROOT / "tests" / "fixtures" / "pipewire" / "null-sink.conf"
 HOVER_EARLY_S = 0.3  # before GTK 3's 500 ms hover wait
 HOVER_LATE_S = 0.9  # after it

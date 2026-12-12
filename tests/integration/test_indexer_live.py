@@ -11,10 +11,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk import config, paths
 from tests import index_seed
 from tests.idle import require_idle
 from tests.integration.indexer_scenario import IMPLEMENTATIONS, Service, names
+from tests.neodesk import paths
+from tests.neodesk.config_write import write_config
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -30,7 +31,7 @@ def live(request: pytest.FixtureRequest, xdg_env: paths.XdgDirs, tmp_path: Path)
     home = xdg_env.home
     (home / "docs").mkdir()
     (home / "docs" / "plan.txt").write_text("x")
-    config.write(config.with_value(config.DEFAULT, "search", "excluded_folders", ("~/private",)), xdg_env.config_file)
+    write_config(xdg_env.config_file, {("search", "excluded_folders"): ["~/private"]})
     with Service(request.param, xdg_env, tmp_path / "indexer.log") as service:
         yield service
     assert service.returncode == 0, service.text()

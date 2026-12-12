@@ -26,9 +26,9 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import ipc
 from tests import images
 from tests.idle import require_idle
+from tests.neodesk import ipc
 from tests.ui.fake_hyprland import SIGNATURE, FakeHyprland
 from tests.ui.harness import Session
 from tests.ui.hyprland_nest import SCALE as NEST_SCALE

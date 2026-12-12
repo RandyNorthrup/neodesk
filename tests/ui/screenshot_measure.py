@@ -30,8 +30,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from neodesk import ipc
 from tests import cargo_target, idle
+from tests.neodesk import ipc
 from tests.ui import shell_driver
 from tests.ui.harness import Session
 from tests.ui.screenshot_goldens import backdrop

@@ -7,7 +7,7 @@ script run by hand replaced the user's hyprland.lua with the keyboard test's sam
 import os
 import pwd
 
-from neodesk import paths
+from tests.neodesk import paths
 
 
 def test_dirs() -> paths.XdgDirs:

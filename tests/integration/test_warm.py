@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk import ipc, paths
 from tests import cargo_target
+from tests.neodesk import ipc, paths
 from tests.ui.harness import Session, headless_sway
 
 if TYPE_CHECKING:

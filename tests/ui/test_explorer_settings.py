@@ -15,8 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import config
-from neodesk.theme import model
 from tests.images import save_png
 from tests.ui import explorer_driver
 from tests.ui.explorer_driver import Explorer, explorer_built, running
@@ -301,8 +299,16 @@ def test_system_default_follows_the_desktops_colour_scheme(tmp_path: Path) -> No
 
 def accent_of(theme: str) -> tuple[int, int, int]:
     """Fluent's dark-palette accent fill (SystemAccentColorLight2) of NeoDesk's ``theme`` (style.rs's derivation)."""
-    accent = model.builtin(theme).accent.mix(model.Rgb(255, 255, 255), 0.5)
-    return accent.r, accent.g, accent.b
+    theme_file = (
+        Path(__file__).resolve().parents[2] / "crates" / "neodesk-core" / "src" / "theme" / "builtin" / f"{theme}.toml"
+    )
+    accent = tomllib.loads(theme_file.read_text(encoding="utf-8"))["accent"]
+    base = (int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16))
+    return (
+        round(base[0] + (255 - base[0]) * 0.5),
+        round(base[1] + (255 - base[1]) * 0.5),
+        round(base[2] + (255 - base[2]) * 0.5),
+    )
 
 
 def test_the_accent_follows_neodesks_theme_at_once(tmp_path: Path) -> None:
@@ -320,7 +326,7 @@ def test_the_accent_follows_neodesks_theme_at_once(tmp_path: Path) -> None:
             screen = explorer.shell.screen()
             return screen.at(round(left + switch.x + 6), round(top + switch.y + switch.h / 2))
 
-        assert explorer.wait(lambda: track() == accent_of(config.DEFAULT.appearance.theme)), track()
+        assert explorer.wait(lambda: track() == accent_of("rose-gold")), track()
         configure(explorer, '[appearance]\ntheme = "slate"\n')
         assert explorer.wait(lambda: track() == accent_of("slate")), f"{track()} is not slate's {accent_of('slate')}"
 

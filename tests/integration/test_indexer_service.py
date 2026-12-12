@@ -11,8 +11,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from neodesk import config, paths
 from tests.integration.indexer_scenario import IMPLEMENTATIONS, START_TIMEOUT_S, Service, cli, names
+from tests.neodesk import paths
+from tests.neodesk.config_write import write_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -32,8 +33,7 @@ def tax_files(home: Path) -> None:
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
 def test_service_indexes_answers_and_rebuilds(implementation: str, xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     tax_files(xdg_env.home)
-    cfg = config.with_value(config.DEFAULT, "search", "excluded_folders", ("~/Private",))
-    config.write(cfg, xdg_env.config_file)
+    write_config(xdg_env.config_file, {("search", "excluded_folders"): ["~/Private"]})
     assert cli(implementation, "indexer", "search", "tax").returncode == 3, "no index yet: unavailable, not empty"
     with Service(implementation, xdg_env, tmp_path / "indexer.log") as service:
         result = cli(implementation, "indexer", "search", "tax")
@@ -75,9 +75,7 @@ def test_settings_rebuild_applies_the_folders_saved_since_the_start(
     with Service(implementation, xdg_env, tmp_path / "indexer.log") as service:
         first = search_until(implementation, service, lambda out: "Documents/tax-return" in out)
         assert "Private/tax-notes.txt" in first
-        config.write(
-            config.with_value(config.DEFAULT, "search", "excluded_folders", ("~/Private",)), xdg_env.config_file
-        )
+        write_config(xdg_env.config_file, {("search", "excluded_folders"): ["~/Private"]})
         assert cli(implementation, "indexer", "rebuild").stdout.strip() == "rebuilding"
         after = search_until(implementation, service, lambda out: "Private" not in out)
         assert "Documents/tax-return-2026.pdf" in after
@@ -129,11 +127,3 @@ def test_a_name_that_is_not_utf8_does_not_stop_the_scan(
     os.close(os.open(os.fsencode(xdg_env.home / "Documents") + b"/tax-\xff.txt", os.O_CREAT | os.O_WRONLY, 0o600))
     with Service(implementation, xdg_env, tmp_path / "indexer.log") as service:
         assert names(service.db, "tax") == {"tax-return-2026.pdf", "tax-notes.txt"}
-
-
-def test_expand_home(tmp_path: Path) -> None:
-    assert config.expand_home("~", tmp_path) == tmp_path
-    assert config.expand_home("~/Music", tmp_path) == tmp_path / "Music"
-    assert config.expand_home("/srv/data", tmp_path) == Path("/srv/data")
-    with pytest.raises(config.ConfigError, match="must be absolute"):
-        config.expand_home("Music", tmp_path)

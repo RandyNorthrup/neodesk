@@ -18,11 +18,12 @@ from typing import Any
 
 from gi.repository import GLib
 
-from neodesk.osd import audio
 from tests.ui import native_bar
 
 type Json = dict[str, Any]
-NO_NODE = audio.NO_NODE
+
+
+
 KEEP_AWAKE_UNIT = "keep-awake.service"
 AGENT_PATH = "/org/neodesk/bar/agent"
 
@@ -131,58 +132,6 @@ class Probe:
         self.process.wait(timeout=10)
 
 
-def _volume(value: Json | None) -> audio.VolumeState | None:
-    return audio.VolumeState(value["percent"], muted=value["muted"]) if value else None
-
-
-class NativeAudio:
-    """The native sound source, as ``audio.Audio`` offers it."""
-
-    def __init__(self, env: dict[str, str] | None = None) -> None:
-        self.probe = Probe("audio", env=env)
-
-    def _state(self) -> Json:
-        self.probe.poll()
-        return self.probe.latest
-
-    @property
-    def state(self) -> audio.VolumeState | None:
-        return _volume(self._state().get("state"))
-
-    @property
-    def sink(self) -> int:
-        return int(self._state().get("sink", NO_NODE))
-
-    @property
-    def devices(self) -> dict[int, audio.Device]:
-        return {
-            d["id"]: audio.Device(
-                d["id"],
-                d["media_class"],
-                d["name"],
-                d["description"],
-                volume=_volume(d["volume"]),
-                playing=d["playing"],
-            )
-            for d in self._state().get("devices", [])
-        }
-
-    def default(self, media_class: str) -> audio.Device | None:
-        defaults = self._state().get("defaults", {})
-        chosen = defaults.get("sink" if media_class == audio.SINK else "source")
-        return self.devices.get(chosen) if chosen is not None else None
-
-    def set_volume(self, device: int, percent: int) -> None:
-        self.probe.send("volume", device, percent)
-
-    def set_muted(self, device: int, *, muted: bool) -> None:
-        self.probe.send("mute", device, int(muted))
-
-    def set_default(self, device: int) -> None:
-        self.probe.send("default", device)
-
-    def close(self) -> None:
-        self.probe.close()
 
 
 class NativeBlueZ:
@@ -310,9 +259,3 @@ def native_power(env: dict[str, str], state_file: Path, lid_file: Path) -> Nativ
     return NativePower(Probe("power", str(state_file), str(lid_file), env=env))
 
 
-def rttime(env: dict[str, str]) -> list[str]:
-    """The native probe's realtime limit before and after its sound source connected."""
-    done = subprocess.run(  # noqa: S603 - the probe built from this repository
-        [str(probe_program()), "rttime"], env=os.environ | env, capture_output=True, text=True, timeout=30, check=True
-    )
-    return list(json.loads(done.stdout))

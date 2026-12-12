@@ -15,8 +15,8 @@ from typing import IO, TYPE_CHECKING, Self
 
 import pytest
 
-from neodesk import ipc, paths
 from tests import cargo_target, index_seed
+from tests.neodesk import ipc, paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable

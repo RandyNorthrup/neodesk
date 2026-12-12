@@ -24,8 +24,8 @@ import dbus
 import pytest
 from dbusmock import DBusTestCase
 
-from neodesk import ipc
 from tests import systemd_user_template
+from tests.neodesk import ipc
 from tests.ui.bar_drive import IMPLEMENTATIONS, Drive, battery_text, macbook, running_bar, wait
 from tests.ui.shell_driver import BINARY
 from tests.ui.test_bar_flyouts_outside_in import click_row, reopen

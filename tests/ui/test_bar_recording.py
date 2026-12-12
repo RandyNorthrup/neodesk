@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from neodesk import ipc
+from tests.neodesk import ipc
 from tests.ui.bar_drive import running_bar, wait
 
 pytestmark = [pytest.mark.ui]

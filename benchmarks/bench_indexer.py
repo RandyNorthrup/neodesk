@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from neodesk import config, ipc, paths  # noqa: E402
 from tests import index_seed  # noqa: E402
+from tests.neodesk import ipc, paths  # noqa: E402
+from tests.neodesk.config_write import write_config  # noqa: E402
 
 IDLE_SECONDS = 3.0
 KIB_PER_MIB = 1024
@@ -83,7 +84,7 @@ def as_service(tree: Path, db_path: Path, command: list[str]) -> dict[str, float
         "XDG_RUNTIME_DIR": str(runtime),
     }
     dirs = paths.XdgDirs(work, work / "config", work / "cache", work / "state", work / "data", runtime)
-    config.write(config.with_value(config.DEFAULT, "search", "indexed_folders", (str(tree),)), dirs.config_file)
+    write_config(dirs.config_file, {("search", "indexed_folders"): [str(tree)]})
     db = dirs.cache_dir / index_seed.DB_NAME
     proc = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL)  # noqa: S603 - the command under test
     try:

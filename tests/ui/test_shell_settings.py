@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from neodesk import ipc
+from tests.neodesk import ipc
 from tests.ui import private_system
 from tests.ui.settings_scenery import (
     AGENT_MANAGER_PATH,

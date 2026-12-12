@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from neodesk import ipc
 from tests import cargo_target, sandbox
+from tests.neodesk import ipc
 from tests.ui import shell_driver
 from tests.ui.harness import SWAY_CONFIG, Session
 from tests.ui.shell_driver import Shell, wait_for

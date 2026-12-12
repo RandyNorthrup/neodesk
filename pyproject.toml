@@ -1,7 +1,7 @@
 [project]
 name = "neodesk"
 version = "0.1.0"
-description = "Glass desktop components for Hyprland: Arc Burst dock, launcher, file indexer and a complete Settings app"
+description = "NeoDesk OS: native Rust desktop; this project file only carries the Python test and benchmark tooling"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -18,44 +18,33 @@ classifiers = [
 # they cannot be installed from PyPI with their typelibs, so they are not listed here.
 dependencies = ["tomli-w>=1.2"]
 
-# No console script: /usr/bin/neodesk is the native command (crates/neodesk), which hands the subcommands that are
-# not native yet to `python3 -m neodesk`.
+# No console script and no Python package: /usr/bin/neodesk is the native command (crates/neodesk).
+# Python here is test and benchmark tooling only; the desktop itself is Rust.
 
 [project.urls]
 Source = "https://github.com/RandyNorthrup/neodesk"
 
 [dependency-groups]
 dev = [
-    "bandit==1.9.4",
-    "deptry==0.25.1",
     "hypothesis==6.170.17",
-    "mutmut==3.8.1",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pre-commit==4.7.0",
     "pygobject-stubs==2.20.0",
     "pyperf==2.11.0",
     "pytest==9.2.0",
-    "pytest-cov==7.1.0",
     "python-dbusmock==0.38.1",
     "ruff==0.17.6",
     "types-pyyaml==6.0.12.20261122",  # packaging/run_workflow_job.py reads the CI workflow
     "vulture==2.16",
 ]
 
-[build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/neodesk"]
+[tool.uv]
+package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The tests import NeoDesk from the checkout they belong to. An environment shared between checkouts (the agents'
-# worktrees use the main checkout's .venv) has an editable install of the main checkout's src; without this, a
-# worktree's tests ran the main checkout's code against the worktree's conformance cases.
-pythonpath = ["src"]
+# The tests drive the native desktop and import only the test helpers (tests/neodesk).
 addopts = ["--strict-markers", "--strict-config", "-ra"]
 xfail_strict = true
 tmp_path_retention_policy = "failed"
@@ -68,36 +57,15 @@ markers = [
     "gpu: needs a hardware DRM GPU render node at /dev/dri/renderD128",
 ]
 
-[tool.coverage.run]
-branch = true
-source = ["neodesk"]
-# The warm host and UI helpers run in child processes (and re-exec for the layer-shell preload); measure them too.
-parallel = true
-patch = ["subprocess", "execv"]
-# Test helpers are stopped with SIGTERM; save their data instead of losing it.
-sigterm = true
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
-# Set from the measured M0 baseline (PLAN.md, Quality gates); raise as tests improve, never lower.
-fail_under = 93
-# Two decimals: with coverage's default of none, the floor is judged on the rounded total, so 92.5 % passed a 93 %
-# floor (pytest-cov printed "not reached" and still exited 0).
-precision = 2
-
 [tool.vulture]
-paths = ["src", "tests", "vulture_allowlist.py"]
+paths = ["tests", "benchmarks", "packaging"]
 min_confidence = 60
 # pytest reads module-level `pytestmark` to apply markers, calls the `pytest_session*`, `pytest_addoption` and
 # `pytest_collection_modifyitems` hooks and reads `exitstatus`; `native_built` is a fixture named in `usefixtures`. `sound_watch` and `config_follow` are held only to keep
 # the PipeWire watcher and the config file monitor alive for the session. `_never_touch_the_real_desktop` and `_listed_by_name` are autouse pytest fixtures;
 # `gtk_cursor_blink` is a GTK settings property set in ui.style. `optionxform` is configparser's key-case hook and
 # `spawn_async` GLib's, replaced by a recorder in a test.
-ignore_names = ["pytestmark", "pytest_sessionstart", "pytest_sessionfinish", "pytest_addoption", "pytest_collection_modifyitems", "native_built", "exitstatus", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "EXPLORER_SETTINGS", "NATIVE_CONFIG_SETTINGS", "MODEL_FIELDS", "SYSTEMD_TEMPLATE", "sound_watch", "config_follow", "_never_touch_the_real_desktop", "_listed_by_name", "gtk_cursor_blink", "gtk_interface_color_scheme", "optionxform", "spawn_async"]
-
-[tool.deptry]
-known_first_party = ["neodesk"]
+ignore_names = ["pytestmark", "pytest_sessionstart", "pytest_sessionfinish", "pytest_addoption", "pytest_collection_modifyitems", "native_built", "exitstatus", "LAYERS", "KEYBOARD_MODES", "EDGES", "VFUNCS", "EXPLORER_SETTINGS", "NATIVE_CONFIG_SETTINGS", "MODEL_FIELDS", "SYSTEMD_TEMPLATE", "sound_watch", "config_follow", "_never_touch_the_real_desktop", "_listed_by_name", "gtk_cursor_blink", "gtk_interface_color_scheme", "optionxform", "spawn_async", "rssi", "SYSTEM_BUS", "Subscribe", "ResetFailedUnit", "BOTTOM", "EXCLUSIVE", "ON_DEMAND"]
 
 [tool.deptry.per_rule_ignores]
 # gi (PyGObject) and cairo are distribution packages declared in the PKGBUILD, not on PyPI.
@@ -106,22 +74,9 @@ DEP001 = ["gi", "cairo"]
 # python-yaml in CI's container, read only by packaging/run_workflow_job.py (its stubs are a dev dependency).
 DEP003 = ["gi", "cairo", "yaml"]
 
-[tool.mutmut]
-source_paths = ["src/neodesk/"]
-pytest_add_cli_args_test_selection = ["tests/unit/"]
-# The suppression inventory reads src/ and PLAN.md as files: in mutmut's copy src/ is instrumented, so it
-# cannot pass there (and kills no mutant); it runs in the normal test suite.
-pytest_add_cli_args = ["--ignore=tests/unit/test_suppressions.py"]
-# The packaged files some unit tests check (the systemd units, desktop entries, the PKGBUILD).
-also_copy = ["data/", "packaging/"]
 
 [tool.neodesk.mutation]
 # Minimum share of mutants (in unit-tested code) the unit tests must kill. Set from the measured baseline
 # (reports/mutation.json); raise as tests improve, never lower. Remaining survivors are listed in that report.
 min_score = 0.80
 
-[tool.bandit]
-exclude_dirs = ["tests", ".venv"]
-# B404 (importing subprocess) is advice, not a finding. B603 (subprocess without a shell) duplicates ruff's S603,
-# which is enforced per call site with a stated reason; shell=True (B602) and os.system (B605) stay errors.
-skips = ["B404", "B603"]
