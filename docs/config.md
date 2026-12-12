@@ -162,9 +162,11 @@ edits these keys.
 | `gaps_out` | `4` | `0` to `32` | Gap between the windows and the screen edges in logical pixels |
 | `cursor_theme` | `""` | cursor theme name | Mouse cursor theme (empty: the system cursor theme) |
 | `cursor_size` | `24` | `12` to `128` | Mouse cursor size in pixels |
-| `game_mode` | `false` | `true`, `false` | Starts with Game Mode on; Game Mode holds off idle dimming, locking and sleep |
+| `game_mode` | `false` | `true`, `false` | Starts with Game Mode on: variable refresh on displays that support it, a fullscreen window may be scanned out directly, and idle dimming, locking and sleep are held off |
 
 `neodesk-comp` reads the gaps, the cursor and Game Mode when it starts: a change applies after the compositor restarts.
+Variable refresh and direct scanout need a real display (the DRM backend); nested and headless sessions only hold off
+idle.
 
 ---
 
