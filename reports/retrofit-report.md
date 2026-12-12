@@ -90,6 +90,19 @@ wait, which is a different wait from its 60 ms `RESULT_POLL`. `cargo fmt --check
 clippy pass. The test suites that would re-measure these timings cannot run here (see Debt), so
 each value was copied byte-exactly and the diffs show number-for-number equivalence.
 
+PHASE 7 security and sanitizers — every scan that can run here passes on the final tree:
+`gitleaks` over the full history including the retrofit commits (no leaks), `osv-scanner` over
+`uv.lock` and `Cargo.lock` (no issues), `bandit` (clean), `pip-audit` over the locked requirements
+with hashes (no known vulnerabilities), `semgrep` 1.185.0 with the project rules (no findings),
+and `zizmor` from Phase 0 (workflows unchanged since). `cargo-audit` is not installed; the
+Cargo.lock half of its job is already covered by `osv-scanner`, and installing it is left to the
+host. The 386 `unsafe` blocks split into 252 in generated bindings (`crates/wp/src/auto/`) and 134
+handwritten FFI (shell 87, pam 18, explorer-core 12, session-lock 6, compositor 4, core 3); the
+workspace denies `unsafe_code` and every allowance is scoped to a module or item with a reason
+naming the FFI surface, so nothing changed. Sanitizers are not wired: Rust ASan/TSan need a
+nightly toolchain with `-Zsanitizer`, this repo pins stable, and adding a nightly CI job is an
+owner decision — recorded under Not done, not silently skipped.
+
 ## Debt
 
 - Test execution (`just test`, `just rust`, `just test-red`, `just build`) is unverified in this
