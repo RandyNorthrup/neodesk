@@ -1111,6 +1111,18 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "superseded_by": null
     },
     {
+      "id": "REQ-MULTIMONITOR",
+      "statement": "Every monitor shows its own workspace: windows tile on the workspace their monitor shows and never span monitors; a monitor can instead mirror another monitor's picture (owner, 2026-12-12)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-MON-1",
+        "AC-MON-2",
+        "AC-MON-3",
+        "AC-MON-4"
+      ],
+      "superseded_by": null
+    },
+    {
       "id": "REQ-GAMEMODE",
       "statement": "Game Mode does what it says: variable refresh on outputs that support it, direct scanout of the focused fullscreen game, tearing where the game asks for it, and no idle dimming, locking or sleep; no text promises more than is built",
       "priority": "critical",
@@ -3231,6 +3243,54 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "manual_reason": "Needs the phone hardware; recent Galaxy S/Note models are mostly unsupported by mainline Linux today"
     },
     {
+      "id": "AC-MON-1",
+      "requirement": "REQ-MULTIMONITOR",
+      "given": "One monitor showing a workspace with windows",
+      "when": "A second monitor connects and windows are opened while it is focused",
+      "then": "The second monitor shows its own workspace (the lowest-numbered one no other monitor shows), the new windows tile in its usable area, and the first monitor's windows keep their tiles",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-MON-2",
+      "requirement": "REQ-MULTIMONITOR",
+      "given": "Two monitors, each showing a workspace",
+      "when": "The user switches to a workspace or moves a window to one",
+      "then": "A workspace another monitor shows is focused on that monitor instead of being moved; a window moved to it tiles on that monitor; no window frame ever crosses a monitor edge",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-MON-3",
+      "requirement": "REQ-MULTIMONITOR",
+      "given": "Two monitors with windows on both",
+      "when": "One monitor is unplugged",
+      "then": "Its workspace and windows stay listed and can be switched to on the remaining monitor, focus moves to the remaining monitor, and no window is lost",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-MON-4",
+      "requirement": "REQ-MULTIMONITOR",
+      "given": "Monitor B set to mirror monitor A",
+      "when": "Both are on, then mirroring is turned off",
+      "then": "B shows A's picture scaled to fit with its aspect ratio kept and shows no workspace of its own; with mirroring off, B shows its own workspace again",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
       "id": "AC-GAME-1",
       "requirement": "REQ-GAMEMODE",
       "given": "An output whose connector reports adaptive sync support",
@@ -5193,6 +5253,23 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "status": "planned",
       "evidence": [],
       "blocker": "AC-ARM-3: the owner's phones are recent Galaxy S/Note models, mostly unsupported by mainline Linux; the exact models are needed",
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-MULTIMONITOR",
+      "purpose": "Per-monitor workspaces and mirroring in neodesk-comp (owner, 2026-12-12). Today one global workspace tiles only into the first output's usable area (state.rs:1091-1097, state.rs:1117), other outputs are only laid out to the right (state.rs:598-611), mirror_of is always None (state.rs:846), and the headless backend has a single output (backend.rs:160)",
+      "acceptance": [
+        "AC-MON-1",
+        "AC-MON-2",
+        "AC-MON-3",
+        "AC-MON-4",
+        "AC-RESP-2"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "active",
+      "evidence": [],
+      "blocker": null,
       "superseded_by": null
     },
     {
