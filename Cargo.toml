@@ -29,7 +29,7 @@ gio-unix = "0.22"
 # Settings' Wi-Fi and VPN password agent keeps saved passwords in the login keyring (the Secret Service) through
 # libsecret-1, the same library and schema the Python agent (and nm-applet) use, so each sees what the other saved.
 libsecret = "0.9"
-fancy-regex = "0.20"
+fancy-regex = "0.21"
 wait-timeout = "0.2"
 # The desktop process (neodesk-shell): GTK 4.24 and gtk4-layer-shell, as the Python implementation uses them, and
 # libsoup (the system's HTTP library) for the launcher's web suggestions.
