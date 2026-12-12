@@ -13,7 +13,7 @@ Raw Phase 0 measurements: [retrofit-phase0-baseline.md](retrofit-phase0-baseline
 | Python format / lint / types | PASS / PASS / PASS (261 files) | PASS / PASS / PASS |
 | Shell, workflow, dead-code, security gates | PASS | PASS |
 | Rust format | FAIL — 1 file | PASS |
-| Rust clippy (pedantic, `-D warnings`) | FAIL — 15 lints in 1 example file | FAIL — 17 lints, same file (Phase 3 work list) |
+| Rust clippy (pedantic, `-D warnings`) | FAIL — 15 lints in 1 example file | PASS — workspace clean |
 
 ## Phase log
 
@@ -39,6 +39,18 @@ Red drills: the maintained set exists (`just test-red`, `tests/red/drills.py`, w
 `just quality-ci`) but could not be executed in this environment for the namespace reason above.
 No gate was added or changed in this phase, so no new drill is owed; running the existing drills
 on the host remains open (see Debt).
+
+PHASE 3 autofixable lint — all 17 lints were in `crates/neodesk-services/examples/capture_probe.rs`.
+`cargo clippy --fix` applied 4 (doc backticks, redundant `self` import, two block-arm semicolons);
+the diff was read and deletes no call. The other 13 were fixed by hand in the same file: `main` now
+delegates to `run() -> Result<(), Box<dyn Error>>`, so the six `expect`/`unwrap` failure paths print
+`capture_probe: <error>` and exit 1 instead of panicking (verified with no argument and with no
+Wayland display; the success path makes the same protocol calls in the same order), the `u32` casts
+use `cast_signed()` and the pool size uses `i32::try_from`, and the five protocol event flags stay
+booleans under one reasoned `#[expect(clippy::struct_excessive_bools)]` (a session can report done
+and later stopped, so an enum would change behaviour). With no `unwrap` or `expect` left, the file's
+`clippy::unwrap_used` allowance was removed. `cargo clippy --workspace --all-targets -- -D warnings`
+now passes.
 
 ## Debt
 
