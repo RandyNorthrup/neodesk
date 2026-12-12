@@ -20,6 +20,8 @@ use super::{CalendarError, Provider};
 
 /// Maximum time waiting for the user to finish signing in in their browser.
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the OAuth callback stream may block on a read.
+const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum HTTP request head bytes read from the loopback callback.
 const MAX_CALLBACK_BYTES: usize = 8192;
 /// HTTP request timeout for the token exchange.
@@ -265,7 +267,7 @@ pub fn open_default_browser(url: &str) -> Result<(), CalendarError> {
 fn wait_for_callback(listener: &TcpListener, expected_state: &str, timeout: Duration) -> Result<String, CalendarError> {
     listener.set_nonblocking(false).map_err(|err| CalendarError(format!("configure OAuth socket: {err}")))?;
     let (mut stream, _) = accept_with_timeout(listener, timeout)?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(CALLBACK_READ_TIMEOUT));
     let mut buf = vec![0_u8; MAX_CALLBACK_BYTES];
     let n = stream.read(&mut buf).map_err(|err| CalendarError(format!("read OAuth callback: {err}")))?;
     let head = String::from_utf8_lossy(&buf[..n]);

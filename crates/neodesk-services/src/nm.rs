@@ -1121,7 +1121,7 @@ impl Nm {
     pub fn set_flag(&self, name: &str, on: bool) {
         let (bus, body) = (self.bus.clone(), (NM.to_owned(), name.to_owned(), Value::from(on)));
         dbus::spawn(async move {
-            let _ = dbus::call(&bus, (NM, NM_PATH, dbus::PROPERTIES, "Set"), &body, Duration::from_secs(25)).await;
+            let _ = dbus::call(&bus, (NM, NM_PATH, dbus::PROPERTIES, "Set"), &body, CALL_TIMEOUT).await;
         });
     }
 
