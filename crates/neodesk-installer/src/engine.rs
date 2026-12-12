@@ -17,6 +17,9 @@ use crate::disk::{FreeSpaceSide, PartitionPlan, format_bytes};
 use crate::hardware::{collect_selected_packages, packages_for_bundle};
 use crate::live::{self, AccountSpec, ExtraUser, GUEST_USERNAME};
 
+/// How long the install worker waits for a UI command before checking progress again.
+const COMMAND_WAIT: Duration = Duration::from_millis(120);
+
 /// Live progress update emitted from the background install worker to the Sand GUI.
 #[derive(Debug, Clone)]
 pub struct InstallProgress {
@@ -220,7 +223,7 @@ fn run_live_worker(
             finished: false,
             error: None,
         });
-        match cmd_rx.recv_timeout(Duration::from_millis(120)) {
+        match cmd_rx.recv_timeout(COMMAND_WAIT) {
             Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut acct),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -245,7 +248,7 @@ fn run_live_worker(
 
     while !acct.committed {
         emit(0.70, "Base OS installed — waiting for your account & optional app choices…");
-        match cmd_rx.recv_timeout(Duration::from_millis(120)) {
+        match cmd_rx.recv_timeout(COMMAND_WAIT) {
             Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut acct),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -362,7 +365,7 @@ fn run_demo_worker(
             finished: false,
             error: None,
         });
-        match cmd_rx.recv_timeout(Duration::from_millis(120)) {
+        match cmd_rx.recv_timeout(COMMAND_WAIT) {
             Ok(cmd) => apply_worker_command(cmd, &mut selected_bundles, &mut acct),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
