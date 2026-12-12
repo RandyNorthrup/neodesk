@@ -34,6 +34,8 @@ pub const SCREENSHOT_INTERFACE: &str = "org.freedesktop.impl.portal.Screenshot";
 pub const APPEARANCE_NS: &str = "org.freedesktop.appearance";
 
 const SETTINGS_VERSION: u32 = 2;
+/// How often the screenshot status is polled while a capture runs.
+const SCREENSHOT_POLL: Duration = Duration::from_millis(100);
 const INHIBIT_VERSION: u32 = 3;
 const SCREENSHOT_VERSION: u32 = 2;
 
@@ -367,7 +369,7 @@ fn capture_via_neodesk_shell() -> Option<PathBuf> {
             .map_or_default(|arr| arr.into_iter().filter_map(|v| v.as_str().map(str::to_owned)).collect());
     ipc::call(&socket, &ipc::Request::new("screenshot").with("action", "screen"), ipc::DEFAULT_TIMEOUT).ok()?;
     for _ in 0..40 {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(SCREENSHOT_POLL);
         let Ok(status) =
             ipc::call(&socket, &ipc::Request::new("screenshot").with("action", "status"), ipc::DEFAULT_TIMEOUT)
         else {
