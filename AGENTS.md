@@ -3,8 +3,11 @@
 Canonical rules for anyone (human or agent) changing this repository. Tool-specific files (`CLAUDE.md`, editor
 rule files) point here; do not copy these rules into them.
 
-Revision: 2 (2026-11-22). Amendments record old/new revision, reason, authority and affected work here.
+Revision: 3 (2026-12-12). Amendments record old/new revision, reason, authority and affected work here.
 
+- 2 → 3 (2026-12-12): "Progress lives in the repository" added under Workflow, after a session's uncommitted work
+  (155 files) and its batch records reached neither a commit nor the ledger before VS Code was OOM-killed; authority:
+  the owner ("fix the docs and plan so we can't lose progress anymore"); affects every session and `PLAN.md`.
 - 1 → 2 (2026-11-22): "Tests never touch the owner's session" added under Tests and red drills, after tests broke the
   owner's accessibility bus and leaked processes; authority: the owner's lead session; affects every test, harness,
   drill and the `just` test recipes.
@@ -105,3 +108,18 @@ SemVer) records what actually changed after each meaningful change. Screenshots 
 
 Work on a branch; merge to `main` only with all gates green. Commit messages explain why. Do not modify global user
 or machine configuration from repository tooling; NeoDesk changes the desktop only when the user runs its commands.
+
+### Progress lives in the repository
+
+A session can end at any moment (a crash, an out-of-memory kill, a closed editor). Nothing it learned or built may
+exist only in its working tree or its conversation:
+
+- Commit to the working branch by batch at every verification boundary and before a session ends; the message says
+  what was verified and what was not. Never leave finished work uncommitted.
+- Every batch has a task in the `PLAN.md` ledger (purpose, changes, status, evidence). When it owes checks or produces
+  evidence, a record in `reports/` says so and its task names that record. The task and the ledger `checkpoint`
+  (branch, the commit it describes, verified tasks, blockers, next safe action) change in the same commit as the work.
+- A session starts from the ledger `checkpoint` and the records it names (`PLAN.md`, "Resume here") and re-runs a
+  task's checks before building on it.
+- Keep the machine alive: look at free memory before a build or test run, build with `CARGO_BUILD_JOBS=1` and run one
+  suite at a time. An out-of-memory kill takes the editor, the session and its unsaved state with it.

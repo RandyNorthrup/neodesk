@@ -5,7 +5,7 @@
 | Status | Confirmed |
 | Product owner | Randy Northrup (GitHub: RandyNorthrup) |
 | Technical owner | Randy Northrup; implementation by the coding agent under owner review |
-| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace; everything in v0.1.0, fully implemented and polished); expanded 2026-12-07 (full pure-Rust 25-crate desktop suite: Camera, Media Player, PDF Preview + Markup, Text Editor, PTY Terminal, full XDG Portals, event-driven Privacy Dots, Disks/SMART, Security Posture, Accessibility Magnifier & Keyboard Assists, zero-idle-CPU hardening); expanded 2026-12-08 (standalone pure-Rust Wayland compositor `neodesk-comp`, native Windows app & Game Mode subsystem `neodesk-compat`, turnkey 1-command Arch install, and standalone bootable **NeoDesk OS** Arch-based distro with silent UEFI+Legacy BIOS Sand boot, Sand-themed GUI installer `neodesk-installer` with background partitioning + parallel optional app bundles + LUKS2 256-bit Recovery Keys, performance/gaming kernel tuning, and NSA CNSA 2.0 / NIST FIPS 203-205 Post-Quantum Cryptography compliance) |
+| Last confirmed | 2026-11-19; scope corrected by the owner 2026-11-20 (own bar replacing Waybar; recreate, never replace; everything in v0.1.0, fully implemented and polished); expanded 2026-12-07 (full pure-Rust 25-crate desktop suite: Camera, Media Player, PDF Preview + Markup, Text Editor, PTY Terminal, full XDG Portals, event-driven Privacy Dots, Disks/SMART, Security Posture, Accessibility Magnifier & Keyboard Assists, zero-idle-CPU hardening); expanded 2026-12-08 (standalone pure-Rust Wayland compositor `neodesk-comp`, native Windows app & Game Mode subsystem `neodesk-compat`, turnkey 1-command Arch install, and standalone bootable **NeoDesk OS** Arch-based distro with silent UEFI+Legacy BIOS Sand boot, Sand-themed GUI installer `neodesk-installer` with background partitioning + parallel optional app bundles + LUKS2 256-bit Recovery Keys, performance/gaming kernel tuning, and NSA CNSA 2.0 / NIST FIPS 203-205 Post-Quantum Cryptography compliance); expanded 2026-12-12 (type the clipboard on Super+Ctrl+V, every screen size, refresh rate and touch, aarch64 devices: the owner's Switch on L4T Linux and phones that boot mainline Linux) |
 | Decision authority | Randy Northrup resolves scope, security and release conflicts |
 
 ## Executive contract
@@ -45,6 +45,18 @@
   - **native desktop apps, portals & enterprise diagnostics** (owner, 2026-12-06/07: "all of it get started", with performance and resource preservation as a top priority): **Image & PDF Preview** with inline markup/crop/share (`neodesk-view`), **Camera & Photo Booth** (`neodesk-camera`), **Media Player** (`neodesk-player`), **Text & Codepad Editor** (`neodesk-edit`), **Frosted-Glass PTY Terminal** (`neodesk-terminal`), **Notes** (`neodesk-notes`), **Calculator** (`neodesk-calculator`), **App Store** (`neodesk-store`), **First-Run Setup Wizard** (`neodesk-setup`), full **XDG Desktop Portals** (`FileChooser`, `Settings` v2, `Inhibit` v3, `Screenshot` v2), **event-driven `inotify` mic/camera privacy indicators**, **solar Night Light** & **DDC/CI external monitor brightness**, **File Explorer AQS search & virtual archive inspection**, on-demand **Disks/SMART/Snapshots** and **Security/Firewall posture**, and **Accessibility** screen magnifier + Sticky/Slow/Bounce keys — all engineered for ~0% idle CPU and minimal RSS;
   - **OS-Wide Performance & Benchmarking Mandate (owner, 2026-12-08 — no exceptions):** Every component, process, service, click, drag, drop, transition, compositor frame, file operation, boot phase, and gaming workload (1%/0.1% frame-time lows, input-to-photon latency, idle CPU/RSS) must be continuously measured, benchmarked, and dialed to peak production efficiency so NeoDesk OS beats every competing desktop and gaming OS across the board.
   - **Tiling window management (owner, 2026-12-11):** every window tiles in the dwindle tree of NeoDesk's own Smithay compositor (`neodesk-comp`, owner pivot 2026-12-07); no window floats ever — snaps, the scratchpad and pointer drags reorder tiles instead of floating, and window gaps are small and user-configurable.
+  - **Type the clipboard (owner, 2026-12-12):** a native action types the clipboard's text into the focused window as
+    keystrokes, characters outside the active keyboard layout included; line breaks are typed as Enter without a
+    confirmation, Esc stops typing, and nothing is typed while the session is locked. Default key: Super+Ctrl+V.
+  - **Every screen, refresh rate and touch (owner, 2026-12-12):** every surface is responsive and polished from phone
+    and Nintendo Switch screens through tablets, laptops of every size and widescreens to multi-monitor setups, at
+    each display's own scale and refresh rate (variable refresh included); touchscreens work natively (tap, drag,
+    long-press, edge swipes, pinch, the on-screen keyboard) with motion that tracks the finger.
+  - **aarch64 devices (owner, 2026-12-12):** NeoDesk boots as a real Linux session, never nested inside Android, on
+    the owner's Nintendo Switch running L4T Linux (switchroot), and on a phone only once its model boots a mainline
+    Linux kernel. The owner's phones are recent Galaxy S/Note models, which mainline Linux mostly does not support
+    today, so phones wait until a model is confirmed bootable. Which L4T distribution the Switch runs, and whether its
+    graphics stack can host `neodesk-comp`, is still to be checked.
   - one config file for all of it.
 - **Success measures** (all measured on the owner's T2 MacBook Air, the reference machine):
   - launcher window visible ≤ 150 ms after the key press (p95, built-in timing over 50 opens);
@@ -212,8 +224,9 @@
 
 - Product type and service model: installable local desktop software (user-session services + on-demand windows);
   no hosted service.
-- Supported environments (v0.1.0): Arch Linux and Arch-based distributions, x86_64; Hyprland; Wayland only; GTK 4
-  with gtk4-layer-shell. Browsers: Chrome, Chromium, Brave, Edge, Vivaldi. Assistive tech: Orca.
+- Supported environments (v0.1.0): Arch Linux and Arch-based distributions on x86_64, and aarch64 for the owner's
+  Switch on L4T Linux and phones that boot mainline Linux (owner, 2026-12-12); NeoDesk's own compositor `neodesk-comp`
+  (Hyprland as the legacy fallback session); Wayland only; GTK 4 with gtk4-layer-shell. Browsers: Chrome, Chromium, Brave, Edge, Vivaldi. Assistive tech: Orca.
 - Hosting, regions, data residency, and network constraints: N/A — runs locally; the only network use is the
   optional Google suggestion request over HTTPS.
 - Development, test, staging, production, and recovery environments: development and production are the owner's
@@ -307,8 +320,8 @@
   headless compositor) plus a manual check on the reference machine recorded in `PLAN.md`.
 - Requirements-readiness review owner and canonical delivery-plan location: the owner; `PLAN.md`.
 - Required test levels and supported-platform matrix: unit, integration (indexer + filesystem, browser fixtures,
-  config), UI (GTK under headless Wayland), performance benchmarks; matrix = Arch Linux x86_64 + the pinned Rust
-  toolchain. The black-box UI and integration suites (and every pixel golden) drive the native binaries.
+  config), UI (GTK under headless Wayland), performance benchmarks; matrix = Arch Linux x86_64 and aarch64 + the pinned
+  Rust toolchain. The black-box UI and integration suites (and every pixel golden) drive the native binaries.
 - Red-drill scope: every gate (lint, types, tests, security, secrets) and each critical journey's tests must be shown
   to fail on an injected defect and pass after restoration; drills run in CI on release and at each milestone;
   evidence recorded in `PLAN.md`; owner: the agent, reviewed by the owner.
@@ -372,7 +385,7 @@
 | Name | Confirmed | NeoDesk | Free on PyPI, crates.io, AUR; GitHub overlap accepted | Owner | — | none |
 | First release | Confirmed | Launcher + file indexer | Most-used pieces, proves foundation | Owner | — | none |
 | Theming | Confirmed | Themeable, rose gold default | Public-friendly | Owner | — | none |
-| Platforms | Confirmed | Arch + Hyprland first | Interview round 2 | Owner | — | none |
+| Platforms | Confirmed | Arch x86_64 first; aarch64 added for the owner's Switch (L4T Linux) and phones that boot mainline Linux (2026-12-12) | Interview round 2; owner 2026-12-12 | Owner | — | none |
 | Distribution | Confirmed | AUR + GitHub releases | Interview round 2 | Owner | — | none |
 | Licence | Confirmed | MIT | Matches owner's repos | Owner | — | none |
 | Web defaults | Confirmed | History and live suggestions on by default, disclosed in README/config | Owner choice over recommended opt-in | Owner | — | none |

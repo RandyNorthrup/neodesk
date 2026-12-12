@@ -4,6 +4,16 @@ The product contract is [`PROJECT_BRIEF.md`](PROJECT_BRIEF.md) (confirmed 2026-1
 built: architecture, technical decisions, milestones and the gates each must pass. Requirements, acceptance criteria
 and task status live only in the ledger at the end; prose refers to their IDs.
 
+## Resume here
+
+Progress lives in the repository, never only in a session (`AGENTS.md`, "Progress lives in the repository"):
+
+1. Read the ledger's `checkpoint` at the end of this file: the branch, the commit the state describes, the verified
+   tasks, the blockers and the next safe action.
+2. Read the owning task's `purpose` and the batch record it names under `reports/`; re-run its checks before
+   building on it, because a status is only as current as its evidence.
+3. End every step with a commit by batch that also updates the owning task and the `checkpoint`.
+
 ## Implementation assumptions
 
 - The owner's T2 MacBook Air (Arch, Hyprland 0.57.1) is the reference machine for performance and manual checks.
@@ -517,26 +527,24 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
   "work": {
     "id": "WORK-V010",
     "title": "NeoDesk v0.1.0",
-    "scope_revision": 1,
+    "scope_revision": 2,
     "brief": "PROJECT_BRIEF.md",
     "brief_reason": null,
     "rules": [
       {
         "path": "AGENTS.md",
-        "revision": "1"
+        "revision": "3"
       }
     ],
     "inputs": [],
     "environment": {
-      "platform": "linux-x86_64 (Arch Linux, kernel 7.2.7-arch1-Watanare-T2-2-t2)",
+      "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2; observed 2026-12-12)",
       "tools": {
+        "rustc": "1.99.1",
+        "cargo": "1.99.1",
         "python": "3.14.9",
-        "pygobject": "3.58.1",
-        "gtk4": "4.24.1",
-        "gtk4-layer-shell": "1.3.0",
         "uv": "0.13.7",
-        "ruff": "0.17.4",
-        "mypy": "2.4.0",
+        "ruff": "0.17.6",
         "pytest": "9.2.0"
       }
     }
@@ -981,6 +989,136 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-FILES-7-1",
         "AC-FILES-7-2",
         "AC-FILES-7-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-NATIVE-ONLY",
+      "statement": "Every OS component is native Rust; Python remains only as test and benchmark tooling (owner, 2026-12-11)",
+      "priority": "high",
+      "acceptance": [
+        "AC-NATIVE-1"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-TILING",
+      "statement": "Every window tiles in the dwindle tree of NeoDesk's own compositor (neodesk-comp); no window ever floats: snaps, the scratchpad and pointer drags reorder tiles, and window gaps are small by default and user-configurable (owner, 2026-12-11)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-TILE-1",
+        "AC-TILE-2",
+        "AC-TILE-3",
+        "AC-TILE-4"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-COMP-CAPTURE",
+      "statement": "neodesk-comp answers every window capture (workspace thumbnails) and output capture (screenshots) on every backend with real pixels or an immediate failure, and never hands out pixels while the session is locked",
+      "priority": "critical",
+      "acceptance": [
+        "AC-CAPTURE-1",
+        "AC-CAPTURE-2",
+        "AC-CAPTURE-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-PERF-EVIDENCE",
+      "statement": "Every performance, gaming or comparison figure that README, CHANGELOG, docs or release notes print comes from a dated report in reports/ with provenance (commit, machine, kernel, load, samples) measured on an idle machine; an unmeasured or contradicted claim is not printed",
+      "priority": "critical",
+      "acceptance": [
+        "AC-TRUTH-1",
+        "AC-TRUTH-2",
+        "AC-TRUTH-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-PERF-COMPARE",
+      "statement": "Opt-in comparator harnesses measure NeoDesk against named competing desktops and gaming systems on the same machine (idle CPU and memory, boot to desktop, input-to-photon latency, game frame-time 1 % and 0.1 % lows); a claim to beat another system is published only from such a result (owner mandate, 2026-12-08)",
+      "priority": "high",
+      "acceptance": [
+        "AC-PERFCMP-1",
+        "AC-PERFCMP-2",
+        "AC-PERFCMP-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-GATES",
+      "statement": "Every gate AGENTS.md names exists and runs: Rust line coverage with a floor, mutation testing with a score floor of 0.80, dead-code and security scans; no gate is ever dropped silently",
+      "priority": "critical",
+      "acceptance": [
+        "AC-GATES-1"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-RELIABILITY",
+      "statement": "NeoDesk survives a 24-hour soak and chaos drills (killed services, lost sockets, restarted buses) without leaks, hangs or lost input, and every red drill fails as intended",
+      "priority": "high",
+      "acceptance": [
+        "AC-SOAK-1",
+        "AC-CHAOS-1",
+        "AC-DRILLS-1"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-CLIPBOARD-TYPE",
+      "statement": "A native action types the clipboard's text into the focused window as keystrokes, bound to Super+Ctrl+V by default; line breaks are typed as Enter without a confirmation and Esc stops typing (owner, 2026-12-12)",
+      "priority": "high",
+      "acceptance": [
+        "AC-CLIPTYPE-1",
+        "AC-CLIPTYPE-2",
+        "AC-CLIPTYPE-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-RESPONSIVE",
+      "statement": "Every surface is responsive and polished on every screen class (phone, Nintendo Switch, tablet, laptops of every size, widescreen, multi-monitor) at each display's own scale and refresh rate, variable refresh included (owner, 2026-12-12)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-RESP-1",
+        "AC-RESP-2",
+        "AC-RESP-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-TOUCH",
+      "statement": "Touchscreens work natively in neodesk-comp and every NeoDesk surface: tap, drag, long-press, edge swipes and pinch, with motion that tracks the finger and an on-screen keyboard for text (owner, 2026-12-12)",
+      "priority": "critical",
+      "acceptance": [
+        "AC-TOUCH-1",
+        "AC-TOUCH-2",
+        "AC-TOUCH-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-ARM64",
+      "statement": "NeoDesk builds, installs and boots as a real Linux session (never nested inside Android) on aarch64: the owner's Nintendo Switch running L4T Linux, and a phone only once its model boots a mainline Linux kernel (owner, 2026-12-12)",
+      "priority": "high",
+      "acceptance": [
+        "AC-ARM-1",
+        "AC-ARM-2",
+        "AC-ARM-3"
+      ],
+      "superseded_by": null
+    },
+    {
+      "id": "REQ-GAMEMODE",
+      "statement": "Game Mode does what it says: variable refresh on outputs that support it, direct scanout of the focused fullscreen game, tearing where the game asks for it, and no idle dimming, locking or sleep; no text promises more than is built",
+      "priority": "critical",
+      "acceptance": [
+        "AC-GAME-1",
+        "AC-GAME-2",
+        "AC-GAME-3",
+        "AC-GAME-4"
       ],
       "superseded_by": null
     }
@@ -2734,6 +2872,411 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "red"
       ],
       "manual_reason": null
+    },
+    {
+      "id": "AC-NATIVE-1",
+      "requirement": "REQ-NATIVE-ONLY",
+      "given": "The repository and the built Arch package",
+      "when": "Their contents are listed and `neodesk` is run with a command it does not know",
+      "then": "No Python module, interpreter dependency or Python service ships in the package; the CLI exits non-zero with the native usage error on dev and installed machines alike; install.sh needs no Python",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TILE-1",
+      "requirement": "REQ-TILING",
+      "given": "Windows on a workspace of the headless compositor",
+      "when": "A window opens, is snapped (SnapWindow), dropped onto another window, edge-dragged, shown as the scratchpad or restored from minimised",
+      "then": "Every window stays tiled (IPC reports floating false) and its frame is a dwindle cell inside the work area: a drop swaps the two cells, an edge drag moves the nearest split within 15-85 %, a snap puts the window at the tree's edge",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TILE-2",
+      "requirement": "REQ-TILING",
+      "given": "[compositor] gaps_in and gaps_out (defaults 2 and 4; ranges 0-16 and 0-32)",
+      "when": "Windows tile, or the config holds a value outside the range",
+      "then": "Neighbouring frames are 2 * gaps_in apart and the outer frames gaps_out from the work-area edges; an out-of-range value is rejected naming the key, range and line",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TILE-3",
+      "requirement": "REQ-TILING",
+      "given": "A running compositor",
+      "when": "Settings changes the gaps, the cursor theme or size, or Game Mode",
+      "then": "config.toml holds the new value and the running compositor applies it without a restart: windows re-tile with the new gaps and the pointer redraws with the new cursor",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TILE-4",
+      "requirement": "REQ-TILING",
+      "given": "A config file that does not parse or fails validation",
+      "when": "The compositor starts or reloads it",
+      "then": "The error naming the file, line and key is logged and shown to the user; the compositor never applies defaults silently in its place",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CAPTURE-1",
+      "requirement": "REQ-COMP-CAPTURE",
+      "given": "A real client window with known pixels on the active workspace or another workspace, on the headless, nested and DRM backends",
+      "when": "A client captures it over ext-image-copy-capture-v1",
+      "then": "The returned buffer holds the window's real pixels at its real size within the client's deadline; a backend without a capture renderer answers failed at once and logs why",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CAPTURE-2",
+      "requirement": "REQ-COMP-CAPTURE",
+      "given": "An output with known content on every backend, also while nothing on screen changes",
+      "when": "A screenshot client copies the whole output or a region over zwlr-screencopy-v1",
+      "then": "The buffer holds the output's real pixels within the client's deadline, or the frame fails at once; a request is never left unanswered",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CAPTURE-3",
+      "requirement": "REQ-COMP-CAPTURE",
+      "given": "A locked session",
+      "when": "Any client asks for a window or output capture",
+      "then": "Every capture is answered failed immediately and no pixel of a window leaves the compositor",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TRUTH-1",
+      "requirement": "REQ-PERF-EVIDENCE",
+      "given": "README.md, CHANGELOG.md, docs/ and release notes",
+      "when": "Every performance, gaming, security-certification or comparison figure in them is traced",
+      "then": "Each one names the reports/ file and field it comes from and that report carries provenance; figures and superlatives without one are removed",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TRUTH-2",
+      "requirement": "REQ-PERF-EVIDENCE",
+      "given": "A benchmark run",
+      "when": "It writes its report, or starts on a busy machine",
+      "then": "The report records time, commit, dirty state, OS, kernel, CPU, cores, load and sample counts; on a busy machine the run stops with \"machine busy (load X)\" instead of measuring",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TRUTH-3",
+      "requirement": "REQ-PERF-EVIDENCE",
+      "given": "A benchmark report missing a metric or exceeding a budget",
+      "when": "bench_os.py --check judges it",
+      "then": "It exits non-zero naming each missing metric and each exceeded budget with its measured value; every metric is named for what it measures (the installer's JSON plan time is not a GUI cold start)",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-PERFCMP-1",
+      "requirement": "REQ-PERF-COMPARE",
+      "given": "NeoDesk and each named comparator session installed on the reference machine",
+      "when": "The comparator harness measures each session idle and under one scripted desktop workload",
+      "then": "A dated report gives idle CPU, memory and wakeups per session from the same machine and method; only differences the report shows are claimed",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "Needs the competing sessions installed and booted on the reference machine, outside the private test session"
+    },
+    {
+      "id": "AC-PERFCMP-2",
+      "requirement": "REQ-PERF-COMPARE",
+      "given": "The reference machine booting each session",
+      "when": "Boot phases are timed (firmware, loader, kernel, userspace, greeter, desktop ready)",
+      "then": "A dated report gives each phase per session over several boots with their spread; NeoDesk's own phases have budgets the harness checks",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "Boot timing needs real reboots of the reference machine"
+    },
+    {
+      "id": "AC-PERFCMP-3",
+      "requirement": "REQ-PERF-COMPARE",
+      "given": "A fixed set of game workloads chosen with the owner, run in each session",
+      "when": "Frame times and input-to-photon latency are recorded",
+      "then": "A dated report gives average fps, 1 % and 0.1 % lows and input-to-photon latency per session and workload, with the capture method stated",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "Needs real games on the reference machine's GPU and display; input-to-photon needs an external measurement or a documented software method"
+    },
+    {
+      "id": "AC-GATES-1",
+      "requirement": "REQ-GATES",
+      "given": "A clean checkout",
+      "when": "just quality and just quality-ci run",
+      "then": "Besides every other gate AGENTS.md names, they run Rust coverage with a recorded floor and mutation testing with a score floor of 0.80 over the unit-tested crates, and fail on any finding; AGENTS.md and the justfile name the same gates",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-SOAK-1",
+      "requirement": "REQ-RELIABILITY",
+      "given": "The full NeoDesk session under a scripted workload",
+      "when": "It runs for 24 hours",
+      "then": "No service restarts or hangs, memory and file descriptors stay flat within a recorded tolerance and input latency stays within budget; the report is dated with provenance",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "A 24-hour run on the reference machine"
+    },
+    {
+      "id": "AC-CHAOS-1",
+      "requirement": "REQ-RELIABILITY",
+      "given": "A running NeoDesk session inside the private test session",
+      "when": "Each service is killed, its socket removed or the session bus restarted",
+      "then": "The service comes back, its clients reconnect without losing state they own, and nothing hangs or leaks",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-DRILLS-1",
+      "requirement": "REQ-RELIABILITY",
+      "given": "The red-drill set (reports/red-drills.json)",
+      "when": "just test-red runs",
+      "then": "Every drill fails as intended when its defect is injected and passes after exact restoration; zero not-ok",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CLIPTYPE-1",
+      "requirement": "REQ-CLIPBOARD-TYPE",
+      "given": "Text in the clipboard (characters outside the active keyboard layout and line breaks included) and a focused window",
+      "when": "Super+Ctrl+V is pressed",
+      "then": "The focused window receives exactly that text as key presses, each line break as Enter, without a confirmation; the clipboard is unchanged",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CLIPTYPE-2",
+      "requirement": "REQ-CLIPBOARD-TYPE",
+      "given": "An empty clipboard, or one holding no text (an image)",
+      "when": "Super+Ctrl+V is pressed",
+      "then": "Nothing is typed and a notification says why",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-CLIPTYPE-3",
+      "requirement": "REQ-CLIPBOARD-TYPE",
+      "given": "Typing in progress, or a locked session",
+      "when": "Esc is pressed, focus leaves the window typing started in, or the shortcut is pressed while locked",
+      "then": "Typing stops at once at Esc or when focus leaves; nothing is typed while the session is locked",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-RESP-1",
+      "requirement": "REQ-RESPONSIVE",
+      "given": "Emulated outputs for each screen class: phone portrait and landscape, Nintendo Switch 1280x720, tablet, 13-17 inch laptops, 21:9 and 32:9 widescreens, at scales 1 to 3",
+      "when": "Every NeoDesk surface (bar, dock, launcher, overview, Settings, notifications, lock and login screens, apps) is opened",
+      "then": "Nothing is clipped, overlaps or falls outside the usable area; text and touch targets meet named minimum sizes; pixel goldens per screen class pass",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-RESP-2",
+      "requirement": "REQ-RESPONSIVE",
+      "given": "Two or more outputs of different sizes, scales and refresh rates (60, 120 and 144 Hz and variable refresh)",
+      "when": "Windows and surfaces are placed, moved between outputs and animated, and outputs are plugged and unplugged",
+      "then": "Each output renders at its own refresh rate and scale, animations are paced to that output's frames, and windows and surfaces move to a remaining output when one goes away",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-RESP-3",
+      "requirement": "REQ-RESPONSIVE",
+      "given": "Each screen class on real hardware (the laptop, external monitors, the Switch)",
+      "when": "The owner uses the desktop",
+      "then": "The owner confirms it looks polished and every animation is smooth; frame timing recorded during the check meets the success measures",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Polish on real hardware is judged by the owner; frame timing is recorded alongside"
+    },
+    {
+      "id": "AC-TOUCH-1",
+      "requirement": "REQ-TOUCH",
+      "given": "A touchscreen device on the compositor's seat",
+      "when": "A finger taps, drags, long-presses or pinches on a window or a NeoDesk surface",
+      "then": "The client receives wl_touch down, motion, up and frame events at the right surface coordinates on every output and scale; a long-press opens the context menu; NeoDesk surfaces respond as they do to the pointer",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TOUCH-2",
+      "requirement": "REQ-TOUCH",
+      "given": "A touchscreen",
+      "when": "The user swipes in from a screen edge or drags a window, the dock or a panel",
+      "then": "Edge swipes open the dock, overview and notification centre; dragged elements track the finger with latency recorded against a budget and settle with momentum",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-TOUCH-3",
+      "requirement": "REQ-TOUCH",
+      "given": "A text field focused on a device without a hardware keyboard",
+      "when": "The field takes focus and loses it",
+      "then": "The on-screen keyboard appears without covering the field (the work area shrinks) and hides again",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ARM-1",
+      "requirement": "REQ-ARM64",
+      "given": "The workspace and the package recipe",
+      "when": "They are built for aarch64-unknown-linux-gnu in CI",
+      "then": "Every binary builds and its tests pass on aarch64, and the package builds for Arch Linux ARM",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-ARM-2",
+      "requirement": "REQ-ARM64",
+      "given": "The owner's Nintendo Switch running L4T Linux",
+      "when": "NeoDesk is installed and the Switch boots into it",
+      "then": "The session starts on the built-in screen with touch working, and on the TV when docked; the owner's check is recorded",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the owner's Switch hardware"
+    },
+    {
+      "id": "AC-ARM-3",
+      "requirement": "REQ-ARM64",
+      "given": "A phone model that boots a mainline Linux kernel",
+      "when": "NeoDesk is installed and booted on it",
+      "then": "The session starts with touch, the on-screen keyboard and the phone's screen size working; a model without a bootable mainline kernel is recorded as unsupported with the reason",
+      "checks": [
+        "manual"
+      ],
+      "manual_reason": "Needs the phone hardware; recent Galaxy S/Note models are mostly unsupported by mainline Linux today"
+    },
+    {
+      "id": "AC-GAME-1",
+      "requirement": "REQ-GAMEMODE",
+      "given": "An output whose connector reports adaptive sync support",
+      "when": "Game Mode is on and a fullscreen game is focused, then Game Mode turns off or the game leaves fullscreen",
+      "then": "Variable refresh is enabled on that output's CRTC and GameModeState reports vrr_active true; afterwards it is disabled again and reported false",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "Variable refresh needs a DRM output that supports adaptive sync; the reference machine's check is recorded"
+    },
+    {
+      "id": "AC-GAME-2",
+      "requirement": "REQ-GAMEMODE",
+      "given": "A focused fullscreen game whose buffer fits the output",
+      "when": "Its frames are presented",
+      "then": "The compositor scans the game's buffer out directly with no composition pass, and its statistics say so per frame",
+      "checks": [
+        "behavior",
+        "manual"
+      ],
+      "manual_reason": "Direct scanout needs a DRM plane on real hardware"
+    },
+    {
+      "id": "AC-GAME-3",
+      "requirement": "REQ-GAMEMODE",
+      "given": "A game that asks for tearing presentation (wp_tearing_control_v1 async hint)",
+      "when": "Game Mode is on",
+      "then": "Its frames are presented without waiting for vblank; without Game Mode, or for other windows, presentation stays synchronised",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
+    },
+    {
+      "id": "AC-GAME-4",
+      "requirement": "REQ-GAMEMODE",
+      "given": "The config schema, Settings, docs and README",
+      "when": "Game Mode is described",
+      "then": "The text names only effects the code has and AC-GAME-1 to AC-GAME-3 prove: variable refresh, direct scanout, tearing where asked, and no idle dimming, locking or sleep",
+      "checks": [
+        "behavior",
+        "red"
+      ],
+      "manual_reason": null
     }
   ],
   "tasks": [
@@ -3692,7 +4235,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "AC-BAR-4",
         "AC-BAR-5",
         "AC-BAR-6",
-        "AC-BAR-7"
+        "AC-BAR-7",
+        "AC-BAR-ICONS"
       ],
       "depends_on": [
         "TASK-M6-SHELL"
@@ -4285,6 +4829,387 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "evidence": [],
       "blocker": null,
       "superseded_by": null
+    },
+    {
+      "id": "TASK-PY-REMOVAL",
+      "purpose": "Python out of the OS (owner, 2026-12-11): src/neodesk deleted, neodesk-core owns the theme assets, the CLI's python3 fallback gone, install.sh parses the release with jq (commit b99938f; reports/python-removal-plan.md). Owed: run every suite on this tree; audit each deleted test for native behaviour it covered (tests/ui/test_shell_dock_windows.py, tests/integration/test_bar_audio.py, tests/integration/test_osd_volume.py, tests/unit/test_helper.py among them) and replace lost coverage with Rust or outside-in tests",
+      "acceptance": [
+        "AC-NATIVE-1"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "src/neodesk",
+          "action": "delete"
+        },
+        {
+          "path": "crates/neodesk/src/main.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/theme/model.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/theme/templates.rs",
+          "action": "modify"
+        },
+        {
+          "path": "tests/neodesk",
+          "action": "create"
+        },
+        {
+          "path": "install.sh",
+          "action": "modify"
+        },
+        {
+          "path": "justfile",
+          "action": "modify"
+        },
+        {
+          "path": "pyproject.toml",
+          "action": "modify"
+        }
+      ],
+      "status": "implemented",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-GATES-RUST",
+      "purpose": "Bring back the gates the Python removal dropped, with Rust tools: a coverage floor (cargo-llvm-cov) and mutation testing with a 0.80 floor (cargo-mutants, .cargo/mutants.toml) in just quality / quality-ci and CI, and make AGENTS.md's Gates section name exactly the gates that run. Neither tool is installed (observed 2026-12-12); the owner approved installing what the project needs the same day",
+      "acceptance": [
+        "AC-GATES-1"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "justfile",
+          "action": "modify"
+        },
+        {
+          "path": "AGENTS.md",
+          "action": "modify"
+        }
+      ],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-THUMB-CAPTURE",
+      "purpose": "Window captures (workspace thumbnails) answered on every backend from one shared capture renderer, failed while locked (commit ba62753; reports/thumbnail-capture-fix.md). The test client's missing child-object declaration fixed in c225695; proven on the headless backend with a red drill against the pre-fix compositor (EV-THUMB-1). Owed: nested and DRM captures, the locked-session path (AC-CAPTURE-3), the owner's live check of the bar's thumbnails",
+      "acceptance": [
+        "AC-CAPTURE-1",
+        "AC-CAPTURE-3"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "crates/neodesk-comp/src/capture_render.rs",
+          "action": "create"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/gpu_test.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "action": "modify"
+        }
+      ],
+      "status": "implemented",
+      "evidence": [
+        "EV-THUMB-1"
+      ],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-SCREENSHOTS",
+      "purpose": "Output captures (screenshots over zwlr-screencopy-v1) answered on every backend: the queue (protocols.rs:533) is drained only by the DRM loop (drm.rs:1151, drm.rs:1171), so headless and nested never answer; check that DRM answers on an idle screen and fails while locked; then AC-ENV-SCREENSHOT end to end on neodesk-comp",
+      "acceptance": [
+        "AC-CAPTURE-2",
+        "AC-CAPTURE-3"
+      ],
+      "depends_on": [
+        "TASK-THUMB-CAPTURE"
+      ],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-NEVER-FLOAT",
+      "purpose": "No window floats (owner, 2026-12-11): drops swap cells, edge drags move the nearest split, snaps place at a tree edge, the scratchpad tiles, @toggle-floating removed (commit 475bbcd). The headless suite passes (EV-COMP-1). Owed: tests and red drills for drop-swap, edge drag, scratchpad tiling and snap, and for the 2 * gaps_in spacing",
+      "acceptance": [
+        "AC-TILE-1",
+        "AC-TILE-2"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "crates/neodesk-comp/src/layout.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/shortcuts.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "action": "modify"
+        }
+      ],
+      "status": "implemented",
+      "evidence": [
+        "EV-COMP-1"
+      ],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-COMP-SETTINGS",
+      "purpose": "[compositor] settings (backend, gaps, cursor theme and size, Game Mode) in the config and Settings > Appearance (commit 475bbcd). Owed: the running compositor applies changes live (it reads the config only at startup, state.rs:408); an invalid config is reported instead of silently replaced by defaults (state.rs:408); the needless lint suppression in CursorThemeCache::with_preferences (cursor.rs:324) goes; the scratchpad doc comment (state.rs:1350) says it tiles",
+      "acceptance": [
+        "AC-TILE-3",
+        "AC-TILE-4"
+      ],
+      "depends_on": [
+        "TASK-NEVER-FLOAT"
+      ],
+      "changes": [
+        {
+          "path": "crates/neodesk-core/src/config.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/mod.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/cursor.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-shell/src/settings/personal/pages/appearance.rs",
+          "action": "modify"
+        },
+        {
+          "path": "tests/golden/settings/appearance.txt",
+          "action": "modify"
+        },
+        {
+          "path": "tests/conformance/config_cases.json",
+          "action": "modify"
+        },
+        {
+          "path": "docs/config.md",
+          "action": "modify"
+        }
+      ],
+      "status": "active",
+      "evidence": [
+        "EV-CONF-1"
+      ],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-MOUSE",
+      "purpose": "Pointer and touchpad settings from Settings > Input (pointer speed, natural scrolling, tap to click) applied by neodesk-comp: today it forces tap-to-click and natural scrolling on for every touchpad, ignores the user's choice and discards the errors (drm.rs:1290-1292), and never sets pointer speed; the configured cursor theme and size reach the clients it starts",
+      "acceptance": [
+        "AC-INPUT-1",
+        "AC-APPEARANCE-2"
+      ],
+      "depends_on": [
+        "TASK-COMP-SETTINGS"
+      ],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-THEME-PROOF",
+      "purpose": "Every built-in theme applied and restored in one test, expected colours derived from each parsed theme (commit e8672c8; reports/per-theme-verification.md); passing, with red drills for its apply and restore halves (EV-THEME-1). AC-THEME-2's live reloads of NeoDesk's own bar and flyouts stay with TASK-M1-THEME",
+      "acceptance": [
+        "AC-THEME-3"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "crates/neodesk-core/tests/theme_apply.rs",
+          "action": "modify"
+        }
+      ],
+      "status": "verified",
+      "evidence": [
+        "EV-THEME-1"
+      ],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-TRUTH",
+      "purpose": "Docs quote only measured, dated results: README, CHANGELOG and wiki figures matched to reports/benchmarks-os.json and bench_os.py writes a provenance block (commit 8b823b5). Owed: re-run the benchmarks on an idle machine so the cited report carries provenance; measure or remove the wiki's 0.00 % idle, < 5 ms pro-audio, sub-millisecond search and 'measured daily' claims and the brief's CNSA 2.0 / FIPS 203-205 compliance wording; --check names a missing metric instead of raising TypeError; the installer's JSON plan time stops being called a GUI cold start (bench_os.py:324)",
+      "acceptance": [
+        "AC-TRUTH-1",
+        "AC-TRUTH-2",
+        "AC-TRUTH-3"
+      ],
+      "depends_on": [],
+      "changes": [
+        {
+          "path": "README.md",
+          "action": "modify"
+        },
+        {
+          "path": "CHANGELOG.md",
+          "action": "modify"
+        },
+        {
+          "path": "docs/wiki/Performance-and-Benchmarks.md",
+          "action": "modify"
+        },
+        {
+          "path": "benchmarks/bench_os.py",
+          "action": "modify"
+        }
+      ],
+      "status": "active",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-PERF-COMPARE",
+      "purpose": "Opt-in comparator harnesses for idle cost, boot phases, game frame times and input-to-photon latency against named sessions on the reference machine; publish only measured differences",
+      "acceptance": [
+        "AC-PERFCMP-1",
+        "AC-PERFCMP-2",
+        "AC-PERFCMP-3"
+      ],
+      "depends_on": [
+        "TASK-TRUTH"
+      ],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": "The owner chooses the comparator sessions to install on the reference machine and the game workloads",
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-RELIABILITY",
+      "purpose": "Run the 24-hour soak and chaos drills on the host, make the 3 failing red drills (reports/red-drills.json) pass as intended, and triage the mutation survivors",
+      "acceptance": [
+        "AC-SOAK-1",
+        "AC-CHAOS-1",
+        "AC-DRILLS-1"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-CLIPBOARD-TYPE",
+      "purpose": "Type the clipboard as keystrokes on Super+Ctrl+V (owner, 2026-12-12): every line typed, line breaks as Enter, no confirmation, Esc or a focus change stops it, never while locked; Super+Shift+V stays clipboard history",
+      "acceptance": [
+        "AC-CLIPTYPE-1",
+        "AC-CLIPTYPE-2",
+        "AC-CLIPTYPE-3"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-TOUCH",
+      "purpose": "Native touchscreen support: neodesk-comp has none today (no touch device on its seat and no touch event handling; only touchpad gestures, backend.rs:614); then touch on every NeoDesk surface, edge swipes and the on-screen keyboard (owner, 2026-12-12)",
+      "acceptance": [
+        "AC-TOUCH-1",
+        "AC-TOUCH-2",
+        "AC-TOUCH-3"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-RESPONSIVE",
+      "purpose": "Every surface responsive on phone, Switch, tablet, laptop, widescreen and multi-monitor layouts at their own scales and refresh rates, proven with emulated outputs and per-class pixel goldens, then on the owner's hardware (owner, 2026-12-12)",
+      "acceptance": [
+        "AC-RESP-1",
+        "AC-RESP-2",
+        "AC-RESP-3"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-ARM64",
+      "purpose": "aarch64 builds and packages in CI, NeoDesk on the owner's Switch running L4T Linux, and phones once a model boots mainline Linux (owner, 2026-12-12). First: confirm which L4T distribution the Switch runs and whether its Tegra X1 graphics stack can host a Smithay compositor (GBM/EGL)",
+      "acceptance": [
+        "AC-ARM-1",
+        "AC-ARM-2",
+        "AC-ARM-3"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "planned",
+      "evidence": [],
+      "blocker": "AC-ARM-3: the owner's phones are recent Galaxy S/Note models, mostly unsupported by mainline Linux; the exact models are needed",
+      "superseded_by": null
+    },
+    {
+      "id": "TASK-GAMEMODE",
+      "purpose": "Prove Game Mode. On the DRM backend it asks for variable refresh on every output (use_vrr, drm.rs:1125-1133; vrr_active follows), lets any element take the primary plane for direct scanout (FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY, drm.rs:1135-1136) and holds off idle (state.rs:621); a tearing hint does the same. None of it is tested, use_vrr's error is discarded (drm.rs:1129), and whether tearing hints get asynchronous page flips is unchecked. (Corrects 2026-12-12 notes and c71c5b9's message, which wrongly said Game Mode only held off idle.)",
+      "acceptance": [
+        "AC-GAME-1",
+        "AC-GAME-2",
+        "AC-GAME-3",
+        "AC-GAME-4"
+      ],
+      "depends_on": [],
+      "changes": [],
+      "status": "implemented",
+      "evidence": [],
+      "blocker": null,
+      "superseded_by": null
     }
   ],
   "evidence": [
@@ -4397,8 +5322,237 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "scope_sha256": "789b1e39e24b6c2b7764b6a27b311c49ce733c851da0fc7358a19639cfb72037",
       "red": null,
       "reason": null
+    },
+    {
+      "id": "EV-THEME-1",
+      "acceptance": [
+        "AC-THEME-3"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--test",
+        "theme_apply",
+        "every_theme_applies_its_own_colours_to_every_surface_and_restores"
+      ],
+      "method": "Run 2026-12-12 at c71c5b9 in the private test session (CARGO_BUILD_JOBS=1): each of the five built-in themes is applied on a fresh fixture desktop and restored byte- and permission-identical; 1 passed, and all 11 theme_apply tests and all 116 neodesk-core tests pass",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {
+        "path": "reports/per-theme-verification.md",
+        "sha256": "6d790993c0b6e5065228ea3ccea58190b1d8baf199b5648240db811b8e0f7570"
+      },
+      "inputs": [
+        {
+          "path": "crates/neodesk-core/tests/theme_apply.rs",
+          "sha256": "361649570a4a753c735250eb4a9edc3ccdccbe6d47896f1d4769e6f255bb4d19"
+        },
+        {
+          "path": "crates/neodesk-core/src/theme/apply.rs",
+          "sha256": "4842b51ccf2c5eaa6241bf625e0801b35ea9b442342ab4bb35258abd8cabdc6f"
+        },
+        {
+          "path": "crates/neodesk-core/src/theme/literals.rs",
+          "sha256": "3e7ea59cce16acf7f160907b1a678a2bc91c271b94b0ebcd6caa751f8f716105"
+        },
+        {
+          "path": "AGENTS.md",
+          "sha256": "74056c418eb5ea7aff36c319be07c5d21b46c7d82ebfb940da9a8764fc8762e0"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "disposable git worktrees at 8b823b5",
+        "defects": [
+          "literals.rs: every @define-color hard-coded to Slate's accent #8a9db6; failed at theme_apply.rs:365 'rose-gold waybar colours', exit 101",
+          "apply.rs restore_files: files the theme created no longer deleted; failed at theme_apply.rs:419 'rose-gold restore is not byte-identical', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "scope_sha256 is null: the delivery validator that defines it is not installed (2026-12-12)"
+    },
+    {
+      "id": "EV-THUMB-1",
+      "acceptance": [
+        "AC-CAPTURE-1"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--test",
+        "headless_compositor",
+        "workspace_thumbnail_captures_active_and_away_window_pixels"
+      ],
+      "method": "Run 2026-12-12 at c225695 in the private test session: the real neodesk-comp --headless maps a real xdg_toplevel with a known colour, which is captured over ext-image-copy-capture-v1 on its own workspace and again from another workspace; 1 passed in 0.26 s, and all 38 neodesk-comp tests pass",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {
+        "path": "reports/thumbnail-capture-fix.md",
+        "sha256": "93fa9bc0564a3ac74579570aed8e6326a802a533ae3e9129ea1416c8cd0a12b1"
+      },
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "sha256": "5544accf7c54c8795dcf74691420c95738332686449abcbefc5ffe809fd46cd1"
+        },
+        {
+          "path": "crates/neodesk-comp/src/capture_render.rs",
+          "sha256": "a30f22a59053adcedc9600881a2ced13457d02fc07df6ff6cfdbdc0b3244faf5"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "sha256": "b1eca64acdeddc2cd660e7e2785e8d351b3ec2bf41cad4a4f8c78064d6cd34a2"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "disposable git worktree at ba62753 with that commit's crates/neodesk-comp/src changes reverted",
+        "defects": [
+          "the pre-fix compositor (headless never drained the capture queue); failed with 'the compositor never answered the capture frame within 10 s', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Covers the headless backend only; nested and DRM captures are still owed for AC-CAPTURE-1"
+    },
+    {
+      "id": "EV-COMP-1",
+      "acceptance": [
+        "AC-TILE-1"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-comp",
+        "--locked",
+        "--no-fail-fast"
+      ],
+      "method": "Run 2026-12-12 at c225695 in the private test session: 32 unit tests and 6 headless tests pass, among them a snapped window that stays tiled (floating false) at the default gaps",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "sha256": "5544accf7c54c8795dcf74691420c95738332686449abcbefc5ffe809fd46cd1"
+        },
+        {
+          "path": "crates/neodesk-comp/src/layout.rs",
+          "sha256": "e4f5d7066ba1032a241ef8b89f26ced457e83a5acf1e4e2d345408186dbfd1a7"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "f13d7325b241592a4fcdf930b0ddaffdf5eb7b67c2cde37c0697e45ed2462352"
+        }
+      ],
+      "scope_sha256": null,
+      "red": null,
+      "reason": "Partial: only the snap is tested, and no red drill has shown its assertion failing; drop-swap, edge drag and scratchpad tiling still need tests and drills"
+    },
+    {
+      "id": "EV-CONF-1",
+      "acceptance": [
+        "AC-TILE-2"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "-p",
+        "neodesk-core",
+        "--locked",
+        "--test",
+        "conformance"
+      ],
+      "method": "Run 2026-12-12 at c71c5b9 in the private test session: hand-written [compositor] cases (accepted boundaries; out-of-range, mistyped and unknown values rejected in lenient and strict reading); 4 passed",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": {
+        "path": "reports/python-removal-plan.md",
+        "sha256": "bcd4c885a1248b91039e7f0c8e2c72439a86e15e8003706fc9f932aa9133722d"
+      },
+      "inputs": [
+        {
+          "path": "crates/neodesk-core/tests/conformance.rs",
+          "sha256": "808474ebaaea33b4952bc7b7b03a8904122dce017e2802d0bd2681b53291a545"
+        },
+        {
+          "path": "tests/conformance/config_cases.json",
+          "sha256": "18a4425b23502f93a8cf2c0e08cc94a72adf557383258663d6d590188c586baa"
+        },
+        {
+          "path": "crates/neodesk-core/src/config.rs",
+          "sha256": "c7674398d3d6047e35c0067d8c9c77cfaf6762dc29632ade6327d601910db96d"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "disposable git worktree at c71c5b9",
+        "defects": [
+          "gaps_in maximum widened from 16 to 24; both conformance tests failed (conformance.rs:34 and :77), exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Partial for AC-TILE-2: config validation and the defaults are proven; the 2 * gaps_in spacing between neighbouring windows is not yet tested"
     }
   ],
-  "checkpoint": null
+  "checkpoint": {
+    "updated": "2026-12-12",
+    "branch": "fix/dock-shell-perf-freezes",
+    "code_state": "c71c5b9",
+    "verified_tasks": [
+      "TASK-THEME-PROOF"
+    ],
+    "context": "The 2026-12-11 batches are committed one commit each (b99938f Python removal, ba62753 window capture, 475bbcd never-float/gaps/cursor/settings, e8672c8 per-theme test, 8b823b5 docs truth). On 2026-12-12 every neodesk-core target (116 tests) and every neodesk-comp target (38 tests) passes in the private test session; the thumbnail test needed a client fix (c225695) and the config cases needed [compositor] (c71c5b9); red drills are recorded as EV-* receipts. Run tests with TMPDIR as the justfile sets it ($HOME/.cache/neodesk-tests): the agent harness's long TMPDIR breaks socket paths. A drill worktree that shares target/ leaves stale artifacts with its paths baked in: cargo clean -p <crate> afterwards. VS Code was OOM-killed at 10:22 on 2026-12-12 (7.8 GB machine, rust-analyzer about 2 GB): look at free memory before every build and build with CARGO_BUILD_JOBS=1. Super+G's scratchpad is the owner's own binding on his machine, not a product default.",
+    "blockers": [
+      "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
+      "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
+    ],
+    "next_safe_action": "Audit the deleted Python tests for lost native coverage and run the remaining crates and the Python suites one at a time (TASK-PY-REMOVAL); then answer screencopy on every backend (TASK-SCREENSHOTS)"
+  }
 }
 ```
