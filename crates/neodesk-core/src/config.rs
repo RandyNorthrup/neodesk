@@ -2,9 +2,8 @@
 //!
 //! Each table is a struct whose keys carry their documentation and valid range in one definition, so the schema,
 //! the validation and the commented default file come from it. Unknown keys and invalid values are rejected with
-//! the file, line, key and expected value, and nothing runs on an invalid config. The file, the defaults, the
-//! messages and the rendered text are the same as the Python implementation's, byte for byte, so both read and
-//! write the same file while NeoDesk moves to native code.
+//! the file, line, key and expected value, and nothing runs on an invalid config. This schema is the only one:
+//! every NeoDesk program reads and writes the same file through it.
 //!
 //! A key whose minimum was raised (`glass_blur`: glass is always frosted) reads a value below it as the minimum,
 //! with a warning naming the file, line and key, so a file written before keeps the bar and the desktop running; a
@@ -61,6 +60,8 @@ pub const EXPLORER_SINGLE_CLICKS: &[&str] = &["never", "touch", "mouse", "always
 pub const EXPLORER_DELETE_CONFIRMATIONS: &[&str] = &["always", "permanent-only", "never"];
 /// `[explorer] size_format`: sizes in binary (KiB) or decimal (kB) units (`neodesk.config.EXPLORER_SIZE_FORMATS`).
 pub const EXPLORER_SIZE_FORMATS: &[&str] = &["binary", "decimal"];
+/// `[compositor] backend`: which compositor runs the desktop (`neodesk.config.COMPOSITOR_BACKENDS`).
+pub const COMPOSITOR_BACKENDS: &[&str] = &["auto", "native", "hyprland"];
 
 const FILE_HEADER: &str = "# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.";
 /// The lowest glass blur proven to frost (`tests/ui/test_glass.py`, GTK 4.24.1 on Hyprland 0.57.1): 9 px and below
@@ -565,6 +566,24 @@ section! {
     }
 }
 
+section! {
+    /// `[compositor]`: the tiling compositor and its windows.
+    CompositorConfig = "compositor" {
+        backend: String = s("auto"), Kind::Str(Some(COMPOSITOR_BACKENDS)),
+            "Compositor that runs the desktop: 'auto' uses the native compositor when its socket is live, else Hyprland";
+        gaps_in: i64 = 2, Kind::Int(Some((Limit::Int(0), Limit::Int(16)))),
+            "Gap between neighbouring windows in logical pixels (0 = windows touch)";
+        gaps_out: i64 = 4, Kind::Int(Some((Limit::Int(0), Limit::Int(32)))),
+            "Gap between the windows and the screen edges in logical pixels";
+        cursor_theme: String = String::new(), Kind::Str(None),
+            "Mouse cursor theme (empty: the system cursor theme)";
+        cursor_size: i64 = 24, Kind::Int(Some((Limit::Int(12), Limit::Int(128)))),
+            "Mouse cursor size in pixels";
+        game_mode: bool = false, Kind::Bool,
+            "Game Mode: variable refresh and direct scanout for the focused game";
+    }
+}
+
 /// The whole config file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
@@ -586,11 +605,23 @@ pub struct Config {
     pub screenshots: ScreenshotsConfig,
     /// `[explorer]`.
     pub explorer: ExplorerConfig,
+    /// `[compositor]`.
+    pub compositor: CompositorConfig,
 }
 
 /// The tables in file order.
-pub const SECTIONS: &[&str] =
-    &["appearance", "search", "dock", "wallpaper", "network", "notifications", "bar", "screenshots", "explorer"];
+pub const SECTIONS: &[&str] = &[
+    "appearance",
+    "search",
+    "dock",
+    "wallpaper",
+    "network",
+    "notifications",
+    "bar",
+    "screenshots",
+    "explorer",
+    "compositor",
+];
 
 impl Config {
     pub(crate) fn fields_of(section: &str) -> Option<&'static [Field]> {
@@ -604,6 +635,7 @@ impl Config {
             "bar" => BarConfig::fields(),
             "screenshots" => ScreenshotsConfig::fields(),
             "explorer" => ExplorerConfig::fields(),
+            "compositor" => CompositorConfig::fields(),
             _ => return None,
         })
     }
@@ -621,6 +653,7 @@ impl Config {
             "bar" => self.bar.get(key),
             "screenshots" => self.screenshots.get(key),
             "explorer" => self.explorer.get(key),
+            "compositor" => self.compositor.get(key),
             _ => None,
         }
     }
@@ -636,6 +669,7 @@ impl Config {
             "bar" => self.bar.set(key, value),
             "screenshots" => self.screenshots.set(key, value),
             "explorer" => self.explorer.set(key, value),
+            "compositor" => self.compositor.set(key, value),
             _ => false,
         }
     }

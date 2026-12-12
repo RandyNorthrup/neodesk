@@ -424,11 +424,11 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
     // Lay the workspace out again now that the shadow offset is known (leaving and coming back relays it out).
     client.switch_workspace("2")?;
     client.switch_workspace("1")?;
-    // Tiled alone on a 1280x800 output: the frame (not the shadow) starts gaps_out + border = 10 px in.
+    // Tiled alone on a 1280x800 output: the frame (not the shadow) starts gaps_out + border = 6 px in.
     let placed = client.wire_windows()?;
     assert_eq!(
         (placed[0].x, placed[0].y, placed[0].width, placed[0].height),
-        (10, 10, 160, 60),
+        (6, 6, 160, 60),
         "the window's frame sits in its tile, its shadow outside"
     );
     let wins = client.windows()?;
@@ -448,7 +448,7 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 
     client.snap_window(&wins[0].address, true, 40, 60, 600, 400)?;
     let snapped = client.active_window()?.ok_or("expected snapped active window")?;
-    assert!(snapped.floating);
+    assert!(!snapped.floating, "a snapped window tiles; it never floats");
 
     client.minimise_window(&wins[0])?;
     assert_eq!(client.windows()?[0].workspace, neodesk_core::compositor::MINIMISED_WORKSPACE);
@@ -458,10 +458,10 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 
     client.move_window_to_workspace(&wins[0], "2")?;
     assert_eq!(client.windows()?[0].workspace, "2");
-    // Snapped floating to (40, 60), minimised, restored, then sent away: it keeps its place throughout, and a
+    // Snapped to the left tile, minimised, restored, then sent away: it keeps its tile throughout, and a
     // window on another workspace keeps reporting its frame (workspace thumbnails draw it there).
     let away = client.wire_windows()?;
-    assert_eq!((away[0].x, away[0].y, away[0].width, away[0].height), (40, 60, 160, 60));
+    assert_eq!((away[0].x, away[0].y, away[0].width, away[0].height), (6, 6, 160, 60));
 
     client.close_window(&wins[0])?;
     queue.roundtrip(&mut proto)?;

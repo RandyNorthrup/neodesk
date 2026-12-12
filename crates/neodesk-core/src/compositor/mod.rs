@@ -176,13 +176,33 @@ pub trait Backend {
     }
 }
 
-/// Select the active compositor backend for this session: native [`neodesk::NeoDeskComp`] when running under
-/// `neodesk-comp`, falling back to [`hyprland::Hyprland`] for legacy Hyprland sessions.
+/// The `[compositor] backend` the config file asks for (`auto` when unreadable).
+fn configured_backend() -> String {
+    crate::paths::resolve()
+        .ok()
+        .and_then(|dirs| crate::config::load(&dirs.config_file()).ok())
+        .map_or_else(|| "auto".to_owned(), |cfg| cfg.compositor.backend)
+}
+
+/// Select the active compositor backend for this session. `auto` (the default) uses native
+/// [`neodesk::NeoDeskComp`] when its socket is live, falling back to [`hyprland::Hyprland`] for legacy
+/// Hyprland sessions; `native` and `hyprland` force that backend, and a forced native session whose
+/// socket is not live yet still names the default socket so requests fail loudly instead of silently
+/// driving the wrong compositor.
 #[must_use]
 pub fn active_backend() -> Box<dyn Backend> {
-    if let Some(comp) = neodesk::NeoDeskComp::from_env() {
-        Box::new(comp)
-    } else {
-        Box::new(hyprland::Hyprland::default())
+    let configured = configured_backend();
+    let native = neodesk::NeoDeskComp::from_env();
+    if configured == "hyprland" {
+        return Box::new(hyprland::Hyprland::default());
     }
+    if let Some(comp) = native {
+        return Box::new(comp);
+    }
+    if configured == "native"
+        && let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR")
+    {
+        return Box::new(neodesk::NeoDeskComp::new(std::path::PathBuf::from(runtime).join(neodesk::SOCKET_NAME)));
+    }
+    Box::new(hyprland::Hyprland::default())
 }

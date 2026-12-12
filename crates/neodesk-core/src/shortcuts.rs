@@ -162,8 +162,6 @@ pub enum Action {
     CloseFocused,
     /// Toggle fullscreen on the focused window.
     ToggleFullscreen,
-    /// Toggle floating mode on the focused window.
-    ToggleFloating,
     /// Switch active output to workspace `1..=9` or a named workspace.
     SwitchWorkspace(String),
     /// Move the focused window to workspace `1..=9` or a named workspace.
@@ -214,7 +212,6 @@ impl Action {
                 ["minimise-focused" | "minimize-focused"] => Ok(Self::MinimiseFocused),
                 ["close-focused"] => Ok(Self::CloseFocused),
                 ["toggle-fullscreen"] => Ok(Self::ToggleFullscreen),
-                ["toggle-floating"] => Ok(Self::ToggleFloating),
                 ["workspace", target] if !target.is_empty() => Ok(Self::SwitchWorkspace((*target).to_owned())),
                 ["move-to-workspace", target] if !target.is_empty() => Ok(Self::MoveToWorkspace((*target).to_owned())),
                 ["focus", "left"] => Ok(Self::FocusDirection(Direction::Left)),
@@ -245,7 +242,6 @@ impl Action {
             Self::MinimiseFocused => "@minimise-focused".to_owned(),
             Self::CloseFocused => "@close-focused".to_owned(),
             Self::ToggleFullscreen => "@toggle-fullscreen".to_owned(),
-            Self::ToggleFloating => "@toggle-floating".to_owned(),
             Self::SwitchWorkspace(w) => format!("@workspace {w}"),
             Self::MoveToWorkspace(w) => format!("@move-to-workspace {w}"),
             Self::FocusDirection(Direction::Left) => "@focus left".to_owned(),

@@ -4,7 +4,7 @@
 //! `neodesk-comp` — NeoDesk's native pure-Rust Wayland compositor built on Smithay.
 //!
 //! Owns display management, input, global OS shortcuts (`$XDG_CONFIG_HOME/neodesk/shortcuts.toml`),
-//! window tiling/floating/minimising, `wlr-layer-shell` overlays, atomic `ext-session-lock-v1`
+//! window tiling/minimising, `wlr-layer-shell` overlays, atomic `ext-session-lock-v1`
 //! lock resilience, and NeoDesk's typed compositor IPC sockets (`neodesk-comp.sock` &
 //! `neodesk-comp-events.sock`) with zero third-party compositor dependency and zero idle wakeups.
 

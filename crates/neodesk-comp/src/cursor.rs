@@ -315,10 +315,23 @@ impl CursorThemeCache {
     /// Initialise the cursor cache from `$XCURSOR_THEME` / system default theme and `$XCURSOR_SIZE`.
     #[must_use]
     pub fn new() -> Self {
+        Self::themed(&detect_theme_name(), detect_nominal_size())
+    }
+
+    /// Initialise the cache with the `[compositor]` cursor settings: a configured theme wins over the
+    /// environment and system defaults; the configured size is used as validated by the schema.
+    #[must_use]
+    pub fn with_preferences(configured_theme: &str, configured_size: i64) -> Self {
+        let theme =
+            if configured_theme.trim().is_empty() { detect_theme_name() } else { configured_theme.trim().to_owned() };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // schema limits the size to 12..=128
+        let size = u32::try_from(configured_size).unwrap_or(DEFAULT_CURSOR_SIZE);
+        Self::themed(&theme, size)
+    }
+
+    fn themed(theme: &str, nominal_size: u32) -> Self {
         let search_dirs = icon_search_dirs();
-        let theme = detect_theme_name();
-        let themes = resolve_theme_chain(&theme, &search_dirs);
-        let nominal_size = detect_nominal_size();
+        let themes = resolve_theme_chain(theme, &search_dirs);
         Self { themes, search_dirs, nominal_size, cache: HashMap::new() }
     }
 

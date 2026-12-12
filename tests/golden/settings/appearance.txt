@@ -34,6 +34,14 @@ ADVANCED
     · '32': 32 px
     · '48': 48 px
     · '64': 64 px
+ Windows
+  Choice 'Compositor' — Which compositor runs the desktop; Automatic uses the native one when it is running
+    · 'auto': Automatic
+    · 'native': NeoDesk (native)
+    · 'hyprland': Hyprland (legacy)
+  Slider 'Gap between windows' [0..16 step 1 px]
+  Slider 'Gap at screen edges' [0..32 step 1 px]
+  Toggle 'Game Mode' — Variable refresh and direct scanout for the focused game
  Themed programs
   Items 'Programs NeoDesk themes' — Remove a program to keep its colours add='Add…' reorderable=False
   Choice 'Add a program back'

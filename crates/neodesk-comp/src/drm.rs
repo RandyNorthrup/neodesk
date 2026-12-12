@@ -1461,7 +1461,11 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         session: session.clone(),
         gpu_manager,
         devices: HashMap::new(),
-        caches: RenderCaches { cursor: CursorThemeCache::new(), decor: HashMap::new(), blur: HashMap::new() },
+        caches: RenderCaches {
+            cursor: CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size),
+            decor: HashMap::new(),
+            blur: HashMap::new(),
+        },
         keyboards: Vec::new(),
         last_leds: None,
         active: session.is_active(),

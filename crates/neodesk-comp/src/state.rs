@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use neodesk_core::compositor::MINIMISED_WORKSPACE;
 use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMonitor, WireWindow, WireWorkspace};
+use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
 use smithay::desktop::{PopupManager, Space, Window, layer_map_for_output};
@@ -75,8 +76,6 @@ const TILED_STATES: [xdg_toplevel::State; 4] = [
 ];
 /// Workspace-name prefix for hidden drop-down overlay (scratchpad) windows.
 pub const SCRATCHPAD_PREFIX: &str = "special:";
-/// Fraction of the usable work area a newly opened scratchpad overlay window covers.
-const SCRATCHPAD_FRACTION: f64 = 0.7;
 
 /// Per-client Wayland state attached when a client connects to the compositor socket.
 #[derive(Default)]
@@ -107,8 +106,6 @@ pub struct ManagedWindow {
     pub minimised: bool,
     /// Fullscreen state.
     pub fullscreen: bool,
-    /// Floating state.
-    pub floating: bool,
     /// Monotonic focus counter (higher = more recently focused).
     pub focus_rank: u64,
     /// First non-empty app ID observed when the window mapped.
@@ -178,7 +175,7 @@ impl ManagedWindow {
             y,
             width,
             height,
-            floating: self.floating,
+            floating: false,
             fullscreen: self.fullscreen,
         }
     }
@@ -206,6 +203,8 @@ pub struct WindowGrab {
     pub initial_loc: Point<i32, Logical>,
     /// Window size in logical coordinates when the grab began.
     pub initial_size: Size<i32, Logical>,
+    /// Pointer delta already applied to the tiling tree during this grab.
+    pub applied_delta: (i32, i32),
 }
 
 /// Interactive window grab kind.
@@ -317,6 +316,12 @@ pub struct NeoDeskComp {
     pub xwayland_display: Option<String>,
     /// Native compositor Game Mode and hardware VRR state.
     pub game_mode: GameModeStatus,
+    /// Window gaps from `[compositor]` in the config file.
+    pub gaps: crate::layout::Gaps,
+    /// Configured cursor theme name (empty: the system cursor theme).
+    pub cursor_theme: String,
+    /// Configured cursor size in pixels.
+    pub cursor_size: i64,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -400,6 +405,11 @@ impl NeoDeskComp {
         let shortcuts_path = paths::resolve()
             .map_or_else(|_| PathBuf::from(neodesk_core::shortcuts::FILE_NAME), |dirs| ShortcutSet::path(&dirs));
         let shortcuts = ShortcutSet::load_or_default(&shortcuts_path).unwrap_or_default();
+        let cfg = paths::resolve().ok().and_then(|dirs| config::load(&dirs.config_file()).ok()).unwrap_or_default();
+        let gaps = crate::layout::Gaps::from_config(&cfg);
+        let cursor_theme = cfg.compositor.cursor_theme.clone();
+        let cursor_size = cfg.compositor.cursor_size;
+        let game_mode_enabled = cfg.compositor.game_mode;
 
         Self {
             compositor_state: CompositorState::new::<Self>(&display_handle),
@@ -435,7 +445,10 @@ impl NeoDeskComp {
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
             xwayland_display: None,
-            game_mode: GameModeStatus::default(),
+            game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
+            gaps,
+            cursor_theme,
+            cursor_size,
             output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
             viewporter_state: ViewporterState::new::<Self>(&display_handle),
             single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
@@ -653,7 +666,6 @@ impl NeoDeskComp {
             workspace,
             minimised: false,
             fullscreen: false,
-            floating: false,
             focus_rank: rank,
             initial_class: String::new(),
             foreign_handle: None,
@@ -904,11 +916,13 @@ impl NeoDeskComp {
             .map(|m| self.wire_window_for(m))
     }
 
-    /// Position and resize a window directly in logical pixels (native Window Snap).
+    /// Snap a window to a zone of the usable work area, expressed as tiling: the window takes that edge's
+    /// half of the workspace tree and the other windows keep their layout in the other half. The requested
+    /// `floating` flag is accepted for protocol compatibility; windows never float.
     pub fn snap_window_by_address(
         &mut self,
         address: &str,
-        floating: bool,
+        _floating: bool,
         x: i32,
         y: i32,
         width: i32,
@@ -917,18 +931,30 @@ impl NeoDeskComp {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
-        self.windows[idx].floating = floating;
         self.windows[idx].fullscreen = false;
-        let window = self.windows[idx].window.clone();
-        if let Some(toplevel) = window.toplevel() {
-            toplevel.with_pending_state(|state| {
-                state.size = Some(Size::from((width.max(100), height.max(80))));
-            });
-            toplevel.send_configure();
+        let workspace = self.windows[idx].workspace.clone();
+        if workspace != self.active_workspace {
+            self.switch_workspace(&workspace);
         }
-        self.space.map_element(window, Point::from((x, y)), true);
-        self.needs_redraw = true;
-        true
+        let area = self.usable_work_area();
+        let full = width * 100 >= area.size.w * 85 && height * 100 >= area.size.h * 85;
+        if !full {
+            let centre_x = x + width / 2;
+            let centre_y = y + height / 2;
+            let area_centre_x = area.loc.x + area.size.w / 2;
+            let area_centre_y = area.loc.y + area.size.h / 2;
+            let (side_by_side, first) = if height * 100 >= area.size.h * 85 {
+                (true, centre_x < area_centre_x)
+            } else if width * 100 >= area.size.w * 85 {
+                (false, centre_y < area_centre_y)
+            } else {
+                // A corner zone takes its horizontal half; the tree has no quarter cell of its own.
+                (true, centre_x < area_centre_x)
+            };
+            let tree = self.dwindle.entry(workspace).or_default();
+            crate::layout::place_at_edge(tree, address, side_by_side, first);
+        }
+        self.focus_window_by_address(address)
     }
 
     /// Snapshot all managed windows ordered most-recently-focused first.
@@ -1070,14 +1096,14 @@ impl NeoDeskComp {
         map.non_exclusive_zone()
     }
 
-    /// Tile all non-minimised, non-floating windows on the active workspace inside [`Self::usable_work_area`].
+    /// Tile all non-minimised windows on the active workspace inside [`Self::usable_work_area`].
     pub fn relayout_workspace(&mut self) {
         let area = self.usable_work_area();
         let workspace = self.active_workspace.clone();
         let tiled: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| !m.minimised && !m.floating && !m.fullscreen && m.workspace == workspace)
+            .filter(|m| !m.minimised && !m.fullscreen && m.workspace == workspace)
             .map(|m| m.address.clone())
             .collect();
         let focused = self
@@ -1087,7 +1113,7 @@ impl NeoDeskComp {
             .max_by_key(|m| m.focus_rank)
             .map(|m| m.address.clone());
         let tree = self.dwindle.entry(workspace.clone()).or_default();
-        let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area);
+        let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
         let output_rect = self.outputs.first().and_then(|o| self.space.output_geometry(o)).unwrap_or(area);
         for managed in self.windows.iter().filter(|m| !m.minimised && m.workspace == workspace) {
             let placed = if managed.fullscreen {
@@ -1097,7 +1123,7 @@ impl NeoDeskComp {
             };
             let Some((rect, tiled_state)) = placed else {
                 if let Some(toplevel) = managed.window.toplevel() {
-                    // Floating windows keep their own size and draw their own shadow, as under Hyprland.
+                    // A window outside the tree (none in normal tiling) keeps its own size for this frame.
                     toplevel.with_pending_state(|state| {
                         for edge in TILED_STATES {
                             state.states.unset(edge);
@@ -1135,7 +1161,6 @@ impl NeoDeskComp {
         if self.windows[idx].fullscreen {
             return false;
         }
-        self.windows[idx].floating = true;
         let window = self.windows[idx].window.clone();
         let initial_loc = self.space.element_location(&window).unwrap_or_else(|| Point::from((0, 0)));
         let initial_size = self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size);
@@ -1145,6 +1170,7 @@ impl NeoDeskComp {
             start_pointer: self.pointer_location,
             initial_loc,
             initial_size,
+            applied_delta: (0, 0),
         });
         self.space.raise_element(&window, true);
         true
@@ -1170,41 +1196,56 @@ impl NeoDeskComp {
                 self.space.map_element(window, next_loc, false);
             }
             GrabMode::Resize { top, bottom, left, right } => {
-                let mut x = grab.initial_loc.x;
-                let mut y = grab.initial_loc.y;
-                let mut w = grab.initial_size.w;
-                let mut h = grab.initial_size.h;
-                if right {
-                    w = (grab.initial_size.w + dx).max(160);
+                let inc_x = dx - grab.applied_delta.0;
+                let inc_y = dy - grab.applied_delta.1;
+                let workspace = managed.workspace.clone();
+                let area = self.usable_work_area();
+                if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
+                    if right {
+                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, false, inc_x);
+                    }
+                    if left {
+                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, true, inc_x);
+                    }
+                    if bottom {
+                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, false, inc_y);
+                    }
+                    if top {
+                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, true, inc_y);
+                    }
                 }
-                if left {
-                    let next_w = (grab.initial_size.w - dx).max(160);
-                    x = grab.initial_loc.x + (grab.initial_size.w - next_w);
-                    w = next_w;
+                if let Some(active) = self.active_grab.as_mut() {
+                    active.applied_delta = (dx, dy);
                 }
-                if bottom {
-                    h = (grab.initial_size.h + dy).max(120);
-                }
-                if top {
-                    let next_h = (grab.initial_size.h - dy).max(120);
-                    y = grab.initial_loc.y + (grab.initial_size.h - next_h);
-                    h = next_h;
-                }
-                self.space.map_element(window.clone(), Point::from((x, y)), false);
-                if let Some(toplevel) = window.toplevel() {
-                    toplevel.with_pending_state(|s| {
-                        s.size = Some(Size::from((w, h)));
-                    });
-                    toplevel.send_pending_configure();
-                }
+                self.relayout_workspace();
             }
         }
         self.needs_redraw = true;
     }
 
-    /// Finish any active interactive window grab.
+    /// Finish any active interactive window grab. A moved window swaps cells with the window it was
+    /// dropped on; dropped anywhere else it returns to its own cell.
     pub fn end_window_grab(&mut self) {
-        self.active_grab = None;
+        let Some(grab) = self.active_grab.take() else {
+            return;
+        };
+        if grab.mode == GrabMode::Move {
+            #[allow(clippy::cast_possible_truncation)] // logical pointer position fits in i32
+            let point = Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
+            let area = self.usable_work_area();
+            let target = self
+                .dwindle
+                .get(&self.active_workspace)
+                .and_then(Option::as_ref)
+                .and_then(|tree| crate::layout::window_at(tree, area, self.gaps, point));
+            if let Some(target) = target
+                && target != grab.address
+                && let Some(tree) = self.dwindle.get_mut(&self.active_workspace).and_then(Option::as_mut)
+            {
+                crate::layout::swap_leaves(tree, &grab.address, &target);
+            }
+        }
+        self.relayout_workspace();
     }
 
     /// Focus the most recently focused visible window on the active workspace (or clear focus if none).
@@ -1284,14 +1325,6 @@ impl NeoDeskComp {
                     self.relayout_workspace();
                 }
             }
-            Action::ToggleFloating => {
-                if let Some(addr) = self.focused_window_address()
-                    && let Some(m) = self.windows.iter_mut().find(|w| w.address == addr)
-                {
-                    m.floating = !m.floating;
-                    self.relayout_workspace();
-                }
-            }
             Action::SwitchWorkspace(ws) => self.switch_workspace(ws),
             Action::MoveToWorkspace(ws) => {
                 if let Some(addr) = self.focused_window_address() {
@@ -1331,32 +1364,9 @@ impl NeoDeskComp {
         } else {
             self.windows[idx].minimised = false;
             self.windows[idx].workspace.clone_from(&self.active_workspace);
-            self.center_floating(&address);
+            self.relayout_workspace();
             self.focus_window_by_address(&address);
         }
-        self.needs_redraw = true;
-    }
-
-    /// Float the window at `address` and centre it in the usable work area at its current (or a default) size.
-    pub fn center_floating(&mut self, address: &str) {
-        let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
-            return;
-        };
-        self.windows[idx].floating = true;
-        let area = self.usable_work_area();
-        let window = self.windows[idx].window.clone();
-        let size = window.geometry().size;
-        #[allow(clippy::cast_possible_truncation)] // fraction of a logical work area fits in i32
-        let fallback = Size::from((
-            (f64::from(area.size.w) * SCRATCHPAD_FRACTION).round() as i32,
-            (f64::from(area.size.h) * SCRATCHPAD_FRACTION).round() as i32,
-        ));
-        let size = if size.w > 0 && size.h > 0 { size } else { fallback };
-        let loc = Point::from((
-            area.loc.x + (area.size.w - size.w).max(0) / 2,
-            area.loc.y + (area.size.h - size.h).max(0) / 2,
-        ));
-        self.space.map_element(window, loc, true);
         self.needs_redraw = true;
     }
 
@@ -1439,8 +1449,7 @@ impl NeoDeskComp {
                 break;
             }
         }
-        if let Some(address) = newly_classed_scratchpad {
-            self.center_floating(&address);
+        if newly_classed_scratchpad.is_some() {
             self.relayout_workspace();
         }
     }

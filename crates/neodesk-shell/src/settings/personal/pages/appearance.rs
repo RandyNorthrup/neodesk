@@ -5,13 +5,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use neodesk_core::compositor::hyprland_settings::Store;
-use neodesk_core::config::{self, AppearanceConfig, THEMED_SURFACES, Value as ConfigValue};
+use neodesk_core::compositor::neodesk::{NeoDeskComp, Request};
+use neodesk_core::config::{self, AppearanceConfig, CompositorConfig, THEMED_SURFACES, Value as ConfigValue};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::pyrepr::{self, strip};
 use neodesk_core::theme::{apply, model, model::Theme};
 
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{choice, items, slider, text};
+use crate::settings::controls::build::{choice, items, slider, text, toggle};
 use crate::settings::controls::{
     Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, options, round_to, set,
 };
@@ -122,6 +123,44 @@ impl Appearance {
         Ok(self.desktop.load()?.appearance)
     }
 
+    /// The [compositor] settings.
+    ///
+    /// # Errors
+    /// The config file is not valid.
+    pub fn compositor(&self) -> Res<CompositorConfig> {
+        Ok(self.desktop.load()?.compositor)
+    }
+
+    /// Which compositor runs the desktop.
+    ///
+    /// # Errors
+    /// Not a backend, or the config cannot be saved.
+    pub fn set_compositor_backend(&self, value: &str) -> Res<()> {
+        self.desktop.set_config("compositor", "backend", &ConfigValue::Str(value.to_owned()))
+    }
+
+    /// A window gap (`gaps_in` or `gaps_out`) in logical pixels.
+    ///
+    /// # Errors
+    /// Out of range, or the config cannot be saved.
+    pub fn set_compositor_gap(&self, key: &str, value: f64) -> Res<()> {
+        #[allow(clippy::cast_possible_truncation)] // the slider's step is one pixel
+        let saved = ConfigValue::Int(value.trunc() as i64);
+        self.desktop.set_config("compositor", key, &saved)
+    }
+
+    /// Game Mode, saved and told to the running native compositor at once.
+    ///
+    /// # Errors
+    /// The config cannot be saved, or the compositor refused it.
+    pub fn set_game_mode(&self, enabled: bool) -> Res<()> {
+        self.desktop.set_config("compositor", "game_mode", &ConfigValue::Bool(enabled))?;
+        if let Some(comp) = NeoDeskComp::from_env() {
+            comp.send(&Request::SetGameMode { enabled }).map_err(failed)?;
+        }
+        Ok(())
+    }
+
     /// Switch the desktop theme: NeoDesk at once, the other programs in the background.
     ///
     /// # Errors
@@ -223,7 +262,9 @@ impl Appearance {
         self.interface.set_int("cursor-size", px)?;
         let mut hypr = self.hypr.borrow_mut();
         hypr.set_env("XCURSOR_THEME", &name).map_err(failed)?;
-        hypr.set_env("XCURSOR_SIZE", &px.to_string()).map_err(failed)
+        hypr.set_env("XCURSOR_SIZE", &px.to_string()).map_err(failed)?;
+        self.desktop.set_config("compositor", "cursor_theme", &ConfigValue::Str(name))?;
+        self.desktop.set_config("compositor", "cursor_size", &ConfigValue::Int(i64::from(px)))
     }
 
     /// Cursor size as the menu gives it (pixels, as text).
@@ -388,6 +429,66 @@ impl Appearance {
         )
     }
 
+    fn windows_section(self: &Rc<Self>) -> Section {
+        let (gap_reader, gap_writer, edge_reader, edge_writer, mode_reader, mode_writer) =
+            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        let (backend_reader, backend_writer) = (Rc::clone(self), Rc::clone(self));
+        Section::new(
+            "Windows",
+            vec![
+                choice(
+                    "Compositor",
+                    always(|| {
+                        options(&[
+                            ("auto", "Automatic"),
+                            ("native", "NeoDesk (native)"),
+                            ("hyprland", "Hyprland (legacy)"),
+                        ])
+                    }),
+                    get(move || Ok(backend_reader.compositor()?.backend)),
+                    set(move |value: String| backend_writer.set_compositor_backend(&value)),
+                    "Which compositor runs the desktop; Automatic uses the native one when it is running",
+                ),
+                slider(
+                    "Gap between windows",
+                    0.0,
+                    16.0,
+                    1.0,
+                    get(move || {
+                        let gaps = gap_reader.compositor()?;
+                        #[allow(clippy::cast_precision_loss)] // pixels
+                        let value = gaps.gaps_in as f64;
+                        Ok(value)
+                    }),
+                    set(move |value: f64| gap_writer.set_compositor_gap("gaps_in", value)),
+                    " px",
+                    "",
+                ),
+                slider(
+                    "Gap at screen edges",
+                    0.0,
+                    32.0,
+                    1.0,
+                    get(move || {
+                        let gaps = edge_reader.compositor()?;
+                        #[allow(clippy::cast_precision_loss)] // pixels
+                        let value = gaps.gaps_out as f64;
+                        Ok(value)
+                    }),
+                    set(move |value: f64| edge_writer.set_compositor_gap("gaps_out", value)),
+                    " px",
+                    "",
+                ),
+                toggle(
+                    "Game Mode",
+                    get(move || Ok(mode_reader.compositor()?.game_mode)),
+                    set(move |enabled: bool| mode_writer.set_game_mode(enabled)),
+                    "Variable refresh and direct scanout for the focused game",
+                ),
+            ],
+        )
+    }
+
     /// Advanced settings.
     #[must_use]
     pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
@@ -439,6 +540,7 @@ impl Appearance {
                     ),
                 ],
             ),
+            self.windows_section(),
             Section::new(
                 "Themed programs",
                 vec![
@@ -603,5 +705,25 @@ pub(crate) mod tests {
             Rc::new(|_, _| {}),
         );
         assert_eq!(page.set_cursor_size("32"), Err(SettingError::new("hyprctl is not running")));
+    }
+
+    #[test]
+    fn windows_controls_write_the_compositor_settings() {
+        let (desktop, _home) = structure::desktop();
+        let (page, _, _) = page(&desktop);
+        let found = controls(&page.spec());
+        let Some(Control::Slider(gap)) = found.get("Gap between windows") else { panic!("no gap slider") };
+        assert_eq!((gap.set)(5.0), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.compositor.gaps_in), Ok(5));
+        let Some(Control::Slider(edge)) = found.get("Gap at screen edges") else { panic!("no edge slider") };
+        assert_eq!((edge.set)(9.0), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.compositor.gaps_out), Ok(9));
+        let Some(Control::Choice(backend)) = found.get("Compositor") else { panic!("no Compositor") };
+        assert_eq!((backend.set)("native".to_owned()), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.compositor.backend), Ok("native".to_owned()));
+        assert_eq!(page.set_game_mode(true), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.compositor.game_mode), Ok(true));
+        assert_eq!(page.set_cursor_size("48"), Ok(()));
+        assert_eq!(desktop.load().map(|c| c.compositor.cursor_size), Ok(48));
     }
 }
