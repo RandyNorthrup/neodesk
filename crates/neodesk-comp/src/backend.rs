@@ -165,6 +165,10 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         config.refresh_mhz,
         config.scale,
     );
+    for (index, extra) in config.extra_outputs.iter().enumerate() {
+        let name = format!("HEADLESS-{}", index + 2);
+        state.add_output(&name, "NeoDesk Virtual Output", extra.width, extra.height, config.refresh_mhz, extra.scale);
+    }
 
     // Headless has no display frame to borrow, so window captures (workspace thumbnails) render offscreen
     // with a software GLES renderer; without one they fail loudly instead of hanging their client.
@@ -386,11 +390,10 @@ pub(crate) fn layer_focus_under(
 
 fn surface_under_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
     if state.is_locked() {
-        return state
-            .outputs
-            .first()
-            .and_then(|o| state.lock_surfaces.get(&o.name()))
-            .map(|ls| (ls.wl_surface().clone(), (0.0, 0.0).into()));
+        // Each monitor has its own lock surface, placed at that monitor's origin.
+        let output = state.output_at(pos)?;
+        let origin = state.space.output_geometry(&output)?.loc.to_f64();
+        return state.lock_surfaces.get(&output.name()).map(|ls| (ls.wl_surface().clone(), origin));
     }
     for layer in [Layer::Overlay, Layer::Top] {
         if let Some(hit) = layer_surface_under(state, pos, layer) {

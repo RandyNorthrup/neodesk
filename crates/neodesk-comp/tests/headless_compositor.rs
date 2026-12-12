@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface};
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
 };
@@ -72,6 +72,18 @@ fn spawn_headless(
     wayland_name: &str,
     scale: &str,
 ) -> Result<(CompGuard, PathBuf, PathBuf), Box<dyn Error>> {
+    spawn_headless_with(runtime, config_home, state_home, wayland_name, scale, &[])
+}
+
+/// [`spawn_headless`] with more arguments, such as `--output WxH` for another monitor.
+fn spawn_headless_with(
+    runtime: &Path,
+    config_home: &Path,
+    state_home: &Path,
+    wayland_name: &str,
+    scale: &str,
+    extra: &[&str],
+) -> Result<(CompGuard, PathBuf, PathBuf), Box<dyn Error>> {
     std::fs::create_dir_all(runtime)?;
     std::fs::create_dir_all(config_home)?;
     std::fs::create_dir_all(state_home)?;
@@ -95,6 +107,7 @@ fn spawn_headless(
             "--events-socket",
             events_sock.to_str().ok_or("non-utf8 events socket path")?,
         ])
+        .args(extra)
         .env("XDG_RUNTIME_DIR", runtime)
         .env("XDG_CONFIG_HOME", config_home)
         .env("XDG_STATE_HOME", state_home)
@@ -472,6 +485,128 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
     surface.destroy();
     queue.roundtrip(&mut proto)?;
     assert_eq!(client.windows()?, Vec::new());
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// One mapped test window and the protocol objects that keep it alive.
+struct TestWindow {
+    _surface: wl_surface::WlSurface,
+    _xdg_surface: xdg_surface::XdgSurface,
+    _toplevel: xdg_toplevel::XdgToplevel,
+    _buffer: wl_buffer::WlBuffer,
+    _file: std::fs::File,
+}
+
+/// Map a window titled `title`: a 200x100 buffer whose visible frame is 160x60 at (20, 20).
+fn map_test_window(
+    proto: &mut ProtoClient,
+    queue: &mut EventQueue<ProtoClient>,
+    qh: &QueueHandle<ProtoClient>,
+    title: &str,
+) -> Result<TestWindow, Box<dyn Error>> {
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(qh, ());
+    let xdg_surface = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, qh, ());
+    let toplevel = xdg_surface.get_toplevel(qh, ());
+    toplevel.set_app_id("org.neodesk.MonitorTest".to_owned());
+    toplevel.set_title(title.to_owned());
+    surface.commit();
+    queue.roundtrip(proto)?;
+    let (buffer_w, buffer_h) = (200, 100);
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(buffer_w * buffer_h * 4)?)?;
+    let pool = proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        buffer_w * buffer_h * 4,
+        qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, buffer_w, buffer_h, buffer_w * 4, wl_shm::Format::Argb8888, qh, ());
+    pool.destroy();
+    xdg_surface.set_window_geometry(20, 20, 160, 60);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(proto)?;
+    Ok(TestWindow { _surface: surface, _xdg_surface: xdg_surface, _toplevel: toplevel, _buffer: buffer, _file: file })
+}
+
+/// The window titled `title`'s frame `(x, y, width, height)` as the compositor reports it.
+fn frame_of(client: &NeoDeskComp, title: &str) -> Result<(i32, i32, i32, i32), Box<dyn Error>> {
+    let window = client.wire_windows()?.into_iter().find(|w| w.title == title).ok_or("window not listed")?;
+    Ok((window.x, window.y, window.width, window.height))
+}
+
+/// The `(monitor, workspace)` pairs the monitors show, sorted.
+fn shown_workspaces(client: &NeoDeskComp) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let (list, _) = client.workspaces()?;
+    let mut shown: Vec<(String, String)> = list.into_iter().filter(|w| w.active).map(|w| (w.monitor, w.name)).collect();
+    shown.sort();
+    Ok(shown)
+}
+
+#[test]
+fn every_monitor_shows_its_own_workspace_and_its_windows_tile_on_it() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-monitors";
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &tmp.path().join("config"),
+        &tmp.path().join("state"),
+        wayland_name,
+        "1",
+        &["--output", "1920x1080"],
+    )?;
+    let client = NeoDeskComp::new(&control_sock);
+    let both = vec![("HEADLESS-1".to_owned(), "1".to_owned()), ("HEADLESS-2".to_owned(), "2".to_owned())];
+
+    // Two monitors left to right, the first focused, each showing a workspace of its own.
+    let layout: Vec<(String, i64, bool)> = client.monitors()?.into_iter().map(|m| (m.name, m.x, m.focused)).collect();
+    assert_eq!(layout, vec![("HEADLESS-1".to_owned(), 0, true), ("HEADLESS-2".to_owned(), 1280, false)]);
+    assert_eq!(shown_workspaces(&client)?, both);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    // A window opened while the first monitor has focus tiles there: gaps_out (4) + border (2) in.
+    let _first = map_test_window(&mut proto, &mut queue, &qh, "first")?;
+    client.switch_workspace("3")?; // leave and come back: the tile is laid out again with the frame known
+    client.switch_workspace("1")?;
+    assert_eq!(frame_of(&client, "first")?, (6, 6, 160, 60));
+
+    // Switching to the workspace the other monitor shows focuses that monitor; nothing moves.
+    client.switch_workspace("2")?;
+    let focused: Vec<String> = client.monitors()?.into_iter().filter(|m| m.focused).map(|m| m.name).collect();
+    assert_eq!(focused, vec!["HEADLESS-2".to_owned()]);
+    assert_eq!(client.workspaces()?.1, "2");
+    assert_eq!(shown_workspaces(&client)?, both);
+    assert_eq!(frame_of(&client, "first")?, (6, 6, 160, 60), "the first monitor's window keeps its tile");
+
+    // A window opened now tiles on the second monitor: 1280 + gaps_out + border in.
+    let _second = map_test_window(&mut proto, &mut queue, &qh, "second")?;
+    client.switch_workspace("3")?;
+    client.switch_workspace("2")?;
+    assert_eq!(frame_of(&client, "second")?, (1286, 6, 160, 60));
+    assert_eq!(frame_of(&client, "first")?, (6, 6, 160, 60));
+
+    // Moving the first window to the second monitor's workspace tiles it there beside the second; no frame
+    // crosses the edge between the monitors, and the first monitor keeps showing its own workspace.
+    let first = client.windows()?.into_iter().find(|w| w.title == "first").ok_or("first window not listed")?;
+    client.move_window_to_workspace(&first, "2")?;
+    let (first_x, _, first_w, _) = frame_of(&client, "first")?;
+    let (second_x, _, second_w, _) = frame_of(&client, "second")?;
+    assert_ne!(first_x, second_x, "two windows on one monitor take two tiles");
+    for (x, width) in [(first_x, first_w), (second_x, second_w)] {
+        assert!(x >= 1280 && x + width <= 1280 + 1920, "a frame at x {x}, {width} wide stays on the second monitor");
+    }
+    assert_eq!(shown_workspaces(&client)?, both);
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

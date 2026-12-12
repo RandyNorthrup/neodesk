@@ -65,7 +65,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const COMPOSITOR_NAME: &str = "neodesk-comp";
 /// Default initial workspace name.
 pub const DEFAULT_WORKSPACE: &str = "1";
-/// Inner gap between tiled windows in logical pixels.
+/// The logical output size assumed before any output exists.
+const FALLBACK_OUTPUT_SIZE: (i32, i32) = (1280, 800);
+/// A snap zone covering at least this percentage of the usable area along a side counts as that whole side.
+const SNAP_FULL_SIDE_PERCENT: i32 = 85;
 /// The `xdg_toplevel` states a tiled window carries (GTK then drops its own shadow and corner rounding, and the
 /// compositor draws the border and rounding instead, as Hyprland does).
 const TILED_STATES: [xdg_toplevel::State; 4] = [
@@ -342,8 +345,13 @@ pub struct NeoDeskComp {
     pub output_globals: HashMap<String, GlobalId>,
     /// Managed windows across all workspaces (including minimised windows).
     pub windows: Vec<ManagedWindow>,
-    /// Active workspace name (`"1"`..`"9"` or named).
+    /// The workspace the focused output shows (`"1"`..`"9"` or named): new windows open on it and workspace keys
+    /// act on it.
     pub active_workspace: String,
+    /// The workspace each output in the layout shows, by output name: every monitor is its own workspace.
+    pub output_workspaces: HashMap<String, String>,
+    /// The focused output: the one last clicked or touched, or the one showing the window that took focus.
+    pub focused_output_name: Option<String>,
     /// Next numeric window ID.
     next_window_id: u64,
     /// Next focus rank counter.
@@ -466,6 +474,8 @@ impl NeoDeskComp {
             output_globals: HashMap::new(),
             windows: Vec::new(),
             active_workspace: DEFAULT_WORKSPACE.to_owned(),
+            output_workspaces: HashMap::new(),
+            focused_output_name: None,
             next_window_id: 1,
             next_focus_rank: 1,
             lock_status: SessionLockState::Unlocked,
@@ -563,6 +573,7 @@ impl NeoDeskComp {
                 f64::from(geo.loc.y) + f64::from(geo.size.h) * 0.5,
             ));
         }
+        self.output_joined(&output.name());
         self.protocols.notify_outputs_changed(&self.outputs);
         self.needs_redraw = true;
     }
@@ -587,6 +598,7 @@ impl NeoDeskComp {
         }
         self.space.unmap_output(&output);
         self.lock_surfaces.remove(name);
+        self.output_left(name);
         self.relayout_outputs();
         self.protocols.notify_outputs_changed(&self.outputs);
         self.relayout_workspace();
@@ -608,6 +620,119 @@ impl NeoDeskComp {
             self.space.map_output(output, (cursor_x, 0));
             cursor_x = cursor_x.saturating_add(width);
         }
+    }
+
+    /// Give an output that joined the layout a workspace of its own: the active one when it is the only output,
+    /// else the lowest-numbered workspace no other output shows. The first output to join takes focus.
+    fn output_joined(&mut self, name: &str) {
+        let workspace =
+            if self.output_workspaces.is_empty() { self.active_workspace.clone() } else { self.first_free_workspace() };
+        self.output_workspaces.insert(name.to_owned(), workspace);
+        if self.focused_output_name.is_none() {
+            self.focused_output_name = Some(name.to_owned());
+        }
+        self.sync_space();
+    }
+
+    /// An output left the layout: its workspace stays, unshown, with its windows (any output can show it again),
+    /// and focus moves to a remaining output.
+    fn output_left(&mut self, name: &str) {
+        self.output_workspaces.remove(name);
+        if self.focused_output_name.as_deref() == Some(name) {
+            self.focused_output_name = None;
+            let next = self.outputs.iter().map(Output::name).find(|n| self.output_workspaces.contains_key(n));
+            if let Some(next) = next {
+                self.focus_output(&next);
+            }
+            self.sync_space();
+            self.focus_top_on_active_workspace();
+        } else {
+            self.sync_space();
+        }
+    }
+
+    /// The lowest-numbered workspace that no output shows.
+    fn first_free_workspace(&self) -> String {
+        // With n outputs at most n workspaces are shown, so one of the first n + 1 numbers is free.
+        (1..=self.outputs.len() + 1)
+            .map(|n| n.to_string())
+            .find(|ws| !self.output_workspaces.values().any(|shown| shown == ws))
+            .unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned())
+    }
+
+    /// Focus the output `name`: new windows open on it and workspace keys act on the workspace it shows.
+    pub fn focus_output(&mut self, name: &str) {
+        if self.focused_output_name.as_deref() == Some(name) {
+            return;
+        }
+        let Some(workspace) = self.output_workspaces.get(name).cloned() else {
+            return;
+        };
+        self.focused_output_name = Some(name.to_owned());
+        if workspace != self.active_workspace {
+            self.active_workspace.clone_from(&workspace);
+            self.emit_event(&Event::WorkspaceChanged { workspace });
+        }
+    }
+
+    /// The focused output.
+    #[must_use]
+    pub fn focused_output(&self) -> Option<Output> {
+        let name = self.focused_output_name.as_deref()?;
+        self.outputs.iter().find(|o| o.name() == name).cloned()
+    }
+
+    /// The output showing `workspace`.
+    #[must_use]
+    pub fn output_showing(&self, workspace: &str) -> Option<Output> {
+        let name = self.output_workspaces.iter().find(|(_, shown)| shown.as_str() == workspace).map(|(n, _)| n)?;
+        self.outputs.iter().find(|o| &o.name() == name).cloned()
+    }
+
+    /// The output in the layout that contains `pos`.
+    #[must_use]
+    pub fn output_at(&self, pos: Point<f64, Logical>) -> Option<Output> {
+        self.outputs
+            .iter()
+            .find(|o| self.space.output_geometry(o).is_some_and(|geo| geo.to_f64().contains(pos)))
+            .cloned()
+    }
+
+    /// The monitor a workspace is reported on: the one showing it, else the first monitor (where its bar lists it,
+    /// and a click there shows it).
+    fn monitor_of_workspace(&self, workspace: &str) -> String {
+        self.output_showing(workspace).or_else(|| self.outputs.first().cloned()).map_or_default(|o| o.name())
+    }
+
+    /// `output`'s usable area in global logical coordinates: its geometry less the layer-shell exclusive zones (the
+    /// layer map works in output-local coordinates).
+    fn usable_area_of(&self, output: &Output) -> Option<Rectangle<i32, Logical>> {
+        let geo = self.space.output_geometry(output)?;
+        let zone = layer_map_for_output(output).non_exclusive_zone();
+        Some(Rectangle::new(geo.loc + zone.loc, zone.size))
+    }
+
+    /// The usable area of the output showing `workspace`, or of the focused output when none shows it.
+    #[must_use]
+    pub fn workspace_area(&self, workspace: &str) -> Rectangle<i32, Logical> {
+        self.output_showing(workspace)
+            .or_else(|| self.focused_output())
+            .or_else(|| self.outputs.first().cloned())
+            .and_then(|o| self.usable_area_of(&o))
+            .unwrap_or_else(|| Rectangle::from_size(FALLBACK_OUTPUT_SIZE.into()))
+    }
+
+    /// Map every window an output shows, unmap the rest, then tile every output.
+    fn sync_space(&mut self) {
+        for m in &self.windows {
+            let shown = !m.minimised && self.output_workspaces.values().any(|ws| *ws == m.workspace);
+            if !shown {
+                self.space.unmap_elem(&m.window);
+            } else if self.space.element_location(&m.window).is_none() {
+                self.space.map_element(m.window.clone(), m.last_frame.map_or_else(Point::default, |f| f.loc), false);
+            }
+        }
+        self.relayout_workspace();
     }
 
     /// Notify `ext-idle-notify-v1` listeners of fresh user input activity.
@@ -815,9 +940,8 @@ impl NeoDeskComp {
     pub fn wire_monitors(&self) -> Vec<WireMonitor> {
         self.outputs
             .iter()
-            .enumerate()
-            .map(|(idx, output)| {
-                let mode = output.current_mode().unwrap_or(OutputMode { size: (1280, 800).into(), refresh: 60_000 });
+            .map(|output| {
+                let mode = output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
                 let loc = output.current_location();
                 let transform = match output.current_transform() {
                     Transform::Normal => 0,
@@ -840,7 +964,7 @@ impl NeoDeskComp {
                     y: i64::from(loc.y),
                     scale: output.current_scale().fractional_scale(),
                     transform,
-                    focused: idx == 0,
+                    focused: self.focused_output_name.as_deref() == Some(output.name().as_str()),
                     enabled: true,
                     vrr: false,
                     mirror_of: None,
@@ -870,7 +994,7 @@ impl NeoDeskComp {
     pub fn wire_window_for(&self, m: &ManagedWindow) -> WireWindow {
         let pid = self.client_pid_for(m);
         let frame = self.space.element_geometry(&m.window).or(m.last_frame);
-        let monitor = self.outputs.first().map_or_default(Output::name);
+        let monitor = self.monitor_of_workspace(&m.workspace);
         m.to_wire(pid, monitor, frame)
     }
 
@@ -883,12 +1007,15 @@ impl NeoDeskComp {
         }
     }
 
-    /// Snapshot all active and occupied workspaces sorted numerically (active workspace always included).
+    /// Snapshot every shown and occupied workspace sorted numerically. A workspace is `active` while a monitor
+    /// shows it (each monitor shows one); the reply's own `active` names the focused monitor's.
     #[must_use]
     pub fn wire_workspaces(&self) -> Vec<WireWorkspace> {
-        let monitor = self.outputs.first().map_or_default(Output::name);
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         counts.insert(self.active_workspace.clone(), 0);
+        for shown in self.output_workspaces.values() {
+            counts.entry(shown.clone()).or_insert(0);
+        }
         for m in &self.windows {
             if !m.minimised && !m.workspace.starts_with("special:") {
                 *counts.entry(m.workspace.clone()).or_insert(0) += 1;
@@ -899,7 +1026,8 @@ impl NeoDeskComp {
             .enumerate()
             .map(|(idx, (name, windows))| {
                 let id = name.parse::<i64>().unwrap_or_else(|_| -(i64::try_from(idx + 1).unwrap_or(1)));
-                WireWorkspace { active: name == self.active_workspace, id, name, monitor: monitor.clone(), windows }
+                let active = self.output_showing(&name).is_some();
+                WireWorkspace { active, id, monitor: self.monitor_of_workspace(&name), name, windows }
             })
             .collect();
         list.sort_by_key(|w| w.id);
@@ -936,16 +1064,16 @@ impl NeoDeskComp {
         if workspace != self.active_workspace {
             self.switch_workspace(&workspace);
         }
-        let area = self.usable_work_area();
-        let full = width * 100 >= area.size.w * 85 && height * 100 >= area.size.h * 85;
+        let area = self.workspace_area(&workspace);
+        let full = width * 100 >= area.size.w * SNAP_FULL_SIDE_PERCENT && height * 100 >= area.size.h * SNAP_FULL_SIDE_PERCENT;
         if !full {
             let centre_x = x + width / 2;
             let centre_y = y + height / 2;
             let area_centre_x = area.loc.x + area.size.w / 2;
             let area_centre_y = area.loc.y + area.size.h / 2;
-            let (side_by_side, first) = if height * 100 >= area.size.h * 85 {
+            let (side_by_side, first) = if height * 100 >= area.size.h * SNAP_FULL_SIDE_PERCENT {
                 (true, centre_x < area_centre_x)
-            } else if width * 100 >= area.size.w * 85 {
+            } else if width * 100 >= area.size.w * SNAP_FULL_SIDE_PERCENT {
                 (false, centre_y < area_centre_y)
             } else {
                 // A corner zone takes its horizontal half; the tree has no quarter cell of its own.
@@ -1041,25 +1169,27 @@ impl NeoDeskComp {
         true
     }
 
-    /// Switch active workspace, updating visible windows in [`Space`].
+    /// Show `workspace`. When another monitor already shows it, that monitor takes focus and nothing moves;
+    /// otherwise the focused monitor shows it.
     pub fn switch_workspace(&mut self, workspace: &str) {
         if self.active_workspace == workspace {
+            return;
+        }
+        if let Some(output) = self.output_showing(workspace) {
+            self.focus_output(&output.name());
+            self.focus_top_on_active_workspace();
+            self.needs_redraw = true;
             return;
         }
         self.remember_frames();
         let old_num = self.active_workspace.parse::<i64>().unwrap_or(1);
         let new_num = workspace.parse::<i64>().unwrap_or(1);
         workspace.clone_into(&mut self.active_workspace);
-        self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
-        for m in &self.windows {
-            if !m.minimised && m.workspace == self.active_workspace {
-                // Floating windows come back where they were; tiled ones are placed by the relayout below.
-                self.space.map_element(m.window.clone(), m.last_frame.map_or_else(Point::default, |f| f.loc), false);
-            } else {
-                self.space.unmap_elem(&m.window);
-            }
+        if let Some(focused) = self.focused_output_name.clone() {
+            self.output_workspaces.insert(focused, workspace.to_owned());
         }
-        self.relayout_workspace();
+        self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
+        self.sync_space();
         self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         self.focus_top_on_active_workspace();
         self.needs_redraw = true;
@@ -1073,33 +1203,43 @@ impl NeoDeskComp {
         self.remember_frames();
         workspace.clone_into(&mut self.windows[idx].workspace);
         self.windows[idx].minimised = false;
-        if workspace == self.active_workspace {
-            let back = self.windows[idx].last_frame.map_or_else(Point::default, |frame| frame.loc);
-            self.space.map_element(self.windows[idx].window.clone(), back, false);
-        } else {
-            self.space.unmap_elem(&self.windows[idx].window);
-        }
-        self.relayout_workspace();
+        self.sync_space();
         self.focus_top_on_active_workspace();
         self.needs_redraw = true;
         true
     }
 
-    /// Compute the usable work area on the primary output after subtracting all `wlr-layer-shell` exclusive zones
-    /// (such as `neodesk-bar` and the 30 px Slide-Out App Menu Bar Tray when open).
+    /// The focused monitor's usable area (global logical coordinates) after subtracting its `wlr-layer-shell`
+    /// exclusive zones (such as `neodesk-bar` and the Slide-Out App Menu Bar Tray when open): where new windows open.
     #[must_use]
     pub fn usable_work_area(&self) -> Rectangle<i32, Logical> {
-        let Some(output) = self.outputs.first() else {
-            return Rectangle::new((0, 0).into(), (1280, 800).into());
-        };
-        let map = layer_map_for_output(output);
-        map.non_exclusive_zone()
+        self.workspace_area(&self.active_workspace)
     }
 
-    /// Tile all non-minimised windows on the active workspace inside [`Self::usable_work_area`].
+    /// Tile the windows of every workspace a monitor shows inside that monitor's usable area.
     pub fn relayout_workspace(&mut self) {
-        let area = self.usable_work_area();
-        let workspace = self.active_workspace.clone();
+        let shown: Vec<(Output, String)> = self
+            .outputs
+            .iter()
+            .filter_map(|o| self.output_workspaces.get(&o.name()).map(|ws| (o.clone(), ws.clone())))
+            .collect();
+        for (output, workspace) in shown {
+            let Some(area) = self.usable_area_of(&output) else {
+                continue;
+            };
+            let output_rect = self.space.output_geometry(&output).unwrap_or(area);
+            self.tile_workspace(&workspace, area, output_rect);
+        }
+        self.needs_redraw = true;
+    }
+
+    /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`.
+    fn tile_workspace(
+        &mut self,
+        workspace: &str,
+        area: Rectangle<i32, Logical>,
+        output_rect: Rectangle<i32, Logical>,
+    ) {
         let tiled: Vec<String> = self
             .windows
             .iter()
@@ -1112,9 +1252,8 @@ impl NeoDeskComp {
             .filter(|m| tiled.contains(&m.address))
             .max_by_key(|m| m.focus_rank)
             .map(|m| m.address.clone());
-        let tree = self.dwindle.entry(workspace.clone()).or_default();
+        let tree = self.dwindle.entry(workspace.to_owned()).or_default();
         let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
-        let output_rect = self.outputs.first().and_then(|o| self.space.output_geometry(o)).unwrap_or(area);
         for managed in self.windows.iter().filter(|m| !m.minimised && m.workspace == workspace) {
             let placed = if managed.fullscreen {
                 Some((output_rect, false))
@@ -1199,7 +1338,7 @@ impl NeoDeskComp {
                 let inc_x = dx - grab.applied_delta.0;
                 let inc_y = dy - grab.applied_delta.1;
                 let workspace = managed.workspace.clone();
-                let area = self.usable_work_area();
+                let area = self.workspace_area(&workspace);
                 if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
                     if right {
                         crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, false, inc_x);
@@ -1223,24 +1362,36 @@ impl NeoDeskComp {
         self.needs_redraw = true;
     }
 
-    /// Finish any active interactive window grab. A moved window swaps cells with the window it was
-    /// dropped on; dropped anywhere else it returns to its own cell.
+    /// Finish any active interactive window grab. A moved window dropped on another monitor joins the workspace
+    /// that monitor shows; on its own monitor it swaps cells with the window it was dropped on, and dropped
+    /// anywhere else it returns to its own cell.
     pub fn end_window_grab(&mut self) {
         let Some(grab) = self.active_grab.take() else {
             return;
         };
         if grab.mode == GrabMode::Move {
+            let source = self.windows.iter().find(|w| w.address == grab.address).map(|w| w.workspace.clone());
+            let dropped_on =
+                self.output_at(self.pointer_location).and_then(|o| self.output_workspaces.get(&o.name()).cloned());
+            if let (Some(source), Some(target)) = (&source, &dropped_on)
+                && source != target
+            {
+                self.move_window_to_workspace(&grab.address, target);
+                self.focus_window_by_address(&grab.address);
+                return;
+            }
+            let workspace = source.unwrap_or_else(|| self.active_workspace.clone());
             #[allow(clippy::cast_possible_truncation)] // logical pointer position fits in i32
             let point = Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
-            let area = self.usable_work_area();
+            let area = self.workspace_area(&workspace);
             let target = self
                 .dwindle
-                .get(&self.active_workspace)
+                .get(&workspace)
                 .and_then(Option::as_ref)
                 .and_then(|tree| crate::layout::window_at(tree, area, self.gaps, point));
             if let Some(target) = target
                 && target != grab.address
-                && let Some(tree) = self.dwindle.get_mut(&self.active_workspace).and_then(Option::as_mut)
+                && let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut)
             {
                 crate::layout::swap_leaves(tree, &grab.address, &target);
             }

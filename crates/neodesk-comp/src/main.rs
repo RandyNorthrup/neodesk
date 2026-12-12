@@ -7,7 +7,37 @@ use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use neodesk_comp::{BackendKind, CompConfig, backend};
+use neodesk_comp::{BackendKind, CompConfig, VirtualOutput, backend};
+
+/// Smallest output width accepted, in physical pixels.
+const MIN_OUTPUT_WIDTH: i32 = 320;
+/// Smallest output height accepted, in physical pixels.
+const MIN_OUTPUT_HEIGHT: i32 = 240;
+/// Largest output scale accepted.
+const MAX_SCALE: f64 = 4.0;
+
+/// A scale within (0, [`MAX_SCALE`]].
+fn parse_scale(raw: &str, flag: &str) -> Result<f64, String> {
+    let parsed = raw.parse::<f64>().map_err(|_| format!("invalid {flag} '{raw}'"))?;
+    if !parsed.is_finite() || parsed <= 0.0 || parsed > MAX_SCALE {
+        return Err(format!("{flag} must be within (0, {MAX_SCALE}], got '{raw}'"));
+    }
+    Ok(parsed)
+}
+
+/// `WxH` or `WxH@SCALE` for `--output`, at least [`MIN_OUTPUT_WIDTH`] x [`MIN_OUTPUT_HEIGHT`].
+fn parse_output(raw: &str) -> Result<VirtualOutput, String> {
+    let (size, scale) = raw.split_once('@').map_or((raw, None), |(size, scale)| (size, Some(scale)));
+    let invalid = || format!("invalid --output '{raw}' (expected WxH or WxH@SCALE)");
+    let (w, h) = size.split_once('x').ok_or_else(invalid)?;
+    let width = w.parse::<i32>().map_err(|_| invalid())?;
+    let height = h.parse::<i32>().map_err(|_| invalid())?;
+    if width < MIN_OUTPUT_WIDTH || height < MIN_OUTPUT_HEIGHT {
+        return Err(format!("--output must be at least {MIN_OUTPUT_WIDTH}x{MIN_OUTPUT_HEIGHT}, got '{raw}'"));
+    }
+    let scale = scale.map_or(Ok(1.0), |s| parse_scale(s, "--output scale"))?;
+    Ok(VirtualOutput { width, height, scale })
+}
 
 fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
     let mut cfg = CompConfig::default();
@@ -21,19 +51,19 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
             "--drm" => cfg.backend = BackendKind::Drm,
             "--width" => {
                 let raw = iter.next().ok_or("--width requires a value")?;
-                cfg.width = raw.parse::<i32>().map_err(|_| format!("invalid --width '{raw}'"))?.max(320);
+                cfg.width = raw.parse::<i32>().map_err(|_| format!("invalid --width '{raw}'"))?.max(MIN_OUTPUT_WIDTH);
             }
             "--height" => {
                 let raw = iter.next().ok_or("--height requires a value")?;
-                cfg.height = raw.parse::<i32>().map_err(|_| format!("invalid --height '{raw}'"))?.max(240);
+                cfg.height = raw.parse::<i32>().map_err(|_| format!("invalid --height '{raw}'"))?.max(MIN_OUTPUT_HEIGHT);
             }
             "--scale" => {
                 let raw = iter.next().ok_or("--scale requires a value")?;
-                let parsed = raw.parse::<f64>().map_err(|_| format!("invalid --scale '{raw}'"))?;
-                if !parsed.is_finite() || parsed <= 0.0 || parsed > 4.0 {
-                    return Err(format!("--scale must be within (0, 4], got '{raw}'"));
-                }
-                cfg.scale = parsed;
+                cfg.scale = parse_scale(raw, "--scale")?;
+            }
+            "--output" => {
+                let raw = iter.next().ok_or("--output requires WxH or WxH@SCALE")?;
+                cfg.extra_outputs.push(parse_output(raw)?);
             }
             "--socket" => {
                 let raw = iter.next().ok_or("--socket requires a Wayland socket name")?;
@@ -63,7 +93,7 @@ fn main() -> ExitCode {
         Ok(None) => {
             let _ = std::io::Write::write_all(
                 &mut std::io::stdout(),
-                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--width W] [--height H] [--scale S] [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec CMD...]\n",
+                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--width W] [--height H] [--scale S] [--output WxH[@SCALE]]... [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec CMD...]\n",
             );
             ExitCode::SUCCESS
         }
@@ -78,5 +108,45 @@ fn main() -> ExitCode {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {err}\n").as_bytes());
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn extra_outputs_are_read_in_order_with_their_scale() {
+        let cfg = parse_args(&args(&["--headless", "--output", "1920x1080", "--output", "2560x1600@2"]))
+            .expect("valid")
+            .expect("not --help");
+        assert_eq!(
+            cfg.extra_outputs,
+            vec![
+                VirtualOutput { width: 1920, height: 1080, scale: 1.0 },
+                VirtualOutput { width: 2560, height: 1600, scale: 2.0 }
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_small_or_badly_scaled_outputs_are_refused() {
+        for (raw, wanted) in [
+            ("1920", "expected WxH"),
+            ("1920xabc", "expected WxH"),
+            ("319x800", "at least 320x240"),
+            ("1280x239", "at least 320x240"),
+            ("1280x800@0", "within (0, 4]"),
+            ("1280x800@4.5", "within (0, 4]"),
+            ("1280x800@x", "invalid --output scale"),
+        ] {
+            let err = parse_args(&args(&["--output", raw])).expect_err(raw);
+            assert!(err.contains(wanted), "{raw}: {err}");
+        }
+        assert!(parse_args(&args(&["--output"])).expect_err("missing value").contains("requires"));
     }
 }

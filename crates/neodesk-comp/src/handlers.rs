@@ -363,8 +363,10 @@ impl WlrLayerShellHandler for NeoDeskComp {
         // Only outputs the compositor actually drives may host a layer surface: a `wl_output` left over from a
         // connector that failed to light (or already unplugged) would strand the surface where nothing renders it.
         let requested = output.as_ref().and_then(smithay::output::Output::from_resource);
-        let target_output =
-            requested.filter(|candidate| self.outputs.contains(candidate)).or_else(|| self.outputs.first().cloned());
+        let target_output = requested
+            .filter(|candidate| self.outputs.contains(candidate))
+            .or_else(|| self.focused_output())
+            .or_else(|| self.outputs.first().cloned());
         let Some(target) = target_output else {
             surface.send_close();
             return;
@@ -608,12 +610,16 @@ impl FractionalScaleHandler for NeoDeskComp {
     }
 }
 
-/// Helper for sending focus after pointer click inside the nested or DRM backend.
+/// Helper for sending focus after pointer click inside the nested or DRM backend: the monitor clicked on takes focus,
+/// then the surface under the pointer.
 pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
     if state.is_locked() {
         return;
     }
     let pos = state.pointer_location;
+    if let Some(output) = state.output_at(pos) {
+        state.focus_output(&output.name());
+    }
     // Check interactive Overlay/Top layer surfaces first (open dock, launcher, settings, popups).
     for target_layer in [Layer::Overlay, Layer::Top] {
         if let Some((surface, interactivity)) = crate::backend::layer_focus_under(state, pos, target_layer) {

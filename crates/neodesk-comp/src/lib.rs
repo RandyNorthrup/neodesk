@@ -69,6 +69,19 @@ pub struct CompConfig {
     pub events_socket: Option<PathBuf>,
     /// Optional command spawned automatically once sockets are listening.
     pub startup_command: Vec<String>,
+    /// More headless outputs beside the first, laid out left to right (`--output WxH[@SCALE]`).
+    pub extra_outputs: Vec<VirtualOutput>,
+}
+
+/// One more headless output: its size in physical pixels and its scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VirtualOutput {
+    /// Width in physical pixels.
+    pub width: i32,
+    /// Height in physical pixels.
+    pub height: i32,
+    /// Scale factor.
+    pub scale: f64,
 }
 
 impl Default for CompConfig {
@@ -83,6 +96,7 @@ impl Default for CompConfig {
             ipc_socket: None,
             events_socket: None,
             startup_command: Vec::new(),
+            extra_outputs: Vec::new(),
         }
     }
 }
