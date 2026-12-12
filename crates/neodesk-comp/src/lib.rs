@@ -22,6 +22,7 @@ pub mod ipc;
 pub mod layout;
 pub mod protocols;
 pub mod state;
+pub mod touch;
 pub mod xwayland;
 
 use std::path::PathBuf;

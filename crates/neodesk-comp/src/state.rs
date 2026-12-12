@@ -352,6 +352,10 @@ pub struct NeoDeskComp {
     pub output_workspaces: HashMap<String, String>,
     /// The focused output: the one last clicked or touched, or the one showing the window that took focus.
     pub focused_output_name: Option<String>,
+    /// Touch devices by device id, with what they report about their panels (see [`crate::touch`]).
+    pub touch_devices: HashMap<String, crate::touch::TouchDevice>,
+    /// The touch slots (fingers) currently down.
+    pub touch_slots: HashSet<smithay::backend::input::TouchSlot>,
     /// Next numeric window ID.
     next_window_id: u64,
     /// Next focus rank counter.
@@ -409,6 +413,7 @@ impl NeoDeskComp {
         let mut seat = seat_state.new_wl_seat(&display_handle, "seat-0");
         let _ = seat.add_keyboard(smithay::input::keyboard::XkbConfig::default(), 200, 25);
         seat.add_pointer();
+        seat.add_touch();
 
         let shortcuts_path = paths::resolve()
             .map_or_else(|_| PathBuf::from(neodesk_core::shortcuts::FILE_NAME), |dirs| ShortcutSet::path(&dirs));
@@ -476,6 +481,8 @@ impl NeoDeskComp {
             active_workspace: DEFAULT_WORKSPACE.to_owned(),
             output_workspaces: HashMap::new(),
             focused_output_name: None,
+            touch_devices: HashMap::new(),
+            touch_slots: HashSet::new(),
             next_window_id: 1,
             next_focus_rank: 1,
             lock_status: SessionLockState::Unlocked,
@@ -673,6 +680,36 @@ impl NeoDeskComp {
             self.active_workspace.clone_from(&workspace);
             self.emit_event(&Event::WorkspaceChanged { workspace });
         }
+    }
+
+    /// Remember a touch device and what it reports about its panel.
+    pub fn add_touch_device(&mut self, id: String, device: crate::touch::TouchDevice) {
+        self.touch_devices.insert(id, device);
+    }
+
+    /// Forget a touch device that went away.
+    pub fn remove_touch_device(&mut self, id: &str) {
+        self.touch_devices.remove(id);
+    }
+
+    /// The monitor a touch from `device_id` lands on: the one that device drives ([`crate::touch::monitor_for`]),
+    /// else the focused monitor.
+    #[must_use]
+    pub fn touch_output(&self, device_id: &str) -> Option<Output> {
+        let monitors: Vec<crate::touch::MonitorSize> = self
+            .outputs
+            .iter()
+            .map(|o| {
+                let size = o.physical_properties().size;
+                crate::touch::MonitorSize { name: o.name(), size_mm: (size.w, size.h) }
+            })
+            .collect();
+        self.touch_devices
+            .get(device_id)
+            .and_then(|device| crate::touch::monitor_for(device, &monitors))
+            .and_then(|name| self.outputs.iter().find(|o| o.name() == name).cloned())
+            .or_else(|| self.focused_output())
+            .or_else(|| self.outputs.first().cloned())
     }
 
     /// The focused output.
@@ -941,7 +978,8 @@ impl NeoDeskComp {
         self.outputs
             .iter()
             .map(|output| {
-                let mode = output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
+                let mode =
+                    output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
                 let loc = output.current_location();
                 let transform = match output.current_transform() {
                     Transform::Normal => 0,
@@ -1065,7 +1103,8 @@ impl NeoDeskComp {
             self.switch_workspace(&workspace);
         }
         let area = self.workspace_area(&workspace);
-        let full = width * 100 >= area.size.w * SNAP_FULL_SIDE_PERCENT && height * 100 >= area.size.h * SNAP_FULL_SIDE_PERCENT;
+        let full =
+            width * 100 >= area.size.w * SNAP_FULL_SIDE_PERCENT && height * 100 >= area.size.h * SNAP_FULL_SIDE_PERCENT;
         if !full {
             let centre_x = x + width / 2;
             let centre_y = y + height / 2;
@@ -1234,12 +1273,7 @@ impl NeoDeskComp {
     }
 
     /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`.
-    fn tile_workspace(
-        &mut self,
-        workspace: &str,
-        area: Rectangle<i32, Logical>,
-        output_rect: Rectangle<i32, Logical>,
-    ) {
+    fn tile_workspace(&mut self, workspace: &str, area: Rectangle<i32, Logical>, output_rect: Rectangle<i32, Logical>) {
         let tiled: Vec<String> = self
             .windows
             .iter()

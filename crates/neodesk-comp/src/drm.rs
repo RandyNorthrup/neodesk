@@ -1235,6 +1235,25 @@ struct DrmSources {
     libinput_backend: LibinputInputBackend,
 }
 
+/// Take in a libinput device that was added: set a touchpad up, remember a keyboard (for its LEDs) and a
+/// touchscreen (for the monitor it drives). Returns whether the keyboard LEDs must be synced now.
+fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: &mut InputDevice) -> bool {
+    if device.config_tap_finger_count() > 0 {
+        let _ = device.config_tap_set_enabled(true);
+        let _ = device.config_scroll_set_natural_scroll_enabled(true);
+    }
+    if device.has_capability(DeviceCapability::Touch) {
+        let touch =
+            crate::touch::TouchDevice { size_mm: device.size(), output_hint: device.output_name().map(str::to_owned) };
+        comp.add_touch_device(smithay::backend::input::Device::id(device), touch);
+    }
+    if device.has_capability(DeviceCapability::Keyboard) {
+        runtime.keyboards.push(device.clone());
+        return true;
+    }
+    false
+}
+
 /// Register libseat, udev hotplug, libinput, and Wayland display poll sources on `event_loop`.
 fn register_drm_sources(
     event_loop: &EventLoop<'static, NeoDeskComp>,
@@ -1287,17 +1306,11 @@ fn register_drm_sources(
             let mut is_keyboard_event = false;
             match &mut event {
                 InputEvent::DeviceAdded { device } => {
-                    if device.config_tap_finger_count() > 0 {
-                        let _ = device.config_tap_set_enabled(true);
-                        let _ = device.config_scroll_set_natural_scroll_enabled(true);
-                    }
-                    if device.has_capability(DeviceCapability::Keyboard) {
-                        rt_input.borrow_mut().keyboards.push(device.clone());
-                        sync_leds_force = true;
-                    }
+                    sync_leds_force = input_device_added(&mut rt_input.borrow_mut(), comp, device);
                 }
                 InputEvent::DeviceRemoved { device } => {
                     rt_input.borrow_mut().keyboards.retain(|d| d != device);
+                    comp.remove_touch_device(&smithay::backend::input::Device::id(device));
                 }
                 InputEvent::Keyboard { .. } => {
                     is_keyboard_event = true;

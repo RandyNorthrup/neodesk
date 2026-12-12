@@ -55,7 +55,8 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
             }
             "--height" => {
                 let raw = iter.next().ok_or("--height requires a value")?;
-                cfg.height = raw.parse::<i32>().map_err(|_| format!("invalid --height '{raw}'"))?.max(MIN_OUTPUT_HEIGHT);
+                cfg.height =
+                    raw.parse::<i32>().map_err(|_| format!("invalid --height '{raw}'"))?.max(MIN_OUTPUT_HEIGHT);
             }
             "--scale" => {
                 let raw = iter.next().ok_or("--scale requires a value")?;

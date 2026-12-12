@@ -610,13 +610,11 @@ impl FractionalScaleHandler for NeoDeskComp {
     }
 }
 
-/// Helper for sending focus after pointer click inside the nested or DRM backend: the monitor clicked on takes focus,
-/// then the surface under the pointer.
-pub fn focus_window_under_pointer(state: &mut NeoDeskComp) {
+/// Focus what a click or a first finger at `pos` lands on: the monitor there takes focus, then the surface under it.
+pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
     if state.is_locked() {
         return;
     }
-    let pos = state.pointer_location;
     if let Some(output) = state.output_at(pos) {
         state.focus_output(&output.name());
     }

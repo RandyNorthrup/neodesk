@@ -43,7 +43,7 @@ use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
 
 use crate::drm::{self, parse_vt_switch_keysym};
-use crate::handlers::focus_window_under_pointer;
+use crate::handlers::focus_at;
 use crate::ipc;
 use crate::state::{ClientState, GrabMode, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
@@ -388,7 +388,8 @@ pub(crate) fn layer_focus_under(
     None
 }
 
-fn surface_under_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+/// The surface under `pos` (layer, window or lock surface) and its origin in global coordinates.
+pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
     if state.is_locked() {
         // Each monitor has its own lock surface, placed at that monitor's origin.
         let output = state.output_at(pos)?;
@@ -515,7 +516,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
-            let under = surface_under_pointer(state, pos);
+            let under = surface_under(state, pos);
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.motion(state, under.clone(), &MotionEvent { location: pos, serial, time });
                 pointer.relative_motion(
@@ -545,7 +546,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
-            let under = surface_under_pointer(state, pos);
+            let under = surface_under(state, pos);
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
                 pointer.frame(state);
@@ -562,7 +563,8 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 return;
             }
             if bstate == ButtonState::Pressed {
-                focus_window_under_pointer(state);
+                let pos = state.pointer_location;
+                focus_at(state, pos);
                 let super_held = state.seat.get_keyboard().is_some_and(|k| k.modifier_state().logo);
                 if super_held
                     && !state.is_locked()
@@ -713,6 +715,11 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 );
             }
         }
+        InputEvent::TouchDown { event } => crate::touch::down::<B>(state, &event),
+        InputEvent::TouchMotion { event } => crate::touch::motion::<B>(state, &event),
+        InputEvent::TouchUp { event } => crate::touch::up::<B>(state, &event),
+        InputEvent::TouchCancel { .. } => crate::touch::cancel(state),
+        InputEvent::TouchFrame { .. } => crate::touch::frame(state),
         _ => {}
     }
 }
