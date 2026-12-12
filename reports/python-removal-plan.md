@@ -98,8 +98,23 @@ Nothing here can be deleted until its replacement runs, or the gates go dark:
   conformance tests (`conformance.rs:34` and `:77`, exit 101); restored exactly, 4 passed, exit 0.
 - Every `neodesk-core` target passes (116 tests, exit 0) and every `neodesk-comp` target passes (38 tests,
   exit 0). The three ignored `neodesk-core` tests are child-process helpers that their parent tests launch.
-- Still owed: run the Python suites (`just test`) and the remaining crates on this tree, and audit each deleted test
-  for native behaviour it covered.
+- Still owed: run the Python suites (`just test`) and the remaining crates on this tree.
+
+## Deleted-test audit (2026-12-12)
+
+Every one of the 34 deleted test files imported the removed Python package, but ten of them also drove native code.
+Read from `git show b99938f^:<file>`; coverage was checked against the native tests that exist today.
+
+| Deleted test | What it covered natively | Native coverage today | Verdict |
+| --- | --- | --- | --- |
+| `tests/ui/test_shell_dock_windows.py` (414 lines) | The native shell dock: running badges, minimise and restore into the dock, multi-window apps, tile size, File Explorer minimise, Super+M | None for these journeys | Lost: port to the `tests/neodesk` helpers (AC-DOCK-11, AC-DOCK-12) |
+| `tests/unit/test_units.py` | The packaged systemd units: every unit described, `systemd-analyze verify` accepts each, the indexer at low priority | None | Lost: port (data, not Python behaviour) |
+| `tests/integration/test_bar_audio.py` | The native audio source against real PipeWire: volume read, set and follow; the realtime limit children inherit | `neodesk-services/src/audio.rs`: 3 unit tests | Lost: port the native half |
+| `tests/unit/test_migrate.py`, `test_migrate_bar.py`, `test_migrate_desktop.py` | The migration the native `neodesk migrate` also implements: byte-identical rollback, refusing to overwrite a backup, stopping on a changed backup, the bar taking over from Waybar, retiring the prototypes | `neodesk-core/src/migrate.rs` (1,705 lines): 4 tests | Mostly lost: port the cases against the native command (AC-MIG-1, AC-MIG-2) |
+| `tests/unit/test_launching.py` | Spawning in a user scope, GIO launching | `neodesk-core/tests/launching.rs`: 8 tests | Covered |
+| `tests/integration/test_osd_volume.py` | Volume-key stepping and mute (Python OSD) | `neodesk-shell/tests/osd_conformance.rs` | Covered by the native conformance suite |
+| `tests/unit/test_viewer.py` | Folder images in natural order (Python viewer) | `neodesk-view/src/folder.rs`: 4 tests | Covered |
+| The other 25 files | Only the Python package (CLI, config, theme, helper, OSD and switcher models), its conformance generators (their frozen cases stay) and two helper modules | Native tests per crate | Legitimately removed with the package |
 
 ## Order
 
