@@ -479,6 +479,8 @@ mod tests {
             display.dispatch_clients(&mut state)?;
             display.flush_clients()?;
             if !touched && mapped_rx.try_recv().is_ok() {
+                // Focus is elsewhere when the finger comes down: only the panel's own monitor can take the touch.
+                state.focus_output("eDP-1");
                 // At 1 % and 2 % of the touch display: global (1299.2, 10.8) and (1318.4, 21.6).
                 crate::backend::dispatch_input::<TouchInput>(
                     &mut state,
