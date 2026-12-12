@@ -114,6 +114,26 @@ pub fn run(config: &CompConfig) -> Result<(), String> {
     }
 }
 
+/// A GLES renderer on the first EGL device that can host one (a GPU render node or Mesa's software
+/// rasteriser), or `None` when this machine has no usable EGL device. Headless window captures render with
+/// it; backends with a display use their own renderer instead.
+#[allow(unsafe_code)] // EGL display and renderer creation are `unsafe` in Smithay; the device outlives both here
+pub(crate) fn software_renderer() -> Option<GlesRenderer> {
+    use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
+
+    let devices = EGLDevice::enumerate().ok()?;
+    for device in devices {
+        // SAFETY: `device` is a live EGL device from enumeration; the display keeps what it needs alive.
+        let Ok(display) = (unsafe { EGLDisplay::new(device) }) else { continue };
+        let Ok(context) = EGLContext::new(&display) else { continue };
+        // SAFETY: the context is fresh and owned by the renderer from here on.
+        if let Ok(renderer) = unsafe { GlesRenderer::new(context) } {
+            return Some(renderer);
+        }
+    }
+    None
+}
+
 /// Run `neodesk-comp` in pure headless mode (virtual output, full Wayland & IPC protocols, zero GPU required).
 ///
 /// # Errors
@@ -146,6 +166,13 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         config.scale,
     );
 
+    // Headless has no display frame to borrow, so window captures (workspace thumbnails) render offscreen
+    // with a software GLES renderer; without one they fail loudly instead of hanging their client.
+    let mut capture_renderer = software_renderer();
+    if capture_renderer.is_none() {
+        crate::log_line("headless: no EGL device can host a capture renderer; window captures will fail");
+    }
+
     // Wake calloop immediately whenever any Wayland client sends protocol messages (0.00% idle CPU).
     let display_fd = display
         .backend()
@@ -170,6 +197,12 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
+        if !state.protocols.pending_captures.is_empty() {
+            match capture_renderer.as_mut() {
+                Some(renderer) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
+                None => crate::capture_render::fail_pending_captures(&mut state),
+            }
+        }
         let _ = event_loop.dispatch(None, &mut state);
     }
 
@@ -692,6 +725,9 @@ fn render_nested_frame(
     let Ok((renderer, mut framebuffer)) = backend.bind() else {
         return;
     };
+    if !state.protocols.pending_captures.is_empty() {
+        crate::capture_render::fulfill_pending_captures(state, renderer);
+    }
     if state.is_locked() {
         // Atomic lock screen guarantee: NEVER render normal desktop windows while locked.
         let empty: [&smithay::desktop::Space<smithay::desktop::Window>; 0] = [];

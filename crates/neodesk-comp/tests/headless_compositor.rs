@@ -22,7 +22,19 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface};
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
+    ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
+};
+use wayland_protocols::ext::image_capture_source::v1::client::{
+    ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
+    ext_image_capture_source_v1::ExtImageCaptureSourceV1,
+};
+use wayland_protocols::ext::image_copy_capture::v1::client::{
+    ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1,
+    ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options as CaptureOptions},
+    ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+};
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
@@ -460,6 +472,359 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
     surface.destroy();
     queue.roundtrip(&mut proto)?;
     assert_eq!(client.windows()?, Vec::new());
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+/// Where one window capture stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum FrameOutcome {
+    #[default]
+    Waiting,
+    Ready,
+    Failed,
+}
+
+/// A real `ext-image-copy-capture-v1` client: the same protocol path the workspace thumbnails use.
+#[derive(Default)]
+struct CaptureClient {
+    shm: Option<wl_shm::WlShm>,
+    toplevel_list: Option<ExtForeignToplevelListV1>,
+    source_manager: Option<ExtForeignToplevelImageCaptureSourceManagerV1>,
+    capture_manager: Option<ExtImageCopyCaptureManagerV1>,
+    handles: Vec<(String, ExtForeignToplevelHandleV1)>,
+    session_size: Option<(u32, u32)>,
+    session_done: bool,
+    session_stopped: bool,
+    frame_outcome: FrameOutcome,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for CaptureClient {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
+                "ext_foreign_toplevel_list_v1" => {
+                    state.toplevel_list = Some(registry.bind(name, version.min(1), qh, ()));
+                }
+                "ext_foreign_toplevel_image_capture_source_manager_v1" => {
+                    state.source_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                }
+                "ext_image_copy_capture_manager_v1" => {
+                    state.capture_manager = Some(registry.bind(name, version.min(1), qh, ()));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<ExtForeignToplevelListV1, ()> for CaptureClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtForeignToplevelListV1,
+        event: wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::Event::Toplevel {
+            toplevel,
+        } = event
+        {
+            state.handles.push((String::new(), toplevel));
+        }
+    }
+}
+
+impl Dispatch<ExtForeignToplevelHandleV1, ()> for CaptureClient {
+    fn event(
+        state: &mut Self,
+        handle: &ExtForeignToplevelHandleV1,
+        event: wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::Event::Identifier {
+            identifier,
+        } = event
+            && let Some(entry) = state.handles.iter_mut().find(|(_, h)| h.id() == handle.id())
+        {
+            entry.0 = identifier;
+        }
+    }
+}
+
+impl Dispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for CaptureClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtForeignToplevelImageCaptureSourceManagerV1,
+        _: wayland_protocols::ext::image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtImageCaptureSourceV1, ()> for CaptureClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtImageCaptureSourceV1,
+        _: wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for CaptureClient {
+    fn event(
+        _: &mut Self,
+        _: &ExtImageCopyCaptureManagerV1,
+        _: wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for CaptureClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtImageCopyCaptureSessionV1,
+        event: wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::Event;
+        match event {
+            Event::BufferSize { width, height } => state.session_size = Some((width, height)),
+            Event::Done => state.session_done = true,
+            Event::Stopped => state.session_stopped = true,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for CaptureClient {
+    fn event(
+        state: &mut Self,
+        _: &ExtImageCopyCaptureFrameV1,
+        event: wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::Event;
+        match event {
+            Event::Ready => state.frame_outcome = FrameOutcome::Ready,
+            Event::Failed { .. } => state.frame_outcome = FrameOutcome::Failed,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_shm::WlShm, ()> for CaptureClient {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for CaptureClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for CaptureClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// Capture `stable_id` on a worker thread: a compositor that never answers must fail the test by timeout,
+/// never hang the suite.
+fn capture_window_blocking(socket_path: &Path, stable_id: &str) -> Result<Vec<u8>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = socket_path.to_path_buf();
+    let id = stable_id.to_owned();
+    thread::spawn(move || {
+        let _ = tx.send(capture_window_on_thread(&path, &id));
+    });
+    rx.recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "the compositor never answered the capture frame within 10 s".to_owned())?
+}
+
+fn capture_window_on_thread(socket_path: &Path, stable_id: &str) -> Result<Vec<u8>, String> {
+    use std::os::unix::fs::FileExt as _;
+
+    let stream = UnixStream::connect(socket_path).map_err(|e| format!("connect: {e}"))?;
+    let conn = Connection::from_socket(stream).map_err(|e| format!("connection: {e}"))?;
+    let mut queue = conn.new_event_queue::<CaptureClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut cap = CaptureClient::default();
+    queue.roundtrip(&mut cap).map_err(|e| format!("registry roundtrip: {e}"))?;
+    queue.roundtrip(&mut cap).map_err(|e| format!("toplevel roundtrip: {e}"))?;
+
+    let handle = cap
+        .handles
+        .iter()
+        .find(|(identifier, _)| identifier == stable_id)
+        .map(|(_, h)| h.clone())
+        .ok_or_else(|| format!("no foreign toplevel handle for {stable_id}"))?;
+    let source = cap.source_manager.as_ref().ok_or("missing capture source manager")?.create_source(&handle, &qh, ());
+    let session = cap.capture_manager.as_ref().ok_or("missing capture manager")?.create_session(
+        &source,
+        CaptureOptions::empty(),
+        &qh,
+        (),
+    );
+    queue.roundtrip(&mut cap).map_err(|e| format!("session roundtrip: {e}"))?;
+    if cap.session_stopped || !cap.session_done {
+        return Err("the capture session was stopped before it offered a buffer size".to_owned());
+    }
+    let (width, height) = cap.session_size.ok_or("the capture session offered no buffer size")?;
+    if width == 0 || height == 0 {
+        return Err("the capture session offered a zero buffer size".to_owned());
+    }
+
+    let byte_len = usize::try_from(width * height * 4).map_err(|e| format!("capture size: {e}"))?;
+    let file = tempfile::tempfile().map_err(|e| format!("capture tempfile: {e}"))?;
+    file.set_len(u64::try_from(byte_len).map_err(|e| format!("capture size: {e}"))?)
+        .map_err(|e| format!("capture set_len: {e}"))?;
+    let pool = cap.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        i32::try_from(byte_len).map_err(|e| format!("size: {e}"))?,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(
+        0,
+        i32::try_from(width).map_err(|e| format!("width: {e}"))?,
+        i32::try_from(height).map_err(|e| format!("height: {e}"))?,
+        i32::try_from(width * 4).map_err(|e| format!("stride: {e}"))?,
+        wl_shm::Format::Xrgb8888,
+        &qh,
+        (),
+    );
+    let frame = session.create_frame(&qh, ());
+    frame.attach_buffer(&buffer);
+    frame.damage_buffer(
+        0,
+        0,
+        i32::try_from(width).map_err(|e| format!("width: {e}"))?,
+        i32::try_from(height).map_err(|e| format!("height: {e}"))?,
+    );
+    frame.capture();
+    while cap.frame_outcome == FrameOutcome::Waiting {
+        queue.roundtrip(&mut cap).map_err(|e| format!("frame roundtrip: {e}"))?;
+    }
+    if cap.frame_outcome != FrameOutcome::Ready {
+        return Err("the capture frame answered failed".to_owned());
+    }
+    let mut pixels = vec![0u8; byte_len];
+    file.read_exact_at(&mut pixels, 0).map_err(|e| format!("read capture: {e}"))?;
+    frame.destroy();
+    buffer.destroy();
+    pool.destroy();
+    session.destroy();
+    source.destroy();
+    Ok(pixels)
+}
+
+#[test]
+fn workspace_thumbnail_captures_active_and_away_window_pixels() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-capture";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let socket_path = runtime.join(wayland_name);
+
+    // One real client window filled with a known opaque colour (B=0x30, G=0x20, R=0x10 in memory order).
+    let stream = UnixStream::connect(&socket_path)?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surf = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_app_id("org.neodesk.CaptureTest".to_owned());
+    toplevel.set_title("Capture Test Window".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert!(proto.configure_count > 0, "compositor sent initial xdg_surface configure");
+
+    let (buffer_w, buffer_h) = (200, 100);
+    let mut fill_bytes = Vec::with_capacity(usize::try_from(buffer_w * buffer_h * 4)?);
+    for _ in 0..buffer_w * buffer_h {
+        fill_bytes.extend_from_slice(&[0x30, 0x20, 0x10, 0xff]);
+    }
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(buffer_w * buffer_h * 4)?)?;
+    file.write_all_at(&fill_bytes, 0)?;
+    let pool = proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        buffer_w * buffer_h * 4,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, buffer_w, buffer_h, buffer_w * 4, wl_shm::Format::Argb8888, &qh, ());
+    xdg_surf.set_window_geometry(20, 20, 160, 60);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let client = NeoDeskComp::new(&control_sock);
+    let wins = client.wire_windows()?;
+    assert_eq!(wins.len(), 1);
+    let stable_id = wins[0].stable_id.clone();
+    assert!(!stable_id.is_empty(), "the window has a foreign-toplevel stable id");
+
+    // The window on the active workspace captures with its real pixels.
+    let active_shot = capture_window_blocking(&socket_path, &stable_id)?;
+    assert_eq!(active_shot.len(), 160 * 60 * 4, "capture is the window frame at scale 1");
+    assert_eq!(&active_shot[0..3], &[0x30, 0x20, 0x10], "the active window's captured pixels are its own (B, G, R)");
+
+    // The workspace thumbnail case: the user is on workspace 2, the window stays on workspace 1.
+    client.switch_workspace("2")?;
+    assert_eq!(client.wire_windows()?[0].workspace, "1");
+    let away_shot = capture_window_blocking(&socket_path, &stable_id)?;
+    assert_eq!(away_shot.len(), 160 * 60 * 4, "the away window captures at the same size");
+    assert_eq!(&away_shot[0..3], &[0x30, 0x20, 0x10], "the away window's captured pixels are its own (B, G, R)");
+    let centre = (30 * 160 + 80) * 4;
+    assert_eq!(&away_shot[centre..centre + 3], &[0x30, 0x20, 0x10], "the away window's centre pixel matches");
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

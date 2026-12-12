@@ -34,9 +34,9 @@ use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
 use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
-use smithay::backend::renderer::element::{AsRenderElements, Kind};
 use smithay::backend::renderer::multigpu::GpuManager;
 use smithay::backend::renderer::{Color32F, ExportMem, ImportDma, Offscreen, TextureMapping};
 use smithay::backend::session::libseat::LibSeatSession;
@@ -52,7 +52,7 @@ use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode,
 use smithay::reexports::input::{Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
-use smithay::reexports::wayland_server::protocol::{wl_output, wl_shm};
+use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::{Display, Resource};
 use smithay::utils::{Buffer as BufferCoord, Size};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Scale, Transform};
@@ -671,78 +671,6 @@ fn finish_connector(gpu: &mut GpuDevice, name: &str, lit: bool) {
     }
 }
 
-/// Complete every queued window capture: draw the window offscreen, read the pixels back, fill the client's
-/// buffer, then answer `ready` (with the real `transform`) or `failed`.
-fn fulfill_pending_captures(state: &mut NeoDeskComp, renderer: &mut DrmRenderer<'_>) {
-    let pending = std::mem::take(&mut state.protocols.pending_captures);
-    for capture in pending {
-        match render_window_capture(state, renderer, &capture) {
-            Some(()) => {
-                // Rows were written top-down (`protocols::rows_top_down`), exactly as the window shows.
-                capture.frame.transform(wl_output::Transform::Normal);
-                capture.frame.ready();
-            }
-            None => capture.frame.failed(wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_capture_frame_v1::FailureReason::Unknown),
-        }
-    }
-}
-
-/// Draw one window into an offscreen buffer and copy it into the client's `wl_shm` buffer.
-/// Returns `None` when any step failed.
-#[allow(unsafe_code)] // Smithay hands back the shm buffer as a raw pointer; every write is bounds-checked first
-fn render_window_capture(
-    state: &mut NeoDeskComp,
-    renderer: &mut DrmRenderer<'_>,
-    capture: &crate::protocols::PendingCapture,
-) -> Option<()> {
-    let managed = state.windows.iter().find(|window| window.stable_id == capture.stable_id)?;
-    let window = managed.window.clone();
-    if capture.width <= 0 || capture.height <= 0 {
-        return None;
-    }
-    // The window's geometry (its visible frame, without client-side shadows) starts at the buffer's top-left.
-    let geometry_offset: smithay::utils::Point<i32, Physical> = smithay::utils::Point::<i32, Physical>::default()
-        - window.geometry().loc.to_f64().to_physical(capture.scale).to_i32_round();
-    let elements: Vec<WaylandSurfaceRenderElement<DrmRenderer<'_>>> =
-        AsRenderElements::<DrmRenderer<'_>>::render_elements::<WaylandSurfaceRenderElement<DrmRenderer<'_>>>(
-            &window,
-            renderer,
-            geometry_offset,
-            Scale::from(capture.scale),
-            1.0,
-        );
-    let size: Size<i32, BufferCoord> = (capture.width, capture.height).into();
-    let mut target: smithay::backend::renderer::gles::GlesTexture =
-        renderer.create_buffer(Fourcc::Abgr8888, size).ok()?;
-    let mut framebuffer = renderer.bind(&mut target).ok()?;
-    let mut tracker = OutputDamageTracker::new((capture.width, capture.height), capture.scale, Transform::Normal);
-    tracker.render_output(renderer, &mut framebuffer, 0, &elements, Color32F::TRANSPARENT).ok()?;
-    let mapping = renderer.copy_framebuffer(&framebuffer, Rectangle::from_size(size), Fourcc::Xrgb8888).ok()?;
-    let flipped = mapping.flipped();
-    let bytes = renderer.map_texture(&mapping).ok()?;
-    let row_bytes = usize::try_from(capture.width).ok()?.checked_mul(4)?;
-    let height = usize::try_from(capture.height).ok()?;
-    if bytes.len() < row_bytes.checked_mul(height)? {
-        return None;
-    }
-    let copied = with_buffer_contents_mut(&capture.buffer, |ptr, len, spec| {
-        if spec.format != wl_shm::Format::Xrgb8888 || spec.width != capture.width || spec.height != capture.height {
-            return false;
-        }
-        let stride = usize::try_from(spec.stride).unwrap_or(0);
-        if stride < row_bytes || len < stride.saturating_mul(height) {
-            return false;
-        }
-        // SAFETY: `ptr`/`len` describe the client's shm buffer; every write stays within `len` rows of `stride`.
-        let dst = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
-        for (row, src) in crate::protocols::rows_top_down(bytes, row_bytes, height, flipped).into_iter().enumerate() {
-            dst[row * stride..row * stride + row_bytes].copy_from_slice(src);
-        }
-        true
-    });
-    copied.ok().and_then(|ok| ok.then_some(()))
-}
-
 /// Fail every queued screencopy of an output that is no longer driven: it can never be answered with pixels.
 fn fail_orphaned_screencopies(devices: &HashMap<u64, GpuDevice>, state: &mut NeoDeskComp) {
     let driven: HashSet<String> =
@@ -1172,7 +1100,7 @@ impl DrmRuntime {
                 continue;
             };
             if captures_pending {
-                fulfill_pending_captures(state, &mut renderer);
+                crate::capture_render::fulfill_pending_captures(state, &mut renderer);
                 captures_pending = false;
             }
             if gpu.shaders.is_none() && !gpu.shaders_failed {

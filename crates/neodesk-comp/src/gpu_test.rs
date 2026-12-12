@@ -3,7 +3,6 @@
 //! against it pixel by pixel.
 
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexProgram, GlesTexture, Uniform};
 use smithay::backend::renderer::{Bind, Color32F, ExportMem, Frame, ImportMem, Offscreen, Renderer};
 use smithay::utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform};
@@ -15,19 +14,8 @@ pub const BPP: usize = 4;
 ///
 /// # Panics
 /// No EGL device can host a renderer (install Mesa).
-#[allow(unsafe_code)] // EGL display and renderer creation are `unsafe` in Smithay; the device outlives both here
 pub fn renderer() -> GlesRenderer {
-    let devices = EGLDevice::enumerate().expect("EGL device enumeration");
-    for device in devices {
-        // SAFETY: `device` is a live EGL device from enumeration; the display keeps what it needs alive.
-        let Ok(display) = (unsafe { EGLDisplay::new(device) }) else { continue };
-        let Ok(context) = EGLContext::new(&display) else { continue };
-        // SAFETY: the context is fresh and owned by the renderer from here on.
-        if let Ok(renderer) = unsafe { GlesRenderer::new(context) } {
-            return renderer;
-        }
-    }
-    panic!("no EGL device can host a GLES renderer (install Mesa)");
+    crate::backend::software_renderer().expect("no EGL device can host a GLES renderer (install Mesa)")
 }
 
 /// A `w` x `h` texture whose pixel `(x, y)` (top-left origin, as a client buffer) is `pixel(x, y)` (RGBA bytes).
