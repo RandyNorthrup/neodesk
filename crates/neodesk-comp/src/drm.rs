@@ -1225,13 +1225,13 @@ impl DrmRuntime {
                 }
                 let time = state.start_time.elapsed();
                 for window in state.space.elements() {
-                    window.send_frame(&active.output, time, Some(std::time::Duration::from_millis(16)), |_, _| {
+                    window.send_frame(&active.output, time, Some(crate::FRAME_INTERVAL), |_, _| {
                         Some(active.output.clone())
                     });
                 }
                 let layer_map = layer_map_for_output(&active.output);
                 for layer in layer_map.layers() {
-                    layer.send_frame(&active.output, time, Some(std::time::Duration::from_millis(16)), |_, _| {
+                    layer.send_frame(&active.output, time, Some(crate::FRAME_INTERVAL), |_, _| {
                         Some(active.output.clone())
                     });
                 }
@@ -1589,7 +1589,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         }
         // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.
         let _ = display.flush_clients();
-        let _ = event_loop.dispatch(Some(std::time::Duration::from_millis(16)), &mut state);
+        let _ = event_loop.dispatch(Some(crate::FRAME_INTERVAL), &mut state);
     }
 
     stop_bare_metal_session_services();

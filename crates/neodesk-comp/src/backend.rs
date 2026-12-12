@@ -236,7 +236,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         }
 
         let _ = display.flush_clients();
-        let _ = event_loop.dispatch(Some(Duration::from_millis(16)), &mut state);
+        let _ = event_loop.dispatch(Some(crate::FRAME_INTERVAL), &mut state);
     }
 
     cleanup_sockets(&control_path, &events_path);

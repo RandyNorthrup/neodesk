@@ -24,6 +24,10 @@ pub mod state;
 pub mod xwayland;
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+/// One frame at 60 Hz: the event loop's wake-up cap and the presentation interval hinted to clients.
+pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// Write one diagnostic line to stderr (the systemd journal in a bare-metal session).
 pub(crate) fn log_line(msg: &str) {
