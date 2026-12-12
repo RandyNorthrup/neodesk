@@ -62,6 +62,18 @@ the `unsafe` blocks live in generated bindings (`crates/wp/src/auto/`) and FFI-f
 their audit belongs to Phase 7. The `disallow_any_explicit = false` divergence recorded in Phase 2
 stands: banning explicit `Any` outright would force worse code at exactly these boundaries.
 
+PHASE 5 dead code — nothing deleted, because nothing verified-dead was found. `vulture` and
+`deptry` pass, and vulture was proved live first: injecting `def _never_called()` into
+`src/neodesk/paths.py` made it fail with `unused function '_never_called'` (exit 3), and restoring
+the file byte-for-byte made it pass again — the same drill `tests/red/drills.py` maintains as
+`just test-red`. The names vulture skips are listed with reasons in `pyproject.toml`
+(framework hooks, pytest fixtures, GObject properties), which is the kept-because-dynamic list.
+Rust dead code is covered by the compiler and clippy under `-D warnings`; no commented-out code
+was found in either language (Ruff `ERA001`; the Rust comment hits are prose). Two checks could
+not run here and are recorded, not claimed: unused Cargo dependencies (`cargo-machete` is not
+installed; host: `cargo install cargo-machete && cargo machete`) and Python import cycles (no
+cycle tool is configured; the host suite imports every module).
+
 ## Debt
 
 - Test execution (`just test`, `just rust`, `just test-red`, `just build`) is unverified in this
