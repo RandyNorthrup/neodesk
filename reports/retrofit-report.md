@@ -74,6 +74,22 @@ not run here and are recorded, not claimed: unused Cargo dependencies (`cargo-ma
 installed; host: `cargo install cargo-machete && cargo machete`) and Python import cycles (no
 cycle tool is configured; the host suite imports every module).
 
+PHASE 6 magic numbers and literals — Python needed nothing: Ruff `PLR2004` already forbids magic
+comparisons, and the only two `GLib.timeout_add*` calls in `src/` already pass named constants.
+Rust had 28 unexplained duration literals in product code; each is now a named constant with the
+same value, in twelve per-crate commits (`FRAME_INTERVAL` in the compositor, `ARCHIVE_POLL` and
+`SCREENSHOT_POLL` in the explorer, `COMMAND_WAIT` and `PROGRESS_POLL` in the installer,
+`RESULT_POLL` and `LIST_UNITS_TIMEOUT` in the shell, `CALLBACK_READ_TIMEOUT` and a reused
+`CALL_TIMEOUT` in services, `STATUS_POLL` in setup, `TOAST_HIDE_DELAY` in view and camera,
+`FLASH_DURATION`, `DEMO_FRAME_INTERVAL`, `CHILD_STOP_TIMEOUT` and `CHILD_STOP_POLL` in camera,
+`SETTINGS_CALL_TIMEOUT` and `FOCUS_SETTLE` in the bar, `SESSION_WAIT` and `FRAME_WAIT` in the
+capture probe). Left alone on purpose: literals inside tests (including expected values in
+assertions, which must stay literal), the camera's one-second countdown tick, values already
+bound to named locals (`flush_timeout`, `step_delay`), and the task manager's 80 ms service-action
+wait, which is a different wait from its 60 ms `RESULT_POLL`. `cargo fmt --check` and workspace
+clippy pass. The test suites that would re-measure these timings cannot run here (see Debt), so
+each value was copied byte-exactly and the diffs show number-for-number equivalence.
+
 ## Debt
 
 - Test execution (`just test`, `just rust`, `just test-red`, `just build`) is unverified in this
