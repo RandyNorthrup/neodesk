@@ -292,17 +292,60 @@ fn unix_to_wine_path(path: &str) -> String {
     if path.starts_with('/') { format!("Z:{}", path.replace('/', "\\")) } else { path.to_owned() }
 }
 
-fn run_wineserver_wait(env: &HashMap<String, String>) {
+pub(crate) fn run_wineserver_wait<S: std::hash::BuildHasher>(env: &HashMap<String, String, S>) {
     if !binary_in_path("wineserver") {
         return;
     }
     let _ = Command::new("wineserver")
         .arg("-w")
+        .env_clear()
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// Build a strictly headless environment for prefix registry sync and runtime component setup so
+/// Wine (`regedit`, `winetricks`, silent MSI/EXE redistributables) can NEVER open a display
+/// connection or flash an `"Updating Wine configuration..."` dialog on the user's screen.
+pub(crate) fn headless_wine_env<S: std::hash::BuildHasher>(
+    env: &HashMap<String, String, S>,
+) -> HashMap<String, String> {
+    let mut headless: HashMap<String, String> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    headless.remove("DISPLAY");
+    headless.remove("WAYLAND_DISPLAY");
+    headless.remove("WAYLAND_SOCKET");
+    headless.insert("WINEDLLOVERRIDES".to_owned(), "mscoree,mshtml,winemenubuilder.exe=".to_owned());
+    headless.insert("WINEDEBUG".to_owned(), "-all".to_owned());
+    headless
+}
+
+/// Build a strictly headless environment for `wineboot --init`/`-u` that enables local
+/// `/usr/share/wine/mono` when installed on the host so `.NET Framework 1.1..4.8` apps and setup
+/// bootstrappers work out of the box without any interactive Wine Mono download dialog.
+fn headless_wineboot_env<S: std::hash::BuildHasher>(env: &HashMap<String, String, S>) -> HashMap<String, String> {
+    let mut headless = headless_wine_env(env);
+    if neodesk_compat_core::prefix::has_local_wine_mono() {
+        headless.insert("WINEDLLOVERRIDES".to_owned(), "mshtml,winemenubuilder.exe=".to_owned());
+    }
+    headless
+}
+
+/// Whether `pfx/pfx` needs a silent headless `wineboot` pass (brand-new prefix or system Wine was
+/// upgraded since `.update-timestamp` was written).
+fn prefix_needs_headless_boot(pfx: &Path) -> bool {
+    let wine_pfx = pfx.join("pfx");
+    let sys_reg = wine_pfx.join("system.reg");
+    let stamp = wine_pfx.join(".update-timestamp");
+    if !sys_reg.is_file() || !stamp.is_file() {
+        return true;
+    }
+    let inf = Path::new("/usr/share/wine/wine.inf");
+    match (fs::metadata(inf).and_then(|m| m.modified()), fs::metadata(&stamp).and_then(|m| m.modified())) {
+        (Ok(inf_t), Ok(stamp_t)) => inf_t > stamp_t,
+        _ => false,
+    }
 }
 
 /// Spawn a managed Windows app as a tracked child process, automatically provisioning any missing
@@ -322,8 +365,11 @@ pub fn spawn_windows_child_with_progress(
     let mut env = build_windows_env(manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, manifest, progress)?;
     env.extend(runner.extra_env);
-    sync_registry_if_needed(&pfx, &env);
+    sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
     provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, progress);
+    if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
+        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
+    }
 
     let exe_path = Path::new(&manifest.executable);
     let is_msi = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
@@ -343,7 +389,9 @@ pub fn spawn_windows_child_with_progress(
     } else {
         cmd.arg(&manifest.executable);
     }
-    cmd.args(&manifest.args).envs(&env);
+    // Use env_clear() + envs(&env) so explicitly removed keys (such as DISPLAY when running on
+    // native Wayland) are never silently inherited from the parent desktop session.
+    cmd.args(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0'))).env_clear().envs(&env);
     if let Some(wd) = &manifest.working_dir
         && wd.is_dir()
     {
@@ -390,8 +438,11 @@ pub fn run_installer_and_register_with_progress(
     let mut env = build_windows_env(&manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &manifest, progress)?;
     env.extend(runner.extra_env);
-    sync_registry_if_needed(&pfx, &env);
+    sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
     provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, progress);
+    if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
+        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
+    }
 
     let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
         || inspection.source_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
@@ -407,6 +458,7 @@ pub fn run_installer_and_register_with_progress(
         cmd.current_dir(parent);
     }
     let status = cmd
+        .env_clear()
         .envs(&env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -415,22 +467,26 @@ pub fn run_installer_and_register_with_progress(
         .map_err(|err| format!("could not run installer: {err}"))?;
 
     progress("Finalizing installation & app shortcuts…");
-    if !runner.is_umu {
+    let mut shortcuts = discover_installed_shortcuts(&pfx);
+    // Only wait for wineserver if no installed app was found yet (e.g. two-stage Inno Setup /
+    // InstallShield bootstrappers that exit immediately after spawning their child setup wizard).
+    // Skipping wineserver -w when shortcuts already exist avoids blocking on apps auto-launched at
+    // the end of setup ("Launch <App> now"), so the real .desktop entry registers immediately!
+    if shortcuts.is_empty() && !runner.is_umu {
         run_wineserver_wait(&env);
+        shortcuts = discover_installed_shortcuts(&pfx);
     }
 
-    if !status.success() {
-        let shortcuts = discover_installed_shortcuts(&pfx);
-        if shortcuts.is_empty() {
-            return Err("Installer closed before finishing setup.".to_owned());
-        }
+    if !status.success() && shortcuts.is_empty() {
+        let _ = uninstall_app(&pfx);
+        return Err("Installer closed before finishing setup.".to_owned());
     }
 
-    let shortcuts = discover_installed_shortcuts(&pfx);
     if let Some(primary) = shortcuts.first() {
         manifest.executable = primary.executable.to_string_lossy().into_owned();
         manifest.args.clone_from(&primary.args);
         manifest.working_dir.clone_from(&primary.working_dir);
+        manifest.name.clone_from(&primary.name);
         if let Ok(pe_info) = pe::inspect_path(&primary.executable) {
             if let Some(best_name) = pe_info.version.best_display_name() {
                 best_name.clone_into(&mut manifest.name);
@@ -560,8 +616,11 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     let mut env = build_windows_env(&manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
     env.extend(runner.extra_env);
-    sync_registry_if_needed(&pfx, &env);
+    sync_registry_if_needed(&pfx, &env, runner.is_umu, &mut |_| {});
     provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, &mut |_| {});
+    if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
+        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
+    }
     if manifest.is_game {
         set_compositor_game_mode(true);
     }
@@ -571,7 +630,7 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     }
     argv.push(runner.program.clone());
     argv.push(manifest.executable);
-    argv.extend(manifest.args);
+    argv.extend(manifest.args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
 }
 
@@ -600,7 +659,31 @@ pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path, max_size: Option<
     write_icon_as_png(&icon, out_path, max_size)
 }
 
-fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>) {
+fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>, is_umu: bool, progress: &mut dyn FnMut(&str)) {
+    let headless = headless_wine_env(env);
+    if !is_umu && prefix_needs_headless_boot(pfx) {
+        progress("Preparing application environment…");
+        let boot_env = headless_wineboot_env(env);
+        let fresh = !pfx.join("pfx/system.reg").is_file();
+        let boot_arg = if fresh { "--init" } else { "-u" };
+        let boot_bin = if binary_in_path("wineboot") { "wineboot" } else { "wine" };
+        let mut cmd = Command::new(boot_bin);
+        if boot_bin == "wine" {
+            cmd.arg("wineboot");
+        }
+        let _ = cmd
+            .arg(boot_arg)
+            .env_clear()
+            .envs(&boot_env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        run_wineserver_wait(&boot_env);
+        // Force registry re-application after a fresh or upgraded prefix boot.
+        let _ = fs::remove_file(pfx.join(".reg-applied"));
+    }
+
     let reg = pfx.join("neodesk.reg");
     let stamp = pfx.join(".reg-applied");
     let Ok(reg_meta) = fs::metadata(&reg) else {
@@ -613,19 +696,20 @@ fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>) {
     if !needs_apply {
         return;
     }
-    // Always suppress Mono/Gecko/winemenubuilder popups during silent prefix initialization,
-    // and pass a Z:\ Windows path because Wine's regedit rejects leading-slash Unix paths.
-    let mut reg_env = env.clone();
-    reg_env.insert("WINEDLLOVERRIDES".to_owned(), "mscoree,mshtml,winemenubuilder.exe=".to_owned());
+    // Always run regedit headlessly (no DISPLAY/WAYLAND_DISPLAY) with Mono/Gecko/winemenubuilder
+    // disabled so no internal configuration window can ever appear on screen, and pass a Z:\ path
+    // because regedit rejects leading-slash Unix paths.
     let applied = Command::new("wine")
         .args(["regedit", "/s"])
         .arg(unix_to_wine_path(&reg.to_string_lossy()))
-        .envs(&reg_env)
+        .env_clear()
+        .envs(&headless)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
+    run_wineserver_wait(&headless);
     if applied {
         let _ = fs::write(&stamp, b"ok\n");
     }
@@ -742,5 +826,33 @@ mod tests {
         assert_eq!(manifest.dll_overrides.get("wineasio64").map(String::as_str), Some("native"));
         assert_eq!(manifest.dll_overrides.get("d3d11").map(String::as_str), Some("native,builtin"));
         assert!(manifest.realtime_audio);
+    }
+
+    #[test]
+    fn headless_init_env_strips_all_display_vars_and_silences_dialogs() {
+        let mut env = HashMap::new();
+        env.insert("DISPLAY".to_owned(), ":0".to_owned());
+        env.insert("WAYLAND_DISPLAY".to_owned(), "wayland-1".to_owned());
+        env.insert("WAYLAND_SOCKET".to_owned(), "42".to_owned());
+        env.insert("WINEPREFIX".to_owned(), "/tmp/pfx".to_owned());
+        let headless = headless_wine_env(&env);
+        assert!(!headless.contains_key("DISPLAY"));
+        assert!(!headless.contains_key("WAYLAND_DISPLAY"));
+        assert!(!headless.contains_key("WAYLAND_SOCKET"));
+        assert_eq!(headless.get("WINEPREFIX").map(String::as_str), Some("/tmp/pfx"));
+        assert_eq!(headless.get("WINEDEBUG").map(String::as_str), Some("-all"));
+        assert_eq!(headless.get("WINEDLLOVERRIDES").map(String::as_str), Some("mscoree,mshtml,winemenubuilder.exe="));
+    }
+
+    #[test]
+    fn prefix_needs_headless_boot_detects_missing_system_reg_or_timestamp() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert!(prefix_needs_headless_boot(tmp.path()));
+        let pfx = tmp.path().join("pfx");
+        fs::create_dir_all(&pfx).expect("mkdir");
+        fs::write(pfx.join("system.reg"), b"WINE REGISTRY").expect("sys");
+        assert!(prefix_needs_headless_boot(tmp.path()), "missing .update-timestamp must trigger headless boot");
+        fs::write(pfx.join(".update-timestamp"), b"1").expect("stamp");
+        assert!(!prefix_needs_headless_boot(tmp.path()));
     }
 }

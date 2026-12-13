@@ -229,6 +229,7 @@ struct ProtoClient {
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     configure_count: u32,
+    last_configure_size: (i32, i32),
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
@@ -352,8 +353,14 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if matches!(event, xdg_toplevel::Event::Close) {
-            state.close_count += 1;
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                state.last_configure_size = (width, height);
+            }
+            xdg_toplevel::Event::Close => {
+                state.close_count += 1;
+            }
+            _ => {}
         }
     }
 }
@@ -2754,6 +2761,117 @@ fn oversized_window_never_bleeds_onto_adjacent_monitor() -> TestResult {
         !has_magenta(&mon2),
         "HEADLESS-2 (workspace 2) must NEVER render a single pixel of HEADLESS-1's oversized window"
     );
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn fixed_size_dialogs_and_tiny_helper_windows_preserve_geometry() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-fixed-size";
+
+    // Single 1280x800@1 monitor.
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    // 1. Fixed-size dialog (like Rufus 490x515): must be configured at (490, 515), never stretched to 1268x788.
+    let s_fixed = UnixStream::connect(&socket_path)?;
+    let c_fixed = Connection::from_socket(s_fixed)?;
+    let mut q_fixed = c_fixed.new_event_queue::<ProtoClient>();
+    let qh_f = q_fixed.handle();
+    let _rf = c_fixed.display().get_registry(&qh_f, ());
+    let mut pf = ProtoClient::default();
+    q_fixed.roundtrip(&mut pf)?;
+
+    let surf_f = pf.compositor.as_ref().ok_or("compositor")?.create_surface(&qh_f, ());
+    let xdg_f = pf.xdg_wm_base.as_ref().ok_or("xdg_wm_base")?.get_xdg_surface(&surf_f, &qh_f, ());
+    let top_f = xdg_f.get_toplevel(&qh_f, ());
+    top_f.set_app_id("rufus.exe".to_owned());
+    top_f.set_title("Fixed Dialog".to_owned());
+    top_f.set_min_size(490, 515);
+    top_f.set_max_size(490, 515);
+    surf_f.commit();
+    q_fixed.roundtrip(&mut pf)?;
+    assert_eq!(pf.last_configure_size, (490, 515), "initial configure must honour fixed max_size");
+
+    // 2. Dynamic expansion (e.g. clicking 'Show advanced properties' -> 490x580): compositor re-configures to 490x580.
+    top_f.set_min_size(490, 580);
+    top_f.set_max_size(490, 580);
+    surf_f.commit();
+    q_fixed.roundtrip(&mut pf)?;
+    assert_eq!(pf.last_configure_size, (490, 580), "updated min/max size must trigger relayout");
+
+    // 3. Opening and closing a sibling dialog (like 'Open') must NEVER stretch Fixed Dialog past 490x580.
+    let s_sib = UnixStream::connect(&socket_path)?;
+    let c_sib = Connection::from_socket(s_sib)?;
+    let mut q_sib = c_sib.new_event_queue::<ProtoClient>();
+    let qh_s = q_sib.handle();
+    let _rs = c_sib.display().get_registry(&qh_s, ());
+    let mut ps = ProtoClient::default();
+    q_sib.roundtrip(&mut ps)?;
+    let surf_s = ps.compositor.as_ref().ok_or("compositor")?.create_surface(&qh_s, ());
+    let xdg_s = ps.xdg_wm_base.as_ref().ok_or("xdg_wm_base")?.get_xdg_surface(&surf_s, &qh_s, ());
+    let top_s = xdg_s.get_toplevel(&qh_s, ());
+    top_s.set_title("Open File".to_owned());
+    surf_s.commit();
+    q_sib.roundtrip(&mut ps)?;
+    q_fixed.roundtrip(&mut pf)?;
+    assert_eq!(pf.last_configure_size, (490, 580), "fixed dialog stays 490x580 while sibling is open");
+
+    top_s.destroy();
+    xdg_s.destroy();
+    surf_s.destroy();
+    q_sib.roundtrip(&mut ps)?;
+    q_fixed.roundtrip(&mut pf)?;
+    assert_eq!(pf.last_configure_size, (490, 580), "fixed dialog stays 490x580 after sibling closes");
+
+    // 4. Tiny 1x1 auxiliary helper surface (like WiX Burn hidden window) must NOT steal a tile cell from a resizable app.
+    let s_main = UnixStream::connect(&socket_path)?;
+    let c_main = Connection::from_socket(s_main)?;
+    let mut q_main = c_main.new_event_queue::<ProtoClient>();
+    let qh_m = q_main.handle();
+    let _rm = c_main.display().get_registry(&qh_m, ());
+    let mut pm = ProtoClient::default();
+    q_main.roundtrip(&mut pm)?;
+    let surf_m = pm.compositor.as_ref().ok_or("compositor")?.create_surface(&qh_m, ());
+    let xdg_m = pm.xdg_wm_base.as_ref().ok_or("xdg_wm_base")?.get_xdg_surface(&surf_m, &qh_m, ());
+    let top_m = xdg_m.get_toplevel(&qh_m, ());
+    top_m.set_title("Resizable Main".to_owned());
+    surf_m.commit();
+    q_main.roundtrip(&mut pm)?;
+    let size_before_tiny = pm.last_configure_size;
+
+    let s_tiny = UnixStream::connect(&socket_path)?;
+    let c_tiny = Connection::from_socket(s_tiny)?;
+    let mut q_tiny = c_tiny.new_event_queue::<ProtoClient>();
+    let qh_t = q_tiny.handle();
+    let _rt = c_tiny.display().get_registry(&qh_t, ());
+    let mut pt = ProtoClient::default();
+    q_tiny.roundtrip(&mut pt)?;
+    let surf_t = pt.compositor.as_ref().ok_or("compositor")?.create_surface(&qh_t, ());
+    let xdg_t = pt.xdg_wm_base.as_ref().ok_or("xdg_wm_base")?.get_xdg_surface(&surf_t, &qh_t, ());
+    let top_t = xdg_t.get_toplevel(&qh_t, ());
+    top_t.set_title(String::new());
+    surf_t.commit();
+    q_tiny.roundtrip(&mut pt)?;
+    let file = tempfile::tempfile()?;
+    file.set_len(4)?;
+    file.write_all_at(&[0_u8; 4], 0)?;
+    let pool = pt.shm.as_ref().ok_or("shm")?.create_pool(std::os::fd::AsFd::as_fd(&file), 4, &qh_t, ());
+    let buf = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, &qh_t, ());
+    surf_t.attach(Some(&buf), 0, 0);
+    surf_t.commit();
+    q_tiny.roundtrip(&mut pt)?;
+    q_main.roundtrip(&mut pm)?;
+    assert_eq!(pm.last_configure_size, size_before_tiny, "1x1 helper window must not shrink tiled windows");
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

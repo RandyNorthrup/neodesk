@@ -128,6 +128,11 @@ pub struct ManagedWindow {
     /// Where the window's frame (its geometry) last was on screen: reported while it sits on another workspace,
     /// so workspace thumbnails show it where it will reappear (as Hyprland reported `at`/`size`).
     pub last_frame: Option<Rectangle<i32, Logical>>,
+    /// Last observed `(min_size, max_size)` Wayland `xdg_toplevel` constraints so dynamic resizes
+    /// (e.g. a Win32 dialog expanding an "Advanced Options" section) trigger immediate re-tiling.
+    pub last_size_bounds: (Size<i32, Logical>, Size<i32, Logical>),
+    /// Whether this window was last treated as an auxiliary tiny (`<= 4x4`) helper surface excluded from tiling.
+    pub auxiliary_tiny: bool,
 }
 
 impl ManagedWindow {
@@ -167,6 +172,40 @@ impl ManagedWindow {
                 .and_then(|d| d.title.clone())
                 .unwrap_or_default()
         })
+    }
+
+    /// Current Wayland `xdg_toplevel` `(min_size, max_size)` constraints (`0` = unconstrained).
+    #[must_use]
+    pub fn toplevel_size_bounds(&self) -> (Size<i32, Logical>, Size<i32, Logical>) {
+        let Some(toplevel) = self.window.toplevel() else {
+            return (Size::default(), Size::default());
+        };
+        with_states(toplevel.wl_surface(), |states| {
+            let mut cached = states.cached_state.get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+            let current = cached.current();
+            (current.min_size, current.max_size)
+        })
+    }
+
+    /// True when this window is a tiny auxiliary/message-pump surface (`<= 4x4` px, such as `WiX`
+    /// Burn's invisible `1x1` helper window) that should not claim a tiling slot in the dwindle tree.
+    #[must_use]
+    pub fn is_auxiliary_tiny(&self) -> bool {
+        let (_, max_sz) = self.toplevel_size_bounds();
+        if (max_sz.w > 0 && max_sz.w <= 4) || (max_sz.h > 0 && max_sz.h <= 4) {
+            return true;
+        }
+        let Some(surface) = self.window.wl_surface() else {
+            return false;
+        };
+        let has_buffer =
+            smithay::backend::renderer::utils::with_renderer_surface_state(&surface, |s| s.buffer().is_some())
+                .unwrap_or(false);
+        if !has_buffer {
+            return false;
+        }
+        let geo = self.window.geometry().size;
+        geo.w > 0 && geo.h > 0 && (geo.w <= 4 || geo.h <= 4)
     }
 
     /// Export as NeoDesk's wire window representation.
@@ -1094,8 +1133,7 @@ impl NeoDeskComp {
                 return output.current_scale().fractional_scale();
             }
         }
-        if let Some(managed) =
-            self.windows.iter().find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == id))
+        if let Some(managed) = self.windows.iter().find(|m| m.window.wl_surface().is_some_and(|s| s.id() == id))
             && let Some(output) = self.output_showing(&managed.workspace)
         {
             return output.current_scale().fractional_scale();
@@ -1600,6 +1638,8 @@ impl NeoDeskComp {
             initial_class: String::new(),
             foreign_handle: None,
             last_frame: None,
+            last_size_bounds: (Size::default(), Size::default()),
+            auxiliary_tiny: false,
         };
         managed.initial_class = managed.app_id();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
@@ -2026,12 +2066,7 @@ impl NeoDeskComp {
         }
         self.relayout_workspace();
         let wire = self.wire_window_for(&self.windows[idx]);
-        if !self.is_locked()
-            && let Some(keyboard) = self.seat.get_keyboard()
-            && let Some(toplevel) = window.toplevel()
-        {
-            keyboard.set_focus(self, Some(toplevel.wl_surface().clone()), SERIAL_COUNTER.next_serial());
-        }
+        self.apply_window_keyboard_focus(&window);
         self.emit_event(&Event::ActiveWindowChanged {
             address: Some(wire.address),
             wm_class: Some(wire.wm_class),
@@ -2040,6 +2075,33 @@ impl NeoDeskComp {
         });
         self.needs_redraw = true;
         true
+    }
+
+    /// Deliver Wayland keyboard focus and X11 `WM_TAKE_FOCUS` / `_NET_WM_STATE_FOCUSED` activation to
+    /// `window` (supporting both native Wayland toplevels and `XWayland` X11 windows).
+    fn apply_window_keyboard_focus(&mut self, window: &Window) {
+        if self.is_locked() {
+            return;
+        }
+        // Deactivate any previously active X11 windows before activating the new target.
+        for managed in &self.windows {
+            if managed.window != *window
+                && let Some(x11) = managed.window.x11_surface()
+            {
+                let _ = x11.set_activated(false);
+            }
+        }
+        if let Some(x11) = window.x11_surface() {
+            let _ = x11.set_activated(true);
+            if let Some(xwm) = &mut self.xwm {
+                let _ = xwm.raise_window(x11);
+            }
+        }
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && let Some(surface) = window.wl_surface()
+        {
+            keyboard.set_focus(self, Some(surface.into_owned()), SERIAL_COUNTER.next_serial());
+        }
     }
 
     /// Minimise a window natively without destroying it.
@@ -2068,13 +2130,15 @@ impl NeoDeskComp {
         self.focus_window_by_address(address)
     }
 
-    /// Ask a window to close cleanly via `xdg_toplevel.close`.
+    /// Ask a window to close cleanly via `xdg_toplevel.close` or X11 `WM_DELETE_WINDOW`.
     pub fn close_window_by_address(&mut self, address: &str) -> bool {
         let Some(managed) = self.windows.iter().find(|w| w.address == address) else {
             return false;
         };
         if let Some(toplevel) = managed.window.toplevel() {
             toplevel.send_close();
+        } else if let Some(x11) = managed.window.x11_surface() {
+            let _ = x11.close();
         }
         true
     }
@@ -2225,12 +2289,44 @@ impl NeoDeskComp {
         self.needs_redraw = true;
     }
 
+    /// Clamp `rect` to client `min_size` / `max_size` constraints and center constrained dialogs within `rect`.
+    fn constrained_placement(
+        rect: Rectangle<i32, Logical>,
+        area: Rectangle<i32, Logical>,
+        min_sz: Size<i32, Logical>,
+        max_sz: Size<i32, Logical>,
+        tiled_state: bool,
+    ) -> (Point<i32, Logical>, Size<i32, Logical>, bool) {
+        let mut target_w = if max_sz.w > 0 { rect.size.w.min(max_sz.w) } else { rect.size.w };
+        let mut target_h = if max_sz.h > 0 { rect.size.h.min(max_sz.h) } else { rect.size.h };
+        if min_sz.w > 0 && target_w < min_sz.w {
+            target_w = min_sz.w.min(area.size.w.max(1));
+        }
+        if min_sz.h > 0 && target_h < min_sz.h {
+            target_h = min_sz.h.min(area.size.h.max(1));
+        }
+        let target_size = Size::from((target_w.max(1), target_h.max(1)));
+        let constrained = (max_sz.w > 0 && target_size.w < rect.size.w)
+            || (max_sz.h > 0 && target_size.h < rect.size.h)
+            || (min_sz.w > 0 && min_sz.w == max_sz.w && min_sz.h > 0 && min_sz.h == max_sz.h);
+        let place_loc = if constrained && tiled_state {
+            let cx = rect.loc.x + (rect.size.w - target_size.w) / 2;
+            let cy = rect.loc.y + (rect.size.h - target_size.h) / 2;
+            let max_x = (area.loc.x + area.size.w - target_size.w).max(area.loc.x);
+            let max_y = (area.loc.y + area.size.h - target_size.h).max(area.loc.y);
+            Point::from((cx.clamp(area.loc.x, max_x), cy.clamp(area.loc.y, max_y)))
+        } else {
+            rect.loc
+        };
+        (place_loc, target_size, constrained)
+    }
+
     /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`.
     fn tile_workspace(&mut self, workspace: &str, area: Rectangle<i32, Logical>, output_rect: Rectangle<i32, Logical>) {
         let tiled: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| !m.minimised && !m.fullscreen && m.workspace == workspace)
+            .filter(|m| !m.minimised && !m.fullscreen && !m.is_auxiliary_tiny() && m.workspace == workspace)
             .map(|m| m.address.clone())
             .collect();
         let focused = self
@@ -2248,35 +2344,74 @@ impl NeoDeskComp {
                 cells.iter().find(|(a, _)| *a == managed.address).map(|(_, rect)| (*rect, true))
             };
             let Some((rect, tiled_state)) = placed else {
+                self.space.map_element(managed.window.clone(), area.loc, false);
                 if let Some(toplevel) = managed.window.toplevel() {
-                    // A window outside the tree (none in normal tiling) keeps its own size for this frame.
+                    let initial_done = with_states(toplevel.wl_surface(), |states| {
+                        states
+                            .data_map
+                            .get::<XdgToplevelSurfaceData>()
+                            .and_then(|d| d.lock().ok())
+                            .is_some_and(|d| d.initial_configure_sent)
+                    });
                     toplevel.with_pending_state(|state| {
+                        state.size = None;
                         for edge in TILED_STATES {
                             state.states.unset(edge);
                         }
                     });
-                    toplevel.send_pending_configure();
+                    if initial_done {
+                        toplevel.send_pending_configure();
+                    }
                 }
                 continue;
             };
-            // The window's visible content (its geometry, not its CSD shadow) goes exactly into the cell: a space
-            // location is where the geometry starts (Smithay subtracts the shadow offset when it renders).
-            self.space.map_element(managed.window.clone(), rect.loc, false);
             if let Some(toplevel) = managed.window.toplevel() {
+                let (min_sz, max_sz) = managed.toplevel_size_bounds();
+                let initial_done = with_states(toplevel.wl_surface(), |states| {
+                    states
+                        .data_map
+                        .get::<XdgToplevelSurfaceData>()
+                        .and_then(|d| d.lock().ok())
+                        .is_some_and(|d| d.initial_configure_sent)
+                });
+                let (place_loc, target_size, constrained) =
+                    Self::constrained_placement(rect, area, min_sz, max_sz, tiled_state);
+                self.space.map_element(managed.window.clone(), place_loc, false);
                 toplevel.with_pending_state(|state| {
-                    state.size = Some(rect.size);
-                    state.bounds = Some(rect.size);
+                    state.size = Some(target_size);
+                    state.bounds = Some(area.size);
                     for edge in TILED_STATES {
-                        if tiled_state {
+                        if tiled_state && !constrained {
                             state.states.set(edge);
                         } else {
                             state.states.unset(edge);
                         }
                     }
                 });
-                toplevel.send_pending_configure();
+                if initial_done {
+                    toplevel.send_pending_configure();
+                }
             } else if let Some(x11) = managed.window.x11_surface() {
-                let _ = x11.configure(rect);
+                let target_rect = x11
+                    .size_hints()
+                    .and_then(|hints| match (hints.min_size, hints.max_size) {
+                        (Some((min_w, min_h)), Some((max_w, max_h)))
+                            if min_w == max_w && min_h == max_h && min_w > 0 && min_h > 0 =>
+                        {
+                            let (loc, sz, _) = Self::constrained_placement(
+                                rect,
+                                area,
+                                (min_w, min_h).into(),
+                                (max_w, max_h).into(),
+                                tiled_state,
+                            );
+                            Some(Rectangle::new(loc, sz))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(rect);
+                self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                let _ = x11.configure(target_rect);
             }
         }
         self.needs_redraw = true;
@@ -2394,16 +2529,17 @@ impl NeoDeskComp {
         let next = self
             .windows
             .iter()
-            .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+            .filter(|m| !m.minimised && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
+            .or_else(|| {
+                self.windows
+                    .iter()
+                    .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+                    .max_by_key(|m| m.focus_rank)
+            })
             .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
         if let Some((_, window, wire)) = next {
-            if !self.is_locked()
-                && let Some(keyboard) = self.seat.get_keyboard()
-                && let Some(toplevel) = window.toplevel()
-            {
-                keyboard.set_focus(self, Some(toplevel.wl_surface().clone()), SERIAL_COUNTER.next_serial());
-            }
+            self.apply_window_keyboard_focus(&window);
             self.emit_event(&Event::ActiveWindowChanged {
                 address: Some(wire.address),
                 wm_class: Some(wire.wm_class),
@@ -2569,18 +2705,28 @@ impl NeoDeskComp {
         }
     }
 
-    /// Refresh initial class and `ext-foreign-toplevel-list-v1` metadata when a client updates title/`app_id`.
+    /// Refresh initial class, size bounds, auxiliary-tiny status, and `ext-foreign-toplevel-list-v1` metadata.
     pub fn refresh_window_metadata(&mut self, surface: &WlSurface) {
-        let mut newly_classed_scratchpad: Option<String> = None;
+        let mut needs_relayout = false;
         for managed in &mut self.windows {
-            if managed.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()) {
+            if managed.window.wl_surface().is_some_and(|s| s.id() == surface.id()) {
                 let app_id = managed.app_id();
                 let title = managed.title();
                 if managed.initial_class.is_empty() {
                     managed.initial_class.clone_from(&app_id);
                     if self.scratchpad_apps.contains(&app_id) {
-                        newly_classed_scratchpad = Some(managed.address.clone());
+                        needs_relayout = true;
                     }
+                }
+                let bounds = managed.toplevel_size_bounds();
+                if bounds != managed.last_size_bounds {
+                    managed.last_size_bounds = bounds;
+                    needs_relayout = true;
+                }
+                let tiny = managed.is_auxiliary_tiny();
+                if tiny != managed.auxiliary_tiny {
+                    managed.auxiliary_tiny = tiny;
+                    needs_relayout = true;
                 }
                 if let Some(handle) = &managed.foreign_handle {
                     handle.send_title(&title);
@@ -2590,7 +2736,7 @@ impl NeoDeskComp {
                 break;
             }
         }
-        if newly_classed_scratchpad.is_some() {
+        if needs_relayout {
             self.relayout_workspace();
         }
     }

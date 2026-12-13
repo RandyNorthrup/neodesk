@@ -233,17 +233,46 @@ pub fn kernel_has_ntsync() -> bool {
     Path::new(NTSYNC_DEVICE).exists()
 }
 
+/// Whether system-packaged `wine-mono` is available locally under `/usr/share/wine/mono`.
+#[must_use]
+pub fn has_local_wine_mono() -> bool {
+    fs::read_dir("/usr/share/wine/mono").is_ok_and(|mut it| it.next().is_some())
+}
+
+/// Whether system-packaged `wine-gecko` is available locally under `/usr/share/wine/gecko`.
+#[must_use]
+pub fn has_local_wine_gecko() -> bool {
+    fs::read_dir("/usr/share/wine/gecko").is_ok_and(|mut it| it.next().is_some())
+}
+
 /// Build the launch environment variables for `manifest` inside `prefix_path`.
 #[must_use]
 pub fn build_launch_env(manifest: &AppManifest, prefix_path: &Path, has_ntsync: bool) -> BTreeMap<String, String> {
+    build_launch_env_with_system(manifest, prefix_path, has_ntsync, has_local_wine_mono(), has_local_wine_gecko())
+}
+
+/// Build launch environment variables with explicit system Mono/Gecko availability flags.
+#[must_use]
+pub fn build_launch_env_with_system(
+    manifest: &AppManifest,
+    prefix_path: &Path,
+    has_ntsync: bool,
+    local_mono: bool,
+    local_gecko: bool,
+) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert("WINEPREFIX".to_owned(), prefix_path.join("pfx").to_string_lossy().into_owned());
-    // Always disable winemenubuilder.exe so Wine never pollutes ~/.local/share/applications,
-    // and suppress interactive Wine Mono / Gecko download popups unless explicitly overridden.
+    // Always disable winemenubuilder.exe so Wine never pollutes ~/.local/share/applications.
+    // Only suppress mscoree/mshtml when local wine-mono/wine-gecko packages are absent so
+    // download popups never appear while installed .NET/HTML support stays active automatically.
     let mut overrides = manifest.dll_overrides.clone();
     overrides.entry("winemenubuilder.exe".to_owned()).or_default();
-    overrides.entry("mscoree".to_owned()).or_default();
-    overrides.entry("mshtml".to_owned()).or_default();
+    if !local_mono {
+        overrides.entry("mscoree".to_owned()).or_default();
+    }
+    if !local_gecko {
+        overrides.entry("mshtml".to_owned()).or_default();
+    }
     let override_spec: String =
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
     env.insert("WINEDLLOVERRIDES".to_owned(), override_spec);
@@ -348,24 +377,32 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
     if let Some(p) = palette {
+        // Keep Win32 client interiors high-contrast light (matching Windows 11 Win32 dialogs) so
+        // CommandLinks, Qt/MFC buttons, and installers that hardcode dark text never become
+        // illegible, while theming window titlebars and selection accents to NeoDesk's active theme.
         out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Colors]\r\n");
-        let _ = write!(out, "\"Window\"=\"{}\"\r\n", p.window_bg.win32_spec());
-        let _ = write!(out, "\"WindowText\"=\"{}\"\r\n", p.window_text.win32_spec());
+        out.push_str("\"Window\"=\"255 255 255\"\r\n");
+        out.push_str("\"WindowText\"=\"24 24 28\"\r\n");
         let _ = write!(out, "\"Hilight\"=\"{}\"\r\n", p.highlight.win32_spec());
         let _ = write!(out, "\"HilightText\"=\"{}\"\r\n", p.highlight_text.win32_spec());
-        let _ = write!(out, "\"ButtonFace\"=\"{}\"\r\n", p.button_face.win32_spec());
-        let _ = write!(out, "\"ButtonText\"=\"{}\"\r\n", p.window_text.win32_spec());
-        let _ = write!(out, "\"Menu\"=\"{}\"\r\n", p.button_face.win32_spec());
-        let _ = write!(out, "\"MenuText\"=\"{}\"\r\n", p.window_text.win32_spec());
+        let _ = write!(out, "\"MenuHilight\"=\"{}\"\r\n", p.highlight.win32_spec());
+        let _ = write!(out, "\"HotTrackingColor\"=\"{}\"\r\n", p.highlight.win32_spec());
+        out.push_str("\"ButtonFace\"=\"242 242 246\"\r\n");
+        out.push_str("\"ButtonText\"=\"24 24 28\"\r\n");
+        out.push_str("\"ButtonHilight\"=\"255 255 255\"\r\n");
+        out.push_str("\"ButtonShadow\"=\"192 192 200\"\r\n");
+        out.push_str("\"GrayText\"=\"128 128 134\"\r\n");
+        out.push_str("\"Menu\"=\"248 248 250\"\r\n");
+        out.push_str("\"MenuText\"=\"24 24 28\"\r\n");
         let _ = write!(out, "\"ActiveTitle\"=\"{}\"\r\n", p.button_face.win32_spec());
         let _ = write!(out, "\"GradientActiveTitle\"=\"{}\"\r\n", p.highlight.win32_spec());
-        let _ = write!(out, "\"TitleText\"=\"{}\"\r\n", p.highlight_text.win32_spec());
+        let _ = write!(out, "\"TitleText\"=\"{}\"\r\n", p.window_text.win32_spec());
         let _ = write!(out, "\"InactiveTitle\"=\"{}\"\r\n", p.window_bg.win32_spec());
         let _ = write!(out, "\"GradientInactiveTitle\"=\"{}\"\r\n", p.button_face.win32_spec());
         let _ = write!(out, "\"InactiveTitleText\"=\"{}\"\r\n", p.window_text.win32_spec());
         let _ = write!(out, "\"ActiveBorder\"=\"{}\"\r\n", p.button_face.win32_spec());
         let _ = write!(out, "\"InactiveBorder\"=\"{}\"\r\n", p.window_bg.win32_spec());
-        let _ = write!(out, "\"AppWorkSpace\"=\"{}\"\r\n", p.window_bg.win32_spec());
+        out.push_str("\"AppWorkSpace\"=\"232 232 238\"\r\n");
     }
     out
 }
@@ -673,7 +710,7 @@ mod tests {
             WindowsEngine::GeProton,
         );
         manifest.umu_id = Some("umu-battlenet".to_owned());
-        let env = build_launch_env(&manifest, Path::new("/tmp/pfx-root"), true);
+        let env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), true, false, false);
         assert_eq!(env.get("WINE_NTSYNC").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_USE_NTSYNC").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
@@ -681,7 +718,10 @@ mod tests {
         assert_eq!(env.get("WINEDLLOVERRIDES").map(String::as_str), Some("mscoree=;mshtml=;winemenubuilder.exe="));
         assert_eq!(env.get("DISPLAY").map(String::as_str), Some(""));
 
-        let fallback_env = build_launch_env(&manifest, Path::new("/tmp/pfx-root"), false);
+        let local_env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), true, true, true);
+        assert_eq!(local_env.get("WINEDLLOVERRIDES").map(String::as_str), Some("winemenubuilder.exe="));
+
+        let fallback_env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), false, true, true);
         assert_eq!(fallback_env.get("WINEFSYNC").map(String::as_str), Some("1"));
         assert!(!fallback_env.contains_key("WINE_NTSYNC"));
     }

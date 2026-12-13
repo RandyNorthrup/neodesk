@@ -41,6 +41,29 @@ window.neodesk-compat-win {
   background: linear-gradient(165deg, rgba(44, 26, 31, 0.94), rgba(18, 11, 13, 0.96));
   color: #f3dfd9;
 }
+window.neodesk-compat-win headerbar {
+  background: rgba(28, 17, 20, 0.96);
+  color: #f3dfd9;
+  border-bottom: 1px solid rgba(224, 191, 184, 0.16);
+  box-shadow: none;
+  min-height: 36px;
+}
+window.neodesk-compat-win headerbar .title {
+  color: #f3dfd9;
+  font-weight: 600;
+}
+window.neodesk-compat-win headerbar windowcontrols > button {
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: rgba(243, 223, 217, 0.85);
+  box-shadow: none;
+  padding: 2px 6px;
+}
+window.neodesk-compat-win headerbar windowcontrols > button:hover {
+  background: rgba(224, 191, 184, 0.16);
+  color: #fff2ee;
+}
 .compat-header {
   padding: 18px 22px 10px 22px;
 }
@@ -131,7 +154,7 @@ window.neodesk-compat-win stackswitcher > button:checked {
   border-color: rgba(224, 191, 184, 0.48);
   color: #fff2ee;
 }
-window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger) {
+window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton) {
   background: rgba(255, 255, 255, 0.07);
   color: #f3dfd9;
   border: 1px solid rgba(224, 191, 184, 0.22);
@@ -139,7 +162,7 @@ window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger) {
   padding: 6px 14px;
   box-shadow: none;
 }
-window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):hover {
+window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton):hover {
   background: rgba(224, 191, 184, 0.16);
 }
 "
@@ -686,6 +709,7 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     window.set_child(Some(&root));
     window.present();
 
+    let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
     let engine = info.runtime_plan.as_ref().map_or(WindowsEngine::Wine11, |p| p.engine);
     let driver = info.runtime_plan.as_ref().map_or(GraphicsDriver::Wayland, |p| p.driver);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -706,7 +730,14 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
         while let Ok(ev) = rx.try_recv() {
             match ev {
-                LaunchEvent::Progress(msg) => status_lbl.set_label(&msg),
+                LaunchEvent::Progress(msg) => {
+                    status_lbl.set_label(&msg);
+                    // Once the Windows setup wizard itself starts, hide this companion window so
+                    // the native installer owns the workspace cleanly without tiling clutter.
+                    if msg.starts_with("Running setup") {
+                        win_done.set_visible(false);
+                    }
+                }
                 LaunchEvent::Done(Ok(manifest)) => {
                     spinner.set_spinning(false);
                     spinner.set_visible(false);
@@ -728,6 +759,8 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
                     });
                     actions.append(&close_btn);
                     actions.append(&launch_btn);
+                    win_done.present();
+                    hold_guard.borrow_mut().take();
                     return glib::ControlFlow::Break;
                 }
                 LaunchEvent::Done(Err(err)) => {
@@ -739,6 +772,8 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
                     let wc = win_done.clone();
                     close_btn.connect_clicked(move |_| wc.close());
                     actions.append(&close_btn);
+                    win_done.present();
+                    hold_guard.borrow_mut().take();
                     return glib::ControlFlow::Break;
                 }
             }

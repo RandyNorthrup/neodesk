@@ -31,6 +31,7 @@ const GITHUB_DXVK_LATEST: &str = "https://api.github.com/repos/doitsujin/dxvk/re
 const GITHUB_VKD3D_LATEST: &str = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/latest";
 const GITHUB_XENIA_LATEST: &str = "https://api.github.com/repos/xenia-canary/xenia-canary-releases/releases/latest";
 const WINETRICKS_RAW_URL: &str = "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks";
+const VCREDIST_X64_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 const LIBRETRO_AUTOCONFIG_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/autoconfig.zip";
 const LIBRETRO_SHADERS_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/shaders_slang.zip";
 const FLATHUB_REPO_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
@@ -410,13 +411,18 @@ fn copy_dlls_into(src_dir: &Path, dst_dir: &Path, dlls: &[&str]) -> usize {
     copied
 }
 
+fn wine_prefix_dir(pfx_or_root: &Path) -> PathBuf {
+    if pfx_or_root.join("drive_c").is_dir() { pfx_or_root.to_path_buf() } else { pfx_or_root.join("pfx") }
+}
+
 /// Stage cached DXVK / VKD3D-Proton DLLs directly into an isolated prefix (`system32` + `syswow64`)
 /// so DirectX 8/9/10/11/12 applications run on native Vulkan with zero manual setup.
 pub fn stage_graphics_dlls_if_needed(dirs: &XdgDirs, pfx: &Path, verbs: &[String], progress: &mut dyn FnMut(&str)) {
     let wants_dxvk = verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk"));
     let wants_vkd3d = verbs.iter().any(|v| v.eq_ignore_ascii_case("vkd3d") || v.eq_ignore_ascii_case("vkd3d-proton"));
-    let sys32 = pfx.join("drive_c/windows/system32");
-    let syswow64 = pfx.join("drive_c/windows/syswow64");
+    let wine_pfx = wine_prefix_dir(pfx);
+    let sys32 = wine_pfx.join("drive_c/windows/system32");
+    let syswow64 = wine_pfx.join("drive_c/windows/syswow64");
 
     if wants_dxvk && !pfx.join(".dxvk-staged").exists() {
         progress("Preparing DirectX graphics acceleration…");
@@ -457,10 +463,131 @@ fn ensure_winetricks_binary(dirs: &XdgDirs) -> Option<String> {
     None
 }
 
+fn parse_dotnet_desktop_major(verb: &str) -> Option<u8> {
+    let lower = verb.to_ascii_lowercase();
+    let suffix = lower.strip_prefix("dotnetdesktop")?;
+    let major: u8 = suffix.parse().ok()?;
+    (6..=10).contains(&major).then_some(major)
+}
+
+fn fetch_dotnet_latest_version(channel: &str, major: u8) -> Result<String, String> {
+    let version_url = format!("https://builds.dotnet.microsoft.com/dotnet/{channel}/{major}.0/latest.version");
+    let out = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", "NeoDesk/0.1", &version_url])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|err| format!("query .NET {channel} version: {err}"))?;
+    if !out.status.success() {
+        return Err(format!("could not resolve latest .NET {major} {channel} release"));
+    }
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if version.is_empty() || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return Err("invalid .NET runtime version metadata".to_owned());
+    }
+    Ok(version)
+}
+
+fn ensure_dotnet_desktop_root(dirs: &XdgDirs, major: u8) -> Result<PathBuf, String> {
+    let root = runners_dir(dirs).join("dotnet/x64");
+    let ready_stamp = root.join(format!(".desktop-{major}-ready"));
+    if ready_stamp.is_file() {
+        return Ok(root);
+    }
+    fs::create_dir_all(&root).map_err(|err| format!("create .NET runtime dir: {err}"))?;
+
+    // Download and extract official portable Microsoft .NET Core + Desktop Runtime ZIP archives
+    // directly into the shared x64 runtime tree (supports .NET 6/7/8/9/10 side-by-side cleanly
+    // with zero WiX/MSI quirks and zero duplication across prefixes).
+    let rt_ver = fetch_dotnet_latest_version("Runtime", major)?;
+    let rt_zip = root.join(format!("dotnet-runtime-{rt_ver}-win-x64.zip"));
+    let rt_url =
+        format!("https://builds.dotnet.microsoft.com/dotnet/Runtime/{rt_ver}/dotnet-runtime-{rt_ver}-win-x64.zip");
+    curl_download(&rt_url, &rt_zip)?;
+    let rt_res = extract_zip(&rt_zip, &root);
+    let _ = fs::remove_file(&rt_zip);
+    rt_res?;
+
+    let desk_ver = fetch_dotnet_latest_version("WindowsDesktop", major)?;
+    let desk_zip = root.join(format!("windowsdesktop-runtime-{desk_ver}-win-x64.zip"));
+    let desk_url = format!(
+        "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/{desk_ver}/windowsdesktop-runtime-{desk_ver}-win-x64.zip"
+    );
+    curl_download(&desk_url, &desk_zip)?;
+    let desk_res = extract_zip(&desk_zip, &root);
+    let _ = fs::remove_file(&desk_zip);
+    desk_res?;
+
+    let _ = fs::write(&ready_stamp, format!("{rt_ver}\n{desk_ver}\n"));
+    Ok(root)
+}
+
+fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progress: &mut dyn FnMut(&str)) {
+    let link_path = wine_prefix_dir(pfx).join("drive_c/Program Files/dotnet");
+    let stamp = pfx.join(format!(".dotnetdesktop{major}-installed"));
+    if stamp.exists() && link_path.exists() {
+        return;
+    }
+    progress(&format!("Preparing .NET {major} Desktop Runtime…"));
+    let Ok(shared_root) = ensure_dotnet_desktop_root(dirs, major) else {
+        return;
+    };
+    if let Some(parent) = link_path.parent()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    match link_path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => {}
+        Ok(_) => {}
+        Err(_) => {
+            if std::os::unix::fs::symlink(&shared_root, &link_path).is_err() {
+                return;
+            }
+        }
+    }
+    let _ = fs::write(&stamp, b"ok\n");
+}
+
+fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
+    dirs: &XdgDirs,
+    pfx: &Path,
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) {
+    let stamp = pfx.join(".vcrun2022-installed");
+    if stamp.exists() {
+        return;
+    }
+    progress("Installing Microsoft Visual C++ Runtime…");
+    let dest = runners_dir(dirs).join("vcredist/vc_redist.x64.exe");
+    if !dest.is_file() && curl_download(VCREDIST_X64_URL, &dest).is_err() {
+        return;
+    }
+    let headless = crate::headless_wine_env(env);
+    let ok = Command::new("wine")
+        .arg(&dest)
+        .args(["/install", "/quiet", "/norestart"])
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    crate::run_wineserver_wait(&headless);
+    if ok {
+        let _ = fs::write(&stamp, b"ok\n");
+    }
+}
+
 /// Apply all required runtime components (`RuntimePlan.runtime_verbs`) to `pfx`:
 /// - DirectX graphics (`dxvk`, `vkd3d`) are staged directly from cached official releases.
-/// - Remaining Windows runtime libraries (`vcrun2022`, `dotnet48`, `corefonts`, `d3dcompiler_47`,
-///   `gdiplus`, etc.) are applied silently via `winetricks -q`.
+/// - Modern `.NET Desktop Runtime` (`dotnetdesktop6..10`) and `vcrun2022` are installed headlessly
+///   from cached official Microsoft installers with zero user prompts.
+/// - Classic `.NET Framework` (`dotnet48`) uses local system `wine-mono` automatically unless a
+///   curated profile explicitly overrides `mscoree=native`.
+/// - Any remaining specialized libraries are applied silently via headless `winetricks -q`.
 pub fn apply_runtime_components<S: std::hash::BuildHasher>(
     dirs: &XdgDirs,
     pfx: &Path,
@@ -473,7 +600,17 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
     }
     stage_graphics_dlls_if_needed(dirs, pfx, verbs, progress);
 
+    for verb in verbs {
+        if let Some(major) = parse_dotnet_desktop_major(verb) {
+            install_dotnet_desktop_if_needed(dirs, pfx, major, progress);
+        } else if verb.eq_ignore_ascii_case("vcrun2022") {
+            install_vcrun2022_if_needed(dirs, pfx, env, progress);
+        }
+    }
+
     let has_system_fonts = Path::new("/usr/share/fonts/liberation").is_dir();
+    let local_mono_covers_dotnet48 = neodesk_compat_core::prefix::has_local_wine_mono()
+        && !env.get("WINEDLLOVERRIDES").is_some_and(|ov| ov.contains("mscoree=native"));
     let remaining: Vec<&str> = verbs
         .iter()
         .map(String::as_str)
@@ -481,6 +618,9 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
             !(v.eq_ignore_ascii_case("dxvk")
                 || v.eq_ignore_ascii_case("vkd3d")
                 || v.eq_ignore_ascii_case("vkd3d-proton")
+                || v.eq_ignore_ascii_case("vcrun2022")
+                || parse_dotnet_desktop_major(v).is_some()
+                || (local_mono_covers_dotnet48 && v.eq_ignore_ascii_case("dotnet48"))
                 || (has_system_fonts && v.eq_ignore_ascii_case("corefonts")))
         })
         .collect();
@@ -495,13 +635,15 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
         return;
     };
     progress("Installing required Windows components…");
+    let headless = crate::headless_wine_env(env);
     let mut cmd = Command::new(wt_bin);
     cmd.arg("-q");
     for verb in &remaining {
         cmd.arg(verb);
     }
     let ok = cmd
-        .envs(env)
+        .env_clear()
+        .envs(&headless)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

@@ -122,6 +122,9 @@ impl CompositorHandler for NeoDeskComp {
                     .is_some_and(|d| d.initial_configure_sent)
             });
             if !initial_done && let Some(toplevel) = window.toplevel() {
+                // Re-tile now that the client has committed its initial min_size / max_size hints
+                // before sending the spec-compliant initial xdg_surface.configure.
+                self.relayout_workspace();
                 toplevel.send_configure();
             }
             self.refresh_window_metadata(&root);
@@ -269,12 +272,11 @@ impl XdgShellHandler for NeoDeskComp {
         self.relayout_workspace();
     }
 
-    fn minimize_request(&mut self, surface: ToplevelSurface) {
-        let addr =
-            self.windows.iter().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)).map(|w| w.address.clone());
-        if let Some(address) = addr {
-            self.minimise_window_by_address(&address);
-        }
+    fn minimize_request(&mut self, _surface: ToplevelSurface) {
+        // NeoDesk uses workspace parking rather than client-initiated minimization. Ignoring
+        // xdg_toplevel.set_minimized (standard on tiling Wayland compositors per xdg-shell)
+        // prevents accidental disappearance and stops Win32/.NET apps that create their main
+        // window minimized behind a splash screen from getting trapped in `special:minimized`.
     }
 
     fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, _serial: Serial) {
@@ -340,9 +342,11 @@ impl XdgDecorationHandler for NeoDeskComp {
         toplevel.send_pending_configure();
     }
 
-    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: zxdg_toplevel_decoration_v1::Mode) {
+    fn request_mode(&mut self, toplevel: ToplevelSurface, _mode: zxdg_toplevel_decoration_v1::Mode) {
+        // NeoDesk draws rounded window borders/glows on the GPU without server-side titlebars, so
+        // always negotiate ClientSide decorations so apps keep their own titlebars and close buttons.
         toplevel.with_pending_state(|state| {
-            state.decoration_mode = Some(mode);
+            state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ClientSide);
         });
         toplevel.send_pending_configure();
     }
@@ -656,11 +660,23 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
             return;
         }
     }
+    // Clicking inside an open window popup (dropdown, combobox, menu) keeps focus on its parent window
+    // rather than stealing or clearing keyboard focus and dismissing the popup mid-click.
+    if let Some((_, _, maybe_addr)) = crate::backend::window_popup_under_on_output(state, pos) {
+        if let Some(addr) = maybe_addr
+            && state.focused_window_address().as_deref() != Some(addr.as_str())
+        {
+            state.focus_window_by_address(&addr);
+        }
+        return;
+    }
     let hit = state.window_under_on_output(pos).map(|(w, _)| w);
-    if let Some(window) = hit
-        && let Some(addr) = state.windows.iter().find(|m| m.window == window).map(|m| m.address.clone())
-    {
-        state.focus_window_by_address(&addr);
+    if let Some(window) = hit {
+        if let Some(addr) = state.windows.iter().find(|m| m.window == window).map(|m| m.address.clone()) {
+            state.focus_window_by_address(&addr);
+        }
+        // Unmanaged override-redirect X11 popups/dropdowns live in `space` but not `windows`:
+        // preserve the parent X11 window's focus so the click activates the menu item.
     } else if let Some(keyboard) = state.seat.get_keyboard() {
         keyboard.set_focus(state, None, SERIAL_COUNTER.next_serial());
     }

@@ -112,7 +112,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "davinci-resolve",
         display_name: "DaVinci Resolve",
         tier: SupportTier::Native,
-        match_tokens: &["davinci", "resolve"],
+        match_tokens: &["davinci", "davinci-resolve", "davinci_resolve"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "native",
@@ -127,7 +127,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "affinity-suite",
         display_name: "Affinity Photo / Designer / Publisher",
         tier: SupportTier::Verified,
-        match_tokens: &["affinity", "photo2", "designer2", "publisher2", "serif"],
+        match_tokens: &["affinity", "affinity-photo", "affinity-designer", "affinity-publisher"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win11",
@@ -146,7 +146,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::X11,
         windows_version: "win10",
-        runtime_verbs: &["vcrun2022", "dxvk", "corefonts", "gdiplus"],
+        runtime_verbs: &["vcrun2022", "dxvk", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
         umu_id: None,
         realtime_audio: false,
@@ -157,7 +157,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "paint-net",
         display_name: "Paint.NET",
         tier: SupportTier::Verified,
-        match_tokens: &["paint.net", "paintdotnet", "pdn"],
+        match_tokens: &["paint.net", "paintdotnet"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
@@ -218,7 +218,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "microsoft-office",
         display_name: "Microsoft Office",
         tier: SupportTier::Supported,
-        match_tokens: &["office", "winword", "excel", "powerpnt", "officesetup", "o365"],
+        match_tokens: &["microsoft office", "officesetup", "winword", "excel", "powerpnt", "o365"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::X11,
         windows_version: "win10",
@@ -282,7 +282,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
-        runtime_verbs: &["vcrun2022", "corefonts", "gdiplus"],
+        runtime_verbs: &["vcrun2022", "corefonts"],
         dll_overrides: &[],
         umu_id: None,
         realtime_audio: false,
@@ -328,7 +328,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
-        runtime_verbs: &["dotnet48", "gdiplus", "corefonts"],
+        runtime_verbs: &["dotnet48", "corefonts"],
         dll_overrides: &[],
         umu_id: None,
         realtime_audio: false,
@@ -355,7 +355,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "archivers-classic",
         display_name: "7-Zip / WinRAR",
         tier: SupportTier::Verified,
-        match_tokens: &["7z", "7-zip", "winrar", "peazip"],
+        match_tokens: &["7-zip", "7zip", "7zfm", "7z2", "winrar", "peazip"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
@@ -370,11 +370,11 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "irfanview-faststone",
         display_name: "IrfanView / FastStone",
         tier: SupportTier::Verified,
-        match_tokens: &["irfanview", "iview", "faststone", "xnview"],
+        match_tokens: &["irfanview", "i_view32", "i_view64", "faststone", "xnview"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
-        runtime_verbs: &["gdiplus"],
+        runtime_verbs: &[],
         dll_overrides: &[],
         umu_id: None,
         realtime_audio: false,
@@ -491,7 +491,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "ubisoft-connect",
         display_name: "Ubisoft Connect",
         tier: SupportTier::Verified,
-        match_tokens: &["ubisoft", "uplay", "upc"],
+        match_tokens: &["ubisoft", "uplay", "ubisoftconnect", "upc.exe"],
         engine: WindowsEngine::GeProton,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
@@ -566,7 +566,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "game-launchers",
         display_name: "PC Game Launcher (Epic / GOG / Amazon / itch.io)",
         tier: SupportTier::Verified,
-        match_tokens: &["epicgames", "gog_galaxy", "galaxyclient", "amazongames", "itch"],
+        match_tokens: &["epicgames", "gog_galaxy", "galaxyclient", "amazongames", "itch.io", "itch-setup", "itchsetup"],
         engine: WindowsEngine::GeProton,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
@@ -889,7 +889,14 @@ mod tests {
         assert_eq!(match_recipe("npp.8.7.Installer.x64.exe").expect("npp").id, "notepad-plus-plus");
         assert_eq!(match_recipe("ClipStudioPaint.exe").expect("csp").id, "clip-studio-paint");
         assert_eq!(match_recipe("Paint.NET.5.1.exe").expect("pdn").id, "paint-net");
+        assert_eq!(match_recipe("itch-setup.exe").expect("itch").id, "game-launchers");
 
+        assert!(match_recipe("Smart.Switch.PC_Setup.exe").is_none(), "must not false-match 'itch' inside 'switch'");
+        assert!(
+            match_recipe("MidiView-Installer-1.2.0-Win.exe").is_none(),
+            "must not false-match 'iview' inside 'MidiView'"
+        );
+        assert!(match_recipe("LibreOffice_24.8_Win_x86-64.msi").is_none(), "must not false-match MS Office");
         assert!(match_recipe("RandomCustomTool.exe").is_none());
     }
 

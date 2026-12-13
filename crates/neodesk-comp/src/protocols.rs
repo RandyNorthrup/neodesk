@@ -57,6 +57,10 @@ use wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
 };
+use wayland_protocols_wlr::virtual_pointer::v1::server::{
+    zwlr_virtual_pointer_manager_v1::{self, ZwlrVirtualPointerManagerV1},
+    zwlr_virtual_pointer_v1::{self, ZwlrVirtualPointerV1},
+};
 
 use crate::state::NeoDeskComp;
 
@@ -234,6 +238,7 @@ pub struct ProtocolState {
     _tearing_control_global: GlobalId,
     _toplevel_capture_source_global: GlobalId,
     _image_copy_capture_global: GlobalId,
+    _virtual_pointer_global: GlobalId,
     /// Capture frames queued for the backend's next render.
     pub pending_captures: Vec<PendingCapture>,
     /// Physical capture size and scale per live capture session, keyed by session resource.
@@ -274,6 +279,8 @@ impl ProtocolState {
                 .create_global::<NeoDeskComp, ExtForeignToplevelImageCaptureSourceManagerV1, ()>(1, ()),
             _image_copy_capture_global: display_handle
                 .create_global::<NeoDeskComp, ExtImageCopyCaptureManagerV1, ()>(1, ()),
+            _virtual_pointer_global: display_handle
+                .create_global::<NeoDeskComp, ZwlrVirtualPointerManagerV1, ()>(2, ()),
             pending_captures: Vec::new(),
             capture_session_sizes: HashMap::new(),
             capture_frame_buffers: HashMap::new(),
@@ -1179,6 +1186,139 @@ impl Dispatch<WpTearingControlV1, TearingControlData> for NeoDeskComp {
             },
             wp_tearing_control_v1::Request::Destroy => {
                 state.protocols.tearing_surfaces.remove(&data.surface_id);
+            }
+            _ => {}
+        }
+    }
+}
+
+// 6. zwlr_virtual_pointer_manager_v1 ---------------------------------------------------------------------------------
+
+impl GlobalDispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
+    fn bind(
+        _state: &mut Self,
+        _dh: &DisplayHandle,
+        _client: &Client,
+        resource: New<ZwlrVirtualPointerManagerV1>,
+        _global_data: &(),
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        data_init.init(resource, ());
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
+    fn request(
+        _state: &mut Self,
+        _client: &Client,
+        _resource: &ZwlrVirtualPointerManagerV1,
+        request: zwlr_virtual_pointer_manager_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointer { id, .. }
+            | zwlr_virtual_pointer_manager_v1::Request::CreateVirtualPointerWithOutput { id, .. } => {
+                let _ = data_init.init(id, ());
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        _client: &Client,
+        _resource: &ZwlrVirtualPointerV1,
+        request: zwlr_virtual_pointer_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        _data_init: &mut DataInit<'_, Self>,
+    ) {
+        use smithay::backend::input::{Axis, ButtonState};
+        use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
+        use smithay::reexports::wayland_server::protocol::wl_pointer;
+        use smithay::utils::{Rectangle, SERIAL_COUNTER};
+
+        state.notify_user_activity();
+        match request {
+            zwlr_virtual_pointer_v1::Request::Motion { time, dx, dy } => {
+                let prev_output = state.output_at_point(state.pointer_location);
+                let pos = crate::backend::clamp_pointer(state, state.pointer_location + Point::from((dx, dy)));
+                state.pointer_location = pos;
+                if state.output_at_point(pos) != prev_output {
+                    state.sync_cursor_surface_output();
+                }
+                let serial = SERIAL_COUNTER.next_serial();
+                let under = crate::backend::surface_under(state, pos);
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
+                }
+                state.needs_redraw = true;
+            }
+            zwlr_virtual_pointer_v1::Request::MotionAbsolute { time, x, y, x_extent, y_extent } => {
+                let geo = state
+                    .outputs
+                    .first()
+                    .and_then(|o| state.space.output_geometry(o))
+                    .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+                let nx = if x_extent > 0 { f64::from(x) * f64::from(geo.size.w) / f64::from(x_extent) } else { 0.0 };
+                let ny = if y_extent > 0 { f64::from(y) * f64::from(geo.size.h) / f64::from(y_extent) } else { 0.0 };
+                let prev_output = state.output_at_point(state.pointer_location);
+                let pos = crate::backend::clamp_pointer(
+                    state,
+                    Point::from((f64::from(geo.loc.x) + nx, f64::from(geo.loc.y) + ny)),
+                );
+                state.pointer_location = pos;
+                if state.output_at_point(pos) != prev_output {
+                    state.sync_cursor_surface_output();
+                }
+                let serial = SERIAL_COUNTER.next_serial();
+                let under = crate::backend::surface_under(state, pos);
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
+                }
+                state.needs_redraw = true;
+            }
+            zwlr_virtual_pointer_v1::Request::Button { time, button, state: btn_state } => {
+                let bstate = match btn_state {
+                    WEnum::Value(wl_pointer::ButtonState::Pressed) => ButtonState::Pressed,
+                    _ => ButtonState::Released,
+                };
+                let serial = SERIAL_COUNTER.next_serial();
+                if bstate == ButtonState::Pressed {
+                    let pos = state.pointer_location;
+                    crate::handlers::focus_at(state, pos);
+                    let under = crate::backend::surface_under(state, pos);
+                    if let Some(pointer) = state.seat.get_pointer() {
+                        pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
+                    }
+                }
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.button(state, &ButtonEvent { button, state: bstate, serial, time });
+                }
+                state.needs_redraw = true;
+            }
+            zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
+                let mut frame = AxisFrame::new(time);
+                match axis {
+                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => {
+                        frame = frame.value(Axis::Horizontal, value);
+                    }
+                    _ => {
+                        frame = frame.value(Axis::Vertical, value);
+                    }
+                }
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.axis(state, frame);
+                }
+            }
+            zwlr_virtual_pointer_v1::Request::Frame => {
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.frame(state);
+                }
             }
             _ => {}
         }

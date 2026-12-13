@@ -73,17 +73,25 @@ fn read_u32(data: &[u8], off: usize) -> Option<u32> {
 fn read_counted_string(data: &[u8], off: &mut usize, unicode: bool) -> Result<String, LnkError> {
     let count = usize::from(read_u16(data, *off).ok_or(LnkError::Truncated("StringData count"))?);
     *off = off.saturating_add(2);
-    if unicode {
+    let raw = if unicode {
         let byte_len = count.saturating_mul(2);
         let slice = data.get(*off..off.saturating_add(byte_len)).ok_or(LnkError::Truncated("UTF-16 StringData"))?;
         *off = off.saturating_add(byte_len);
         let units: Vec<u16> = slice.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
-        Ok(String::from_utf16_lossy(&units))
+        String::from_utf16_lossy(&units)
     } else {
         let slice = data.get(*off..off.saturating_add(count)).ok_or(LnkError::Truncated("ANSI StringData"))?;
         *off = off.saturating_add(count);
-        Ok(String::from_utf8_lossy(slice).into_owned())
-    }
+        String::from_utf8_lossy(slice).into_owned()
+    };
+    // Strip embedded/trailing NUL characters (NSIS and InstallShield often emit NUL-terminated
+    // or single-NUL empty StringData fields, which would otherwise break POSIX execve()).
+    Ok(raw.replace('\0', ""))
+}
+
+fn non_empty_string(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn read_nul_ansi(data: &[u8], start: usize) -> Option<String> {
@@ -143,19 +151,19 @@ pub fn parse(data: &[u8]) -> Result<ShortcutLink, LnkError> {
     }
 
     if (flags & FLAG_HAS_NAME) != 0 {
-        link.description = Some(read_counted_string(data, &mut off, unicode)?);
+        link.description = non_empty_string(&read_counted_string(data, &mut off, unicode)?);
     }
     if (flags & FLAG_HAS_RELATIVE_PATH) != 0 {
-        link.relative_path = Some(read_counted_string(data, &mut off, unicode)?);
+        link.relative_path = non_empty_string(&read_counted_string(data, &mut off, unicode)?);
     }
     if (flags & FLAG_HAS_WORKING_DIR) != 0 {
-        link.working_dir = Some(read_counted_string(data, &mut off, unicode)?);
+        link.working_dir = non_empty_string(&read_counted_string(data, &mut off, unicode)?);
     }
     if (flags & FLAG_HAS_ARGUMENTS) != 0 {
-        link.arguments = Some(read_counted_string(data, &mut off, unicode)?);
+        link.arguments = non_empty_string(&read_counted_string(data, &mut off, unicode)?);
     }
     if (flags & FLAG_HAS_ICON_LOCATION) != 0 {
-        link.icon_location = Some(read_counted_string(data, &mut off, unicode)?);
+        link.icon_location = non_empty_string(&read_counted_string(data, &mut off, unicode)?);
     }
     Ok(link)
 }
@@ -211,6 +219,15 @@ mod tests {
         assert_eq!(parsed.arguments.as_deref(), Some("--profile work"));
         assert_eq!(parsed.icon_location.as_deref(), Some("C:\\Apps\\Note.exe"));
         assert_eq!(parsed.icon_index, 2);
+
+        // NUL-only StringData (commonly emitted by NSIS installers) must normalize to None, never "\0".
+        let mut nul_buf = vec![0_u8; 0x4c];
+        nul_buf[0..4].copy_from_slice(&HEADER_SIZE.to_le_bytes());
+        nul_buf[4..20].copy_from_slice(&SHELL_LINK_CLSID);
+        nul_buf[20..24].copy_from_slice(&(FLAG_HAS_ARGUMENTS | FLAG_IS_UNICODE).to_le_bytes());
+        push_utf16(&mut nul_buf, "\0");
+        let nul_parsed = parse(&nul_buf).expect("nul-padded .lnk");
+        assert_eq!(nul_parsed.arguments, None);
     }
 
     #[test]

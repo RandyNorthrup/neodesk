@@ -25,7 +25,8 @@ use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
-use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
+use smithay::desktop::utils::under_from_surface_tree;
+use smithay::desktop::{PopupManager, WindowSurfaceType, layer_map_for_output};
 use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageSurfaceData, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
@@ -39,6 +40,7 @@ use smithay::reexports::wayland_server::Display;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
 
@@ -509,7 +511,7 @@ fn handle_winit_event(state: &mut NeoDeskComp, output: &Output, event: WinitEven
     }
 }
 
-fn clamp_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+pub(crate) fn clamp_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Point<f64, Logical> {
     let mut min_x = 0.0_f64;
     let mut min_y = 0.0_f64;
     let mut max_x = 1280.0_f64;
@@ -538,7 +540,55 @@ fn clamp_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Point<f64, Lo
     Point::from((pos.x.clamp(min_x, (max_x - 1.0).max(min_x)), pos.y.clamp(min_y, (max_y - 1.0).max(min_y))))
 }
 
-/// Hit-test a `wlr-layer-shell` layer on the output containing `pos`, respecting each surface's input region.
+/// Hit-test active `xdg_popup`s attached to `root` (topmost popup first), matching the exact logical
+/// offset formula used during DRM/headless rendering.
+pub(crate) fn popup_surface_under(
+    root: &WlSurface,
+    root_origin: Point<i32, Logical>,
+    pos: Point<f64, Logical>,
+) -> Option<(WlSurface, Point<f64, Logical>)> {
+    let popups: Vec<_> = PopupManager::popups_for_surface(root).collect();
+    for (popup, popup_offset) in popups.into_iter().rev() {
+        let popup_origin = root_origin + popup_offset - popup.geometry().loc;
+        if let Some((surf, surf_loc)) =
+            under_from_surface_tree(popup.wl_surface(), pos - popup_origin.to_f64(), (0, 0), WindowSurfaceType::ALL)
+        {
+            return Some((surf, (popup_origin + surf_loc).to_f64()));
+        }
+    }
+    None
+}
+
+/// Hit-test popups of all visible windows on the output at `pos` (topmost window first), returning the
+/// hit popup surface, its global origin, and the owning window's address if managed.
+pub(crate) fn window_popup_under_on_output(
+    state: &NeoDeskComp,
+    pos: Point<f64, Logical>,
+) -> Option<(WlSurface, Point<f64, Logical>, Option<String>)> {
+    let output = state.output_at(pos);
+    for window in state.space.elements().rev() {
+        if let Some(ref out) = output
+            && !state.window_belongs_to_output(window, out)
+        {
+            continue;
+        }
+        let Some(win_loc) = state.space.element_location(window) else {
+            continue;
+        };
+        let Some(root) = window.wl_surface() else {
+            continue;
+        };
+        let root_origin = win_loc - window.geometry().loc;
+        if let Some((surf, surf_origin)) = popup_surface_under(&root, root_origin, pos) {
+            let addr = state.windows.iter().find(|m| m.window == *window).map(|m| m.address.clone());
+            return Some((surf, surf_origin, addr));
+        }
+    }
+    None
+}
+
+/// Hit-test a `wlr-layer-shell` layer (and its `xdg_popup`s) on the output containing `pos`, respecting
+/// each surface's input region.
 pub(crate) fn layer_surface_under(
     state: &NeoDeskComp,
     pos: Point<f64, Logical>,
@@ -553,6 +603,15 @@ pub(crate) fn layer_surface_under(
         }
         let local = pos - out_geo.loc.to_f64();
         let map = layer_map_for_output(output);
+        // Check layer popups first so a dropdown extending beyond the bar/panel still receives input.
+        for layer in map.layers_on(target_layer).rev() {
+            if let Some(layer_geo) = map.layer_geometry(layer) {
+                let layer_origin = out_geo.loc + layer_geo.loc;
+                if let Some(hit) = popup_surface_under(layer.wl_surface(), layer_origin, pos) {
+                    return Some(hit);
+                }
+            }
+        }
         if let Some(layer) = map.layer_under(target_layer, local)
             && let Some(layer_geo) = map.layer_geometry(layer)
         {
@@ -565,7 +624,7 @@ pub(crate) fn layer_surface_under(
     None
 }
 
-/// Hit-test a `wlr-layer-shell` layer and return its toplevel surface plus keyboard interactivity mode.
+/// Hit-test a `wlr-layer-shell` layer (or its popups) and return its toplevel surface plus keyboard interactivity mode.
 pub(crate) fn layer_focus_under(
     state: &NeoDeskComp,
     pos: Point<f64, Logical>,
@@ -580,6 +639,14 @@ pub(crate) fn layer_focus_under(
         }
         let local = pos - out_geo.loc.to_f64();
         let map = layer_map_for_output(output);
+        for layer in map.layers_on(target_layer).rev() {
+            if let Some(layer_geo) = map.layer_geometry(layer) {
+                let layer_origin = out_geo.loc + layer_geo.loc;
+                if popup_surface_under(layer.wl_surface(), layer_origin, pos).is_some() {
+                    return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));
+                }
+            }
+        }
         if let Some(layer) = map.layer_under(target_layer, local)
             && let Some(layer_geo) = map.layer_geometry(layer)
         {
@@ -592,7 +659,7 @@ pub(crate) fn layer_focus_under(
     None
 }
 
-/// The surface under `pos` (layer, window or lock surface) and its origin in global coordinates.
+/// The surface under `pos` (layer, window popup, window or lock surface) and its origin in global coordinates.
 pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
     if state.is_locked() {
         // Each monitor has its own lock surface, placed at that monitor's origin.
@@ -604,6 +671,11 @@ pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Op
         if let Some(hit) = layer_surface_under(state, pos, layer) {
             return Some(hit);
         }
+    }
+    // Check window popups (dropdowns, menus, comboboxes) before window bodies so popups extending
+    // beyond their parent window's rectangle still receive hover and click events.
+    if let Some((surf, origin, _)) = window_popup_under_on_output(state, pos) {
+        return Some((surf, origin));
     }
     if let Some((window, loc)) = state.window_under_on_output(pos)
         && let Some((surf, surf_loc)) = window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)

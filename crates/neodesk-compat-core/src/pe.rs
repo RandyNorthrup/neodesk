@@ -261,8 +261,10 @@ pub struct PeInfo {
     pub version: VersionInfo,
     /// Lowercase deduplicated DLL names from Import & Delay-Import tables.
     pub imported_dlls: Vec<String>,
-    /// True if the CLR / .NET header (Data Directory #14) is present.
+    /// True if the CLR / .NET header (Data Directory #14) or a modern .NET apphost is present.
     pub is_dotnet: bool,
+    /// Major version (`6..=10`) when a modern `.NET Desktop Runtime` apphost is detected (e.g. `.NET 9` single-file app).
+    pub dotnet_desktop_major: Option<u8>,
     /// True if the binary imports Chromium/Electron/CEF runtimes.
     pub is_electron_or_cef: bool,
     /// Classification as installer vs portable app vs DLL.
@@ -415,7 +417,8 @@ pub fn inspect(data: &[u8]) -> Result<PeInfo, PeError> {
         (None, VersionInfo::default())
     };
     let imported_dlls = extract_imported_dlls(data, &sections, dirs.import_rva, dirs.delay_import_rva);
-    let is_dotnet = dirs.clr_rva != 0 && dirs.clr_size != 0;
+    let dotnet_desktop_major = detect_dotnet_desktop_major(data, None);
+    let is_dotnet = (dirs.clr_rva != 0 && dirs.clr_size != 0) || dotnet_desktop_major.is_some();
     let is_electron_or_cef = detect_electron_or_cef(&imported_dlls, &version);
     let section_names: Vec<String> = sections.iter().map(|s| s.name.clone()).collect();
     let binary_kind = classify_binary(is_dll, &section_names, &version, data, None);
@@ -429,6 +432,7 @@ pub fn inspect(data: &[u8]) -> Result<PeInfo, PeError> {
         version,
         imported_dlls,
         is_dotnet,
+        dotnet_desktop_major,
         is_electron_or_cef,
         binary_kind,
         section_names,
@@ -447,10 +451,18 @@ pub fn inspect_path(path: &Path) -> Result<PeInfo, PeError> {
     let file_len = file.metadata().map_err(|err| PeError::Io(err.to_string()))?.len();
     let file_name = path.file_name().and_then(|n| n.to_str());
 
+    let sibling_rc = read_sibling_runtimeconfig(path);
+
     if file_len <= FULL_READ_LIMIT {
         let mut bytes = Vec::with_capacity(usize::try_from(file_len).unwrap_or(0));
         file.read_to_end(&mut bytes).map_err(|err| PeError::Io(err.to_string()))?;
         let mut info = inspect(&bytes)?;
+        if info.dotnet_desktop_major.is_none()
+            && let Some(major) = detect_dotnet_desktop_major(&bytes, sibling_rc.as_deref())
+        {
+            info.dotnet_desktop_major = Some(major);
+            info.is_dotnet = true;
+        }
         if matches!(info.binary_kind, BinaryKind::PortableApp)
             && let Some(name) = file_name
             && looks_like_setup_filename(name)
@@ -515,7 +527,8 @@ pub fn inspect_path(path: &Path) -> Result<PeInfo, PeError> {
         }
     }
 
-    let is_dotnet = dirs.clr_rva != 0 && dirs.clr_size != 0;
+    let dotnet_desktop_major = detect_dotnet_desktop_major(&sig_buf, sibling_rc.as_deref());
+    let is_dotnet = (dirs.clr_rva != 0 && dirs.clr_size != 0) || dotnet_desktop_major.is_some();
     let is_electron_or_cef = detect_electron_or_cef(&imported_dlls, &version);
     let section_names: Vec<String> = sections.iter().map(|s| s.name.clone()).collect();
     let binary_kind = classify_binary(is_dll, &section_names, &version, &sig_buf, file_name);
@@ -529,6 +542,7 @@ pub fn inspect_path(path: &Path) -> Result<PeInfo, PeError> {
         version,
         imported_dlls,
         is_dotnet,
+        dotnet_desktop_major,
         is_electron_or_cef,
         binary_kind,
         section_names,
@@ -893,6 +907,62 @@ fn is_generic_product_name(name: &str) -> bool {
     )
 }
 
+fn read_sibling_runtimeconfig(exe_path: &Path) -> Option<Vec<u8>> {
+    let stem = exe_path.file_stem()?.to_str()?;
+    let rc_path = exe_path.parent()?.join(format!("{stem}.runtimeconfig.json"));
+    let mut f = File::open(rc_path).ok()?;
+    let mut buf = vec![0_u8; 64 * 1024];
+    let n = f.read(&mut buf).ok()?;
+    buf.truncate(n);
+    Some(buf)
+}
+
+fn parse_major_after_version_key(slice: &[u8]) -> Option<u8> {
+    let ver_pos = find_bytes(slice, b"\"version\"")?;
+    let tail = &slice[ver_pos + 9..];
+    let colon = tail.iter().position(|&b| b == b':')?;
+    let after_colon = &tail[colon + 1..];
+    let q = after_colon.iter().position(|&b| b == b'"')?;
+    let digits = &after_colon[q + 1..];
+    let dot = digits.iter().position(|&b| b == b'.')?;
+    let major_str = std::str::from_utf8(&digits[..dot]).ok()?.trim();
+    let major: u8 = major_str.parse().ok()?;
+    (6..=10).contains(&major).then_some(major)
+}
+
+fn detect_dotnet_major_in_slice(data: &[u8]) -> Option<u8> {
+    const UTF16_HOSTFXR: &[u8] = b"h\0o\0s\0t\0f\0x\0r\0.\0d\0l\0l\0";
+    for marker in [b"Microsoft.WindowsDesktop.App".as_slice(), b"Microsoft.NETCore.App".as_slice()] {
+        if let Some(pos) = find_bytes(data, marker) {
+            let end = pos.saturating_add(200).min(data.len());
+            if let Some(major) = parse_major_after_version_key(&data[pos..end]) {
+                return Some(major);
+            }
+            return Some(8);
+        }
+    }
+    // Native C++ .NET apphost fallback (UTF-16LE hostfxr.dll / .NET Desktop Runtime strings).
+    if find_bytes(data, b"hostfxr_main").is_some() || find_bytes(data, UTF16_HOSTFXR).is_some() {
+        for major in (6_u8..=10_u8).rev() {
+            let pat: Vec<u8> = format!("{major}.0.").encode_utf16().flat_map(u16::to_le_bytes).collect();
+            if find_bytes(data, &pat).is_some() {
+                return Some(major);
+            }
+        }
+        return Some(8);
+    }
+    None
+}
+
+fn detect_dotnet_desktop_major(scan_bytes: &[u8], sibling_runtimeconfig: Option<&[u8]>) -> Option<u8> {
+    if let Some(rc) = sibling_runtimeconfig
+        && let Some(major) = detect_dotnet_major_in_slice(rc)
+    {
+        return Some(major);
+    }
+    detect_dotnet_major_in_slice(scan_bytes)
+}
+
 fn detect_electron_or_cef(imported_dlls: &[String], version: &VersionInfo) -> bool {
     if imported_dlls.iter().any(|d| matches!(d.as_str(), "libcef.dll" | "chrome_elf.dll" | "node.dll")) {
         return true;
@@ -1075,22 +1145,17 @@ pub fn synthesize_runtime_plan(pe: Option<&PeInfo>, recipe: Option<&AppRecipe>, 
         if has_dll("msvcr100.dll") || has_dll("msvcp100.dll") {
             verbs.insert("vcrun2010".to_owned());
         }
-        if info.is_dotnet || has_dll("mscoree.dll") {
+        if let Some(major) = info.dotnet_desktop_major {
+            verbs.insert(format!("dotnetdesktop{major}"));
+        } else if info.is_dotnet || has_dll("mscoree.dll") {
             if has_dll("hostfxr.dll") || has_dll("coreclr.dll") {
                 verbs.insert("dotnetdesktop8".to_owned());
             } else {
                 verbs.insert("dotnet48".to_owned());
-                dll_overrides.entry("mscoree".to_owned()).or_insert_with(|| "native".to_owned());
             }
         }
         if has_dll("webview2loader.dll") {
             verbs.insert("webview2".to_owned());
-        }
-        if has_dll("gdiplus.dll") {
-            verbs.insert("gdiplus".to_owned());
-        }
-        if has_dll("riched20.dll") {
-            verbs.insert("riched20".to_owned());
         }
         if has_prefix("xaudio2_") || has_dll("x3daudio1_7.dll") {
             verbs.insert("faudio".to_owned());
@@ -1377,6 +1442,20 @@ mod tests {
                 .expect("eac");
         assert_eq!(eac.kind, AntiCheatKind::EasyAntiCheat);
         assert!(eac.supported);
+    }
+
+    #[test]
+    fn detects_modern_dotnet_single_file_apphost_version() {
+        let mut pe = build_minimal_pe(MACHINE_AMD64, true, SUBSYSTEM_WINDOWS_GUI, None);
+        pe.extend_from_slice(
+            br#"{"runtimeOptions":{"frameworks":[{"name":"Microsoft.WindowsDesktop.App","version":"9.0.0"}]}}"#,
+        );
+        let info = inspect(&pe).expect("dotnet 9 apphost PE");
+        assert!(info.is_dotnet);
+        assert_eq!(info.dotnet_desktop_major, Some(9));
+        let plan = synthesize_runtime_plan(Some(&info), None, "PKHeX.exe");
+        assert!(plan.runtime_verbs.contains(&"dotnetdesktop9".to_owned()));
+        assert!(!plan.runtime_verbs.contains(&"dotnet48".to_owned()));
     }
 
     #[test]
