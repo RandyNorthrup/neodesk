@@ -9,7 +9,9 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use neodesk_core::compositor::monitors::{MonitorStore, validate_monitor_config};
+use neodesk_core::compositor::monitors::{
+    MonitorStore, PrimaryCandidate, choose_primary_monitor, validate_monitor_config,
+};
 use neodesk_core::compositor::neodesk::{Event, Reply, Request, WireMode, WireMonitor, WireWindow, WireWorkspace};
 use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
@@ -260,6 +262,8 @@ pub struct OutputMeta {
     pub custom_position: Option<Point<i32, Logical>>,
     /// Output connector this monitor mirrors, if any.
     pub mirror_of: Option<String>,
+    /// Whether the user explicitly marked this monitor as the primary (main) display.
+    pub preferred_primary: bool,
 }
 
 /// A connected output turned off at runtime: its `wl_output` global is withdrawn while it stays listed as
@@ -376,7 +380,7 @@ fn load_monitor_store() -> (PathBuf, MonitorStore) {
 }
 
 /// Push `scale` to `wp_fractional_scale_v1` across `root` and every subsurface beneath it.
-fn set_tree_fractional_scale(root: &WlSurface, scale: f64) {
+pub(crate) fn set_tree_fractional_scale(root: &WlSurface, scale: f64) {
     with_surface_tree_downward(
         root,
         (),
@@ -743,6 +747,7 @@ impl NeoDeskComp {
             strict_modes: false,
             custom_position: None,
             mirror_of: None,
+            preferred_primary: false,
         };
         self.register_output_with_meta(output, meta);
     }
@@ -818,6 +823,9 @@ impl NeoDeskComp {
         }
         if let Some(vrr) = cfg.vrr {
             self.protocols.output_vrr.insert(output.name(), vrr);
+        }
+        if let Some(primary) = cfg.primary {
+            meta.preferred_primary = primary;
         }
     }
 
@@ -900,11 +908,16 @@ impl NeoDeskComp {
         }
     }
 
-    /// Preferred fractional scale for `surface`: the scale of the output hosting it (layer surface or mapped window),
-    /// else the focused output, else the first output.
+    /// Preferred fractional scale for `surface`: the scale of the output hosting it (lock surface, layer surface,
+    /// or mapped window), else the focused output, else the first output.
     #[must_use]
     pub fn scale_for_surface(&self, surface: &WlSurface) -> f64 {
         let id = surface.id();
+        if let Some((out_name, _)) = self.lock_surfaces.iter().find(|(_, ls)| ls.wl_surface().id() == id)
+            && let Some(output) = self.outputs.iter().find(|o| o.name() == *out_name)
+        {
+            return output.current_scale().fractional_scale();
+        }
         for output in &self.outputs {
             let map = layer_map_for_output(output);
             if map.layers().any(|l| l.wl_surface().id() == id) {
@@ -922,10 +935,15 @@ impl NeoDeskComp {
             .map_or(1.0, |o| o.current_scale().fractional_scale())
     }
 
-    /// Push each output's fractional scale to every window and layer surface currently living on that output.
+    /// Push each output's fractional scale (and `wl_output` enter for lock surfaces) to every window, layer surface,
+    /// and lock surface currently living on that output.
     pub fn sync_output_scales(&self) {
         for output in &self.outputs {
             let scale = output.current_scale().fractional_scale();
+            if let Some(lock_surface) = self.lock_surfaces.get(&output.name()) {
+                output.enter(lock_surface.wl_surface());
+                set_tree_fractional_scale(lock_surface.wl_surface(), scale);
+            }
             let surfaces: Vec<WlSurface> =
                 layer_map_for_output(output).layers().map(|l| l.wl_surface().clone()).collect();
             for surface in surfaces {
@@ -942,6 +960,31 @@ impl NeoDeskComp {
                 set_tree_fractional_scale(&surface, output.current_scale().fractional_scale());
             }
         }
+    }
+
+    /// Connector name of the resolved primary (main) enabled output: explicit user choice first, else built-in panel
+    /// (`eDP-*`/`LVDS-*`/`DSI-*`), else largest external monitor.
+    #[must_use]
+    pub fn primary_output_name(&self) -> Option<String> {
+        let candidates: Vec<PrimaryCandidate> = self
+            .outputs
+            .iter()
+            .map(|output| {
+                let name = output.name();
+                let mode =
+                    output.current_mode().unwrap_or(OutputMode { size: FALLBACK_OUTPUT_SIZE.into(), refresh: 60_000 });
+                let preferred_primary = self.output_meta.get(&name).is_some_and(|m| m.preferred_primary);
+                PrimaryCandidate {
+                    name,
+                    enabled: true,
+                    width: i64::from(mode.size.w),
+                    height: i64::from(mode.size.h),
+                    refresh_hz: f64::from(mode.refresh) / 1000.0,
+                    preferred_primary,
+                }
+            })
+            .collect();
+        choose_primary_monitor(&candidates)
     }
 
     fn validate_monitor_request(&self, cfg: &MonitorConfig) -> Result<(bool, bool), String> {
@@ -1002,6 +1045,9 @@ impl NeoDeskComp {
                     self.pending_drm_monitor_changes.push(DrmMonitorChange::Disable { name: cfg.name.clone() });
                 }
             }
+            if let Some(meta) = self.output_meta.get_mut(&cfg.name) {
+                meta.preferred_primary = false;
+            }
             self.persist_monitor(&cfg.name, false)?;
             return Ok(());
         }
@@ -1036,6 +1082,15 @@ impl NeoDeskComp {
             meta.custom_position =
                 cfg.position.and_then(|(x, y)| Some(Point::from((i32::try_from(x).ok()?, i32::try_from(y).ok()?))));
             meta.mirror_of = None;
+        }
+        if let Some(primary) = cfg.primary {
+            if primary {
+                for (other_name, other_meta) in &mut self.output_meta {
+                    other_meta.preferred_primary = *other_name == cfg.name;
+                }
+            } else if let Some(meta) = self.output_meta.get_mut(&cfg.name) {
+                meta.preferred_primary = false;
+            }
         }
         if let Some(vrr) = cfg.vrr {
             self.protocols.output_vrr.insert(cfg.name.clone(), vrr);
@@ -1091,6 +1146,7 @@ impl NeoDeskComp {
             transform: Some(transform_to_i64(output.current_transform())),
             vrr: Some(self.protocols.vrr_for(name)),
             mirror_of: meta.and_then(|m| m.mirror_of.clone()),
+            primary: meta.and_then(|m| m.preferred_primary.then_some(true)),
         };
         self.monitor_store.upsert(name, &edid, saved);
         self.monitor_store.save(&self.monitors_store_path)
@@ -1453,6 +1509,7 @@ impl NeoDeskComp {
     /// Snapshot all connected outputs (enabled and disabled) as [`WireMonitor`] records.
     #[must_use]
     pub fn wire_monitors(&self) -> Vec<WireMonitor> {
+        let primary_name = self.primary_output_name();
         let to_wire = |output: &Output, enabled: bool| -> WireMonitor {
             let name = output.name();
             let meta = self.output_meta.get(&name);
@@ -1480,6 +1537,7 @@ impl NeoDeskComp {
                 enabled,
                 vrr: self.protocols.vrr_for(&name),
                 mirror_of: meta.and_then(|m| m.mirror_of.clone()),
+                primary: enabled && primary_name.as_deref() == Some(name.as_str()),
             }
         };
         let mut out: Vec<WireMonitor> = self.outputs.iter().map(|o| to_wire(o, true)).collect();

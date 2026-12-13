@@ -50,6 +50,9 @@ pub fn fields_of(monitor: &Monitor) -> Fields {
     if let Some(mirror) = monitor.mirror_of.as_ref().filter(|m| !m.is_empty()) {
         fields.insert("mirror".to_owned(), Value::String(mirror.clone()));
     }
+    if monitor.primary {
+        fields.insert("primary".to_owned(), Value::Bool(true));
+    }
     fields
 }
 
@@ -100,6 +103,7 @@ pub fn monitor_config_from_fields(name: &str, fields: &Fields) -> Result<Monitor
             transform: None,
             vrr: None,
             mirror_of: None,
+            primary: Some(false),
         });
     }
     let mode = match fields.get("mode") {
@@ -136,7 +140,22 @@ pub fn monitor_config_from_fields(name: &str, fields: &Fields) -> Result<Monitor
         Some(Value::String(s)) => Some(s.clone()),
         Some(other) => return Err(format!("invalid mirror target {}", neodesk_core::pyvalue::to_str(other))),
     };
-    Ok(MonitorConfig { name: name.to_owned(), enabled: true, mode, position, scale, transform, vrr, mirror_of })
+    let primary = match fields.get("primary") {
+        None => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(other) => return Err(format!("invalid primary setting {}", neodesk_core::pyvalue::to_str(other))),
+    };
+    Ok(MonitorConfig {
+        name: name.to_owned(),
+        enabled: true,
+        mode,
+        position,
+        scale,
+        transform,
+        vrr,
+        mirror_of,
+        primary,
+    })
 }
 
 /// A monitor change that is applied and waits to be kept or reverted.
@@ -239,6 +258,9 @@ impl Display {
             if !allowed {
                 return Err(SettingError(format!("{name} cannot mirror {}", neodesk_core::pyvalue::to_str(mirror))));
             }
+        }
+        if changes.get("primary") == Some(&Value::Bool(true)) && !monitor.enabled {
+            return Err(SettingError::new("a disabled screen cannot be the primary display"));
         }
         let mut fields = Fields::new();
         if !monitor.enabled {
@@ -390,6 +412,7 @@ mod tests {
         fields.insert("transform".to_owned(), Value::from(1));
         fields.insert("vrr".to_owned(), Value::from(1));
         fields.insert("mirror".to_owned(), Value::String("eDP-1".to_owned()));
+        fields.insert("primary".to_owned(), Value::Bool(true));
 
         let cfg = monitor_config_from_fields("DP-4", &fields).expect("valid fields");
         assert_eq!(
@@ -403,6 +426,7 @@ mod tests {
                 transform: Some(1),
                 vrr: Some(true),
                 mirror_of: Some("eDP-1".to_owned()),
+                primary: Some(true),
             }
         );
 

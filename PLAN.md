@@ -6190,21 +6190,114 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "green_exit_code": 0
       },
       "reason": "Proves zwlr-screencopy-v1 whole/region captures on idle headless outputs and AC-CAPTURE-3 immediate refusal of window and output captures while locked"
+    },
+    {
+      "id": "EV-LOCK-1",
+      "acceptance": [
+        "AC-MON-1",
+        "AC-RESP-2"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-core",
+        "-p",
+        "neodesk-lock",
+        "-p",
+        "neodesk-greeter",
+        "&&",
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-comp",
+        "&&",
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-shell",
+        "--lib",
+        "display",
+        "&&",
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-shell",
+        "--test",
+        "settings_system_conformance"
+      ],
+      "method": "Run 2026-12-12 in the private test session: neodesk-core (120/120 incl. choose_primary_prefers_explicit_then_builtin_then_largest_external and primary persistence in MonitorStore), neodesk-lock (7/7), neodesk-greeter (4/4), neodesk-comp (53/53 incl. primary_display_persists_and_lock_surfaces_receive_per_output_scale_and_primary_focus and greeter_mode_exits_cleanly_when_greeter_command_finishes), neodesk-shell display unit (9/9 incl. updated display.txt golden) and settings_system_conformance (9/9); cargo fmt --all --check and cargo clippy --offline -p neodesk-core -p neodesk-comp -p neodesk-lock -p neodesk-greeter -p neodesk-services -p neodesk-shell --all-targets -- -D warnings clean",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/src/handlers.rs",
+          "sha256": "b4ca71b253e818b96f9da0773afdc8b450866beff7fef2e9dae245a66956a1a8"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "sha256": "2454e1f2f4e0f1dac3523745409fe6689c8dd648692717ba970c73f021cb238f"
+        },
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "6b85a645443833b333205951c120564d442ed77ca34fecc52d28c8134ca8f7f2"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "sha256": "18851d899adf5de98887b86e7e4f2f3d5b16b7d0011909b7fc76484b17d5e3ff"
+        },
+        {
+          "path": "crates/neodesk-lock/src/ui.rs",
+          "sha256": "a5b0e1d73bb5c466ea9fb9abad77ff2b09a7c69a3f050a3ce6b1c42f08ca52c9"
+        },
+        {
+          "path": "crates/neodesk-greeter/src/window.rs",
+          "sha256": "413b5e32f90d11ffcbafa2ea2a55c5b6da28b0bbc70370e7d079d8d4628b22d0"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "handlers.rs new_surface forced focus_lock_surface on every monitor; failed primary_display_persists_and_lock_surfaces_receive_per_output_scale_and_primary_focus at headless_compositor.rs:2479 (left Some(14), right Some(11)), exit 101",
+          "backend.rs greeter_child_exited returned false; failed greeter_mode_exits_cleanly_when_greeter_command_finishes with 'greeter-mode compositor did not exit after greeter command finished', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Proves configurable primary display persistence, per-output lock surface wl_output enter + fractional scale + primary focus, and neodesk-comp --greeter exit lifecycle"
     }
   ],
   "checkpoint": {
     "updated": "2026-12-12",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "task-screenshots-all-backends-and-lock-refusal",
+    "code_state": "primary-display-and-multimonitor-lock-login",
     "verified_tasks": [
       "TASK-THEME-PROOF"
     ],
-    "context": "Unified zwlr-screencopy-v1 and ext-image-copy-capture-v1 in capture_render.rs across DRM, nested and headless backends, fixing idle flush, overlay_cursor filtering, copy_with_damage damage events, empty/powered-off/inactive failure handling, and immediate locked-session capture refusal (EV-SCR-1: neodesk-comp 51/51, fmt, clippy -D warnings, 2 red drills). Generated 5 themed 3840x2400 NeoDesk wallpapers via Codex gpt-6.3-astra (xhigh) in data/wallpapers/ (pending wiring batch).",
+    "context": "Implemented configurable primary display (Settings > Display toggle, monitors.json persistence, canonical choose_primary_monitor defaulting to built-in eDP-* else largest external), fixed neodesk-comp lock-surface wl_output.enter, per-output fractional scale, wl_surface.frame callbacks, locked cursor rendering, primary keyboard focus and click-to-focus, updated neodesk-lock and neodesk-greeter to place full clock/auth UI on the primary display with clean wallpaper backdrops on secondary monitors (plus primary-disconnect promotion in neodesk-lock), and added neodesk-comp --greeter mode replacing cage + GDK_SCALE=2 in data/greetd/config.toml (EV-LOCK-1: 6 crates clippy clean, 202 tests green, 2 red drills). Five 3840x2400 themed NeoDesk wallpapers generated by Codex gpt-6.3-astra (xhigh) in data/wallpapers/ awaiting owner visual approval.",
     "blockers": [
       "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
       "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
     ],
-    "next_safe_action": "1) Implement configurable primary display in Settings > Display / monitors.json, fix neodesk-comp lock-surface scale/enter/frame/cursor/focus bugs, and update neodesk-lock and neodesk-greeter (+ greetd compositor config) so full UI appears on the primary display with clean wallpaper on secondary displays (owner, 2026-12-12). 2) Wire automatic theme-switching NeoDesk wallpapers (data/wallpapers/neodesk-<theme>.png) across desktop, lock, login and thumbnails unless a custom wallpaper is set. 3) Finish TASK-MULTIMONITOR mirroring (AC-MON-4) using headless screencopy verification."
+    "next_safe_action": "1) Await owner approval of data/wallpapers/neodesk-*.png, then wire automatic theme-switching NeoDesk wallpapers (unless a custom wallpaper is set). 2) Implement Super+N workspace swapping on neodesk-comp (updating AC-MON-2/PROJECT_BRIEF.md) plus show all workspaces on every monitor's bar with subtle highlight for active workspaces on other monitors. 3) Implement silent zero-VT-flash boot handoff and optional 4/6-digit or alphanumeric login/lock PIN. 4) Finish TASK-MULTIMONITOR mirroring (AC-MON-4)."
   }
 }
 ```

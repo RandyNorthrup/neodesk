@@ -445,6 +445,12 @@ impl SessionLockHandler for NeoDeskComp {
                 .space
                 .output_geometry(&output)
                 .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+            let out_name = output.name();
+            let wl_surf = surface.wl_surface().clone();
+            // Deliver the host output's exact wl_output enter and fractional scale before configure so GTK 4
+            // renders each monitor's lock surface at that monitor's native HiDPI scale (not the last focused monitor's).
+            output.enter(&wl_surf);
+            crate::state::set_tree_fractional_scale(&wl_surf, output.current_scale().fractional_scale());
             surface.with_pending_state(|state| {
                 state.size = Some(
                     (u32::try_from(geo.size.w.max(1)).unwrap_or(1280), u32::try_from(geo.size.h.max(1)).unwrap_or(800))
@@ -452,8 +458,14 @@ impl SessionLockHandler for NeoDeskComp {
                 );
             });
             surface.send_configure();
-            self.focus_lock_surface(surface.wl_surface());
-            self.lock_surfaces.insert(output.name(), surface);
+            self.lock_surfaces.insert(out_name.clone(), surface);
+            // Primary display's lock surface always wins keyboard focus; a secondary surface only takes focus if
+            // nothing is focused yet (so a hotplugged or later-created secondary never steals focus from primary).
+            let is_primary = self.primary_output_name().as_deref() == Some(out_name.as_str());
+            let has_focus = self.seat.get_keyboard().and_then(|kb| kb.current_focus()).is_some();
+            if is_primary || !has_focus {
+                self.focus_lock_surface(&wl_surf);
+            }
             self.needs_redraw = true;
         }
     }
@@ -613,6 +625,11 @@ impl FractionalScaleHandler for NeoDeskComp {
 /// Focus what a click or a first finger at `pos` lands on: the monitor there takes focus, then the surface under it.
 pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
     if state.is_locked() {
+        if let Some(output) = state.output_at(pos)
+            && let Some(surface) = state.lock_surfaces.get(&output.name()).map(|ls| ls.wl_surface().clone())
+        {
+            state.focus_lock_surface(&surface);
+        }
         return;
     }
     if let Some(output) = state.output_at(pos) {

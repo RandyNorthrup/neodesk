@@ -53,6 +53,7 @@ impl From<Mode> for WireMode {
 
 /// Wire representation of a [`Monitor`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // independent orthogonal monitor flags exchanged over IPC
 pub struct WireMonitor {
     /// Connector name (e.g. `eDP-1`, `HEADLESS-1`).
     pub name: String,
@@ -78,6 +79,9 @@ pub struct WireMonitor {
     pub vrr: bool,
     /// Mirrored connector name, if any.
     pub mirror_of: Option<String>,
+    /// Whether this monitor is the primary (main) display.
+    #[serde(default)]
+    pub primary: bool,
 }
 
 impl From<WireMonitor> for Monitor {
@@ -95,6 +99,7 @@ impl From<WireMonitor> for Monitor {
             enabled: m.enabled,
             vrr: m.vrr,
             mirror_of: m.mirror_of,
+            primary: m.primary,
         }
     }
 }
@@ -114,6 +119,7 @@ impl From<Monitor> for WireMonitor {
             enabled: m.enabled,
             vrr: m.vrr,
             mirror_of: m.mirror_of,
+            primary: m.primary,
         }
     }
 }
@@ -601,6 +607,7 @@ mod tests {
                 transform: Some(0),
                 vrr: Some(true),
                 mirror_of: None,
+                primary: Some(true),
             },
         };
         let encoded = serde_json::to_string(&mon_req).expect("encode configure_monitor");

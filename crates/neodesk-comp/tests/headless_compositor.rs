@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
-use wayland_client::protocol::{wl_buffer, wl_compositor, wl_output, wl_registry, wl_shm, wl_shm_pool, wl_surface};
+use wayland_client::protocol::{
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
     ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1, ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
@@ -1368,6 +1370,7 @@ fn configure_monitor_applies_persists_reloads_and_rejects_invalid_requests() -> 
         transform: Some(1),
         vrr: Some(true),
         mirror_of: None,
+        primary: None,
     };
     client.configure_monitor(&updated)?;
 
@@ -1491,6 +1494,7 @@ fn turning_a_monitor_off_keeps_its_workspace_reachable_and_turning_it_on_restore
         transform: None,
         vrr: None,
         mirror_of: None,
+        primary: None,
     };
     client.configure_monitor(&disable)?;
 
@@ -1697,6 +1701,7 @@ fn per_output_fractional_scale_follows_each_monitor_and_live_scale_changes() -> 
         transform: None,
         vrr: None,
         mirror_of: None,
+        primary: None,
     })?;
     queue.roundtrip(&mut sc)?;
     assert_eq!(last_for(&sc.scales, 2), Some(180), "Window 2 updates live to 1.5 (180/120)");
@@ -1734,6 +1739,7 @@ fn monitor_disable_and_reenable_emits_workspace_changed_events() -> TestResult {
         transform: None,
         vrr: None,
         mirror_of: None,
+        primary: None,
     };
     client.configure_monitor(&disable)?;
     let mut line = String::new();
@@ -2189,5 +2195,364 @@ fn locked_session_refuses_window_and_output_captures_immediately() -> TestResult
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct LockMultiMonitorClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+    frac_mgr: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    outputs: Vec<(wl_output::WlOutput, Option<String>)>,
+    locked: bool,
+    surface_enters: Vec<(u32, String)>,
+    scales: Vec<(u32, u32)>,
+    focused_surface_id: Option<u32>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
+                "wp_fractional_scale_manager_v1" => state.frac_mgr = Some(registry.bind(name, 1, qh, ())),
+                "wl_seat" => state.seat = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_output" => {
+                    let idx = state.outputs.len();
+                    let out = registry.bind(name, version.min(4), qh, idx);
+                    state.outputs.push((out, None));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for LockMultiMonitorClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { .. } = event
+            && state.keyboard.is_none()
+        {
+            state.keyboard = Some(seat.get_keyboard(qh, ()));
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Enter { surface, .. } = event {
+            state.focused_surface_id = Some(surface.id().protocol_id());
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, usize> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        idx: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some((_, slot)) = state.outputs.get_mut(*idx)
+        {
+            *slot = Some(name);
+        }
+    }
+}
+
+impl Dispatch<wl_surface::WlSurface, u32> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_surface::WlSurface,
+        event: wl_surface::Event,
+        tag: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_surface::Event::Enter { output } = event
+            && let Some(name) = state.outputs.iter().find(|(o, _)| o == &output).and_then(|(_, n)| n.clone())
+        {
+            state.surface_enters.push((*tag, name));
+        }
+    }
+}
+
+impl Dispatch<ext_session_lock_manager_v1::ExtSessionLockManagerV1, ()> for LockMultiMonitorClient {
+    fn event(
+        _: &mut Self,
+        _: &ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+        _: ext_session_lock_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        _: &ext_session_lock_v1::ExtSessionLockV1,
+        event: ext_session_lock_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, ext_session_lock_v1::Event::Locked) {
+            state.locked = true;
+        }
+    }
+}
+
+impl Dispatch<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for LockMultiMonitorClient {
+    fn event(
+        _: &mut Self,
+        ls: &ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
+        event: ext_session_lock_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_session_lock_surface_v1::Event::Configure { serial, .. } = event {
+            ls.ack_configure(serial);
+        }
+    }
+}
+
+impl Dispatch<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, ()> for LockMultiMonitorClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        _: wp_fractional_scale_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, u32> for LockMultiMonitorClient {
+    fn event(
+        state: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        tag: &u32,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.scales.push((*tag, scale));
+        }
+    }
+}
+
+#[test]
+fn primary_display_persists_and_lock_surfaces_receive_per_output_scale_and_primary_focus() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-primary-lock";
+
+    // HEADLESS-1 at 1280x800@2x and HEADLESS-2 at 3440x1440@1x.
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "2", &["--output", "3440x1440@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // Without an eDP-* panel or explicit preference, largest monitor (HEADLESS-2) defaults to primary.
+    let initial = client.monitors()?;
+    assert!(initial.iter().find(|m| m.name == "HEADLESS-2").ok_or("m2")?.primary);
+    assert!(!initial.iter().find(|m| m.name == "HEADLESS-1").ok_or("m1")?.primary);
+
+    // Mark HEADLESS-1 explicitly as primary -> persists in monitors.json.
+    client.configure_monitor(&MonitorConfig {
+        name: "HEADLESS-1".to_owned(),
+        enabled: true,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+        primary: Some(true),
+    })?;
+    let after = client.monitors()?;
+    assert!(after.iter().find(|m| m.name == "HEADLESS-1").ok_or("m1")?.primary);
+    assert!(!after.iter().find(|m| m.name == "HEADLESS-2").ok_or("m2")?.primary);
+
+    // Disabled monitor cannot be marked primary.
+    let bad = client.configure_monitor(&MonitorConfig {
+        name: "HEADLESS-2".to_owned(),
+        enabled: false,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+        primary: Some(true),
+    });
+    assert!(bad.unwrap_err().0.contains("primary"));
+
+    // Lock the session and create lock surfaces for HEADLESS-1 (primary, 2x) FIRST and HEADLESS-2 (secondary, 1x) SECOND.
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<LockMultiMonitorClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut lc = LockMultiMonitorClient::default();
+    queue.roundtrip(&mut lc)?;
+    queue.roundtrip(&mut lc)?;
+
+    let out1 = lc.outputs.iter().find(|(_, n)| n.as_deref() == Some("HEADLESS-1")).ok_or("out1")?.0.clone();
+    let out2 = lc.outputs.iter().find(|(_, n)| n.as_deref() == Some("HEADLESS-2")).ok_or("out2")?.0.clone();
+    let comp = lc.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let frac = lc.frac_mgr.as_ref().ok_or("missing wp_fractional_scale_manager_v1")?.clone();
+    let lock = lc.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.lock(&qh, ());
+
+    let s1 = comp.create_surface(&qh, 1);
+    let _fs1 = frac.get_fractional_scale(&s1, &qh, 1);
+    let _ls1 = lock.get_lock_surface(&s1, &out1, &qh, ());
+    queue.roundtrip(&mut lc)?;
+
+    let s2 = comp.create_surface(&qh, 2);
+    let _fs2 = frac.get_fractional_scale(&s2, &qh, 2);
+    let _ls2 = lock.get_lock_surface(&s2, &out2, &qh, ());
+    queue.roundtrip(&mut lc)?;
+    assert!(lc.locked, "session lock confirmed");
+
+    // Each lock surface must enter its own wl_output and receive its own output's fractional scale.
+    assert!(
+        lc.surface_enters.iter().any(|(tag, name)| *tag == 1 && name == "HEADLESS-1"),
+        "lock surface 1 must enter HEADLESS-1: {:?}",
+        lc.surface_enters
+    );
+    assert!(
+        lc.surface_enters.iter().any(|(tag, name)| *tag == 2 && name == "HEADLESS-2"),
+        "lock surface 2 must enter HEADLESS-2: {:?}",
+        lc.surface_enters
+    );
+    let last_scale = |tag: u32| lc.scales.iter().rev().find(|(t, _)| *t == tag).map(|(_, v)| *v);
+    assert_eq!(last_scale(1), Some(240), "HEADLESS-1 lock surface gets 2.0x (240/120): {:?}", lc.scales);
+    assert_eq!(last_scale(2), Some(120), "HEADLESS-2 lock surface gets 1.0x (120/120): {:?}", lc.scales);
+
+    // Keyboard focus must stay on HEADLESS-1 (primary), NOT stolen by HEADLESS-2 registered second!
+    assert_eq!(
+        lc.focused_surface_id,
+        Some(s1.id().protocol_id()),
+        "primary monitor lock surface must keep keyboard focus"
+    );
+
+    lock.unlock_and_destroy();
+    queue.roundtrip(&mut lc)?;
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+
+    // Restart with the same state_home and verify HEADLESS-1 remains primary.
+    let (mut guard2, control_sock2, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        "wayland-neodesk-primary-lock-2",
+        "2",
+        &["--output", "3440x1440@1"],
+    )?;
+    let client2 = NeoDeskComp::new(&control_sock2);
+    let reloaded = client2.monitors()?;
+    assert!(reloaded.iter().find(|m| m.name == "HEADLESS-1").ok_or("reloaded m1")?.primary);
+    assert!(!reloaded.iter().find(|m| m.name == "HEADLESS-2").ok_or("reloaded m2")?.primary);
+    client2.exit_session()?;
+    assert!(guard2.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn greeter_mode_exits_cleanly_when_greeter_command_finishes() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    std::fs::create_dir_all(&runtime)?;
+    std::fs::create_dir_all(&config_home)?;
+    std::fs::create_dir_all(&state_home)?;
+    let control_sock = runtime.join("neodesk-comp.sock");
+    let events_sock = runtime.join("neodesk-comp-events.sock");
+    let marker = tmp.path().join("greeter-ran");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_neodesk-comp"))
+        .args([
+            "--headless",
+            "--greeter",
+            "--socket",
+            "wayland-neodesk-greeter-test",
+            "--ipc-socket",
+            control_sock.to_str().ok_or("control_sock")?,
+            "--events-socket",
+            events_sock.to_str().ok_or("events_sock")?,
+            "--",
+            "/bin/sh",
+            "-c",
+            &format!("printf '%s' \"$WAYLAND_DISPLAY\" > '{}'", marker.display()),
+        ])
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("XDG_STATE_HOME", &state_home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            assert!(status.success(), "greeter-mode compositor must exit cleanly with 0, got {status}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("greeter-mode compositor did not exit after greeter command finished".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(&marker)?, "wayland-neodesk-greeter-test");
     Ok(())
 }

@@ -339,6 +339,7 @@ pub fn parse_sway_outputs(text: &str) -> Vec<Monitor> {
                 enabled: output.get("active").and_then(Value::as_bool).unwrap_or(true),
                 vrr: false,
                 mirror_of: None,
+                primary: false,
             })
         })
         .collect()

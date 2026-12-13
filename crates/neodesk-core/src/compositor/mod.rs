@@ -10,7 +10,7 @@ pub mod hyprland_settings;
 pub mod monitors;
 pub mod neodesk;
 
-pub use monitors::MonitorConfig;
+pub use monitors::{MonitorConfig, PrimaryCandidate, choose_primary_monitor, is_builtin_connector};
 
 /// The compositor is not running, refused a request or answered something unexpected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub struct Mode {
 
 /// One output as the compositor reports it.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // independent orthogonal monitor flags reported by the compositor
 pub struct Monitor {
     /// Its connector name (`eDP-1`).
     pub name: String,
@@ -62,6 +63,8 @@ pub struct Monitor {
     pub vrr: bool,
     /// The output it mirrors, if any.
     pub mirror_of: Option<String>,
+    /// Whether this monitor is the primary (main) display for lock screen, login screen and main controls.
+    pub primary: bool,
 }
 
 impl Monitor {

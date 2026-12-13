@@ -2,6 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use neodesk_core::compositor::Backend as _;
+use neodesk_core::compositor::monitors::MonitorStore;
+use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_core::config::{self as app_config, Config};
 pub use neodesk_core::lock_config::{CONFIG_FILE, LockConfig};
 use neodesk_core::paths::XdgDirs;
@@ -23,6 +26,12 @@ pub struct ResolvedLock {
     pub theme: Theme,
     /// Wallpaper image or solid colour behind the lock screen.
     pub backdrop: Backdrop,
+    /// Background colour behind a letterboxed/fitted backdrop image (e.g. `#000000`).
+    pub backdrop_colour: String,
+    /// Wallpaper fit mode (`"fill"`, `"fit"`, `"centre"`, `"stretch"`).
+    pub wallpaper_fit: String,
+    /// Explicit primary display connector name (from running compositor IPC or `monitors.json`), if any.
+    pub primary_monitor: Option<String>,
     /// Whether `fprintd` fingerprint verification should run alongside password entry.
     pub fingerprint: bool,
     /// Corner radius in pixels for the input pill (clamped to lock-screen proportions).
@@ -56,6 +65,17 @@ pub fn resolve_backdrop(lock: &LockConfig, desktop: &Config, theme: &Theme, home
     Backdrop::Colour(theme.bg.hex())
 }
 
+/// Resolve the preferred primary monitor connector from the running native compositor IPC, else `monitors.json`.
+fn resolve_primary_monitor(dirs: &XdgDirs) -> Option<String> {
+    if let Some(comp) = NeoDeskComp::from_env()
+        && let Ok(monitors) = comp.monitors()
+        && let Some(primary) = monitors.into_iter().find(|m| m.enabled && m.primary)
+    {
+        return Some(primary.name);
+    }
+    MonitorStore::load(&dirs.monitors_file()).ok().and_then(|store| store.preferred_primary().map(str::to_owned))
+}
+
 /// Load `lock.toml` and `config.toml` from `dirs` and resolve theme + backdrop safely (never fails on bad config).
 #[must_use]
 pub fn load(dirs: &XdgDirs) -> ResolvedLock {
@@ -66,8 +86,20 @@ pub fn load(dirs: &XdgDirs) -> ResolvedLock {
         .or_else(|_| model::builtin("rose-gold"))
         .unwrap_or_else(|_| fallback_theme());
     let backdrop = resolve_backdrop(&lock, &desktop, &theme, &dirs.home);
+    let backdrop_colour =
+        if desktop.wallpaper.colour.starts_with('#') { desktop.wallpaper.colour.clone() } else { theme.bg.hex() };
+    let wallpaper_fit = desktop.wallpaper.fit.clone();
+    let primary_monitor = resolve_primary_monitor(dirs);
     let input_radius = desktop.appearance.corner_radius.clamp(10, 18);
-    ResolvedLock { theme, backdrop, fingerprint: lock.fingerprint, input_radius }
+    ResolvedLock {
+        theme,
+        backdrop,
+        backdrop_colour,
+        wallpaper_fit,
+        primary_monitor,
+        fingerprint: lock.fingerprint,
+        input_radius,
+    }
 }
 
 fn fallback_theme() -> Theme {

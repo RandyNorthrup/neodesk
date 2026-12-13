@@ -58,6 +58,9 @@ pub struct MonitorConfig {
     /// Output connector to mirror (`None` = show its own workspace, `Some(source)` = mirror `source`).
     #[serde(default)]
     pub mirror_of: Option<String>,
+    /// Whether this monitor is explicitly marked as the primary (main) display (`None` keeps current).
+    #[serde(default)]
+    pub primary: Option<bool>,
 }
 
 /// Validate the field values of `config` independent of which outputs are currently connected.
@@ -97,7 +100,56 @@ pub fn validate_monitor_config(config: &MonitorConfig) -> Result<(), String> {
             return Err(format!("{} cannot mirror itself", config.name));
         }
     }
+    if !config.enabled && config.primary == Some(true) {
+        return Err(format!("disabled monitor {} cannot be the primary display", config.name));
+    }
     Ok(())
+}
+
+/// Whether a connector name belongs to a built-in laptop or handheld display (`eDP-*`, `LVDS-*`, `DSI-*`).
+#[must_use]
+pub fn is_builtin_connector(name: &str) -> bool {
+    name.starts_with("eDP-") || name.starts_with("LVDS-") || name.starts_with("DSI-")
+}
+
+/// Minimal output properties used by [`choose_primary_monitor`] across compositor, lock screen, and greeter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrimaryCandidate {
+    /// Connector name (e.g. `"eDP-1"`, `"DP-3"`).
+    pub name: String,
+    /// Whether the display is currently enabled.
+    pub enabled: bool,
+    /// Physical pixel width.
+    pub width: i64,
+    /// Physical pixel height.
+    pub height: i64,
+    /// Refresh rate in Hz.
+    pub refresh_hz: f64,
+    /// Whether the user explicitly configured this monitor as primary.
+    pub preferred_primary: bool,
+}
+
+/// Choose the primary (main) display among connected outputs:
+/// 1. Explicit user choice (`preferred_primary == true`) when enabled;
+/// 2. Built-in panel (`eDP-*`, `LVDS-*`, `DSI-*`) when enabled;
+/// 3. Largest enabled external display by pixel area, tie-breaking by refresh rate then connector name.
+#[must_use]
+pub fn choose_primary_monitor(candidates: &[PrimaryCandidate]) -> Option<String> {
+    let enabled: Vec<&PrimaryCandidate> = candidates.iter().filter(|c| c.enabled && !c.name.is_empty()).collect();
+    if let Some(explicit) = enabled.iter().find(|c| c.preferred_primary) {
+        return Some(explicit.name.clone());
+    }
+    if let Some(builtin) = enabled.iter().find(|c| is_builtin_connector(&c.name)) {
+        return Some(builtin.name.clone());
+    }
+    enabled
+        .into_iter()
+        .max_by(|a, b| {
+            let area_a = a.width.saturating_mul(a.height);
+            let area_b = b.width.saturating_mul(b.height);
+            area_a.cmp(&area_b).then_with(|| a.refresh_hz.total_cmp(&b.refresh_hz)).then_with(|| b.name.cmp(&a.name))
+        })
+        .map(|c| c.name.clone())
 }
 
 /// Identity extracted from a monitor's VESA EDID 1.3/1.4 base block.
@@ -281,12 +333,26 @@ impl MonitorStore {
     }
 
     /// Insert or update the saved entry for `(connector, edid)`.
+    /// Setting `primary == Some(true)` clears `primary` on all other stored monitors so only one stays primary.
     pub fn upsert(&mut self, connector: &str, edid: &str, config: MonitorConfig) {
+        if config.primary == Some(true) {
+            for entry in &mut self.monitors {
+                if entry.connector != connector || entry.edid != edid {
+                    entry.config.primary = None;
+                }
+            }
+        }
         if let Some(existing) = self.monitors.iter_mut().find(|m| m.connector == connector && m.edid == edid) {
             existing.config = config;
         } else {
             self.monitors.push(SavedMonitor { connector: connector.to_owned(), edid: edid.to_owned(), config });
         }
+    }
+
+    /// Return the connector name explicitly marked primary in this store, if any.
+    #[must_use]
+    pub fn preferred_primary(&self) -> Option<&str> {
+        self.monitors.iter().find(|m| m.config.primary == Some(true)).map(|m| m.connector.as_str())
     }
 }
 
@@ -304,6 +370,7 @@ mod tests {
             transform: Some(0),
             vrr: Some(true),
             mirror_of: None,
+            primary: None,
         }
     }
 
@@ -369,6 +436,52 @@ mod tests {
         let mut self_mirror = sample_config("DP-4");
         self_mirror.mirror_of = Some("DP-4".to_owned());
         assert!(validate_monitor_config(&self_mirror).unwrap_err().contains("cannot mirror itself"));
+
+        let mut disabled_primary = sample_config("DP-4");
+        disabled_primary.enabled = false;
+        disabled_primary.primary = Some(true);
+        assert!(validate_monitor_config(&disabled_primary).unwrap_err().contains("primary"));
+    }
+
+    #[test]
+    fn choose_primary_prefers_explicit_then_builtin_then_largest_external() {
+        let laptop = PrimaryCandidate {
+            name: "eDP-1".to_owned(),
+            enabled: true,
+            width: 2560,
+            height: 1600,
+            refresh_hz: 60.0,
+            preferred_primary: false,
+        };
+        let touch = PrimaryCandidate {
+            name: "DP-1".to_owned(),
+            enabled: true,
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60.0,
+            preferred_primary: false,
+        };
+        let ultrawide = PrimaryCandidate {
+            name: "DP-3".to_owned(),
+            enabled: true,
+            width: 3440,
+            height: 1440,
+            refresh_hz: 100.0,
+            preferred_primary: false,
+        };
+        // Default: built-in eDP-1 wins even when larger externals are connected.
+        assert_eq!(
+            choose_primary_monitor(&[touch.clone(), ultrawide.clone(), laptop.clone()]).as_deref(),
+            Some("eDP-1")
+        );
+        // Explicit user choice wins over built-in eDP-1.
+        let mut explicit_uw = ultrawide.clone();
+        explicit_uw.preferred_primary = true;
+        assert_eq!(choose_primary_monitor(&[laptop.clone(), touch.clone(), explicit_uw]).as_deref(), Some("DP-3"));
+        // When built-in panel is disabled (lid closed), largest external wins.
+        let mut closed_laptop = laptop;
+        closed_laptop.enabled = false;
+        assert_eq!(choose_primary_monitor(&[closed_laptop, touch, ultrawide]).as_deref(), Some("DP-3"));
     }
 
     #[test]
@@ -380,8 +493,15 @@ mod tests {
         assert_eq!(MonitorStore::load(&path), Ok(MonitorStore::default()));
 
         let mut store = MonitorStore::default();
-        store.upsert("DP-4", "DEL:4123:9XYZ123", sample_config("DP-4"));
-        store.upsert("HEADLESS-1", "", sample_config("HEADLESS-1"));
+        let mut dp4 = sample_config("DP-4");
+        dp4.primary = Some(true);
+        store.upsert("DP-4", "DEL:4123:9XYZ123", dp4);
+        assert_eq!(store.preferred_primary(), Some("DP-4"));
+        let mut h1 = sample_config("HEADLESS-1");
+        h1.primary = Some(true);
+        store.upsert("HEADLESS-1", "", h1);
+        assert_eq!(store.preferred_primary(), Some("HEADLESS-1"));
+        assert_eq!(store.find("DP-4", "DEL:4123:9XYZ123").and_then(|m| m.config.primary), None);
         store.save(&path).expect("save store");
 
         let loaded = MonitorStore::load(&path).expect("load store");

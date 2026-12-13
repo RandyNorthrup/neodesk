@@ -241,6 +241,15 @@ impl DisplayPage {
         }
     }
 
+    /// Mark or clear the selected screen as the primary (main) display without starting the mode-revert timer.
+    ///
+    /// # Errors
+    /// The display is disabled, disconnected, or the compositor refused the change.
+    pub fn set_primary(&self, primary: bool) -> Res<()> {
+        let _ = self.display.change(&self.screen()?.name, &field("primary", Value::Bool(primary)))?;
+        Ok(())
+    }
+
     /// Change part of the night light settings.
     ///
     /// # Errors
@@ -297,7 +306,7 @@ impl DisplayPage {
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let p = |page: &Rc<Self>| Rc::clone(page);
         let (s1, s2, s3, s4, s5, s6, s7) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
-        let (s8, s9, s10, s11, s12) = (p(self), p(self), p(self), p(self), p(self));
+        let (s8, s9, s10, s11, s12, s13, s14) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
         vec![
             Section::new(
                 "Screen",
@@ -330,6 +339,12 @@ impl DisplayPage {
                             s8.change(&field("scale", dsp::float(scale)))
                         }),
                         "",
+                    ),
+                    toggle(
+                        "Primary display",
+                        get(move || Ok(s13.screen()?.primary)),
+                        set(move |on: bool| s14.set_primary(on)),
+                        "Show the lock screen and login screen on this screen",
                     ),
                     brightness(
                         #[allow(clippy::cast_precision_loss)] // a percentage
@@ -510,6 +525,7 @@ mod tests {
             enabled: true,
             vrr: false,
             mirror_of: None,
+            primary: false,
         }
     }
 
@@ -528,6 +544,7 @@ mod tests {
             enabled: true,
             vrr: false,
             mirror_of: None,
+            primary: true,
         }
     }
 
@@ -698,7 +715,9 @@ mod tests {
         assert_eq!((scales.set)("1.1".to_owned()), Err(refused));
         assert_eq!((scales.set)("big".to_owned()), Err(SettingError::new("could not convert string to float: 'big'")));
         assert!(applied.borrow().is_empty() && asker.asked.borrow().is_empty());
-        let Control::Slider(brightness) = &controls[3] else { panic!("Brightness is a slider") };
+        let Control::Toggle(primary) = &controls[3] else { panic!("Primary display is a toggle") };
+        assert_eq!((primary.get)(), Ok(true), "panel() is primary");
+        let Control::Slider(brightness) = &controls[4] else { panic!("Brightness is a slider") };
         assert!(((brightness.get)().unwrap() - 100.0).abs() < f64::EPSILON, "no backlight: shown full");
         assert_eq!((brightness.set)(50.0), Err(SettingError::new("this light cannot be adjusted")));
     }
@@ -710,7 +729,7 @@ mod tests {
         let (page, _, _, root) = page_with(monitors, Duration::from_secs(REVERT_S));
         light(&root.path().join(LIGHTS).join("acpi_video0"));
         let controls: Vec<Control> = page.basic().into_iter().flat_map(|s| s.controls).collect();
-        let Control::Slider(brightness) = &controls[3] else { panic!("Brightness is a slider") };
+        let Control::Slider(brightness) = &controls[4] else { panic!("Brightness is a slider") };
         let shown = brightness.shown.clone().expect("Brightness shows for some screens only");
         assert_eq!(shown(), Ok(true), "the built-in screen is chosen first");
         page.select("DP-1");

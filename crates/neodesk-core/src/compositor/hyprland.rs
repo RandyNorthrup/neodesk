@@ -223,6 +223,7 @@ fn monitor(item: &Value) -> Result<Monitor, Problem> {
         enabled,
         vrr,
         mirror_of,
+        primary: false,
     })
 }
 

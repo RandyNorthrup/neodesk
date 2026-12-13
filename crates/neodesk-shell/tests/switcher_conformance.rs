@@ -98,6 +98,7 @@ fn the_screen_and_the_views_are_sized_as_the_reference_sized_them() {
             enabled: true,
             vrr: false,
             mirror_of: None,
+            primary: false,
         });
         let (w, h, s) = model::screen_of(monitor.as_ref());
         assert_eq!(json!([w, h, s]), case["screen"], "{case}");

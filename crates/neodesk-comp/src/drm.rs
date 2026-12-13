@@ -61,7 +61,8 @@ use smithay::wayland::shell::wlr_layer::Layer;
 
 use crate::CompConfig;
 use crate::backend::{
-    LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, socket_paths, surface_cursor_hotspot,
+    LOCKED_BLACK_RGBA, bind_wayland, cleanup_sockets, dispatch_input, greeter_child_exited, socket_paths,
+    spawn_greeter_child, stop_greeter_child, surface_cursor_hotspot,
 };
 use crate::cursor::CursorThemeCache;
 use crate::decor::{
@@ -406,22 +407,24 @@ fn build_output_elements<'a>(
     renderer: &mut DrmRenderer<'a>,
 ) -> (Vec<DrmElement<'a>>, usize) {
     let scale = output.current_scale().fractional_scale();
-    if state.is_locked() {
-        // Atomic lock-screen isolation: NEVER draw normal desktop windows while locked.
-        let lock_elems = state
-            .lock_surfaces
-            .get(&output.name())
-            .map_or_default(|ls| {
-                render_elements_from_surface_tree(renderer, ls.wl_surface(), (0, 0), scale, 1.0, Kind::Unspecified)
-            })
-            .into_iter()
-            .map(DrmElement::Surface)
-            .collect();
-        return (lock_elems, 0);
-    }
-
     let out_geo =
         state.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+    if state.is_locked() {
+        // Atomic lock-screen isolation: NEVER draw normal desktop windows or layers while locked, but keep the
+        // pointer cursor visible above the lock surface so the user can interact with password/OSK controls.
+        let mut lock_elems: Vec<DrmElement<'a>> = Vec::new();
+        push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut lock_elems);
+        let cursor_count = lock_elems.len();
+        if let Some(ls) = state.lock_surfaces.get(&output.name()) {
+            lock_elems.extend(
+                render_elements_from_surface_tree(renderer, ls.wl_surface(), (0, 0), scale, 1.0, Kind::Unspecified)
+                    .into_iter()
+                    .map(DrmElement::Surface),
+            );
+        }
+        return (lock_elems, cursor_count);
+    }
+
     let mut out_elements: Vec<DrmElement<'a>> = Vec::new();
 
     // 1. Cursor element (crisp HiDPI system Xcursor theme or client surface with accurate hotspot).
@@ -685,6 +688,7 @@ fn light_connector(
             strict_modes: true,
             custom_position: None,
             mirror_of: None,
+            preferred_primary: false,
         };
         state.register_disabled_output(&output, meta);
         log_drm(&format!("{name} starts disabled per saved monitor layout"));
@@ -716,6 +720,7 @@ fn light_connector(
                     strict_modes: true,
                     custom_position: None,
                     mirror_of: None,
+                    preferred_primary: false,
                 };
                 state.register_output_with_meta(&output, meta);
                 gpu.crtcs.insert(
@@ -1317,7 +1322,7 @@ impl DrmRuntime {
         self.reset_failed_outputs(&resets, state);
     }
 
-    /// Notify mapped windows and layer surfaces on `output` that a frame completed.
+    /// Notify mapped windows, layer surfaces, and lock surfaces on `output` that a frame completed.
     fn send_output_frames(state: &NeoDeskComp, output: &Output) {
         let time = state.start_time.elapsed();
         for window in state.space.elements() {
@@ -1326,6 +1331,15 @@ impl DrmRuntime {
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
             layer.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+        }
+        if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
+            smithay::desktop::utils::send_frames_surface_tree(
+                lock_surface.wl_surface(),
+                output,
+                time,
+                Some(crate::FRAME_INTERVAL),
+                |_, _| Some(output.clone()),
+            );
         }
     }
 
@@ -1581,6 +1595,27 @@ fn stop_bare_metal_session_services() {
         .status();
 }
 
+fn start_drm_session_clients(
+    config: &CompConfig,
+    state: &mut NeoDeskComp,
+    control_path: &Path,
+    events_path: &Path,
+) -> Option<std::process::Child> {
+    if config.greeter {
+        let child = spawn_greeter_child(state, &config.startup_command);
+        if child.is_none() && !config.startup_command.is_empty() {
+            state.should_quit = true;
+        }
+        return child;
+    }
+    let _ = crate::xwayland::start_xwayland(state);
+    start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
+    if !config.startup_command.is_empty() {
+        state.spawn_client(&config.startup_command);
+    }
+    None
+}
+
 /// Run `neodesk-comp` directly on bare-metal hardware (DRM/KMS + GBM + EGL + `libinput` + `libseat` + `udev`).
 ///
 /// # Errors
@@ -1660,18 +1695,17 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         &runtime,
     )?;
 
-    let _ = crate::xwayland::start_xwayland(&mut state);
-    start_bare_metal_session_services(&state.wayland_socket_name, &control_path, &events_path);
-
-    if !config.startup_command.is_empty() {
-        state.spawn_client(&config.startup_command);
-    }
+    let mut greeter_child = start_drm_session_clients(config, &mut state, &control_path, &events_path);
 
     let mut exported_x11_display: Option<String> = None;
     while !state.should_quit {
+        if greeter_child_exited(&mut greeter_child) {
+            state.should_quit = true;
+            break;
+        }
         let _ = display.dispatch_clients(&mut state);
         let _ = display.flush_clients();
-        if state.xwayland_display != exported_x11_display {
+        if !config.greeter && state.xwayland_display != exported_x11_display {
             exported_x11_display.clone_from(&state.xwayland_display);
             if let Some(disp) = &exported_x11_display {
                 export_env_pairs(&[("DISPLAY", disp.clone())]);
@@ -1690,7 +1724,10 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         let _ = event_loop.dispatch(Some(crate::FRAME_INTERVAL), &mut state);
     }
 
-    stop_bare_metal_session_services();
+    stop_greeter_child(&mut greeter_child);
+    if !config.greeter {
+        stop_bare_metal_session_services();
+    }
     cleanup_sockets(&control_path, &events_path);
     Ok(())
 }

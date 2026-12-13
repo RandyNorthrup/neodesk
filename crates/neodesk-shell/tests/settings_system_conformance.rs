@@ -86,6 +86,7 @@ fn monitor(value: &Value) -> Monitor {
         enabled: value["enabled"].as_bool().unwrap(),
         vrr: value["vrr"].as_bool().unwrap(),
         mirror_of: value["mirror"].as_str().map(str::to_owned),
+        primary: value.get("primary").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 

@@ -25,6 +25,8 @@ pub struct GreeterConfig {
     pub wallpaper: String,
     /// Preferred session name (e.g. `"NeoDesk"`).
     pub default_session: String,
+    /// Explicit primary display connector name (empty = automatic: built-in panel, else largest external).
+    pub primary_monitor: String,
     /// Hide the user list and show a manual username entry instead.
     pub hide_users: bool,
     /// Whether to display a 24-hour clock (`false` = 12-hour clock).
@@ -37,6 +39,7 @@ impl Default for GreeterConfig {
             theme: "rose-gold".to_owned(),
             wallpaper: String::new(),
             default_session: "NeoDesk".to_owned(),
+            primary_monitor: String::new(),
             hide_users: false,
             clock_24h: false,
         }

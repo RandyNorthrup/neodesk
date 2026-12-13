@@ -65,6 +65,42 @@ pub(crate) fn socket_paths(config: &CompConfig) -> Result<(PathBuf, PathBuf), St
     Ok((control, events))
 }
 
+/// Spawn a supervised greeter child (`--greeter`) with `WAYLAND_DISPLAY` and compositor IPC sockets so the
+/// compositor can exit cleanly as soon as the greeter finishes authentication and closes.
+pub(crate) fn spawn_greeter_child(state: &NeoDeskComp, command: &[String]) -> Option<std::process::Child> {
+    let (program, rest) = command.split_first()?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(rest)
+        .env("WAYLAND_DISPLAY", &state.wayland_socket_name)
+        .env(neodesk_core::compositor::neodesk::SOCKET_VAR, state.ipc_socket_path.as_os_str())
+        .env(neodesk_core::compositor::neodesk::EVENTS_SOCKET_VAR, state.events_socket_path.as_os_str());
+    match cmd.spawn() {
+        Ok(child) => Some(child),
+        Err(err) => {
+            crate::log_line(&format!("failed to start greeter command '{program}': {err}"));
+            None
+        }
+    }
+}
+
+/// Check whether a supervised greeter child has exited (`true` means the greeter is done and the compositor exits).
+pub(crate) fn greeter_child_exited(child: &mut Option<std::process::Child>) -> bool {
+    let Some(proc) = child.as_mut() else {
+        return false;
+    };
+    matches!(proc.try_wait(), Ok(Some(_)))
+}
+
+/// Ensure a supervised greeter child is stopped when the compositor shuts down.
+pub(crate) fn stop_greeter_child(child: &mut Option<std::process::Child>) {
+    if let Some(mut proc) = child.take() {
+        if matches!(proc.try_wait(), Ok(None)) {
+            let _ = proc.kill();
+        }
+        let _ = proc.wait();
+    }
+}
+
 /// Remove the compositor's private IPC sockets on clean shutdown.
 pub(crate) fn cleanup_sockets(control: &PathBuf, events: &PathBuf) {
     let _ = fs::remove_file(control);
@@ -194,11 +230,24 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         })
         .map_err(|err| format!("failed registering display fd: {err}"))?;
 
-    if !config.startup_command.is_empty() {
-        state.spawn_client(&config.startup_command);
-    }
+    let mut greeter_child = if config.greeter {
+        let child = spawn_greeter_child(&state, &config.startup_command);
+        if child.is_none() && !config.startup_command.is_empty() {
+            state.should_quit = true;
+        }
+        child
+    } else {
+        if !config.startup_command.is_empty() {
+            state.spawn_client(&config.startup_command);
+        }
+        None
+    };
 
     while !state.should_quit {
+        if greeter_child_exited(&mut greeter_child) {
+            state.should_quit = true;
+            break;
+        }
         let _ = display.dispatch_clients(&mut state);
         let _ = display.flush_clients();
         state.space.refresh();
@@ -227,9 +276,11 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         }
         // Flush ready/failed events emitted by captures and screencopies before sleeping on an idle display.
         let _ = display.flush_clients();
-        let _ = event_loop.dispatch(None, &mut state);
+        let timeout = if greeter_child.is_some() { Some(crate::FRAME_INTERVAL) } else { None };
+        let _ = event_loop.dispatch(timeout, &mut state);
     }
 
+    stop_greeter_child(&mut greeter_child);
     cleanup_sockets(&control_path, &events_path);
     Ok(())
 }
@@ -817,5 +868,14 @@ fn render_nested_frame(
     let layer_map = layer_map_for_output(output);
     for layer in layer_map.layers() {
         layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
+    }
+    if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
+        smithay::desktop::utils::send_frames_surface_tree(
+            lock_surface.wl_surface(),
+            output,
+            elapsed,
+            Some(Duration::ZERO),
+            |_, _| Some(output.clone()),
+        );
     }
 }

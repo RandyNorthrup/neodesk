@@ -70,6 +70,8 @@ pub struct CompConfig {
     pub events_socket: Option<PathBuf>,
     /// Optional command spawned automatically once sockets are listening.
     pub startup_command: Vec<String>,
+    /// Greeter session mode (for `greetd`): skip user desktop services/XWayland and exit when the startup command exits.
+    pub greeter: bool,
     /// More headless outputs beside the first, laid out left to right (`--output WxH[@SCALE]`).
     pub extra_outputs: Vec<VirtualOutput>,
 }
@@ -97,6 +99,7 @@ impl Default for CompConfig {
             ipc_socket: None,
             events_socket: None,
             startup_command: Vec::new(),
+            greeter: false,
             extra_outputs: Vec::new(),
         }
     }

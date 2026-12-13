@@ -49,6 +49,7 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
             "--headless" => cfg.backend = BackendKind::Headless,
             "--nested" => cfg.backend = BackendKind::Nested,
             "--drm" => cfg.backend = BackendKind::Drm,
+            "--greeter" => cfg.greeter = true,
             "--width" => {
                 let raw = iter.next().ok_or("--width requires a value")?;
                 cfg.width = raw.parse::<i32>().map_err(|_| format!("invalid --width '{raw}'"))?.max(MIN_OUTPUT_WIDTH);
@@ -78,7 +79,7 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
                 let raw = iter.next().ok_or("--events-socket requires a path")?;
                 cfg.events_socket = Some(PathBuf::from(raw));
             }
-            "--exec" => {
+            "--exec" | "--" => {
                 cfg.startup_command = iter.cloned().collect();
                 break;
             }
@@ -94,7 +95,7 @@ fn main() -> ExitCode {
         Ok(None) => {
             let _ = std::io::Write::write_all(
                 &mut std::io::stdout(),
-                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--width W] [--height H] [--scale S] [--output WxH[@SCALE]]... [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec CMD...]\n",
+                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--greeter] [--width W] [--height H] [--scale S] [--output WxH[@SCALE]]... [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec | -- CMD...]\n",
             );
             ExitCode::SUCCESS
         }

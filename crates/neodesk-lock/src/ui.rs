@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use gtk::gdk;
 use gtk::prelude::*;
 use gtk4_session_lock::SessionLockInstance;
+use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::Theme;
 
 use crate::config::{Backdrop, ResolvedLock};
@@ -31,6 +32,13 @@ struct MonitorSurface {
     status_label: gtk::Label,
 }
 
+struct BackdropSurface {
+    connector: String,
+    monitor: glib::WeakRef<gdk::Monitor>,
+    window: glib::WeakRef<gtk::Window>,
+    overlay: glib::WeakRef<gtk::Overlay>,
+}
+
 struct LockController {
     username: String,
     resolved: ResolvedLock,
@@ -39,6 +47,7 @@ struct LockController {
     main_loop: glib::MainLoop,
     state: RefCell<LockState>,
     surfaces: RefCell<Vec<MonitorSurface>>,
+    backdrops: RefCell<Vec<BackdropSurface>>,
     fprint: RefCell<Option<Rc<FprintVerifier>>>,
     pam_tx: mpsc::UnboundedSender<Result<(), String>>,
     syncing_text: Cell<bool>,
@@ -244,36 +253,53 @@ fn attach_lock_accessories(overlay: &gtk::Overlay, entry: &gtk::Entry) -> Option
     battery_label
 }
 
+fn content_fit(fit: &str) -> gtk::ContentFit {
+    match fit {
+        "fit" => gtk::ContentFit::Contain,
+        "centre" => gtk::ContentFit::ScaleDown,
+        "stretch" => gtk::ContentFit::Fill,
+        _ => gtk::ContentFit::Cover,
+    }
+}
+
+/// Choose the primary (main) display connector from all currently connected GDK monitors using the canonical
+/// policy: explicit user preference -> built-in panel (`eDP-*`/`LVDS-*`/`DSI-*`) -> largest external monitor.
+fn select_primary_connector(display: &gdk::Display, preferred: Option<&str>) -> Option<String> {
+    let monitors = display.monitors();
+    let candidates: Vec<PrimaryCandidate> = (0..monitors.n_items())
+        .filter_map(|idx| monitors.item(idx).and_downcast::<gdk::Monitor>())
+        .filter_map(|monitor| candidate_for_monitor(&monitor, preferred))
+        .collect();
+    choose_primary_monitor(&candidates)
+}
+
+fn candidate_for_monitor(monitor: &gdk::Monitor, preferred: Option<&str>) -> Option<PrimaryCandidate> {
+    let name = monitor.connector()?.to_string();
+    let geo = monitor.geometry();
+    let scale = i64::from(monitor.scale_factor().max(1));
+    Some(PrimaryCandidate {
+        preferred_primary: preferred.is_some_and(|p| p == name),
+        name,
+        enabled: true,
+        width: i64::from(geo.width().max(1)).saturating_mul(scale),
+        height: i64::from(geo.height().max(1)).saturating_mul(scale),
+        refresh_hz: f64::from(monitor.refresh_rate().max(0)) / 1000.0,
+    })
+}
+
 impl LockController {
-    fn build_monitor_window(self: &Rc<Self>, monitor: &gdk::Monitor) -> gtk::Window {
-        let window = gtk::Window::new();
-        window.add_css_class("neodesk-lock");
-        window.set_decorated(false);
-        window.set_title(Some("NeoDesk Lock"));
-
-        let overlay = gtk::Overlay::new();
-        overlay.set_hexpand(true);
-        overlay.set_vexpand(true);
-
-        if let Backdrop::Image(path) = &self.resolved.backdrop {
-            let picture = gtk::Picture::for_filename(path);
-            picture.set_content_fit(gtk::ContentFit::Cover);
-            picture.set_hexpand(true);
-            picture.set_vexpand(true);
-            overlay.set_child(Some(&picture));
-        } else {
-            let filler = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            filler.set_hexpand(true);
-            filler.set_vexpand(true);
-            overlay.set_child(Some(&filler));
+    fn is_primary_monitor(&self, monitor: &gdk::Monitor) -> bool {
+        let Some(display) = gdk::Display::default() else {
+            return self.surfaces.borrow().is_empty();
+        };
+        let chosen = select_primary_connector(&display, self.resolved.primary_monitor.as_deref());
+        match (chosen.as_deref(), monitor.connector().as_deref()) {
+            (Some(primary), Some(connector)) => primary == connector,
+            _ => self.surfaces.borrow().is_empty(),
         }
+    }
 
-        let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        scrim.add_css_class("lock-scrim");
-        scrim.set_hexpand(true);
-        scrim.set_vexpand(true);
-        overlay.add_overlay(&scrim);
-
+    fn attach_interactive_ui(self: &Rc<Self>, window: &gtk::Window, overlay: &gtk::Overlay) {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.set_halign(gtk::Align::Center);
         column.set_valign(gtk::Align::Center);
@@ -315,8 +341,7 @@ impl LockController {
         column.append(&date_label);
         column.append(&card);
         overlay.add_overlay(&column);
-        let battery_label = attach_lock_accessories(&overlay, &entry);
-        window.set_child(Some(&overlay));
+        let battery_label = attach_lock_accessories(overlay, &entry);
 
         // Submit on Enter
         let weak_submit = Rc::downgrade(self);
@@ -327,7 +352,7 @@ impl LockController {
             }
         });
 
-        // Clear failed state + mirror typed text across multi-monitor surfaces
+        // Clear failed state + mirror typed text across any interactive surfaces
         let weak_change = Rc::downgrade(self);
         entry.connect_changed(move |e| {
             if let Some(ctrl) = weak_change.upgrade() {
@@ -337,14 +362,6 @@ impl LockController {
                 let text = e.text().to_string();
                 ctrl.mirror_text(e, &text);
                 ctrl.dispatch(LockEvent::InputChanged);
-            }
-        });
-
-        // Prune this surface if the monitor disconnects (e.g. lid close / external display unplug).
-        let weak_destroy = Rc::downgrade(self);
-        window.connect_destroy(move |destroyed| {
-            if let Some(ctrl) = weak_destroy.upgrade() {
-                ctrl.surfaces.borrow_mut().retain(|s| s.window.upgrade().is_some_and(|w| &w != destroyed));
             }
         });
 
@@ -358,9 +375,97 @@ impl LockController {
         };
         self.surfaces.borrow_mut().push(surface);
         self.refresh_ui();
+        entry.grab_focus();
+    }
+
+    /// If the primary display disconnects while locked, promote the highest-priority remaining monitor so the
+    /// user is never left locked out without a password entry.
+    fn promote_remaining_primary(self: &Rc<Self>) {
+        self.surfaces.borrow_mut().retain(|s| s.window.upgrade().is_some());
+        if !self.surfaces.borrow().is_empty() {
+            return;
+        }
+        self.backdrops.borrow_mut().retain(|b| b.window.upgrade().is_some() && b.overlay.upgrade().is_some());
+        let preferred = self.resolved.primary_monitor.as_deref();
+        let candidates: Vec<PrimaryCandidate> = self
+            .backdrops
+            .borrow()
+            .iter()
+            .filter_map(|b| b.monitor.upgrade().and_then(|m| candidate_for_monitor(&m, preferred)))
+            .collect();
+        let chosen = choose_primary_monitor(&candidates);
+        let promoted = {
+            let mut backdrops = self.backdrops.borrow_mut();
+            let idx = chosen
+                .as_deref()
+                .and_then(|name| backdrops.iter().position(|b| b.connector == name))
+                .or_else(|| (!backdrops.is_empty()).then_some(0));
+            idx.map(|i| backdrops.remove(i))
+        };
+        if let Some(target) = promoted
+            && let (Some(window), Some(overlay)) = (target.window.upgrade(), target.overlay.upgrade())
+        {
+            self.attach_interactive_ui(&window, &overlay);
+        }
+    }
+
+    fn build_monitor_window(self: &Rc<Self>, monitor: &gdk::Monitor) -> gtk::Window {
+        let window = gtk::Window::new();
+        window.add_css_class("neodesk-lock");
+        window.set_decorated(false);
+        window.set_title(Some("NeoDesk Lock"));
+
+        let overlay = gtk::Overlay::new();
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
+
+        if let Backdrop::Image(path) = &self.resolved.backdrop {
+            let picture = gtk::Picture::for_filename(path);
+            picture.set_content_fit(content_fit(&self.resolved.wallpaper_fit));
+            picture.set_hexpand(true);
+            picture.set_vexpand(true);
+            overlay.set_child(Some(&picture));
+        } else {
+            let filler = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            filler.set_hexpand(true);
+            filler.set_vexpand(true);
+            overlay.set_child(Some(&filler));
+        }
+
+        let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        scrim.add_css_class("lock-scrim");
+        scrim.set_hexpand(true);
+        scrim.set_vexpand(true);
+        overlay.add_overlay(&scrim);
+        window.set_child(Some(&overlay));
+
+        // Prune this surface if the monitor disconnects (e.g. lid close / external display unplug) and promote
+        // a remaining monitor if the primary lock UI was on the disconnected screen.
+        let weak_destroy = Rc::downgrade(self);
+        window.connect_destroy(move |destroyed| {
+            if let Some(ctrl) = weak_destroy.upgrade() {
+                ctrl.surfaces.borrow_mut().retain(|s| s.window.upgrade().is_some_and(|w| &w != destroyed));
+                ctrl.backdrops.borrow_mut().retain(|b| b.window.upgrade().is_some_and(|w| &w != destroyed));
+                ctrl.promote_remaining_primary();
+            }
+        });
+
+        let primary = self.is_primary_monitor(monitor);
+        if primary {
+            self.attach_interactive_ui(&window, &overlay);
+        } else {
+            self.backdrops.borrow_mut().push(BackdropSurface {
+                connector: monitor.connector().map_or_else(String::new, |c| c.to_string()),
+                monitor: monitor.downgrade(),
+                window: window.downgrade(),
+                overlay: overlay.downgrade(),
+            });
+        }
 
         self.lock.assign_window_to_monitor(&window, monitor);
-        entry.grab_focus();
+        if primary && let Some(surface) = self.surfaces.borrow().last() {
+            surface.entry.grab_focus();
+        }
         window
     }
 
@@ -501,6 +606,7 @@ fn connect_lock_signals(lock: &SessionLockInstance, controller: &Rc<LockControll
                 fprint.stop();
             }
             ctrl.surfaces.borrow_mut().clear();
+            ctrl.backdrops.borrow_mut().clear();
             ctrl.main_loop.quit();
         }
     });
@@ -520,7 +626,7 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
 
     let solid_bg = match &resolved.backdrop {
         Backdrop::Colour(c) => Some(c.as_str()),
-        Backdrop::Image(_) => None,
+        Backdrop::Image(_) => Some(resolved.backdrop_colour.as_str()),
     };
     apply_css(&display, &build_css(&resolved.theme, resolved.input_radius, solid_bg));
 
@@ -537,6 +643,7 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
         main_loop: main_loop.clone(),
         state: RefCell::new(LockState::new(t2_locked)),
         surfaces: RefCell::new(Vec::new()),
+        backdrops: RefCell::new(Vec::new()),
         fprint: RefCell::new(None),
         pam_tx,
         syncing_text: Cell::new(false),

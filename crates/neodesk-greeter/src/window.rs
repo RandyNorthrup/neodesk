@@ -4,7 +4,7 @@
 //! Fullscreen frosted-glass GTK 4 login screen for `neodesk-greeter`, matching the classic NeoDesk SDDM theme layout
 //! with the clock, compact login card, Touch ID status banner, and power pills cleanly centered on screen.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,6 +15,8 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell as _};
+use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::{self as theme_model, Theme};
 
 use crate::protocol::GreetdClient;
@@ -145,7 +147,11 @@ fn touchid_is_locked() -> bool {
 
 /// Top-level fullscreen NeoDesk Greeter window controller.
 pub struct GreeterWindow {
+    app: gtk::Application,
     window: gtk::ApplicationWindow,
+    backdrops: RefCell<Vec<gtk::ApplicationWindow>>,
+    wallpaper: String,
+    primary_pref: String,
     socket: Option<PathBuf>,
     sessions: Vec<SessionEntry>,
     busy: Cell<bool>,
@@ -159,12 +165,85 @@ pub struct GreeterWindow {
     touchid_banner: gtk::Box,
 }
 
+fn monitor_candidates(display: &gdk::Display, preferred: &str) -> (Vec<gdk::Monitor>, Option<gdk::Monitor>) {
+    let list = display.monitors();
+    let monitors: Vec<gdk::Monitor> =
+        (0..list.n_items()).filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>()).collect();
+    let candidates: Vec<PrimaryCandidate> = monitors
+        .iter()
+        .filter_map(|m| {
+            let name = m.connector()?.to_string();
+            let geo = m.geometry();
+            let scale = i64::from(m.scale_factor().max(1));
+            Some(PrimaryCandidate {
+                preferred_primary: !preferred.is_empty() && name == preferred,
+                name,
+                enabled: true,
+                width: i64::from(geo.width().max(1)).saturating_mul(scale),
+                height: i64::from(geo.height().max(1)).saturating_mul(scale),
+                refresh_hz: f64::from(m.refresh_rate().max(0)) / 1000.0,
+            })
+        })
+        .collect();
+    let primary_name = choose_primary_monitor(&candidates);
+    let primary = primary_name
+        .as_deref()
+        .and_then(|target| monitors.iter().find(|m| m.connector().as_deref() == Some(target)).cloned())
+        .or_else(|| monitors.first().cloned());
+    (monitors, primary)
+}
+
+fn configure_layer_fullscreen(
+    window: &gtk::ApplicationWindow,
+    monitor: Option<&gdk::Monitor>,
+    keyboard: KeyboardMode,
+    namespace: &str,
+) {
+    window.init_layer_shell();
+    window.set_layer(Layer::Overlay);
+    window.set_anchor(Edge::Top, true);
+    window.set_anchor(Edge::Bottom, true);
+    window.set_anchor(Edge::Left, true);
+    window.set_anchor(Edge::Right, true);
+    window.set_exclusive_zone(-1);
+    window.set_keyboard_mode(keyboard);
+    window.set_namespace(Some(namespace));
+    window.set_monitor(monitor);
+}
+
+fn build_secondary_backdrop_window(
+    app: &gtk::Application,
+    monitor: &gdk::Monitor,
+    wallpaper: &str,
+) -> gtk::ApplicationWindow {
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("NeoDesk Login Backdrop")
+        .decorated(false)
+        .css_classes(["greeter-app"])
+        .build();
+    configure_layer_fullscreen(&win, Some(monitor), KeyboardMode::None, "neodesk-greeter-backdrop");
+
+    let overlay = build_backdrop(wallpaper);
+    let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    scrim.add_css_class("greeter-scrim");
+    scrim.set_hexpand(true);
+    scrim.set_vexpand(true);
+    overlay.add_overlay(&scrim);
+    win.set_child(Some(&overlay));
+    win.present();
+    win
+}
+
 impl GreeterWindow {
-    /// Build and present the fullscreen login window.
+    /// Build and present the fullscreen login window on the primary display, plus clean wallpaper backdrops on
+    /// every secondary monitor when the compositor supports `wlr-layer-shell`.
     pub fn open(app: &gtk::Application, cfg: &GreeterConfig, socket: Option<PathBuf>) {
         let users = discover_system_users();
         let sessions = discover_system_sessions();
         let locked = touchid_is_locked();
+        let use_layer_shell = gtk4_layer_shell::is_supported();
+        let primary = gdk::Display::default().and_then(|d| monitor_candidates(&d, &cfg.primary_monitor).1);
 
         let window = gtk::ApplicationWindow::builder()
             .application(app)
@@ -172,7 +251,13 @@ impl GreeterWindow {
             .decorated(false)
             .css_classes(["greeter-app"])
             .build();
-        window.fullscreen();
+        if use_layer_shell {
+            configure_layer_fullscreen(&window, primary.as_ref(), KeyboardMode::Exclusive, "neodesk-greeter");
+        } else if let Some(ref mon) = primary {
+            window.fullscreen_on_monitor(mon);
+        } else {
+            window.fullscreen();
+        }
 
         let overlay = build_backdrop(&cfg.wallpaper);
         let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -211,7 +296,11 @@ impl GreeterWindow {
         window.set_child(Some(&overlay));
 
         let state = Rc::new(Self {
+            app: app.clone(),
             window,
+            backdrops: RefCell::new(Vec::new()),
+            wallpaper: cfg.wallpaper.clone(),
+            primary_pref: cfg.primary_monitor.clone(),
             socket,
             sessions,
             busy: Cell::new(false),
@@ -226,6 +315,17 @@ impl GreeterWindow {
         state.wire_signals(&card.caps_lbl);
         state.poll_touchid();
         state.window.present();
+        if use_layer_shell {
+            state.sync_monitors();
+            if let Some(display) = gdk::Display::default() {
+                let weak = Rc::downgrade(&state);
+                display.monitors().connect_items_changed(move |_, _, _, _| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.sync_monitors();
+                    }
+                });
+            }
+        }
 
         // Focus username only when blank (e.g. hide_users = true); otherwise focus password immediately.
         if state.user_entry.text().trim().is_empty() {
@@ -235,6 +335,39 @@ impl GreeterWindow {
             state.user_entry.set_position(-1);
             state.password_entry.grab_focus();
         }
+    }
+
+    /// Re-pin the primary login window and rebuild clean wallpaper-only backdrops for all secondary monitors.
+    fn sync_monitors(&self) {
+        let Some(display) = gdk::Display::default() else { return };
+        let (monitors, primary) = monitor_candidates(&display, &self.primary_pref);
+        if gtk4_layer_shell::is_supported() {
+            self.window.set_monitor(primary.as_ref());
+        }
+        let old: Vec<gtk::ApplicationWindow> = self.backdrops.borrow_mut().drain(..).collect();
+        for win in old {
+            win.close();
+        }
+        if !gtk4_layer_shell::is_supported() {
+            return;
+        }
+        let mut next = Vec::new();
+        for monitor in monitors {
+            if primary.as_ref().is_some_and(|p| p == &monitor) {
+                continue;
+            }
+            next.push(build_secondary_backdrop_window(&self.app, &monitor, &self.wallpaper));
+        }
+        *self.backdrops.borrow_mut() = next;
+    }
+
+    fn close_all(&self) {
+        let old: Vec<gtk::ApplicationWindow> = self.backdrops.borrow_mut().drain(..).collect();
+        for win in old {
+            win.close();
+        }
+        self.window.close();
+        self.app.quit();
     }
 
     fn wire_signals(self: &Rc<Self>, caps_lbl: &gtk::Label) {
@@ -350,7 +483,7 @@ impl GreeterWindow {
         glib::timeout_add_local(Duration::from_millis(RESULT_POLL_MS), move || match rx.try_recv() {
             Ok(Ok(())) => {
                 state.set_status("Starting session…", false);
-                state.window.close();
+                state.close_all();
                 glib::ControlFlow::Break
             }
             Ok(Err(err)) => {
