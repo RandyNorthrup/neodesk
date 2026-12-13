@@ -15,6 +15,7 @@ pipewire-jack
 zram-generator
 btrfs-progs
 dosfstools
+ffmpegthumbnailer
 e2fsprogs
 ntfs-3g
 parted

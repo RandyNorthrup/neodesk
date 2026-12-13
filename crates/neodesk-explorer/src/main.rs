@@ -34,6 +34,7 @@ mod overflow;
 mod portal;
 mod portal_extras;
 mod properties;
+mod properties_extra;
 mod quicklook;
 mod ring;
 mod selection_rectangle;

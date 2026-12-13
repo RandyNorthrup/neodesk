@@ -17,6 +17,7 @@
 //! Compatibility and Signatures have no meaning here (PROP-13, PROP-15). Only General is built, so it is the only
 //! page listed, and Back (enabled once the page frame can go back to a page shown before) stays disabled.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::glib;
@@ -27,6 +28,7 @@ use neodesk_explorer_core::item::Item;
 use crate::general_page::{self, Page};
 use crate::icons;
 use crate::mica::Mica;
+use crate::properties_extra;
 use crate::services::{Change, Palette, Services};
 use crate::strings;
 
@@ -44,14 +46,23 @@ const NAV_ICON: i32 = 16;
 /// The page shown is marked so in the list (`SidebarItem`'s selected state).
 const CURRENT: &str = "explorer-current";
 
-/// A page of the list: its name and its `ThemedIcon` (`App.ThemedIcons.Properties.*`).
-struct PageEntry {
+/// A page of the list: its identifier, title, `ThemedIcon` (`App.ThemedIcons.Properties.*`), and body.
+struct PageSlot {
+    id: &'static str,
     title: &'static str,
     icon: &'static str,
+    page: Page,
 }
 
-/// The pages this port has, in Files' order.
-const PAGES: [PageEntry; 1] = [PageEntry { title: strings::GENERAL, icon: "Properties.General" }];
+fn page_icon_name(display: &gtk::gdk::Display, key: &str, active: bool) -> String {
+    if active {
+        let filled = icons::filled(key);
+        if gtk::IconTheme::for_display(display).has_icon(&filled) {
+            return filled;
+        }
+    }
+    icons::name(key)
+}
 
 /// Properties of `items` (one or more), over `parent`.
 pub fn show_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item>]) {
@@ -59,15 +70,43 @@ pub fn show_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Ite
         return;
     }
     let window = window(parent, services);
-    let page = general_page::for_items(parent, services, items, &window);
-    fill(&window, page);
+    let mut pages = vec![PageSlot {
+        id: "general",
+        title: strings::GENERAL,
+        icon: "Properties.General",
+        page: general_page::for_items(parent, services, items, &window),
+    }];
+    if let [single] = items
+        && let Some(path) = single.path.clone()
+    {
+        pages.push(PageSlot {
+            id: "permissions",
+            title: strings::PERMISSIONS,
+            icon: "Properties.Security",
+            page: properties_extra::security_page(path.clone(), single.is_dir),
+        });
+        if !single.is_dir {
+            pages.push(PageSlot {
+                id: "hashes",
+                title: strings::HASHES,
+                icon: "Properties.Hashes",
+                page: properties_extra::hashes_page(path),
+            });
+        }
+    }
+    fill(&window, pages);
 }
 
 /// Properties of `drive` (PROP-04), over `parent`.
 pub fn show_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInfo) {
     let window = window(parent, services);
-    let page = general_page::for_drive(parent, services, drive, &window);
-    fill(&window, page);
+    let pages = vec![PageSlot {
+        id: "general",
+        title: strings::GENERAL,
+        icon: "Properties.General",
+        page: general_page::for_drive(parent, services, drive, &window),
+    }];
+    fill(&window, pages);
 }
 
 /// The window, in File Explorer's palette and backdrop (`AppSystemBackdrop(isSecondaryWindow: true)`), following
@@ -125,12 +164,12 @@ fn window(parent: &gtk::Window, services: &Rc<Services>) -> gtk::Window {
 
 /// The title row: Back and the caption, with the window's close button (its minimise and maximise are off:
 /// `IsMinimizable`, `IsMaximizable`).
-fn title_row() -> gtk::WindowHandle {
+fn title_row() -> (gtk::WindowHandle, gtk::Button) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     row.add_css_class("explorer-properties-titlebar");
     let back = crate::chrome::icon_button("NavBack", strings::BACK, None);
     back.add_css_class("explorer-properties-back");
-    back.set_sensitive(false); // the frame has no page to go back to: General is the only one
+    back.set_sensitive(false);
     let caption = gtk::Label::new(Some(strings::PROPERTIES));
     caption.add_css_class("explorer-properties-caption");
     caption.set_xalign(0.0);
@@ -143,11 +182,19 @@ fn title_row() -> gtk::WindowHandle {
     row.append(&back);
     row.append(&caption);
     row.append(&close);
-    gtk::WindowHandle::builder().child(&row).build()
+    (gtk::WindowHandle::builder().child(&row).build(), back)
+}
+
+/// Sidebar row metadata for one Properties page.
+struct PageRow {
+    row: gtk::ListBoxRow,
+    image: gtk::Image,
+    id: &'static str,
+    icon_key: &'static str,
 }
 
 /// The page list (`PropertiesSidebar`): each page's icon and name, the page shown marked and its icon filled.
-fn page_list() -> (gtk::Box, gtk::ListBox) {
+fn page_list(display: &gtk::gdk::Display, pages: &[PageSlot]) -> (gtk::Box, gtk::ListBox, Vec<PageRow>) {
     let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pane.add_css_class("explorer-sidebar-pane");
     pane.add_css_class("explorer-properties-pane");
@@ -155,11 +202,12 @@ fn page_list() -> (gtk::Box, gtk::ListBox) {
     list.add_css_class("explorer-sidebar");
     list.set_selection_mode(gtk::SelectionMode::Single); // the page shown is the list's selected item
     list.update_property(&[gtk::accessible::Property::Label(strings::PROPERTIES)]);
-    for (index, page) in PAGES.iter().enumerate() {
+    let mut items = Vec::with_capacity(pages.len());
+    for (index, page) in pages.iter().enumerate() {
         let shown = index == 0; // `SelectedNavigationItem`: General
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.add_css_class("explorer-sidebar-item");
-        let icon = if shown { icons::filled(page.icon) } else { icons::name(page.icon) };
+        let icon = page_icon_name(display, page.icon, shown);
         let image = gtk::Image::from_icon_name(&icon);
         image.set_pixel_size(NAV_ICON);
         let label = gtk::Label::new(Some(page.title));
@@ -175,24 +223,88 @@ fn page_list() -> (gtk::Box, gtk::ListBox) {
             row.add_css_class(CURRENT);
             list.select_row(Some(&row));
         }
+        items.push(PageRow { row, image, id: page.id, icon_key: page.icon });
     }
     pane.append(&list);
-    (pane, list)
+    (pane, list, items)
 }
 
-/// Show `page` in `window`: the title row, the page list beside the card holding the page, and Save and Cancel.
-fn fill(window: &gtk::Window, page: Page) {
+fn wire_page_navigation(list: &gtk::ListBox, stack: &gtk::Stack, back: &gtk::Button, row_meta: Rc<Vec<PageRow>>) {
+    let history: Rc<RefCell<Vec<usize>>> = Rc::new(RefCell::new(Vec::new()));
+    let active_idx = Rc::new(Cell::new(0_usize));
+    let going_back = Rc::new(Cell::new(false));
+    {
+        let stack_ref = stack.clone();
+        let back_ref = back.clone();
+        let meta_ref = Rc::clone(&row_meta);
+        let history_ref = Rc::clone(&history);
+        let active_ref = Rc::clone(&active_idx);
+        let going_back_ref = Rc::clone(&going_back);
+        list.connect_row_selected(move |_, selected| {
+            let Some(row) = selected else { return };
+            let Ok(idx) = usize::try_from(row.index()) else { return };
+            let Some(chosen) = meta_ref.get(idx) else { return };
+            let prev = active_ref.get();
+            if idx != prev {
+                if !going_back_ref.get() {
+                    history_ref.borrow_mut().push(prev);
+                }
+                active_ref.set(idx);
+            }
+            back_ref.set_sensitive(!history_ref.borrow().is_empty());
+            let disp = WidgetExt::display(&stack_ref);
+            for (i, item) in meta_ref.iter().enumerate() {
+                let is_cur = i == idx;
+                if is_cur {
+                    item.row.add_css_class(CURRENT);
+                } else {
+                    item.row.remove_css_class(CURRENT);
+                }
+                item.image.set_icon_name(Some(&page_icon_name(&disp, item.icon_key, is_cur)));
+            }
+            stack_ref.set_visible_child_name(chosen.id);
+        });
+    }
+    let list_ref = list.clone();
+    back.connect_clicked(move |btn| {
+        let Some(prev_idx) = history.borrow_mut().pop() else {
+            btn.set_sensitive(false);
+            return;
+        };
+        btn.set_sensitive(!history.borrow().is_empty());
+        if let Some(prev_item) = row_meta.get(prev_idx) {
+            going_back.set(true);
+            list_ref.select_row(Some(&prev_item.row));
+            going_back.set(false);
+        }
+    });
+}
+
+/// Show `pages` in `window`: the title row, the page list beside the card holding the pages, and Save and Cancel.
+fn fill(window: &gtk::Window, pages: Vec<PageSlot>) {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     root.set_size_request(MIN_WIDTH, MIN_HEIGHT);
-    root.append(&title_row());
+    let (titlebar, back) = title_row();
+    root.append(&titlebar);
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     body.set_layout_manager(Some(crate::card_layout::PageLayout::with_pane(PANE_WIDTH)));
     body.set_vexpand(true);
-    let (pages, list) = page_list();
-    body.append(&pages);
+    let display = WidgetExt::display(window);
+    let (pane, list, row_meta) = page_list(&display, &pages);
+    body.append(&pane);
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("explorer-properties-content");
-    card.append(&page.widget);
+    let stack =
+        gtk::Stack::builder().transition_type(gtk::StackTransitionType::None).vexpand(true).hexpand(true).build();
+    let mut savers: Vec<Box<dyn Fn()>> = Vec::with_capacity(pages.len());
+    for slot in pages {
+        stack.add_named(&slot.page.widget, Some(slot.id));
+        savers.push(slot.page.save);
+    }
+    stack.set_visible_child_name("general");
+    card.append(&stack);
+    wire_page_navigation(&list, &stack, &back, Rc::new(row_meta));
+
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     footer.add_css_class("explorer-properties-footer");
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -226,8 +338,10 @@ fn fill(window: &gtk::Window, page: Page) {
     }
     let closing = window.downgrade();
     save.connect_clicked(move |_| {
-        // SaveChangedPropertiesCommand: the page shown applies its changes, then the window closes
-        (page.save)();
+        // SaveChangedPropertiesCommand: apply all pages' pending changes, then close
+        for saver in &savers {
+            saver();
+        }
         if let Some(window) = closing.upgrade() {
             window.close();
         }

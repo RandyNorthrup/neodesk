@@ -13,6 +13,7 @@ kept there (``prop-*.png``).
 """
 
 import contextlib
+import hashlib
 import os
 import stat
 import time
@@ -453,3 +454,37 @@ def test_disk_cleanup_lists_what_it_frees_and_deletes_only_what_is_ticked(tmp_pa
         explorer.go(cache / "app")
         wait_title(explorer, "app")
         assert explorer.wait(lambda: row(explorer, "blob") is not None), "what was not ticked stays"
+
+
+def test_permissions_and_hashes_pages_navigate_verify_and_save_mode(tmp_path: Path) -> None:
+    """PROP-11 & PROP-14: Permissions toggles execute bit on Save; Hashes computes digests and Back returns."""
+    documents = tmp_path / "home" / "Documents"
+    with running(tmp_path) as explorer:
+        in_documents(explorer)
+        notes = documents / "notes.md"
+        expected_sha256 = hashlib.sha256(notes.read_bytes()).hexdigest()
+        select(explorer, "notes")
+        open_properties(explorer)
+        screen = Screen(explorer)
+        pane = screen.one("explorer-properties-pane", window=PROPERTIES)
+        click(explorer, screen.label(pane, "Permissions"))
+        assert explorer.wait(lambda: explorer.has("Allow executing file as program", "check box"))
+        # Back button in Properties is now enabled after navigating away from General.
+        assert all(bool(n["sensitive"]) for n in explorer.showing("Back", "button"))
+        shoot(explorer, "prop-permissions-dark")
+        screen = Screen(explorer)
+        click(
+            explorer,
+            screen.label(
+                screen.one("explorer-properties-content", window=PROPERTIES), "Allow executing file as program"
+            ),
+        )
+        screen = Screen(explorer)
+        pane = screen.one("explorer-properties-pane", window=PROPERTIES)
+        click(explorer, screen.label(pane, "Hashes"))
+        assert explorer.wait(lambda: explorer.has(expected_sha256, "label")), "SHA-256 computed on worker"
+        assert explorer.wait(lambda: explorer.has("All hashes computed.", "label"))
+        shoot(explorer, "prop-hashes-dark")
+        assert explorer.act("Save", "button")
+        assert explorer.wait(lambda: properties_closed(explorer))
+        assert bool(notes.stat().st_mode & stat.S_IXUSR), "Owner execute bit saved to disk"
