@@ -16,6 +16,16 @@ Switch themes instantly from **Settings → Appearance**, `neodesk theme apply <
 | **`powder-blue`** | Soft sky-blue accents over midnight glass |
 | **`rose-gold`** *(default)* | Warm rose-gold highlights over deep obsidian glass |
 
+### Theme-Matched 4K Wallpapers & Live Wallpapers
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/wallpapers-arc-burst.png" alt="NeoDesk Arc Burst Eclipse 4K Theme-Matched Wallpapers" width="94%">
+</p>
+
+Every built-in theme ships with its own bespoke 4K (3840×2160) **Arc Burst Eclipse** wallpaper (`data/wallpapers/neodesk-<theme>.png`) tuned for ultrawide, 16:10 Retina, 16:9, and portrait displays:
+- **Automatic Theme Switching:** Leaving `[wallpaper] image = ""` automatically transitions your desktop, lock screen, and login greeter to the matching **Arc Burst Eclipse** wallpaper whenever you switch themes. Setting any custom static or live wallpaper preserves your custom choice across theme switches.
+- **Native Live Wallpapers (Zero Performance Tax During Gaming):** Point Settings → Wallpaper (or `[wallpaper] image`) at any `MP4`, `WebM`, `MKV`, `MOV`, animated `GIF`, animated `WebP`, or unpacked **Wallpaper Engine** (`project.json`), **Lively Wallpaper** (`LivelyInfo.json`), or **Hidamari** folder. Live wallpapers automatically pause playback and yield 100% of GPU/CPU resources the moment Game Mode or any fullscreen game/video activates.
+
 ### Theme Gallery
 
 <table>

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A pure native Rust &amp; GTK 4 frosted-glass desktop environment and standalone Arch-based OS.</strong><br>
-  Pure-Rust Wayland Compositor · Arc Burst Dock · Top Bar &amp; 6 Control Center Flyouts · Spotlight Launcher · Dual-Pane File Explorer · Seamless App Installer &amp; Game Mode · Sand Bootable OS Installer · CNSA 2.0 Post-Quantum Security
+  Pure-Rust Wayland Compositor · Multi-Monitor Workspace Swapping · 1-Click Windows Apps &amp; 43-System Console ROMs · Live Wallpapers &amp; OLED Empty-Monitor Screensaver · Windows/Mac/Time Machine Onboarding Restore · Silent Boot + PIN · CNSA 2.0 Post-Quantum Security
 </p>
 
 <p align="center">
@@ -52,9 +52,13 @@
   <img src="docs/media/demo-osk-flip.webp" alt="NeoDesk On-Screen Keyboard 3D Flip Animation between QWERTY and Full-Color Emoji" width="90%">
 </p>
 
-### Five Frosted-Glass Themes
+### Five Frosted-Glass Themes &amp; 4K Arc Burst Eclipse Wallpapers
 
-NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest Green**, **Powder Blue**, and **Rose Gold**) applied live across every shell surface, app, top bar, installer, and installed app palette:
+NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest Green**, **Powder Blue**, and **Rose Gold**) paired with five bespoke 4K **Arc Burst Eclipse** wallpapers that switch automatically with your theme unless you set a custom static or live wallpaper:
+
+<p align="center">
+  <img src="docs/media/wallpapers-arc-burst.png" alt="NeoDesk Arc Burst Eclipse 4K Theme-Matched Wallpapers" width="94%">
+</p>
 
 <table>
   <tr>
@@ -64,7 +68,7 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
     </td>
     <td width="50%" align="center">
       <img src="docs/media/theme-slate-settings.png" alt="NeoDesk Slate Theme — Settings Appearance" width="100%"><br>
-      <sub><strong>Slate</strong> — 22-page Settings &amp; theme controls</sub>
+      <sub><strong>Slate</strong> — 23-page Settings: Gaming &amp; Consoles, Empty-Monitor OLED Screensaver &amp; Firmware</sub>
     </td>
   </tr>
   <tr>
@@ -80,7 +84,7 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
   <tr>
     <td width="50%" align="center">
       <img src="docs/media/theme-sand-compat.png" alt="NeoDesk Sand Theme — Installed Apps & Game Library" width="100%"><br>
-      <sub><strong>Sand</strong> — Seamless Apps &amp; Game Library (<code>neodesk-compat</code>)</sub>
+      <sub><strong>Sand</strong> — 1-Click Windows Apps, 21 Launchers &amp; 43 Native Consoles (<code>neodesk-compat</code>)</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/media/settings-appearance.png" alt="NeoDesk Rose Gold Theme — Settings Appearance" width="100%"><br>
@@ -161,14 +165,14 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
 
 NeoDesk runs natively on its own standalone pure-Rust Wayland compositor (**`neodesk-comp`**), delivering a single cohesive, **100% pure native Rust + GTK 4** workspace (29 crates, 20 packaged binaries, zero Python runtime dependencies, zero Electron/WebView overhead):
 
-- **Pure-Rust Wayland Compositor (`neodesk-comp`):** Standalone Smithay-based Wayland compositor (`DRM/KMS` + nested + headless + `XWayland`) with 11.07 ms startup, `46 µs` p50 IPC, `0.0%` idle CPU (headless), `11.03 MiB` RSS, workspace switching, and `NeoDesk Game Mode` (`scx_lavd` + `ntsync` + tearing control).
-- **Core Desktop Shell (`neodesk-shell`):** Arc Burst Dock with Siri-style orb and hover magnification, All Applications grid, Spotlight Launcher (exact BigInt calculator, unit converter, FTS5 file search, window search), Window Switcher (Grid/List/Gallery), Workspace Overview, Window Snap Zones (`1–8`), Clipboard History (`0600` SQLite), Screen Colour Picker, macOS-style Screenshots &amp; Screen Recording, Power Menu, Hardware Key OSD, Wallpaper engine, Notification Daemon (`org.freedesktop.Notifications`), Polkit Auth Agent, Wayland Idle (`ext-idle-notify-v1`), Night Light (`wlr-gamma-control-v1`), and UDisks2 Removable Media.
-- **Native Top Bar &amp; Control Center (`neodesk-bar`):** Crisp 1×/2× macOS-style vector icons, workspace hover thumbnails, `StatusNotifierItem` tray, slide-out App Menu Bar Tray, event-driven `inotify` mic/camera privacy indicators, and **6 uniform 420 px glass flyouts** (Clock/Calendar/Timers/Alarms + OAuth2 CalDAV/Google/Graph sync, Sound + Per-App WirePlumber Mixer + MPRIS Now Playing, Wi-Fi + Pure-Rust QR Sharing + VPN, Bluetooth, Power + Brightness + Keep Awake + Night Light, Notification Centre).
-- **Dual-Pane File Explorer (`neodesk-explorer`):** Multi-tab dual-pane browsing, Home widgets with live Drive Capacity Bars, ICU4X natural sorting, AQS Power Search, Spacebar Quick Look, zip-slip-safe `.zip`/`.tar.zst`/`.7z` archives, **`bubblewrap` + `libseccomp`** thumbnail sandbox, `FileManager1`, and full **XDG Desktop Portals** (`FileChooser`, `Settings` v2, `Inhibit` v3, `Screenshot` v2).
-- **Seamless App Installer &amp; Game Library (`neodesk-compat`):** Zero-VM, zero-extra-license native app installation with automatic optimization profiles (studio low-latency `<5 ms` pro-audio, creative suites, productivity apps, game launchers), active NeoDesk theme palette syncing, unified Steam/Heroic game discovery, and atomic 1-click uninstall.
-- **Standalone Bootable NeoDesk OS (`neodesk-installer`, `packaging/iso/`):** Zero-GRUB, zero-text silent UEFI + Legacy BIOS boot straight into Sand Plymouth and the Sand frosted-glass GUI installer (`neodesk-installer`), with automatic background GPT/Btrfs partitioning, parallel optional app bundles, optional **CNSA 2.0 LUKS2 AES-256-XTS** encryption with non-lockout **256-bit Recovery Keys**, `linux-zen` + `zram` + gaming sysctl tuning, and **NSA CNSA 2.0 / NIST FIPS 203–205 Post-Quantum Cryptography** defaults (OpenSSL 3.6+ `ML-KEM-1024`/`X25519MLKEM768`, OpenSSH 10+ `mlkem768x25519-sha256`, `ML-DSA-87` repo signatures).
-- **Complete Built-In Native Apps:** 22-page **Settings**, 7-tab **Task Manager** (with Health &amp; Security), **App Store**, **Camera &amp; Photo Booth**, **Image &amp; PDF Preview + Markup**, **Media Player**, **Text &amp; Codepad Editor**, **Frosted-Glass PTY Terminal**, **Notes**, **Calculator**, **Wayland Lock Screen**, **Login Greeter**, and **First-Run Setup Wizard**.
-- **Enterprise-Grade Engineering &amp; OS-Wide Benchmarks:** `unsafe_code = "deny"` workspace-wide, `clippy::pedantic` (`-D warnings`), `0600` private IPC sockets and SQLite stores, Polkit-gated `neodesk-helper`, 5 WCAG-checked frosted-glass themes (`rose-gold`, `slate`, `powder-blue`, `forest-green`, `sand`), automated OS-wide performance budgets (`just bench-os`), and automated red-drill verification.
+- **Pure-Rust Wayland Compositor (`neodesk-comp`):** Standalone Smithay-based Wayland compositor (`DRM/KMS` + nested + headless + silent `--greeter --quiet` + `XWayland`) with **10.91 ms** startup, **`38.2 µs`** p50 IPC (`40.6 µs` multi-monitor workspace swap/park, `626.6 µs` live zero-logout `reload_config`), **`0.0%`** idle CPU (headless), **`11.52 MiB`** peak RSS, multi-monitor `Super+1–9` workspace swapping &amp; background parking, crisp 2× HiDPI cursor scaling, and `NeoDesk Game Mode` (`scx_lavd` + `/dev/ntsync` + tearing control).
+- **Core Desktop Shell (`neodesk-shell`):** Arc Burst Dock, All Applications, Spotlight Launcher, Window Switcher, Workspace Overview, Snap Zones (`1–8`), Clipboard History (`0600` SQLite) + **Send Clipboard as Typed Text (`Super+Ctrl+V`)**, Colour Picker, macOS-style Screenshots &amp; Screen Recording, Power Menu, Key OSD, Static &amp; **Live Wallpapers** (`MP4`/`WebM`/`MKV`/`MOV`/`GIF`/`WebP`, Wallpaper Engine, Lively, Hidamari — pausing automatically in Game Mode/fullscreen), **Per-Monitor Empty-Screen OLED Screensaver** (independent per-monitor idle with 0% CPU `#000000` blackout during gaming), Notification Daemon, Polkit Agent, Wayland Idle, Night Light, and UDisks2 Removable Media.
+- **Native Top Bar &amp; Control Center (`neodesk-bar`):** All-monitor workspaces with `.active` / `.other-monitor` highlights, crisp `Hyper`-filtered 2× HiDPI hover thumbnails (including parked background workspaces), vector icons, `StatusNotifierItem` tray, **Slide-Out App / Game / ROM Menu Bar Tray (`Super+Alt+M`)**, `inotify` mic/camera privacy dots, and **6 uniform 420 px glass flyouts**.
+- **Dual-Pane File Explorer (`neodesk-explorer`):** Multi-tab dual-pane browsing, live Drive Capacity Bars, ICU4X natural sorting (`15.8 ms` for 10k entries), AQS Power Search, Spacebar Quick Look, zip-slip-safe archives, **`bubblewrap` + `libseccomp`** thumbnail sandbox (including embedded Windows `.exe` icons), **21 scalable Console ROM MIME SVG icons**, `FileManager1`, and full **XDG Desktop Portals**.
+- **1-Click Native-Feel Windows Apps, 43-System Console ROMs &amp; Gaming Hub (`neodesk-compat`):** Pure-Rust static PE32/PE32+/MSI/CLR/`VS_VERSION_INFO`/installer/anti-cheat inspection (`8.05 ms` p50), 34 automatic app recipes, in-place portable execution, auto Start Menu `.lnk` + PE icon registration, **43 native Console ROM systems** (`7.92 ms` header inspection) with optional firmware setup guides &amp; Top Bar Slide-Out controls (Save/Load State, Fast Forward, Rewind, Pause, Reset, Video/Shaders), and a **21-launcher Gaming Hub** auto-discovering Steam, Heroic, Lutris, Bottles, standalone Windows games, and ROMs.
+- **Standalone Bootable NeoDesk OS &amp; Cross-OS Onboarding Restore (`neodesk-installer`, `neodesk-setup`):** Silent zero-GRUB, zero-VT-flash boot straight into Sand Plymouth and `neodesk-greeter` (password, Touch ID, or optional **4-digit / 6-digit / alphanumeric PIN** via `pam_neodesk_pin.so`), 8 curated installer software categories (including **Penetration Testing &amp; Security**, **Reverse Engineering**, and **Console &amp; Retro Systems**), optional **CNSA 2.0 LUKS2** encryption with 256-bit Recovery Keys, and a 7-step **First-Run Onboarding &amp; Data Restore Wizard (`neodesk setup` / `--restore`)** that restores users, personal files, browser profiles, app/dev settings, and matched apps from **Windows drives/File History, macOS drives, Time Machine (`Backups.backupdb` &amp; APFS `*.backup`), and BitLocker / FileVault / LUKS encrypted drives** (with inline read-only recovery-key unlock &amp; new user creation).
+- **Complete Built-In Native Apps:** **23-page Settings** (including **Gaming &amp; Consoles**), 7-tab **Task Manager**, **App Store**, **Camera &amp; Photo Booth**, **Image &amp; PDF Preview + Markup**, **Media Player**, **Text &amp; Codepad Editor**, **Frosted-Glass PTY Terminal**, **Notes**, **Calculator**, **Wayland Lock Screen**, **Login Greeter**, and **First-Run Setup &amp; Transfer Assistant**.
+- **Enterprise-Grade Engineering &amp; Proven OS Benchmarks:** `unsafe_code = "deny"` workspace-wide, `clippy::pedantic` (`-D warnings`), `0600` private IPC sockets and SQLite stores, Polkit-gated `neodesk-helper`, 5 WCAG-checked frosted-glass themes, **19-metric provenance-stamped OS &amp; gaming benchmark suite (`just bench-os`)**, and zero-logout dev hot-reload (`scripts/dev-live-reload.sh`).
 
 ---
 
@@ -203,19 +207,20 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | `neodesk switcher [--view grid\|list\|gallery]` | `F3` (`XF86LaunchA`) | Open Window Switcher with live thumbnails |
 | `neodesk snap [open\|left\|right\|...]` | `Super+Z` | Visual Window Snap Zones (`1–8`) or immediate window snap |
 | `neodesk explorer [PATH...]` | `Super+E` | Open Dual-Pane File Explorer |
-| `neodesk settings [PAGE]` | `Super+,` | Open Settings (22 pages: `appearance`, `dock`, `bar`, `network`, `bluetooth`, `sound`, `display`, `power`, `lock`, `notifications`, `keyboard`, `datetime`, `printers`, `users`, `accessibility`, `updates`, `installed-apps`, `default-apps`, `wallpaper`, `screenshots`, `privacy`, `about`) |
-| `neodesk task-manager [TAB]` | `Ctrl+Shift+Esc` | Open 6-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`) |
+| `neodesk settings [PAGE]` | `Super+,` | Open Settings (23 pages including `gaming` for Game Mode, Empty-Monitor OLED Screensaver &amp; Console Firmware) |
+| `neodesk task-manager [TAB]` | `Ctrl+Shift+Esc` | Open 7-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
 | `neodesk keyboard [toggle\|flip\|position ...]` | `Super+Ctrl+K` | Toggle resizable tiled Wayland On-Screen &amp; Full-Color Emoji Keyboard |
 | `neodesk emoji` | `Super+.` | Open standalone Emoji &amp; Symbol Picker |
-| `neodesk clipboard [toggle\|list\|clear]` | `Super+V` | Open or manage `0600` SQLite Clipboard History |
+| `neodesk clipboard [toggle\|type\|list\|clear]` | `Super+V` / `Super+Ctrl+V` | Open `0600` SQLite Clipboard History, or type clipboard directly into any window (`Super+Ctrl+V`) |
+| `neodesk bar menubar toggle` | `Super+Alt+M` | Toggle the 30 px Top Bar Slide-Out Menu Bar Tray (native apps, Windows apps &amp; Console ROMs) |
 | `neodesk colour-picker` | `Super+Shift+C` | Open Screen Colour Picker (HEX, RGB, HSL, swatch history) |
 | `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Print` | macOS-style screenshots (region, window, freehand lasso) &amp; screen recording |
 | `neodesk osd ACTION` | Media / Brightness / Vol keys | Hardware action + frosted-glass OSD card |
 | `neodesk power-menu` | `XF86PowerOff` | Lock, Sleep, Restart, Shut down, Log out |
 | `neodesk view FILE...` | — | Open NeoDesk Image &amp; PDF Preview Viewer (`--markup` for inline editor) |
 | `neodesk play` / `camera` / `edit` / `terminal` | — | Launch native Media Player, Camera, Text/Code Editor, or PTY Terminal |
-| `neodesk notes` / `calculator` / `store` / `setup` | — | Launch native Notes, Calculator, App Store, or First-Run Setup Wizard |
-| `neodesk comp` / `compat [--caps\|--recipes\|--games]` | — | Run standalone Wayland compositor or manage apps &amp; Game Mode |
+| `neodesk notes` / `calculator` / `store` / `setup [--restore]` | — | Launch Notes, Calculator, App Store, or First-Run Setup &amp; Windows/Mac/Time Machine Transfer Assistant |
+| `neodesk comp` / `compat [--caps\|--recipes\|--systems\|--firmware]` | — | Run standalone Wayland compositor or manage Windows apps, Console ROMs &amp; Game Mode |
 | `neodesk notifications [state\|dnd-toggle\|...]` | — | Inspect or control native desktop notifications &amp; Do Not Disturb |
 | `neodesk media [list\|eject TARGET]` | — | List or safely power off UDisks2 removable drives |
 | `neodesk theme {list\|apply\|status\|restore}` | — | Manage the 5 glass themes &amp; byte-identical external config backups |

@@ -4,12 +4,17 @@ Beyond the core shell and File Explorer, NeoDesk includes a cohesive suite of pu
 
 ---
 
-## Seamless Apps & Game Library (`neodesk-compat`)
+## Seamless Windows Apps, 43-System Native Console ROMs & Gaming Hub (`neodesk-compat`)
 
-Install desktop installers and launch your unified **Steam** and **Heroic** game libraries with zero configuration and zero exposed compatibility jargon. Built-in automatic recipes optimize **Ableton Live**, **FL Studio**, **DaVinci Resolve**, **Affinity Suite**, **Microsoft Office**, **QuickBooks Desktop**, **Adobe Creative**, and PC game launchers, automatically matching your active NeoDesk theme palette.
+Double-click any Windows installer/portable `.exe`/`.msi` **or** any console ROM file directly in File Explorer to launch and run it as a native NeoDesk app with zero configuration and zero exposed technical jargon:
+
+- **1-Click Native-Feel Windows Apps:** Pure-Rust static PE32/PE32+/MSI/CLR/`VS_VERSION_INFO`/import/installer/anti-cheat inspection (`neodesk-compat-core`) automatically identifies apps, synthesizes a zero-config runtime plan, runs portable executables in-place so sibling DLLs work immediately, registers newly installed Start Menu `.lnk` shortcuts + real embedded `.exe` icons automatically, syncs HiDPI + ClearType + your active NeoDesk glass theme palette, and exposes app actions right in NeoDesk's existing **Top Bar Slide-Out Menu Bar Tray** (`Super+Alt+M`).
+- **Native 1-Click Console ROM Execution (43 Systems):** Run NES, SNES, N64, GameCube, Wii, Wii U, Switch, GB/GBC/GBA, NDS/3DS, PS1/PS2/PS3/PSP/Vita, Master System, Game Gear, Genesis/Mega Drive, 32X, Sega CD, Saturn, Dreamcast, Atari 2600/5200/7800/Lynx/Jaguar, PC Engine/CD, Neo Geo/Pocket, WonderSwan, 3DO, Xbox/360, Arcade, C64, Amiga, DOS, and ScummVM titles natively via bounded cartridge/disc header disambiguation. Every ROM file shows its own crisp **scalable console MIME SVG icon** in File Explorer and across the OS, and exposes live settings (**Save/Load State, Fast Forward, Rewind, Pause, Reset, Screenshot, Fullscreen, Video/Shader controls**) right in NeoDesk's **Top Bar Slide-Out Menu Bar Tray**.
+- **Optional Console Firmware Setup:** Systems that require console BIOS/firmware (e.g. PS1, PS2, Saturn, Dreamcast, GBA, Sega CD, NDS, Switch) are clearly documented as optional setup items inside **Settings → Gaming & Consoles** and the **Consoles & Firmware** tab of `neodesk-compat`, with plain-English legal instructions for dumping from your own hardware and 1-click import into NeoDesk's unified firmware vault.
+- **Expanded 21-Launcher Gaming Hub & Multi-Store Discovery:** Auto-discovers games across multi-drive **Steam**, **Heroic** (Epic, GOG, Amazon — native & Flatpak), **Lutris**, **Bottles**, standalone Windows games, and remembered ROMs, with 34 automatic app recipes (Ableton Live, FL Studio, DaVinci Resolve, Affinity Suite, Microsoft Office, QuickBooks Desktop, Adobe Creative, etc.) and 1-click Game Mode (`/dev/ntsync` + `scx_lavd`).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="NeoDesk Installed Apps & Game Library in Sand Theme" width="88%">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="NeoDesk Installed Apps, Gaming Hub & Consoles in Sand Theme" width="88%">
 </p>
 
 ---
@@ -66,6 +71,21 @@ Every applicable NeoDesk native app (**File Explorer, App Store, Notes, Calculat
 
 ---
 
-## First-Run Setup Wizard (`neodesk setup`)
+## First-Run Setup & Cross-OS Data Restore Wizard (`neodesk setup`)
 
-Guided onboarding wizard for new installs: welcome screen, Wi-Fi connection, 5-theme glass selector, wallpaper picker, keyboard & touchpad tuning, and ready summary.
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/setup-transfer.png" alt="NeoDesk Onboarding Transfer Your Data Assistant" width="88%">
+</p>
+
+Guided 7-step frosted-glass onboarding wizard launched automatically on first login after OS setup (and anytime via `neodesk setup --restore` or **Settings → Users & accounts**):
+
+1. **Choose Your Glass Theme** (live recolouring across all 5 built-in themes + Reduced Animations toggle)
+2. **Pick a Wallpaper** (defaults cleanly to the theme-matched 4K Arc Burst Eclipse wallpaper)
+3. **Display & Night Light** (Wayland gamma warmth schedule + 12h/24h clock)
+4. **Security & Lock Screen** (auto-lock timeout & Touch ID / fingerprint unlock)
+5. **Mandatory System Components** (verifies and installs all core desktop & gaming components)
+6. **Transfer Your Data (Optional):** Restore from any attached **Windows OS drive**, **Windows File History / Backup**, **macOS OS drive**, **macOS Time Machine** (`Backups.backupdb` & APFS `*.backup`), **Linux drive**, or custom backup folder:
+   - **Encrypted Drive Support:** Detects **BitLocker**, **FileVault 2 (APFS / CoreStorage)**, and **LUKS/LUKS2** volumes automatically and unlocks them strictly **read-only** inline using your recovery key or password (passed over stdin to `neodesk-helper`, never logged or placed in process arguments).
+   - **Flexible Multi-User Mapping:** Select any combination of discovered Windows/Mac user profiles to restore into your active NeoDesk account or automatically create brand-new local NeoDesk user accounts with proper ownership.
+   - **Complete Mapping:** Restores personal files (`Desktop`, `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`/`Movies`, `Fonts`, `Wallpapers`), browser profiles & bookmarks (`Chrome`, `Brave`, `Edge`, `Vivaldi`, `Chromium`, `Firefox` with automatic `profiles.ini` path normalization, `Safari` bookmarks + HTML export — skipping transient caches), app & developer settings (`VS Code`, `Cursor`, `.ssh` with strict `0700`/`0600` perms, `.gitconfig`, `.gnupg`, `Thunderbird`, `OBS Studio`, `Blender`, `GIMP`, `VLC`, `Obsidian`, `RetroArch` saves/states/firmware, PC Game Saves), installs matched native NeoDesk packages, notes Windows-ready apps, and saves a Desktop `NeoDesk Migration Summary.md`.
+7. **Finalize & Launch NeoDesk:** Displays your full setup summary, runs any chosen data transfer with a live progress bar, cleans up temporary read-only mounts, and launches your desktop.

@@ -28,7 +28,7 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk keyboard [toggle\|open\|close\|flip\|emoji\|dock]` | Control the resizable Wayland On-Screen Keyboard (`Super+Ctrl+K`) |
 | `neodesk keyboard position [bottom\|top\|left\|right\|floating]` | Read or persist the OSK's default frame-1 starting position |
 | `neodesk emoji` | Open or close the standalone full-color Emoji & Symbol Picker |
-| `neodesk clipboard [toggle\|open\|close\|clear\|clear-all\|list\|copy TEXT...]` | Open or manage local `0600` SQLite Clipboard History |
+| `neodesk clipboard [toggle\|open\|close\|type\|clear\|clear-all\|list\|copy TEXT...]` | Open/manage `0600` SQLite Clipboard History, or `type` clipboard as direct keystrokes (`Super+Ctrl+V`) |
 | `neodesk colour-picker` | Open Screen Colour Picker (HEX, RGB, HSL, swatch history) |
 | `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | Capture screenshots or control screen recordings |
 | `neodesk osd ACTION` | Execute hardware action + show OSD card (`brightness-up`/`-down`, `kbd-up`/`-down`, `volume-up`/`-down`, `mute`, `media-play-pause`/`-next`/`-previous`, `show-*`) |
@@ -42,9 +42,9 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | Command | Description |
 |---|---|
 | `neodesk explorer [PATH...]` | Open File Explorer window(s) or tabs |
-| `neodesk settings [PAGE]` | Open Settings (optionally jumping to any of the 22 page slugs) |
+| `neodesk settings [PAGE]` | Open Settings (optionally jumping to any of the 23 page slugs, including `gaming`) |
 | `neodesk task-manager [TAB]` | Open Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
-| `neodesk compat [--recipes\|--inspect FILE]` | Open Seamless Apps & Game Library, list automatic recipes, or inspect an installer |
+| `neodesk compat [--caps\|--recipes\|--systems\|--firmware\|--inspect FILE\|--configure FILE\|--thumbnail FILE OUT]` | Open Seamless Apps, Gaming Hub & Consoles, inspect Windows/ROM binaries, or query console systems & firmware vault |
 | `neodesk view FILE...` | Open one or more images or PDFs in NeoDesk Image Viewer |
 | `neodesk play FILE...` | Open video or audio in NeoDesk Media Player |
 | `neodesk camera` | Open NeoDesk Camera & Photo Booth |
@@ -53,10 +53,11 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk notes` | Open NeoDesk Notes |
 | `neodesk calculator` | Open NeoDesk Calculator |
 | `neodesk store` | Open NeoDesk App Store |
-| `neodesk setup [--check-components\|--install-components]` | Open the First-Run Setup Wizard or verify mandatory components |
+| `neodesk setup [--restore\|--check-components\|--install-components]` | Open the 7-step First-Run Setup Wizard, jump straight to Windows/Mac/Time Machine Data Transfer (`--restore`), or verify mandatory components |
 | `neodesk-installer [--demo]` | Launch the centered Sand frosted-glass NeoDesk OS bare-metal installer |
-| `neodesk comp [--headless\|--nested]` | Run NeoDesk's standalone pure-Rust Wayland compositor (`neodesk-comp`) |
-| `neodesk bar [menubar {toggle\|show\|hide\|state}]` | Run the native Top Bar or toggle/inspect the 30 px Slide-Out App Menu Bar Tray |
+| `neodesk comp [--auto\|--headless\|--nested\|--greeter\|--quiet]` | Run NeoDesk's standalone pure-Rust Wayland compositor (`neodesk-comp`) |
+| `neodesk bar [menubar {toggle\|show\|hide\|state}]` | Run the native Top Bar or toggle/inspect the 30 px Slide-Out App / Game / ROM Menu Bar Tray |
+| `scripts/dev-live-reload.sh [all\|shell\|bar\|compat\|explorer\|setup\|assets\|comp-preview]` | Live hot-swap updated NeoDesk binaries, ROM/MIME icons, wallpapers, and compositor config/shortcuts with zero logout |
 
 ---
 

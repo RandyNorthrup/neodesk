@@ -15,7 +15,7 @@
 - **Views & Natural Sorting:** Switch seamlessly between **Details** (5 row densities, reorderable & resizable columns) and **Grid** (12 icon sizes), sorted with full Unicode **ICU4X** collation (`CompareOptions.IgnoreCase`).
 - **Spacebar Quick Look:** Tap `Space` on any selected image, text/code file, or document for an instant inline preview.
 - **Native Archive Creation:** Compress files/folders into `.zip` or `.tar.zst` archives with built-in zip-slip path-traversal protection.
-- **Sandboxed Thumbnail Generation:** External thumbnailers run exclusively inside a **`bubblewrap` + `libseccomp`** sandbox so untrusted media files can never read your home directory or touch the network.
+- **Sandboxed Thumbnail Generation & Native Windows/ROM Icons:** External thumbnailers (including embedded Windows `.exe` icon extraction via `neodesk-exe.thumbnailer`) run inside a **`bubblewrap` + `libseccomp`** sandbox so untrusted media files can never read your home directory or touch the network. All **43 native console ROM formats** render with 21 dedicated scalable vector console icons (`neodesk-rom-*.svg`) and launch with a single double-click via `neodesk-compat`.
 - **System Integration (`FileManager1` + XDG `FileChooser` Portal):** Hosted directly by `neodesk-explorer.service`, so browsers, editors, and Flatpak apps open NeoDesk's native File Explorer for Open/Save dialogs.
 
 ---

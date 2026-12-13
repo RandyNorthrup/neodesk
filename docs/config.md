@@ -57,11 +57,11 @@ neodesk config show
 
 | Key | Default | Values | Meaning |
 |---|---|---|---|
-| `mode` | `"colour"` | `image`, `colour` | Render an image or solid colour |
-| `image` | `""` | image path | Default wallpaper path across all monitors |
+| `mode` | `"colour"` | `image`, `colour` | Render a static/live wallpaper or solid colour |
+| `image` | `""` | file or folder path | Wallpaper path across all monitors — empty automatically uses the theme-matched 4K **Arc Burst Eclipse** wallpaper; supports static images (`png`, `jpg`, `webp`), animated/video live wallpapers (`mp4`, `webm`, `mkv`, `mov`, `gif`, animated `webp`), and Wallpaper Engine (`project.json`), Lively (`LivelyInfo.json`), or Hidamari folders (live wallpapers pause automatically during Game Mode or fullscreen apps) |
 | `colour` | `"#0d0809"` | `#rrggbb` | Solid background colour |
 | `fit` | `"fill"` | `fill`, `fit`, `centre`, `stretch` | Image scaling behaviour |
-| `per_monitor` | `[]` | `OUTPUT=path` | Monitor-specific wallpaper overrides |
+| `per_monitor` | `[]` | `OUTPUT=path` | Monitor-specific static or live wallpaper overrides |
 | `slideshow_folder` | `""` | folder path | Directory for automatic wallpaper slideshow (empty = off) |
 | `slideshow_minutes` | `30` | `1` to `1440` | Slideshow interval in minutes |
 
@@ -164,9 +164,19 @@ edits these keys.
 | `cursor_size` | `24` | `12` to `128` | Mouse cursor size in pixels |
 | `game_mode` | `false` | `true`, `false` | Starts with Game Mode on: variable refresh on displays that support it, a fullscreen window may be scanned out directly, and idle dimming, locking and sleep are held off |
 
-`neodesk-comp` reads the gaps, the cursor and Game Mode when it starts: a change applies after the compositor restarts.
-Variable refresh and direct scanout need a real display (the DRM backend); nested and headless sessions only hold off
-idle.
+`neodesk-comp` supports live zero-logout config & shortcut reloads via IPC (`reload_config`, `reload_shortcuts`, and `scripts/dev-live-reload.sh`), updating gaps, cursor theme/size, Game Mode, and `shortcuts.toml` without disconnecting windows.
+Variable refresh and direct scanout require a real display (the DRM backend); nested and headless sessions hold off idle timers.
+
+### `[screensaver]`
+
+Independent per-monitor empty-screen OLED burn-in protection (`neodesk-shell`). Only activates on monitors with **no open windows** and **no recent pointer/keyboard activity** on that display, waking instantly (<16 ms) on motion or window open.
+
+| Key | Default | Values | Meaning |
+|---|---|---|---|
+| `enabled` | `true` | `true`, `false` | Run an independent screensaver on any idle monitor with no open windows |
+| `idle_seconds` | `180` | `30` to `3600` | Seconds an untouched empty monitor waits before starting its screensaver |
+| `style` | `"arc-drift"` | `arc-drift`, `clock-drift`, `blackout` | Gentle pixel-shifting orb (`arc-drift`), drifting clock (`clock-drift`), or pure zero-power `#000000` (`blackout`) |
+| `game_mode_blackout` | `true` | `true`, `false` | Automatically drop idle empty monitors to 0% CPU / 0% GPU pure `#000000` blackout while Game Mode or any fullscreen app is active |
 
 ---
 
@@ -180,22 +190,26 @@ idle.
 | `idle.toml` | Native `ext-idle-notify-v1` idle manager | Screen dim, lock, DPMS off, and suspend timeouts (AC vs battery) |
 | `night-light.toml` | Native `wlr-gamma-control-v1` Night Light | Enabled state, colour temperature (K), and schedule |
 | `oauth.toml` | Calendar sync (`neodesk-bar` / `neodesk-services`) | CalDAV, Google Calendar, and Microsoft Graph OAuth2 sync configuration |
-| `generated/hyprland-settings.lua` | `neodesk-shell` | Generated Hyprland visual, keyboard, touchpad, shortcut, and screenshot rules (sourced once via `dofile` in `hyprland.lua`) |
+| `shortcuts.toml` | `neodesk-comp` | Live-reloaded compositor keyboard shortcuts (editable in Settings → Keyboard & touchpad) |
 | `templates/` | `neodesk theme apply` | Editable theme templates for external programs |
 
 ### System Config (`/etc/neodesk/`)
 
 #### `/etc/neodesk/greeter.toml`
 
-Controls the native Wayland `greetd` login screen (`neodesk-greeter`):
+Controls the native Wayland `greetd` login screen (`neodesk-greeter` running under silent `neodesk-comp --greeter --quiet`):
 
 ```toml
 theme = "rose-gold"       # Built-in NeoDesk theme name
 wallpaper = ""            # Optional full-bleed background image path
-default_session = "Hyprland"
+default_session = "NeoDesk"
 hide_users = false        # Set true for manual username entry
 clock_24h = false         # false = 12-hour clock, true = 24-hour clock
 ```
+
+#### `/etc/neodesk/pins/`
+
+Stores optional per-user Login & Lock PINs (`4-digit`, `6-digit`, or `alphanumeric` with letters) hashed with pure-Rust PBKDF2-HMAC-SHA256 (`600,000` rounds, `0640` hash files + `0644` public kind metadata) and verified by `pam_neodesk_pin.so`.
 
 ### Runtime State & Private Data (`~/.local/state/neodesk/` & `~/.local/share/neodesk/`)
 

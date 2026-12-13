@@ -1,33 +1,54 @@
 # Installing NeoDesk
 
-NeoDesk is a **pure native Rust + GTK 4** desktop environment for [Hyprland](https://hyprland.org/) on Arch Linux (or Arch-based distributions). It ships as a single compiled Arch package with **zero Python runtime dependencies**, bundling all 13 native binaries, 4 systemd user units, the XDG `FileChooser` portal, PAM/Polkit policies, `greetd` greeter configuration, and desktop entries.
+NeoDesk is a **pure native Rust + GTK 4** frosted-glass desktop environment and standalone Arch-based OS (**NeoDesk OS**). It runs natively on its own pure-Rust Wayland compositor (**`neodesk-comp`**) and ships as a single compiled Arch package (or bootable silent UEFI+BIOS ISO) with **zero Python runtime dependencies**, bundling all **20 native binaries**, `pam_neodesk_pin.so`, 4 systemd user units, full XDG Desktop Portals, PAM/Polkit policies, silent `greetd` greeter configuration, 5 bespoke 4K **Arc Burst Eclipse** wallpapers, 21 scalable console ROM MIME SVG icons, and desktop entries.
+
+---
+
+## Option 1: Single-Command Turnkey Install (Recommended)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
+```
+
+Or from a local checkout:
+
+```sh
+git clone https://github.com/RandyNorthrup/neodesk.git
+cd neodesk
+./install.sh
+```
+
+`install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all 19 mandatory Arch packages (native app runtime, `scx-scheds`, `gamescope`, `mangohud`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), registers ROM/Windows MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
+
+## Option 2: Bootable NeoDesk OS ISO (Silent UEFI + Legacy BIOS)
+
+Build a signed local repository and bootable silent ISO with zero GRUB or VT text flash:
+
+```sh
+just repo
+just iso
+```
+
+Try the centered Sand frosted-glass installer safely without modifying disks via `neodesk-installer --demo`.
 
 ---
 
 ## Requirements
 
-- **OS & Compositor:** Arch Linux (or Arch-based) running **Hyprland** (Wayland)
+- **OS & Compositor:** Arch Linux (or NeoDesk OS ISO) running NeoDesk's native **`neodesk-comp`** Wayland compositor (Hyprland remains supported as an optional backend via `[compositor] backend = "auto"`)
 - **Runtime Libraries (installed automatically by `PKGBUILD`):**
   `glib2`, `gtk4>=4.24`, `gtk4-layer-shell`, `cairo`, `libglvnd`, `libnm`, `libsecret`, `libwireplumber`, `graphene`, `gdk-pixbuf2`, `pango`, `fontconfig`, `freetype2`, `harfbuzz`, `pixman`, `sqlite`, `libsoup3`, `libseccomp`, `pam`, `noto-fonts-emoji`
 - **Build Dependency:** `rust` (edition 2024, MSRV 1.99)
 - **Recommended Optional Packages:**
-  - `networkmanager` + `gnome-keyring` (Wi-Fi, VPN, and keyring-backed secrets)
-  - `bluez` (Bluetooth management & top-bar flyout)
-  - `pipewire-pulse` (Sound Settings & per-app mixer alongside `wireplumber`)
-  - `power-profiles-daemon` + `upower` (Power profiles, battery status, charge limits)
-  - `fprintd` (Touch ID / fingerprint unlock in `neodesk-lock`)
-  - `bubblewrap` (sandboxed File Explorer thumbnailer)
-  - `wl-clipboard` (copy calculator results, hex colours, and launcher links)
-  - `grim` 1.5+, `wf-recorder`, `ffmpeg` (screenshots, workspace previews, screen recording with audio)
-  - `papirus-icon-theme` (accent-tinted folder icons) and `win11-icon-theme` (File Explorer icon set)
-  - `greetd` (if using `neodesk-greeter` as your native Wayland login screen)
+  - `apfs-fuse` / `libfvde` (if restoring data from macOS APFS or FileVault 2 encrypted drives during onboarding or `neodesk setup --restore`; Windows BitLocker & Linux LUKS2 work out of the box via `cryptsetup`)
+  - `retroarch` + console cores (for native 1-click Console ROM execution across 43 systems)
   - `gimp` ("Edit in GIMP" action in Image Viewer)
 
 ---
 
-## Install from Source (Arch Package — Recommended)
+## Install from Source (Arch Package)
 
-Building through `makepkg` compiles the entire 21-crate Rust workspace in release mode (`lto = "thin"`) and installs all binaries, systemd units, portal files, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
+Building through `makepkg` compiles the entire 29-crate Rust workspace in release mode (`lto = "thin"`) and installs all 20 binaries, `pam_neodesk_pin.so`, systemd units, portal files, ROM MIME icons, desktop entries, PAM rules, and Polkit policies cleanly into pacman:
 
 ```sh
 git clone https://github.com/RandyNorthrup/neodesk.git
@@ -79,10 +100,17 @@ To enable the native Top Bar in `~/.config/neodesk/config.toml`, set:
 enabled = true
 ```
 
-Run the interactive **First-Run Setup Wizard** at any time with:
+Run the interactive **First-Run Setup & Cross-OS Data Restore Wizard** at any time (or jump straight to Windows/Mac/Time Machine restore):
 
 ```sh
 neodesk setup
+neodesk setup --restore
+```
+
+For rapid development & prototyping without logging out, live-swap any updated shell/bar/compat/explorer/setup binary and reload compositor config/shortcuts cleanly:
+
+```sh
+scripts/dev-live-reload.sh all
 ```
 
 ---
@@ -138,9 +166,9 @@ hl.bind("XF86AudioNext",         hl.dsp.exec_cmd("neodesk osd media-next"),     
 
 The package installs `/usr/bin/neodesk-lock` and `/etc/pam.d/neodesk-lock`. It uses Wayland `ext-session-lock-v1` directly with PAM + optional `fprintd` Touch ID verification. Lock your session via `neodesk power-menu` → **Lock**, idle timers (`idle.toml`), or `loginctl lock-session`.
 
-### Wayland Login Greeter (`neodesk-greeter` + `greetd`)
+### Silent Wayland Login Greeter (`neodesk-greeter` + `neodesk-comp --greeter --quiet` + `greetd`)
 
-To replace SDDM/GDM with NeoDesk's native frosted-glass Wayland login screen:
+To replace SDDM/GDM with NeoDesk's silent, zero-VT-flash frosted-glass Wayland login screen (supporting password, Touch ID, and optional 4-digit, 6-digit, or alphanumeric PIN):
 
 ```sh
 sudo pacman -S greetd

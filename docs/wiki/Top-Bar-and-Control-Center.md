@@ -10,7 +10,7 @@
 
 ## Bar Elements
 
-- **Left — Compositor Workspaces:** Active, occupied, and urgent indicators from `neodesk-comp` (or Hyprland); hovering any workspace pill pops a live thumbnail preview (`preview_width` configurable in `[bar]`).
+- **Left — All-Monitor Compositor Workspaces & Crisp HiDPI Hover Previews:** Every monitor's top bar lists **all workspaces** (active on this monitor highlighted prominently, workspaces displayed on other monitors shown with a subtle `.other-monitor` highlight, and parked background workspaces available in 1 click). Clicking a workspace pill swaps or activates it on that monitor; hovering any workspace pill pops a crisp `InterpType::Hyper` 2×-supersampled live thumbnail preview (including parked background workspaces captured at full HiDPI scale).
 - **Center — Clock, Calendar & Slide-Out App Menu Bar Indicator:** Opens the Clock, Calendar, Timers & Alarms flyout. When the focused application exports a menu bar (`com.canonical.AppMenu.Registrar` matched by Unix PID or native `org.neodesk.Bar.MenuBar` such as `neodesk-edit`), a discreet centered bottom hairline with a subtle glow appears on the bar.
 - **Right — Vector Status Icons, Hardware Privacy Dots & System Tray:**
   - **Privacy Indicators:** 100% event-driven Linux `inotify` amber/green dots whenever any process opens a microphone or camera (`/dev/video*`, `/dev/snd/pcmC*D*c`).
@@ -27,7 +27,7 @@
 
 Clicking open space on the top bar or invoking `neodesk bar menubar toggle` (`Super+Alt+M` under `neodesk-comp`) smoothly slides down a bar-height (`30 px`) left-aligned frosted-glass menu bar (`File  Edit  View …`) flush beneath the top bar:
 - **Zero accidental dismissal:** Clicking inside the app, clicking open space on the slide-out tray itself, picking a menu item, or pressing `Esc` never closes the tray—it stays open until you manually toggle it closed.
-- **Universal app support:** Works with XWayland/Qt/Electron apps (`com.canonical.AppMenu.Registrar`, matched reliably by Unix PID) and native Wayland apps (`org.neodesk.Bar.MenuBar`, implemented natively in `neodesk-edit` with automatic re-registration on bar restart).
+- **Universal app, Windows app & Console ROM support:** Works with XWayland/Qt/Electron apps (`com.canonical.AppMenu.Registrar`, matched reliably by Unix PID), native Wayland apps (`org.neodesk.Bar.MenuBar`, implemented in `neodesk-edit` and peers), AND every natively launched **Windows app** and **Console ROM** (`SetPidMenu` bridge in `neodesk-compat` — exposing Save/Load State, Fast Forward, Rewind, Pause, Reset, Screenshot, Video/Shader settings, and Fullscreen right inside the shared top bar tray with zero extra floating windows).
 
 ---
 
