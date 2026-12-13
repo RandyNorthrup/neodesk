@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 
+use gtk::gio;
+use gtk::gio::prelude::FileExt;
 use neodesk_core::config::ExplorerConfig;
 use neodesk_explorer_core::address::{HOME_NAME, Place, SETTINGS_NAME};
 
@@ -168,15 +170,41 @@ impl Drop for Keeper {
     }
 }
 
-/// The desktop session a run belongs to: the compositor's instance (`HYPRLAND_INSTANCE_SIGNATURE`, or else the Wayland
-/// display in its runtime folder). A run of another instance ended with that desktop session (a logout: the compositor
-/// went first, and File Explorer with it, before it could end cleanly); it did not crash.
+/// Keep only tabs that are still reachable (non-local URIs, `Home`, `Settings`, or existing local folders),
+/// adjusting `shown` to stay in range. Prevents deleted `/tmp/...` tabs from popping up error pages after a reboot.
+fn prune_missing_local_folders(places: Vec<Place>, shown: usize) -> Option<(Vec<Place>, usize)> {
+    let mut kept = Vec::with_capacity(places.len());
+    let mut next_shown = 0_usize;
+    for (idx, place) in places.into_iter().enumerate() {
+        let valid = match &place {
+            Place::Folder(uri) | Place::Search { root: uri, .. } if uri.starts_with("file://") => {
+                gio::File::for_uri(uri).path().is_none_or(|p| p.exists())
+            }
+            _ => true,
+        };
+        if valid {
+            if idx <= shown {
+                next_shown = kept.len();
+            }
+            kept.push(place);
+        }
+    }
+    if kept.is_empty() { None } else { Some((kept, next_shown)) }
+}
+
+/// The desktop session a run belongs to: the compositor's instance (`HYPRLAND_INSTANCE_SIGNATURE`, or else the
+/// current kernel boot ID + logind session ID + Wayland display in its runtime folder). A run from a previous boot
+/// or login ended with that desktop session — never mistaken for an in-session crash.
 #[must_use]
 pub fn instance() -> String {
     std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_else(|_| {
+        let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .ok()
+            .map_or_else(String::new, |s| s.trim().to_owned());
+        let session_id = std::env::var("XDG_SESSION_ID").unwrap_or_default();
         let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
         let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
-        format!("{runtime}/{display}")
+        format!("{boot_id}:{session_id}:{runtime}/{display}")
     })
 }
 
@@ -207,7 +235,8 @@ pub fn begin(state_home: &Path, instance: &str) -> Option<(Vec<Place>, usize)> {
     if let Err(err) = neodesk_core::paths::write_atomic(&last_crash, &session) {
         gtk::glib::g_warning!("neodesk-explorer", "{}: {err}", last_crash.display());
     }
-    parse(&session)
+    let (places, shown) = parse(&session)?;
+    prune_missing_local_folders(places, shown)
 }
 
 /// The process ends cleanly: the next start is not a crash's.
@@ -224,7 +253,9 @@ pub fn startup(options: &ExplorerConfig, session: &Keeper) -> (Vec<Place>, usize
             let pages: Vec<Place> = options.startup_pages.iter().filter_map(|page| place_of(page)).collect();
             if pages.is_empty() { home() } else { (pages, 0) }
         }
-        "continue" => session.last().unwrap_or_else(home),
+        "continue" => {
+            session.last().and_then(|(places, shown)| prune_missing_local_folders(places, shown)).unwrap_or_else(home)
+        }
         _ => home(),
     }
 }
@@ -368,5 +399,23 @@ mod tests {
         assert_eq!(startup(&options, &session), (vec![Place::Home, Place::Settings], 1), "the newest, not the file's");
         let fresh = Keeper::new(state.path());
         assert_eq!(startup(&options, &fresh), (vec![Place::Settings], 0), "nothing kept yet in this run: the file's");
+    }
+
+    #[test]
+    fn missing_local_folders_are_pruned_on_recovery_and_startup() {
+        let state = tempfile::tempdir().unwrap();
+        let gone_dir = tempfile::tempdir().unwrap();
+        let gone_place = Place::path(gone_dir.path());
+        drop(gone_dir);
+
+        assert_eq!(begin(state.path(), SESSION), None);
+        save(state.path(), std::slice::from_ref(&gone_place), 0);
+        // Vanished /tmp folder must not auto-open a broken crash-recovery window on startup.
+        assert_eq!(begin(state.path(), SESSION), None);
+
+        // And "continue where you left off" falls back to Home when all saved local paths vanished.
+        let keeper = Keeper::new(state.path());
+        let options = ExplorerConfig::default();
+        assert_eq!(startup(&options, &keeper), (vec![Place::Home], 0));
     }
 }

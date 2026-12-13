@@ -50,6 +50,9 @@ fn main() -> ExitCode {
         Ok(dirs) => dirs,
         Err(err) => return fail(&err.to_string()),
     };
+    // NeoDesk Shell reads theme/animations directly from config.toml; skip GTK's portal client so Dock, Wallpaper,
+    // and Launcher never stall behind `xdg-desktop-portal` startup at login.
+    gtk::disable_portals();
     // Single instance is enforced by the socket, not D-Bus.
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
     // No resources of its own: GTK's start-up would otherwise add their path to the icon theme, which throws its

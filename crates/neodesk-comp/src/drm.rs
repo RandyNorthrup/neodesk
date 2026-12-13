@@ -1619,15 +1619,16 @@ fn export_env_pairs(pairs: &[(&'static str, String)]) {
     for (k, v) in pairs {
         dbus.arg(format!("{k}={v}"));
     }
-    let _ = dbus.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-
-    let mut systemctl = Command::new("systemctl");
-    systemctl.args(["--user", "import-environment"]);
-    for (k, v) in pairs {
-        systemctl.arg(k);
-        systemctl.env(k, v);
+    let ok = dbus.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    if !ok {
+        let mut systemctl = Command::new("systemctl");
+        systemctl.args(["--user", "import-environment"]);
+        for (k, v) in pairs {
+            systemctl.arg(k);
+            systemctl.env(k, v);
+        }
+        let _ = systemctl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
-    let _ = systemctl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
@@ -1671,8 +1672,10 @@ fn start_drm_session_clients(
         }
         return child;
     }
-    let _ = crate::xwayland::start_xwayland(state);
+    // Launch resident desktop services BEFORE XWayland so the bar, wallpaper, dock, and File Explorer paint
+    // immediately in parallel instead of waiting behind XWayland bootstrap.
     start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
+    let _ = crate::xwayland::start_xwayland(state);
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
     } else if Path::new("/usr/bin/neodesk-setup").is_file() {

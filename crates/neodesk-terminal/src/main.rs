@@ -49,6 +49,8 @@ fn main() -> ExitCode {
     }
     let (cwd, command) = parse_args(&args);
 
+    // NeoDesk Terminal syncs theme/wallpaper directly from config.toml; skip portal queries for instant startup.
+    gtk::disable_portals();
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
     let provider_slot = std::rc::Rc::new(std::cell::RefCell::new(None::<gtk::CssProvider>));
     let provider_startup = std::rc::Rc::clone(&provider_slot);

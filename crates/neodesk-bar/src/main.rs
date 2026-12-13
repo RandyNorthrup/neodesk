@@ -64,6 +64,8 @@ fn feeds() -> Feeds {
 
 /// Show the bar on every monitor until SIGTERM/SIGINT, until the bar is turned off, or until the compositor goes away.
 fn serve(dirs: &XdgDirs, settings: &Config) -> u8 {
+    // The bar reads theme/settings directly from config.toml; never stall login waiting on xdg-desktop-portal.
+    gtk4::disable_portals();
     if gtk4::init().is_err() {
         log::warn("no Wayland display: the bar must run inside the graphical session");
         return EXIT_FAILED;

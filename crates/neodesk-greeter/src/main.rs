@@ -23,6 +23,8 @@ fn main() -> ExitCode {
     let cfg = GreeterConfig::load(&config_path);
     let socket = std::env::var_os("GREETD_SOCK").map(PathBuf::from);
 
+    // The greeter runs under the isolated `greeter` user without a portal daemon: disable GTK portals immediately.
+    gtk::disable_portals();
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
     let cfg_style = cfg.clone();
     app.connect_startup(move |_| {

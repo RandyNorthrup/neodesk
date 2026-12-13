@@ -176,6 +176,9 @@ fn main() -> ExitCode {
             return fail(&err.to_string());
         }
     };
+    // File Explorer IS the `org.freedesktop.impl.portal.desktop.neodesk` backend: disable GTK's own portal client
+    // before `gtk::init()` so it never deadlocks for 75 s waiting on `xdg-desktop-portal` to activate itself.
+    gtk::disable_portals();
     // Single instance is the socket's; the application id names the windows and the desktop entry.
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::NON_UNIQUE);
     glib::set_prgname(Some(APP_ID)); // its dialogs are its windows too: GTK names a window without an application by this

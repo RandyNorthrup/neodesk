@@ -16,6 +16,8 @@ fn current_username() -> String {
 }
 
 fn main() -> ExitCode {
+    // Lock screen must appear immediately with zero D-Bus portal queries.
+    gtk::disable_portals();
     if gtk::init().is_err() {
         glib::g_critical!("neodesk-lock", "GTK initialization failed");
         return ExitCode::FAILURE;
