@@ -1140,10 +1140,7 @@ fn import_windows_app_into_compat(
         working_dir: copied_exe.parent().map(Path::to_path_buf),
         is_game: plan.is_game,
         realtime_audio: plan.realtime_audio,
-        show_fps_overlay: false,
-        dpi: 96,
-        extra_desktop_entries: Vec::new(),
-        extra_icons: Vec::new(),
+        ..AppManifest::default()
     };
     fs::write(&desktop_path, render_desktop_entry(&manifest)).map_err(|err| format!("write .desktop: {err}"))?;
     save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;

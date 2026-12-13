@@ -117,7 +117,7 @@ pub const fn official_arch_emulator_pkg(system: ConsoleSystem) -> Option<&'stati
     }
 }
 
-fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
+pub(crate) fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create download directory: {err}"))?;
     }
@@ -166,7 +166,7 @@ fn fetch_github_release_assets(api_url: &str) -> Result<Vec<(String, String)>, S
     Ok(pairs)
 }
 
-fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), String> {
+pub(crate) fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), String> {
     let expected_raw = fs::read_to_string(sha512_file).map_err(|err| format!("read checksum file: {err}"))?;
     let expected = expected_raw
         .split_whitespace()
@@ -191,7 +191,7 @@ fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn extract_tar(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_tar(archive: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("create extraction dir: {err}"))?;
     let status = Command::new("tar")
         .args(["-xf"])
@@ -209,7 +209,7 @@ fn extract_tar(archive: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("create extraction dir: {err}"))?;
     let status = Command::new("unzip")
         .args(["-oq"])
@@ -227,7 +227,7 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
+pub(crate) fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
     let search_roots = [
         runners_dir(dirs).join("ge-proton"),
         dirs.home.join(".steam/root/compatibilitytools.d"),
@@ -251,7 +251,7 @@ fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
     found.pop()
 }
 
-fn find_umu_binary(dirs: &XdgDirs) -> Option<String> {
+pub(crate) fn find_umu_binary(dirs: &XdgDirs) -> Option<String> {
     if binary_in_path("umu-run") {
         return Some("umu-run".to_owned());
     }
@@ -361,7 +361,7 @@ fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
     dirs.pop()
 }
 
-fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
+pub(crate) fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
     let root = dxvk_dir(dirs);
     if let Some(existing) = find_subdir_matching(&root, "dxvk-") {
         return Ok(existing);
@@ -379,7 +379,7 @@ fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
     find_subdir_matching(&root, "dxvk-").ok_or_else(|| "graphics acceleration archive was empty".to_owned())
 }
 
-fn ensure_vkd3d_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
+pub(crate) fn ensure_vkd3d_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
     let root = vkd3d_dir(dirs);
     if let Some(existing) = find_subdir_matching(&root, "vkd3d-proton-") {
         return Ok(existing);
@@ -671,7 +671,12 @@ pub fn ensure_windows_runtime(
             progress("Preparing high-performance app engine…");
             provision_umu_launcher(dirs).ok()
         });
-        let proton = find_ge_proton_dir(dirs).or_else(|| {
+        let pinned_proton = manifest
+            .runner_version
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .and_then(|name| crate::runners::find_proton_dir_by_name(dirs, name));
+        let proton = pinned_proton.or_else(|| find_ge_proton_dir(dirs)).or_else(|| {
             if umu.is_some() {
                 progress("Downloading high-performance graphics runtime…");
                 provision_ge_proton(dirs).ok()

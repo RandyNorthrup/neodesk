@@ -127,6 +127,7 @@ const WIN_STUDIO_AUDIO: i32 = 711;
 const WIN_FPS: i32 = 712;
 
 /// Active native session whose options are served through NeoDesk's Top Bar Slide-Out Menu.
+#[allow(clippy::large_enum_variant)] // created once per launched app/ROM session
 pub enum BarMenuSession {
     /// Running native Console ROM.
     Rom {

@@ -80,7 +80,7 @@ pub const EDITORIAL_STORIES: &[EditorialStory] = &[
         subtitle: "Direct Vulkan scanout, scx_lavd gaming scheduler, Proton, and studio-grade capture in one click.",
         target_package: "steam",
         style_class: "editorial-gaming",
-        icon_names: &["steam", "lutris", "obs", "discord"],
+        icon_names: &["steam", "org.neodesk.Games", "obs", "discord"],
     },
 ];
 
@@ -478,18 +478,6 @@ pub const STOREFRONT_PROFILES: &[StorefrontProfile] = &[
         highlights: ["Seamless Proton Compatibility", "Shader Cache & VRR Ready", "Steam Input & Cloud Saves"],
         accent_rgb: (0.16, 0.42, 0.68),
         reviews: REVIEWS_STEAM,
-    },
-    StorefrontProfile {
-        package: "lutris",
-        oem_icon: "lutris",
-        developer: "Lutris Contributors",
-        rating_tenths: 48,
-        rating_count: "17.9K",
-        age_rating: "12+",
-        description: "Unify your entire PC and retro game library across GOG, Epic, Battle.net, EA, Ubisoft, and emulators with automated community install recipes and per-game Wine/Vulkan tuning.",
-        highlights: ["Unified Multi-Store Library", "Automated Game Installers", "Per-Game Vulkan & MangoHud"],
-        accent_rgb: (0.90, 0.60, 0.16),
-        reviews: REVIEWS_GENERAL,
     },
     StorefrontProfile {
         package: "mgba-qt",

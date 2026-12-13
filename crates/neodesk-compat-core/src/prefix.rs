@@ -46,32 +46,50 @@ const fn default_dpi() -> u32 {
     96
 }
 
-/// Persistent metadata for one installed Windows application (`manifest.toml`).
+const fn default_true() -> bool {
+    true
+}
+
+fn default_upscaler() -> String {
+    "auto".to_owned()
+}
+
+/// Persistent metadata for one installed Windows/Linux game or application (`manifest.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // flat TOML manifest fields matching per-game tuning options
 pub struct AppManifest {
     /// Sanitized lowercase identifier (`[a-z0-9-]`), used as directory name and `StartupWMClass`.
     pub app_id: String,
-    /// Human-readable application name shown in Launcher / All Applications.
+    /// Human-readable application name shown in Launcher / Games Hub.
     pub name: String,
-    /// Relative, Unix, or Windows path to the primary `.exe`.
+    /// Relative, Unix, or Windows path to the primary executable.
     pub executable: String,
     /// Optional command-line arguments passed when launching the executable.
     #[serde(default)]
     pub args: Vec<String>,
     /// Runtime engine (`wine11` or `ge-proton`).
     pub engine: WindowsEngine,
+    /// Optional pinned runner version tag (e.g. `"GE-Proton10-32"`); `None` uses the latest managed runner.
+    #[serde(default)]
+    pub runner_version: Option<String>,
     /// Graphics driver (`wayland` default, per-app `x11` opt-out).
     #[serde(default)]
     pub driver: GraphicsDriver,
     /// Explicit DLL overrides (`name -> mode`, e.g. `"winemenubuilder.exe" -> ""` to disable).
     #[serde(default)]
     pub dll_overrides: BTreeMap<String, String>,
+    /// Custom per-game environment variables applied on launch.
+    #[serde(default)]
+    pub extra_env: BTreeMap<String, String>,
     /// Generated `.desktop` file path tracked for clean 1-click uninstall.
     #[serde(default)]
     pub desktop_entry: Option<PathBuf>,
     /// Extracted PNG/ICO icon path tracked for clean 1-click uninstall.
     #[serde(default)]
     pub icon_path: Option<PathBuf>,
+    /// Cover or banner image path shown in the NeoDesk Games Hub.
+    #[serde(default)]
+    pub cover_path: Option<PathBuf>,
     /// Optional unified game database ID (`GAMEID`) passed silently when launching via `umu-run`.
     #[serde(default)]
     pub umu_id: Option<String>,
@@ -84,12 +102,66 @@ pub struct AppManifest {
     /// Whether this app should appear in the Games library and auto-engage Game Mode.
     #[serde(default)]
     pub is_game: bool,
+    /// True when the entry executes a native Linux game binary directly (no Windows runtime).
+    #[serde(default)]
+    pub is_native_linux: bool,
+    /// Origin label (e.g. `"script"`, `"epic"`, `"gog"`, `"local"`, `"linux"`, `"lutris-import"`).
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Pinned to the Favorites view in NeoDesk Games.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Accumulated recorded play time in seconds.
+    #[serde(default)]
+    pub playtime_secs: u64,
+    /// Unix epoch timestamp of last launch.
+    #[serde(default)]
+    pub last_played_epoch: u64,
     /// Enable sub-5 ms low-latency studio audio scheduling (`PIPEWIRE_LATENCY=128/48000`).
     #[serde(default)]
     pub realtime_audio: bool,
     /// Show performance telemetry HUD (`MangoHud`) on launch.
     #[serde(default)]
     pub show_fps_overlay: bool,
+    /// Enable DXVK (DirectX 8/9/10/11 → Vulkan).
+    #[serde(default = "default_true")]
+    pub enable_dxvk: bool,
+    /// Enable VKD3D-Proton (DirectX 12 → Vulkan).
+    #[serde(default = "default_true")]
+    pub enable_vkd3d: bool,
+    /// Enable DXVK-NVAPI (DLSS / Reflex on NVIDIA GPUs).
+    #[serde(default)]
+    pub enable_dxvk_nvapi: bool,
+    /// Enable Linux kernel `/dev/ntsync` when available.
+    #[serde(default = "default_true")]
+    pub enable_ntsync: bool,
+    /// Enable Wine Esync fallback.
+    #[serde(default = "default_true")]
+    pub enable_esync: bool,
+    /// Enable Wine Fsync fallback.
+    #[serde(default = "default_true")]
+    pub enable_fsync: bool,
+    /// Automatically engage NeoDesk Game Mode (`gamemoderun` + `scx_lavd` + compositor Game Mode).
+    #[serde(default = "default_true")]
+    pub enable_gamemode: bool,
+    /// Wrap game execution inside `gamescope` microcompositor.
+    #[serde(default)]
+    pub gamescope_enabled: bool,
+    /// Gamescope output width (`0` = native display width).
+    #[serde(default)]
+    pub gamescope_width: u32,
+    /// Gamescope output height (`0` = native display height).
+    #[serde(default)]
+    pub gamescope_height: u32,
+    /// Gamescope FPS limiter (`0` = uncapped).
+    #[serde(default)]
+    pub gamescope_fps_limit: u32,
+    /// Gamescope upscaler filter (`"auto"`, `"fsr"`, `"nis"`, `"integer"`, `"pixel"`).
+    #[serde(default = "default_upscaler")]
+    pub gamescope_upscaler: String,
+    /// Enable Gamescope HDR output passthrough.
+    #[serde(default)]
+    pub gamescope_hdr: bool,
     /// Configured Win32 `LogPixels` DPI (`96` = 100%, `120` = 125%, `144` = 150%, `192` = 200%).
     #[serde(default = "default_dpi")]
     pub dpi: u32,
@@ -99,6 +171,52 @@ pub struct AppManifest {
     /// Additional extracted icons created by multi-app installers (cleaned up atomically).
     #[serde(default)]
     pub extra_icons: Vec<PathBuf>,
+}
+
+impl Default for AppManifest {
+    fn default() -> Self {
+        Self {
+            app_id: String::new(),
+            name: String::new(),
+            executable: String::new(),
+            args: Vec::new(),
+            engine: WindowsEngine::Wine11,
+            runner_version: None,
+            driver: GraphicsDriver::Wayland,
+            dll_overrides: BTreeMap::new(),
+            extra_env: BTreeMap::new(),
+            desktop_entry: None,
+            icon_path: None,
+            cover_path: None,
+            umu_id: None,
+            runtime_verbs: Vec::new(),
+            working_dir: None,
+            is_game: false,
+            is_native_linux: false,
+            source: None,
+            favorite: false,
+            playtime_secs: 0,
+            last_played_epoch: 0,
+            realtime_audio: false,
+            show_fps_overlay: false,
+            enable_dxvk: true,
+            enable_vkd3d: true,
+            enable_dxvk_nvapi: false,
+            enable_ntsync: true,
+            enable_esync: true,
+            enable_fsync: true,
+            enable_gamemode: true,
+            gamescope_enabled: false,
+            gamescope_width: 0,
+            gamescope_height: 0,
+            gamescope_fps_limit: 0,
+            gamescope_upscaler: default_upscaler(),
+            gamescope_hdr: false,
+            dpi: default_dpi(),
+            extra_desktop_entries: Vec::new(),
+            extra_icons: Vec::new(),
+        }
+    }
 }
 
 /// Application shortcut discovered inside an isolated Windows prefix after an installer finishes.
@@ -277,11 +395,35 @@ pub fn build_launch_env_with_system(
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
     env.insert("WINEDLLOVERRIDES".to_owned(), override_spec);
 
-    if has_ntsync {
+    if has_ntsync && manifest.enable_ntsync {
         env.insert("WINE_NTSYNC".to_owned(), "1".to_owned());
         env.insert("PROTON_USE_NTSYNC".to_owned(), "1".to_owned());
     } else {
-        env.insert("WINEFSYNC".to_owned(), "1".to_owned());
+        if manifest.enable_fsync {
+            env.insert("WINEFSYNC".to_owned(), "1".to_owned());
+        } else {
+            env.insert("WINEFSYNC".to_owned(), "0".to_owned());
+            env.insert("PROTON_NO_FSYNC".to_owned(), "1".to_owned());
+        }
+        if manifest.enable_esync {
+            env.insert("WINEESYNC".to_owned(), "1".to_owned());
+        } else {
+            env.insert("WINEESYNC".to_owned(), "0".to_owned());
+            env.insert("PROTON_NO_ESYNC".to_owned(), "1".to_owned());
+        }
+    }
+    if !manifest.enable_dxvk {
+        env.insert("PROTON_USE_WINED3D".to_owned(), "1".to_owned());
+    }
+    if !manifest.enable_vkd3d {
+        env.insert("PROTON_NO_D3D12".to_owned(), "1".to_owned());
+    }
+    if manifest.enable_dxvk_nvapi {
+        env.insert("PROTON_ENABLE_NVAPI".to_owned(), "1".to_owned());
+        env.insert("DXVK_ENABLE_NVAPI".to_owned(), "1".to_owned());
+    }
+    if manifest.show_fps_overlay {
+        env.insert("MANGOHUD".to_owned(), "1".to_owned());
     }
     if manifest.driver == GraphicsDriver::Wayland {
         env.insert("DISPLAY".to_owned(), String::new());
@@ -301,7 +443,46 @@ pub fn build_launch_env_with_system(
     env.insert("WINEDEBUG".to_owned(), "-all".to_owned());
     env.insert("DXVK_LOG_LEVEL".to_owned(), "none".to_owned());
     env.insert("VKD3D_DEBUG".to_owned(), "none".to_owned());
+    // Apply per-game custom environment overrides last so user/script tweaks always win.
+    for (k, v) in &manifest.extra_env {
+        let key = k.trim();
+        if !key.is_empty() && !key.contains('=') && !key.contains('\0') {
+            env.insert(key.to_owned(), v.clone());
+        }
+    }
     env
+}
+
+/// Build `gamescope` wrapper arguments for `manifest` when Gamescope scaling is enabled.
+#[must_use]
+pub fn build_gamescope_args(manifest: &AppManifest) -> Vec<String> {
+    if !manifest.gamescope_enabled {
+        return Vec::new();
+    }
+    let mut args = Vec::new();
+    if manifest.gamescope_width > 0 && manifest.gamescope_height > 0 {
+        args.push("-W".to_owned());
+        args.push(manifest.gamescope_width.to_string());
+        args.push("-H".to_owned());
+        args.push(manifest.gamescope_height.to_string());
+    }
+    if manifest.gamescope_fps_limit > 0 {
+        args.push("-r".to_owned());
+        args.push(manifest.gamescope_fps_limit.to_string());
+    }
+    match manifest.gamescope_upscaler.trim().to_ascii_lowercase().as_str() {
+        "fsr" | "nis" | "integer" | "pixel" => {
+            args.push("-F".to_owned());
+            args.push(manifest.gamescope_upscaler.trim().to_ascii_lowercase());
+        }
+        _ => {}
+    }
+    if manifest.gamescope_hdr {
+        args.push("--hdr-enabled".to_owned());
+    }
+    args.push("-f".to_owned());
+    args.push("--".to_owned());
+    args
 }
 
 /// RGB triple (`0..=255`) used to sync NeoDesk's active glass palette into Win32 `Control Panel\Colors`.
@@ -680,21 +861,9 @@ mod tests {
             app_id: app_id.to_owned(),
             name: name.to_owned(),
             executable: exe.to_owned(),
-            args: Vec::new(),
             engine,
             driver: GraphicsDriver::Wayland,
-            dll_overrides: BTreeMap::new(),
-            desktop_entry: None,
-            icon_path: None,
-            umu_id: None,
-            runtime_verbs: Vec::new(),
-            working_dir: None,
-            is_game: false,
-            realtime_audio: false,
-            show_fps_overlay: false,
-            dpi: 96,
-            extra_desktop_entries: Vec::new(),
-            extra_icons: Vec::new(),
+            ..AppManifest::default()
         }
     }
 

@@ -10,7 +10,10 @@
 //! renders the full Apps, Games, Launchers, and Optional Console Firmware Hub.
 
 pub mod barmenu;
+pub mod hub;
 pub mod provision;
+pub mod runners;
+pub mod script_runner;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
@@ -24,10 +27,10 @@ pub use neodesk_compat_core::ops::{
 };
 use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{
-    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_launch_env, discover_installed_shortcuts,
-    ensure_isolated_library_link, kernel_has_ntsync, load_manifest, prefix_dir, render_desktop_entry,
-    render_registry_patch_with_dpi, repair_environment, sanitize_app_id, save_manifest, sync_user_folder_links,
-    uninstall_app,
+    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_gamescope_args, build_launch_env,
+    discover_installed_shortcuts, ensure_isolated_library_link, kernel_has_ntsync, load_manifest, prefix_dir,
+    render_desktop_entry, render_registry_patch_with_dpi, repair_environment, sanitize_app_id, save_manifest,
+    sync_user_folder_links, uninstall_app,
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
@@ -40,7 +43,7 @@ fn binary_in_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
 }
 
-fn active_palette(dirs: &XdgDirs) -> Option<Win32Palette> {
+pub(crate) fn active_palette(dirs: &XdgDirs) -> Option<Win32Palette> {
     config::load(&dirs.config_file())
         .ok()
         .and_then(|cfg| theme_model::builtin(&cfg.appearance.theme).ok())
@@ -91,7 +94,7 @@ fn write_icon_as_png(icon: &pe::ExtractedIcon, out_path: &Path, max_size: Option
     final_pixbuf.savev(out_path, "png", &[]).map_err(|err| format!("encode png icon: {err}"))
 }
 
-fn write_extracted_icon(dirs: &XdgDirs, app_id: &str, icon: &pe::ExtractedIcon) -> Result<PathBuf, String> {
+pub(crate) fn write_extracted_icon(dirs: &XdgDirs, app_id: &str, icon: &pe::ExtractedIcon) -> Result<PathBuf, String> {
     let icon_dir = dirs.data_home.join("icons").join("hicolor").join("256x256").join("apps");
     fs::create_dir_all(&icon_dir).map_err(|err| format!("create icon dir: {err}"))?;
     let dest = icon_dir.join(format!("neodesk-win-{app_id}.png"));
@@ -166,10 +169,7 @@ pub fn install_windows_app(
         working_dir: Some(app_bin_dir),
         is_game,
         realtime_audio,
-        show_fps_overlay: false,
-        dpi: 96,
-        extra_desktop_entries: Vec::new(),
-        extra_icons: Vec::new(),
+        ..AppManifest::default()
     };
 
     fs::write(&desktop_path, render_desktop_entry(&manifest)).map_err(|err| format!("write .desktop: {err}"))?;
@@ -244,10 +244,7 @@ pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Resu
         working_dir,
         is_game: plan.is_game,
         realtime_audio: plan.realtime_audio,
-        show_fps_overlay: false,
-        dpi: 96,
-        extra_desktop_entries: Vec::new(),
-        extra_icons: Vec::new(),
+        ..AppManifest::default()
     };
     save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
     Ok(manifest)
@@ -267,7 +264,7 @@ pub fn pin_windows_app(dirs: &XdgDirs, manifest: &mut AppManifest) -> Result<Pat
     Ok(desktop_path)
 }
 
-fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
+pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
     let launch_env = build_launch_env(manifest, pfx, kernel_has_ntsync());
     let mut env: HashMap<String, String> = std::env::vars().collect();
     for (k, v) in launch_env {
@@ -348,9 +345,50 @@ fn prefix_needs_headless_boot(pfx: &Path) -> bool {
     }
 }
 
-/// Spawn a managed Windows app as a tracked child process, automatically provisioning any missing
-/// runtime engine (`GE-Proton` / `umu-run` / `wine`), DirectX Vulkan translation DLLs, and required
-/// runtime components while reporting plain-English status updates to `progress`.
+fn spawn_native_linux_child(manifest: &AppManifest) -> Result<Child, String> {
+    let mut env: HashMap<String, String> = std::env::vars().collect();
+    if manifest.show_fps_overlay {
+        env.insert("MANGOHUD".to_owned(), "1".to_owned());
+    }
+    for (k, v) in &manifest.extra_env {
+        if !k.trim().is_empty() {
+            env.insert(k.clone(), v.clone());
+        }
+    }
+    let mut argv = Vec::new();
+    if manifest.is_game && manifest.enable_gamemode && binary_in_path("gamemoderun") {
+        argv.push("gamemoderun".to_owned());
+    }
+    if manifest.gamescope_enabled && binary_in_path("gamescope") {
+        argv.push("gamescope".to_owned());
+        argv.extend(build_gamescope_args(manifest));
+    }
+    if manifest.show_fps_overlay && binary_in_path("mangohud") {
+        argv.push("mangohud".to_owned());
+    }
+    argv.push(manifest.executable.clone());
+    argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
+    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
+    let mut cmd = Command::new(prog);
+    cmd.args(rest).env_clear().envs(&env);
+    if let Some(wd) = &manifest.working_dir
+        && wd.is_dir()
+    {
+        cmd.current_dir(wd);
+    }
+    if manifest.is_game && manifest.enable_gamemode {
+        set_compositor_game_mode(true);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("could not start {}: {err}", manifest.name))
+}
+
+/// Spawn a managed Windows app or native Linux game as a tracked child process, automatically
+/// provisioning any missing runtime engine (`GE-Proton` / `umu-run` / `wine`), DirectX Vulkan
+/// translation DLLs, and required runtime components while reporting plain-English status updates.
 ///
 /// # Errors
 /// Returns a descriptive error string if the runtime cannot be provisioned or spawning fails.
@@ -359,14 +397,25 @@ pub fn spawn_windows_child_with_progress(
     manifest: &AppManifest,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Child, String> {
+    if manifest.is_native_linux {
+        return spawn_native_linux_child(manifest);
+    }
     let pfx = prefix_dir(dirs, &manifest.app_id);
+
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
     sync_user_folder_links(&pfx, &dirs.home);
     let mut env = build_windows_env(manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, manifest, progress)?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
-    provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, progress);
+    let mut verbs = manifest.runtime_verbs.clone();
+    if manifest.is_game && manifest.enable_dxvk && !verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")) {
+        verbs.push("dxvk".to_owned());
+    }
+    if manifest.is_game && manifest.enable_vkd3d && !verbs.iter().any(|v| v.eq_ignore_ascii_case("vkd3d")) {
+        verbs.push("vkd3d".to_owned());
+    }
+    provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
     if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
     }
@@ -375,29 +424,42 @@ pub fn spawn_windows_child_with_progress(
     let is_msi = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
     let is_batch = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
 
-    let mut cmd = if manifest.show_fps_overlay && binary_in_path("mangohud") {
-        let mut c = Command::new("mangohud");
-        c.arg(&runner.program);
-        c
-    } else {
-        Command::new(&runner.program)
-    };
-    if is_msi {
-        cmd.args(["msiexec", "/i"]).arg(unix_to_wine_path(&manifest.executable));
-    } else if is_batch {
-        cmd.args(["cmd", "/c"]).arg(unix_to_wine_path(&manifest.executable));
-    } else {
-        cmd.arg(&manifest.executable);
+    let mut argv = Vec::new();
+    if manifest.is_game && manifest.enable_gamemode && binary_in_path("gamemoderun") {
+        argv.push("gamemoderun".to_owned());
     }
+    if manifest.gamescope_enabled && binary_in_path("gamescope") {
+        argv.push("gamescope".to_owned());
+        argv.extend(build_gamescope_args(manifest));
+    }
+    if manifest.show_fps_overlay && binary_in_path("mangohud") {
+        argv.push("mangohud".to_owned());
+    }
+    argv.push(runner.program);
+    if is_msi {
+        argv.push("msiexec".to_owned());
+        argv.push("/i".to_owned());
+        argv.push(unix_to_wine_path(&manifest.executable));
+    } else if is_batch {
+        argv.push("cmd".to_owned());
+        argv.push("/c".to_owned());
+        argv.push(unix_to_wine_path(&manifest.executable));
+    } else {
+        argv.push(manifest.executable.clone());
+    }
+    argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
+
+    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
+    let mut cmd = Command::new(prog);
     // Use env_clear() + envs(&env) so explicitly removed keys (such as DISPLAY when running on
     // native Wayland) are never silently inherited from the parent desktop session.
-    cmd.args(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0'))).env_clear().envs(&env);
+    cmd.args(rest).env_clear().envs(&env);
     if let Some(wd) = &manifest.working_dir
         && wd.is_dir()
     {
         cmd.current_dir(wd);
     }
-    if manifest.is_game {
+    if manifest.is_game && manifest.enable_gamemode {
         set_compositor_game_mode(true);
     }
     cmd.stdin(Stdio::null())
@@ -659,7 +721,12 @@ pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path, max_size: Option<
     write_icon_as_png(&icon, out_path, max_size)
 }
 
-fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>, is_umu: bool, progress: &mut dyn FnMut(&str)) {
+pub(crate) fn sync_registry_if_needed(
+    pfx: &Path,
+    env: &HashMap<String, String>,
+    is_umu: bool,
+    progress: &mut dyn FnMut(&str),
+) {
     let headless = headless_wine_env(env);
     if !is_umu && prefix_needs_headless_boot(pfx) {
         progress("Preparing application environment…");
@@ -738,6 +805,104 @@ pub fn uninstall_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), Strin
         return Err(format!("unknown Windows app '{app_id}'"));
     }
     uninstall_app(&pfx).map_err(|err| format!("uninstall '{app_id}' failed: {err}"))
+}
+
+/// Add a locally installed PC (Windows `.exe`) or native Linux game directly into NeoDesk Games.
+///
+/// # Errors
+/// Returns a descriptive error if the name is empty, the executable does not exist, or saving fails.
+pub fn add_local_game(
+    dirs: &XdgDirs,
+    name: &str,
+    executable: &Path,
+    is_native_linux: bool,
+) -> Result<AppManifest, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("game name cannot be empty".to_owned());
+    }
+    if !executable.is_file() {
+        return Err(format!("executable not found: {}", executable.display()));
+    }
+    let app_id = sanitize_app_id(clean);
+    let pfx_root = prefix_dir(dirs, &app_id);
+    fs::create_dir_all(&pfx_root).map_err(|err| format!("create game entry dir: {err}"))?;
+    if !is_native_linux {
+        ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated library: {err}"))?;
+        sync_user_folder_links(&pfx_root, &dirs.home);
+        let reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, active_palette(dirs), 96);
+        fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    }
+    let icon_path = if !is_native_linux
+        && let Ok(pe_info) = pe::inspect_path(executable)
+        && let Some(icon) = pe_info.best_icon
+    {
+        write_extracted_icon(dirs, &app_id, &icon).ok()
+    } else {
+        None
+    };
+    let apps_dir = dirs.data_home.join("applications");
+    let _ = fs::create_dir_all(&apps_dir);
+    let desktop_path = apps_dir.join(format!("neodesk-win-{app_id}.desktop"));
+    let manifest = AppManifest {
+        app_id,
+        name: clean.to_owned(),
+        executable: executable.to_string_lossy().into_owned(),
+        engine: if is_native_linux { WindowsEngine::Wine11 } else { WindowsEngine::GeProton },
+        driver: GraphicsDriver::Wayland,
+        desktop_entry: Some(desktop_path.clone()),
+        icon_path,
+        working_dir: executable.parent().map(Path::to_path_buf),
+        is_game: true,
+        is_native_linux,
+        source: Some(if is_native_linux { "linux" } else { "local" }.to_owned()),
+        ..AppManifest::default()
+    };
+    let _ = fs::write(&desktop_path, render_desktop_entry(&manifest));
+    save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+    Ok(manifest)
+}
+
+/// Toggle favorite flag for a NeoDesk-managed game or app.
+///
+/// # Errors
+/// Returns an error if the manifest cannot be loaded or saved.
+pub fn toggle_game_favorite(dirs: &XdgDirs, app_id: &str) -> Result<bool, String> {
+    let pfx = prefix_dir(dirs, app_id);
+    let mut manifest = load_manifest(&pfx).map_err(|err| format!("load game '{app_id}': {err}"))?;
+    manifest.favorite = !manifest.favorite;
+    save_manifest(&pfx, &manifest).map_err(|err| format!("save game '{app_id}': {err}"))?;
+    Ok(manifest.favorite)
+}
+
+/// Install one on-demand Windows runtime component (`vcrun2022`, `d3dcompiler_47`, `dotnet48`,
+/// `corefonts`, `dxvk`, `vkd3d`, etc.) into an installed game's isolated prefix.
+///
+/// # Errors
+/// Returns an error if the app prefix does not exist or runtime provisioning fails.
+pub fn install_runtime_component_for_app(
+    dirs: &XdgDirs,
+    app_id: &str,
+    verb: &str,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    let pfx = prefix_dir(dirs, app_id);
+    let mut manifest = load_manifest(&pfx).map_err(|err| format!("load game '{app_id}': {err}"))?;
+    let mut env = build_windows_env(&manifest, &pfx);
+    let runner = provision::ensure_windows_runtime(dirs, &manifest, progress)?;
+    env.extend(runner.extra_env);
+    sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
+    let clean = verb.trim().to_owned();
+    if clean.is_empty() {
+        return Err("runtime component name cannot be empty".to_owned());
+    }
+    let _ = fs::remove_file(pfx.join(".verbs-applied"));
+    provision::apply_runtime_components(dirs, &pfx, std::slice::from_ref(&clean), &env, progress);
+    if !manifest.runtime_verbs.contains(&clean) {
+        manifest.runtime_verbs.push(clean);
+        let _ = save_manifest(&pfx, &manifest);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -120,13 +120,13 @@ impl GamingPage {
                         "Enables variable refresh rate, direct scanout, pauses live wallpapers, and switches idle empty screens to zero-CPU black",
                     ),
                     action(
-                        "Open Apps, Games & Consoles Hub",
+                        "Open NeoDesk Games Hub",
                         get(|| {
                             let argv = vec!["neodesk-compat".to_owned()];
                             launching::spawn::<std::hash::RandomState>(&argv, None).map_err(failed)?;
                             Ok(None)
                         }),
-                        "Manage Windows apps, Steam/Heroic/Lutris/Bottles games, all launchers, and console firmware",
+                        "Unified PC & console library, community install scripts, storefronts, runners, and console firmware",
                         false,
                     ),
                 ],

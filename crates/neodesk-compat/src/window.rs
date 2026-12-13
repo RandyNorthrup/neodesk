@@ -14,19 +14,19 @@ use gtk::{gdk, gio, glib};
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::pe::{BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{GraphicsDriver, WindowsEngine};
-use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec, LauncherCategory, SupportTier};
+use neodesk_compat_core::recipes::SupportTier;
 use neodesk_compat_core::rom::{
     self, CONSOLE_SYSTEMS, ConsoleSystemSpec, FirmwareRequirement, FirmwareStatus, RomInspection,
 };
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, helper, launching};
+use neodesk_core::{config, launching};
 
 use crate::barmenu::{self, BarMenuSession};
 use crate::{
-    FileInspection, capability_badges, discover_games, inspect_file, install_windows_app, list_installed_apps,
-    prepare_portable_app, repair_installed_app, run_installer_and_register_with_progress,
-    spawn_rom_child_with_progress, spawn_windows_child, spawn_windows_child_with_progress, uninstall_installed_app,
+    FileInspection, capability_badges, inspect_file, install_windows_app, prepare_portable_app,
+    run_installer_and_register_with_progress, spawn_rom_child_with_progress, spawn_windows_child,
+    spawn_windows_child_with_progress,
 };
 
 const WINDOW_WIDTH: i32 = 720;
@@ -154,7 +154,7 @@ window.neodesk-compat-win stackswitcher > button:checked {
   border-color: rgba(224, 191, 184, 0.48);
   color: #fff2ee;
 }
-window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton) {
+window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton):not(.hub-nav-btn):not(.minimize):not(.maximize):not(.close) {
   background: rgba(255, 255, 255, 0.07);
   color: #f3dfd9;
   border: 1px solid rgba(224, 191, 184, 0.22);
@@ -162,31 +162,26 @@ window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.t
   padding: 6px 14px;
   box-shadow: none;
 }
-window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton):hover {
+window.neodesk-compat-win button:not(.compat-primary):not(.compat-danger):not(.titlebutton):not(.hub-nav-btn):not(.minimize):not(.maximize):not(.close):hover {
   background: rgba(224, 191, 184, 0.16);
+}
+window.neodesk-compat-win menubutton.compat-primary > button {
+  background: linear-gradient(135deg, #c97d88, #9c5360);
+  color: #ffffff;
+  border: 1px solid rgba(224, 191, 184, 0.35);
+  border-radius: 10px;
+  padding: 7px 16px;
+  font-weight: 700;
+  box-shadow: none;
 }
 "
 );
 
-const fn engine_label(engine: WindowsEngine) -> &'static str {
-    match engine {
-        WindowsEngine::Wine11 => "Standard Desktop",
-        WindowsEngine::GeProton => "High-Performance Gaming",
-    }
-}
-
-const fn driver_label(driver: GraphicsDriver) -> &'static str {
-    match driver {
-        GraphicsDriver::Wayland => "Direct Render",
-        GraphicsDriver::X11 => "Legacy Display Mode",
-    }
-}
-
 fn load_theme_css(dirs: &XdgDirs) {
+    let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
     let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "rose-gold".to_owned(), |c| c.appearance.theme);
-    let themed_css = theme_model::builtin(&theme_name)
-        .and_then(|theme| recolour::recolour(CSS, &theme))
-        .unwrap_or_else(|_| CSS.to_owned());
+    let themed_css =
+        theme_model::builtin(&theme_name).and_then(|theme| recolour::recolour(&combined, &theme)).unwrap_or(combined);
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&themed_css);
     if let Some(display) = gdk::Display::default() {
@@ -197,21 +192,23 @@ fn load_theme_css(dirs: &XdgDirs) {
 /// Entry mode when opening `neodesk-compat`.
 #[derive(Debug, Clone)]
 pub enum OpenMode {
-    /// Open the full frosted-glass Apps, Games, Launchers, and Console Systems Hub.
+    /// Open the full frosted-glass NeoDesk Games Hub (replaces external Lutris).
     Hub,
     /// Seamless 1-click native Windows / Console ROM execution (runs immediately with Slide-Down Option Menu!).
     NativeOpen(PathBuf),
     /// Open the interactive Installer / Advanced Options card explicitly (`--configure <FILE>`).
     Configure(PathBuf),
-    /// Launch an already-installed Windows app with the Slide-Down Option Menu (`--launch <APP_ID>`).
+    /// Launch an already-installed Windows/Linux game or app with the Slide-Down Option Menu (`--launch <APP_ID>`).
     LaunchInstalled(String),
+    /// Execute a local `.yml` / `.yaml` / `.json` game installer script (`--install-script <FILE>`).
+    RunScript(PathBuf),
 }
 
 /// Dispatch the appropriate native window or Slide-Down Option Menu for `mode`.
 pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
     load_theme_css(&dirs);
     match mode {
-        OpenMode::Hub => open_hub_window(app, &dirs),
+        OpenMode::Hub => crate::hub::open_games_hub_window(app, &dirs),
         OpenMode::Configure(path) => open_configure_window(app, dirs, &path),
         OpenMode::LaunchInstalled(app_id) => {
             let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, &app_id);
@@ -221,6 +218,11 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
             }
         }
         OpenMode::NativeOpen(path) => handle_native_open(app, dirs, &path),
+        OpenMode::RunScript(path) => {
+            let parent = gtk::ApplicationWindow::builder().application(app).build();
+            crate::hub::open_script_file_install(app, &parent, &dirs, &path, None);
+            parent.close();
+        }
     }
 }
 
@@ -813,23 +815,6 @@ fn open_configure_window(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
     window.present();
 }
 
-fn open_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
-    let window = gtk::ApplicationWindow::builder()
-        .application(app)
-        .title("NeoDesk Apps, Games & Consoles")
-        .default_width(WINDOW_WIDTH)
-        .default_height(WINDOW_HEIGHT)
-        .css_classes(["neodesk-compat-win"])
-        .build();
-
-    let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
-    root.append(&build_header("Apps, Games & Console Systems"));
-    root.append(&build_manager_view(app, &window, dirs));
-
-    window.set_child(Some(&root));
-    window.present();
-}
-
 fn build_header(title: &str) -> gtk::Box {
     let header =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-header"]).build();
@@ -999,339 +984,7 @@ fn build_installer_view(
     container
 }
 
-fn build_manager_view(app: &gtk::Application, window: &gtk::ApplicationWindow, dirs: &XdgDirs) -> gtk::Box {
-    let outer = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(10)
-        .margin_start(22)
-        .margin_end(22)
-        .margin_bottom(22)
-        .vexpand(true)
-        .build();
-
-    let top_bar = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
-    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).vexpand(true).build();
-    let switcher = gtk::StackSwitcher::builder().stack(&stack).halign(gtk::Align::Start).hexpand(true).build();
-
-    let open_btn = gtk::Button::builder().label("Open App or ROM…").css_classes(["compat-primary"]).build();
-    let app_open = app.clone();
-    let win_open = window.clone();
-    let dirs_open = dirs.clone();
-    open_btn.connect_clicked(move |_| {
-        let dialog = gtk::FileDialog::builder().title("Open Windows App, Installer, or Console ROM").build();
-        let a = app_open.clone();
-        let d = dirs_open.clone();
-        dialog.open(Some(&win_open), gio::Cancellable::NONE, move |res| {
-            if let Ok(file) = res
-                && let Some(path) = file.path()
-            {
-                handle_native_open(&a, d.clone(), &path);
-            }
-        });
-    });
-
-    stack.add_titled(&build_apps_tab(app, dirs), Some("apps"), "Applications");
-    stack.add_titled(&build_games_tab(app, dirs), Some("games"), "Games");
-    stack.add_titled(&build_launchers_tab(app, dirs), Some("launchers"), "Launchers");
-    stack.add_titled(&build_systems_firmware_tab(window, dirs), Some("systems"), "Consoles & Firmware");
-
-    top_bar.append(&switcher);
-    top_bar.append(&open_btn);
-    outer.append(&top_bar);
-    outer.append(&stack);
-    outer
-}
-
-fn build_apps_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledWindow {
-    let apps_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    let installed = list_installed_apps(dirs);
-    if installed.is_empty() {
-        apps_box.append(
-            &gtk::Label::builder()
-                .label("No installed apps yet. Double-click any Windows app, installer, or console ROM in File Explorer to run it natively.")
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
-    } else {
-        for item in installed {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .spacing(10)
-                .css_classes(["compat-card"])
-                .build();
-            let icon = item.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
-                || gtk::Image::builder().icon_name("application-x-executable").pixel_size(32).build(),
-                |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).build(),
-            );
-            row.append(&icon);
-
-            let info_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-            info_col.append(&gtk::Label::builder().label(&item.name).halign(gtk::Align::Start).build());
-            info_col.append(
-                &gtk::Label::builder()
-                    .label(format!("{} • {}", engine_label(item.engine), driver_label(item.driver)))
-                    .halign(gtk::Align::Start)
-                    .css_classes(["compat-subtitle"])
-                    .build(),
-            );
-            row.append(&info_col);
-
-            let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
-            let app_ref = app.clone();
-            let launch_dirs = dirs.clone();
-            let manifest_clone = item.clone();
-            launch_btn.connect_clicked(move |_| {
-                if let Ok(child) = spawn_windows_child(&launch_dirs, &manifest_clone) {
-                    barmenu::attach_to_bar_menu(
-                        &app_ref,
-                        &launch_dirs,
-                        BarMenuSession::Windows { manifest: manifest_clone.clone(), child },
-                    );
-                }
-            });
-
-            let repair_btn = gtk::Button::builder()
-                .label("Repair")
-                .tooltip_text("Rebuilds the app runtime while keeping your saved data and games untouched")
-                .build();
-            let repair_dirs = dirs.clone();
-            let repair_app_id = item.app_id.clone();
-            repair_btn.connect_clicked(move |btn| {
-                if repair_installed_app(&repair_dirs, &repair_app_id).is_ok() {
-                    btn.set_label("Repaired");
-                    btn.set_sensitive(false);
-                }
-            });
-
-            let remove_btn = gtk::Button::builder().label("Uninstall").css_classes(["compat-danger"]).build();
-            let rem_dirs = dirs.clone();
-            let rem_id = item.app_id.clone();
-            let row_ref = row.clone();
-            remove_btn.connect_clicked(move |_| {
-                if uninstall_installed_app(&rem_dirs, &rem_id).is_ok() {
-                    row_ref.set_visible(false);
-                }
-            });
-
-            row.append(&launch_btn);
-            row.append(&repair_btn);
-            row.append(&remove_btn);
-            apps_box.append(&row);
-        }
-    }
-    gtk::ScrolledWindow::builder().child(&apps_box).vexpand(true).build()
-}
-
-fn build_games_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledWindow {
-    let games_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    let games = discover_games(dirs);
-    if games.is_empty() {
-        games_box.append(
-            &gtk::Label::builder()
-                .label("No Steam, Heroic, Lutris, Bottles, or Console ROM games detected yet. Installed titles appear here automatically.")
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
-    } else {
-        for game in games {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .spacing(10)
-                .css_classes(["compat-card"])
-                .build();
-            let info_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-            info_col.append(&gtk::Label::builder().label(&game.name).halign(gtk::Align::Start).build());
-            info_col.append(
-                &gtk::Label::builder()
-                    .label(format!("{:?} • ID {}", game.store, game.id))
-                    .halign(gtk::Align::Start)
-                    .css_classes(["compat-subtitle"])
-                    .build(),
-            );
-            row.append(&info_col);
-
-            let play_btn = gtk::Button::builder().label("Play").css_classes(["compat-primary"]).build();
-            let app_ref = app.clone();
-            let dirs_ref = dirs.clone();
-            let argv = game.launch_argv.clone();
-            let is_rom = game.store == neodesk_compat_core::games::GameStore::Rom;
-            let rom_path = game.install_dir.clone();
-            play_btn.connect_clicked(move |_| {
-                if is_rom {
-                    handle_native_open(&app_ref, dirs_ref.clone(), &rom_path);
-                } else {
-                    let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
-                }
-            });
-            row.append(&play_btn);
-            games_box.append(&row);
-        }
-    }
-    gtk::ScrolledWindow::builder().child(&games_box).vexpand(true).build()
-}
-
-fn launcher_binary_present(name: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
-}
-
-fn flatpak_present(dirs: &XdgDirs, app_id: &str) -> bool {
-    dirs.data_home.join("flatpak/app").join(app_id).is_dir() || Path::new("/var/lib/flatpak/app").join(app_id).is_dir()
-}
-
-fn launcher_ready_source(spec: &GameLauncherSpec, dirs: &XdgDirs, installed_ids: &[String]) -> Option<Vec<String>> {
-    if let Some(bin) = spec.native_binary
-        && launcher_binary_present(bin)
-    {
-        return Some(vec![bin.to_owned()]);
-    }
-    if let Some(fp) = spec.flatpak_id
-        && flatpak_present(dirs, fp)
-    {
-        return Some(vec!["flatpak".to_owned(), "run".to_owned(), fp.to_owned()]);
-    }
-    if installed_ids.iter().any(|id| id == spec.id) {
-        return Some(vec!["neodesk-compat".to_owned(), "--launch".to_owned(), spec.id.to_owned()]);
-    }
-    None
-}
-
-#[allow(clippy::too_many_lines)] // renders grouped gaming launchers with live 1-click install/launch buttons
-fn build_launchers_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledWindow {
-    let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    let installed_ids: Vec<String> = list_installed_apps(dirs).into_iter().map(|m| m.app_id).collect();
-    let groups = [
-        (LauncherCategory::Storefront, "PC STOREFRONTS & PUBLISHERS"),
-        (LauncherCategory::CommunityHub, "COMMUNITY & MODDING HUBS"),
-        (LauncherCategory::ConsoleSystem, "NATIVE CONSOLE & RETRO SYSTEMS"),
-    ];
-    for (category, heading) in groups {
-        box_.append(
-            &gtk::Label::builder()
-                .label(heading)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-section-heading"])
-                .build(),
-        );
-        for spec in GAME_LAUNCHERS.iter().filter(|l| l.category == category) {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .spacing(10)
-                .css_classes(["compat-card"])
-                .build();
-            let info_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-            let ready_argv = launcher_ready_source(spec, dirs, &installed_ids);
-            let status = if ready_argv.is_some() { "Ready" } else { "Available" };
-            info_col.append(&gtk::Label::builder().label(spec.name).halign(gtk::Align::Start).build());
-            info_col.append(
-                &gtk::Label::builder()
-                    .label(format!("{} • {}", status, spec.tagline))
-                    .halign(gtk::Align::Start)
-                    .wrap(true)
-                    .css_classes(["compat-subtitle"])
-                    .build(),
-            );
-            row.append(&info_col);
-
-            let btn = if let Some(argv) = ready_argv {
-                let b = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
-                let app_ref = app.clone();
-                let d = dirs.clone();
-                let id = spec.id;
-                let is_isolated = argv.first().is_some_and(|s| s == "neodesk-compat");
-                b.connect_clicked(move |_| {
-                    if is_isolated {
-                        open_mode(&app_ref, d.clone(), OpenMode::LaunchInstalled(id.to_owned()));
-                    } else {
-                        let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
-                    }
-                });
-                b
-            } else if spec.native_binary.is_some() || spec.flatpak_id.is_some() {
-                let b = gtk::Button::builder().label("Install").css_classes(["compat-primary"]).build();
-                let pkg_opt = spec.native_binary.filter(|p| !p.contains(' '));
-                let fp_opt = spec.flatpak_id;
-                let installed_argv: std::rc::Rc<std::cell::RefCell<Option<Vec<String>>>> =
-                    std::rc::Rc::new(std::cell::RefCell::new(None));
-                let b_ref = b.clone();
-                let argv_cell = std::rc::Rc::clone(&installed_argv);
-                b.connect_clicked(move |_| {
-                    if let Some(launch_argv) = argv_cell.borrow().as_ref() {
-                        let _ = launching::spawn::<std::hash::RandomState>(launch_argv, None);
-                        return;
-                    }
-                    b_ref.set_sensitive(false);
-                    b_ref.set_label("Installing…");
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        let ok = if let Some(pkg) = pkg_opt
-                            && helper::ask(&["install-package", pkg], "install gaming launcher", &helper::run_status)
-                                .is_ok()
-                        {
-                            Ok(vec![pkg.to_owned()])
-                        } else if let Some(fp) = fp_opt {
-                            let _ = std::process::Command::new("flatpak")
-                                .args([
-                                    "remote-add",
-                                    "--user",
-                                    "--if-not-exists",
-                                    "flathub",
-                                    "https://dl.flathub.org/repo/flathub.flatpakrepo",
-                                ])
-                                .status();
-                            let ok = std::process::Command::new("flatpak")
-                                .args(["install", "--user", "-y", "--noninteractive", "flathub", fp])
-                                .status()
-                                .is_ok_and(|s| s.success());
-                            if ok {
-                                Ok(vec!["flatpak".to_owned(), "run".to_owned(), fp.to_owned()])
-                            } else {
-                                Err("Install failed".to_owned())
-                            }
-                        } else {
-                            Err("Install unavailable".to_owned())
-                        };
-                        let _ = tx.send(ok);
-                    });
-                    let b_done = b_ref.clone();
-                    let argv_done = std::rc::Rc::clone(&argv_cell);
-                    glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
-                        Ok(Ok(launch_argv)) => {
-                            *argv_done.borrow_mut() = Some(launch_argv);
-                            b_done.set_label("Launch");
-                            b_done.set_sensitive(true);
-                            glib::ControlFlow::Break
-                        }
-                        Ok(Err(_)) => {
-                            b_done.set_label("Retry Install");
-                            b_done.set_sensitive(true);
-                            glib::ControlFlow::Break
-                        }
-                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
-                    });
-                });
-                b
-            } else {
-                let b = gtk::Button::builder().label("Download Installer").build();
-                let url = spec.official_url.to_owned();
-                b.connect_clicked(move |_| {
-                    let argv = vec!["xdg-open".to_owned(), url.clone()];
-                    let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
-                });
-                b
-            };
-            row.append(&btn);
-            box_.append(&row);
-        }
-    }
-    gtk::ScrolledWindow::builder().child(&box_).vexpand(true).build()
-}
-
-fn build_systems_firmware_tab(window: &gtk::ApplicationWindow, dirs: &XdgDirs) -> gtk::ScrolledWindow {
+pub(crate) fn build_systems_firmware_tab(window: &gtk::ApplicationWindow, dirs: &XdgDirs) -> gtk::ScrolledWindow {
     let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     let ready_no_fw = CONSOLE_SYSTEMS.iter().filter(|s| s.firmware_requirement == FirmwareRequirement::None).count();
 

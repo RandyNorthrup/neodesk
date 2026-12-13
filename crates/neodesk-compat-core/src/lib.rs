@@ -11,11 +11,14 @@
 //!   `HiDPI` & user-folder sync, theme palette sync, Start Menu `.lnk` discovery, and atomic 1-click uninstall.
 //! - [`rom`]: Native 1-click console ROM engine covering 43 systems with header fingerprinting,
 //!   optional firmware vault + legal setup guides, per-ROM settings, and live slide-down menu control.
-//! - [`games`]: Unified multi-drive Steam, Heroic, Lutris, Bottles, standalone, and ROM library indexer
+//! - [`games`]: Unified multi-drive Steam, Epic, GOG, Amazon, native Linux, standalone, and ROM library indexer
 //!   plus `NeoDesk Game Mode` host capability detection.
-//! - [`recipes`]: Zero-VM, zero-Windows-license Automatic App Optimization Profiles & PC Game Launchers Hub.
+//! - [`installer_script`]: Native OS scripted game installer engine (Lutris YAML/JSON script &
+//!   community catalog compatible) plus verified built-in 1-click PC storefront scripts.
+//! - [`recipes`]: Zero-VM, zero-Windows-license Automatic App Optimization Profiles & PC Game Storefronts.
 
 pub mod games;
+pub mod installer_script;
 pub mod lnk;
 pub mod ops;
 pub mod pe;

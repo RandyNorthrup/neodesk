@@ -19,23 +19,51 @@ use crate::prefix::kernel_has_ntsync;
 pub const SCHED_EXT_SYSFS: &str = "/sys/kernel/sched_ext";
 
 /// Launcher source for an indexed game.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GameStore {
     /// Valve Steam (`steamapps/appmanifest_<appid>.acf`).
     Steam,
-    /// Heroic Games Launcher (Epic / GOG / Amazon).
+    /// Epic Games Store (managed natively by NeoDesk or discovered from Legendary).
+    Epic,
+    /// GOG (managed natively by NeoDesk or discovered from GOG manifests).
+    Gog,
+    /// Amazon Games (managed natively by NeoDesk or discovered from Nile).
+    Amazon,
+    /// Heroic Games Launcher legacy library (Epic / GOG / Amazon).
     Heroic,
-    /// Lutris game library (`~/.config/lutris/games/*.yml`).
+    /// Imported Lutris YAML library (launched natively by NeoDesk without external Lutris).
     Lutris,
     /// Bottles external programs (`bottle.yml`).
     Bottles,
     /// itch.io local game installation.
     Itch,
+    /// Native Linux game managed by NeoDesk.
+    Linux,
     /// Native Console ROM managed by NeoDesk.
     Rom,
-    /// Standalone Windows game managed by NeoDesk (`umu-run` / Wine 11).
+    /// Standalone Windows game or storefront client managed natively by NeoDesk.
     Standalone,
+}
+
+impl GameStore {
+    /// Human-readable source label shown in NeoDesk Games UI.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Steam => "Steam",
+            Self::Epic => "Epic Games",
+            Self::Gog => "GOG",
+            Self::Amazon => "Amazon Games",
+            Self::Heroic => "Epic / GOG",
+            Self::Lutris => "Imported PC Game",
+            Self::Bottles => "Imported Windows App",
+            Self::Itch => "itch.io",
+            Self::Linux => "Native Linux",
+            Self::Rom => "Console ROM",
+            Self::Standalone => "NeoDesk PC",
+        }
+    }
 }
 
 /// One installed game discovered on the system.
@@ -53,6 +81,18 @@ pub struct InstalledGame {
     pub size_bytes: u64,
     /// Launch argv used to start the game cleanly.
     pub launch_argv: Vec<String>,
+    /// Optional local cover art or banner image path.
+    #[serde(default)]
+    pub cover_path: Option<PathBuf>,
+    /// NeoDesk managed `app_id` when configurable directly in NeoDesk's per-game settings sheet.
+    #[serde(default)]
+    pub app_id: Option<String>,
+    /// Whether the user starred this game as a favorite.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Accumulated recorded play time in seconds.
+    #[serde(default)]
+    pub playtime_secs: u64,
 }
 
 bitflags::bitflags! {
@@ -146,6 +186,7 @@ pub fn parse_steam_acf(content: &str, steamapps_dir: &Path) -> Option<InstalledG
     }
     let install_rel = kv.get("installdir").map_or_default(String::as_str);
     let size_bytes = kv.get("sizeondisk").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let cover_path = find_steam_cover_art(steamapps_dir, &appid);
     Some(InstalledGame {
         launch_argv: vec!["steam".to_owned(), format!("steam://rungameid/{appid}")],
         id: appid,
@@ -153,7 +194,28 @@ pub fn parse_steam_acf(content: &str, steamapps_dir: &Path) -> Option<InstalledG
         store: GameStore::Steam,
         install_dir: steamapps_dir.join("common").join(install_rel),
         size_bytes,
+        cover_path,
+        app_id: None,
+        favorite: false,
+        playtime_secs: 0,
     })
+}
+
+fn find_steam_cover_art(steamapps_dir: &Path, appid: &str) -> Option<PathBuf> {
+    let steam_root = steamapps_dir.parent()?;
+    let cache = steam_root.join("appcache/librarycache");
+    for rel in [
+        format!("{appid}_library_600x900.jpg"),
+        format!("{appid}_header.jpg"),
+        format!("{appid}/library_600x900.jpg"),
+        format!("{appid}/header.jpg"),
+    ] {
+        let candidate = cache.join(rel);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Scan a Steam `steamapps/` directory for all installed `appmanifest_*.acf` titles.
@@ -209,10 +271,14 @@ pub fn parse_heroic_installed_json(content: &str) -> Vec<InstalledGame> {
                 games.push(InstalledGame {
                     id: app_name.clone(),
                     name: title.to_owned(),
-                    store: GameStore::Heroic,
+                    store: GameStore::Epic,
                     install_dir: PathBuf::from(install_path),
                     size_bytes,
-                    launch_argv: vec!["heroic".to_owned(), format!("heroic://launch/{app_name}")],
+                    launch_argv: vec!["neodesk-compat".to_owned(), install_path.to_owned()],
+                    cover_path: None,
+                    app_id: None,
+                    favorite: false,
+                    playtime_secs: 0,
                 });
             }
         }
@@ -246,16 +312,21 @@ fn parse_heroic_array_entry(entry: &serde_json::Value) -> Option<InstalledGame> 
     let size_bytes =
         entry.get("install_size").or_else(|| entry.get("size")).and_then(serde_json::Value::as_u64).unwrap_or(0);
     Some(InstalledGame {
-        launch_argv: vec!["heroic".to_owned(), format!("heroic://launch/{id}")],
+        launch_argv: vec!["neodesk-compat".to_owned(), install_path.to_owned()],
         id,
         name: title,
-        store: GameStore::Heroic,
+        store: GameStore::Gog,
         install_dir: PathBuf::from(install_path),
         size_bytes,
+        cover_path: None,
+        app_id: None,
+        favorite: false,
+        playtime_secs: 0,
     })
 }
 
-/// Parse Lutris per-game YAML configs (`$XDG_CONFIG_HOME/lutris/games/*.yml`) without external deps.
+/// Parse legacy Lutris per-game YAML configs (`$XDG_CONFIG_HOME/lutris/games/*.yml`) without
+/// invoking external `lutris` — launching the game's actual executable natively through NeoDesk.
 #[must_use]
 pub fn scan_lutris_games_dir(games_dir: &Path) -> Vec<InstalledGame> {
     let Ok(entries) = fs::read_dir(games_dir) else {
@@ -273,6 +344,7 @@ pub fn scan_lutris_games_dir(games_dir: &Path) -> Vec<InstalledGame> {
         let mut slug = String::new();
         let mut name = String::new();
         let mut dir = String::new();
+        let mut exe = String::new();
         for line in raw.lines() {
             let trimmed = line.trim();
             if let Some(val) = trimmed.strip_prefix("game_slug:") {
@@ -281,6 +353,10 @@ pub fn scan_lutris_games_dir(games_dir: &Path) -> Vec<InstalledGame> {
                 && name.is_empty()
             {
                 val.trim().trim_matches(['"', '\'']).clone_into(&mut name);
+            } else if let Some(val) = trimmed.strip_prefix("exe:")
+                && exe.is_empty()
+            {
+                val.trim().trim_matches(['"', '\'']).clone_into(&mut exe);
             } else if let Some(val) = trimmed.strip_prefix("working_dir:").or_else(|| trimmed.strip_prefix("prefix:"))
                 && dir.is_empty()
             {
@@ -298,13 +374,23 @@ pub fn scan_lutris_games_dir(games_dir: &Path) -> Vec<InstalledGame> {
         if name.is_empty() {
             name = slug.replace('-', " ");
         }
+        let target_exe = if exe.is_empty() {
+            PathBuf::from(&dir)
+        } else {
+            let p = PathBuf::from(&exe);
+            if p.is_absolute() || dir.is_empty() { p } else { PathBuf::from(&dir).join(p) }
+        };
         games.push(InstalledGame {
-            launch_argv: vec!["lutris".to_owned(), format!("lutris:rungame/{slug}")],
+            launch_argv: vec!["neodesk-compat".to_owned(), target_exe.to_string_lossy().into_owned()],
             id: slug,
             name,
             store: GameStore::Lutris,
-            install_dir: PathBuf::from(dir),
+            install_dir: target_exe,
             size_bytes: 0,
+            cover_path: None,
+            app_id: None,
+            favorite: false,
+            playtime_secs: 0,
         });
     }
     games.sort_by_key(|a| a.name.to_lowercase());
@@ -398,7 +484,92 @@ fn push_bottle_program(
         install_dir: PathBuf::from(prog_path),
         size_bytes: 0,
         launch_argv,
+        cover_path: None,
+        app_id: None,
+        favorite: false,
+        playtime_secs: 0,
     });
+}
+
+/// User-configured folders scanned on demand for Console ROMs and local PC games
+/// (`$XDG_CONFIG_HOME/neodesk/game-folders.toml`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameFoldersConfig {
+    /// Additional directories scanned for Console ROMs and local game libraries.
+    #[serde(default)]
+    pub folders: Vec<PathBuf>,
+}
+
+/// Load user-configured game/ROM scan folders from `$XDG_CONFIG_HOME/neodesk/game-folders.toml`.
+#[must_use]
+pub fn load_game_scan_folders(config_home: &Path) -> Vec<PathBuf> {
+    let path = config_home.join("neodesk/game-folders.toml");
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| toml::from_str::<GameFoldersConfig>(&raw).ok())
+        .map_or_default(|c| c.folders)
+}
+
+/// Persist user-configured game/ROM scan folders to `$XDG_CONFIG_HOME/neodesk/game-folders.toml`.
+///
+/// # Errors
+/// Returns an `io::Error` if writing the configuration file fails.
+pub fn save_game_scan_folders(config_home: &Path, folders: &[PathBuf]) -> std::io::Result<()> {
+    let dir = config_home.join("neodesk");
+    fs::create_dir_all(&dir)?;
+    let cfg = GameFoldersConfig { folders: folders.to_vec() };
+    let serialized = toml::to_string_pretty(&cfg).map_err(|err| std::io::Error::other(err.to_string()))?;
+    fs::write(dir.join("game-folders.toml"), serialized)
+}
+
+/// Bounded scan of a user-selected directory for Console ROM files (depth-capped to avoid walking huge drives).
+#[must_use]
+pub fn scan_rom_directory(root: &Path, max_depth: usize, max_results: usize) -> Vec<InstalledGame> {
+    let mut found = Vec::new();
+    scan_rom_dir_recursive(root, 0, max_depth, max_results, &mut found);
+    found.sort_by_key(|g| g.name.to_lowercase());
+    found
+}
+
+fn scan_rom_dir_recursive(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    max_results: usize,
+    out: &mut Vec<InstalledGame>,
+) {
+    if depth > max_depth || out.len() >= max_results {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= max_results {
+            break;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            if depth < max_depth {
+                scan_rom_dir_recursive(&path, depth + 1, max_depth, max_results, out);
+            }
+            continue;
+        }
+        if let Some(rom_info) = crate::rom::inspect_rom_path(&path) {
+            out.push(InstalledGame {
+                id: rom_info.rom_id,
+                name: format!("{} ({})", rom_info.display_name, rom_info.system_name),
+                store: GameStore::Rom,
+                install_dir: path.clone(),
+                size_bytes: fs::metadata(&path).map_or(0, |m| m.len()),
+                launch_argv: vec!["neodesk-compat".to_owned(), path.to_string_lossy().into_owned()],
+                cover_path: None,
+                app_id: None,
+                favorite: false,
+                playtime_secs: 0,
+            });
+        }
+    }
 }
 
 /// Parse Steam's `steamapps/libraryfolders.vdf` to discover all configured game library roots
@@ -556,7 +727,7 @@ mod tests {
         let epic = parse_heroic_installed_json(epic_json);
         assert_eq!(epic.len(), 1);
         assert_eq!(epic[0].name, "Rocket League");
-        assert_eq!(epic[0].store, GameStore::Heroic);
+        assert_eq!(epic[0].store, GameStore::Epic);
 
         let gog_json = r#"{
             "installed": [
@@ -566,6 +737,7 @@ mod tests {
         let gog = parse_heroic_installed_json(gog_json);
         assert_eq!(gog.len(), 1);
         assert_eq!(gog[0].name, "Cyberpunk 2077");
+        assert_eq!(gog[0].store, GameStore::Gog);
 
         assert!(is_game_window_class("steam_app_1245620"));
         assert!(is_game_window_class("gamescope"));

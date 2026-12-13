@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Games
+GenericName=NeoDesk Games Hub
+Comment=Unified PC & Console Game Library, Storefronts, Install Scripts, and Runners
+Exec=/usr/bin/neodesk-compat
+Icon=org.neodesk.Games
+Terminal=false
+Categories=Game;
+Keywords=games;steam;epic;gog;roms;consoles;proton;storefront;library;
+StartupWMClass=org.neodesk.Compat

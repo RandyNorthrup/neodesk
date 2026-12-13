@@ -39,8 +39,15 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --install-script FILE.yml|json | --search-games QUERY | --runners | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
             );
+            return ExitCode::SUCCESS;
+        }
+        ["--search-games" | "search-games", query] => {
+            let hits = neodesk_compat::script_runner::search_community_catalog(query);
+            if let Ok(json) = serde_json::to_string_pretty(&hits) {
+                write_stdout(&json);
+            }
             return ExitCode::SUCCESS;
         }
         ["--inspect" | "inspect", file] => match inspect_file(Path::new(file)) {
@@ -117,6 +124,14 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
+        ["--runners" | "runners"] => {
+            let list = neodesk_compat::runners::list_installed_runners(&dirs);
+            if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::runners::runners_to_json(&list)) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--install-script" | "install-script", file] => window::OpenMode::RunScript(PathBuf::from(file)),
         ["--firmware" | "firmware"] => {
             let rows: Vec<serde_json::Value> = rom::firmware_capable_systems()
                 .into_iter()

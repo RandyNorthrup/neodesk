@@ -45,7 +45,8 @@ lib32-gnutls
 lib32-libpulse
 lib32-pipewire
 steam
-lutris
+umu-launcher
+innoextract
 wine-mono
 wine-gecko
 dolphin-emu

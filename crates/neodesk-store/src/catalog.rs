@@ -604,14 +604,6 @@ pub const CURATED_APPS: &[CuratedApp] = &[
         icon: "applications-games-symbolic",
     },
     CuratedApp {
-        package: "lutris",
-        title: "Lutris",
-        summary: "Unified open gaming platform for Linux, Wine, and retro titles",
-        category: Category::Gaming,
-        featured: false,
-        icon: "applications-games-symbolic",
-    },
-    CuratedApp {
         package: "prismlauncher",
         title: "Prism Launcher",
         summary: "Custom Minecraft launcher with modpack, instance, and account management",

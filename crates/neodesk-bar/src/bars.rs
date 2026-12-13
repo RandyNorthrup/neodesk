@@ -302,6 +302,9 @@ impl Bars {
                     }
                     CompEvent::ActiveWindowChanged { wm_class, pid, .. } => {
                         inner.menubar.set_focus_with_pid(wm_class.clone(), None, *pid);
+                        let bars = Bars(inner);
+                        bars.refresh_workspaces();
+                        bars.refresh();
                     }
                     CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } | CompEvent::EscapePressed => {}
                 }

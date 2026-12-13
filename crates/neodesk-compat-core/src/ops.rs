@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use neodesk_core::paths::{self, XdgDirs};
 
 use crate::games::{
-    GameModeCapabilities, GameStore, InstalledGame, parse_heroic_installed_json, scan_all_steam_libraries,
-    scan_bottles_dir, scan_lutris_games_dir,
+    GameModeCapabilities, GameStore, InstalledGame, load_game_scan_folders, parse_heroic_installed_json,
+    scan_all_steam_libraries, scan_bottles_dir, scan_lutris_games_dir, scan_rom_directory,
 };
 use crate::lnk;
 use crate::pe::{
@@ -254,8 +254,9 @@ pub fn list_installed_apps(dirs: &XdgDirs) -> Vec<AppManifest> {
     apps
 }
 
-/// Discover installed games across Steam (multi-drive), Heroic (Epic/GOG/Amazon native + Flathub),
-/// Lutris, Bottles (native + Flathub), standalone NeoDesk Windows games, and configured Console ROMs.
+/// Discover installed games across Steam (multi-drive), Epic / GOG / Amazon store manifests,
+/// standalone NeoDesk PC/Linux games, imported legacy configs, configured scan folders, and
+/// Console ROMs — all runnable natively through NeoDesk without external Lutris/Heroic apps.
 #[must_use]
 pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
     let mut games = Vec::new();
@@ -270,9 +271,11 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
         }
     }
 
-    // Heroic Games Launcher (Epic / GOG / Amazon Nile — native + Flatpak)
+    // Native Epic (Legendary), GOG, and Amazon (Nile) manifests (including migrated configs)
     let flatpak_heroic = dirs.home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic");
-    for heroic_json in [
+    for store_json in [
+        dirs.config_home.join("legendary/installed.json"),
+        dirs.config_home.join("nile/installed.json"),
         dirs.config_home.join("heroic/legendaryConfig/legendary/installed.json"),
         dirs.config_home.join("heroic/gog_store/installed.json"),
         dirs.config_home.join("heroic/nile_config/nile/installed.json"),
@@ -280,34 +283,51 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
         flatpak_heroic.join("gog_store/installed.json"),
         flatpak_heroic.join("nile_config/nile/installed.json"),
     ] {
-        if let Ok(raw) = fs::read_to_string(&heroic_json) {
+        if let Ok(raw) = fs::read_to_string(&store_json) {
             games.extend(parse_heroic_installed_json(&raw));
         }
     }
 
-    // Lutris
+    // Legacy Lutris configs (launched directly via neodesk-compat — zero external lutris binary)
     games.extend(scan_lutris_games_dir(&dirs.config_home.join("lutris/games")));
     games.extend(scan_lutris_games_dir(&dirs.home.join(".var/app/net.lutris.Lutris/config/lutris/games")));
 
-    // Bottles (native + Flatpak)
+    // Legacy Bottles configs
     games.extend(scan_bottles_dir(&dirs.data_home.join("bottles/bottles"), false));
     games.extend(scan_bottles_dir(&dirs.home.join(".var/app/com.usebottles.bottles/data/bottles/bottles"), true));
 
-    // Standalone Windows games managed by NeoDesk
+    // NeoDesk native managed PC & Linux games
     for app in list_installed_apps(dirs) {
-        if app.is_game || app.engine == WindowsEngine::GeProton {
+        if app.is_game || app.is_native_linux || app.engine == WindowsEngine::GeProton {
+            let store = if app.is_native_linux {
+                GameStore::Linux
+            } else {
+                match app.source.as_deref() {
+                    Some("epic") => GameStore::Epic,
+                    Some("gog") => GameStore::Gog,
+                    Some("amazon") => GameStore::Amazon,
+                    Some("itch") => GameStore::Itch,
+                    _ => GameStore::Standalone,
+                }
+            };
+            let cover = app.cover_path.clone().or_else(|| app.icon_path.clone());
             games.push(InstalledGame {
                 id: app.app_id.clone(),
                 name: app.name,
-                store: GameStore::Standalone,
+                store,
                 install_dir: PathBuf::from(&app.executable),
                 size_bytes: 0,
-                launch_argv: vec!["neodesk".to_owned(), "compat".to_owned(), "launch".to_owned(), app.app_id],
+                launch_argv: vec!["neodesk-compat".to_owned(), "--launch".to_owned(), app.app_id.clone()],
+                cover_path: cover,
+                app_id: Some(app.app_id),
+                favorite: app.favorite,
+                playtime_secs: app.playtime_secs,
             });
         }
     }
 
     // Native Console ROMs remembered by NeoDesk
+    let mut seen_roms = std::collections::HashSet::new();
     let roms_root = dirs.data_home.join(paths::APP_NAME).join(rom::ROMS_SUBDIR);
     if let Ok(entries) = fs::read_dir(roms_root) {
         for entry in entries.flatten() {
@@ -317,6 +337,7 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
                 && settings.rom_path.is_file()
             {
                 let spec = rom::system_spec(settings.system);
+                seen_roms.insert(settings.rom_path.clone());
                 games.push(InstalledGame {
                     id: settings.rom_id,
                     name: format!("{} ({})", settings.display_name, spec.name),
@@ -324,12 +345,27 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
                     install_dir: settings.rom_path.clone(),
                     size_bytes: fs::metadata(&settings.rom_path).map_or(0, |m| m.len()),
                     launch_argv: vec!["neodesk-compat".to_owned(), settings.rom_path.to_string_lossy().into_owned()],
+                    cover_path: None,
+                    app_id: None,
+                    favorite: false,
+                    playtime_secs: 0,
                 });
             }
         }
     }
 
-    games.sort_by_key(|g| g.name.to_lowercase());
+    // User-added scan folders (`~/.config/neodesk/game-folders.toml`)
+    for folder in load_game_scan_folders(&dirs.config_home) {
+        if folder.is_dir() {
+            for rom_game in scan_rom_directory(&folder, 3, 250) {
+                if seen_roms.insert(rom_game.install_dir.clone()) {
+                    games.push(rom_game);
+                }
+            }
+        }
+    }
+
+    games.sort_by(|a, b| b.favorite.cmp(&a.favorite).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     games
 }
 

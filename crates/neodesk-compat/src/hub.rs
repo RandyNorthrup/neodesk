@@ -1,0 +1,1812 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! First-class native NeoDesk Games Hub (replaces external Lutris completely).
+//!
+//! Two-pane frosted-glass GTK 4 library combining:
+//! - Unified PC, Storefront (Steam / Epic / GOG / Amazon / Battle.net / EA / Ubisoft / Rockstar),
+//!   Native Linux, Windows, and 43-system Console ROM library with cover art, search, favorites,
+//!   and custom scan folders.
+//! - Native Lutris-compatible JSON/YAML Scripted Game Installer Engine + live Community Catalog
+//!   search + built-in 1-click PC storefront scripts.
+//! - Native Runner & Runtime Manager (GE-Proton, Steam Proton, System Wine 11, DXVK, VKD3D-Proton,
+//!   `umu-run`) with SHA-512 verified 1-click installs and safe removal.
+//! - Full per-game Configure sheet (Runner version, Wayland/X11, DXVK, VKD3D, NVAPI, NTSync/Fsync/
+//!   Esync, `GameMode`, `MangoHud`, Gamescope resolution/upscaler/FPS/HDR, custom env vars, DLL
+//!   overrides, and 1-click runtime component installation).
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+use neodesk_compat_core::games::{
+    GameModeCapabilities, GameStore, InstalledGame, load_game_scan_folders, save_game_scan_folders,
+};
+use neodesk_compat_core::installer_script::{
+    CatalogGame, InstallScript, ScriptFileSource, builtin_storefront_scripts, parse_script_file, split_args,
+};
+use neodesk_compat_core::prefix::{AppManifest, GraphicsDriver, WindowsEngine, load_manifest, prefix_dir};
+use neodesk_core::launching;
+use neodesk_core::paths::XdgDirs;
+
+use crate::barmenu::{self, BarMenuSession};
+use crate::runners::{self, AvailableRelease};
+use crate::script_runner;
+use crate::window::{self, OpenMode};
+use crate::{
+    add_local_game, capability_badges, discover_games, install_runtime_component_for_app, list_installed_apps,
+    repair_installed_app, save_windows_settings, spawn_windows_child, toggle_game_favorite, uninstall_installed_app,
+};
+
+const HUB_WIDTH: i32 = 1040;
+const HUB_HEIGHT: i32 = 660;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HubSection {
+    AllGames,
+    Favorites,
+    WindowsApps,
+    Steam,
+    Epic,
+    Gog,
+    Amazon,
+    Consoles,
+    InstallScripts,
+    Runners,
+    Firmware,
+}
+
+impl HubSection {
+    const fn title(self) -> &'static str {
+        match self {
+            Self::AllGames => "All Games",
+            Self::Favorites => "Favorites",
+            Self::WindowsApps => "Windows Applications",
+            Self::Steam => "Steam",
+            Self::Epic => "Epic Games",
+            Self::Gog => "GOG",
+            Self::Amazon => "Amazon Games",
+            Self::Consoles => "Console ROMs",
+            Self::InstallScripts => "Install Games & Storefronts",
+            Self::Runners => "Runners & Runtimes",
+            Self::Firmware => "Consoles & Firmware",
+        }
+    }
+}
+
+/// Extra frosted-glass CSS specifically for the two-pane NeoDesk Games Hub.
+pub const HUB_CSS: &str = "
+.hub-sidebar {
+  background: rgba(16, 10, 12, 0.55);
+  border-right: 1px solid rgba(224, 191, 184, 0.16);
+  padding: 12px 10px;
+}
+.hub-nav-heading {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  color: rgba(243, 223, 217, 0.52);
+  margin: 10px 8px 4px 8px;
+}
+window.neodesk-compat-win button.hub-nav-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 7px 12px;
+  color: rgba(243, 223, 217, 0.84);
+  font-weight: 500;
+  box-shadow: none;
+}
+window.neodesk-compat-win button.hub-nav-btn:hover {
+  background: rgba(224, 191, 184, 0.12);
+  color: #fff2ee;
+}
+window.neodesk-compat-win button.hub-nav-btn.hub-nav-active {
+  background: rgba(183, 110, 121, 0.36);
+  border-color: rgba(224, 191, 184, 0.38);
+  color: #ffffff;
+  font-weight: 700;
+}
+.hub-search {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(224, 191, 184, 0.24);
+  border-radius: 10px;
+  color: #fff2ee;
+  padding: 4px 10px;
+}
+.hub-game-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(224, 191, 184, 0.20);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.hub-game-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(224, 191, 184, 0.34);
+}
+.hub-cover {
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.32);
+}
+";
+
+#[derive(Clone)]
+pub(crate) struct HubCtx {
+    app: gtk::Application,
+    window: gtk::ApplicationWindow,
+    dirs: XdgDirs,
+    section: Rc<RefCell<HubSection>>,
+    query: Rc<RefCell<String>>,
+    content_host: gtk::Box,
+    nav_buttons: Rc<RefCell<Vec<(HubSection, gtk::Button)>>>,
+}
+
+impl HubCtx {
+    fn select(&self, section: HubSection) {
+        *self.section.borrow_mut() = section;
+        for (sec, btn) in self.nav_buttons.borrow().iter() {
+            if *sec == section {
+                btn.add_css_class("hub-nav-active");
+            } else {
+                btn.remove_css_class("hub-nav-active");
+            }
+        }
+        self.rebuild_content();
+    }
+
+    fn rebuild_content(&self) {
+        while let Some(child) = self.content_host.first_child() {
+            self.content_host.remove(&child);
+        }
+        let sec = *self.section.borrow();
+        let q = self.query.borrow().trim().to_ascii_lowercase();
+        let view: gtk::Widget = match sec {
+            HubSection::AllGames
+            | HubSection::Favorites
+            | HubSection::Steam
+            | HubSection::Epic
+            | HubSection::Gog
+            | HubSection::Amazon
+            | HubSection::Consoles => build_games_library_pane(self, sec, &q).upcast(),
+            HubSection::WindowsApps => build_windows_apps_pane(self, &q).upcast(),
+            HubSection::InstallScripts => build_install_scripts_pane(self).upcast(),
+            HubSection::Runners => build_runners_pane(self).upcast(),
+            HubSection::Firmware => window::build_systems_firmware_tab(&self.window, &self.dirs).upcast(),
+        };
+        self.content_host.append(&view);
+    }
+}
+
+/// Open the full native NeoDesk Games Hub window (built-in replacement for external Lutris).
+#[allow(clippy::too_many_lines)] // composes sidebar, toolbar, and main library pane in one window
+pub fn open_games_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("NeoDesk Games")
+        .default_width(HUB_WIDTH)
+        .default_height(HUB_HEIGHT)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(0).build();
+    let sidebar = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(3)
+        .width_request(214)
+        .css_classes(["hub-sidebar"])
+        .build();
+
+    let main_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).hexpand(true).build();
+    let content_host = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_start(18)
+        .margin_end(18)
+        .margin_bottom(16)
+        .vexpand(true)
+        .hexpand(true)
+        .build();
+
+    let ctx = HubCtx {
+        app: app.clone(),
+        window: window.clone(),
+        dirs: dirs.clone(),
+        section: Rc::new(RefCell::new(HubSection::AllGames)),
+        query: Rc::new(RefCell::new(String::new())),
+        content_host: content_host.clone(),
+        nav_buttons: Rc::new(RefCell::new(Vec::new())),
+    };
+
+    // Sidebar title
+    sidebar.append(
+        &gtk::Label::builder()
+            .label("NeoDesk Games")
+            .halign(gtk::Align::Start)
+            .margin_start(8)
+            .margin_top(4)
+            .margin_bottom(6)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+
+    let nav_groups: &[(&str, &[(HubSection, &str)])] = &[
+        (
+            "LIBRARY",
+            &[
+                (HubSection::AllGames, "All Games"),
+                (HubSection::Favorites, "Favorites"),
+                (HubSection::WindowsApps, "Windows Apps"),
+            ],
+        ),
+        (
+            "SOURCES",
+            &[
+                (HubSection::Steam, "Steam"),
+                (HubSection::Epic, "Epic Games"),
+                (HubSection::Gog, "GOG"),
+                (HubSection::Amazon, "Amazon Games"),
+                (HubSection::Consoles, "Console ROMs"),
+            ],
+        ),
+        (
+            "MANAGE",
+            &[
+                (HubSection::InstallScripts, "Install & Scripts"),
+                (HubSection::Runners, "Runners & Runtimes"),
+                (HubSection::Firmware, "Consoles & Firmware"),
+            ],
+        ),
+    ];
+
+    for (heading, items) in nav_groups {
+        sidebar.append(
+            &gtk::Label::builder().label(*heading).halign(gtk::Align::Start).css_classes(["hub-nav-heading"]).build(),
+        );
+        for &(sec, label) in *items {
+            let btn = gtk::Button::builder().css_classes(["hub-nav-btn"]).build();
+            btn.set_child(Some(&gtk::Label::builder().label(label).halign(gtk::Align::Start).build()));
+            let c = ctx.clone();
+            btn.connect_clicked(move |_| c.select(sec));
+            sidebar.append(&btn);
+            ctx.nav_buttons.borrow_mut().push((sec, btn));
+        }
+    }
+
+    // Top toolbar (search + capability badges + "+ Add Game" menu)
+    let header = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_top(14)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
+
+    let bar_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Search your library…")
+        .hexpand(true)
+        .css_classes(["hub-search"])
+        .build();
+    {
+        let c = ctx.clone();
+        search.connect_search_changed(move |entry| {
+            *c.query.borrow_mut() = entry.text().to_string();
+            let active = *c.section.borrow();
+            if !matches!(active, HubSection::InstallScripts | HubSection::Runners | HubSection::Firmware) {
+                c.rebuild_content();
+            }
+        });
+    }
+
+    let add_btn = build_add_game_menu_button(&ctx);
+    let refresh_btn = gtk::Button::builder().label("Refresh").build();
+    {
+        let c = ctx.clone();
+        refresh_btn.connect_clicked(move |_| c.rebuild_content());
+    }
+
+    bar_row.append(&search);
+    bar_row.append(&refresh_btn);
+    bar_row.append(&add_btn);
+    header.append(&bar_row);
+
+    let chips =
+        gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(6).row_spacing(4).build();
+    for badge in capability_badges(GameModeCapabilities::detect()) {
+        chips.insert(&gtk::Label::builder().label(badge).css_classes(["compat-chip"]).build(), -1);
+    }
+    header.append(&chips);
+
+    main_col.append(&header);
+    main_col.append(&content_host);
+
+    let side_scroll =
+        gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&sidebar).vexpand(true).build();
+    outer.append(&side_scroll);
+    outer.append(&main_col);
+
+    window.set_child(Some(&outer));
+    ctx.select(HubSection::AllGames);
+    window.present();
+}
+
+fn build_add_game_menu_button(ctx: &HubCtx) -> gtk::MenuButton {
+    let pop_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let popover = gtk::Popover::builder().child(&pop_box).build();
+
+    let add_item = |label: &str| {
+        let btn = gtk::Button::builder().css_classes(["hub-nav-btn"]).build();
+        btn.set_child(Some(&gtk::Label::builder().label(label).halign(gtk::Align::Start).build()));
+        pop_box.append(&btn);
+        btn
+    };
+
+    let b_catalog = add_item("Browse Game & Storefront Installers");
+    {
+        let c = ctx.clone();
+        let pop = popover.clone();
+        b_catalog.connect_clicked(move |_| {
+            pop.popdown();
+            c.select(HubSection::InstallScripts);
+        });
+    }
+
+    let b_win = add_item("Install Windows Game / App (.exe / .msi)…");
+    {
+        let c = ctx.clone();
+        let pop = popover.clone();
+        b_win.connect_clicked(move |_| {
+            pop.popdown();
+            let dialog = gtk::FileDialog::builder().title("Select Windows Game, Installer, or ROM").build();
+            let app = c.app.clone();
+            let dirs = c.dirs.clone();
+            dialog.open(Some(&c.window), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res
+                    && let Some(path) = file.path()
+                {
+                    window::open_mode(&app, dirs.clone(), OpenMode::NativeOpen(path));
+                }
+            });
+        });
+    }
+
+    let b_script = add_item("Run Installer Script (.yml / .json)…");
+    {
+        let c = ctx.clone();
+        let pop = popover.clone();
+        b_script.connect_clicked(move |_| {
+            pop.popdown();
+            let dialog = gtk::FileDialog::builder().title("Select Game Installer Script (.yml / .json)").build();
+            let c2 = c.clone();
+            dialog.open(Some(&c.window), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res
+                    && let Some(path) = file.path()
+                {
+                    open_script_file_install(&c2.app, &c2.window, &c2.dirs, &path, Some(c2.clone()));
+                }
+            });
+        });
+    }
+
+    let b_local = add_item("Add Local PC or Linux Game…");
+    {
+        let c = ctx.clone();
+        let pop = popover.clone();
+        b_local.connect_clicked(move |_| {
+            pop.popdown();
+            open_add_local_game_dialog(&c);
+        });
+    }
+
+    let b_folder = add_item("Add Game / ROM Scan Folder…");
+    {
+        let c = ctx.clone();
+        let pop = popover.clone();
+        b_folder.connect_clicked(move |_| {
+            pop.popdown();
+            let dialog = gtk::FileDialog::builder().title("Select Folder Containing Games or Console ROMs").build();
+            let c2 = c.clone();
+            dialog.select_folder(Some(&c.window), gio::Cancellable::NONE, move |res| {
+                if let Ok(folder) = res
+                    && let Some(path) = folder.path()
+                {
+                    let mut folders = load_game_scan_folders(&c2.dirs.config_home);
+                    if !folders.contains(&path) {
+                        folders.push(path);
+                        let _ = save_game_scan_folders(&c2.dirs.config_home, &folders);
+                    }
+                    c2.rebuild_content();
+                }
+            });
+        });
+    }
+
+    gtk::MenuButton::builder().label("+ Add Game").popover(&popover).css_classes(["compat-primary"]).build()
+}
+
+fn game_matches_section(game: &InstalledGame, sec: HubSection) -> bool {
+    match sec {
+        HubSection::AllGames => true,
+        HubSection::Favorites => game.favorite,
+        HubSection::Steam => game.store == GameStore::Steam,
+        HubSection::Epic => matches!(game.store, GameStore::Epic | GameStore::Heroic),
+        HubSection::Gog => game.store == GameStore::Gog,
+        HubSection::Amazon => game.store == GameStore::Amazon,
+        HubSection::Consoles => game.store == GameStore::Rom,
+        _ => false,
+    }
+}
+
+fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::ScrolledWindow {
+    let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    list.append(
+        &gtk::Label::builder().label(sec.title()).halign(gtk::Align::Start).css_classes(["compat-title"]).build(),
+    );
+
+    let games: Vec<InstalledGame> = discover_games(&ctx.dirs)
+        .into_iter()
+        .filter(|g| game_matches_section(g, sec))
+        .filter(|g| {
+            query.is_empty()
+                || g.name.to_ascii_lowercase().contains(query)
+                || g.store.label().to_ascii_lowercase().contains(query)
+        })
+        .collect();
+
+    if games.is_empty() {
+        let empty =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["compat-card"]).build();
+        let msg = match sec {
+            HubSection::Favorites => "No favorite games yet. Click ☆ on any game in your library to pin it here.",
+            HubSection::Consoles => {
+                "No Console ROMs indexed yet. Double-click any ROM in File Explorer or click '+ Add Game → Add Game / ROM Scan Folder…'."
+            }
+            _ => {
+                "No games found in this view yet. Click '+ Add Game' to install from community scripts, 1-click PC storefronts (Battle.net, Epic, EA, Ubisoft, GOG, Rockstar), local Windows/Linux games, or Console ROM folders."
+            }
+        };
+        empty.append(
+            &gtk::Label::builder()
+                .label(msg)
+                .wrap(true)
+                .halign(gtk::Align::Start)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+        let install_cta = gtk::Button::builder()
+            .label("Browse Game & Storefront Installers")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-primary"])
+            .build();
+        let c = ctx.clone();
+        install_cta.connect_clicked(move |_| c.select(HubSection::InstallScripts));
+        empty.append(&install_cta);
+        list.append(&empty);
+    } else {
+        for game in games {
+            list.append(&build_game_row(ctx, &game));
+        }
+    }
+
+    gtk::ScrolledWindow::builder().child(&list).vexpand(true).build()
+}
+
+fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["hub-game-card"])
+        .build();
+
+    let thumb: gtk::Widget = if let Some(tex) =
+        game.cover_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok())
+    {
+        gtk::Picture::builder()
+            .paintable(&tex)
+            .width_request(52)
+            .height_request(52)
+            .content_fit(gtk::ContentFit::Cover)
+            .css_classes(["hub-cover"])
+            .build()
+            .upcast()
+    } else {
+        let icon_name = if game.store == GameStore::Rom { "input-gaming-symbolic" } else { "org.neodesk.Games" };
+        gtk::Image::builder().icon_name(icon_name).pixel_size(40).width_request(52).height_request(52).build().upcast()
+    };
+    row.append(&thumb);
+
+    let info_col = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(3)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    info_col.append(&gtk::Label::builder().label(&game.name).halign(gtk::Align::Start).wrap(true).build());
+    let mut meta = game.store.label().to_owned();
+    if game.playtime_secs >= 60 {
+        let mins = game.playtime_secs / 60;
+        let _ = std::fmt::Write::write_fmt(&mut meta, format_args!(" • {}h {}m played", mins / 60, mins % 60));
+    }
+    info_col
+        .append(&gtk::Label::builder().label(&meta).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build());
+    row.append(&info_col);
+
+    if let Some(ref app_id) = game.app_id {
+        let star = gtk::Button::builder()
+            .label(if game.favorite { "★" } else { "☆" })
+            .tooltip_text("Toggle favorite")
+            .valign(gtk::Align::Center)
+            .build();
+        let c = ctx.clone();
+        let id = app_id.clone();
+        star.connect_clicked(move |_| {
+            let _ = toggle_game_favorite(&c.dirs, &id);
+            c.rebuild_content();
+        });
+        row.append(&star);
+
+        let cfg_btn = gtk::Button::builder().label("Configure").valign(gtk::Align::Center).build();
+        let c = ctx.clone();
+        let id = app_id.clone();
+        cfg_btn.connect_clicked(move |_| open_game_config_dialog(&c, &id));
+        row.append(&cfg_btn);
+    }
+
+    let play_btn =
+        gtk::Button::builder().label("Play").valign(gtk::Align::Center).css_classes(["compat-primary"]).build();
+    let app_ref = ctx.app.clone();
+    let dirs_ref = ctx.dirs.clone();
+    let app_id_opt = game.app_id.clone();
+    let is_rom = game.store == GameStore::Rom;
+    let install_path = game.install_dir.clone();
+    let argv = game.launch_argv.clone();
+    play_btn.connect_clicked(move |_| {
+        if let Some(ref id) = app_id_opt {
+            window::open_mode(&app_ref, dirs_ref.clone(), OpenMode::LaunchInstalled(id.clone()));
+        } else if is_rom || argv.first().is_some_and(|a| a == "neodesk-compat") {
+            window::open_mode(&app_ref, dirs_ref.clone(), OpenMode::NativeOpen(install_path.clone()));
+        } else {
+            let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+        }
+    });
+    row.append(&play_btn);
+    row
+}
+
+fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
+    let apps_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    apps_box.append(
+        &gtk::Label::builder()
+            .label("Windows Applications")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+    let installed: Vec<AppManifest> = list_installed_apps(&ctx.dirs)
+        .into_iter()
+        .filter(|m| query.is_empty() || m.name.to_ascii_lowercase().contains(query))
+        .collect();
+    if installed.is_empty() {
+        apps_box.append(
+            &gtk::Label::builder()
+                .label("No installed Windows applications yet. Double-click any .exe or .msi in File Explorer to install and run it natively.")
+                .wrap(true)
+                .halign(gtk::Align::Start)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+    } else {
+        for item in installed {
+            let row = gtk::Box::builder()
+                .orientation(gtk::Orientation::Horizontal)
+                .spacing(10)
+                .css_classes(["hub-game-card"])
+                .build();
+            let icon = item.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
+                || gtk::Image::builder().icon_name("org.neodesk.Compat").pixel_size(32).build(),
+                |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).build(),
+            );
+            row.append(&icon);
+            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+            col.append(&gtk::Label::builder().label(&item.name).halign(gtk::Align::Start).build());
+            let engine_str = if item.is_native_linux {
+                "Native Linux"
+            } else if item.engine == WindowsEngine::GeProton {
+                "High-Performance Gaming"
+            } else {
+                "Standard Desktop"
+            };
+            col.append(
+                &gtk::Label::builder()
+                    .label(engine_str)
+                    .halign(gtk::Align::Start)
+                    .css_classes(["compat-subtitle"])
+                    .build(),
+            );
+            row.append(&col);
+
+            let cfg_btn = gtk::Button::builder().label("Configure").build();
+            let c_cfg = ctx.clone();
+            let id_cfg = item.app_id.clone();
+            cfg_btn.connect_clicked(move |_| open_game_config_dialog(&c_cfg, &id_cfg));
+
+            let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
+            let app_ref = ctx.app.clone();
+            let launch_dirs = ctx.dirs.clone();
+            let manifest_clone = item.clone();
+            launch_btn.connect_clicked(move |_| {
+                if let Ok(child) = spawn_windows_child(&launch_dirs, &manifest_clone) {
+                    barmenu::attach_to_bar_menu(
+                        &app_ref,
+                        &launch_dirs,
+                        BarMenuSession::Windows { manifest: manifest_clone.clone(), child },
+                    );
+                }
+            });
+
+            row.append(&cfg_btn);
+            row.append(&launch_btn);
+            apps_box.append(&row);
+        }
+    }
+    gtk::ScrolledWindow::builder().child(&apps_box).vexpand(true).build()
+}
+
+#[allow(clippy::too_many_lines)] // composes community search, built-in storefront scripts, and local YAML/JSON runner
+fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
+    let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    root.append(
+        &gtk::Label::builder()
+            .label("Install Games & PC Storefronts")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+    root.append(
+        &gtk::Label::builder()
+            .label("Search community PC game installer scripts, install major PC storefronts with 1 click, or run any local .yml / .json installer script — all built natively into NeoDesk OS.")
+            .wrap(true)
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+
+    // Search Community Installer Catalog bar
+    let search_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    let entry = gtk::Entry::builder()
+        .placeholder_text("Search community game installers (e.g. Battle.net, World of Warcraft, Guild Wars 2)…")
+        .hexpand(true)
+        .build();
+    let search_btn = gtk::Button::builder().label("Search Catalog").css_classes(["compat-primary"]).build();
+    let local_script_btn = gtk::Button::builder().label("Load .yml / .json Script…").build();
+    search_row.append(&entry);
+    search_row.append(&search_btn);
+    search_row.append(&local_script_btn);
+    root.append(&search_row);
+
+    let results_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    root.append(&results_box);
+
+    // Trigger live catalog search
+    let run_search = {
+        let ctx_s = ctx.clone();
+        let entry_s = entry.clone();
+        let results_s = results_box.clone();
+        let btn_s = search_btn.clone();
+        move || {
+            let q = entry_s.text().to_string();
+            if q.trim().is_empty() {
+                return;
+            }
+            btn_s.set_sensitive(false);
+            btn_s.set_label("Searching…");
+            while let Some(ch) = results_s.first_child() {
+                results_s.remove(&ch);
+            }
+            results_s.append(
+                &gtk::Label::builder()
+                    .label("Searching game installer catalog…")
+                    .halign(gtk::Align::Start)
+                    .css_classes(["compat-subtitle"])
+                    .build(),
+            );
+            let (tx, rx) = std::sync::mpsc::channel::<Vec<CatalogGame>>();
+            std::thread::spawn(move || {
+                let _ = tx.send(script_runner::search_community_catalog(&q));
+            });
+            let c_done = ctx_s.clone();
+            let res_done = results_s.clone();
+            let b_done = btn_s.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(100), move || match rx.try_recv() {
+                Ok(games) => {
+                    b_done.set_sensitive(true);
+                    b_done.set_label("Search Catalog");
+                    while let Some(ch) = res_done.first_child() {
+                        res_done.remove(&ch);
+                    }
+                    if games.is_empty() {
+                        res_done.append(
+                            &gtk::Label::builder()
+                                .label("No matching installers found. Try a broader title or load a local .exe / .yml script.")
+                                .wrap(true)
+                                .halign(gtk::Align::Start)
+                                .css_classes(["compat-subtitle"])
+                                .build(),
+                        );
+                    } else {
+                        res_done.append(
+                            &gtk::Label::builder()
+                                .label("CATALOG RESULTS")
+                                .halign(gtk::Align::Start)
+                                .css_classes(["compat-section-heading"])
+                                .build(),
+                        );
+                        for g in games.into_iter().take(15) {
+                            res_done.append(&build_catalog_result_card(&c_done, &g));
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    b_done.set_sensitive(true);
+                    b_done.set_label("Search Catalog");
+                    glib::ControlFlow::Break
+                }
+            });
+        }
+    };
+
+    {
+        let f = run_search.clone();
+        search_btn.connect_clicked(move |_| f());
+    }
+    entry.connect_activate(move |_| run_search());
+
+    {
+        let c = ctx.clone();
+        local_script_btn.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder().title("Select Installer Script (.yml / .yaml / .json)").build();
+            let c2 = c.clone();
+            dialog.open(Some(&c.window), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res
+                    && let Some(path) = file.path()
+                {
+                    open_script_file_install(&c2.app, &c2.window, &c2.dirs, &path, Some(c2.clone()));
+                }
+            });
+        });
+    }
+
+    // Native Storefronts & Built-in 1-Click Install Scripts
+    root.append(
+        &gtk::Label::builder()
+            .label("1-CLICK NATIVE PC STOREFRONT INSTALLERS (BUILT INTO NEODESK)")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-section-heading"])
+            .build(),
+    );
+    let installed_ids: Vec<String> = list_installed_apps(&ctx.dirs).into_iter().map(|m| m.app_id).collect();
+    for script in builtin_storefront_scripts() {
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
+            .css_classes(["hub-game-card"])
+            .build();
+        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+        col.append(&gtk::Label::builder().label(&script.name).halign(gtk::Align::Start).build());
+        col.append(
+            &gtk::Label::builder()
+                .label(&script.description)
+                .wrap(true)
+                .halign(gtk::Align::Start)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+        card.append(&col);
+
+        let slug = script.game_slug.clone();
+        let already = installed_ids.iter().any(|id| id == &slug);
+        let btn = gtk::Button::builder()
+            .label(if already { "Launch" } else { "Install" })
+            .valign(gtk::Align::Center)
+            .css_classes(["compat-primary"])
+            .build();
+        let c = ctx.clone();
+        btn.connect_clicked(move |_| {
+            if already {
+                window::open_mode(&c.app, c.dirs.clone(), OpenMode::LaunchInstalled(slug.clone()));
+            } else {
+                start_script_install_flow(&c.app, &c.window, &c.dirs, script.clone(), Some(c.clone()));
+            }
+        });
+        card.append(&btn);
+        root.append(&card);
+    }
+
+    gtk::ScrolledWindow::builder().child(&root).vexpand(true).build()
+}
+
+fn build_catalog_result_card(ctx: &HubCtx, game: &CatalogGame) -> gtk::Box {
+    let card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(12)
+        .css_classes(["hub-game-card"])
+        .build();
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    let title = match game.year {
+        Some(y) => format!("{} ({y})", game.name),
+        None => game.name.clone(),
+    };
+    col.append(&gtk::Label::builder().label(&title).halign(gtk::Align::Start).build());
+    let mut sub =
+        if game.builtin { "NeoDesk Built-in Recipe".to_owned() } else { "Community Installer Script".to_owned() };
+    if !game.platforms.is_empty() {
+        sub.push_str(" • ");
+        sub.push_str(&game.platforms.join(", "));
+    }
+    col.append(&gtk::Label::builder().label(&sub).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build());
+    card.append(&col);
+
+    let install_btn =
+        gtk::Button::builder().label("Install…").valign(gtk::Align::Center).css_classes(["compat-primary"]).build();
+    let c = ctx.clone();
+    let slug = game.slug.clone();
+    let cover = game.coverart.clone().or_else(|| game.banner_url.clone());
+    install_btn.connect_clicked(move |btn| {
+        btn.set_sensitive(false);
+        btn.set_label("Loading…");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let slug_bg = slug.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(script_runner::fetch_installers_for_slug(&slug_bg));
+        });
+        let b_done = btn.clone();
+        let c_done = c.clone();
+        let cover_done = cover.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || match rx.try_recv() {
+            Ok(Ok(mut scripts)) => {
+                b_done.set_sensitive(true);
+                b_done.set_label("Install…");
+                if let Some(mut first) = scripts.drain(..).next() {
+                    if first.cover_url.is_none() {
+                        first.cover_url.clone_from(&cover_done);
+                    }
+                    start_script_install_flow(&c_done.app, &c_done.window, &c_done.dirs, first, Some(c_done.clone()));
+                }
+                glib::ControlFlow::Break
+            }
+            Ok(Err(err)) => {
+                b_done.set_sensitive(true);
+                b_done.set_label("No Script");
+                b_done.set_tooltip_text(Some(&err));
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        });
+    });
+    card.append(&install_btn);
+    card
+}
+
+/// Parse a local `.yml`/`.yaml`/`.json` installer script and start its installation flow.
+pub(crate) fn open_script_file_install(
+    app: &gtk::Application,
+    parent: &gtk::ApplicationWindow,
+    dirs: &XdgDirs,
+    path: &Path,
+    refresh_ctx: Option<HubCtx>,
+) {
+    match std::fs::read_to_string(path)
+        .map_err(|err| format!("read script: {err}"))
+        .and_then(|raw| parse_script_file(&raw))
+    {
+        Ok(script) => start_script_install_flow(app, parent, dirs, script, refresh_ctx),
+        Err(err) => show_info_dialog(app, parent, "Invalid Installer Script", &err),
+    }
+}
+
+/// Run a script install flow, prompting for any `LocalPrompt` (`N/A:...`) files first.
+fn start_script_install_flow(
+    app: &gtk::Application,
+    parent: &gtk::ApplicationWindow,
+    dirs: &XdgDirs,
+    script: InstallScript,
+    refresh_ctx: Option<HubCtx>,
+) {
+    let prompts: Vec<(String, String)> = script
+        .files
+        .iter()
+        .filter_map(|f| match &f.source {
+            ScriptFileSource::LocalPrompt { prompt } => Some((f.id.clone(), prompt.clone())),
+            ScriptFileSource::Url { .. } => None,
+        })
+        .collect();
+
+    if prompts.is_empty() {
+        run_script_with_progress(app, dirs, script, HashMap::new(), refresh_ctx);
+        return;
+    }
+
+    // Prompt sequentially for the first required local file (covers GOG/CD/local exe scripts cleanly).
+    let (file_id, prompt_text) = prompts[0].clone();
+    let dialog = gtk::FileDialog::builder().title(prompt_text).build();
+    let app_ref = app.clone();
+    let dirs_ref = dirs.clone();
+    dialog.open(Some(parent), gio::Cancellable::NONE, move |res| {
+        if let Ok(file) = res
+            && let Some(path) = file.path()
+        {
+            let mut locals = HashMap::new();
+            locals.insert(file_id.clone(), path);
+            run_script_with_progress(&app_ref, &dirs_ref, script.clone(), locals, refresh_ctx.clone());
+        }
+    });
+}
+
+enum ScriptEvent {
+    Progress(String),
+    Done(Box<Result<AppManifest, String>>),
+}
+
+fn run_script_with_progress(
+    app: &gtk::Application,
+    dirs: &XdgDirs,
+    script: InstallScript,
+    local_files: HashMap<String, PathBuf>,
+    refresh_ctx: Option<HubCtx>,
+) {
+    let heading = format!("Installing {}", script.name);
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(&heading)
+        .default_width(480)
+        .default_height(150)
+        .resizable(false)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(20)
+        .margin_bottom(20)
+        .margin_start(22)
+        .margin_end(22)
+        .build();
+    root.append(&gtk::Label::builder().label(&heading).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).css_classes(["compat-card"]).build();
+    let spinner = gtk::Spinner::builder().spinning(true).valign(gtk::Align::Center).build();
+    let status = gtk::Label::builder()
+        .label("Preparing isolated game environment…")
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .hexpand(true)
+        .css_classes(["compat-subtitle"])
+        .build();
+    card.append(&spinner);
+    card.append(&status);
+    root.append(&card);
+    win.set_child(Some(&root));
+    win.present();
+
+    let (tx, rx) = std::sync::mpsc::channel::<ScriptEvent>();
+    let dirs_bg = dirs.clone();
+    std::thread::spawn(move || {
+        let tx_p = tx.clone();
+        let res = script_runner::execute_install_script(&dirs_bg, &script, &local_files, &mut |msg| {
+            let _ = tx_p.send(ScriptEvent::Progress(msg.to_owned()));
+        });
+        let _ = tx.send(ScriptEvent::Done(Box::new(res)));
+    });
+
+    let win_done = win.clone();
+    let app_done = app.clone();
+    let dirs_done = dirs.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                ScriptEvent::Progress(msg) => status.set_label(&msg),
+                ScriptEvent::Done(boxed) => match *boxed {
+                    Ok(manifest) => {
+                        win_done.close();
+                        if let Some(ref c) = refresh_ctx {
+                            c.select(HubSection::AllGames);
+                        }
+                        show_script_complete_window(&app_done, &dirs_done, manifest);
+                        return glib::ControlFlow::Break;
+                    }
+                    Err(err) => {
+                        spinner.set_spinning(false);
+                        status.set_label(&format!("Install failed: {err}"));
+                        return glib::ControlFlow::Break;
+                    }
+                },
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+fn show_script_complete_window(app: &gtk::Application, dirs: &XdgDirs, manifest: AppManifest) {
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(format!("{} Installed", manifest.name))
+        .default_width(440)
+        .default_height(160)
+        .resizable(false)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(20)
+        .margin_bottom(20)
+        .margin_start(22)
+        .margin_end(22)
+        .build();
+    root.append(
+        &gtk::Label::builder()
+            .label(format!("{} is ready to play", manifest.name))
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+    root.append(
+        &gtk::Label::builder()
+            .label("Added to your NeoDesk Games library and Applications launcher.")
+            .wrap(true)
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    let actions =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let close_btn = gtk::Button::with_label("Close");
+    let win_c = win.clone();
+    close_btn.connect_clicked(move |_| win_c.close());
+    let play_btn = gtk::Button::builder().label("Play Now").css_classes(["compat-primary"]).build();
+    let app_p = app.clone();
+    let dirs_p = dirs.clone();
+    let id = manifest.app_id;
+    let win_p = win.clone();
+    play_btn.connect_clicked(move |_| {
+        win_p.close();
+        window::open_mode(&app_p, dirs_p.clone(), OpenMode::LaunchInstalled(id.clone()));
+    });
+    actions.append(&close_btn);
+    actions.append(&play_btn);
+    root.append(&actions);
+    win.set_child(Some(&root));
+    win.present();
+}
+
+#[allow(clippy::too_many_lines)] // complete native Runner & Runtime Manager view
+fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
+    let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
+    root.append(
+        &gtk::Label::builder()
+            .label("Runners & Graphics Runtimes")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+    root.append(
+        &gtk::Label::builder()
+            .label("Manage GE-Proton, Steam Proton, System Wine 11, DXVK, VKD3D-Proton, and umu-run directly in NeoDesk OS.")
+            .wrap(true)
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+
+    let action_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    let fetch_ge_btn =
+        gtk::Button::builder().label("Browse GE-Proton Versions").css_classes(["compat-primary"]).build();
+    let dxvk_btn = gtk::Button::builder().label("Install / Update DXVK").build();
+    let vkd3d_btn = gtk::Button::builder().label("Install / Update VKD3D-Proton").build();
+    action_row.append(&fetch_ge_btn);
+    action_row.append(&dxvk_btn);
+    action_row.append(&vkd3d_btn);
+    root.append(&action_row);
+
+    let status_lbl =
+        gtk::Label::builder().label("").halign(gtk::Align::Start).wrap(true).css_classes(["compat-subtitle"]).build();
+    root.append(&status_lbl);
+
+    let available_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+    root.append(&available_box);
+
+    // Fetch available GE-Proton releases from GitHub
+    {
+        let c = ctx.clone();
+        let avail = available_box.clone();
+        let st = status_lbl.clone();
+        fetch_ge_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            st.set_label("Fetching latest GE-Proton releases…");
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(runners::fetch_ge_proton_releases());
+            });
+            let b_done = btn.clone();
+            let c_done = c.clone();
+            let avail_done = avail.clone();
+            let st_done = st.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(120), move || match rx.try_recv() {
+                Ok(Ok(releases)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label("Select a GE-Proton build to download and verify (SHA-512):");
+                    while let Some(ch) = avail_done.first_child() {
+                        avail_done.remove(&ch);
+                    }
+                    for rel in releases.into_iter().take(6) {
+                        avail_done.append(&build_available_ge_row(&c_done, rel, &st_done));
+                    }
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(err)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label(&err);
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            });
+        });
+    }
+
+    // DXVK 1-click update
+    {
+        let c = ctx.clone();
+        let st = status_lbl.clone();
+        dxvk_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            st.set_label("Downloading latest DXVK…");
+            let dirs_bg = c.dirs.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(runners::install_latest_dxvk(&dirs_bg, &mut |_| {}));
+            });
+            let b_done = btn.clone();
+            let c_done = c.clone();
+            let st_done = st.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
+                Ok(Ok(p)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label(&format!("DXVK ready at {}", p.display()));
+                    c_done.rebuild_content();
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(err)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label(&err);
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            });
+        });
+    }
+
+    // VKD3D-Proton 1-click update
+    {
+        let c = ctx.clone();
+        let st = status_lbl.clone();
+        vkd3d_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            st.set_label("Downloading latest VKD3D-Proton…");
+            let dirs_bg = c.dirs.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(runners::install_latest_vkd3d(&dirs_bg, &mut |_| {}));
+            });
+            let b_done = btn.clone();
+            let c_done = c.clone();
+            let st_done = st.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
+                Ok(Ok(p)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label(&format!("VKD3D-Proton ready at {}", p.display()));
+                    c_done.rebuild_content();
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(err)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label(&err);
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            });
+        });
+    }
+
+    root.append(
+        &gtk::Label::builder()
+            .label("INSTALLED RUNTIMES")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-section-heading"])
+            .build(),
+    );
+    let installed = runners::list_installed_runners(&ctx.dirs);
+    if installed.is_empty() {
+        root.append(
+            &gtk::Label::builder()
+                .label("No compatibility runtimes detected yet.")
+                .halign(gtk::Align::Start)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+    } else {
+        for r in installed {
+            let card = gtk::Box::builder()
+                .orientation(gtk::Orientation::Horizontal)
+                .spacing(10)
+                .css_classes(["hub-game-card"])
+                .build();
+            let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+            col.append(&gtk::Label::builder().label(&r.name).halign(gtk::Align::Start).build());
+            let mut detail = format!("{} • {}", r.kind.label(), r.path.display());
+            if r.size_bytes > 0 {
+                let mb = r.size_bytes / (1024 * 1024);
+                let _ = std::fmt::Write::write_fmt(&mut detail, format_args!(" • {mb} MiB"));
+            }
+            col.append(
+                &gtk::Label::builder()
+                    .label(&detail)
+                    .wrap(true)
+                    .halign(gtk::Align::Start)
+                    .css_classes(["compat-subtitle"])
+                    .build(),
+            );
+            card.append(&col);
+            if r.removable {
+                let del_btn = gtk::Button::builder()
+                    .label("Remove")
+                    .valign(gtk::Align::Center)
+                    .css_classes(["compat-danger"])
+                    .build();
+                let c = ctx.clone();
+                let path = r.path.clone();
+                del_btn.connect_clicked(move |_| {
+                    if runners::remove_managed_runner(&c.dirs, &path).is_ok() {
+                        c.rebuild_content();
+                    }
+                });
+                card.append(&del_btn);
+            }
+            root.append(&card);
+        }
+    }
+
+    gtk::ScrolledWindow::builder().child(&root).vexpand(true).build()
+}
+
+fn build_available_ge_row(ctx: &HubCtx, rel: AvailableRelease, status_lbl: &gtk::Label) -> gtk::Box {
+    let row =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).css_classes(["compat-card"]).build();
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    col.append(&gtk::Label::builder().label(&rel.tag).halign(gtk::Align::Start).build());
+    col.append(
+        &gtk::Label::builder()
+            .label(format!("Released {} • SHA-512 verified", rel.published_at))
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    row.append(&col);
+
+    let install_btn =
+        gtk::Button::builder().label("Download").valign(gtk::Align::Center).css_classes(["compat-primary"]).build();
+    let c = ctx.clone();
+    let st = status_lbl.clone();
+    install_btn.connect_clicked(move |btn| {
+        btn.set_sensitive(false);
+        btn.set_label("Installing…");
+        let dirs_bg = c.dirs.clone();
+        let rel_bg = rel.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = runners::install_ge_proton_release(&dirs_bg, &rel_bg, &mut |_| {});
+            let _ = tx.send(res);
+        });
+        let b_done = btn.clone();
+        let c_done = c.clone();
+        let st_done = st.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(200), move || match rx.try_recv() {
+            Ok(Ok(_)) => {
+                st_done.set_label("GE-Proton installed and ready.");
+                c_done.rebuild_content();
+                glib::ControlFlow::Break
+            }
+            Ok(Err(err)) => {
+                b_done.set_sensitive(true);
+                b_done.set_label("Retry");
+                st_done.set_label(&err);
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        });
+    });
+    row.append(&install_btn);
+    row
+}
+
+fn open_add_local_game_dialog(ctx: &HubCtx) {
+    let win = gtk::ApplicationWindow::builder()
+        .application(&ctx.app)
+        .transient_for(&ctx.window)
+        .title("Add Local Game")
+        .default_width(480)
+        .default_height(260)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+    root.append(
+        &gtk::Label::builder()
+            .label("Add Local PC or Linux Game")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+
+    let name_entry = gtk::Entry::builder().placeholder_text("Game title (e.g. Cyberpunk 2077)").build();
+    let exe_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    let exe_entry = gtk::Entry::builder().placeholder_text("Path to .exe or Linux binary").hexpand(true).build();
+    let browse = gtk::Button::with_label("Browse…");
+    {
+        let w = win.clone();
+        let e = exe_entry.clone();
+        let n = name_entry.clone();
+        browse.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder().title("Select Game Executable").build();
+            let e2 = e.clone();
+            let n2 = n.clone();
+            dialog.open(Some(&w), gio::Cancellable::NONE, move |res| {
+                if let Ok(file) = res
+                    && let Some(path) = file.path()
+                {
+                    e2.set_text(&path.to_string_lossy());
+                    if n2.text().trim().is_empty()
+                        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    {
+                        n2.set_text(stem);
+                    }
+                }
+            });
+        });
+    }
+    exe_row.append(&exe_entry);
+    exe_row.append(&browse);
+
+    let linux_check = gtk::CheckButton::with_label("Native Linux binary (skip Windows compatibility layer)");
+    let status = gtk::Label::builder().label("").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build();
+
+    let actions =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).halign(gtk::Align::End).build();
+    let cancel = gtk::Button::with_label("Cancel");
+    let win_c = win.clone();
+    cancel.connect_clicked(move |_| win_c.close());
+    let save = gtk::Button::builder().label("Add to Library").css_classes(["compat-primary"]).build();
+    {
+        let ctx_s = ctx.clone();
+        let win_s = win.clone();
+        let name_s = name_entry.clone();
+        let exe_s = exe_entry.clone();
+        let linux_s = linux_check.clone();
+        let st = status.clone();
+        save.connect_clicked(move |_| {
+            match add_local_game(&ctx_s.dirs, &name_s.text(), Path::new(exe_s.text().as_str()), linux_s.is_active()) {
+                Ok(_) => {
+                    win_s.close();
+                    ctx_s.select(HubSection::AllGames);
+                }
+                Err(err) => st.set_label(&err),
+            }
+        });
+    }
+    actions.append(&cancel);
+    actions.append(&save);
+
+    root.append(&name_entry);
+    root.append(&exe_row);
+    root.append(&linux_check);
+    root.append(&status);
+    root.append(&actions);
+    win.set_child(Some(&root));
+    win.present();
+}
+
+#[allow(clippy::too_many_lines)] // full Lutris-equivalent per-game Configure sheet
+fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
+    let pfx = prefix_dir(&ctx.dirs, app_id);
+    let Ok(manifest) = load_manifest(&pfx) else {
+        return;
+    };
+
+    let win = gtk::ApplicationWindow::builder()
+        .application(&ctx.app)
+        .transient_for(&ctx.window)
+        .title(format!("Configure — {}", manifest.name))
+        .default_width(600)
+        .default_height(620)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+    content.append(
+        &gtk::Label::builder().label(&manifest.name).halign(gtk::Align::Start).css_classes(["compat-title"]).build(),
+    );
+
+    // 1. Game Info
+    let info_card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-card"]).build();
+    info_card.append(
+        &gtk::Label::builder()
+            .label("GAME INFO")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-section-heading"])
+            .build(),
+    );
+    let name_entry = gtk::Entry::builder().text(&manifest.name).build();
+    let exe_entry = gtk::Entry::builder().text(&manifest.executable).build();
+    let args_entry =
+        gtk::Entry::builder().text(manifest.args.join(" ")).placeholder_text("Launch arguments (optional)").build();
+    info_card.append(&labeled_row("Name", &name_entry));
+    info_card.append(&labeled_row("Executable", &exe_entry));
+    info_card.append(&labeled_row("Arguments", &args_entry));
+    content.append(&info_card);
+
+    // 2. Runner & Graphics
+    let run_card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-card"]).build();
+    run_card.append(
+        &gtk::Label::builder()
+            .label("RUNNER & GRAPHICS")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-section-heading"])
+            .build(),
+    );
+    let engine_dd = gtk::DropDown::from_strings(&[
+        "High-Performance Gaming (GE-Proton)",
+        "Standard Desktop (Wine 11)",
+        "Native Linux",
+    ]);
+    engine_dd.set_selected(if manifest.is_native_linux {
+        2
+    } else {
+        u32::from(manifest.engine != WindowsEngine::GeProton)
+    });
+    let mut proton_choices = vec!["Latest Installed (Automatic)".to_owned()];
+    proton_choices.extend(runners::list_selectable_proton_names(&ctx.dirs));
+    let proton_refs: Vec<&str> = proton_choices.iter().map(String::as_str).collect();
+    let proton_dd = gtk::DropDown::from_strings(&proton_refs);
+    if let Some(ref pinned) = manifest.runner_version
+        && let Some(pos) = proton_choices.iter().position(|n| n == pinned)
+        && let Ok(idx) = u32::try_from(pos)
+    {
+        proton_dd.set_selected(idx);
+    }
+
+    let drv_dd = gtk::DropDown::from_strings(&["Direct Render (Wayland)", "Legacy Display Mode (X11)"]);
+    drv_dd.set_selected(u32::from(manifest.driver == GraphicsDriver::X11));
+
+    let dxvk_chk =
+        gtk::CheckButton::builder().label("DXVK (DirectX 8/9/10/11 → Vulkan)").active(manifest.enable_dxvk).build();
+    let vkd3d_chk =
+        gtk::CheckButton::builder().label("VKD3D-Proton (DirectX 12 → Vulkan)").active(manifest.enable_vkd3d).build();
+    let nvapi_chk = gtk::CheckButton::builder()
+        .label("DXVK-NVAPI (DLSS / Reflex on NVIDIA)")
+        .active(manifest.enable_dxvk_nvapi)
+        .build();
+    let ntsync_chk = gtk::CheckButton::builder()
+        .label("Kernel NTSync (fallback: Fsync/Esync)")
+        .active(manifest.enable_ntsync)
+        .build();
+
+    run_card.append(&labeled_row("Runner Engine", &engine_dd));
+    run_card.append(&labeled_row("Proton Version", &proton_dd));
+    run_card.append(&labeled_row("Display Pipeline", &drv_dd));
+    run_card.append(&dxvk_chk);
+    run_card.append(&vkd3d_chk);
+    run_card.append(&nvapi_chk);
+    run_card.append(&ntsync_chk);
+    content.append(&run_card);
+
+    // 3. Performance & Gamescope
+    let perf_card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-card"]).build();
+    perf_card.append(
+        &gtk::Label::builder()
+            .label("PERFORMANCE & GAMESCOPE")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-section-heading"])
+            .build(),
+    );
+    let gamemode_chk = gtk::CheckButton::builder()
+        .label("NeoDesk Game Mode + scx_lavd scheduler")
+        .active(manifest.enable_gamemode)
+        .build();
+    let hud_chk =
+        gtk::CheckButton::builder().label("MangoHud FPS & Frametime Overlay").active(manifest.show_fps_overlay).build();
+    let gamescope_chk = gtk::CheckButton::builder()
+        .label("Enable Gamescope Microcompositor")
+        .active(manifest.gamescope_enabled)
+        .build();
+    let gs_hdr_chk =
+        gtk::CheckButton::builder().label("Gamescope HDR Passthrough").active(manifest.gamescope_hdr).build();
+    let gs_w = gtk::Entry::builder().text(manifest.gamescope_width.to_string()).width_chars(6).build();
+    let gs_h = gtk::Entry::builder().text(manifest.gamescope_height.to_string()).width_chars(6).build();
+    let gs_fps = gtk::Entry::builder().text(manifest.gamescope_fps_limit.to_string()).width_chars(5).build();
+    let upscaler_choices = ["auto", "fsr", "nis", "integer", "pixel"];
+    let gs_up_dd = gtk::DropDown::from_strings(&upscaler_choices);
+    if let Some(pos) = upscaler_choices.iter().position(|u| *u == manifest.gamescope_upscaler)
+        && let Ok(idx) = u32::try_from(pos)
+    {
+        gs_up_dd.set_selected(idx);
+    }
+    let gs_dim_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    gs_dim_row.append(&gtk::Label::new(Some("W×H (0=native):")));
+    gs_dim_row.append(&gs_w);
+    gs_dim_row.append(&gtk::Label::new(Some("×")));
+    gs_dim_row.append(&gs_h);
+    gs_dim_row.append(&gtk::Label::new(Some("FPS cap:")));
+    gs_dim_row.append(&gs_fps);
+
+    perf_card.append(&gamemode_chk);
+    perf_card.append(&hud_chk);
+    perf_card.append(&gamescope_chk);
+    perf_card.append(&gs_dim_row);
+    perf_card.append(&labeled_row("Upscaler", &gs_up_dd));
+    perf_card.append(&gs_hdr_chk);
+    content.append(&perf_card);
+
+    // 4. Environment, DLL Overrides & Runtime Components
+    let env_card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["compat-card"]).build();
+    env_card.append(
+        &gtk::Label::builder()
+            .label("ENVIRONMENT, DLL OVERRIDES & COMPONENTS")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-section-heading"])
+            .build(),
+    );
+    let env_text: String = manifest.extra_env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
+    let env_entry = gtk::Entry::builder().text(&env_text).placeholder_text("KEY=VALUE; KEY2=VALUE2").build();
+    let dll_text: String =
+        manifest.dll_overrides.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ");
+    let dll_entry = gtk::Entry::builder().text(&dll_text).placeholder_text("d3dcompiler_47=n,b; locationapi=").build();
+    env_card.append(&labeled_row("Env Vars", &env_entry));
+    env_card.append(&labeled_row("DLL Overrides", &dll_entry));
+
+    let comp_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).build();
+    let comp_dd =
+        gtk::DropDown::from_strings(&["vcrun2022", "d3dcompiler_47", "dotnet48", "corefonts", "dxvk", "vkd3d"]);
+    let comp_btn = gtk::Button::with_label("Install Component");
+    let comp_status =
+        gtk::Label::builder().label("").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build();
+    {
+        let dirs_c = ctx.dirs.clone();
+        let id_c = manifest.app_id.clone();
+        let dd_c = comp_dd.clone();
+        let st_c = comp_status.clone();
+        comp_btn.connect_clicked(move |btn| {
+            let verbs = ["vcrun2022", "d3dcompiler_47", "dotnet48", "corefonts", "dxvk", "vkd3d"];
+            let verb = verbs.get(dd_c.selected() as usize).copied().unwrap_or("vcrun2022").to_owned();
+            btn.set_sensitive(false);
+            st_c.set_label(&format!("Installing {verb}…"));
+            let d_bg = dirs_c.clone();
+            let id_bg = id_c.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(install_runtime_component_for_app(&d_bg, &id_bg, &verb, &mut |_| {}));
+            });
+            let b_done = btn.clone();
+            let st_done = st_c.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
+                Ok(Ok(())) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label("Component installed cleanly.");
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(err)) => {
+                    b_done.set_sensitive(true);
+                    st_done.set_label(&err);
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            });
+        });
+    }
+    comp_row.append(&comp_dd);
+    comp_row.append(&comp_btn);
+    env_card.append(&comp_row);
+    env_card.append(&comp_status);
+    content.append(&env_card);
+
+    // 5. Maintenance & Save buttons
+    let actions = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    let open_dir_btn = gtk::Button::with_label("Open Folder");
+    let pfx_open = pfx.clone();
+    open_dir_btn.connect_clicked(move |_| {
+        let argv = vec!["xdg-open".to_owned(), pfx_open.to_string_lossy().into_owned()];
+        let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+    });
+
+    let repair_btn = gtk::Button::with_label("Repair");
+    {
+        let d = ctx.dirs.clone();
+        let id = manifest.app_id.clone();
+        repair_btn.connect_clicked(move |b| {
+            if repair_installed_app(&d, &id).is_ok() {
+                b.set_label("Repaired");
+                b.set_sensitive(false);
+            }
+        });
+    }
+
+    let del_btn = gtk::Button::builder().label("Uninstall").css_classes(["compat-danger"]).build();
+    {
+        let c = ctx.clone();
+        let id = manifest.app_id.clone();
+        let w = win.clone();
+        del_btn.connect_clicked(move |_| {
+            if uninstall_installed_app(&c.dirs, &id).is_ok() {
+                w.close();
+                c.rebuild_content();
+            }
+        });
+    }
+
+    let spacer = gtk::Box::builder().hexpand(true).build();
+    let save_btn = gtk::Button::builder().label("Save Changes").css_classes(["compat-primary"]).build();
+    {
+        let c = ctx.clone();
+        let w = win.clone();
+        let base_manifest = manifest;
+        let proton_list = proton_choices;
+        save_btn.connect_clicked(move |_| {
+            let mut updated = base_manifest.clone();
+            let n = name_entry.text().trim().to_owned();
+            if !n.is_empty() {
+                updated.name = n;
+            }
+            exe_entry.text().trim().clone_into(&mut updated.executable);
+            updated.args = split_args(&args_entry.text());
+            match engine_dd.selected() {
+                0 => {
+                    updated.is_native_linux = false;
+                    updated.engine = WindowsEngine::GeProton;
+                }
+                1 => {
+                    updated.is_native_linux = false;
+                    updated.engine = WindowsEngine::Wine11;
+                }
+                _ => {
+                    updated.is_native_linux = true;
+                }
+            }
+            let p_idx = proton_dd.selected() as usize;
+            updated.runner_version = if p_idx == 0 { None } else { proton_list.get(p_idx).cloned() };
+            updated.driver = if drv_dd.selected() == 1 { GraphicsDriver::X11 } else { GraphicsDriver::Wayland };
+            updated.enable_dxvk = dxvk_chk.is_active();
+            updated.enable_vkd3d = vkd3d_chk.is_active();
+            updated.enable_dxvk_nvapi = nvapi_chk.is_active();
+            updated.enable_ntsync = ntsync_chk.is_active();
+            updated.enable_gamemode = gamemode_chk.is_active();
+            updated.show_fps_overlay = hud_chk.is_active();
+            updated.gamescope_enabled = gamescope_chk.is_active();
+            updated.gamescope_hdr = gs_hdr_chk.is_active();
+            updated.gamescope_width = gs_w.text().trim().parse().unwrap_or(0);
+            updated.gamescope_height = gs_h.text().trim().parse().unwrap_or(0);
+            updated.gamescope_fps_limit = gs_fps.text().trim().parse().unwrap_or(0);
+            upscaler_choices
+                .get(gs_up_dd.selected() as usize)
+                .copied()
+                .unwrap_or("auto")
+                .clone_into(&mut updated.gamescope_upscaler);
+            updated.extra_env = parse_kv_semicolon(&env_entry.text());
+            updated.dll_overrides = parse_kv_semicolon(&dll_entry.text());
+            if save_windows_settings(&c.dirs, &updated).is_ok() {
+                w.close();
+                c.rebuild_content();
+            }
+        });
+    }
+
+    actions.append(&open_dir_btn);
+    actions.append(&repair_btn);
+    actions.append(&del_btn);
+    actions.append(&spacer);
+    actions.append(&save_btn);
+    content.append(&actions);
+
+    let scroll = gtk::ScrolledWindow::builder().child(&content).vexpand(true).build();
+    win.set_child(Some(&scroll));
+    win.present();
+}
+
+fn labeled_row(label: &str, widget: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    row.append(&gtk::Label::builder().label(label).width_chars(15).xalign(0.0).build());
+    widget.set_hexpand(true);
+    row.append(widget);
+    row
+}
+
+fn parse_kv_semicolon(raw: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for part in raw.split([';', '\n']) {
+        let trimmed = part.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            if !key.is_empty() {
+                map.insert(key.to_owned(), v.trim().to_owned());
+            }
+        }
+    }
+    map
+}
+
+fn show_info_dialog(app: &gtk::Application, parent: &gtk::ApplicationWindow, title: &str, message: &str) {
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .transient_for(parent)
+        .title(title)
+        .default_width(420)
+        .default_height(140)
+        .resizable(false)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+    root.append(&gtk::Label::builder().label(title).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
+    root.append(
+        &gtk::Label::builder()
+            .label(message)
+            .wrap(true)
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    let ok = gtk::Button::builder().label("Close").halign(gtk::Align::End).css_classes(["compat-primary"]).build();
+    let w = win.clone();
+    ok.connect_clicked(move |_| w.close());
+    root.append(&ok);
+    win.set_child(Some(&root));
+    win.present();
+}

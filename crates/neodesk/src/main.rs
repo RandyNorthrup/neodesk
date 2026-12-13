@@ -272,6 +272,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["terminal", rest @ ..] => Native::Terminal(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["comp", rest @ ..] => Native::Comp(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["compat", rest @ ..] => Native::Compat(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["games", rest @ ..] => Native::Compat(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["migrate", rest @ ..] => parse_migrate(rest)?,
         ["indexer", action, rest @ ..]
             if INDEXER_ACTIONS.contains(action) && rest.iter().all(|w| !w.starts_with('-')) =>

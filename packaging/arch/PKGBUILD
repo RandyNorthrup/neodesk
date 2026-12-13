@@ -13,7 +13,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
          'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
-         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'xdg-utils'
+         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth'
          'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
@@ -31,7 +31,7 @@ backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
-            'umu-launcher: optional GE-Proton runtime for Windows apps and games (AUR)'
+            'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
             'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
             'gimp: Edit in GIMP in the image viewer')
@@ -157,6 +157,8 @@ package() {
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
+	install -Dm644 data/applications/org.neodesk.Games.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.Games.desktop"
 	install -Dm644 data/compat/modules-load-neodesk-compat.conf \
 		"$pkgdir/usr/lib/modules-load.d/neodesk-compat.conf"
 	install -Dm644 data/compat/binfmt-neodesk-win32.conf \
