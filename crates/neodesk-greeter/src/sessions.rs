@@ -52,6 +52,31 @@ impl GreeterConfig {
     pub fn load(path: &Path) -> Self {
         fs::read_to_string(path).ok().and_then(|raw| toml::from_str::<Self>(&raw).ok()).unwrap_or_default()
     }
+
+    /// Resolve the effective login wallpaper: explicit custom `wallpaper`, else the built-in NeoDesk wallpaper for
+    /// `self.theme` searched across `dirs`.
+    #[must_use]
+    pub fn resolved_wallpaper_in(&self, dirs: &[PathBuf]) -> Option<PathBuf> {
+        let trimmed = self.wallpaper.trim();
+        if !trimmed.is_empty() {
+            let path = PathBuf::from(trimmed);
+            if path.is_file() {
+                if neodesk_core::theme::is_builtin_theme_wallpaper(&path)
+                    && let Some(themed) = neodesk_core::theme::builtin_wallpaper_in(&self.theme, dirs)
+                {
+                    return Some(themed);
+                }
+                return Some(path);
+            }
+        }
+        neodesk_core::theme::builtin_wallpaper_in(&self.theme, dirs)
+    }
+
+    /// Resolve the effective login wallpaper using NeoDesk's standard built-in wallpaper search paths.
+    #[must_use]
+    pub fn resolved_wallpaper(&self) -> Option<PathBuf> {
+        self.resolved_wallpaper_in(&neodesk_core::theme::builtin_wallpaper_dirs())
+    }
 }
 
 /// A launchable Wayland desktop session parsed from `.desktop` files.
@@ -281,5 +306,29 @@ nobody:x:65534:65534:Nobody:/:/usr/bin/nologin
         assert_eq!(users.len(), 1);
         assert_eq!(users[0].username, "alice");
         assert_eq!(users[0].display_name, "Alice Smith");
+    }
+
+    #[test]
+    fn greeter_wallpaper_switches_with_theme_unless_custom_is_set() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rose = dir.path().join("neodesk-rose-gold.png");
+        let sand = dir.path().join("neodesk-sand.png");
+        let custom = dir.path().join("custom.png");
+        for path in [&rose, &sand, &custom] {
+            fs::write(path, b"png").expect("write");
+        }
+        let dirs = vec![dir.path().to_path_buf()];
+
+        let mut cfg = GreeterConfig { theme: "rose-gold".to_owned(), wallpaper: String::new(), ..Default::default() };
+        assert_eq!(cfg.resolved_wallpaper_in(&dirs), Some(rose.clone()));
+
+        cfg.theme = "sand".to_owned();
+        assert_eq!(cfg.resolved_wallpaper_in(&dirs), Some(sand.clone()));
+
+        cfg.wallpaper = rose.display().to_string();
+        assert_eq!(cfg.resolved_wallpaper_in(&dirs), Some(sand), "built-in wallpaper tracks active theme");
+
+        cfg.wallpaper = custom.display().to_string();
+        assert_eq!(cfg.resolved_wallpaper_in(&dirs), Some(custom), "custom wallpaper is never overridden");
     }
 }

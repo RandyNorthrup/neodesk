@@ -328,7 +328,7 @@ impl Shell {
             .map_err(|err| glib::g_warning!("neodesk-shell", "clipboard history is not available: {err}"))
             .ok();
         let colour_picker = ColourPicker::new(dirs, screenshots.clone());
-        let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), dirs.home.clone(), display);
+        let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), cfg.appearance.theme.clone(), dirs.home.clone(), display);
         wallpaper.sync();
         crate::trace::startup("wallpaper made");
         // one connection to Hyprland's events for the launcher's outputs and what the dock's orb can be seen on
@@ -543,6 +543,7 @@ impl Surfaces {
         if let Some(look) = &look {
             self.dock.set_sheet_radius(look.corner_radius);
         }
+        self.wallpaper.set_theme(theme.key.clone());
         self.stylesheet.borrow_mut().set(theme.clone(), look);
         neodesk_services::theming::use_theme(theme.clone());
         self.dock.orb().set_theme(theme);
@@ -579,6 +580,9 @@ impl Surfaces {
         }
         if changed.wallpaper != previous.wallpaper {
             self.wallpaper.update(changed.wallpaper.clone());
+        }
+        if changed.appearance.theme != previous.appearance.theme {
+            self.wallpaper.set_theme(changed.appearance.theme.clone());
         }
         if changed.screenshots != previous.screenshots
             && let Some(screenshots) = &self.screenshots

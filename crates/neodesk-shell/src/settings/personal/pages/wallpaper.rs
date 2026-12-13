@@ -68,13 +68,19 @@ impl Wallpaper {
         Ok(self.desktop.load()?.wallpaper)
     }
 
-    /// Show `value` on every monitor.
+    /// Show `value` on every monitor (empty string clears the custom image and returns to the automatic
+    /// NeoDesk theme wallpaper).
     ///
     /// # Errors
     /// Not an image, or the config cannot be saved.
     pub fn set_image(&self, value: &str) -> Res<()> {
-        check_image(value, self.home())?;
-        self.desktop.set_config("wallpaper", "image", &ConfigValue::Str(strip(value).to_owned()))?;
+        let trimmed = strip(value);
+        if trimmed.is_empty() {
+            self.desktop.set_config("wallpaper", "image", &ConfigValue::Str(String::new()))?;
+            return self.desktop.set_config("wallpaper", "mode", &ConfigValue::Str("image".to_owned()));
+        }
+        check_image(trimmed, self.home())?;
+        self.desktop.set_config("wallpaper", "image", &ConfigValue::Str(trimmed.to_owned()))?;
         self.desktop.set_config("wallpaper", "mode", &ConfigValue::Str("image".to_owned()))
     }
 
@@ -133,15 +139,21 @@ impl Wallpaper {
         Ok(LockConfig::read_file(&self.lock_config_path()).map_err(SettingError)?.image)
     }
 
-    /// Show `value` behind NeoDesk's native lock screen (`neodesk-lock`).
+    /// Show `value` behind NeoDesk's native lock screen (`neodesk-lock`); empty clears the override and follows the
+    /// desktop / active theme wallpaper.
     ///
     /// # Errors
     /// Not a PNG/JPEG/WebP image, or `lock.toml` cannot be written.
     pub fn set_lock_image(&self, value: &str) -> Res<()> {
-        let image = check_image(value, self.home())?;
+        let trimmed = strip(value);
         let path = self.lock_config_path();
         let mut cfg = LockConfig::read_file(&path).map_err(SettingError)?;
-        cfg.image = image.display().to_string();
+        if trimmed.is_empty() {
+            cfg.image.clear();
+        } else {
+            let image = check_image(trimmed, self.home())?;
+            cfg.image = image.display().to_string();
+        }
         LockConfig::write_file(&path, &cfg).map_err(SettingError)
     }
 

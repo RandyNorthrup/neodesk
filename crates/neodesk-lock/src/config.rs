@@ -8,7 +8,10 @@ use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_core::config::{self as app_config, Config};
 pub use neodesk_core::lock_config::{CONFIG_FILE, LockConfig};
 use neodesk_core::paths::XdgDirs;
-use neodesk_core::theme::model::{self, Theme};
+use neodesk_core::theme::{
+    self,
+    model::{self, Theme},
+};
 
 /// Resolved visual backdrop for the lock screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,19 +51,48 @@ fn existing_image(raw: &str, home: &Path) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// Resolve lock backdrop: explicit `lock.toml` image → desktop `[wallpaper]` image → desktop colour / theme `bg`.
+/// Resolve lock backdrop without built-in wallpaper fallback (used by deterministic unit tests).
 #[must_use]
 pub fn resolve_backdrop(lock: &LockConfig, desktop: &Config, theme: &Theme, home: &Path) -> Backdrop {
+    resolve_backdrop_with_builtin(lock, desktop, theme, home, None)
+}
+
+/// Resolve lock backdrop: explicit custom `lock.toml` image → desktop `[wallpaper]` custom image → active theme's
+/// built-in NeoDesk wallpaper (unless plain colour mode is chosen) → desktop colour / theme `bg`.
+#[must_use]
+pub fn resolve_backdrop_with_builtin(
+    lock: &LockConfig,
+    desktop: &Config,
+    theme: &Theme,
+    home: &Path,
+    builtin_wallpaper: Option<&Path>,
+) -> Backdrop {
     if let Some(path) = existing_image(&lock.image, home) {
+        if theme::is_builtin_theme_wallpaper(&path)
+            && let Some(themed) = builtin_wallpaper
+        {
+            return Backdrop::Image(themed.to_path_buf());
+        }
         return Backdrop::Image(path);
     }
-    if desktop.wallpaper.mode == "image"
-        && let Some(path) = existing_image(&desktop.wallpaper.image, home)
-    {
-        return Backdrop::Image(path);
+    if desktop.wallpaper.mode == "image" {
+        if let Some(path) = existing_image(&desktop.wallpaper.image, home) {
+            if theme::is_builtin_theme_wallpaper(&path)
+                && let Some(themed) = builtin_wallpaper
+            {
+                return Backdrop::Image(themed.to_path_buf());
+            }
+            return Backdrop::Image(path);
+        }
+        if let Some(themed) = builtin_wallpaper {
+            return Backdrop::Image(themed.to_path_buf());
+        }
     }
     if desktop.wallpaper.mode == "colour" && desktop.wallpaper.colour.starts_with('#') {
         return Backdrop::Colour(desktop.wallpaper.colour.clone());
+    }
+    if let Some(themed) = builtin_wallpaper {
+        return Backdrop::Image(themed.to_path_buf());
     }
     Backdrop::Colour(theme.bg.hex())
 }
@@ -85,10 +117,17 @@ pub fn load(dirs: &XdgDirs) -> ResolvedLock {
     let theme = model::builtin(&desktop.appearance.theme)
         .or_else(|_| model::builtin("rose-gold"))
         .unwrap_or_else(|_| fallback_theme());
-    let backdrop = resolve_backdrop(&lock, &desktop, &theme, &dirs.home);
-    let backdrop_colour =
-        if desktop.wallpaper.colour.starts_with('#') { desktop.wallpaper.colour.clone() } else { theme.bg.hex() };
-    let wallpaper_fit = desktop.wallpaper.fit.clone();
+    let builtin_wp = theme::builtin_wallpaper_path(&theme.key);
+    let backdrop = resolve_backdrop_with_builtin(&lock, &desktop, &theme, &dirs.home, builtin_wp.as_deref());
+    let using_builtin = matches!(&backdrop, Backdrop::Image(p) if theme::is_builtin_theme_wallpaper(p));
+    let backdrop_colour = if using_builtin {
+        theme::BUILTIN_WALLPAPER_BACKDROP.to_owned()
+    } else if desktop.wallpaper.colour.starts_with('#') {
+        desktop.wallpaper.colour.clone()
+    } else {
+        theme.bg.hex()
+    };
+    let wallpaper_fit = if using_builtin { "fit".to_owned() } else { desktop.wallpaper.fit.clone() };
     let primary_monitor = resolve_primary_monitor(dirs);
     let input_radius = desktop.appearance.corner_radius.clamp(10, 18);
     ResolvedLock {
@@ -148,6 +187,21 @@ mod tests {
         desktop.wallpaper.colour = "#112233".to_owned();
         assert_eq!(
             resolve_backdrop(&lock_inherit, &desktop, &theme, dir.path()),
+            Backdrop::Colour("#112233".to_owned())
+        );
+
+        // Automatic theme wallpaper activates when no custom image is set in image mode, and yields to custom images.
+        let slate_wp = dir.path().join("neodesk-slate.png");
+        fs::write(&slate_wp, b"png").unwrap_or_else(|e| panic!("{e}"));
+        desktop.wallpaper.mode = "image".to_owned();
+        desktop.wallpaper.image.clear();
+        assert_eq!(
+            resolve_backdrop_with_builtin(&lock_inherit, &desktop, &theme, dir.path(), Some(&slate_wp)),
+            Backdrop::Image(slate_wp.clone())
+        );
+        desktop.wallpaper.mode = "colour".to_owned();
+        assert_eq!(
+            resolve_backdrop_with_builtin(&lock_inherit, &desktop, &theme, dir.path(), Some(&slate_wp)),
             Backdrop::Colour("#112233".to_owned())
         );
     }

@@ -94,7 +94,11 @@ pub fn is_complete(dirs: &XdgDirs) -> bool {
 #[must_use]
 pub fn discover_wallpapers(home: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for dir in [home.join("Pictures").join("Wallpapers"), PathBuf::from("/usr/share/backgrounds")] {
+    for dir in [
+        home.join("Pictures").join("Wallpapers"),
+        PathBuf::from(neodesk_core::theme::SYSTEM_WALLPAPERS_DIR),
+        PathBuf::from("/usr/share/backgrounds"),
+    ] {
         let Ok(entries) = fs::read_dir(dir) else { continue };
         let mut batch: Vec<PathBuf> = entries
             .filter_map(Result::ok)
@@ -140,6 +144,13 @@ pub fn apply_choices(dirs: &XdgDirs, choices: &SetupChoices) -> Result<(), Strin
         cfg = cfg
             .with_value("wallpaper", "image", &ConfigValue::Str(wp.to_string_lossy().into_owned()))
             .map_err(|err| format!("set wallpaper: {err}"))?;
+    } else {
+        cfg = cfg
+            .with_value("wallpaper", "mode", &ConfigValue::Str("image".to_owned()))
+            .map_err(|err| format!("set wallpaper mode: {err}"))?;
+        cfg = cfg
+            .with_value("wallpaper", "image", &ConfigValue::Str(String::new()))
+            .map_err(|err| format!("clear wallpaper image: {err}"))?;
     }
     config::write(&cfg, &config_file).map_err(|err| format!("write config.toml: {err}"))?;
 

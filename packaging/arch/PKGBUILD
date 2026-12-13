@@ -57,6 +57,8 @@ package() {
 	install -Dm755 target/release/neodesk-greeter "$pkgdir/usr/bin/neodesk-greeter"
 	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"
 	install -Dm644 data/greetd/greeter.toml "$pkgdir/etc/neodesk/greeter.toml"
+	# Built-in 4K per-theme NeoDesk Arc Burst Eclipse wallpapers (auto-switch with theme unless a custom wallpaper is set).
+	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"

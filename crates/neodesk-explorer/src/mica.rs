@@ -309,9 +309,15 @@ fn wallpaper_path(services: &Services, connector: Option<&str>) -> Option<PathBu
     });
     let image = own.unwrap_or_else(|| config.wallpaper.image.clone());
     if image.is_empty() {
-        return None;
+        return neodesk_core::theme::builtin_wallpaper_path(&config.appearance.theme);
     }
-    Some(image.strip_prefix("~/").map_or_else(|| PathBuf::from(&image), |rest| services.dirs.home.join(rest)))
+    let resolved = image.strip_prefix("~/").map_or_else(|| PathBuf::from(&image), |rest| services.dirs.home.join(rest));
+    if neodesk_core::theme::is_builtin_theme_wallpaper(&resolved)
+        && let Some(themed) = neodesk_core::theme::builtin_wallpaper_path(&config.appearance.theme)
+    {
+        return Some(themed);
+    }
+    Some(resolved)
 }
 
 fn hyprland_socket() -> Option<PathBuf> {

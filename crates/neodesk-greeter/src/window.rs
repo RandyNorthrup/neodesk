@@ -66,6 +66,7 @@ window.greeter-app *, window.greeter-app *:focus, window.greeter-app *:focus-vis
                 0 0 30px rgba(@ACCENT_RGB@, 0.16), 0 14px 36px rgba(0, 0, 0, 0.52);
 }
 .greeter-host { font-size: 17px; font-weight: 700; color: @LIGHT@; margin-bottom: 2px; }
+.greeter-builtin-backdrop { background-color: #000000; }
 entry.greeter-entry, passwordentry.greeter-entry {
     min-height: 32px; padding: 0 10px; border-radius: 8px;
     background-color: @BASE@; background-image: none; color: @HI@; caret-color: @LIGHT@;
@@ -259,7 +260,9 @@ impl GreeterWindow {
             window.fullscreen();
         }
 
-        let overlay = build_backdrop(&cfg.wallpaper);
+        let resolved_wallpaper =
+            cfg.resolved_wallpaper().map_or_else(|| cfg.wallpaper.clone(), |p| p.to_string_lossy().into_owned());
+        let overlay = build_backdrop(&resolved_wallpaper);
         let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
         scrim.add_css_class("greeter-scrim");
         scrim.set_hexpand(true);
@@ -299,7 +302,7 @@ impl GreeterWindow {
             app: app.clone(),
             window,
             backdrops: RefCell::new(Vec::new()),
-            wallpaper: cfg.wallpaper.clone(),
+            wallpaper: resolved_wallpaper,
             primary_pref: cfg.primary_monitor.clone(),
             socket,
             sessions,
@@ -509,9 +512,17 @@ fn password_placeholder(touchid_locked: bool) -> &'static str {
 
 fn build_backdrop(wallpaper: &str) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
-    if !wallpaper.is_empty() && Path::new(wallpaper).is_file() {
-        let picture = gtk::Picture::for_filename(wallpaper);
-        picture.set_content_fit(gtk::ContentFit::Cover);
+    let path = Path::new(wallpaper);
+    if !wallpaper.is_empty() && path.is_file() {
+        let picture = gtk::Picture::for_filename(path);
+        // NeoDesk's built-in Arc Burst Eclipse wallpapers sit on pure #000000 black, so Contain guarantees zero
+        // emblem clipping across every screen shape (32:9 ultrawide through portrait) with seamless black margins.
+        if neodesk_core::theme::is_builtin_theme_wallpaper(path) {
+            picture.set_content_fit(gtk::ContentFit::Contain);
+            overlay.add_css_class("greeter-builtin-backdrop");
+        } else {
+            picture.set_content_fit(gtk::ContentFit::Cover);
+        }
         picture.set_hexpand(true);
         picture.set_vexpand(true);
         overlay.set_child(Some(&picture));

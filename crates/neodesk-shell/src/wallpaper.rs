@@ -12,6 +12,7 @@ use std::time::UNIX_EPOCH;
 use gtk::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use neodesk_core::config::{WallpaperConfig, expand_home};
+use neodesk_core::theme;
 
 use crate::ui::layer;
 use crate::ui::pictures::{self, Pixels};
@@ -76,11 +77,29 @@ pub fn slideshow(folder: &str, home: &Path) -> Vec<PathBuf> {
     images
 }
 
-/// What `output` shows at `now` (Unix seconds).
+/// What `output` shows at `now` (Unix seconds), without built-in theme wallpaper fallback.
 #[must_use]
 pub fn background(settings: &WallpaperConfig, output: &str, home: &Path, now: f64) -> Background {
+    background_for_theme(settings, output, home, now, None)
+}
+
+/// What `output` shows at `now` (Unix seconds), falling back to `theme_wallpaper` whenever `mode == "image"` and
+/// no custom wallpaper is configured (or when the configured path is one of NeoDesk's built-in theme wallpapers).
+#[must_use]
+pub fn background_for_theme(
+    settings: &WallpaperConfig,
+    output: &str,
+    home: &Path,
+    now: f64,
+    theme_wallpaper: Option<&Path>,
+) -> Background {
     let shown =
         |image: Option<PathBuf>| Background { image, colour: settings.colour.clone(), fit: settings.fit.clone() };
+    let builtin_bg = |path: &Path| Background {
+        image: Some(path.to_path_buf()),
+        colour: theme::BUILTIN_WALLPAPER_BACKDROP.to_owned(),
+        fit: "fit".to_owned(),
+    };
     if settings.mode == "colour" {
         return shown(None);
     }
@@ -97,7 +116,18 @@ pub fn background(settings: &WallpaperConfig, output: &str, home: &Path, now: f6
         return shown(images.get(index).cloned());
     }
     if !settings.image.is_empty() {
-        return shown(check_image(&settings.image, home));
+        if let Some(path) = check_image(&settings.image, home) {
+            if theme::is_builtin_theme_wallpaper(&path)
+                && let Some(themed) = theme_wallpaper
+            {
+                return builtin_bg(themed);
+            }
+            return shown(Some(path));
+        }
+        return shown(None);
+    }
+    if let Some(themed) = theme_wallpaper {
+        return builtin_bg(themed);
     }
     shown(None)
 }
@@ -129,6 +159,7 @@ type Shown = Option<(PathBuf, f64)>;
 
 struct State {
     settings: WallpaperConfig,
+    theme: String,
     home: PathBuf,
     surfaces: HashMap<String, Surface>,
     images: HashMap<String, Shown>,
@@ -151,11 +182,12 @@ fn unix_now() -> f64 {
 impl Wallpaper {
     /// Create the surfaces' keeper (call [`Wallpaper::sync`] to put them on screen).
     #[must_use]
-    pub fn new(settings: WallpaperConfig, home: PathBuf, display: &gtk::gdk::Display) -> Self {
+    pub fn new(settings: WallpaperConfig, theme: String, home: PathBuf, display: &gtk::gdk::Display) -> Self {
         let monitors = display.monitors();
         let wallpaper = Self {
             state: Rc::new(RefCell::new(State {
                 settings,
+                theme,
                 home,
                 surfaces: HashMap::new(),
                 images: HashMap::new(),
@@ -195,6 +227,22 @@ impl Wallpaper {
     pub fn update(&self, settings: WallpaperConfig) {
         self.state.borrow_mut().settings = settings;
         self.sync();
+    }
+
+    /// Follow an active desktop theme change (switches automatically unless a custom wallpaper is configured).
+    pub fn set_theme(&self, theme: String) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            if state.theme == theme {
+                false
+            } else {
+                state.theme = theme;
+                true
+            }
+        };
+        if changed {
+            self.sync();
+        }
     }
 
     /// Match the surfaces to the monitors and draw the right background on each.
@@ -247,8 +295,9 @@ impl Wallpaper {
             let (chosen, window, picture, provider) = {
                 let state = self.state.borrow();
                 let surface = &state.surfaces[name];
+                let theme_wp = theme::builtin_wallpaper_path(&state.theme);
                 (
-                    background(&state.settings, name, &state.home, unix_now()),
+                    background_for_theme(&state.settings, name, &state.home, unix_now(), theme_wp.as_deref()),
                     surface.window.clone(),
                     surface.picture.clone(),
                     surface.provider.clone(),
@@ -403,5 +452,44 @@ mod tests {
         assert_eq!(background(&chosen, "HDMI-A-1", home.path(), 0.0).image, Some(b));
         assert_eq!(css_name("HDMI-A-1"), "HDMI-A-1");
         assert_eq!(css_name(""), "default");
+    }
+
+    #[test]
+    fn theme_wallpaper_switches_automatically_unless_custom_wallpaper_is_set() {
+        let home = tempfile::tempdir().unwrap();
+        let rose = home.path().join("neodesk-rose-gold.png");
+        let slate = home.path().join("neodesk-slate.png");
+        let custom = home.path().join("custom.png");
+        for path in [&rose, &slate, &custom] {
+            std::fs::write(path, b"png").unwrap();
+        }
+
+        // Empty image in image mode follows the active theme wallpaper automatically with pure-black Fit.
+        let auto = settings("image");
+        let bg_rose = background_for_theme(&auto, "eDP-1", home.path(), 0.0, Some(&rose));
+        assert_eq!(bg_rose.image, Some(rose.clone()));
+        assert_eq!(bg_rose.colour, "#000000");
+        assert_eq!(bg_rose.fit, "fit");
+
+        let bg_slate = background_for_theme(&auto, "eDP-1", home.path(), 0.0, Some(&slate));
+        assert_eq!(bg_slate.image, Some(slate.clone()));
+
+        // Selecting a built-in NeoDesk theme wallpaper still tracks subsequent theme switches.
+        let mut pinned_builtin = settings("image");
+        pinned_builtin.image = rose.display().to_string();
+        assert_eq!(
+            background_for_theme(&pinned_builtin, "eDP-1", home.path(), 0.0, Some(&slate)).image,
+            Some(slate.clone())
+        );
+
+        // A custom user wallpaper is never overwritten when the theme switches.
+        let mut user_custom = settings("image");
+        user_custom.image = "~/custom.png".to_owned();
+        let bg_custom = background_for_theme(&user_custom, "eDP-1", home.path(), 0.0, Some(&slate));
+        assert_eq!(bg_custom.image, Some(custom));
+        assert_eq!(bg_custom.fit, "fill");
+
+        // Plain colour mode stays solid colour even when a theme wallpaper exists.
+        assert_eq!(background_for_theme(&settings("colour"), "eDP-1", home.path(), 0.0, Some(&slate)).image, None);
     }
 }
