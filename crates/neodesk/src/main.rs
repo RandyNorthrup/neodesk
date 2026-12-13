@@ -218,6 +218,8 @@ fn parse(args: &[String]) -> Option<Native> {
         }
 
         ["keyboard"] => Native::Surface(Request::new("keyboard").with("action", "toggle")),
+        ["keyboard", "show"] => Native::Surface(Request::new("keyboard").with("action", "open")),
+        ["keyboard", "hide"] => Native::Surface(Request::new("keyboard").with("action", "close")),
         ["keyboard", "position", pos] => Native::Surface(
             Request::new("keyboard").with("action", "position").with("position", one_of(pos, KEYBOARD_POSITIONS)?),
         ),
@@ -1007,6 +1009,18 @@ mod tests {
         assert_eq!(
             parse(&words("switcher --view=gallery")),
             Some(Native::Surface(Request::new("switcher").with("view", "gallery")))
+        );
+    }
+
+    #[test]
+    fn keyboard_show_and_hide_aliases_map_to_open_and_close() {
+        assert_eq!(
+            parse(&words("keyboard show")),
+            Some(Native::Surface(Request::new("keyboard").with("action", "open")))
+        );
+        assert_eq!(
+            parse(&words("keyboard hide")),
+            Some(Native::Surface(Request::new("keyboard").with("action", "close")))
         );
     }
 

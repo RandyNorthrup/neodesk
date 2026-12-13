@@ -16,10 +16,12 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gtk::prelude::*;
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer as ShellLayer, LayerShell};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::hyprland::{
     Hyprland, OskPlacementSpec, OskStartPosition, compute_tiled_default_split_ratio, parse_osk_key_event,
 };
+use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::Outputs;
 
@@ -625,20 +627,89 @@ fn build_chrome_button(label: &str, tooltip: &str, accessible: &str) -> gtk::But
 }
 
 fn build_osk_window(init_w: i32, init_h: i32) -> gtk::Window {
+    let use_layer_shell = NeoDeskComp::from_env().is_some() && gtk4_layer_shell::is_supported();
     let window = gtk::Window::builder()
         .title(TITLE)
         .decorated(false)
-        .resizable(true)
+        .resizable(!use_layer_shell)
         .focusable(false)
         .can_focus(false)
         .icon_name("input-keyboard-symbolic")
         .default_width(init_w)
         .default_height(init_h)
         .build();
+    if use_layer_shell {
+        window.init_layer_shell();
+        window.set_namespace(Some("neodesk-osk"));
+        window.set_layer(ShellLayer::Top);
+        window.set_keyboard_mode(KeyboardMode::None);
+    }
     window.set_size_request(MIN_WIDTH, MIN_HEIGHT);
     window.add_css_class("neodesk-surface");
     window.update_property(&[gtk::accessible::Property::Label(TITLE)]);
     window
+}
+
+fn apply_layer_position(window: &gtk::Window, pos: OskStartPosition, spec: OskPlacementSpec) {
+    if !window.is_layer_window() {
+        return;
+    }
+    let target_w = i32::try_from(spec.target_w).unwrap_or(MIN_WIDTH).max(MIN_WIDTH);
+    let target_h = i32::try_from(spec.target_h).unwrap_or(DEFAULT_HEIGHT).max(MIN_HEIGHT);
+    let mon_w = i32::try_from(spec.mon_w).unwrap_or(FALLBACK_MONITOR_W).max(MIN_WIDTH);
+    let mon_h = i32::try_from(spec.mon_h).unwrap_or(FALLBACK_MONITOR_H).max(MIN_HEIGHT);
+    let float_w = i32::try_from(spec.float_rect.2).unwrap_or(mon_w).max(MIN_WIDTH);
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        window.set_margin(edge, 0);
+    }
+    match pos {
+        OskStartPosition::Bottom => {
+            window.set_anchor(Edge::Top, false);
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Left, true);
+            window.set_anchor(Edge::Right, true);
+            window.set_size_request(MIN_WIDTH, target_h);
+            window.set_default_size(mon_w, target_h);
+            window.set_exclusive_zone(target_h);
+        }
+        OskStartPosition::Top => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Bottom, false);
+            window.set_anchor(Edge::Left, true);
+            window.set_anchor(Edge::Right, true);
+            window.set_size_request(MIN_WIDTH, target_h);
+            window.set_default_size(mon_w, target_h);
+            window.set_exclusive_zone(target_h);
+        }
+        OskStartPosition::Left => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Left, true);
+            window.set_anchor(Edge::Right, false);
+            window.set_size_request(target_w, MIN_HEIGHT);
+            window.set_default_size(target_w, mon_h);
+            window.set_exclusive_zone(target_w);
+        }
+        OskStartPosition::Right => {
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Left, false);
+            window.set_anchor(Edge::Right, true);
+            window.set_size_request(target_w, MIN_HEIGHT);
+            window.set_default_size(target_w, mon_h);
+            window.set_exclusive_zone(target_w);
+        }
+        OskStartPosition::Floating => {
+            window.set_anchor(Edge::Top, false);
+            window.set_anchor(Edge::Bottom, true);
+            window.set_anchor(Edge::Left, false);
+            window.set_anchor(Edge::Right, false);
+            window.set_margin(Edge::Bottom, FLOAT_GAP_PX);
+            window.set_size_request(float_w, target_h);
+            window.set_default_size(float_w, target_h);
+            window.set_exclusive_zone(0);
+        }
+    }
 }
 
 fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
@@ -902,6 +973,13 @@ impl OnScreenKeyboard {
         }
         self.inner.status_label.set_label(&format!("Default: {}", pos.label()));
         let spec = self.placement_spec(pos);
+        if self.inner.window.is_layer_window() {
+            if self.inner.shown.get() {
+                self.set_float_button_state(pos == OskStartPosition::Floating);
+                apply_layer_position(&self.inner.window, pos, spec);
+            }
+            return;
+        }
         let hypr = Hyprland::default();
         let _ = hypr.ensure_osk_window_rule_for_position(TITLE, pos, Some(spec.float_rect));
         if self.inner.shown.get() {
@@ -914,7 +992,12 @@ impl OnScreenKeyboard {
     pub fn dock_to_default_position(&self) {
         let pos = self.start_position();
         self.set_float_button_state(pos == OskStartPosition::Floating);
-        self.schedule_placement(pos);
+        if self.inner.window.is_layer_window() {
+            let spec = self.placement_spec(pos);
+            apply_layer_position(&self.inner.window, pos, spec);
+        } else {
+            self.schedule_placement(pos);
+        }
         self.inner.status_label.set_label(&format!("Docked: {}", pos.label()));
     }
 
@@ -1081,14 +1164,17 @@ impl OnScreenKeyboard {
         self.cancel_placement();
         let pos = self.start_position();
         let spec = self.placement_spec(pos);
-        let hypr = Hyprland::default();
-        if let Ok(Some(addr)) = hypr.active_non_title_window(TITLE) {
-            self.inner.last_target_addr.replace(Some(addr));
+        let is_layer = self.inner.window.is_layer_window();
+        if !is_layer {
+            let hypr = Hyprland::default();
+            if let Ok(Some(addr)) = hypr.active_non_title_window(TITLE) {
+                self.inner.last_target_addr.replace(Some(addr));
+            }
+            let default_ratio =
+                compute_tiled_default_split_ratio(pos, spec.mon_w, spec.mon_h, spec.target_w, spec.target_h);
+            let _ = hypr.ensure_osk_window_rule_for_position(TITLE, pos, Some(spec.float_rect));
+            let _ = hypr.prepare_osk_open(pos, default_ratio);
         }
-        let default_ratio =
-            compute_tiled_default_split_ratio(pos, spec.mon_w, spec.mon_h, spec.target_w, spec.target_h);
-        let _ = hypr.ensure_osk_window_rule_for_position(TITLE, pos, Some(spec.float_rect));
-        let _ = hypr.prepare_osk_open(pos, default_ratio);
         if self.inner.vkb.borrow().is_none() {
             match VirtualKeyboard::connect() {
                 Ok(vkb) => {
@@ -1114,15 +1200,21 @@ impl OnScreenKeyboard {
                 i32::try_from(spec.target_h).unwrap_or(DEFAULT_HEIGHT),
             ),
         };
-        self.inner.window.set_default_size(init_w, init_h);
+        if is_layer {
+            apply_layer_position(&self.inner.window, pos, spec);
+        } else {
+            self.inner.window.set_default_size(init_w, init_h);
+        }
         self.set_float_button_state(pos == OskStartPosition::Floating);
         self.apply_dimensions(init_w, init_h);
         self.rebuild_keys();
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
-        self.schedule_placement(pos);
-        self.start_physical_key_monitor();
+        if !is_layer {
+            self.schedule_placement(pos);
+            self.start_physical_key_monitor();
+        }
     }
 
     /// Hide the on-screen keyboard, cancel any auto-repeat, restore dwindle split preference, and release virtual
@@ -1134,11 +1226,16 @@ impl OnScreenKeyboard {
         self.inner.active_op.replace(None);
         self.inner.state.borrow_mut().reset_modifiers();
         self.inner.shown.set(false);
+        if self.inner.window.is_layer_window() {
+            self.inner.window.set_exclusive_zone(0);
+        }
         self.inner.window.set_visible(false);
         self.inner.card.show_front();
         self.sync_face_chrome(false);
         self.inner.vkb.replace(None);
-        let _ = Hyprland::default().restore_dwindle_preserve_split();
+        if !self.inner.window.is_layer_window() {
+            let _ = Hyprland::default().restore_dwindle_preserve_split();
+        }
     }
 
     fn cancel_placement(&self) {
@@ -1149,6 +1246,9 @@ impl OnScreenKeyboard {
 
     /// Ensure keyboard focus is on the target app window (not the OSK itself) before emitting virtual keystrokes.
     fn ensure_target_focused(&self) {
+        if self.inner.window.is_layer_window() {
+            return;
+        }
         let preferred = self.inner.last_target_addr.borrow().clone();
         if let Ok(Some(addr)) = Hyprland::default().focus_last_non_title_window(TITLE, preferred.as_deref()) {
             self.inner.last_target_addr.replace(Some(addr));
@@ -1562,6 +1662,19 @@ impl OnScreenKeyboard {
             let want_float = btn.is_active();
             Self::with(&weak, |this| {
                 if this.inner.suppress_float_toggle.get() {
+                    return;
+                }
+                if this.inner.window.is_layer_window() {
+                    let target_pos = if want_float {
+                        OskStartPosition::Floating
+                    } else if this.start_position().is_tiled() {
+                        this.start_position()
+                    } else {
+                        OskStartPosition::Bottom
+                    };
+                    let spec = this.placement_spec(target_pos);
+                    apply_layer_position(&this.inner.window, target_pos, spec);
+                    this.inner.status_label.set_label(if want_float { "Floating Window" } else { "Docked to Edge" });
                     return;
                 }
                 let hypr = Hyprland::default();
@@ -2164,6 +2277,17 @@ fn is_inside_button(root: &impl IsA<gtk::Widget>, x: f64, y: f64) -> bool {
 }
 
 fn active_monitor_rect(outputs: Option<&Outputs>) -> (i32, i32, i32, i32) {
+    if let Some(comp) = NeoDeskComp::from_env()
+        && let Ok(mon) = comp.focused_monitor()
+    {
+        let (lw, lh) = mon.logical_size();
+        return (
+            i32::try_from(mon.x).unwrap_or(0),
+            i32::try_from(mon.y).unwrap_or(0),
+            i32::try_from(lw).unwrap_or(FALLBACK_MONITOR_W),
+            i32::try_from(lh).unwrap_or(FALLBACK_MONITOR_H),
+        );
+    }
     if let Ok(monitors) = Hyprland::default().monitors()
         && let Some(mon) = monitors.iter().find(|m| m.focused).or_else(|| monitors.first())
     {

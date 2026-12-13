@@ -1824,10 +1824,10 @@ impl NeoDeskComp {
         });
         if self.last_input_was_touch && active_text_input && !self.osk_auto_shown {
             self.osk_auto_shown = true;
-            self.spawn_action("neodesk keyboard show");
+            self.spawn_action("neodesk keyboard open");
         } else if self.osk_auto_shown && (!active_text_input || !self.last_input_was_touch) {
             self.osk_auto_shown = false;
-            self.spawn_action("neodesk keyboard hide");
+            self.spawn_action("neodesk keyboard close");
         }
     }
 

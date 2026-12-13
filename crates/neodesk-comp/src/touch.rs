@@ -339,7 +339,7 @@ fn execute_touch_action(state: &mut NeoDeskComp, action: TouchAction) {
         return;
     }
     match action {
-        TouchAction::Dock => state.spawn_action("neodesk dock"),
+        TouchAction::Dock => state.spawn_action("neodesk dock toggle"),
         TouchAction::Overview => state.spawn_action("neodesk overview"),
         TouchAction::WorkspaceStep(delta) => state.step_workspace(delta),
     }
