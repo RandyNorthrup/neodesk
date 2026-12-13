@@ -291,11 +291,11 @@ impl SetupWindow {
                         s.transfer_running.set(false);
                         s.progress_bar.set_fraction(1.0);
                         s.progress_lbl.set_label(&format!(
-                            "Restored {} file(s) ({}) · {} account(s) · {} app(s) installed. Summary saved to Desktop.",
+                            "Restored {} file(s) ({}) · {} account(s) · {} app(s) ready. Summary saved to Desktop.",
                             outcome.files_copied,
                             migrate::format_bytes(outcome.bytes_copied),
                             outcome.users_restored.len(),
-                            outcome.apps_installed.len(),
+                            outcome.apps_installed.len().saturating_add(outcome.windows_apps_imported.len()),
                         ));
                         s.next_btn.set_label("Done");
                         s.next_btn.set_sensitive(true);

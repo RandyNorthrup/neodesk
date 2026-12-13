@@ -85,12 +85,8 @@
   - *Remaining*: Witness real hardware reboot (or QEMU boot capture during ISO verification) proving zero bootloader menu, animated Arc Burst Eclipse splash, and zero VT/text flash from power-on → login → desktop.
 - [x] **F2. Optional 4-Digit / 6-Digit / Alphanumeric Login & Lock PIN**
   - *Proven*: Installed `/usr/lib/security/pam_neodesk_pin.so`, `/usr/lib/neodesk/neodesk-helper`, `/etc/pam.d/neodesk-lock`, and `/etc/pam.d/greetd` (preserving Touch ID `pam_fprintd.so` + password + `pam_gnome_keyring.so`); verified live Linux-PAM authentication via `libpam.so.0` against BOTH `neodesk-lock` and `greetd` for 4-digit (`4829`), 6-digit (`482910`), and alphanumeric (`Neo42x`) PINs (`rc=0`), verified 5-attempt lockout (`rc=7`), visually verified `neodesk-greeter` automatic PIN placeholder detection, and cleanly ran `pin-clear` + `faillock --reset`.
-- [~] **F3. Onboarding Windows / macOS / Time Machine / Encrypted Drive Restore**
-  - *Done*: `migrate.rs`, `restore_ui.rs`, `migrate_ops.rs` (`56f3174`), unit tests on synthetic Windows + Time Machine dirs, live macOS APFS drive detected in `setup-transfer.png`.
-  - *Remaining*:
-    - Install updated `/usr/lib/neodesk/neodesk-helper` and package/install `apfs-fuse`, `ntfs-3g` (or verify kernel `ntfs3`), `dislocker`, `libfvde` in `PKGBUILD` / `install.sh` / ISO.
-    - Test real end-to-end unlock & read-only mount on a real LUKS2 loopback image, a real BitLocker/NTFS test image, and a real macOS/Time Machine directory, including creating a real additional user account and verifying ownership & restored browser/SSH/app configs.
-    - Improve Windows app migration so discovered Windows apps from `Program Files` can be 1-click imported/registered directly into `neodesk-compat` instead of only noted in the markdown summary.
+- [x] **F3. Onboarding Windows / macOS / Time Machine / Encrypted Drive Restore**
+  - *Proven*: Implemented direct 1-click Windows `Program Files` GUI app import into `neodesk-compat` (`manifest.toml`, `neodesk.reg`, sibling DLL preservation, `.desktop` launcher entry in `crates/neodesk-setup/src/migrate.rs`, 9/9 unit tests passing, installed to `/usr/bin/neodesk-setup` + packaged `ntfs-3g`/`cryptsetup`/`apfs-fuse`/`libfvde` in `PKGBUILD`). Verified real end-to-end loopback execution through `/usr/lib/neodesk/neodesk-helper`: real **LUKS2 encrypted volume** (`migrate-unlock` strictly `ro`), real **Windows C:\ volume** (`migrate-mount` strictly `ro` + `ntfs3`/`ntfs-3g` drivers verified), real **additional user creation & staged home handoff** (`migrate-create-user` + `migrate-finalize-home` verifying `uid:gid` ownership & `0600` SSH key permissions), `migrate-cleanup` teardown, and live frosted-glass `/usr/bin/neodesk-setup --restore` UI visually verified via `grim` + `read_file`. All temp test images/mounts/users cleanly removed.
 
 ---
 

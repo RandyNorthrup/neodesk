@@ -31,6 +31,8 @@ backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'umu-launcher: optional GE-Proton runtime for Windows apps and games (AUR)'
+            'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
+            'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
             'gimp: Edit in GIMP in the image viewer')
 makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);

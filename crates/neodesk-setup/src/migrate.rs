@@ -11,16 +11,50 @@
 //! - [`neodesk_compat_core::rom::firmware_dir`] for routing imported console firmware
 //! - [`neodesk_core::helper`] for read-only unlock/mount, user creation, and home ownership handoff.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
+use neodesk_compat_core::ops::inspect_file;
+use neodesk_compat_core::pe::{self, Subsystem};
+use neodesk_compat_core::prefix::{
+    AppManifest, Win32Palette, ensure_isolated_library_link, prefix_dir, render_desktop_entry,
+    render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links,
+};
 use neodesk_compat_core::recipes;
-use neodesk_core::helper;
 use neodesk_core::paths::XdgDirs;
+use neodesk_core::theme::model as theme_model;
+use neodesk_core::{config, helper};
 use neodesk_services::disks::{self, BlockDevice};
+
+/// Maximum single Windows `Program Files` folder size copied automatically during onboarding (512 MiB).
+const MAX_AUTO_IMPORT_WIN_APP_BYTES: u64 = 512 * 1024 * 1024;
+/// Windows OS/runtime folders inside `Program Files` that are never user applications.
+const IGNORED_WINDOWS_PROGRAM_DIRS: &[&str] = &[
+    "common files",
+    "internet explorer",
+    "microsoft",
+    "microsoft.net",
+    "microsoft visual studio",
+    "modifiablewindowsapps",
+    "msbuild",
+    "package cache",
+    "reference assemblies",
+    "uninstall information",
+    "windows defender",
+    "windows mail",
+    "windows media player",
+    "windows multimedia platform",
+    "windows nt",
+    "windows photo viewer",
+    "windows portable devices",
+    "windows security",
+    "windows sidebar",
+    "windowsapps",
+    "windowspowershell",
+];
 
 /// Minimum partition size (256 MiB) considered as a possible OS or backup source.
 const MIN_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
@@ -180,8 +214,12 @@ pub struct MatchedApp {
     pub source_name: String,
     /// Verified official Arch package name when a direct native Linux build exists.
     pub native_package: Option<String>,
-    /// Human-friendly status note (`"Native NeoDesk app"`, `"Windows app ready in NeoDesk"`, etc.).
+    /// Human-friendly status note (`"Native NeoDesk app"`, `"Imported directly into NeoDesk Apps"`, etc.).
     pub note: String,
+    /// Source application directory on a Windows drive (e.g. `Program Files/Notepad++`) when directly importable.
+    pub source_dir: Option<PathBuf>,
+    /// Primary Windows GUI executable inside `source_dir` when directly importable into `neodesk-compat`.
+    pub primary_exe: Option<PathBuf>,
 }
 
 /// Complete inspection snapshot of an unlocked & mounted Windows, macOS, or backup volume.
@@ -288,6 +326,8 @@ pub struct MigrationOutcome {
     pub users_created: Vec<String>,
     /// Native Linux packages installed via `neodesk-helper`.
     pub apps_installed: Vec<String>,
+    /// Windows apps imported directly from `Program Files` into `neodesk-compat` (isolated prefix + Launcher entry).
+    pub windows_apps_imported: Vec<String>,
     /// Windows apps recognized as ready to run natively in NeoDesk.
     pub windows_apps_noted: Vec<String>,
     /// Non-fatal warnings (e.g. a locked file or optional app skipped).
@@ -920,12 +960,16 @@ fn match_app_name(raw_name: &str, is_windows: bool) -> Option<MatchedApp> {
                     source_name: raw_name.to_owned(),
                     native_package: None,
                     note: "Available in NeoDesk App Store".to_owned(),
+                    source_dir: None,
+                    primary_exe: None,
                 });
             }
             return Some(MatchedApp {
                 source_name: raw_name.to_owned(),
                 native_package: Some(pkg.to_owned()),
                 note: format!("Native NeoDesk package ({pkg})"),
+                source_dir: None,
+                primary_exe: None,
             });
         }
     }
@@ -936,10 +980,174 @@ fn match_app_name(raw_name: &str, is_windows: bool) -> Option<MatchedApp> {
                 source_name: raw_name.to_owned(),
                 native_package: None,
                 note: format!("{} — supported natively in NeoDesk", recipe.display_name),
+                source_dir: None,
+                primary_exe: None,
             });
         }
     }
     None
+}
+
+fn is_ignored_windows_program_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    IGNORED_WINDOWS_PROGRAM_DIRS.iter().any(|ignored| lower == *ignored || lower.starts_with("microsoft "))
+}
+
+fn is_helper_exe_name(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    lower.starts_with("unins")
+        || lower.contains("uninstall")
+        || lower.contains("updater")
+        || lower.contains("update")
+        || lower.contains("crash")
+        || lower.contains("helper")
+        || lower.contains("setup")
+        || lower.contains("redist")
+        || lower.ends_with("svc")
+}
+
+/// Find the primary GUI Windows executable inside an installed `Program Files/<App>` directory
+/// (checking top level and common one-level subdirs like `bin/` or `app/`).
+fn find_primary_windows_exe(app_dir: &Path, folder_name: &str) -> Option<PathBuf> {
+    let mut scan_dirs = vec![app_dir.to_path_buf()];
+    if let Ok(entries) = fs::read_dir(app_dir) {
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path();
+            if p.is_dir() {
+                scan_dirs.push(p);
+            }
+        }
+    }
+    let norm_folder: String =
+        folder_name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
+    let mut best: Option<(i32, u64, PathBuf)> = None;
+    for dir in scan_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path();
+            if !p.is_file() || !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                continue;
+            }
+            let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { continue };
+            if is_helper_exe_name(stem) {
+                continue;
+            }
+            let Ok(pe_info) = pe::inspect_path(&p) else { continue };
+            if pe_info.subsystem != Subsystem::Gui {
+                continue;
+            }
+            let norm_stem: String =
+                stem.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect();
+            let mut score = if dir == app_dir { 10 } else { 5 };
+            if !norm_folder.is_empty()
+                && (norm_stem == norm_folder || norm_folder.contains(&norm_stem) || norm_stem.contains(&norm_folder))
+            {
+                score += 20;
+            }
+            let size = fs::metadata(&p).map_or(0, |m| m.len());
+            if best.as_ref().is_none_or(|(bs, bsz, _)| (score, size) > (*bs, *bsz)) {
+                best = Some((score, size, p));
+            }
+        }
+    }
+    best.map(|(_, _, path)| path)
+}
+
+fn dir_bytes_within_limit(root: &Path, limit: u64) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+                if total > limit {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(total)
+}
+
+fn import_windows_app_into_compat(
+    dirs: &XdgDirs,
+    display_name: &str,
+    src_dir: &Path,
+    src_exe: &Path,
+    outcome: &mut MigrationOutcome,
+) -> Result<String, String> {
+    if dir_bytes_within_limit(src_dir, MAX_AUTO_IMPORT_WIN_APP_BYTES).is_none() {
+        return Err(format!("exceeds {} MiB auto-import cap", MAX_AUTO_IMPORT_WIN_APP_BYTES / (1024 * 1024)));
+    }
+    let rel_exe = src_exe.strip_prefix(src_dir).map_err(|_| "executable outside app folder".to_owned())?;
+    let app_id = sanitize_app_id(display_name);
+    let pfx_root = prefix_dir(dirs, &app_id);
+    ensure_isolated_library_link(&pfx_root).map_err(|err| format!("prepare isolated prefix: {err}"))?;
+    sync_user_folder_links(&pfx_root, &dirs.home);
+
+    let dst_app_dir = pfx_root.join("app");
+    copy_mapping_safely(src_dir, &dst_app_dir, &[], outcome);
+    let copied_exe = dst_app_dir.join(rel_exe);
+    if !copied_exe.is_file() {
+        return Err("primary executable could not be copied".to_owned());
+    }
+
+    let inspection = inspect_file(&copied_exe)?;
+    let plan = inspection
+        .runtime_plan
+        .clone()
+        .unwrap_or_else(|| pe::synthesize_runtime_plan(None, inspection.recipe, display_name));
+    let palette = config::load(&dirs.config_file())
+        .ok()
+        .and_then(|cfg| theme_model::builtin(&cfg.appearance.theme).ok())
+        .or_else(|| theme_model::builtin("rose-gold").ok())
+        .map(|t| Win32Palette::from_theme(&t));
+    let reg = render_registry_patch_with_dpi(plan.driver, palette, 96);
+    fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+
+    let icon_path = inspection.icon.as_ref().filter(|ic| ic.is_png).and_then(|ic| {
+        let icon_dir = dirs.data_home.join("icons").join("hicolor").join("256x256").join("apps");
+        fs::create_dir_all(&icon_dir).ok()?;
+        let dest = icon_dir.join(format!("neodesk-win-{app_id}.png"));
+        fs::write(&dest, &ic.bytes).ok()?;
+        Some(dest)
+    });
+
+    let apps_dir = dirs.data_home.join("applications");
+    fs::create_dir_all(&apps_dir).map_err(|err| format!("create applications dir: {err}"))?;
+    let desktop_path = apps_dir.join(format!("neodesk-win-{app_id}.desktop"));
+
+    let dll_overrides: BTreeMap<String, String> = plan.dll_overrides.clone();
+    let manifest = AppManifest {
+        app_id: app_id.clone(),
+        name: display_name.to_owned(),
+        executable: copied_exe.to_string_lossy().into_owned(),
+        args: plan.extra_args,
+        engine: plan.engine,
+        driver: plan.driver,
+        dll_overrides,
+        desktop_entry: Some(desktop_path.clone()),
+        icon_path,
+        umu_id: plan.umu_id,
+        runtime_verbs: plan.runtime_verbs,
+        working_dir: copied_exe.parent().map(Path::to_path_buf),
+        is_game: plan.is_game,
+        realtime_audio: plan.realtime_audio,
+        show_fps_overlay: false,
+        dpi: 96,
+        extra_desktop_entries: Vec::new(),
+        extra_icons: Vec::new(),
+    };
+    fs::write(&desktop_path, render_desktop_entry(&manifest)).map_err(|err| format!("write .desktop: {err}"))?;
+    save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+    Ok(app_id)
 }
 
 fn scan_windows_apps(root: &Path, users: &[DiscoveredUser]) -> Vec<MatchedApp> {
@@ -959,14 +1167,37 @@ fn scan_windows_apps(root: &Path, users: &[DiscoveredUser]) -> Vec<MatchedApp> {
     for dir in dirs {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
         for entry in entries.filter_map(Result::ok) {
-            if !entry.path().is_dir() {
+            let app_path = entry.path();
+            if !app_path.is_dir() {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(matched) = match_app_name(&name, true)
-                && seen.insert(matched.source_name.to_ascii_lowercase())
+            if is_ignored_windows_program_dir(&name) {
+                continue;
+            }
+            let matched = if let Some(mut m) = match_app_name(&name, true) {
+                if m.native_package.is_none()
+                    && let Some(exe) = find_primary_windows_exe(&app_path, &name)
+                {
+                    m.source_dir = Some(app_path);
+                    m.primary_exe = Some(exe);
+                    m.note.clear();
+                    m.note.push_str("Imported directly into NeoDesk Apps & Launcher");
+                }
+                Some(m)
+            } else {
+                find_primary_windows_exe(&app_path, &name).map(|exe| MatchedApp {
+                    source_name: name.clone(),
+                    native_package: None,
+                    note: "Imported directly into NeoDesk Apps & Launcher".to_owned(),
+                    source_dir: Some(app_path),
+                    primary_exe: Some(exe),
+                })
+            };
+            if let Some(m) = matched
+                && seen.insert(m.source_name.to_ascii_lowercase())
             {
-                out.push(matched);
+                out.push(m);
             }
         }
     }
@@ -1328,7 +1559,7 @@ fn app_setting_mappings(kind: SourceKind, src_home: &Path) -> Vec<CopyMapping> {
 ///
 /// Pass `invoke_helper = false` only in unit tests that exercise local file/settings mapping
 /// without spawning Polkit (`pkexec neodesk-helper`).
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
 pub fn execute_migration(
     plan: &MigrationPlan,
     dirs: &XdgDirs,
@@ -1411,18 +1642,21 @@ pub fn execute_migration(
         done_steps += 4.0;
     }
 
-    // Apps: install matched native packages and record Windows apps ready to run in NeoDesk.
+    // Apps: install matched native packages and 1-click import discovered Windows apps into `neodesk-compat`.
     let mut pkgs_to_install = BTreeSet::new();
+    let mut win_apps_to_import: Vec<&MatchedApp> = Vec::new();
     for app in &plan.inspected.apps {
         if let Some(ref pkg) = app.native_package {
             pkgs_to_install.insert(pkg.clone());
+        } else if app.source_dir.is_some() && app.primary_exe.is_some() {
+            win_apps_to_import.push(app);
         } else {
             outcome.windows_apps_noted.push(format!("{} ({})", app.source_name, app.note));
         }
     }
     if plan.categories.install_native_apps && !pkgs_to_install.is_empty() {
         for pkg in pkgs_to_install {
-            on_progress(MigrationProgress { fraction: 0.93, message: format!("Installing native app '{pkg}'…") });
+            on_progress(MigrationProgress { fraction: 0.92, message: format!("Installing native app '{pkg}'…") });
             if invoke_helper {
                 match helper::ask(&["install-package", &pkg], "install migrated app", &helper::run_status) {
                     Ok(()) => outcome.apps_installed.push(pkg),
@@ -1430,6 +1664,20 @@ pub fn execute_migration(
                 }
             } else {
                 outcome.apps_installed.push(pkg);
+            }
+        }
+    }
+    if plan.categories.install_native_apps && !win_apps_to_import.is_empty() {
+        for app in win_apps_to_import {
+            if let (Some(src_dir), Some(src_exe)) = (&app.source_dir, &app.primary_exe) {
+                on_progress(MigrationProgress {
+                    fraction: 0.95,
+                    message: format!("Importing {} into NeoDesk Apps…", app.source_name),
+                });
+                match import_windows_app_into_compat(dirs, &app.source_name, src_dir, src_exe, &mut outcome) {
+                    Ok(app_id) => outcome.windows_apps_imported.push(format!("{} ({app_id})", app.source_name)),
+                    Err(reason) => outcome.windows_apps_noted.push(format!("{} ({reason})", app.source_name)),
+                }
             }
         }
     }
@@ -1596,6 +1844,12 @@ fn write_migration_reports(plan: &MigrationPlan, dirs: &XdgDirs, outcome: &mut M
             let _ = writeln!(md, "- `{app}`");
         }
     }
+    if !outcome.windows_apps_imported.is_empty() {
+        let _ = writeln!(md, "\n## Windows Apps Imported Ready to Launch\n");
+        for app in &outcome.windows_apps_imported {
+            let _ = writeln!(md, "- {app}");
+        }
+    }
     if !outcome.windows_apps_noted.is_empty() {
         let _ = writeln!(md, "\n## Additional Apps Found on Your Previous Drive\n");
         for note in &outcome.windows_apps_noted {
@@ -1627,6 +1881,7 @@ fn write_migration_reports(plan: &MigrationPlan, dirs: &XdgDirs, outcome: &mut M
             "users_restored": outcome.users_restored,
             "users_created": outcome.users_created,
             "apps_installed": outcome.apps_installed,
+            "windows_apps_imported": outcome.windows_apps_imported,
             "windows_apps_noted": outcome.windows_apps_noted,
             "warnings": outcome.warnings,
         });
@@ -1851,5 +2106,54 @@ mod tests {
         assert_eq!(sanitize_username("Alex", &existing), "alex3");
         assert_eq!(sanitize_username("root", &existing), "rootuser");
         assert_eq!(sanitize_username("Sarah Smith!", &existing), "sarahsmith");
+    }
+
+    #[test]
+    fn migration_imports_windows_program_files_gui_app_directly_into_compat() {
+        let src_tmp = tempfile::tempdir().expect("src");
+        let dst_tmp = tempfile::tempdir().expect("dst");
+        let dirs = test_dirs(dst_tmp.path());
+
+        let src = src_tmp.path();
+        fs::create_dir_all(src.join("Windows/System32")).expect("win");
+        fs::create_dir_all(src.join("Users/alex/Documents")).expect("user");
+        fs::write(src.join("Users/alex/Documents/notes.txt"), b"hello").expect("notes");
+
+        // Build minimal valid PE64 GUI executable + sibling DLL inside Program Files/MyStudio
+        let app_dir = src.join("Program Files/MyStudio");
+        fs::create_dir_all(&app_dir).expect("app dir");
+        let mut pe = vec![0_u8; 0x200];
+        pe[0..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        pe[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
+        pe[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
+        pe[0x98..0x9a].copy_from_slice(&0x020b_u16.to_le_bytes());
+        pe[0x98 + 68..0x98 + 70].copy_from_slice(&2_u16.to_le_bytes());
+        fs::write(app_dir.join("MyStudio.exe"), &pe).expect("exe");
+        fs::write(app_dir.join("engine.dll"), b"dll").expect("dll");
+        fs::write(app_dir.join("uninstall.exe"), &pe).expect("unins");
+
+        let inspected = inspect_mounted_root(src);
+        let found = inspected.apps.iter().find(|a| a.source_name == "MyStudio").expect("MyStudio discovered");
+        assert!(found.primary_exe.as_ref().is_some_and(|p| p.ends_with("MyStudio.exe")));
+
+        let plan = MigrationPlan {
+            source: source_from_folder(src.to_path_buf()),
+            users: vec![UserTransferPlan {
+                source: inspected.users[0].clone(),
+                destination: UserDestination::CurrentUser { username: "alex".to_owned(), home: dirs.home.clone() },
+            }],
+            inspected,
+            categories: TransferCategories::default(),
+        };
+        let outcome = execute_migration(&plan, &dirs, false, |_| {});
+        assert!(outcome.windows_apps_imported.iter().any(|s| s.contains("MyStudio")));
+        let pfx = prefix_dir(&dirs, "mystudio");
+        assert!(pfx.join("manifest.toml").is_file(), "compat manifest.toml written");
+        assert!(pfx.join("neodesk.reg").is_file(), "compat neodesk.reg written");
+        assert!(pfx.join("app/MyStudio.exe").is_file(), "executable copied");
+        assert!(pfx.join("app/engine.dll").is_file(), "sibling DLL preserved");
+        assert!(dirs.data_home.join("applications/neodesk-win-mystudio.desktop").is_file(), "desktop launcher created");
     }
 }
