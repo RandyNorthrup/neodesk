@@ -13,6 +13,18 @@ post_install() {
 		modprobe ntsync >/dev/null 2>&1 || true
 		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	fi
+	if command -v update-mime-database >/dev/null 2>&1; then
+		update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+	fi
+	if command -v update-desktop-database >/dev/null 2>&1; then
+		update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+	fi
+	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+		gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+	fi
+	if [ -f /usr/share/neodesk/os/plymouthd.conf ] && [ ! -f /etc/plymouth/plymouthd.conf ]; then
+		install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf >/dev/null 2>&1 || true
+	fi
 }
 
 post_upgrade() {

@@ -13,10 +13,18 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
          'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
-         'xorg-xwayland' 'wine' 'scx-scheds' 'gamescope' 'mangohud' 'greetd' 'cage'
+         'xorg-xwayland' 'wine' 'wine-mono' 'wine-gecko' 'winetricks' 'cabextract' '7zip' 'unzip' 'xdg-utils'
+         'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth'
          'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg'
-         'papirus-icon-theme')
+         'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
+         'ntfs-3g' 'cryptsetup' 'flatpak' 'papirus-icon-theme'
+         'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
+         'libretro-nestopia' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
+         'libretro-mupen64plus-next' 'libretro-genesis-plus-gx' 'libretro-picodrive'
+         'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
+         'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
+         'libretro-scummvm')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
@@ -170,6 +178,10 @@ package() {
 		"$pkgdir/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.plymouth"
 	install -Dm644 data/os/plymouth/neodesk-sand/neodesk-sand.script \
 		"$pkgdir/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.script"
+	install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/neodesk-sand" \
+		data/os/plymouth/neodesk-sand/*.png
+	install -Dm644 packaging/iso/airootfs/etc/plymouth/plymouthd.conf \
+		"$pkgdir/usr/share/neodesk/os/plymouthd.conf"
 	_install_licences "$pkgdir"
 }
 

@@ -17,11 +17,11 @@ Jump straight to any page from the CLI (e.g., `neodesk settings display`):
 | `network` | Network | NetworkManager Wi-Fi, saved profiles, VPN (WireGuard/OpenVPN/L2TP), captive-portal toggle, default Wi-Fi interface |
 | `bluetooth` | Bluetooth | BlueZ adapter toggle, pairing, battery levels, trusted/forget devices |
 | `sound` | Sound | PipeWire / WirePlumber outputs, inputs, device priority (`51-neodesk-priority.conf`), per-app streams |
-| `display` | Display | Multi-monitor arrangement, **Primary display** selection (lock & login screens), resolution, refresh rate, HiDPI scale, rotation, Night Light (`wlr-gamma-control-v1`) |
+| `display` | Display | Multi-monitor arrangement, **Primary display** selection (lock & login screens), **Monitor Mirroring** (1-to-many scaled mirror with root-chain resolution & safe disconnect promotion), resolution, refresh rate, VRR, HiDPI scale, rotation, Night Light (`wlr-gamma-control-v1`) |
 | `power` | Power | UPower battery telemetry, power profiles, idle/dim/lock/suspend timers (`idle.toml`), lid & power button (`logind`), battery charge limit |
 | `lock` | Lock & login | `neodesk-lock` wallpaper & Touch ID (`fprintd`), **Optional Login & Lock PIN** (`4-digit`, `6-digit`, or `alphanumeric` with letters), `faillock` attempt policy, `neodesk-greeter` login settings |
 | `notifications` | Notifications | Toast anchor position, timeout, history depth, Do Not Disturb, per-app mute list |
-| `keyboard` | Keyboard & touchpad | Keymap/layout, repeat rate/delay, touchpad tap-to-click, natural scroll, accel, compositor shortcut editor (`shortcuts.toml`) |
+| `keyboard` | Keyboard & touchpad | Live `libinput` & XKB reload in `neodesk-comp` (zero logout): keymap/layout, repeat rate/delay, touchpad tap-to-click, natural scroll, disable-while-typing, pointer speed & acceleration profile (`adaptive`/`flat`), 3-finger workspace swipes, compositor shortcut editor (`shortcuts.toml`) |
 | `datetime` | Date & time | `systemd-timedated` timezone, NTP servers, 12h/24h & `LC_TIME` format |
 | `printers` | Printers & scanners | CUPS printer discovery, queues, default printer, test page |
 | `users` | Users & accounts | Local accounts overview, groups, session info, and **Import from Windows, Mac, or Time Machine** Transfer Assistant (`neodesk-setup --restore`) |

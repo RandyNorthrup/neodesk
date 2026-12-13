@@ -50,6 +50,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 - **Clipboard History (`Super+V` / `Super+Shift+V` / `neodesk clipboard`):** Local `0600` SQLite clipboard history with instant search, pinning, and clear controls.
 - **Native Send Clipboard as Typed Text (`Super+Ctrl+V` / `neodesk clipboard type`):** Types the current Wayland clipboard text directly into the focused window as real keystrokes via `zwp_virtual_keyboard_v1` — ideal for remote consoles, VM prompts, BIOS/KVM viewers, or fields that block paste.
 - **Screen Colour Picker (`Super+Shift+C` / `neodesk colour-picker`):** Magnified pixel picker with instant HEX, RGB, HSL copy and swatch history.
+- **Touchscreen & Touchpad Gestures + Automatic Touch OSK:** Native `wl_touch` panel-to-monitor mapping with bottom-edge swipe up (Dock), top-edge swipe down (Workspace Overview), left/right edge & 3-finger horizontal swipes (Workspace switch), 3-finger vertical swipes (Overview/Dock), 2-finger pinch zoom, 550 ms long-press right-click, and automatic `zwp_text_input_v3` On-Screen Keyboard show/hide when tapping text fields on touchscreens.
 - **Key OSD (`neodesk osd`) & Power Menu (`XF86PowerOff` / `neodesk power-menu`):** Instant rose-gold glass cards for brightness, keyboard backlight, volume, mute, and MPRIS media playback.
 
 ---

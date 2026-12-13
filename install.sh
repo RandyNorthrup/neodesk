@@ -134,6 +134,43 @@ install_win11_icons() {
 	sudo pacman -U --noconfirm "$icon_work"/win11-icon-theme-neodesk-*.pkg.tar.zst
 }
 
+configure_multilib_and_32bit() {
+	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib])..."
+	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
+		if [ ! -f /etc/pacman.conf.before-neodesk ]; then
+			sudo cp /etc/pacman.conf /etc/pacman.conf.before-neodesk
+		fi
+		sudo sed -i '/^#\[multilib\]/{N;s/^#\[multilib\]\n#Include/[multilib]\nInclude/}' /etc/pacman.conf
+		sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
+	fi
+	sudo pacman -S --noconfirm --needed \
+		lib32-vulkan-icd-loader lib32-mesa lib32-gnutls lib32-libpulse \
+		lib32-pipewire lib32-gst-plugins-base lib32-gst-plugins-good \
+		dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
+}
+
+configure_silent_boot() {
+	if [ -f /usr/share/neodesk/os/plymouthd.conf ] && command -v plymouth-set-default-theme >/dev/null 2>&1; then
+		echo "==> Configuring Arc Burst Eclipse silent boot animation..."
+		sudo install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf
+		sudo plymouth-set-default-theme -R neodesk-sand >/dev/null 2>&1 || true
+	fi
+	if [ -f /etc/default/grub ] && command -v grub-mkconfig >/dev/null 2>&1; then
+		echo "==> Configuring silent zero-menu GRUB boot..."
+		if [ ! -f /etc/default/grub.before-neodesk ]; then
+			sudo cp /etc/default/grub /etc/default/grub.before-neodesk
+		fi
+		sudo sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
+		if grep -q '^GRUB_TIMEOUT_STYLE=' /etc/default/grub; then
+			sudo sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=hidden/' /etc/default/grub
+		else
+			echo 'GRUB_TIMEOUT_STYLE=hidden' | sudo tee -a /etc/default/grub >/dev/null
+		fi
+		sudo sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer splash plymouth.enable=1"|' /etc/default/grub
+		sudo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+	fi
+}
+
 configure_services() {
 	echo "==> Enabling NeoDesk system and user services..."
 	sudo modprobe ntsync >/dev/null 2>&1 || true
@@ -157,6 +194,7 @@ configure_services() {
 			fi
 			sudo install -Dm644 /usr/share/neodesk/pam-greetd /etc/pam.d/greetd
 		fi
+		configure_silent_boot
 		sudo systemctl daemon-reload >/dev/null 2>&1 || true
 		sudo systemctl enable greetd.service >/dev/null 2>&1 || true
 	fi
@@ -177,6 +215,7 @@ else
 	install_from_release
 fi
 
+configure_multilib_and_32bit
 install_win11_icons
 configure_services
 

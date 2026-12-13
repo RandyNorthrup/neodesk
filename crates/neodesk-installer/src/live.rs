@@ -539,24 +539,36 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
         )
         .map_err(|err| format!("write 10-neodesk-silent.conf: {err}"))?;
     }
-    // Configure PAM for greetd with optional NeoDesk PIN support + automatic gnome-keyring unlock.
+    // Configure PAM for greetd with optional NeoDesk PIN + Touch ID + automatic gnome-keyring unlock.
     let pam_dir = root.join("etc/pam.d");
     fs::create_dir_all(&pam_dir).map_err(|err| format!("mkdir etc/pam.d: {err}"))?;
-    fs::write(
-        pam_dir.join("greetd"),
-        "#%PAM-1.0\n\
-         auth       requisite  pam_nologin.so\n\
-         auth       sufficient pam_neodesk_pin.so\n\
-         auth       include    system-local-login\n\
-         -auth      optional   pam_gnome_keyring.so\n\
-         account    include    system-local-login\n\
-         password   include    system-local-login\n\
-         -password  optional   pam_gnome_keyring.so use_authtok\n\
-         session    optional   pam_keyinit.so force revoke\n\
-         session    include    system-local-login\n\
-         -session   optional   pam_gnome_keyring.so auto_start\n",
-    )
-    .map_err(|err| format!("write etc/pam.d/greetd: {err}"))?;
+    let pam_greetd_src = root.join("usr/share/neodesk/pam-greetd");
+    if pam_greetd_src.is_file() {
+        fs::copy(&pam_greetd_src, pam_dir.join("greetd")).map_err(|err| format!("install etc/pam.d/greetd: {err}"))?;
+    } else {
+        fs::write(
+            pam_dir.join("greetd"),
+            "#%PAM-1.0\n\
+             auth       requisite  pam_nologin.so\n\
+             auth       sufficient pam_neodesk_pin.so\n\
+             auth       include    system-local-login\n\
+             -auth      optional   pam_gnome_keyring.so\n\
+             account    include    system-local-login\n\
+             password   include    system-local-login\n\
+             -password  optional   pam_gnome_keyring.so use_authtok\n\
+             session    optional   pam_keyinit.so force revoke\n\
+             session    include    system-local-login\n\
+             -session   optional   pam_gnome_keyring.so auto_start\n",
+        )
+        .map_err(|err| format!("write etc/pam.d/greetd: {err}"))?;
+    }
+    let plymouth_src = root.join("usr/share/neodesk/os/plymouthd.conf");
+    if plymouth_src.is_file() {
+        let plymouth_dir = root.join("etc/plymouth");
+        fs::create_dir_all(&plymouth_dir).map_err(|err| format!("mkdir etc/plymouth: {err}"))?;
+        fs::copy(&plymouth_src, plymouth_dir.join("plymouthd.conf"))
+            .map_err(|err| format!("install etc/plymouth/plymouthd.conf: {err}"))?;
+    }
     let sudoers_dir = root.join("etc/sudoers.d");
     fs::create_dir_all(&sudoers_dir).map_err(|err| format!("mkdir etc/sudoers.d: {err}"))?;
     let wheel_rule = sudoers_dir.join("10-wheel");

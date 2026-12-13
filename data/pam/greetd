@@ -1,11 +1,19 @@
 #%PAM-1.0
-auth       requisite  pam_nologin.so
-auth       sufficient pam_neodesk_pin.so
-auth       include    system-local-login
--auth      optional   pam_gnome_keyring.so
-account    include    system-local-login
-password   include    system-local-login
--password  optional   pam_gnome_keyring.so use_authtok
-session    optional   pam_keyinit.so force revoke
-session    include    system-local-login
--session   optional   pam_gnome_keyring.so auto_start
+auth        requisite                                       pam_nologin.so
+auth        required                                        pam_faillock.so preauth
+auth        sufficient                                      pam_neodesk_pin.so
+auth        [success=2 new_authtok_reqd=2 default=ignore]   pam_unix.so try_first_pass likeauth nullok
+-auth       [success=1 default=ignore]                      pam_fprintd.so timeout=5 max-tries=1
+auth        [default=die]                                   pam_faillock.so authfail
+auth        required                                        pam_faillock.so authsucc
+auth        required                                        pam_env.so
+-auth       optional                                        pam_gnome_keyring.so
+
+account     include                                         system-local-login
+
+password    include                                         system-local-login
+-password   optional                                        pam_gnome_keyring.so use_authtok
+
+session     optional                                        pam_keyinit.so force revoke
+session     include                                         system-local-login
+-session    optional                                        pam_gnome_keyring.so auto_start
