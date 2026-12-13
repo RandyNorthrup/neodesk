@@ -2,6 +2,7 @@
 name = "neodesk-compat"
 description = "Frosted-glass GTK 4 native Windows App Runner, Console ROM Launcher, Top Bar Menu Bridge, and Game Hub"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

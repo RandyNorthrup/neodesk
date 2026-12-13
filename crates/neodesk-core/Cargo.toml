@@ -2,6 +2,7 @@
 name = "neodesk-core"
 description = "NeoDesk's shared core: config, paths, the socket protocol, themes, desktop entries, launching, the compositor"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

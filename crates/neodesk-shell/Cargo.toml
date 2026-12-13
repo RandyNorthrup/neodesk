@@ -2,6 +2,7 @@
 name = "neodesk-shell"
 description = "NeoDesk's resident desktop process: the dock and All applications, the launcher, Settings, the key OSD, the power menu, the switcher and the wallpaper"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

@@ -2,6 +2,7 @@
 name = "neodesk-indexer"
 description = "NeoDesk's file index: walks and follows the indexed folders into the SQLite index the launcher searches"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

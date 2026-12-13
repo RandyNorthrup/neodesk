@@ -2,6 +2,7 @@
 name = "neodesk-terminal"
 description = "Native frosted-glass pure-Rust GTK 4 Terminal Emulator for NeoDesk"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

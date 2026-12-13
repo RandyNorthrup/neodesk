@@ -2,6 +2,7 @@
 name = "neodesk-lock"
 description = "NeoDesk native Wayland session lock screen (ext-session-lock-v1 + PAM + fprintd Touch ID)"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

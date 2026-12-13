@@ -2,6 +2,7 @@
 name = "neodesk-explorer"
 description = "File Explorer, NeoDesk's file manager: the GTK 4 program over neodesk-explorer-core"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 # NeoDesk's own files are MIT; a file translated from an MPL-2.0 Files file stays MPL-2.0 (PROVENANCE.toml): chrome.rs

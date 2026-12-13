@@ -2,6 +2,7 @@
 name = "neodesk-explorer-core"
 description = "File Explorer's core without GTK: Files' sorting, grouping, sizes and names translated, and its model, operations and services as they are ported"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 # Translated MPL-2.0 files stay MPL-2.0 (their headers say so); NeoDesk's own files are MIT (PROVENANCE.toml).

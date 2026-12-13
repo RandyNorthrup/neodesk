@@ -2,6 +2,7 @@
 name = "neodesk-services"
 description = "The desktop's services shared by its programs: sound (WirePlumber), media players (MPRIS), backlights (logind), NetworkManager, D-Bus, the compositor, the recreated surfaces' theming"
 version.workspace = true
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
