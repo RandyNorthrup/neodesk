@@ -1968,6 +1968,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "neodesk-core",
+ "neodesk-pam",
  "serde",
  "serde_json",
  "tempfile",
@@ -1979,6 +1980,7 @@ name = "neodesk-helper"
 version = "0.1.0"
 dependencies = [
  "neodesk-core",
+ "neodesk-pam",
  "tempfile",
 ]
 
@@ -2043,6 +2045,7 @@ name = "neodesk-pam"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -2115,6 +2118,7 @@ dependencies = [
  "libsecret",
  "neodesk-core",
  "neodesk-indexer",
+ "neodesk-pam",
  "neodesk-services",
  "nix",
  "num-bigint",

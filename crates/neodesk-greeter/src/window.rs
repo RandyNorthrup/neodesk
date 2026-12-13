@@ -316,6 +316,7 @@ impl GreeterWindow {
             touchid_banner,
         });
         state.wire_signals(&card.caps_lbl);
+        state.refresh_pin_placeholder();
         state.poll_touchid();
         state.window.present();
         if use_layer_shell {
@@ -379,6 +380,24 @@ impl GreeterWindow {
             pw.grab_focus();
         });
 
+        let s_user = Rc::clone(self);
+        self.user_entry.connect_changed(move |_| {
+            s_user.refresh_pin_placeholder();
+        });
+
+        let s_pw = Rc::clone(self);
+        self.password_entry.connect_changed(move |entry| {
+            if s_pw.busy.get() {
+                return;
+            }
+            let text = entry.text().to_string();
+            let username = s_pw.selected_username();
+            let meta = neodesk_pam::pin::read_system_pin_meta(&username);
+            if neodesk_pam::pin::should_auto_submit(meta, false, &text) {
+                s_pw.begin_login();
+            }
+        });
+
         let s_submit = Rc::clone(self);
         self.submit_btn.connect_clicked(move |_| s_submit.begin_login());
 
@@ -408,10 +427,17 @@ impl GreeterWindow {
             let locked = touchid_is_locked();
             if state.touchid_locked.replace(locked) != locked {
                 state.touchid_banner.set_visible(locked);
-                state.password_entry.set_placeholder_text(Some(password_placeholder(locked)));
+                state.refresh_pin_placeholder();
             }
             glib::ControlFlow::Continue
         });
+    }
+
+    fn refresh_pin_placeholder(&self) {
+        let username = self.selected_username();
+        let has_pin = neodesk_pam::pin::read_system_pin_meta(&username).is_some_and(|m| m.enabled);
+        self.password_entry
+            .set_placeholder_text(Some(password_placeholder_with_pin(self.touchid_locked.get(), has_pin)));
     }
 
     fn selected_username(&self) -> String {
@@ -469,6 +495,7 @@ impl GreeterWindow {
         let session = self.selected_session();
         let env = vec![
             "XDG_SESSION_TYPE=wayland".to_owned(),
+            "NEODESK_SILENT_SESSION=1".to_owned(),
             format!("XDG_CURRENT_DESKTOP={}", session.name),
             format!("DESKTOP_SESSION={}", session.desktop_name),
         ];
@@ -507,7 +534,16 @@ impl GreeterWindow {
 }
 
 fn password_placeholder(touchid_locked: bool) -> &'static str {
-    if touchid_locked { "Password (Touch ID locked)" } else { "Password, or Enter for Touch ID" }
+    password_placeholder_with_pin(touchid_locked, false)
+}
+
+fn password_placeholder_with_pin(touchid_locked: bool, has_pin: bool) -> &'static str {
+    match (touchid_locked, has_pin) {
+        (true, true) => "PIN or password (Touch ID locked)",
+        (true, false) => "Password (Touch ID locked)",
+        (false, true) => "PIN, password, or Enter for Touch ID",
+        (false, false) => "Password, or Enter for Touch ID",
+    }
 }
 
 fn build_backdrop(wallpaper: &str) -> gtk::Overlay {

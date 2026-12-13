@@ -1,5 +1,7 @@
 //! Pure state machine governing `neodesk-lock` authentication flow, border ring styling and status text.
 
+use neodesk_pam::pin::{self, PinMeta};
+
 use crate::fprint::{FprintEvent, T2_SEP_LOCKED_MESSAGE};
 
 /// Visual border ring state around the frosted-glass password field.
@@ -51,11 +53,14 @@ enum AuthPhase {
 
 /// Pure lock-screen presentation & authentication state machine.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent lock UI presentation flags (caps, fprint, T2 SEP, password-only)
 pub struct LockState {
     phase: AuthPhase,
     caps_lock: bool,
     fprint_ready: bool,
     t2_sep_locked: bool,
+    pin_meta: Option<PinMeta>,
+    password_mode: bool,
     feedback: String,
 }
 
@@ -63,7 +68,40 @@ impl LockState {
     /// Initialise a locked session state.
     #[must_use]
     pub const fn new(t2_sep_locked: bool) -> Self {
-        Self { phase: AuthPhase::Ready, caps_lock: false, fprint_ready: false, t2_sep_locked, feedback: String::new() }
+        Self::with_pin(t2_sep_locked, None)
+    }
+
+    /// Initialise a locked session state with optional configured PIN metadata.
+    #[must_use]
+    pub const fn with_pin(t2_sep_locked: bool, pin_meta: Option<PinMeta>) -> Self {
+        Self {
+            phase: AuthPhase::Ready,
+            caps_lock: false,
+            fprint_ready: false,
+            t2_sep_locked,
+            pin_meta,
+            password_mode: false,
+            feedback: String::new(),
+        }
+    }
+
+    /// Whether entering `current_input` should trigger automatic fixed-length numeric PIN submission.
+    #[must_use]
+    pub fn should_auto_submit_pin(&self, current_input: &str) -> bool {
+        self.phase != AuthPhase::Checking
+            && self.phase != AuthPhase::Unlocked
+            && pin::should_auto_submit(self.pin_meta, self.password_mode, current_input)
+    }
+
+    /// Toggle whether fixed-length PIN auto-submit is paused so the user can enter their full password.
+    pub fn set_password_mode(&mut self, password_only: bool) {
+        self.password_mode = password_only;
+    }
+
+    /// Whether a PIN is configured for this user.
+    #[must_use]
+    pub fn has_pin(&self) -> bool {
+        self.pin_meta.is_some_and(|m| m.enabled)
     }
 
     /// Whether authentication is currently in progress.
@@ -78,13 +116,16 @@ impl LockState {
         self.phase == AuthPhase::Unlocked
     }
 
-    /// Placeholder text inside the password pill.
+    /// Placeholder text inside the password / PIN pill.
     #[must_use]
     pub const fn placeholder(&self) -> &'static str {
+        let pin_active = matches!(self.pin_meta, Some(m) if m.enabled) && !self.password_mode;
         if matches!(self.phase, AuthPhase::Checking) {
             "Checking…"
         } else if self.fprint_ready && !self.t2_sep_locked {
-            "Touch ID or password"
+            if pin_active { "Touch ID, PIN or password" } else { "Touch ID or password" }
+        } else if pin_active {
+            "PIN or password"
         } else {
             "Password"
         }
@@ -241,5 +282,23 @@ mod tests {
         state.handle(LockEvent::CapsLockChanged(false));
         assert_eq!(state.ring_state(), RingState::Normal);
         assert_eq!(state.status_text(), "");
+    }
+
+    #[test]
+    fn pin_state_updates_placeholder_and_auto_submits_only_fixed_numeric_pins() {
+        let meta4 = Some(PinMeta { enabled: true, kind: pin::PinKind::Pin4 });
+        let mut state = LockState::with_pin(false, meta4);
+        assert!(state.has_pin());
+        assert_eq!(state.placeholder(), "PIN or password");
+        assert!(!state.should_auto_submit_pin("123"));
+        assert!(state.should_auto_submit_pin("1234"));
+        assert!(!state.should_auto_submit_pin("abcd"));
+
+        state.handle(LockEvent::Fprint(FprintEvent::Ready));
+        assert_eq!(state.placeholder(), "Touch ID, PIN or password");
+
+        state.set_password_mode(true);
+        assert_eq!(state.placeholder(), "Touch ID or password");
+        assert!(!state.should_auto_submit_pin("1234"));
     }
 }

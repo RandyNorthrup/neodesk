@@ -50,6 +50,7 @@ fn parse_args(args: &[String]) -> Result<Option<CompConfig>, String> {
             "--nested" => cfg.backend = BackendKind::Nested,
             "--drm" => cfg.backend = BackendKind::Drm,
             "--greeter" => cfg.greeter = true,
+            "--quiet" => cfg.quiet = true,
             "--width" => {
                 let raw = iter.next().ok_or("--width requires a value")?;
                 cfg.width = raw.parse::<i32>().map_err(|_| format!("invalid --width '{raw}'"))?.max(MIN_OUTPUT_WIDTH);
@@ -95,17 +96,23 @@ fn main() -> ExitCode {
         Ok(None) => {
             let _ = std::io::Write::write_all(
                 &mut std::io::stdout(),
-                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--greeter] [--width W] [--height H] [--scale S] [--output WxH[@SCALE]]... [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec | -- CMD...]\n",
+                b"Usage: neodesk-comp [--auto | --drm | --nested | --headless] [--greeter] [--quiet] [--width W] [--height H] [--scale S] [--output WxH[@SCALE]]... [--socket NAME] [--ipc-socket PATH] [--events-socket PATH] [--exec | -- CMD...]\n",
             );
             ExitCode::SUCCESS
         }
-        Ok(Some(cfg)) => match backend::run(&cfg) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {err}\n").as_bytes());
-                ExitCode::FAILURE
+        Ok(Some(cfg)) => {
+            if cfg.quiet || env::var("NEODESK_SILENT_SESSION").is_ok_and(|v| v == "1") {
+                neodesk_comp::enable_quiet_stdio();
             }
-        },
+            match backend::run(&cfg) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    let _ =
+                        std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {err}\n").as_bytes());
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Err(err) => {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {err}\n").as_bytes());
             ExitCode::from(2)

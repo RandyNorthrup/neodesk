@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 neodesk-core = { path = "../neodesk-core" }
+neodesk-pam = { path = "../neodesk-pam" }
 
 [dev-dependencies]
 tempfile.workspace = true

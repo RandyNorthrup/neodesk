@@ -17,6 +17,7 @@ glib.workspace = true
 gtk.workspace = true
 gtk4-layer-shell.workspace = true
 neodesk-core = { path = "../neodesk-core" }
+neodesk-pam = { path = "../neodesk-pam" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

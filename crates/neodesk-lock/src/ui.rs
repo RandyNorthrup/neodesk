@@ -362,6 +362,9 @@ impl LockController {
                 let text = e.text().to_string();
                 ctrl.mirror_text(e, &text);
                 ctrl.dispatch(LockEvent::InputChanged);
+                if ctrl.state.borrow().should_auto_submit_pin(&text) {
+                    ctrl.dispatch(LockEvent::SubmitPassword(text));
+                }
             }
         });
 
@@ -631,6 +634,7 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
     apply_css(&display, &build_css(&resolved.theme, resolved.input_radius, solid_bg));
 
     let t2_locked = check_t2_sep_locked();
+    let pin_meta = neodesk_pam::pin::read_system_pin_meta(username);
     let lock = SessionLockInstance::new();
     let main_loop = glib::MainLoop::new(None, false);
     let (pam_tx, mut pam_rx) = mpsc::unbounded::<Result<(), String>>();
@@ -641,7 +645,7 @@ pub fn run(username: &str, resolved: &ResolvedLock, auth: Authenticator) -> i32 
         auth,
         lock: lock.clone(),
         main_loop: main_loop.clone(),
-        state: RefCell::new(LockState::new(t2_locked)),
+        state: RefCell::new(LockState::with_pin(t2_locked, pin_meta)),
         surfaces: RefCell::new(Vec::new()),
         backdrops: RefCell::new(Vec::new()),
         fprint: RefCell::new(None),

@@ -11,10 +11,11 @@ use neodesk_core::config::{self, Value as ConfigValue};
 use neodesk_core::pyrepr;
 use neodesk_core::pyvalue;
 use neodesk_core::theme::{apply, model};
+use neodesk_pam::pin::{self, PinKind};
 
 use super::power::{idle_choice, int, set_idle};
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{action, choice, info, rows, toggle};
+use crate::settings::controls::build::{action, choice, info, rows, text, toggle};
 use crate::settings::controls::{
     PageSpec, Res, Row, RowAction, Section, SettingError, always, get, options as fixed, set,
 };
@@ -49,6 +50,8 @@ pub struct SystemFiles {
     pub sddm_themes: PathBuf,
     /// SDDM's configuration (which theme is active).
     pub sddm_configs: Vec<PathBuf>,
+    /// System directory holding per-user login/lock PIN metadata (`*.meta`).
+    pub pins_dir: PathBuf,
 }
 
 impl Default for SystemFiles {
@@ -57,6 +60,7 @@ impl Default for SystemFiles {
             faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
             sddm_themes: PathBuf::from("/usr/share/sddm/themes"),
             sddm_configs: SDDM_CONFIGS.iter().map(PathBuf::from).collect(),
+            pins_dir: PathBuf::from(pin::SYSTEM_PINS_DIR),
         }
     }
 }
@@ -196,17 +200,89 @@ pub fn apply_login_in_background(desktop: &Rc<Desktop>) -> ApplyLogin {
     })
 }
 
+fn current_username() -> Option<String> {
+    if let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::current()) {
+        return Some(user.name);
+    }
+    std::env::var("USER").ok().filter(|s| !s.is_empty())
+}
+
 /// The page's settings and their backends.
 pub struct LockPage {
     s: Sources,
     enrolling: Rc<Cell<bool>>,
+    selected_pin_kind: Cell<PinKind>,
 }
 
 impl LockPage {
     /// Bind the page.
     #[must_use]
     pub fn new(sources: Sources) -> Rc<Self> {
-        Rc::new(Self { s: sources, enrolling: Rc::new(Cell::new(false)) })
+        let initial_kind = current_username()
+            .and_then(|u| pin::read_pin_meta(&sources.files.pins_dir, &u))
+            .map_or(PinKind::Pin4, |m| m.kind);
+        Rc::new(Self { s: sources, enrolling: Rc::new(Cell::new(false)), selected_pin_kind: Cell::new(initial_kind) })
+    }
+
+    /// Human-readable status of the current user's login & lock PIN.
+    #[must_use]
+    pub fn pin_status(&self) -> String {
+        let Some(user) = current_username() else {
+            return "Unavailable".to_owned();
+        };
+        pin::read_pin_meta(&self.s.files.pins_dir, &user)
+            .map_or_else(|| "Off".to_owned(), |meta| format!("Enabled ({})", meta.kind.label()))
+    }
+
+    /// Selected PIN format key (`pin4`, `pin6`, `alphanumeric`).
+    #[must_use]
+    pub fn pin_kind(&self) -> String {
+        self.selected_pin_kind.get().as_str().to_owned()
+    }
+
+    /// Choose the PIN format validated when setting a new PIN.
+    ///
+    /// # Errors
+    /// Unknown PIN format key.
+    pub fn set_pin_kind(&self, raw: &str) -> Res<()> {
+        let kind = PinKind::parse(raw).ok_or_else(|| SettingError(format!("unknown PIN format {raw:?}")))?;
+        self.selected_pin_kind.set(kind);
+        Ok(())
+    }
+
+    /// Validate and persist a new login & lock PIN for the current user via `neodesk-helper` (over stdin, never argv).
+    ///
+    /// # Errors
+    /// The PIN fails format validation, username is invalid, or the helper refused.
+    pub fn set_pin(&self, candidate: &str) -> Res<()> {
+        let kind = self.selected_pin_kind.get();
+        let trimmed = candidate.trim_end_matches(['\r', '\n']);
+        pin::validate_pin(kind, trimmed).map_err(SettingError)?;
+        let user = current_username()
+            .filter(|u| pin::is_valid_username(u))
+            .ok_or_else(|| SettingError::new("could not determine current UNIX username"))?;
+        let payload = format!("{trimmed}\n");
+        neodesk_core::helper::ask_with_stdin(
+            &["pin-set", &user, kind.as_str()],
+            payload.as_bytes(),
+            "the login PIN was not saved",
+        )
+        .map_err(|err| SettingError(err.0))?;
+        self.s.desktop.changed();
+        Ok(())
+    }
+
+    /// Remove the current user's login & lock PIN via `neodesk-helper`.
+    ///
+    /// # Errors
+    /// Username is invalid or the helper refused.
+    pub fn clear_pin(&self) -> Res<Option<String>> {
+        let user = current_username()
+            .filter(|u| pin::is_valid_username(u))
+            .ok_or_else(|| SettingError::new("could not determine current UNIX username"))?;
+        tools::ask_helper(&self.s.helper, &["pin-clear", &user], "the login PIN was not removed")?;
+        self.s.desktop.changed();
+        Ok(Some("Login & lock PIN removed".to_owned()))
     }
 
     /// Whether a fingerprint is being saved.
@@ -321,6 +397,8 @@ impl LockPage {
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let (reading, writing) = (Rc::clone(&self.s.idle), Rc::clone(&self.s.idle));
         let (listing, enrolling) = (Rc::clone(self), Rc::clone(self));
+        let (pin_stat, pin_k_get, pin_k_set, pin_set, pin_clear) =
+            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
         vec![
             Section::new(
                 "Locking",
@@ -337,6 +415,38 @@ impl LockPage {
                         get(move || Ok(reading.read()?.lock_on_suspend)),
                         set(move |on: bool| set_idle(&writing, |s| s.lock_on_suspend = on)),
                         "",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Login & lock PIN",
+                vec![
+                    info("PIN status", always(move || pin_stat.pin_status())),
+                    choice(
+                        "PIN format",
+                        always(|| {
+                            fixed(&[
+                                ("pin4", "4-digit PIN"),
+                                ("pin6", "6-digit PIN"),
+                                ("alphanumeric", "Alphanumeric (with letters)"),
+                            ])
+                        }),
+                        always(move || pin_k_get.pin_kind()),
+                        set(move |kind: String| pin_k_set.set_pin_kind(&kind)),
+                        "4- and 6-digit PINs submit automatically; alphanumeric PINs accept letters, numbers and symbols",
+                    ),
+                    text(
+                        "Set or change PIN",
+                        always(String::new),
+                        set(move |value: String| pin_set.set_pin(&value)),
+                        "Enter new PIN",
+                        "Stored as a salted PBKDF2-HMAC-SHA256 hash; asks for the administrator password",
+                    ),
+                    action(
+                        "Remove PIN",
+                        get(move || pin_clear.clear_pin()),
+                        "Asks for the administrator password",
+                        true,
                     ),
                 ],
             ),
@@ -457,6 +567,7 @@ mod tests {
                 faillock_conf: root.path().join("faillock.conf"),
                 sddm_themes: themes,
                 sddm_configs: vec![sddm],
+                pins_dir: root.path().join("pins"),
             },
         });
         Setup { page, prints, applied, asked, root }
@@ -556,5 +667,30 @@ mod tests {
         write(&main, "[Theme]\nCurrent=../etc\n");
         let refused = active_sddm_theme(&themes, &[dropins, main]).unwrap_err();
         assert_eq!(refused.0, "no valid [Theme] Current= in the SDDM configuration (found '../etc')");
+    }
+
+    #[test]
+    fn login_pin_reads_status_validates_formats_and_clears_via_helper() {
+        let (desktop, _received, _home) = desktop();
+        let s = setup(&desktop, "");
+        let found = Found::of(s.page.basic());
+        assert_eq!((found.info("PIN status").get)().unwrap(), "Off");
+        assert_eq!((found.choice("PIN format").get)().unwrap(), "pin4");
+
+        // Reject invalid PINs before ever invoking the privileged helper.
+        assert!((found.text("Set or change PIN").set)("12ab".to_owned()).is_err());
+        (found.choice("PIN format").set)("alphanumeric".to_owned()).unwrap();
+        assert!((found.text("Set or change PIN").set)("123456".to_owned()).is_err());
+
+        // Public metadata file updates PIN status cleanly.
+        if let Some(user) = current_username() {
+            let meta_path = s.root.path().join("pins").join(format!("{user}.meta"));
+            write(&meta_path, &pin::render_meta(pin::PinMeta { enabled: true, kind: PinKind::Pin6 }));
+            assert_eq!((found.info("PIN status").get)().unwrap(), "Enabled (6-digit PIN)");
+
+            let msg = (found.action("Remove PIN").run)().unwrap();
+            assert_eq!(msg.as_deref(), Some("Login & lock PIN removed"));
+            assert_eq!(*s.asked.borrow(), vec![vec!["pin-clear".to_owned(), user]]);
+        }
     }
 }

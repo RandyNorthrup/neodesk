@@ -26,14 +26,37 @@ pub mod touch;
 pub mod xwayland;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// One frame at 60 Hz: the event loop's wake-up cap and the presentation interval hinted to clients.
 pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
-/// Write one diagnostic line to stderr (the systemd journal in a bare-metal session).
+static QUIET_STDIO: AtomicBool = AtomicBool::new(false);
+
+/// Silence diagnostic stdout/stderr output onto VT1 (redirecting to `$XDG_STATE_HOME/neodesk/comp.log`
+/// or `/dev/null`) so login-to-desktop handoff shows zero terminal text or commands.
+pub fn enable_quiet_stdio() {
+    QUIET_STDIO.store(true, Ordering::Relaxed);
+    let target = neodesk_core::paths::resolve()
+        .ok()
+        .and_then(|dirs| {
+            let state_dir = dirs.state_dir();
+            std::fs::create_dir_all(&state_dir).ok()?;
+            std::fs::OpenOptions::new().create(true).append(true).open(state_dir.join("comp.log")).ok()
+        })
+        .or_else(|| std::fs::OpenOptions::new().write(true).open("/dev/null").ok());
+    if let Some(file) = target {
+        let _ = nix::unistd::dup2_stdout(&file);
+        let _ = nix::unistd::dup2_stderr(&file);
+    }
+}
+
+/// Write one diagnostic line to stderr (suppressed when `--quiet` is active without a redirected log file).
 pub(crate) fn log_line(msg: &str) {
-    let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {msg}\n").as_bytes());
+    if !QUIET_STDIO.load(Ordering::Relaxed) {
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), format!("neodesk-comp: {msg}\n").as_bytes());
+    }
 }
 
 /// Which display backend `neodesk-comp` runs on.
@@ -72,6 +95,8 @@ pub struct CompConfig {
     pub startup_command: Vec<String>,
     /// Greeter session mode (for `greetd`): skip user desktop services/XWayland and exit when the startup command exits.
     pub greeter: bool,
+    /// Suppress VT1 stdout/stderr output (for silent boot/login handoff).
+    pub quiet: bool,
     /// More headless outputs beside the first, laid out left to right (`--output WxH[@SCALE]`).
     pub extra_outputs: Vec<VirtualOutput>,
 }
@@ -100,6 +125,7 @@ impl Default for CompConfig {
             events_socket: None,
             startup_command: Vec::new(),
             greeter: false,
+            quiet: false,
             extra_outputs: Vec::new(),
         }
     }

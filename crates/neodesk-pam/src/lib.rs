@@ -8,6 +8,8 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr;
 
+pub mod pin;
+
 /// Preferred PAM service name installed by NeoDesk (`/etc/pam.d/neodesk-lock`).
 pub const DEFAULT_SERVICE: &str = "neodesk-lock";
 /// Standard Linux PAM service used if `/etc/pam.d/neodesk-lock` is not installed yet.
@@ -15,6 +17,8 @@ pub const FALLBACK_SERVICE: &str = "login";
 
 const PAM_SUCCESS: c_int = 0;
 const PAM_CONV_ERR: c_int = 19;
+const PAM_IGNORE: c_int = 25;
+const PAM_AUTHTOK: c_int = 6;
 const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_PROMPT_ECHO_ON: c_int = 2;
 const PAM_ERROR_MSG: c_int = 3;
@@ -22,8 +26,9 @@ const PAM_TEXT_INFO: c_int = 4;
 const PAM_REFRESH_CRED: c_int = 0x0010;
 const PAM_SILENT: c_int = 0x8000;
 
+/// Opaque Linux-PAM transaction handle (`pam_handle_t`).
 #[repr(C)]
-struct PamHandle {
+pub struct PamHandle {
     _private: [u8; 0],
 }
 
@@ -63,6 +68,8 @@ unsafe extern "C" {
     fn pam_setcred(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(pamh: *mut PamHandle, pam_status: c_int) -> c_int;
     fn pam_strerror(pamh: *mut PamHandle, errnum: c_int) -> *const c_char;
+    fn pam_get_user(pamh: *mut PamHandle, user: *mut *const c_char, prompt: *const c_char) -> c_int;
+    fn pam_get_authtok(pamh: *mut PamHandle, item: c_int, authtok: *mut *const c_char, prompt: *const c_char) -> c_int;
 }
 
 /// Failure returned when PAM authentication does not succeed.
@@ -110,7 +117,7 @@ unsafe extern "C" fn pam_conversation(
     // SAFETY: Caller passes pointer to a live `ConvState` for the duration of the PAM call.
     let state = unsafe { &mut *appdata_ptr.cast::<ConvState>() };
     // SAFETY: Linux-PAM requires `resp` to be allocated with `calloc`/`malloc` so PAM can `free()` it.
-    let responses = unsafe { libc::calloc(count, std::mem::size_of::<PamResponse>()).cast::<PamResponse>() };
+    let responses = unsafe { libc::calloc(count, size_of::<PamResponse>()).cast::<PamResponse>() };
     if responses.is_null() {
         return PAM_CONV_ERR;
     }
@@ -227,6 +234,77 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<(),
         None => Ok(()),
         Some(message) => Err(PamError { message, code: final_rc }),
     }
+}
+
+/// Linux-PAM authentication hook (`pam_neodesk_pin.so`) verifying a user's optional NeoDesk PIN.
+///
+/// Placed as `auth sufficient pam_neodesk_pin.so` ahead of `pam_unix.so try_first_pass` in
+/// `/etc/pam.d/greetd` and `/etc/pam.d/neodesk-lock`:
+/// - Returns `PAM_IGNORE` immediately when the user has no PIN configured.
+/// - Prompts once via `pam_get_authtok` (sharing the entered token with `pam_unix.so try_first_pass`).
+/// - Returns `PAM_SUCCESS` when the token matches the salted PBKDF2-HMAC-SHA256 PIN record.
+/// - Returns `PAM_IGNORE` on mismatch or lockout so full Linux passwords still authenticate seamlessly.
+///
+/// # Safety
+/// Called by `libpam` with a valid `pamh` handle conforming to the Linux-PAM module ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pam_sm_authenticate(
+    pamh: *mut PamHandle,
+    _flags: c_int,
+    _argc: c_int,
+    _argv: *const *const c_char,
+) -> c_int {
+    if pamh.is_null() {
+        return PAM_IGNORE;
+    }
+    let mut user_ptr: *const c_char = ptr::null();
+    // SAFETY: `pamh` is non-null per PAM contract; `user_ptr` is initialized to null.
+    if unsafe { pam_get_user(pamh, &raw mut user_ptr, ptr::null()) } != PAM_SUCCESS || user_ptr.is_null() {
+        return PAM_IGNORE;
+    }
+    // SAFETY: `pam_get_user` returns a NUL-terminated C string when it returns `PAM_SUCCESS`.
+    let Ok(username) = unsafe { CStr::from_ptr(user_ptr) }.to_str() else {
+        return PAM_IGNORE;
+    };
+    let pins_dir = Path::new(pin::SYSTEM_PINS_DIR);
+    let Some(record_file) = pin::record_path(pins_dir, username) else {
+        return PAM_IGNORE;
+    };
+    if !record_file.is_file() {
+        return PAM_IGNORE;
+    }
+
+    let mut tok_ptr: *const c_char = ptr::null();
+    // SAFETY: `pam_get_authtok` prompts once and caches `PAM_AUTHTOK` for `pam_unix.so try_first_pass`.
+    let tok_rc = unsafe { pam_get_authtok(pamh, PAM_AUTHTOK, &raw mut tok_ptr, c"PIN or password: ".as_ptr()) };
+    if tok_rc != PAM_SUCCESS || tok_ptr.is_null() {
+        return PAM_IGNORE;
+    }
+    // SAFETY: `pam_get_authtok` returns a NUL-terminated C string on `PAM_SUCCESS`.
+    let Ok(token) = unsafe { CStr::from_ptr(tok_ptr) }.to_str() else {
+        return PAM_IGNORE;
+    };
+
+    match pin::verify_user_pin(pins_dir, username, token, pin::now_unix_secs()) {
+        pin::PinVerifyOutcome::Matched => PAM_SUCCESS,
+        pin::PinVerifyOutcome::NoPin
+        | pin::PinVerifyOutcome::Mismatch { .. }
+        | pin::PinVerifyOutcome::LockedOut { .. } => PAM_IGNORE,
+    }
+}
+
+/// Linux-PAM credential hook required alongside [`pam_sm_authenticate`].
+///
+/// # Safety
+/// Called by `libpam` per the Linux-PAM module ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pam_sm_setcred(
+    _pamh: *mut PamHandle,
+    _flags: c_int,
+    _argc: c_int,
+    _argv: *const *const c_char,
+) -> c_int {
+    PAM_SUCCESS
 }
 
 #[cfg(test)]

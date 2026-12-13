@@ -109,6 +109,64 @@ pub fn run_status(argv: &[String]) -> Result<(i32, String), String> {
     }
 }
 
+/// Run `argv` passing `stdin_bytes` on stdin and return (exit status, error output or output).
+/// Used for secret inputs (such as setting a login PIN) so secrets never appear in process arguments.
+///
+/// # Errors
+/// The command could not start, stdin write failed, or it did not finish in time.
+pub fn run_status_with_stdin(argv: &[String], stdin_bytes: &[u8]) -> Result<(i32, String), String> {
+    use std::io::{Read as _, Write as _};
+    use std::process::{Command, Stdio};
+
+    use wait_timeout::ChildExt as _;
+
+    let Some((program, rest)) = argv.split_first() else {
+        return Err("empty helper command".to_owned());
+    };
+    let mut child = Command::new(program)
+        .args(rest)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("{program} failed to start: {err}"))?;
+    if let Some(mut pipe) = child.stdin.take() {
+        let _ = pipe.write_all(stdin_bytes);
+    }
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let read_out = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut p) = stdout {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    });
+    let read_err = std::thread::spawn(move || {
+        let mut s = String::new();
+        if let Some(mut p) = stderr {
+            let _ = p.read_to_string(&mut s);
+        }
+        s
+    });
+    let Ok(Some(status)) = child.wait_timeout(TIMEOUT) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("{program} timed out"));
+    };
+    let out = read_out.join().unwrap_or_default();
+    let err = read_err.join().unwrap_or_default();
+    let code = status.code().unwrap_or(1);
+    Ok((code, if err.is_empty() { out } else { err }))
+}
+
+/// Run one helper action through pkexec passing `stdin_bytes` on stdin (never in argv).
+///
+/// # Errors
+/// The helper refused, the password was not given, or it failed.
+pub fn ask_with_stdin(action: &[&str], stdin_bytes: &[u8], what: &str) -> Result<(), HelperError> {
+    ask(action, what, &|argv| run_status_with_stdin(argv, stdin_bytes))
+}
+
 /// Run one helper action through pkexec; `what` names it in the error ("the lid action was not changed").
 ///
 /// # Errors

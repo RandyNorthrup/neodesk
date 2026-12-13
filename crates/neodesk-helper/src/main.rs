@@ -118,6 +118,9 @@ struct Environment<'a> {
     faillock_conf: PathBuf,
     timesyncd_dir: PathBuf,
     greeter_conf: PathBuf,
+    pins_dir: PathBuf,
+    pin_iterations: u32,
+    pin_stdin: Option<String>,
     sys_net: PathBuf,
     sched_ext_sysfs: PathBuf,
     run: &'a mut Runner<'a>,
@@ -139,6 +142,9 @@ impl<'a> Environment<'a> {
             faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
             timesyncd_dir: PathBuf::from("/etc/systemd/timesyncd.conf.d"),
             greeter_conf: PathBuf::from("/etc/neodesk/greeter.toml"),
+            pins_dir: PathBuf::from(neodesk_pam::pin::SYSTEM_PINS_DIR),
+            pin_iterations: neodesk_pam::pin::DEFAULT_ITERATIONS,
+            pin_stdin: None,
             sys_net: PathBuf::from("/sys/class/net"),
             sched_ext_sysfs: PathBuf::from("/sys/kernel/sched_ext"),
             run,
@@ -760,8 +766,81 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             sched_mode(mode, env)?;
             Ok(EXIT_OK)
         }
+        ["pin-set", username, kind] => {
+            pin_set(username, kind, env)?;
+            Ok(EXIT_OK)
+        }
+        ["pin-clear", username] => {
+            pin_clear(username, env)?;
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
+}
+
+fn pin_set(username: &str, kind_raw: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    use std::io::Read as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use neodesk_pam::pin::{self, PinKind, PinMeta};
+
+    if !pin::is_valid_username(username) {
+        return Err(HelperError::Refused(format!("invalid username {username:?}")));
+    }
+    let Some(kind) = PinKind::parse(kind_raw) else {
+        return Err(HelperError::Refused(format!("invalid PIN kind {kind_raw:?} (expected pin4, pin6, alphanumeric)")));
+    };
+    let raw_pin = if let Some(preset) = env.pin_stdin.take() {
+        preset
+    } else {
+        let mut buf = String::new();
+        std::io::stdin().take(256).read_to_string(&mut buf)?;
+        buf
+    };
+    let secret = raw_pin.trim_end_matches(['\r', '\n']);
+    let record = pin::create_record(kind, secret, env.pin_iterations).map_err(HelperError::Refused)?;
+
+    fs::create_dir_all(&env.pins_dir)?;
+    fs::set_permissions(&env.pins_dir, fs::Permissions::from_mode(0o755))?;
+
+    let Some(rec_path) = pin::record_path(&env.pins_dir, username) else {
+        return Err(HelperError::Refused("invalid PIN path".to_owned()));
+    };
+    let Some(m_path) = pin::meta_path(&env.pins_dir, username) else {
+        return Err(HelperError::Refused("invalid PIN metadata path".to_owned()));
+    };
+
+    fs::write(&rec_path, pin::render_record(&record))?;
+    fs::set_permissions(&rec_path, fs::Permissions::from_mode(0o640))?;
+    // Allow the owning user's unprivileged lock screen (`neodesk-lock`) to verify its own hash while
+    // blocking all other users and the unprivileged `greeter` account from reading the hash.
+    if env.pins_dir == Path::new(pin::SYSTEM_PINS_DIR) {
+        let rec_str = rec_path.to_string_lossy();
+        let owner_group = format!("root:{username}");
+        let _ = (env.run)(&["/usr/bin/chown", &owner_group, "--", &rec_str]);
+    }
+    fs::write(&m_path, pin::render_meta(PinMeta { enabled: true, kind }))?;
+    fs::set_permissions(&m_path, fs::Permissions::from_mode(0o644))?;
+    Ok(())
+}
+
+fn pin_clear(username: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    use neodesk_pam::pin;
+
+    if !pin::is_valid_username(username) {
+        return Err(HelperError::Refused(format!("invalid username {username:?}")));
+    }
+    if let Some(rec_path) = pin::record_path(&env.pins_dir, username)
+        && rec_path.exists()
+    {
+        fs::remove_file(rec_path)?;
+    }
+    if let Some(m_path) = pin::meta_path(&env.pins_dir, username)
+        && m_path.exists()
+    {
+        fs::remove_file(m_path)?;
+    }
+    Ok(())
 }
 
 fn run_with(args: &[String], env: &mut Environment<'_>) -> u8 {
@@ -805,6 +884,9 @@ mod tests {
             faillock_conf: root.join("faillock.conf"),
             timesyncd_dir: root.join("timesyncd.conf.d"),
             greeter_conf: root.join("neodesk/greeter.toml"),
+            pins_dir: root.join("neodesk/pins"),
+            pin_iterations: 1000,
+            pin_stdin: None,
             sys_net: root.join("net"),
             sched_ext_sysfs: root.join("sched_ext"),
             run,
@@ -1054,5 +1136,45 @@ mod tests {
             seen.borrow().last().expect("ran"),
             &vec![PACMAN, "-U", "--noconfirm", "--", &pkg.to_string_lossy()]
         );
+    }
+
+    #[test]
+    fn pin_set_and_clear_validate_formats_hash_secret_and_reject_traversal() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut run = |_argv: &[&str]| 0;
+        let mut env = test_env(dir.path(), &mut run);
+
+        // Reject path traversal usernames and malformed PINs.
+        env.pin_stdin = Some("4829\n".to_owned());
+        assert_eq!(run_with(&words(&["pin-set", "../root", "pin4"]), &mut env), EXIT_REFUSED);
+        env.pin_stdin = Some("12ab\n".to_owned());
+        assert_eq!(run_with(&words(&["pin-set", "alice", "pin4"]), &mut env), EXIT_REFUSED);
+        env.pin_stdin = Some("123456\n".to_owned());
+        assert_eq!(run_with(&words(&["pin-set", "alice", "alphanumeric"]), &mut env), EXIT_REFUSED);
+
+        // Valid 6-digit PIN writes 0640 hash record + 0644 public meta and verifies cleanly.
+        env.pin_stdin = Some("482910\n".to_owned());
+        assert_eq!(run_with(&words(&["pin-set", "alice", "pin6"]), &mut env), EXIT_OK);
+        assert_eq!(
+            neodesk_pam::pin::read_pin_meta(&env.pins_dir, "alice"),
+            Some(neodesk_pam::pin::PinMeta { enabled: true, kind: neodesk_pam::pin::PinKind::Pin6 })
+        );
+        let meta_raw = fs::read_to_string(env.pins_dir.join("alice.meta")).expect("meta");
+        assert!(!meta_raw.contains("hash_hex"), "public meta must never leak hash");
+        assert_eq!(
+            neodesk_pam::pin::verify_user_pin(&env.pins_dir, "alice", "482910", 100),
+            neodesk_pam::pin::PinVerifyOutcome::Matched
+        );
+
+        // Valid alphanumeric PIN overwrites cleanly; pin-clear removes both files.
+        env.pin_stdin = Some("Neo2026\n".to_owned());
+        assert_eq!(run_with(&words(&["pin-set", "alice", "alphanumeric"]), &mut env), EXIT_OK);
+        assert_eq!(
+            neodesk_pam::pin::verify_user_pin(&env.pins_dir, "alice", "Neo2026", 100),
+            neodesk_pam::pin::PinVerifyOutcome::Matched
+        );
+        assert_eq!(run_with(&words(&["pin-clear", "alice"]), &mut env), EXIT_OK);
+        assert!(neodesk_pam::pin::read_pin_meta(&env.pins_dir, "alice").is_none());
+        assert!(!env.pins_dir.join("alice.toml").exists());
     }
 }

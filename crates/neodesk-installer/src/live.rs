@@ -515,13 +515,38 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
         fs::copy(&installed_greeter, greetd_dir.join("config.toml"))
             .map_err(|err| format!("install greetd config: {err}"))?;
     }
-    // Configure PAM for greetd so logging in automatically unlocks gnome-keyring without a second prompt.
+    // Install greetd silent handoff drop-in (holds Plymouth splash seamlessly until neodesk-greeter draws, zero VT text).
+    let greetd_dropin_src = root.join("usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf");
+    if !greetd_dropin_src.is_file() {
+        let dropin_dir = root.join("etc/systemd/system/greetd.service.d");
+        fs::create_dir_all(&dropin_dir).map_err(|err| format!("mkdir greetd.service.d: {err}"))?;
+        fs::write(
+            dropin_dir.join("10-neodesk-silent.conf"),
+            "[Unit]\n\
+             Conflicts=getty@tty1.service plymouth-quit.service\n\
+             After=systemd-user-sessions.service plymouth-start.service plymouth-quit-wait.service\n\
+             OnFailure=plymouth-quit.service\n\
+             \n\
+             [Service]\n\
+             Type=idle\n\
+             StandardInput=tty\n\
+             StandardOutput=null\n\
+             StandardError=null\n\
+             TTYReset=no\n\
+             TTYVHangup=yes\n\
+             TTYVTDisallocate=no\n\
+             ExecStartPre=-/usr/bin/plymouth quit --retain-splash\n",
+        )
+        .map_err(|err| format!("write 10-neodesk-silent.conf: {err}"))?;
+    }
+    // Configure PAM for greetd with optional NeoDesk PIN support + automatic gnome-keyring unlock.
     let pam_dir = root.join("etc/pam.d");
     fs::create_dir_all(&pam_dir).map_err(|err| format!("mkdir etc/pam.d: {err}"))?;
     fs::write(
         pam_dir.join("greetd"),
         "#%PAM-1.0\n\
          auth       requisite  pam_nologin.so\n\
+         auth       sufficient pam_neodesk_pin.so\n\
          auth       include    system-local-login\n\
          -auth      optional   pam_gnome_keyring.so\n\
          account    include    system-local-login\n\

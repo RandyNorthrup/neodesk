@@ -12,6 +12,14 @@ BASIC
     · '60': 60 minutes
     · '120': 120 minutes
   Toggle 'Lock when going to sleep'
+ Login & lock PIN
+  Info 'PIN status'
+  Choice 'PIN format' — 4- and 6-digit PINs submit automatically; alphanumeric PINs accept letters, numbers and symbols
+    · 'pin4': 4-digit PIN
+    · 'pin6': 6-digit PIN
+    · 'alphanumeric': Alphanumeric (with letters)
+  Text 'Set or change PIN' — Stored as a salted PBKDF2-HMAC-SHA256 hash; asks for the administrator password placeholder='Enter new PIN'
+  Action 'Remove PIN' — Asks for the administrator password destructive=True
  Fingerprints
   Rows 'Saved fingerprints' empty='No fingerprints saved'
     · Right index finger |  | auth-fingerprint-symbolic | Remove (danger)

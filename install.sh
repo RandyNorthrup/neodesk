@@ -149,6 +149,13 @@ configure_services() {
 			sudo cp /etc/greetd/config.toml /etc/greetd/config.toml.before-neodesk
 		fi
 		sudo install -Dm644 /usr/share/neodesk/greetd.toml /etc/greetd/config.toml
+		if [ -f /usr/share/neodesk/pam-greetd ]; then
+			if [ -f /etc/pam.d/greetd ] && [ ! -f /etc/pam.d/greetd.before-neodesk ]; then
+				sudo cp /etc/pam.d/greetd /etc/pam.d/greetd.before-neodesk
+			fi
+			sudo install -Dm644 /usr/share/neodesk/pam-greetd /etc/pam.d/greetd
+		fi
+		sudo systemctl daemon-reload >/dev/null 2>&1 || true
 		sudo systemctl enable greetd.service >/dev/null 2>&1 || true
 	fi
 

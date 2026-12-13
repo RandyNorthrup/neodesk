@@ -1,2 +1,3 @@
 #%PAM-1.0
+auth        sufficient  pam_neodesk_pin.so
 auth        include     login

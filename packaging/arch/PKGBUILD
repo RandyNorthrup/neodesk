@@ -50,13 +50,16 @@ package() {
 	install -Dm755 target/release/neodesk-shell "$pkgdir/usr/bin/neodesk-shell"
 	# The native bar; the command starts it from its own folder for `neodesk bar` (neodesk-bar.service runs that).
 	install -Dm755 target/release/neodesk-bar "$pkgdir/usr/bin/neodesk-bar"
-	# Isolated native Wayland lock screen (ext-session-lock-v1 + PAM + fprintd).
+	# Isolated native Wayland lock screen (ext-session-lock-v1 + PAM + fprintd) + pam_neodesk_pin.so.
 	install -Dm755 target/release/neodesk-lock "$pkgdir/usr/bin/neodesk-lock"
+	install -Dm755 target/release/libneodesk_pam.so "$pkgdir/usr/lib/security/pam_neodesk_pin.so"
 	install -Dm644 data/pam/neodesk-lock "$pkgdir/etc/pam.d/neodesk-lock"
-	# Native Wayland greetd login greeter (replaces SDDM).
+	install -Dm644 data/pam/greetd "$pkgdir/usr/share/neodesk/pam-greetd"
+	# Native Wayland greetd login greeter (replaces SDDM) + silent zero-VT-flash boot handoff drop-in.
 	install -Dm755 target/release/neodesk-greeter "$pkgdir/usr/bin/neodesk-greeter"
 	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"
 	install -Dm644 data/greetd/greeter.toml "$pkgdir/etc/neodesk/greeter.toml"
+	install -Dm644 data/greetd/greetd-silent.conf "$pkgdir/usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf"
 	# Built-in 4K per-theme NeoDesk Arc Burst Eclipse wallpapers (auto-switch with theme unless a custom wallpaper is set).
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
@@ -145,6 +148,7 @@ package() {
 		"$pkgdir/usr/lib/binfmt.d/neodesk-win32.conf"
 	# NeoDesk OS bare-metal installer (`neodesk-installer`), performance/gaming/CNSA 2.0 PQC tuning, Sand Plymouth & Limine configs.
 	install -Dm755 target/release/neodesk-installer "$pkgdir/usr/bin/neodesk-installer"
+	install -Dm644 data/os/sysctl/20-neodesk-quiet.conf "$pkgdir/usr/lib/sysctl.d/20-neodesk-quiet.conf"
 	install -Dm644 data/os/sysctl/99-neodesk-gaming.conf "$pkgdir/usr/lib/sysctl.d/99-neodesk-gaming.conf"
 	install -Dm644 data/os/zram/99-neodesk-zram.conf "$pkgdir/usr/lib/systemd/zram-generator.conf.d/99-neodesk.conf"
 	install -Dm644 data/os/limits/99-neodesk-nofile.conf "$pkgdir/usr/lib/systemd/system.conf.d/99-neodesk-nofile.conf"
