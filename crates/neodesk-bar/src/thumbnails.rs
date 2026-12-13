@@ -288,7 +288,7 @@ fn draw_scaled(src: &Pixbuf, dest: &Pixbuf, origin: (f64, f64), factor: (f64, f6
     if x1 <= x0 || y1 <= y0 {
         return;
     }
-    src.composite(dest, x0, y0, x1 - x0, y1 - y0, ox, oy, sx, sy, InterpType::Bilinear, 255);
+    src.composite(dest, x0, y0, x1 - x0, y1 - y0, ox, oy, sx, sy, InterpType::Hyper, 255);
 }
 
 /// What every thumbnail of this size starts from: the background colour and the wallpaper over it.
@@ -449,7 +449,7 @@ impl Store {
         let store = Rc::new(Self {
             source,
             options: shared,
-            scale: Cell::new(scale.max(1)),
+            scale: Cell::new(scale.max(2)),
             pictures: RefCell::new(HashMap::new()),
             capturing: RefCell::new(HashSet::new()),
             listeners: RefCell::new(Vec::new()),
@@ -473,7 +473,7 @@ impl Store {
 
     /// Update the sharpest output scale when monitors connect or change scale; re-captures existing thumbnails.
     pub fn set_scale(&self, scale: i32) {
-        let scale = scale.max(1);
+        let scale = scale.max(2);
         if self.scale.get() == scale {
             return;
         }
@@ -715,7 +715,12 @@ mod thumbnail {
             let widget = self.obj();
             #[allow(clippy::cast_precision_loss)] // pixel sizes and counts: exact as floats
             let bounds = graphene::Rect::new(0.0, 0.0, widget.width() as f32, widget.height() as f32);
-            snapshot.append_scaled_texture(&picture.texture, gsk::ScalingFilter::Trilinear, &bounds);
+            let filter = if widget.scale_factor() >= picture.scale {
+                gsk::ScalingFilter::Linear
+            } else {
+                gsk::ScalingFilter::Trilinear
+            };
+            snapshot.append_scaled_texture(&picture.texture, filter, &bounds);
         }
     }
 }

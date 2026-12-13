@@ -656,7 +656,17 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for NeoDeskComp {
                             .space
                             .outputs_for_element(&window.window)
                             .first()
-                            .map_or(1.0, |output| output.current_scale().fractional_scale());
+                            .map(|output| output.current_scale().fractional_scale())
+                            .or_else(|| {
+                                // Parked/hidden workspace windows are unmapped from `space`; use the
+                                // sharpest active output scale so their thumbnails stay crisp on HiDPI panels.
+                                state
+                                    .outputs
+                                    .iter()
+                                    .map(|o| o.current_scale().fractional_scale())
+                                    .fold(None, |acc: Option<f64>, s| Some(acc.map_or(s, |a| a.max(s))))
+                            })
+                            .unwrap_or(1.0);
                         let geo = window.window.geometry();
                         (geo.size.w, geo.size.h, scale)
                     })
