@@ -20,13 +20,13 @@ use neodesk_compat_core::rom::{
 };
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::{model as theme_model, recolour};
-use neodesk_core::{config, launching};
+use neodesk_core::{config, helper, launching};
 
 use crate::barmenu::{self, BarMenuSession};
 use crate::{
     FileInspection, capability_badges, discover_games, inspect_file, install_windows_app, list_installed_apps,
-    prepare_portable_app, repair_installed_app, run_installer_and_register, spawn_rom_child, spawn_windows_child,
-    uninstall_installed_app,
+    prepare_portable_app, repair_installed_app, run_installer_and_register_with_progress,
+    spawn_rom_child_with_progress, spawn_windows_child, spawn_windows_child_with_progress, uninstall_installed_app,
 };
 
 const WINDOW_WIDTH: i32 = 720;
@@ -192,14 +192,9 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
         OpenMode::Configure(path) => open_configure_window(app, dirs, &path),
         OpenMode::LaunchInstalled(app_id) => {
             let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, &app_id);
-            match neodesk_compat_core::prefix::load_manifest(&pfx)
-                .map_err(|e| e.to_string())
-                .and_then(|m| spawn_windows_child(&dirs, &m).map(|child| (m, child)))
-            {
-                Ok((manifest, child)) => {
-                    barmenu::attach_to_bar_menu(app, &dirs, BarMenuSession::Windows { manifest, child });
-                }
-                Err(err) => show_error_window(app, "Could Not Start Application", &err),
+            match neodesk_compat_core::prefix::load_manifest(&pfx) {
+                Ok(manifest) => launch_windows_with_progress(app, dirs, manifest),
+                Err(err) => show_error_window(app, "Could Not Start Application", &err.to_string()),
             }
         }
         OpenMode::NativeOpen(path) => handle_native_open(app, dirs, &path),
@@ -247,24 +242,180 @@ fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         return;
     }
 
-    // 4. Windows Portable App or .lnk -> immediate 1-click native launch in-place + Slide-Down Option Menu!
-    match prepare_portable_app(&dirs, &info).and_then(|m| spawn_windows_child(&dirs, &m).map(|c| (m, c))) {
-        Ok((manifest, child)) => {
-            barmenu::attach_to_bar_menu(app, &dirs, BarMenuSession::Windows { manifest, child });
-        }
+    // 4. Windows Portable App, .lnk, or .bat/.cmd -> 1-click native launch in-place + Slide-Down Option Menu!
+    match prepare_portable_app(&dirs, &info) {
+        Ok(manifest) => launch_windows_with_progress(app, dirs, manifest),
         Err(err) => show_error_window(app, &format!("Could Not Start {}", info.suggested_name), &err),
     }
+}
+
+enum LaunchEvent<T> {
+    Progress(String),
+    Done(Result<T, String>),
+}
+
+fn build_preparing_window(
+    app: &gtk::Application,
+    heading: &str,
+    subtitle: &str,
+) -> (gtk::ApplicationWindow, gtk::Label) {
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(heading)
+        .default_width(440)
+        .default_height(132)
+        .resizable(false)
+        .css_classes(["neodesk-compat-win"])
+        .build();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(20)
+        .margin_bottom(20)
+        .margin_start(22)
+        .margin_end(22)
+        .build();
+    root.append(&gtk::Label::builder().label(heading).halign(gtk::Align::Start).css_classes(["compat-title"]).build());
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).css_classes(["compat-card"]).build();
+    let spinner = gtk::Spinner::builder().spinning(true).valign(gtk::Align::Center).build();
+    let status = gtk::Label::builder()
+        .label(subtitle)
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .hexpand(true)
+        .css_classes(["compat-subtitle"])
+        .build();
+    card.append(&spinner);
+    card.append(&status);
+    root.append(&card);
+    window.set_child(Some(&root));
+    (window, status)
+}
+
+fn launch_windows_with_progress(
+    app: &gtk::Application,
+    dirs: XdgDirs,
+    manifest: neodesk_compat_core::prefix::AppManifest,
+) {
+    let title = format!("Starting {}", manifest.name);
+    let (window, status_lbl) = build_preparing_window(app, &title, "Preparing application environment…");
+    let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dirs_bg = dirs.clone();
+    let manifest_bg = manifest.clone();
+    std::thread::spawn(move || {
+        let mut on_progress = |msg: &str| {
+            let _ = tx.send(LaunchEvent::Progress(msg.to_owned()));
+        };
+        let res = spawn_windows_child_with_progress(&dirs_bg, &manifest_bg, &mut on_progress);
+        let _ = tx.send(LaunchEvent::Done(res));
+    });
+
+    let app_ref = app.clone();
+    let shown = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+        let mut finished = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LaunchEvent::Progress(msg) => {
+                    status_lbl.set_label(&msg);
+                    if !shown.replace(true) {
+                        window.present();
+                    }
+                }
+                LaunchEvent::Done(Ok(child)) => {
+                    window.close();
+                    barmenu::attach_to_bar_menu(
+                        &app_ref,
+                        &dirs,
+                        BarMenuSession::Windows { manifest: manifest.clone(), child },
+                    );
+                    hold_guard.borrow_mut().take();
+                    finished = true;
+                }
+                LaunchEvent::Done(Err(err)) => {
+                    window.close();
+                    show_error_window(&app_ref, &format!("Could Not Start {}", manifest.name), &err);
+                    hold_guard.borrow_mut().take();
+                    finished = true;
+                }
+            }
+        }
+        if finished {
+            return glib::ControlFlow::Break;
+        }
+        let n = ticks.get().saturating_add(1);
+        ticks.set(n);
+        if n >= 3 && !shown.replace(true) {
+            window.present();
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &RomInspection) {
     let settings = rom::load_rom_settings(dirs, rom_info);
     let _ = rom::save_rom_settings(dirs, &settings);
-    match spawn_rom_child(dirs, &settings) {
-        Ok((child, plan)) => {
-            barmenu::attach_to_bar_menu(app, dirs, BarMenuSession::Rom { settings, plan, child });
+    let spec = rom::system_spec(rom_info.system);
+    let title = format!("Starting {}", rom_info.display_name);
+    let (window, status_lbl) = build_preparing_window(app, &title, &format!("Preparing {} support…", spec.name));
+    let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dirs_bg = dirs.clone();
+    let settings_bg = settings.clone();
+    std::thread::spawn(move || {
+        let mut on_progress = |msg: &str| {
+            let _ = tx.send(LaunchEvent::Progress(msg.to_owned()));
+        };
+        let res = spawn_rom_child_with_progress(&dirs_bg, &settings_bg, &mut on_progress);
+        let _ = tx.send(LaunchEvent::Done(res));
+    });
+
+    let app_ref = app.clone();
+    let dirs_done = dirs.clone();
+    let rom_name = rom_info.display_name.clone();
+    let shown = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+        let mut finished = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LaunchEvent::Progress(msg) => {
+                    status_lbl.set_label(&msg);
+                    if !shown.replace(true) {
+                        window.present();
+                    }
+                }
+                LaunchEvent::Done(Ok((child, plan))) => {
+                    window.close();
+                    barmenu::attach_to_bar_menu(
+                        &app_ref,
+                        &dirs_done,
+                        BarMenuSession::Rom { settings: settings.clone(), plan, child },
+                    );
+                    hold_guard.borrow_mut().take();
+                    finished = true;
+                }
+                LaunchEvent::Done(Err(err)) => {
+                    window.close();
+                    show_error_window(&app_ref, &format!("Could Not Start {rom_name}"), &err);
+                    hold_guard.borrow_mut().take();
+                    finished = true;
+                }
+            }
         }
-        Err(err) => show_error_window(app, &format!("Could Not Start {}", rom_info.display_name), &err),
-    }
+        if finished {
+            return glib::ControlFlow::Break;
+        }
+        let n = ticks.get().saturating_add(1);
+        ticks.set(n);
+        if n >= 3 && !shown.replace(true) {
+            window.present();
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 fn show_error_window(app: &gtk::Application, heading: &str, message: &str) {
@@ -542,55 +693,57 @@ fn open_live_installer_window(app: &gtk::Application, dirs: XdgDirs, info: &File
     let info_bg = info.clone();
     let name_bg = info.suggested_name.clone();
     std::thread::spawn(move || {
-        let res = run_installer_and_register(&dirs_bg, &info_bg, &name_bg, engine, driver);
-        let _ = tx.send(res);
+        let mut on_progress = |msg: &str| {
+            let _ = tx.send(LaunchEvent::Progress(msg.to_owned()));
+        };
+        let res =
+            run_installer_and_register_with_progress(&dirs_bg, &info_bg, &name_bg, engine, driver, &mut on_progress);
+        let _ = tx.send(LaunchEvent::Done(res));
     });
 
     let app_done = app.clone();
     let win_done = window.clone();
-    glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
-        Ok(Ok(manifest)) => {
-            spinner.set_spinning(false);
-            spinner.set_visible(false);
-            options_btn.set_visible(false);
-            title_lbl.set_label(&format!("{} Installed", manifest.name));
-            status_lbl.set_label("Ready in All Applications — click Launch to start now.");
+    glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LaunchEvent::Progress(msg) => status_lbl.set_label(&msg),
+                LaunchEvent::Done(Ok(manifest)) => {
+                    spinner.set_spinning(false);
+                    spinner.set_visible(false);
+                    options_btn.set_visible(false);
+                    title_lbl.set_label(&format!("{} Installed", manifest.name));
+                    status_lbl.set_label("Ready in All Applications — click Launch to start now.");
 
-            let close_btn = gtk::Button::with_label("Done");
-            let wc = win_done.clone();
-            close_btn.connect_clicked(move |_| wc.close());
+                    let close_btn = gtk::Button::with_label("Done");
+                    let wc = win_done.clone();
+                    close_btn.connect_clicked(move |_| wc.close());
 
-            let launch_btn = gtk::Button::builder().label("Launch Now").css_classes(["compat-primary"]).build();
-            let app_l = app_done.clone();
-            let win_l = win_done.clone();
-            let dirs_l = dirs.clone();
-            launch_btn.connect_clicked(move |_| {
-                win_l.close();
-                if let Ok(child) = spawn_windows_child(&dirs_l, &manifest) {
-                    barmenu::attach_to_bar_menu(
-                        &app_l,
-                        &dirs_l,
-                        BarMenuSession::Windows { manifest: manifest.clone(), child },
-                    );
+                    let launch_btn = gtk::Button::builder().label("Launch Now").css_classes(["compat-primary"]).build();
+                    let app_l = app_done.clone();
+                    let win_l = win_done.clone();
+                    let dirs_l = dirs.clone();
+                    launch_btn.connect_clicked(move |_| {
+                        win_l.close();
+                        launch_windows_with_progress(&app_l, dirs_l.clone(), manifest.clone());
+                    });
+                    actions.append(&close_btn);
+                    actions.append(&launch_btn);
+                    return glib::ControlFlow::Break;
                 }
-            });
-            actions.append(&close_btn);
-            actions.append(&launch_btn);
-            glib::ControlFlow::Break
+                LaunchEvent::Done(Err(err)) => {
+                    spinner.set_spinning(false);
+                    spinner.set_visible(false);
+                    title_lbl.set_label("Setup Incomplete");
+                    status_lbl.set_label(&err);
+                    let close_btn = gtk::Button::builder().label("Close").css_classes(["compat-primary"]).build();
+                    let wc = win_done.clone();
+                    close_btn.connect_clicked(move |_| wc.close());
+                    actions.append(&close_btn);
+                    return glib::ControlFlow::Break;
+                }
+            }
         }
-        Ok(Err(err)) => {
-            spinner.set_spinning(false);
-            spinner.set_visible(false);
-            title_lbl.set_label("Setup Incomplete");
-            status_lbl.set_label(&err);
-            let close_btn = gtk::Button::builder().label("Close").css_classes(["compat-primary"]).build();
-            let wc = win_done.clone();
-            close_btn.connect_clicked(move |_| wc.close());
-            actions.append(&close_btn);
-            glib::ControlFlow::Break
-        }
-        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        glib::ControlFlow::Continue
     });
 }
 
@@ -1011,6 +1164,7 @@ fn launcher_ready_source(spec: &GameLauncherSpec, dirs: &XdgDirs, installed_ids:
     None
 }
 
+#[allow(clippy::too_many_lines)] // renders grouped gaming launchers with live 1-click install/launch buttons
 fn build_launchers_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledWindow {
     let box_ = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     let installed_ids: Vec<String> = list_installed_apps(dirs).into_iter().map(|m| m.app_id).collect();
@@ -1062,10 +1216,62 @@ fn build_launchers_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledW
                 });
                 b
             } else if spec.native_binary.is_some() || spec.flatpak_id.is_some() {
-                let b = gtk::Button::builder().label("Get in App Store").css_classes(["compat-primary"]).build();
+                let b = gtk::Button::builder().label("Install").css_classes(["compat-primary"]).build();
+                let pkg_opt = spec.native_binary.filter(|p| !p.contains(' '));
+                let fp_opt = spec.flatpak_id;
+                let b_ref = b.clone();
                 b.connect_clicked(move |_| {
-                    let argv = vec!["neodesk".to_owned(), "store".to_owned()];
-                    let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+                    b_ref.set_sensitive(false);
+                    b_ref.set_label("Installing…");
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let ok = if let Some(pkg) = pkg_opt
+                            && helper::ask(&["install-package", pkg], "install gaming launcher", &helper::run_status)
+                                .is_ok()
+                        {
+                            Ok(vec![pkg.to_owned()])
+                        } else if let Some(fp) = fp_opt {
+                            let _ = std::process::Command::new("flatpak")
+                                .args([
+                                    "remote-add",
+                                    "--user",
+                                    "--if-not-exists",
+                                    "flathub",
+                                    "https://dl.flathub.org/repo/flathub.flatpakrepo",
+                                ])
+                                .status();
+                            let ok = std::process::Command::new("flatpak")
+                                .args(["install", "--user", "-y", "--noninteractive", "flathub", fp])
+                                .status()
+                                .is_ok_and(|s| s.success());
+                            if ok {
+                                Ok(vec!["flatpak".to_owned(), "run".to_owned(), fp.to_owned()])
+                            } else {
+                                Err("Install failed".to_owned())
+                            }
+                        } else {
+                            Err("Install unavailable".to_owned())
+                        };
+                        let _ = tx.send(ok);
+                    });
+                    let b_done = b_ref.clone();
+                    glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
+                        Ok(Ok(launch_argv)) => {
+                            b_done.set_label("Launch");
+                            b_done.set_sensitive(true);
+                            b_done.connect_clicked(move |_| {
+                                let _ = launching::spawn::<std::hash::RandomState>(&launch_argv, None);
+                            });
+                            glib::ControlFlow::Break
+                        }
+                        Ok(Err(_)) => {
+                            b_done.set_label("Retry Install");
+                            b_done.set_sensitive(true);
+                            glib::ControlFlow::Break
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                    });
                 });
                 b
             } else {

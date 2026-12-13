@@ -1199,4 +1199,44 @@ mod tests {
         assert_eq!(plain_label("_Open"), "Open");
         assert_eq!(plain_label("Save__As"), "Save_As");
     }
+
+    #[test]
+    fn parses_real_dbusmenu_getlayout_body_structure() {
+        use std::collections::HashMap;
+        use zbus::zvariant::OwnedValue;
+
+        type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+
+        let mut item_props: HashMap<String, OwnedValue> = HashMap::new();
+        item_props.insert("label".into(), OwnedValue::from(zbus::zvariant::Str::from("Save State")));
+        item_props.insert("enabled".into(), OwnedValue::from(true));
+        item_props.insert("visible".into(), OwnedValue::from(true));
+        let item_node: Node = (101, item_props, Vec::new());
+        let item_val: OwnedValue = Value::from(item_node).try_into().unwrap();
+
+        let mut menu_props: HashMap<String, OwnedValue> = HashMap::new();
+        menu_props.insert("label".into(), OwnedValue::from(zbus::zvariant::Str::from("Game")));
+        menu_props.insert("children-display".into(), OwnedValue::from(zbus::zvariant::Str::from("submenu")));
+        menu_props.insert("enabled".into(), OwnedValue::from(true));
+        menu_props.insert("visible".into(), OwnedValue::from(true));
+        let menu_node: Node = (10, menu_props, vec![item_val]);
+        let menu_val: OwnedValue = Value::from(menu_node).try_into().unwrap();
+
+        let mut root_props: HashMap<String, OwnedValue> = HashMap::new();
+        root_props.insert("children-display".into(), OwnedValue::from(zbus::zvariant::Str::from("submenu")));
+        root_props.insert("visible".into(), OwnedValue::from(true));
+        let root_node: Node = (0, root_props, vec![menu_val]);
+
+        let call = zbus::Message::method_call("/Menu", "GetLayout").unwrap().build(&()).unwrap();
+        let reply = zbus::Message::method_return(&call.header()).unwrap().build(&(1_u32, root_node)).unwrap();
+        let body = reply.body();
+        let parsed = body.deserialize::<Structure<'_>>().expect("GetLayout body deserializes as Structure");
+        let parsed_entries = entries(parsed.fields().get(1).expect("field 1 exists"));
+        assert_eq!(parsed_entries.len(), 1, "expected 1 top-level submenu, got {parsed_entries:?}");
+        assert_eq!(parsed_entries[0].label, "Game");
+        assert!(parsed_entries[0].enabled);
+        let sub = parsed_entries[0].children.as_ref().expect("submenu children");
+        assert_eq!(sub.len(), 1);
+        assert_eq!(sub[0].label, "Save State");
+    }
 }

@@ -183,6 +183,31 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
         });
     }
 
+    // 3b. Windows batch scripts (.bat / .cmd) -> run transparently via cmd.exe /c
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd")) {
+        let recipe = recipes::match_recipe(file_name).or_else(|| recipes::match_recipe(&stem_name));
+        let runtime_plan = Some(pe::synthesize_runtime_plan(None, recipe, file_name));
+        return Ok(FileInspection {
+            source_path: path.to_path_buf(),
+            suggested_id: sanitize_app_id(&stem_name),
+            suggested_name: stem_name,
+            arch: None,
+            subsystem: Some(Subsystem::Console),
+            icon: None,
+            link_target: None,
+            link_args: None,
+            link_working_dir: None,
+            recipe,
+            version: VersionInfo::default(),
+            binary_kind: Some(BinaryKind::PortableApp),
+            imported_dlls: Vec::new(),
+            is_dotnet: false,
+            runtime_plan,
+            anti_cheat: None,
+            rom: None,
+        });
+    }
+
     // 4. Native Console ROM / Disc Image (all 43 systems!)
     if let Some(rom_info) = rom::inspect_rom_path(path) {
         return Ok(FileInspection {

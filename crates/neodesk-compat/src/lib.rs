@@ -10,6 +10,7 @@
 //! renders the full Apps, Games, Launchers, and Optional Console Firmware Hub.
 
 pub mod barmenu;
+pub mod provision;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
@@ -17,6 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+pub use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
 pub use neodesk_compat_core::ops::{
     FileInspection, capability_badges, discover_games, inspect_file, inspection_to_json, list_installed_apps,
 };
@@ -28,7 +30,7 @@ use neodesk_compat_core::prefix::{
     uninstall_app,
 };
 use neodesk_compat_core::recipes;
-use neodesk_compat_core::rom::{self, RomLaunchPlan, RomSettings};
+use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
 use neodesk_core::compositor::neodesk::{NeoDeskComp, Request as CompRequest};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model as theme_model;
@@ -53,12 +55,47 @@ pub fn set_compositor_game_mode(enabled: bool) {
     }
 }
 
+fn scale_dimensions_to_fit(width: i32, height: i32, limit: i32) -> (i32, i32) {
+    if width <= limit && height <= limit {
+        return (width.max(1), height.max(1));
+    }
+    let long_edge = f64::from(width.max(height).max(1));
+    let factor = f64::from(limit) / long_edge;
+    #[allow(clippy::cast_possible_truncation)]
+    let new_w = ((f64::from(width) * factor).round() as i32).clamp(1, limit);
+    #[allow(clippy::cast_possible_truncation)]
+    let new_h = ((f64::from(height) * factor).round() as i32).clamp(1, limit);
+    (new_w, new_h)
+}
+
+fn write_icon_as_png(icon: &pe::ExtractedIcon, out_path: &Path, max_size: Option<i32>) -> Result<(), String> {
+    if icon.is_png && max_size.is_none() {
+        return fs::write(out_path, &icon.bytes).map_err(|err| format!("write icon png: {err}"));
+    }
+    let format = if icon.is_png { "png" } else { "ico" };
+    let loader =
+        gtk::gdk_pixbuf::PixbufLoader::with_type(format).map_err(|err| format!("init {format} decoder: {err}"))?;
+    loader.write(&icon.bytes).map_err(|err| format!("decode {format} icon: {err}"))?;
+    loader.close().map_err(|err| format!("finalize {format} icon: {err}"))?;
+    let pixbuf = loader.pixbuf().ok_or_else(|| format!("{format} decoder produced no image"))?;
+    let final_pixbuf = if let Some(limit) = max_size.filter(|&s| s > 0)
+        && (pixbuf.width() > limit || pixbuf.height() > limit)
+    {
+        let (w, h) = scale_dimensions_to_fit(pixbuf.width(), pixbuf.height(), limit);
+        pixbuf
+            .scale_simple(w, h, gtk::gdk_pixbuf::InterpType::Bilinear)
+            .ok_or_else(|| "could not scale icon thumbnail".to_owned())?
+    } else {
+        pixbuf
+    };
+    final_pixbuf.savev(out_path, "png", &[]).map_err(|err| format!("encode png icon: {err}"))
+}
+
 fn write_extracted_icon(dirs: &XdgDirs, app_id: &str, icon: &pe::ExtractedIcon) -> Result<PathBuf, String> {
-    let ext = if icon.is_png { "png" } else { "ico" };
     let icon_dir = dirs.data_home.join("icons").join("hicolor").join("256x256").join("apps");
     fs::create_dir_all(&icon_dir).map_err(|err| format!("create icon dir: {err}"))?;
-    let dest = icon_dir.join(format!("neodesk-win-{app_id}.{ext}"));
-    fs::write(&dest, &icon.bytes).map_err(|err| format!("write icon: {err}"))?;
+    let dest = icon_dir.join(format!("neodesk-win-{app_id}.png"));
+    write_icon_as_png(icon, &dest, None)?;
     Ok(dest)
 }
 
@@ -251,72 +288,62 @@ fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, Stri
     env
 }
 
-fn pick_windows_runner(engine: WindowsEngine) -> Result<&'static str, String> {
-    match engine {
-        WindowsEngine::GeProton => {
-            if binary_in_path("umu-run") {
-                Ok("umu-run")
-            } else if binary_in_path("wine") {
-                Ok("wine")
-            } else {
-                Err("Windows app runtime is not installed yet. Install it from NeoDesk App Store and try again."
-                    .to_owned())
-            }
-        }
-        WindowsEngine::Wine11 => {
-            if binary_in_path("wine") {
-                Ok("wine")
-            } else if binary_in_path("umu-run") {
-                Ok("umu-run")
-            } else {
-                Err("Windows app runtime is not installed yet. Install it from NeoDesk App Store and try again."
-                    .to_owned())
-            }
-        }
-    }
+fn unix_to_wine_path(path: &str) -> String {
+    if path.starts_with('/') { format!("Z:{}", path.replace('/', "\\")) } else { path.to_owned() }
 }
 
-fn apply_runtime_verbs_if_needed(pfx: &Path, verbs: &[String], env: &HashMap<String, String>) {
-    if verbs.is_empty() || !binary_in_path("winetricks") {
+fn run_wineserver_wait(env: &HashMap<String, String>) {
+    if !binary_in_path("wineserver") {
         return;
     }
-    let stamp = pfx.join(".verbs-applied");
-    if stamp.exists() {
-        return;
-    }
-    let mut cmd = Command::new("winetricks");
-    cmd.arg("-q");
-    for verb in verbs {
-        cmd.arg(verb);
-    }
-    let ok = cmd.envs(env).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-    if ok {
-        let _ = fs::write(&stamp, verbs.join("\n"));
-    }
+    let _ = Command::new("wineserver")
+        .arg("-w")
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
-/// Spawn a managed Windows app as a tracked child process so the Slide-Down Option Menu follows
-/// its lifecycle and closes cleanly when the app exits.
+/// Spawn a managed Windows app as a tracked child process, automatically provisioning any missing
+/// runtime engine (`GE-Proton` / `umu-run` / `wine`), DirectX Vulkan translation DLLs, and required
+/// runtime components while reporting plain-English status updates to `progress`.
 ///
 /// # Errors
-/// Returns a descriptive error string if the runtime is unavailable or spawning fails.
-pub fn spawn_windows_child(dirs: &XdgDirs, manifest: &AppManifest) -> Result<Child, String> {
+/// Returns a descriptive error string if the runtime cannot be provisioned or spawning fails.
+pub fn spawn_windows_child_with_progress(
+    dirs: &XdgDirs,
+    manifest: &AppManifest,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Child, String> {
     let pfx = prefix_dir(dirs, &manifest.app_id);
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
     sync_user_folder_links(&pfx, &dirs.home);
-    let env = build_windows_env(manifest, &pfx);
-    let runner = pick_windows_runner(manifest.engine)?;
+    let mut env = build_windows_env(manifest, &pfx);
+    let runner = provision::ensure_windows_runtime(dirs, manifest, progress)?;
+    env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env);
-    apply_runtime_verbs_if_needed(&pfx, &manifest.runtime_verbs, &env);
+    provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, progress);
+
+    let exe_path = Path::new(&manifest.executable);
+    let is_msi = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+    let is_batch = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
 
     let mut cmd = if manifest.show_fps_overlay && binary_in_path("mangohud") {
         let mut c = Command::new("mangohud");
-        c.arg(runner);
+        c.arg(&runner.program);
         c
     } else {
-        Command::new(runner)
+        Command::new(&runner.program)
     };
-    cmd.arg(&manifest.executable).args(&manifest.args).envs(&env);
+    if is_msi {
+        cmd.args(["msiexec", "/i"]).arg(unix_to_wine_path(&manifest.executable));
+    } else if is_batch {
+        cmd.args(["cmd", "/c"]).arg(unix_to_wine_path(&manifest.executable));
+    } else {
+        cmd.arg(&manifest.executable);
+    }
+    cmd.args(&manifest.args).envs(&env);
     if let Some(wd) = &manifest.working_dir
         && wd.is_dir()
     {
@@ -332,32 +359,47 @@ pub fn spawn_windows_child(dirs: &XdgDirs, manifest: &AppManifest) -> Result<Chi
         .map_err(|err| format!("could not start {}: {err}", manifest.name))
 }
 
+/// Spawn a managed Windows app as a tracked child process so the Slide-Down Option Menu follows
+/// its lifecycle and closes cleanly when the app exits.
+///
+/// # Errors
+/// Returns a descriptive error string if the runtime is unavailable or spawning fails.
+pub fn spawn_windows_child(dirs: &XdgDirs, manifest: &AppManifest) -> Result<Child, String> {
+    spawn_windows_child_with_progress(dirs, manifest, &mut |_| {})
+}
+
 /// Run a Windows setup wizard (`.exe` installer or `.msi` package) inside its isolated prefix,
-/// wait for setup to complete, then automatically discover newly installed Start Menu shortcuts /
-/// `Program Files` binaries, extract crisp PE icons, and register native `.desktop` entries!
+/// automatically provisioning required runtime components, waiting for child setup processes
+/// (`wineserver -w`), then discovering newly installed Start Menu shortcuts / `Program Files`
+/// binaries, extracting crisp PE icons, and registering native `.desktop` entries!
 ///
 /// # Errors
 /// Returns a descriptive error string if launching the installer fails.
-pub fn run_installer_and_register(
+#[allow(clippy::too_many_lines)] // full end-to-end installer + post-install registration pipeline
+pub fn run_installer_and_register_with_progress(
     dirs: &XdgDirs,
     inspection: &FileInspection,
     name: &str,
     engine: WindowsEngine,
     driver: GraphicsDriver,
+    progress: &mut dyn FnMut(&str),
 ) -> Result<AppManifest, String> {
+    progress("Preparing isolated application space…");
     let mut manifest = install_windows_app(dirs, inspection, name, engine, driver)?;
     let pfx = prefix_dir(dirs, &manifest.app_id);
-    let env = build_windows_env(&manifest, &pfx);
-    let runner = pick_windows_runner(manifest.engine)?;
+    let mut env = build_windows_env(&manifest, &pfx);
+    let runner = provision::ensure_windows_runtime(dirs, &manifest, progress)?;
+    env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env);
-    apply_runtime_verbs_if_needed(&pfx, &manifest.runtime_verbs, &env);
+    provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, progress);
 
     let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
         || inspection.source_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
 
-    let mut cmd = Command::new(runner);
+    progress("Running setup — follow the installer window…");
+    let mut cmd = Command::new(&runner.program);
     if is_msi {
-        cmd.args(["msiexec", "/i"]).arg(&inspection.source_path);
+        cmd.args(["msiexec", "/i"]).arg(unix_to_wine_path(&inspection.source_path.to_string_lossy()));
     } else {
         cmd.arg(&inspection.source_path);
     }
@@ -372,15 +414,18 @@ pub fn run_installer_and_register(
         .status()
         .map_err(|err| format!("could not run installer: {err}"))?;
 
+    progress("Finalizing installation & app shortcuts…");
+    if !runner.is_umu {
+        run_wineserver_wait(&env);
+    }
+
     if !status.success() {
-        // User may have cancelled the installer wizard cleanly; still scan in case a child installer finished.
         let shortcuts = discover_installed_shortcuts(&pfx);
         if shortcuts.is_empty() {
             return Err("Installer closed before finishing setup.".to_owned());
         }
     }
 
-    // Post-install shortcut & PE icon discovery so the installed app behaves 100% natively!
     let shortcuts = discover_installed_shortcuts(&pfx);
     if let Some(primary) = shortcuts.first() {
         manifest.executable = primary.executable.to_string_lossy().into_owned();
@@ -400,7 +445,6 @@ pub fn run_installer_and_register(
             let _ = fs::write(desktop, render_desktop_entry(&manifest));
         }
 
-        // Register secondary apps from multi-app suites (e.g., Office Word/Excel/PowerPoint).
         let apps_dir = dirs.data_home.join("applications");
         let _ = fs::create_dir_all(&apps_dir);
         for extra in shortcuts.iter().skip(1).take(8) {
@@ -437,12 +481,31 @@ pub fn run_installer_and_register(
     Ok(manifest)
 }
 
-/// Spawn a native Console ROM as a tracked child process for the Slide-Down Option Menu.
+/// Run a Windows setup wizard (`.exe` installer or `.msi` package) without a progress callback.
 ///
 /// # Errors
-/// Returns a clear user-facing error if no compatible system runtime is installed yet.
-pub fn spawn_rom_child(dirs: &XdgDirs, settings: &RomSettings) -> Result<(Child, RomLaunchPlan), String> {
-    let plan = rom::resolve_rom_runtime(dirs, settings)?;
+/// Returns a descriptive error string if launching the installer fails.
+pub fn run_installer_and_register(
+    dirs: &XdgDirs,
+    inspection: &FileInspection,
+    name: &str,
+    engine: WindowsEngine,
+    driver: GraphicsDriver,
+) -> Result<AppManifest, String> {
+    run_installer_and_register_with_progress(dirs, inspection, name, engine, driver, &mut |_| {})
+}
+
+/// Spawn a native Console ROM as a tracked child process, automatically provisioning any missing
+/// console core / standalone runtime, controller profiles, and CRT/LCD shaders on first launch!
+///
+/// # Errors
+/// Returns a clear user-facing error if provisioning or spawning fails.
+pub fn spawn_rom_child_with_progress(
+    dirs: &XdgDirs,
+    settings: &RomSettings,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(Child, RomLaunchPlan), String> {
+    let plan = provision::ensure_rom_runtime(dirs, settings, progress)?;
     let (program, args) = plan.argv.split_first().ok_or_else(|| "empty ROM launch command".to_owned())?;
     if settings.game_mode {
         set_compositor_game_mode(true);
@@ -457,7 +520,16 @@ pub fn spawn_rom_child(dirs: &XdgDirs, settings: &RomSettings) -> Result<(Child,
     Ok((child, plan))
 }
 
-/// Launch an installed isolated Windows app cleanly (re-applying theme/HiDPI registry when updated).
+/// Spawn a native Console ROM as a tracked child process for the Slide-Down Option Menu.
+///
+/// # Errors
+/// Returns a clear user-facing error if no compatible system runtime can be provisioned.
+pub fn spawn_rom_child(dirs: &XdgDirs, settings: &RomSettings) -> Result<(Child, RomLaunchPlan), String> {
+    spawn_rom_child_with_progress(dirs, settings, &mut |_| {})
+}
+
+/// Launch an installed isolated Windows app cleanly (auto-provisioning runtime & re-applying
+/// theme/HiDPI registry when updated).
 ///
 /// # Errors
 /// Returns an error if the manifest cannot be loaded or the runtime binary cannot be spawned.
@@ -466,10 +538,11 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     let manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
     sync_user_folder_links(&pfx, &dirs.home);
-    let env = build_windows_env(&manifest, &pfx);
-    let runner = pick_windows_runner(manifest.engine)?;
+    let mut env = build_windows_env(&manifest, &pfx);
+    let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
+    env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env);
-    apply_runtime_verbs_if_needed(&pfx, &manifest.runtime_verbs, &env);
+    provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, &mut |_| {});
     if manifest.is_game {
         set_compositor_game_mode(true);
     }
@@ -477,10 +550,10 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     if manifest.show_fps_overlay && binary_in_path("mangohud") {
         argv.push("mangohud".to_owned());
     }
-    argv.push(runner.to_owned());
+    argv.push(runner.program.clone());
     argv.push(manifest.executable);
     argv.extend(manifest.args);
-    launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({runner}): {err}"))
+    launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
 }
 
 /// Update `neodesk.reg` after the user tweaks Display Pipeline or DPI inside the Slide-Down Option Menu.
@@ -495,14 +568,17 @@ pub fn save_windows_settings(dirs: &XdgDirs, manifest: &AppManifest) -> Result<(
     save_manifest(&pfx, manifest).map_err(|err| format!("save manifest.toml: {err}"))
 }
 
-/// Extract the best embedded PE icon from an `.exe` as a PNG/ICO file for File Explorer thumbnails.
+/// Extract the best embedded PE icon from an `.exe` and ALWAYS write a valid Freedesktop PNG
+/// thumbnail (transcoding classic Win32 `.ico` / DIB resources headless via `gdk-pixbuf` with zero
+/// display connection and downscaling to `max_size` when requested so `neodesk-explorer`'s `bwrap`
+/// thumbnail sandbox accepts every `.exe`!).
 ///
 /// # Errors
-/// Returns a descriptive error if the binary has no embedded icon or cannot be written.
-pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path) -> Result<(), String> {
+/// Returns a descriptive error if the binary has no embedded icon or cannot be encoded/written.
+pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path, max_size: Option<i32>) -> Result<(), String> {
     let info = pe::inspect_path(exe_path).map_err(|err| err.to_string())?;
     let icon = info.best_icon.ok_or_else(|| "no embedded icon found".to_owned())?;
-    fs::write(out_path, &icon.bytes).map_err(|err| format!("write icon thumbnail: {err}"))
+    write_icon_as_png(&icon, out_path, max_size)
 }
 
 fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>) {
@@ -518,10 +594,15 @@ fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>) {
     if !needs_apply {
         return;
     }
+    // Always suppress Mono/Gecko/winemenubuilder popups during silent prefix initialization,
+    // and pass a Z:\ Windows path because Wine's regedit rejects leading-slash Unix paths.
+    let mut reg_env = env.clone();
+    reg_env.insert("WINEDLLOVERRIDES".to_owned(), "mscoree,mshtml,winemenubuilder.exe=".to_owned());
     let applied = Command::new("wine")
         .args(["regedit", "/s"])
-        .arg(&reg)
-        .envs(env)
+        .arg(unix_to_wine_path(&reg.to_string_lossy()))
+        .envs(&reg_env)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()

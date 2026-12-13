@@ -28,6 +28,8 @@ use crate::prefix::sanitize_app_id;
 pub const ROMS_SUBDIR: &str = "compat/roms";
 /// Relative folder storing NeoDesk's unified user-imported console firmware vault.
 pub const FIRMWARE_SUBDIR: &str = "compat/firmware";
+/// Relative folder storing NeoDesk-managed Libretro `.so` cores (`$XDG_DATA_HOME/neodesk/compat/cores`).
+pub const CORES_SUBDIR: &str = "compat/cores";
 
 /// Maximum bytes read from a ROM/disc image during header inspection (safe on multi-GiB ISOs).
 const HEADER_SCAN_LIMIT: usize = 512 * 1024;
@@ -1401,23 +1403,30 @@ fn infer_system_from_path_hint(path: &Path) -> Option<ConsoleSystem> {
         ("playstation 2", ConsoleSystem::PlayStation2),
         ("ps1", ConsoleSystem::PlayStation1),
         ("psx", ConsoleSystem::PlayStation1),
+        ("playstation 1", ConsoleSystem::PlayStation1),
         ("playstation", ConsoleSystem::PlayStation1),
         ("psp", ConsoleSystem::Psp),
         ("dreamcast", ConsoleSystem::Dreamcast),
         ("saturn", ConsoleSystem::Saturn),
         ("segacd", ConsoleSystem::SegaCd),
         ("sega-cd", ConsoleSystem::SegaCd),
+        ("sega cd", ConsoleSystem::SegaCd),
         ("megacd", ConsoleSystem::SegaCd),
         ("gamecube", ConsoleSystem::GameCube),
+        ("game cube", ConsoleSystem::GameCube),
         ("gc", ConsoleSystem::GameCube),
         ("wiiu", ConsoleSystem::WiiU),
+        ("wii u", ConsoleSystem::WiiU),
         ("wii", ConsoleSystem::Wii),
         ("pcecd", ConsoleSystem::PcEngineCd),
         ("tgcd", ConsoleSystem::PcEngineCd),
         ("3do", ConsoleSystem::ThreeDo),
+        ("xbox 360", ConsoleSystem::Xbox360),
+        ("xbox-360", ConsoleSystem::Xbox360),
         ("xbox360", ConsoleSystem::Xbox360),
         ("xbox", ConsoleSystem::Xbox),
         ("neogeo", ConsoleSystem::NeoGeo),
+        ("neo geo", ConsoleSystem::NeoGeo),
         ("arcade", ConsoleSystem::Arcade),
         ("mame", ConsoleSystem::Arcade),
         ("fbneo", ConsoleSystem::Arcade),
@@ -1802,6 +1811,7 @@ fn flatpak_installed(dirs: &XdgDirs, app_id: &str) -> bool {
 fn find_libretro_core(dirs: &XdgDirs, stem: &str) -> Option<PathBuf> {
     let fname = format!("{stem}.so");
     for base in [
+        dirs.data_home.join(paths::APP_NAME).join(CORES_SUBDIR),
         PathBuf::from("/usr/lib/libretro"),
         PathBuf::from("/usr/lib64/libretro"),
         dirs.config_home.join("retroarch/cores"),
@@ -1813,6 +1823,55 @@ fn find_libretro_core(dirs: &XdgDirs, stem: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn find_shader_preset(dirs: &XdgDirs, filter: VideoFilter) -> Option<PathBuf> {
+    let rels: &[&str] = match filter {
+        VideoFilter::Crt => &["crt/crt-easymode.slangp", "crt/crt-lottes.slangp", "crt/crt-geom.slangp"],
+        VideoFilter::Lcd => &["handheld/lcd-grid-v2.slangp", "handheld/lcd3x.slangp"],
+        VideoFilter::Sharp | VideoFilter::Smooth => return None,
+    };
+    let roots = [
+        PathBuf::from("/usr/share/libretro/shaders/shaders_slang"),
+        dirs.data_home.join(paths::APP_NAME).join("compat/shaders"),
+        dirs.config_home.join("retroarch/shaders/shaders_slang"),
+    ];
+    for root in roots {
+        for rel in rels {
+            let p = root.join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Render per-ROM Libretro core options (`resolution_scale`, wide/native aspect) so 3D cores
+/// (Mupen64Plus-Next, Beetle PSX HW, Flycast, PPSSPP, Dolphin) immediately honor `resolution_scale`.
+#[must_use]
+pub fn render_libretro_core_options(settings: &RomSettings) -> String {
+    let s = settings.resolution_scale.clamp(1, 4);
+    let (w43, h43) = match s {
+        1 => (320, 240),
+        2 => (640, 480),
+        3 => (960, 720),
+        _ => (1280, 960),
+    };
+    let (w169, h169) = match s {
+        1 => (640, 360),
+        2 => (1280, 720),
+        3 => (1920, 1080),
+        _ => (2560, 1440),
+    };
+    let mut opts = String::new();
+    let _ = writeln!(opts, "mupen64plus-43screensize = \"{w43}x{h43}\"");
+    let _ = writeln!(opts, "mupen64plus-169screensize = \"{w169}x{h169}\"");
+    let _ = writeln!(opts, "beetle_psx_hw_internal_resolution = \"{s}x\"");
+    let _ = writeln!(opts, "reicast_internal_resolution = \"{w43}x{h43}\"");
+    let _ = writeln!(opts, "ppsspp_internal_resolution = \"{}x{}\"", 480 * u32::from(s), 272 * u32::from(s));
+    let _ = writeln!(opts, "dolphin_efb_scale = \"x{s} ({} x {})\"", 640 * u32::from(s), 528 * u32::from(s));
+    opts
 }
 
 fn pick_ephemeral_udp_port() -> Option<u16> {
@@ -1872,15 +1931,144 @@ pub fn render_retroarch_override_cfg(dirs: &XdgDirs, settings: &RomSettings, con
     let _ = writeln!(cfg, "notification_show_autoconfig = \"false\"");
     let _ = writeln!(
         cfg,
+        "input_autodetect_enable = \"{}\"",
+        settings.controller_profile != ControllerProfile::KeyboardMouse
+    );
+    let managed_autoconfig = dirs.data_home.join(paths::APP_NAME).join("compat/autoconfig");
+    if managed_autoconfig.is_dir() {
+        let _ = writeln!(cfg, "joypad_autoconfig_dir = \"{}\"", managed_autoconfig.display());
+    }
+    let managed_shaders = dirs.data_home.join(paths::APP_NAME).join("compat/shaders");
+    if managed_shaders.is_dir() {
+        let _ = writeln!(cfg, "video_shader_dir = \"{}\"", managed_shaders.display());
+    }
+    let _ = writeln!(
+        cfg,
         "video_shader_enable = \"{}\"",
         matches!(settings.video_filter, VideoFilter::Crt | VideoFilter::Lcd)
     );
+    if let Some(shader) = find_shader_preset(dirs, settings.video_filter) {
+        let _ = writeln!(cfg, "video_shader = \"{}\"", shader.display());
+    }
+    let core_opts_path = rom_dir.join("core-options.opt");
+    let _ = fs::write(&core_opts_path, render_libretro_core_options(settings));
+    let _ = writeln!(cfg, "core_options_path = \"{}\"", core_opts_path.display());
 
     if let Some(port) = control_port {
         let _ = writeln!(cfg, "network_cmd_enable = \"true\"");
         let _ = writeln!(cfg, "network_cmd_port = \"{port}\"");
     }
     cfg
+}
+
+#[allow(clippy::too_many_lines)] // per-emulator CLI flag translation table
+fn build_standalone_emulator_argv(bin: &str, settings: &RomSettings, rom_str: String) -> Vec<String> {
+    let mut argv = Vec::new();
+    if settings.show_fps_overlay && binary_in_path("mangohud") {
+        argv.push("mangohud".to_owned());
+    }
+    argv.push(bin.to_owned());
+    match bin {
+        "dolphin-emu" | "dolphin-emu-nogui" => {
+            let efb = settings.resolution_scale.clamp(1, 4);
+            let aspect = match settings.aspect_ratio {
+                AspectRatio::Auto | AspectRatio::Integer => 0,
+                AspectRatio::SixteenNine => 1,
+                AspectRatio::FourThree => 2,
+            };
+            argv.extend([
+                "-b".to_owned(),
+                "-C".to_owned(),
+                format!("Graphics.Settings.EFBScale={efb}"),
+                "-C".to_owned(),
+                format!("Graphics.Settings.AspectRatio={aspect}"),
+                "-C".to_owned(),
+                format!(
+                    "Graphics.Hardware.VSync={}",
+                    if settings.vsync == VsyncMode::LowLatency { "False" } else { "True" }
+                ),
+                "-C".to_owned(),
+                format!("Dolphin.Display.Fullscreen={}", if settings.fullscreen { "True" } else { "False" }),
+                "-C".to_owned(),
+                format!("Dolphin.DSP.Volume={}", if settings.mute { 0 } else { 100 }),
+                "-C".to_owned(),
+                format!("Graphics.Settings.ShowFPS={}", if settings.show_fps_overlay { "True" } else { "False" }),
+                "-e".to_owned(),
+                rom_str,
+            ]);
+        }
+        "pcsx2-qt" | "pcsx2" | "duckstation-qt" | "duckstation-nogui" => {
+            argv.push("-batch".to_owned());
+            if settings.fullscreen {
+                argv.push("-fullscreen".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "Cemu" | "cemu" => {
+            if settings.fullscreen {
+                argv.push("-f".to_owned());
+            }
+            argv.push("-g".to_owned());
+            argv.push(rom_str);
+        }
+        "rpcs3" => {
+            argv.push("--no-gui".to_owned());
+            argv.push(rom_str);
+        }
+        "PPSSPPSDL" | "PPSSPPQt" | "ppsspp" => {
+            if settings.fullscreen {
+                argv.push("--fullscreen".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "mgba-qt" => {
+            if settings.fullscreen {
+                argv.push("-f".to_owned());
+            }
+            argv.extend([
+                "-C".to_owned(),
+                format!("resampleVideo={}", i32::from(settings.video_filter == VideoFilter::Smooth)),
+                "-C".to_owned(),
+                format!("mute={}", i32::from(settings.mute)),
+                "-C".to_owned(),
+                format!("lockAspectRatio={}", i32::from(settings.aspect_ratio != AspectRatio::SixteenNine)),
+                "-C".to_owned(),
+                format!("lockIntegerScaling={}", i32::from(settings.aspect_ratio == AspectRatio::Integer)),
+                "-C".to_owned(),
+                format!("rewindEnable={}", i32::from(settings.rewind_enabled)),
+            ]);
+            argv.push(rom_str);
+        }
+        "mame" => {
+            if !settings.fullscreen {
+                argv.push("-window".to_owned());
+            }
+            if settings.mute {
+                argv.extend(["-sound".to_owned(), "none".to_owned()]);
+            }
+            if settings.video_filter == VideoFilter::Sharp {
+                argv.push("-nofilter".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "dosbox" | "dosbox-staging" => {
+            if settings.fullscreen {
+                argv.push("-fullscreen".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "scummvm" => {
+            if settings.fullscreen {
+                argv.push("--fullscreen".to_owned());
+            }
+            if settings.mute {
+                argv.push("--music-driver=null".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        _ => argv.push(rom_str),
+    }
+    argv
 }
 
 /// Resolve the best installed native runtime command to launch `settings.rom_path` directly.
@@ -1922,49 +2110,7 @@ pub fn resolve_rom_runtime(dirs: &XdgDirs, settings: &RomSettings) -> Result<Rom
     // 2. Native standalone Linux console runtimes (Dolphin, PCSX2, RPCS3, Cemu, DuckStation, mGBA, PPSSPP, etc.)
     for bin in spec.standalone_bins {
         if binary_in_path(bin) {
-            let mut argv = Vec::new();
-            if settings.show_fps_overlay && binary_in_path("mangohud") {
-                argv.push("mangohud".to_owned());
-            }
-            argv.push((*bin).to_owned());
-            match *bin {
-                "dolphin-emu" | "dolphin-emu-nogui" => {
-                    argv.push("-b".to_owned());
-                    argv.push("-e".to_owned());
-                    argv.push(rom_str);
-                }
-                "pcsx2-qt" | "pcsx2" | "duckstation-qt" | "duckstation-nogui" => {
-                    argv.push("-batch".to_owned());
-                    if settings.fullscreen {
-                        argv.push("-fullscreen".to_owned());
-                    }
-                    argv.push(rom_str);
-                }
-                "Cemu" | "cemu" => {
-                    if settings.fullscreen {
-                        argv.push("-f".to_owned());
-                    }
-                    argv.push("-g".to_owned());
-                    argv.push(rom_str);
-                }
-                "rpcs3" => {
-                    argv.push("--no-gui".to_owned());
-                    argv.push(rom_str);
-                }
-                "PPSSPPSDL" | "PPSSPPQt" | "ppsspp" => {
-                    if settings.fullscreen {
-                        argv.push("--fullscreen".to_owned());
-                    }
-                    argv.push(rom_str);
-                }
-                "mgba-qt" => {
-                    if settings.fullscreen {
-                        argv.push("-f".to_owned());
-                    }
-                    argv.push(rom_str);
-                }
-                _ => argv.push(rom_str),
-            }
+            let argv = build_standalone_emulator_argv(bin, settings, rom_str);
             return Ok(RomLaunchPlan { argv, live_control_port: None, engine_kind: bin });
         }
     }

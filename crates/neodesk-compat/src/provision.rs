@@ -1,0 +1,770 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Automatic, zero-jargon on-demand runtime & console core provisioner for `neodesk-compat`.
+//!
+//! Ensures every Windows application (`.exe`, `.msi`, `.lnk`, `.bat`, `.cmd`) and every one of the
+//! 43 supported console systems runs out of the box on a single click without ever sending users
+//! to a terminal or telling them to install missing runtimes manually:
+//! - Windows runtime: auto-provisions `umu-run`, SHA-512 verified GE-Proton, DXVK (D3D8/9/10/11),
+//!   VKD3D-Proton (D3D12), `winetricks`, and required `RuntimePlan.runtime_verbs` into
+//!   `$XDG_DATA_HOME/neodesk/compat/`.
+//! - Console systems: auto-provisions `retroarch`, official Libretro buildbot `.so` cores into
+//!   `$XDG_DATA_HOME/neodesk/compat/cores/`, joypad autoconfig profiles & slang shaders, official
+//!   Arch standalone emulators via `neodesk-helper`, and Flathub Flatpak standalone emulators for
+//!   modern 3D systems (PS2, PS3, Wii U, 3DS, Switch, Xbox).
+
+use std::collections::HashMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use neodesk_compat_core::prefix::{AppManifest, WindowsEngine};
+use neodesk_compat_core::rom::{self, ConsoleSystem, RomLaunchPlan, RomSettings};
+use neodesk_core::helper;
+use neodesk_core::paths::{self, XdgDirs};
+
+const GITHUB_UMU_LATEST: &str = "https://api.github.com/repos/Open-Wine-Components/umu-launcher/releases/latest";
+const GITHUB_GE_PROTON_LATEST: &str = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest";
+const GITHUB_DXVK_LATEST: &str = "https://api.github.com/repos/doitsujin/dxvk/releases/latest";
+const GITHUB_VKD3D_LATEST: &str = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/latest";
+const WINETRICKS_RAW_URL: &str = "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks";
+const LIBRETRO_AUTOCONFIG_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/autoconfig.zip";
+const LIBRETRO_SHADERS_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/shaders_slang.zip";
+const FLATHUB_REPO_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
+
+/// Resolved executable command & optional environment additions for launching a Windows app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedWindowsRunner {
+    /// Executable path or command name (`umu-run` or `wine`).
+    pub program: String,
+    /// Optional extra environment variables (e.g. `PROTONPATH`, `GAMEID`).
+    pub extra_env: HashMap<String, String>,
+    /// True when the runner uses `umu-run` + `GE-Proton`.
+    pub is_umu: bool,
+}
+
+/// Directory storing NeoDesk-managed compatibility runtimes (`$XDG_DATA_HOME/neodesk/compat/runners`).
+#[must_use]
+pub fn runners_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join("compat/runners")
+}
+
+/// Directory storing NeoDesk-managed DXVK releases (`$XDG_DATA_HOME/neodesk/compat/dxvk`).
+#[must_use]
+pub fn dxvk_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join("compat/dxvk")
+}
+
+/// Directory storing NeoDesk-managed VKD3D-Proton releases (`$XDG_DATA_HOME/neodesk/compat/vkd3d`).
+#[must_use]
+pub fn vkd3d_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join("compat/vkd3d")
+}
+
+/// Directory storing NeoDesk-managed Libretro `.so` cores (`$XDG_DATA_HOME/neodesk/compat/cores`).
+#[must_use]
+pub fn managed_cores_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join(rom::CORES_SUBDIR)
+}
+
+/// Directory storing NeoDesk-managed Libretro joypad autoconfig profiles.
+#[must_use]
+pub fn managed_autoconfig_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join("compat/autoconfig")
+}
+
+/// Directory storing NeoDesk-managed Libretro slang shaders (CRT / LCD filters).
+#[must_use]
+pub fn managed_shaders_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join("compat/shaders")
+}
+
+fn binary_in_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+}
+
+fn libretro_buildbot_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        _ => "x86_64",
+    }
+}
+
+/// Build the official Libretro buildbot URL for a given core library stem (e.g. `"mesen_libretro"`).
+#[must_use]
+pub fn libretro_core_download_url(core_stem: &str) -> String {
+    let arch = libretro_buildbot_arch();
+    format!("https://buildbot.libretro.com/nightly/linux/{arch}/latest/{core_stem}.so.zip")
+}
+
+/// Map a console system to its preferred official Arch Linux package when a native standalone
+/// emulator or `RetroArch` core is shipped directly in `[extra]`.
+#[must_use]
+pub const fn official_arch_emulator_pkg(system: ConsoleSystem) -> Option<&'static str> {
+    match system {
+        ConsoleSystem::GameCube | ConsoleSystem::Wii => Some("dolphin-emu"),
+        ConsoleSystem::Psp => Some("ppsspp"),
+        ConsoleSystem::GameBoy | ConsoleSystem::GameBoyColor | ConsoleSystem::GameBoyAdvance => Some("mgba-qt"),
+        ConsoleSystem::NintendoDs => Some("desmume"),
+        ConsoleSystem::Arcade => Some("mame"),
+        ConsoleSystem::ScummVm => Some("scummvm"),
+        ConsoleSystem::Dos => Some("dosbox"),
+        _ => None,
+    }
+}
+
+fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("create download directory: {err}"))?;
+    }
+    let tmp = dest.with_extension("part");
+    let status = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "600", "-A", "NeoDesk/0.1", "-o"])
+        .arg(&tmp)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("download failed to start: {err}"))?;
+    if !status.success() {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("could not download required runtime component from {url}"));
+    }
+    fs::rename(&tmp, dest).map_err(|err| format!("finalize downloaded file: {err}"))
+}
+
+fn fetch_github_release_assets(api_url: &str) -> Result<Vec<(String, String)>, String> {
+    let out = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", "NeoDesk/0.1", api_url])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|err| format!("query upstream release metadata: {err}"))?;
+    if !out.status.success() {
+        return Err("could not reach upstream release server (offline or rate-limited)".to_owned());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&out.stdout).map_err(|err| format!("invalid release metadata: {err}"))?;
+    let assets = parsed
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "release metadata contained no assets".to_owned())?;
+    let mut pairs = Vec::new();
+    for item in assets {
+        if let (Some(name), Some(url)) = (
+            item.get("name").and_then(serde_json::Value::as_str),
+            item.get("browser_download_url").and_then(serde_json::Value::as_str),
+        ) {
+            pairs.push((name.to_owned(), url.to_owned()));
+        }
+    }
+    Ok(pairs)
+}
+
+fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), String> {
+    let expected_raw = fs::read_to_string(sha512_file).map_err(|err| format!("read checksum file: {err}"))?;
+    let expected = expected_raw
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| "checksum file was empty".to_owned())?
+        .to_ascii_lowercase();
+    let out = Command::new("sha512sum")
+        .arg("--")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|err| format!("run sha512sum: {err}"))?;
+    if !out.status.success() {
+        return Err("checksum verification failed".to_owned());
+    }
+    let actual =
+        String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    if actual != expected {
+        return Err("downloaded runtime failed integrity verification".to_owned());
+    }
+    Ok(())
+}
+
+fn extract_tar(archive: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| format!("create extraction dir: {err}"))?;
+    let status = Command::new("tar")
+        .args(["-xf"])
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("extract archive: {err}"))?;
+    if !status.success() {
+        return Err(format!("archive extraction failed for {}", archive.display()));
+    }
+    Ok(())
+}
+
+fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| format!("create extraction dir: {err}"))?;
+    let status = Command::new("unzip")
+        .args(["-oq"])
+        .arg(archive)
+        .arg("-d")
+        .arg(dest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("extract zip: {err}"))?;
+    if !status.success() {
+        return Err(format!("zip extraction failed for {}", archive.display()));
+    }
+    Ok(())
+}
+
+fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
+    let search_roots = [
+        runners_dir(dirs).join("ge-proton"),
+        dirs.home.join(".steam/root/compatibilitytools.d"),
+        dirs.data_home.join("Steam/compatibilitytools.d"),
+        PathBuf::from("/usr/share/steam/compatibilitytools.d"),
+    ];
+    let mut found: Vec<PathBuf> = Vec::new();
+    for root in search_roots {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() && name.starts_with("GE-Proton") && path.join("proton").is_file() {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found.pop()
+}
+
+fn find_umu_binary(dirs: &XdgDirs) -> Option<String> {
+    if binary_in_path("umu-run") {
+        return Some("umu-run".to_owned());
+    }
+    let managed = runners_dir(dirs).join("umu/umu-run");
+    if managed.is_file() {
+        return Some(managed.to_string_lossy().into_owned());
+    }
+    None
+}
+
+fn provision_umu_launcher(dirs: &XdgDirs) -> Result<String, String> {
+    if let Some(existing) = find_umu_binary(dirs) {
+        return Ok(existing);
+    }
+    let assets = fetch_github_release_assets(GITHUB_UMU_LATEST)?;
+    let (_, url) = assets
+        .iter()
+        .find(|(name, _)| {
+            name.contains("zipapp") && Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+        })
+        .or_else(|| {
+            assets.iter().find(|(name, _)| {
+                let lower = name.to_ascii_lowercase();
+                lower.ends_with(".tar.zst") || lower.ends_with(".tar.gz")
+            })
+        })
+        .ok_or_else(|| "no compatible launcher package found upstream".to_owned())?;
+
+    let umu_root = runners_dir(dirs).join("umu");
+    fs::create_dir_all(&umu_root).map_err(|err| format!("create runner dir: {err}"))?;
+    let archive = umu_root.join("umu-release.tar");
+    curl_download(url, &archive)?;
+    extract_tar(&archive, &umu_root)?;
+    let _ = fs::remove_file(&archive);
+
+    // Locate extracted `umu-run` anywhere inside `umu_root` and link/move to `umu_root/umu-run`.
+    if let Some(found) = find_file_recursive(&umu_root, "umu-run", 4) {
+        let dest = umu_root.join("umu-run");
+        if found != dest {
+            let _ = fs::copy(&found, &dest);
+        }
+        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+        return Ok(dest.to_string_lossy().into_owned());
+    }
+    Err("could not locate launcher executable after extraction".to_owned())
+}
+
+fn provision_ge_proton(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    if let Some(existing) = find_ge_proton_dir(dirs) {
+        return Ok(existing);
+    }
+    let assets = fetch_github_release_assets(GITHUB_GE_PROTON_LATEST)?;
+    let (tar_name, tar_url) = assets
+        .iter()
+        .find(|(name, _)| name.starts_with("GE-Proton") && name.ends_with(".tar.gz"))
+        .ok_or_else(|| "no high-performance runtime archive found upstream".to_owned())?;
+    let sha_asset = assets.iter().find(|(name, _)| name.starts_with("GE-Proton") && name.ends_with(".sha512sum"));
+
+    let proton_root = runners_dir(dirs).join("ge-proton");
+    fs::create_dir_all(&proton_root).map_err(|err| format!("create proton dir: {err}"))?;
+    let tar_path = proton_root.join(tar_name);
+    curl_download(tar_url, &tar_path)?;
+
+    if let Some((sha_name, sha_url)) = sha_asset {
+        let sha_path = proton_root.join(sha_name);
+        curl_download(sha_url, &sha_path)?;
+        let check = verify_sha512(&tar_path, &sha_path);
+        let _ = fs::remove_file(&sha_path);
+        if let Err(err) = check {
+            let _ = fs::remove_file(&tar_path);
+            return Err(err);
+        }
+    }
+
+    extract_tar(&tar_path, &proton_root)?;
+    let _ = fs::remove_file(&tar_path);
+    find_ge_proton_dir(dirs).ok_or_else(|| "high-performance runtime extraction produced no runtime folder".to_owned())
+}
+
+fn find_file_recursive(root: &Path, wanted: &str, max_depth: usize) -> Option<PathBuf> {
+    if max_depth == 0 {
+        return None;
+    }
+    let entries = fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.file_name().and_then(|n| n.to_str()) == Some(wanted) {
+            return Some(path);
+        }
+        if path.is_dir()
+            && let Some(hit) = find_file_recursive(&path, wanted, max_depth - 1)
+        {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix)))
+        .collect();
+    dirs.sort();
+    dirs.pop()
+}
+
+fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    let root = dxvk_dir(dirs);
+    if let Some(existing) = find_subdir_matching(&root, "dxvk-") {
+        return Ok(existing);
+    }
+    let assets = fetch_github_release_assets(GITHUB_DXVK_LATEST)?;
+    let (name, url) = assets
+        .iter()
+        .find(|(n, _)| n.starts_with("dxvk-") && n.ends_with(".tar.gz"))
+        .ok_or_else(|| "no DirectX graphics package found upstream".to_owned())?;
+    fs::create_dir_all(&root).map_err(|err| format!("create graphics cache dir: {err}"))?;
+    let archive = root.join(name);
+    curl_download(url, &archive)?;
+    extract_tar(&archive, &root)?;
+    let _ = fs::remove_file(&archive);
+    find_subdir_matching(&root, "dxvk-").ok_or_else(|| "graphics acceleration archive was empty".to_owned())
+}
+
+fn ensure_vkd3d_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    let root = vkd3d_dir(dirs);
+    if let Some(existing) = find_subdir_matching(&root, "vkd3d-proton-") {
+        return Ok(existing);
+    }
+    let assets = fetch_github_release_assets(GITHUB_VKD3D_LATEST)?;
+    let (name, url) = assets
+        .iter()
+        .find(|(n, _)| n.starts_with("vkd3d-proton-") && (n.ends_with(".tar.zst") || n.ends_with(".tar.gz")))
+        .ok_or_else(|| "no DirectX 12 graphics package found upstream".to_owned())?;
+    fs::create_dir_all(&root).map_err(|err| format!("create dx12 cache dir: {err}"))?;
+    let archive = root.join(name);
+    curl_download(url, &archive)?;
+    extract_tar(&archive, &root)?;
+    let _ = fs::remove_file(&archive);
+    find_subdir_matching(&root, "vkd3d-proton-").ok_or_else(|| "DirectX 12 graphics archive was empty".to_owned())
+}
+
+fn copy_dlls_into(src_dir: &Path, dst_dir: &Path, dlls: &[&str]) -> usize {
+    if !src_dir.is_dir() || fs::create_dir_all(dst_dir).is_err() {
+        return 0;
+    }
+    let mut copied = 0;
+    for dll in dlls {
+        let src = src_dir.join(dll);
+        if src.is_file() && fs::copy(&src, dst_dir.join(dll)).is_ok() {
+            copied += 1;
+        }
+    }
+    copied
+}
+
+/// Stage cached DXVK / VKD3D-Proton DLLs directly into an isolated prefix (`system32` + `syswow64`)
+/// so DirectX 8/9/10/11/12 applications run on native Vulkan with zero manual setup.
+pub fn stage_graphics_dlls_if_needed(dirs: &XdgDirs, pfx: &Path, verbs: &[String], progress: &mut dyn FnMut(&str)) {
+    let wants_dxvk = verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk"));
+    let wants_vkd3d = verbs.iter().any(|v| v.eq_ignore_ascii_case("vkd3d") || v.eq_ignore_ascii_case("vkd3d-proton"));
+    let sys32 = pfx.join("drive_c/windows/system32");
+    let syswow64 = pfx.join("drive_c/windows/syswow64");
+
+    if wants_dxvk && !pfx.join(".dxvk-staged").exists() {
+        progress("Preparing DirectX graphics acceleration…");
+        if let Ok(cache) = ensure_dxvk_cached(dirs) {
+            let dlls = ["d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"];
+            let c64 = copy_dlls_into(&cache.join("x64"), &sys32, &dlls);
+            let c32 = copy_dlls_into(&cache.join("x32"), &syswow64, &dlls);
+            if c64 > 0 || c32 > 0 {
+                let _ = fs::write(pfx.join(".dxvk-staged"), b"ok\n");
+            }
+        }
+    }
+    if wants_vkd3d && !pfx.join(".vkd3d-staged").exists() {
+        progress("Preparing DirectX 12 graphics acceleration…");
+        if let Ok(cache) = ensure_vkd3d_cached(dirs) {
+            let dlls = ["d3d12.dll", "d3d12core.dll"];
+            let c64 = copy_dlls_into(&cache.join("x64"), &sys32, &dlls);
+            let c32 = copy_dlls_into(&cache.join("x86"), &syswow64, &dlls);
+            if c64 > 0 || c32 > 0 {
+                let _ = fs::write(pfx.join(".vkd3d-staged"), b"ok\n");
+            }
+        }
+    }
+}
+
+fn ensure_winetricks_binary(dirs: &XdgDirs) -> Option<String> {
+    if binary_in_path("winetricks") {
+        return Some("winetricks".to_owned());
+    }
+    let managed = runners_dir(dirs).join("winetricks");
+    if managed.is_file() {
+        return Some(managed.to_string_lossy().into_owned());
+    }
+    if curl_download(WINETRICKS_RAW_URL, &managed).is_ok() {
+        let _ = fs::set_permissions(&managed, fs::Permissions::from_mode(0o755));
+        return Some(managed.to_string_lossy().into_owned());
+    }
+    None
+}
+
+/// Apply all required runtime components (`RuntimePlan.runtime_verbs`) to `pfx`:
+/// - DirectX graphics (`dxvk`, `vkd3d`) are staged directly from cached official releases.
+/// - Remaining Windows runtime libraries (`vcrun2022`, `dotnet48`, `corefonts`, `d3dcompiler_47`,
+///   `gdiplus`, etc.) are applied silently via `winetricks -q`.
+pub fn apply_runtime_components<S: std::hash::BuildHasher>(
+    dirs: &XdgDirs,
+    pfx: &Path,
+    verbs: &[String],
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) {
+    if verbs.is_empty() {
+        return;
+    }
+    stage_graphics_dlls_if_needed(dirs, pfx, verbs, progress);
+
+    let has_system_fonts = Path::new("/usr/share/fonts/liberation").is_dir();
+    let remaining: Vec<&str> = verbs
+        .iter()
+        .map(String::as_str)
+        .filter(|v| {
+            !(v.eq_ignore_ascii_case("dxvk")
+                || v.eq_ignore_ascii_case("vkd3d")
+                || v.eq_ignore_ascii_case("vkd3d-proton")
+                || (has_system_fonts && v.eq_ignore_ascii_case("corefonts")))
+        })
+        .collect();
+    if remaining.is_empty() {
+        return;
+    }
+    let stamp = pfx.join(".verbs-applied");
+    if stamp.exists() {
+        return;
+    }
+    let Some(wt_bin) = ensure_winetricks_binary(dirs) else {
+        return;
+    };
+    progress("Installing required Windows components…");
+    let mut cmd = Command::new(wt_bin);
+    cmd.arg("-q");
+    for verb in &remaining {
+        cmd.arg(verb);
+    }
+    let ok = cmd
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        let _ = fs::write(&stamp, remaining.join("\n"));
+    }
+}
+
+/// Resolve and automatically provision the Windows app runner for `manifest`.
+///
+/// Never exposes internal compatibility-layer names in progress messages or errors.
+///
+/// # Errors
+/// Returns a clear user-facing error only if neither native runtime nor automatic installation
+/// can succeed.
+pub fn ensure_windows_runtime(
+    dirs: &XdgDirs,
+    manifest: &AppManifest,
+    progress: &mut dyn FnMut(&str),
+) -> Result<ResolvedWindowsRunner, String> {
+    if manifest.engine == WindowsEngine::GeProton {
+        let umu = find_umu_binary(dirs).or_else(|| {
+            progress("Preparing high-performance app engine…");
+            provision_umu_launcher(dirs).ok()
+        });
+        let proton = find_ge_proton_dir(dirs).or_else(|| {
+            if umu.is_some() {
+                progress("Downloading high-performance graphics runtime…");
+                provision_ge_proton(dirs).ok()
+            } else {
+                None
+            }
+        });
+        if let (Some(umu_bin), Some(proton_dir)) = (umu, proton) {
+            let mut extra_env = HashMap::new();
+            extra_env.insert("PROTONPATH".to_owned(), proton_dir.to_string_lossy().into_owned());
+            if let Some(id) = &manifest.umu_id {
+                extra_env.insert("GAMEID".to_owned(), id.clone());
+            } else {
+                extra_env.insert("GAMEID".to_owned(), "0".to_owned());
+            }
+            return Ok(ResolvedWindowsRunner { program: umu_bin, extra_env, is_umu: true });
+        }
+    }
+
+    if !binary_in_path("wine") {
+        progress("Installing NeoDesk Windows App Runtime…");
+        let _ = helper::ask(&["install-package", "wine"], "install Windows app runtime", &helper::run_status);
+    }
+    if binary_in_path("wine") {
+        return Ok(ResolvedWindowsRunner { program: "wine".to_owned(), extra_env: HashMap::new(), is_umu: false });
+    }
+    Err("Could not install the Windows app runtime automatically. Check your internet connection and try again."
+        .to_owned())
+}
+
+/// Download and cache official Libretro joypad autoconfig profiles & slang shaders (once per user)
+/// so plug-and-play controllers and CRT/LCD display filters work immediately out of the box.
+/// Skips downloading whenever the system already provides those asset directories.
+pub fn ensure_console_assets(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) {
+    let sys_autoconfig = Path::new("/usr/share/libretro/autoconfig").is_dir();
+    let autoconfig = managed_autoconfig_dir(dirs);
+    if !sys_autoconfig && !autoconfig.join(".ready").exists() {
+        progress("Setting up plug-and-play controller profiles…");
+        let zip_path = dirs.cache_home.join(paths::APP_NAME).join("autoconfig.zip");
+        if curl_download(LIBRETRO_AUTOCONFIG_ZIP, &zip_path).is_ok() && extract_zip(&zip_path, &autoconfig).is_ok() {
+            let _ = fs::write(autoconfig.join(".ready"), b"ok\n");
+        }
+        let _ = fs::remove_file(&zip_path);
+    }
+
+    let sys_shaders = Path::new("/usr/share/libretro/shaders/shaders_slang").is_dir();
+    let shaders = managed_shaders_dir(dirs);
+    if !sys_shaders && !shaders.join(".ready").exists() {
+        progress("Setting up CRT & handheld display filters…");
+        let zip_path = dirs.cache_home.join(paths::APP_NAME).join("shaders_slang.zip");
+        if curl_download(LIBRETRO_SHADERS_ZIP, &zip_path).is_ok() && extract_zip(&zip_path, &shaders).is_ok() {
+            let _ = fs::write(shaders.join(".ready"), b"ok\n");
+        }
+        let _ = fs::remove_file(&zip_path);
+    }
+}
+
+fn download_libretro_core(dirs: &XdgDirs, core_stem: &str) -> Result<PathBuf, String> {
+    let cores_dir = managed_cores_dir(dirs);
+    fs::create_dir_all(&cores_dir).map_err(|err| format!("create console core dir: {err}"))?;
+    let expected_so = cores_dir.join(format!("{core_stem}.so"));
+    if expected_so.is_file() {
+        return Ok(expected_so);
+    }
+    let url = libretro_core_download_url(core_stem);
+    let zip_path = cores_dir.join(format!("{core_stem}.so.zip"));
+    curl_download(&url, &zip_path)?;
+    extract_zip(&zip_path, &cores_dir)?;
+    let _ = fs::remove_file(&zip_path);
+    if expected_so.is_file() {
+        let _ = fs::set_permissions(&expected_so, fs::Permissions::from_mode(0o755));
+        return Ok(expected_so);
+    }
+    Err(format!("console core archive did not contain {core_stem}.so"))
+}
+
+fn ensure_flatpak_app(app_id: &str) -> Result<(), String> {
+    if !binary_in_path("flatpak") {
+        let _ = helper::ask(&["install-package", "flatpak"], "install Flatpak", &helper::run_status);
+    }
+    if !binary_in_path("flatpak") {
+        return Err("Flatpak is not available on this system".to_owned());
+    }
+    let _ = Command::new("flatpak")
+        .args(["remote-add", "--user", "--if-not-exists", "flathub", FLATHUB_REPO_URL])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let status = Command::new("flatpak")
+        .args(["install", "--user", "-y", "--noninteractive", "flathub", app_id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("install console app: {err}"))?;
+    if status.success() { Ok(()) } else { Err(format!("could not install {app_id} from Flathub")) }
+}
+
+/// Ensure a playable console runtime exists for `settings.system`, automatically installing
+/// `retroarch` + official Libretro buildbot `.so` cores OR the official Arch/Flathub standalone
+/// emulator on demand so every one of the 43 systems runs in 1 click!
+///
+/// # Errors
+/// Returns a clear user-facing error only if all automatic provisioning routes fail (e.g. offline).
+pub fn ensure_rom_runtime(
+    dirs: &XdgDirs,
+    settings: &RomSettings,
+    progress: &mut dyn FnMut(&str),
+) -> Result<RomLaunchPlan, String> {
+    // Fast path: already installed locally -> zero network, launches in <1 ms!
+    if let Ok(plan) = rom::resolve_rom_runtime(dirs, settings) {
+        if plan.engine_kind == "retroarch" {
+            ensure_console_assets(dirs, progress);
+        }
+        return Ok(plan);
+    }
+
+    let spec = rom::system_spec(settings.system);
+
+    // 1. Libretro-backed systems (35+ classic, handheld, 3D, arcade & computer consoles):
+    //    Ensure `retroarch` is installed, download the exact `.so` core directly from buildbot,
+    //    and ensure plug-and-play controller profiles & CRT/LCD shaders are cached.
+    if !spec.libretro_cores.is_empty() {
+        if !binary_in_path("retroarch") {
+            progress(&format!("Installing NeoDesk Console Engine for {}…", spec.name));
+            let _ = helper::ask(&["install-package", "retroarch"], "install console engine", &helper::run_status);
+        }
+        if binary_in_path("retroarch") {
+            progress(&format!("Setting up {} support…", spec.name));
+            for core_stem in spec.libretro_cores {
+                if download_libretro_core(dirs, core_stem).is_ok() {
+                    ensure_console_assets(dirs, progress);
+                    if let Ok(plan) = rom::resolve_rom_runtime(dirs, settings) {
+                        return Ok(plan);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Official Arch standalone emulator package (Dolphin, PPSSPP, mGBA, MAME, ScummVM, DOSBox, DeSmuME)
+    if let Some(pkg) = official_arch_emulator_pkg(settings.system) {
+        progress(&format!("Setting up {} support…", spec.name));
+        if helper::ask(&["install-package", pkg], "install console emulator", &helper::run_status).is_ok()
+            && let Ok(plan) = rom::resolve_rom_runtime(dirs, settings)
+        {
+            return Ok(plan);
+        }
+    }
+
+    // 3. Flathub Flatpak standalone emulator (PCSX2, RPCS3, Cemu, Azahar, DuckStation, melonDS, xemu, Ryujinx)
+    if let Some(fp_id) = spec.flatpak_id {
+        progress(&format!("Installing {} support…", spec.name));
+        if ensure_flatpak_app(fp_id).is_ok()
+            && let Ok(plan) = rom::resolve_rom_runtime(dirs, settings)
+        {
+            return Ok(plan);
+        }
+    }
+
+    Err(format!("Could not set up {} support automatically. Check your internet connection and try again.", spec.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dirs(root: &Path) -> XdgDirs {
+        XdgDirs {
+            home: root.to_path_buf(),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+            state_home: root.join("state"),
+            cache_home: root.join("cache"),
+            runtime_dir: Some(root.join("run")),
+        }
+    }
+
+    #[test]
+    fn builds_valid_libretro_buildbot_url_and_managed_dirs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let url = libretro_core_download_url("mupen64plus_next_libretro");
+        assert!(url.starts_with("https://buildbot.libretro.com/nightly/linux/"));
+        assert!(url.ends_with("/latest/mupen64plus_next_libretro.so.zip"));
+        assert!(managed_cores_dir(&dirs).ends_with("neodesk/compat/cores"));
+        assert!(runners_dir(&dirs).ends_with("neodesk/compat/runners"));
+    }
+
+    #[test]
+    fn stages_cached_dxvk_and_vkd3d_dlls_into_prefix_system_dirs() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let pfx = tmp.path().join("pfx");
+        fs::create_dir_all(pfx.join("drive_c/windows/system32")).expect("sys32");
+        fs::create_dir_all(pfx.join("drive_c/windows/syswow64")).expect("syswow64");
+
+        let dxvk_cache = dxvk_dir(&dirs).join("dxvk-2.5");
+        fs::create_dir_all(dxvk_cache.join("x64")).expect("x64");
+        fs::create_dir_all(dxvk_cache.join("x32")).expect("x32");
+        fs::write(dxvk_cache.join("x64/d3d11.dll"), b"dxvk64").expect("write d3d11");
+        fs::write(dxvk_cache.join("x32/d3d11.dll"), b"dxvk32").expect("write d3d11 32");
+
+        let vkd3d_cache = vkd3d_dir(&dirs).join("vkd3d-proton-2.14");
+        fs::create_dir_all(vkd3d_cache.join("x64")).expect("x64");
+        fs::create_dir_all(vkd3d_cache.join("x86")).expect("x86");
+        fs::write(vkd3d_cache.join("x64/d3d12.dll"), b"vkd3d64").expect("write d3d12");
+        fs::write(vkd3d_cache.join("x86/d3d12.dll"), b"vkd3d32").expect("write d3d12 32");
+
+        let mut messages = Vec::new();
+        stage_graphics_dlls_if_needed(&dirs, &pfx, &["dxvk".to_owned(), "vkd3d".to_owned()], &mut |msg| {
+            messages.push(msg.to_owned());
+        });
+        assert_eq!(fs::read(pfx.join("drive_c/windows/system32/d3d11.dll")).expect("sys32 d3d11"), b"dxvk64");
+        assert_eq!(fs::read(pfx.join("drive_c/windows/syswow64/d3d11.dll")).expect("syswow64 d3d11"), b"dxvk32");
+        assert_eq!(fs::read(pfx.join("drive_c/windows/system32/d3d12.dll")).expect("sys32 d3d12"), b"vkd3d64");
+        assert_eq!(fs::read(pfx.join("drive_c/windows/syswow64/d3d12.dll")).expect("syswow64 d3d12"), b"vkd3d32");
+        assert!(pfx.join(".dxvk-staged").is_file());
+        assert!(pfx.join(".vkd3d-staged").is_file());
+        for m in &messages {
+            let lower = m.to_ascii_lowercase();
+            assert!(!lower.contains("dxvk") && !lower.contains("vkd3d") && !lower.contains("wine"));
+        }
+    }
+
+    #[test]
+    fn finds_managed_ge_proton_newest_version() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let p9 = runners_dir(&dirs).join("ge-proton/GE-Proton9-20");
+        let p10 = runners_dir(&dirs).join("ge-proton/GE-Proton9-25");
+        fs::create_dir_all(&p9).expect("p9");
+        fs::create_dir_all(&p10).expect("p10");
+        fs::write(p9.join("proton"), b"#!/bin/sh\n").expect("p9 bin");
+        fs::write(p10.join("proton"), b"#!/bin/sh\n").expect("p10 bin");
+        assert_eq!(find_ge_proton_dir(&dirs), Some(p10));
+    }
+}

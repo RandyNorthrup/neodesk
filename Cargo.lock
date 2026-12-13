@@ -1874,8 +1874,11 @@ dependencies = [
  "neodesk-compat-core",
  "neodesk-core",
  "neodesk-services",
+ "nix",
  "serde_json",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols-misc",
 ]
 
 [[package]]

@@ -438,16 +438,8 @@ impl TraySurface {
             .spacing(2)
             .halign(gtk4::Align::Start) // left-aligned menu items
             .valign(gtk4::Align::Center)
-            .build();
-
-        let scroller = gtk4::ScrolledWindow::builder()
-            .child(&items_box)
-            .hscrollbar_policy(gtk4::PolicyType::Automatic)
-            .vscrollbar_policy(gtk4::PolicyType::Never)
-            .propagate_natural_width(false)
-            .propagate_natural_height(false)
             .hexpand(true)
-            .height_request(HEIGHT_PX - 1)
+            .vexpand(true)
             .build();
 
         let strip = gtk4::Box::builder()
@@ -456,7 +448,7 @@ impl TraySurface {
             .height_request(HEIGHT_PX)
             .hexpand(true)
             .build();
-        strip.append(&scroller);
+        strip.append(&items_box);
 
         let revealer = gtk4::Revealer::builder()
             .child(&strip)

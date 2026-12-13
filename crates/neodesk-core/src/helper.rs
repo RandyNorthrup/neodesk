@@ -43,20 +43,30 @@ pub const PROTECTED: [&str; 20] = [
     "sddm",
 ];
 
-/// Official Arch packages required for a complete, turn-key NeoDesk desktop environment (native Wayland
-/// compositor + `XWayland`, Windows app & Game Mode subsystem, audio, networking, Bluetooth, keyring, power,
-/// fingerprints, clipboard, thumbnail sandboxing, icons, and screen recording).
+/// Official Arch packages required for a complete, turn-key NeoDesk operating system (native Wayland
+/// compositor + `XWayland`, 1-click Windows app & Game Mode runtime, live wallpaper hardware video
+/// codecs, native Console ROM engine + core library, NTFS/LUKS migration tools, silent Plymouth boot,
+/// audio, networking, Bluetooth, keyring, power, fingerprints, clipboard, sandboxing, icons, and recording).
 ///
 /// Installed automatically by `packaging/arch/PKGBUILD` (`depends`) and enforced during first-run setup
 /// (`neodesk-setup` -> `neodesk-helper install-system-components`).
-pub const MANDATORY_SYSTEM_PACKAGES: [&str; 19] = [
+pub const MANDATORY_SYSTEM_PACKAGES: [&str; 52] = [
     "xorg-xwayland",
     "wine",
+    "wine-mono",
+    "wine-gecko",
+    "winetricks",
+    "cabextract",
+    "7zip",
+    "unzip",
+    "xdg-utils",
     "scx-scheds",
+    "gamemode",
     "gamescope",
     "mangohud",
     "greetd",
     "cage",
+    "plymouth",
     "wl-clipboard",
     "networkmanager",
     "bluez",
@@ -68,7 +78,31 @@ pub const MANDATORY_SYSTEM_PACKAGES: [&str; 19] = [
     "bubblewrap",
     "wf-recorder",
     "ffmpeg",
+    "gst-plugins-good",
+    "gst-plugins-bad",
+    "gst-libav",
+    "ntfs-3g",
+    "cryptsetup",
+    "flatpak",
     "papirus-icon-theme",
+    "retroarch",
+    "libretro-core-info",
+    "libretro-shaders-slang",
+    "libretro-nestopia",
+    "libretro-snes9x",
+    "libretro-mgba",
+    "libretro-gambatte",
+    "libretro-mupen64plus-next",
+    "libretro-genesis-plus-gx",
+    "libretro-picodrive",
+    "libretro-beetle-psx-hw",
+    "libretro-beetle-pce-fast",
+    "libretro-melonds",
+    "libretro-flycast",
+    "libretro-ppsspp",
+    "libretro-dolphin",
+    "libretro-kronos",
+    "libretro-scummvm",
 ];
 
 /// pkexec's own failures, by exit status.

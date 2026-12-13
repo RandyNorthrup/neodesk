@@ -238,9 +238,12 @@ pub fn kernel_has_ntsync() -> bool {
 pub fn build_launch_env(manifest: &AppManifest, prefix_path: &Path, has_ntsync: bool) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert("WINEPREFIX".to_owned(), prefix_path.join("pfx").to_string_lossy().into_owned());
-    // Always disable winemenubuilder.exe so Wine never pollutes ~/.local/share/applications.
+    // Always disable winemenubuilder.exe so Wine never pollutes ~/.local/share/applications,
+    // and suppress interactive Wine Mono / Gecko download popups unless explicitly overridden.
     let mut overrides = manifest.dll_overrides.clone();
     overrides.entry("winemenubuilder.exe".to_owned()).or_default();
+    overrides.entry("mscoree".to_owned()).or_default();
+    overrides.entry("mshtml".to_owned()).or_default();
     let override_spec: String =
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
     env.insert("WINEDLLOVERRIDES".to_owned(), override_spec);
@@ -351,8 +354,18 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
         let _ = write!(out, "\"Hilight\"=\"{}\"\r\n", p.highlight.win32_spec());
         let _ = write!(out, "\"HilightText\"=\"{}\"\r\n", p.highlight_text.win32_spec());
         let _ = write!(out, "\"ButtonFace\"=\"{}\"\r\n", p.button_face.win32_spec());
+        let _ = write!(out, "\"ButtonText\"=\"{}\"\r\n", p.window_text.win32_spec());
         let _ = write!(out, "\"Menu\"=\"{}\"\r\n", p.button_face.win32_spec());
         let _ = write!(out, "\"MenuText\"=\"{}\"\r\n", p.window_text.win32_spec());
+        let _ = write!(out, "\"ActiveTitle\"=\"{}\"\r\n", p.button_face.win32_spec());
+        let _ = write!(out, "\"GradientActiveTitle\"=\"{}\"\r\n", p.highlight.win32_spec());
+        let _ = write!(out, "\"TitleText\"=\"{}\"\r\n", p.highlight_text.win32_spec());
+        let _ = write!(out, "\"InactiveTitle\"=\"{}\"\r\n", p.window_bg.win32_spec());
+        let _ = write!(out, "\"GradientInactiveTitle\"=\"{}\"\r\n", p.button_face.win32_spec());
+        let _ = write!(out, "\"InactiveTitleText\"=\"{}\"\r\n", p.window_text.win32_spec());
+        let _ = write!(out, "\"ActiveBorder\"=\"{}\"\r\n", p.button_face.win32_spec());
+        let _ = write!(out, "\"InactiveBorder\"=\"{}\"\r\n", p.window_bg.win32_spec());
+        let _ = write!(out, "\"AppWorkSpace\"=\"{}\"\r\n", p.window_bg.win32_spec());
     }
     out
 }
@@ -665,7 +678,7 @@ mod tests {
         assert_eq!(env.get("PROTON_USE_NTSYNC").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
         assert_eq!(env.get("GAMEID").map(String::as_str), Some("umu-battlenet"));
-        assert_eq!(env.get("WINEDLLOVERRIDES").map(String::as_str), Some("winemenubuilder.exe="));
+        assert_eq!(env.get("WINEDLLOVERRIDES").map(String::as_str), Some("mscoree=;mshtml=;winemenubuilder.exe="));
         assert_eq!(env.get("DISPLAY").map(String::as_str), Some(""));
 
         let fallback_env = build_launch_env(&manifest, Path::new("/tmp/pfx-root"), false);

@@ -151,6 +151,7 @@ struct SessionState {
     revision: u32,
     registered_app_ids: Vec<String>,
     registered_pid: u32,
+    paused: bool,
     session: BarMenuSession,
 }
 
@@ -177,15 +178,31 @@ impl SessionState {
                     ids.push("org.libretro.retroarch".to_owned());
                 } else if plan.engine_kind.starts_with("dolphin") {
                     ids.push("dolphin-emu".to_owned());
+                    ids.push("org.dolphin-emu.dolphin-emu".to_owned());
                 } else if plan.engine_kind.starts_with("pcsx2") {
                     ids.push("pcsx2-qt".to_owned());
+                    ids.push("org.pcsx2.pcsx2".to_owned());
+                } else if plan.engine_kind.starts_with("duckstation") {
+                    ids.push("duckstation-qt".to_owned());
+                    ids.push("org.duckstation.duckstation".to_owned());
+                } else if plan.engine_kind.eq_ignore_ascii_case("mgba-qt") {
+                    ids.push("io.mgba.mgba".to_owned());
+                } else if plan.engine_kind.to_ascii_lowercase().starts_with("ppsspp") {
+                    ids.push("org.ppsspp.ppsspp".to_owned());
                 }
                 ids
             }
             BarMenuSession::Windows { manifest, .. } => {
                 let mut ids = vec![manifest.app_id.clone()];
-                if let Some(fname) = Path::new(&manifest.executable).file_name().and_then(|n| n.to_str()) {
+                let exe = Path::new(&manifest.executable);
+                if let Some(fname) = exe.file_name().and_then(|n| n.to_str()) {
                     ids.push(fname.to_ascii_lowercase());
+                }
+                if let Some(stem) = exe.file_stem().and_then(|n| n.to_str()) {
+                    let s = stem.to_ascii_lowercase();
+                    if !ids.contains(&s) {
+                        ids.push(s);
+                    }
                 }
                 ids
             }
@@ -202,13 +219,18 @@ struct Node {
 
 impl Node {
     fn root(children: Vec<Node>) -> Self {
-        Self { id: 0, props: HashMap::new(), children }
+        let mut props = HashMap::new();
+        props.insert("children-display", "submenu".to_variant());
+        props.insert("visible", true.to_variant());
+        Self { id: 0, props, children }
     }
 
     fn submenu(id: i32, label: &str, children: Vec<Node>) -> Self {
         let mut props = HashMap::new();
         props.insert("label", label.to_variant());
         props.insert("children-display", "submenu".to_variant());
+        props.insert("enabled", true.to_variant());
+        props.insert("visible", true.to_variant());
         Self { id, props, children }
     }
 
@@ -216,12 +238,15 @@ impl Node {
         let mut props = HashMap::new();
         props.insert("label", label.to_variant());
         props.insert("enabled", enabled.to_variant());
+        props.insert("visible", true.to_variant());
         Self { id, props, children: Vec::new() }
     }
 
     fn check(id: i32, label: &str, checked: bool) -> Self {
         let mut props = HashMap::new();
         props.insert("label", label.to_variant());
+        props.insert("enabled", true.to_variant());
+        props.insert("visible", true.to_variant());
         props.insert("toggle-type", "checkmark".to_variant());
         props.insert("toggle-state", i32::from(checked).to_variant());
         Self { id, props, children: Vec::new() }
@@ -230,6 +255,8 @@ impl Node {
     fn radio(id: i32, label: &str, selected: bool) -> Self {
         let mut props = HashMap::new();
         props.insert("label", label.to_variant());
+        props.insert("enabled", true.to_variant());
+        props.insert("visible", true.to_variant());
         props.insert("toggle-type", "radio".to_variant());
         props.insert("toggle-state", i32::from(selected).to_variant());
         Self { id, props, children: Vec::new() }
@@ -238,6 +265,7 @@ impl Node {
     fn separator(id: i32) -> Self {
         let mut props = HashMap::new();
         props.insert("type", "separator".to_variant());
+        props.insert("visible", true.to_variant());
         Self { id, props, children: Vec::new() }
     }
 
@@ -265,20 +293,228 @@ impl Node {
     }
 }
 
-fn build_rom_menu_tree(settings: &RomSettings, has_live_port: bool) -> Node {
+/// Standard Linux evdev hotkey (`(code, xkb_mods)`) used to control standalone emulators live
+/// from NeoDesk's Top Bar Slide-Out Menu when `RetroArch`'s UDP control channel is not active.
+#[must_use]
+pub fn standalone_hotkey_for(engine_kind: &str, item_id: i32) -> Option<(u32, u32)> {
+    const MOD_SHIFT: u32 = 1;
+    const MOD_CTRL: u32 = 4;
+    const MOD_ALT: u32 = 8;
+    const KEY_TAB: u32 = 15;
+    const KEY_R: u32 = 19;
+    const KEY_P: u32 = 25;
+    const KEY_ENTER: u32 = 28;
+    const KEY_SPACE: u32 = 57;
+    const KEY_F1: u32 = 59;
+    const KEY_F2: u32 = 60;
+    const KEY_F3: u32 = 61;
+    const KEY_F4: u32 = 62;
+    const KEY_F7: u32 = 65;
+    const KEY_F10: u32 = 68;
+    const KEY_INSERT: u32 = 110;
+
+    let eng = engine_kind.to_ascii_lowercase();
+    if eng.starts_with("dolphin") {
+        match item_id {
+            ROM_SAVE_STATE => Some((KEY_F1, MOD_SHIFT)),
+            ROM_LOAD_STATE => Some((KEY_F1, 0)),
+            ROM_PAUSE => Some((KEY_F10, 0)),
+            ROM_FAST_FORWARD => Some((KEY_TAB, 0)),
+            ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if eng.starts_with("mgba") {
+        match item_id {
+            ROM_SAVE_STATE => Some((KEY_F1, MOD_SHIFT)),
+            ROM_LOAD_STATE => Some((KEY_F1, 0)),
+            ROM_PAUSE => Some((KEY_P, MOD_CTRL)),
+            ROM_FAST_FORWARD => Some((KEY_TAB, 0)),
+            ROM_RESET => Some((KEY_R, MOD_CTRL)),
+            ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if eng.starts_with("pcsx2") || eng.starts_with("duckstation") {
+        match item_id {
+            ROM_SAVE_STATE => Some((KEY_F1, 0)),
+            ROM_LOAD_STATE => Some((KEY_F3, 0)),
+            ROM_PAUSE => Some((KEY_SPACE, 0)),
+            ROM_FAST_FORWARD => Some((KEY_TAB, 0)),
+            ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if eng.starts_with("ppsspp") {
+        match item_id {
+            ROM_SAVE_STATE => Some((KEY_F2, 0)),
+            ROM_LOAD_STATE => Some((KEY_F4, 0)),
+            ROM_FAST_FORWARD => Some((KEY_TAB, 0)),
+            ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if eng == "mame" {
+        match item_id {
+            ROM_SAVE_STATE => Some((KEY_F7, MOD_SHIFT)),
+            ROM_LOAD_STATE => Some((KEY_F7, 0)),
+            ROM_PAUSE => Some((KEY_P, 0)),
+            ROM_FAST_FORWARD => Some((KEY_INSERT, 0)),
+            ROM_RESET => Some((KEY_F3, 0)),
+            ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if item_id == ROM_FULLSCREEN {
+        Some((KEY_ENTER, MOD_ALT))
+    } else {
+        None
+    }
+}
+
+#[allow(clippy::too_many_lines)] // Wayland zwp_virtual_keyboard_v1 one-shot hotkey emitter
+fn send_wayland_hotkey(code: u32, mods: u32) {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::os::fd::AsFd;
+    use std::process::Command;
+
+    use nix::sys::memfd::{MFdFlags, memfd_create};
+    use wayland_client::protocol::{wl_registry, wl_seat};
+    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+    use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+        zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1, zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    };
+
+    #[derive(Default)]
+    struct HotkeyState {
+        seat: Option<wl_seat::WlSeat>,
+        mgr: Option<ZwpVirtualKeyboardManagerV1>,
+    }
+    impl Dispatch<wl_registry::WlRegistry, ()> for HotkeyState {
+        fn event(
+            st: &mut Self,
+            reg: &wl_registry::WlRegistry,
+            ev: wl_registry::Event,
+            (): &(),
+            _: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            if let wl_registry::Event::Global { name, interface, .. } = ev {
+                if interface == "wl_seat" && st.seat.is_none() {
+                    st.seat = Some(reg.bind(name, 1, qh, ()));
+                } else if interface == "zwp_virtual_keyboard_manager_v1" && st.mgr.is_none() {
+                    st.mgr = Some(reg.bind(name, 1, qh, ()));
+                }
+            }
+        }
+    }
+    impl Dispatch<wl_seat::WlSeat, ()> for HotkeyState {
+        fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {
+        }
+    }
+    impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for HotkeyState {
+        fn event(
+            _: &mut Self,
+            _: &ZwpVirtualKeyboardManagerV1,
+            _: <ZwpVirtualKeyboardManagerV1 as Proxy>::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+    impl Dispatch<ZwpVirtualKeyboardV1, ()> for HotkeyState {
+        fn event(
+            _: &mut Self,
+            _: &ZwpVirtualKeyboardV1,
+            _: <ZwpVirtualKeyboardV1 as Proxy>::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    let Ok(conn) = Connection::connect_to_env() else {
+        return;
+    };
+    let mut queue = conn.new_event_queue::<HotkeyState>();
+    let qh = queue.handle();
+    conn.display().get_registry(&qh, ());
+    let mut st = HotkeyState::default();
+    if queue.roundtrip(&mut st).is_err() {
+        return;
+    }
+    let (Some(seat), Some(mgr)) = (st.seat.clone(), st.mgr.clone()) else {
+        return;
+    };
+    let Ok(out) = Command::new("xkbcli").args(["compile-keymap", "--layout", "us"]).output() else {
+        return;
+    };
+    if !out.status.success() || out.stdout.is_empty() {
+        return;
+    }
+    let mut map = out.stdout;
+    if map.last() != Some(&0) {
+        map.push(0);
+    }
+    let Ok(fd) = memfd_create("neodesk-compat-hotkey", MFdFlags::MFD_CLOEXEC) else {
+        return;
+    };
+    let mut file = std::fs::File::from(fd);
+    if file.write_all(&map).is_err() || file.seek(SeekFrom::Start(0)).is_err() {
+        return;
+    }
+    let kb = mgr.create_virtual_keyboard(&seat, &qh, ());
+    kb.keymap(1, file.as_fd(), u32::try_from(map.len()).unwrap_or(0));
+    let _ = queue.roundtrip(&mut st);
+    if mods != 0 {
+        kb.modifiers(mods, 0, 0, 0);
+    }
+    kb.key(1, code, 1);
+    kb.key(2, code, 0);
+    if mods != 0 {
+        kb.modifiers(0, 0, 0, 0);
+    }
+    let _ = queue.roundtrip(&mut st);
+    kb.destroy();
+    let _ = conn.flush();
+}
+
+fn toggle_process_pause(pid: u32, paused: &mut bool) {
+    if let Ok(raw) = i32::try_from(pid)
+        && raw > 0
+    {
+        let sig = if *paused { nix::sys::signal::Signal::SIGCONT } else { nix::sys::signal::Signal::SIGSTOP };
+        if nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), sig).is_ok() {
+            *paused = !*paused;
+        }
+    }
+}
+
+fn resume_if_paused(pid: u32, paused: &mut bool) {
+    if *paused
+        && let Ok(raw) = i32::try_from(pid)
+        && raw > 0
+    {
+        let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), nix::sys::signal::Signal::SIGCONT);
+        *paused = false;
+    }
+}
+
+#[allow(clippy::too_many_lines)] // full Game / Display / Controls & Performance / System menu layout
+fn build_rom_menu_tree(settings: &RomSettings, engine_kind: &str, has_live_port: bool) -> Node {
     let spec = rom::system_spec(settings.system);
+    let can_save = has_live_port || standalone_hotkey_for(engine_kind, ROM_SAVE_STATE).is_some();
+    let can_load = has_live_port || standalone_hotkey_for(engine_kind, ROM_LOAD_STATE).is_some();
+    let can_ff = has_live_port || standalone_hotkey_for(engine_kind, ROM_FAST_FORWARD).is_some();
     let game_menu = Node::submenu(
         10,
         "Game",
         vec![
-            Node::item(ROM_SAVE_STATE, "Save State", has_live_port),
-            Node::item(ROM_LOAD_STATE, "Load State", has_live_port),
+            Node::item(ROM_SAVE_STATE, "Save State", can_save),
+            Node::item(ROM_LOAD_STATE, "Load State", can_load),
             Node::separator(11),
-            Node::item(ROM_PAUSE, "Pause / Resume", has_live_port),
-            Node::item(ROM_FAST_FORWARD, "Toggle Fast Forward", has_live_port),
-            Node::item(ROM_SCREENSHOT, "Take Screenshot", has_live_port),
-            Node::item(ROM_FULLSCREEN, "Toggle Fullscreen", has_live_port),
-            Node::item(ROM_RESET, "Reset Console", has_live_port),
+            Node::item(ROM_PAUSE, "Pause / Resume", true),
+            Node::item(ROM_FAST_FORWARD, "Toggle Fast Forward", can_ff),
+            Node::item(ROM_SCREENSHOT, "Take Screenshot", true),
+            Node::item(ROM_FULLSCREEN, "Toggle Fullscreen", true),
+            Node::item(ROM_RESET, "Reset Console", true),
             Node::separator(12),
             Node::check(ROM_PIN, "Pin to All Applications", settings.desktop_entry.is_some()),
             Node::separator(13),
@@ -456,7 +692,9 @@ fn build_windows_menu_tree(manifest: &AppManifest) -> Node {
 
 fn build_current_tree(state: &SessionState) -> Node {
     match &state.session {
-        BarMenuSession::Rom { settings, plan, .. } => build_rom_menu_tree(settings, plan.live_control_port.is_some()),
+        BarMenuSession::Rom { settings, plan, .. } => {
+            build_rom_menu_tree(settings, plan.engine_kind, plan.live_control_port.is_some())
+        }
         BarMenuSession::Windows { manifest, .. } => build_windows_menu_tree(manifest),
     }
 }
@@ -543,6 +781,34 @@ fn handle_menu_click(state: &mut SessionState, conn: &gio::DBusConnection, item_
             if let Some(cmd) = live_cmd {
                 if let Some(port) = plan.live_control_port {
                     let _ = rom::send_live_command(port, cmd);
+                    return false;
+                }
+                if item_id == ROM_SCREENSHOT {
+                    let argv = vec!["neodesk".to_owned(), "screenshot".to_owned()];
+                    let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+                    return false;
+                }
+                if let Some((code, mods)) = standalone_hotkey_for(plan.engine_kind, item_id) {
+                    send_wayland_hotkey(code, mods);
+                    return false;
+                }
+                if item_id == ROM_PAUSE {
+                    toggle_process_pause(child.id(), &mut state.paused);
+                    return false;
+                }
+                if item_id == ROM_RESET {
+                    resume_if_paused(child.id(), &mut state.paused);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Ok((new_child, new_plan)) = spawn_rom_child(&state.dirs, settings) {
+                        let old_pid = state.registered_pid;
+                        state.registered_pid = new_child.id();
+                        *child = new_child;
+                        *plan = new_plan;
+                        unregister_from_bar(conn, old_pid, &[]);
+                        register_with_bar(conn, state.registered_pid, &state.registered_app_ids);
+                    }
+                    return false;
                 }
                 return false;
             }
@@ -555,6 +821,7 @@ fn handle_menu_click(state: &mut SessionState, conn: &gio::DBusConnection, item_
                     }
                 }
                 ROM_QUIT => {
+                    resume_if_paused(child.id(), &mut state.paused);
                     if let Some(port) = plan.live_control_port {
                         let _ = rom::send_live_command(port, "QUIT");
                     }
@@ -602,6 +869,7 @@ fn handle_menu_click(state: &mut SessionState, conn: &gio::DBusConnection, item_
                     let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
                 }
                 ROM_APPLY_RELAUNCH => {
+                    resume_if_paused(child.id(), &mut state.paused);
                     let _ = rom::save_rom_settings(&state.dirs, settings);
                     if let Some(port) = plan.live_control_port {
                         let _ = rom::send_live_command(port, "QUIT");
@@ -703,6 +971,7 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
         revision: 1,
         registered_app_ids: Vec::new(),
         registered_pid: initial_pid,
+        paused: false,
         session,
     };
     initial.registered_app_ids = initial.expected_app_ids();
@@ -779,4 +1048,43 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
         }
         glib::ControlFlow::Continue
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dbusmenu_nodes_always_mark_enabled_and_visible_for_bar_tray() {
+        let tree = Node::root(vec![Node::submenu(
+            10,
+            "App",
+            vec![
+                Node::item(11, "Open", true),
+                Node::check(12, "Game Mode", true),
+                Node::radio(13, "100%", true),
+                Node::separator(14),
+            ],
+        )]);
+        assert_eq!(tree.props.get("children-display").and_then(Variant::get::<String>).as_deref(), Some("submenu"));
+        assert_eq!(tree.props.get("visible").and_then(Variant::get::<bool>), Some(true));
+
+        let sub = &tree.children[0];
+        assert_eq!(sub.props.get("enabled").and_then(Variant::get::<bool>), Some(true));
+        assert_eq!(sub.props.get("visible").and_then(Variant::get::<bool>), Some(true));
+
+        for child in &sub.children {
+            assert_eq!(child.props.get("visible").and_then(Variant::get::<bool>), Some(true));
+        }
+        assert_eq!(sub.children[1].props.get("enabled").and_then(Variant::get::<bool>), Some(true));
+        assert_eq!(sub.children[2].props.get("enabled").and_then(Variant::get::<bool>), Some(true));
+    }
+
+    #[test]
+    fn standalone_emulators_have_live_hotkeys() {
+        assert!(standalone_hotkey_for("dolphin-emu", ROM_SAVE_STATE).is_some());
+        assert!(standalone_hotkey_for("pcsx2-qt", ROM_LOAD_STATE).is_some());
+        assert!(standalone_hotkey_for("ppsspp", ROM_FAST_FORWARD).is_some());
+        assert!(standalone_hotkey_for("mgba-qt", ROM_RESET).is_some());
+    }
 }

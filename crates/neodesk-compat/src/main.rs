@@ -32,19 +32,14 @@ fn write_stderr(text: &str) {
 fn main() -> ExitCode {
     let _ = neodesk_core::memory::return_large_buffers();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let dirs = match paths::resolve() {
-        Ok(d) => d,
-        Err(err) => {
-            write_stderr(&format!("neodesk-compat: XDG path error: {err}"));
-            return ExitCode::FAILURE;
-        }
-    };
-
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let open_mode = match words.as_slice() {
+
+    // Handle stateless/sandboxed CLI commands BEFORE resolving XDG paths so thumbnailers running
+    // inside `bwrap --clearenv` (with no user `$HOME` or XDG folders) succeed cleanly.
+    match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --thumbnail IN.exe OUT.png | --launch APP_ID | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -60,18 +55,6 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
-        ["--list" | "list"] => {
-            if let Ok(json) = serde_json::to_string_pretty(&list_installed_apps(&dirs)) {
-                write_stdout(&json);
-            }
-            return ExitCode::SUCCESS;
-        }
-        ["--games" | "games"] => {
-            if let Ok(json) = serde_json::to_string_pretty(&discover_games(&dirs)) {
-                write_stdout(&json);
-            }
-            return ExitCode::SUCCESS;
-        }
         ["--caps" | "caps"] => {
             let badges = neodesk_compat::capability_badges(GameModeCapabilities::detect());
             if let Ok(json) = serde_json::to_string_pretty(&badges) {
@@ -87,6 +70,49 @@ fn main() -> ExitCode {
         }
         ["--systems" | "systems"] => {
             if let Ok(json) = serde_json::to_string_pretty(CONSOLE_SYSTEMS) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--thumbnail" | "thumbnail", input, output] => {
+            match extract_exe_thumbnail(Path::new(input), Path::new(output), None) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--thumbnail" | "thumbnail", input, output, size] => {
+            let max_size = size.parse::<i32>().ok().filter(|&s| s > 0);
+            match extract_exe_thumbnail(Path::new(input), Path::new(output), max_size) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => {}
+    }
+
+    let dirs = match paths::resolve() {
+        Ok(d) => d,
+        Err(err) => {
+            write_stderr(&format!("neodesk-compat: XDG path error: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let open_mode = match words.as_slice() {
+        ["--list" | "list"] => {
+            if let Ok(json) = serde_json::to_string_pretty(&list_installed_apps(&dirs)) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--games" | "games"] => {
+            if let Ok(json) = serde_json::to_string_pretty(&discover_games(&dirs)) {
                 write_stdout(&json);
             }
             return ExitCode::SUCCESS;
@@ -109,15 +135,6 @@ fn main() -> ExitCode {
                 write_stdout(&json);
             }
             return ExitCode::SUCCESS;
-        }
-        ["--thumbnail" | "thumbnail", input, output] => {
-            match extract_exe_thumbnail(Path::new(input), Path::new(output)) {
-                Ok(()) => return ExitCode::SUCCESS,
-                Err(err) => {
-                    write_stderr(&format!("neodesk-compat: {err}"));
-                    return ExitCode::FAILURE;
-                }
-            }
         }
         ["--launch-headless", app_id] => match launch_installed_app(&dirs, app_id) {
             Ok(()) => return ExitCode::SUCCESS,
