@@ -2,10 +2,17 @@
 
 **Single honest source of truth** tracking every owner requirement and every open `PLAN.md` task.
 
-## Strict Status Rules (No Sugar-Coating)
+## Strict Status Rules (No Sugar-Coating, No Exceptions)
+- **Every user request is added here immediately — no exceptions.**
+- **Built into NeoDesk OS completely:** Every item requires not just Rust code, but full OS integration (`packaging/arch/PKGBUILD`, `install.sh`, `packaging/iso/`, `MANDATORY_SYSTEM_PACKAGES`, `neodesk-helper`, PAM/Polkit/MIME/binfmt/systemd, and automatic runtime provisioning so features work out of the box with zero manual tinkering).
 - **`[ ] Not Started`** — Not implemented yet.
-- **`[~] Partial / Unproven`** — Some code or unit tests exist, **but NOT genuinely complete or proven end-to-end on real workloads/hardware**. Every gap is listed explicitly.
-- **`[x] Proven End-to-End`** — Implemented, wired, installed/tested on real inputs (real apps, real ROMs, real screenshots/pixels, real services), with recorded evidence. **Unit tests alone never qualify a user-facing feature as `[x]`.**
+- **`[~] Partial / Unproven`** — Some code or unit tests exist, **but NOT genuinely complete, packaged into the OS, or proven end-to-end on real workloads/hardware**. Every gap is listed explicitly.
+- **`[x] Proven End-to-End`** — Fully integrated into the OS and verified end-to-end on real inputs (real apps, real ROMs, real screenshots/pixels via `grim` + `read_file`, real services), with recorded evidence. **Unit tests alone never qualify a user-facing feature as `[x]`.**
+
+---
+
+## Mandatory Standing Rules Logged From Owner
+- [x] **R1. Every user request immediately enters `TRACKER.md` (no exceptions) and `AGENTS.md` Rev 5 enforces full built-into-OS delivery with zero semi-completed shortcuts.** (Committed in `AGENTS.md` + `TRACKER.md`.)
 
 ---
 
