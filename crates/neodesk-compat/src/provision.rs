@@ -29,6 +29,7 @@ const GITHUB_UMU_LATEST: &str = "https://api.github.com/repos/Open-Wine-Componen
 const GITHUB_GE_PROTON_LATEST: &str = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest";
 const GITHUB_DXVK_LATEST: &str = "https://api.github.com/repos/doitsujin/dxvk/releases/latest";
 const GITHUB_VKD3D_LATEST: &str = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/latest";
+const GITHUB_XENIA_LATEST: &str = "https://api.github.com/repos/xenia-canary/xenia-canary-releases/releases/latest";
 const WINETRICKS_RAW_URL: &str = "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks";
 const LIBRETRO_AUTOCONFIG_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/autoconfig.zip";
 const LIBRETRO_SHADERS_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/shaders_slang.zip";
@@ -628,6 +629,150 @@ fn ensure_flatpak_app(app_id: &str) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err(format!("could not install {app_id} from Flathub")) }
 }
 
+fn provision_xenia_canary(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    let xenia_dir = runners_dir(dirs).join("xenia");
+    let dest = xenia_dir.join("xenia_canary");
+    if dest.is_file() {
+        return Ok(dest);
+    }
+    let assets = fetch_github_release_assets(GITHUB_XENIA_LATEST)?;
+    let (name, url) = assets
+        .iter()
+        .find(|(n, _)| {
+            let low = n.to_ascii_lowercase();
+            low.contains("linux") && (low.ends_with(".tar.xz") || low.ends_with(".tar_.xz") || low.ends_with(".tar.gz"))
+        })
+        .ok_or_else(|| "no Linux Xbox 360 runtime archive found upstream".to_owned())?;
+    fs::create_dir_all(&xenia_dir).map_err(|err| format!("create xenia dir: {err}"))?;
+    let archive = xenia_dir.join(name);
+    curl_download(url, &archive)?;
+    extract_tar(&archive, &xenia_dir)?;
+    let _ = fs::remove_file(&archive);
+    if let Some(found) = find_file_recursive(&xenia_dir, "xenia_canary", 6) {
+        if found != dest {
+            let _ = fs::copy(&found, &dest);
+        }
+        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+        return Ok(dest);
+    }
+    Err("Xbox 360 runtime extraction produced no xenia_canary executable".to_owned())
+}
+
+fn pick_ps2_bios_filename(bios_dir: &Path) -> Option<String> {
+    let mut bins: Vec<String> = fs::read_dir(bios_dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|n| Path::new(n).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bin")))
+        .collect();
+    bins.sort();
+    // Prefer a standard 4 MiB SCPH BIOS (e.g. scph39001.bin) over auxiliary rom1.bin dumps.
+    bins.iter()
+        .find(|n| n.eq_ignore_ascii_case("scph39001.bin"))
+        .or_else(|| bins.iter().find(|n| n.to_ascii_lowercase().starts_with("scph")))
+        .or_else(|| bins.iter().find(|n| !n.eq_ignore_ascii_case("rom1.bin")))
+        .or_else(|| bins.first())
+        .cloned()
+}
+
+/// Ensure PCSX2 has a clean initial `PCSX2.ini` (skipping the interactive first-run setup wizard)
+/// when BIOS files have already been imported into NeoDesk's firmware vault.
+fn ensure_pcsx2_ready_config(dirs: &XdgDirs) {
+    let roots = [dirs.config_home.join("PCSX2"), dirs.home.join(".var/app/net.pcsx2.PCSX2/config/PCSX2")];
+    for root in roots {
+        let bios_dir = root.join("bios");
+        if !bios_dir.is_dir() {
+            continue;
+        }
+        let ini_dir = root.join("inis");
+        let ini_path = ini_dir.join("PCSX2.ini");
+        if ini_path.is_file() {
+            continue;
+        }
+        if fs::create_dir_all(&ini_dir).is_ok() {
+            let bios_line = pick_ps2_bios_filename(&bios_dir)
+                .map_or_else(String::new, |name| format!("\n[Filenames]\nBIOS = {name}\n"));
+            let content = format!(
+                "[UI]\nSettingsVersion = 1\nSetupWizardIncomplete = false\nConfirmShutdown = false\nStartFullscreen = false\n\n[Folders]\nBios = bios\n{bios_line}\n[EmuCore]\nEnableFastBoot = true\n"
+            );
+            let _ = fs::write(&ini_path, content);
+        }
+    }
+}
+
+/// Automatically install Sony's imported `PS3UPDAT.PUP` into RPCS3's `dev_flash` once so PS3 titles
+/// launch on the very first click with zero manual setup menus.
+fn ensure_rpcs3_firmware_installed(dirs: &XdgDirs, plan: &RomLaunchPlan, progress: &mut dyn FnMut(&str)) {
+    let is_flatpak = plan.engine_kind == "rpcs3-flatpak";
+    let cfg_root = if is_flatpak {
+        dirs.home.join(".var/app/net.rpcs3.RPCS3/config/rpcs3")
+    } else {
+        dirs.config_home.join("rpcs3")
+    };
+    let cache_root =
+        if is_flatpak { dirs.home.join(".var/app/net.rpcs3.RPCS3/cache/rpcs3") } else { dirs.cache_home.join("rpcs3") };
+
+    // Disable RPCS3's first-run welcome dialog so PS3 games launch straight into gameplay.
+    let gui_cfg = cfg_root.join("GuiConfigs/CurrentSettings.ini");
+    if !gui_cfg.is_file()
+        && let Some(parent) = gui_cfg.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        let _ = fs::write(
+            &gui_cfg,
+            "[main_window]\ninfoBoxEnabledWelcome=false\nconfirmationBoxExitGame=false\n\n[Meta]\nshowWelcomeScreen=false\ncheckUpdateStart=false\n",
+        );
+    }
+
+    // Clear stale `RPCS3.buf` lockfile if no `rpcs3` process is currently running.
+    let lock_buf = cache_root.join("RPCS3.buf");
+    if lock_buf.is_file() {
+        let running = Command::new("pgrep")
+            .args(["-x", "rpcs3"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !running {
+            let _ = fs::remove_file(&lock_buf);
+        }
+    }
+
+    let vault_pup = rom::firmware_vault_dir(dirs).join("ps3/PS3UPDAT.PUP");
+    if !vault_pup.is_file() {
+        return;
+    }
+    let version_txt = cfg_root.join("dev_flash/vsh/etc/version.txt");
+    if version_txt.is_file() {
+        return;
+    }
+    progress("Installing PlayStation 3 System Software…");
+    let mut cmd = if is_flatpak {
+        let mut c = Command::new("flatpak");
+        if std::env::var_os("FLATPAK_USER_DIR").is_none()
+            && !dirs.data_home.join("flatpak/app").is_dir()
+            && dirs.home.join(".local/share/flatpak/app").is_dir()
+        {
+            c.env("FLATPAK_USER_DIR", dirs.home.join(".local/share/flatpak"));
+        }
+        c.args(["run", "--nosocket=x11", "--nosocket=wayland"]);
+        if let Some(parent) = vault_pup.parent() {
+            c.arg(format!("--filesystem={}:ro", parent.display()));
+        }
+        c.args(["--env=QT_QPA_PLATFORM=offscreen", "net.rpcs3.RPCS3", "--headless", "--installfw"]).arg(&vault_pup);
+        c
+    } else {
+        let mut c = Command::new("rpcs3");
+        c.env("QT_QPA_PLATFORM", "offscreen").args(["--headless", "--installfw"]).arg(&vault_pup);
+        c
+    };
+    let _ = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    // Clean up any teardown lockfile before booting the game.
+    let _ = fs::remove_file(&lock_buf);
+}
+
 /// Ensure a playable console runtime exists for `settings.system`, automatically installing
 /// `retroarch` + official Libretro buildbot `.so` cores OR the official Arch/Flathub standalone
 /// emulator on demand so every one of the 43 systems runs in 1 click!
@@ -639,15 +784,47 @@ pub fn ensure_rom_runtime(
     settings: &RomSettings,
     progress: &mut dyn FnMut(&str),
 ) -> Result<RomLaunchPlan, String> {
+    // Always sync NeoDesk's firmware vault (PS1 aliases, PS2/RPCS3/Ryujinx/Dolphin Sys) before launching!
+    rom::sync_firmware_for_system(dirs, settings.system);
+    if settings.system == ConsoleSystem::PlayStation2 {
+        ensure_pcsx2_ready_config(dirs);
+    }
+
     // Fast path: already installed locally -> zero network, launches in <1 ms!
     if let Ok(plan) = rom::resolve_rom_runtime(dirs, settings) {
         if plan.engine_kind == "retroarch" {
             ensure_console_assets(dirs, progress);
+        } else if settings.system == ConsoleSystem::PlayStation3 {
+            ensure_rpcs3_firmware_installed(dirs, &plan, progress);
         }
         return Ok(plan);
     }
 
     let spec = rom::system_spec(settings.system);
+
+    // 0. Native Linux Xenia Canary for Xbox 360
+    if settings.system == ConsoleSystem::Xbox360 {
+        progress("Setting up Xbox 360 native runtime…");
+        if provision_xenia_canary(dirs).is_ok()
+            && let Ok(plan) = rom::resolve_rom_runtime(dirs, settings)
+        {
+            return Ok(plan);
+        }
+    }
+
+    // 0b. Prefer Flathub PCSX2 for PlayStation 2 before falling back to experimental libretro cores
+    if settings.system == ConsoleSystem::PlayStation2
+        && let Some(fp_id) = spec.flatpak_id
+    {
+        progress(&format!("Installing {} support…", spec.name));
+        if ensure_flatpak_app(fp_id).is_ok() {
+            rom::sync_firmware_for_system(dirs, settings.system);
+            ensure_pcsx2_ready_config(dirs);
+            if let Ok(plan) = rom::resolve_rom_runtime(dirs, settings) {
+                return Ok(plan);
+            }
+        }
+    }
 
     // 1. Libretro-backed systems (35+ classic, handheld, 3D, arcade & computer consoles):
     //    Ensure `retroarch` is installed, download the exact `.so` core directly from buildbot,
@@ -683,10 +860,14 @@ pub fn ensure_rom_runtime(
     // 3. Flathub Flatpak standalone emulator (PCSX2, RPCS3, Cemu, Azahar, DuckStation, melonDS, xemu, Ryujinx)
     if let Some(fp_id) = spec.flatpak_id {
         progress(&format!("Installing {} support…", spec.name));
-        if ensure_flatpak_app(fp_id).is_ok()
-            && let Ok(plan) = rom::resolve_rom_runtime(dirs, settings)
-        {
-            return Ok(plan);
+        if ensure_flatpak_app(fp_id).is_ok() {
+            rom::sync_firmware_for_system(dirs, settings.system);
+            if let Ok(plan) = rom::resolve_rom_runtime(dirs, settings) {
+                if settings.system == ConsoleSystem::PlayStation3 {
+                    ensure_rpcs3_firmware_installed(dirs, &plan, progress);
+                }
+                return Ok(plan);
+            }
         }
     }
 

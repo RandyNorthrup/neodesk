@@ -181,7 +181,17 @@ impl SessionState {
                     ids.push("org.dolphin-emu.dolphin-emu".to_owned());
                 } else if plan.engine_kind.starts_with("pcsx2") {
                     ids.push("pcsx2-qt".to_owned());
+                    ids.push("net.pcsx2.pcsx2".to_owned());
                     ids.push("org.pcsx2.pcsx2".to_owned());
+                } else if plan.engine_kind.starts_with("rpcs3") {
+                    ids.push("rpcs3".to_owned());
+                    ids.push("net.rpcs3.rpcs3".to_owned());
+                } else if plan.engine_kind.starts_with("ryujinx") {
+                    ids.push("ryujinx".to_owned());
+                    ids.push("app.ryujinx.ryujinx".to_owned());
+                } else if plan.engine_kind.starts_with("xenia") {
+                    ids.push("xenia_canary".to_owned());
+                    ids.push("xenia".to_owned());
                 } else if plan.engine_kind.starts_with("duckstation") {
                     ids.push("duckstation-qt".to_owned());
                     ids.push("org.duckstation.duckstation".to_owned());
@@ -309,8 +319,10 @@ pub fn standalone_hotkey_for(engine_kind: &str, item_id: i32) -> Option<(u32, u3
     const KEY_F2: u32 = 60;
     const KEY_F3: u32 = 61;
     const KEY_F4: u32 = 62;
+    const KEY_F5: u32 = 63;
     const KEY_F7: u32 = 65;
     const KEY_F10: u32 = 68;
+    const KEY_F11: u32 = 87;
     const KEY_INSERT: u32 = 110;
 
     let eng = engine_kind.to_ascii_lowercase();
@@ -358,6 +370,24 @@ pub fn standalone_hotkey_for(engine_kind: &str, item_id: i32) -> Option<(u32, u3
             ROM_FAST_FORWARD => Some((KEY_INSERT, 0)),
             ROM_RESET => Some((KEY_F3, 0)),
             ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if eng.starts_with("rpcs3") {
+        match item_id {
+            ROM_PAUSE => Some((KEY_P, MOD_CTRL)),
+            ROM_FULLSCREEN => Some((KEY_ENTER, MOD_ALT)),
+            _ => None,
+        }
+    } else if eng.starts_with("ryujinx") {
+        match item_id {
+            ROM_PAUSE => Some((KEY_F5, 0)),
+            ROM_FULLSCREEN => Some((KEY_F11, 0)),
+            _ => None,
+        }
+    } else if eng.starts_with("xenia") {
+        match item_id {
+            ROM_PAUSE => Some((KEY_F3, 0)),
+            ROM_FULLSCREEN => Some((KEY_F11, 0)),
             _ => None,
         }
     } else if item_id == ROM_FULLSCREEN {

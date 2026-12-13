@@ -20,11 +20,11 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
          'ntfs-3g' 'cryptsetup' 'flatpak' 'papirus-icon-theme'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
-         'libretro-nestopia' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
+         'libretro-mesen' 'libretro-nestopia' 'libretro-bsnes' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
          'libretro-mupen64plus-next' 'libretro-genesis-plus-gx' 'libretro-picodrive'
          'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
          'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
-         'libretro-scummvm')
+         'libretro-mame' 'libretro-scummvm')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')

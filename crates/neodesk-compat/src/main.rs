@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -135,6 +135,22 @@ fn main() -> ExitCode {
                 write_stdout(&json);
             }
             return ExitCode::SUCCESS;
+        }
+        ["--import-firmware" | "import-firmware", sys_id, fw_path] => {
+            let Some(spec) = rom::system_by_id(sys_id) else {
+                write_stderr(&format!("neodesk-compat: unknown console system '{sys_id}'"));
+                return ExitCode::FAILURE;
+            };
+            match rom::import_firmware_path(&dirs, spec.system, Path::new(fw_path)) {
+                Ok(count) => {
+                    write_stdout(&format!("Imported {count} firmware file(s) for {}", spec.name));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
         }
         ["--launch-headless", app_id] => match launch_installed_app(&dirs, app_id) {
             Ok(()) => return ExitCode::SUCCESS,

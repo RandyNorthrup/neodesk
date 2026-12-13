@@ -510,8 +510,27 @@ pub fn spawn_rom_child_with_progress(
     if settings.game_mode {
         set_compositor_game_mode(true);
     }
-    let child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    // Xenia Canary's Linux GTK3 window presents Vulkan swapchains via X11/XWayland; force GDK_BACKEND=x11
+    // whenever XWayland DISPLAY is present so the Vulkan viewport renders instead of a blank GTK frame.
+    if plan.engine_kind.starts_with("xenia") && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
+        cmd.env("GDK_BACKEND", "x11");
+    }
+    // Dolphin's Qt6 frontend requires xcb (XWayland) for reliable external GL/Vulkan thread presentation.
+    if plan.engine_kind == "dolphin-emu" && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
+        cmd.env("QT_QPA_PLATFORM", "xcb");
+    }
+    // When running under an overridden XDG_DATA_HOME, still let `flatpak run` locate the user's
+    // installed Flatpak runtimes in `$HOME/.local/share/flatpak`.
+    if program == "flatpak"
+        && std::env::var_os("FLATPAK_USER_DIR").is_none()
+        && !dirs.data_home.join("flatpak/app").is_dir()
+        && dirs.home.join(".local/share/flatpak/app").is_dir()
+    {
+        cmd.env("FLATPAK_USER_DIR", dirs.home.join(".local/share/flatpak"));
+    }
+    let child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

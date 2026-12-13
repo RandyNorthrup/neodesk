@@ -1368,6 +1368,36 @@ fn build_firmware_system_card(
     title_col.append(&badge);
     top.append(&title_col);
 
+    if matches!(spec.system, rom::ConsoleSystem::Switch | rom::ConsoleSystem::PlayStation2) {
+        let folder_btn = gtk::Button::builder().label("Import Folder…").build();
+        let win_f = window.clone();
+        let dirs_f = dirs.clone();
+        let badge_f = badge.clone();
+        folder_btn.connect_clicked(move |_| {
+            let dialog = gtk::FileDialog::builder().title(format!("Import {} Firmware Folder", spec.name)).build();
+            let d = dirs_f.clone();
+            let b = badge_f.clone();
+            dialog.select_folder(Some(&win_f), gio::Cancellable::NONE, move |res| {
+                if let Ok(folder) = res
+                    && let Some(path) = folder.path()
+                {
+                    match rom::import_firmware_path(&d, spec.system, &path) {
+                        Ok(n) => {
+                            if rom::firmware_status(&d, spec.system) == FirmwareStatus::Ready {
+                                b.set_label(&format!("Firmware Ready ({n} files)"));
+                                b.set_css_classes(&["compat-chip-ok"]);
+                            } else {
+                                b.set_label(&format!("Imported {n} file(s) — Add Remaining Key/BIOS File"));
+                            }
+                        }
+                        Err(err) => b.set_label(&err),
+                    }
+                }
+            });
+        });
+        top.append(&folder_btn);
+    }
+
     let import_btn = gtk::Button::builder().label("Import File…").css_classes(["compat-primary"]).build();
     let win_ref = window.clone();
     let dirs_ref = dirs.clone();

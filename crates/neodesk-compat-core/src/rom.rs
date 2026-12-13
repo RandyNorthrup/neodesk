@@ -15,7 +15,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 
@@ -282,7 +282,7 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
             label: "Optional GameCube Boot Menu (IPL.bin)",
             alternatives: &["ipl_usa.bin", "ipl_eur.bin", "ipl_jpn.bin"],
             retroarch_subdir: "dolphin-emu/Sys/GC/USA",
-            standalone_dirs: &["data:dolphin-emu/GC/USA"],
+            standalone_dirs: &["data:dolphin-emu/GC/USA", "flatpak:org.DolphinEmu.dolphin-emu:data/dolphin-emu/GC/USA"],
         }],
         firmware_guide: "GameCube games run immediately without firmware using built-in open boot support. Importing IPL.bin dumped from your own GameCube is completely optional and restores the original cube startup animation and system font.",
     },
@@ -320,7 +320,7 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
             label: "Wii U Disc Keys (needed for encrypted .wud/.wux images; .wua needs none)",
             alternatives: &[],
             retroarch_subdir: "",
-            standalone_dirs: &["data:Cemu"],
+            standalone_dirs: &["data:Cemu", "flatpak:info.cemu.Cemu:data/Cemu"],
         }],
         firmware_guide: "Decrypted .wua and .rpx Wii U games run immediately without extra files. If you use encrypted .wud or .wux disc dumps from your own Wii U, import your console's keys.txt file here.",
     },
@@ -332,19 +332,24 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
         extensions: &["nsp", "xci", "nro", "nso", "nca"],
         standalone_bins: &["ryujinx", "Ryujinx", "eden", "suyu"],
         libretro_cores: &[],
-        flatpak_id: None,
+        flatpak_id: Some("app.ryujinx.Ryujinx"),
         native_aspect: "16:9",
         icon_name: "neodesk-rom-switch",
         mime_type: "application/x-nintendo-switch-rom",
         firmware_requirement: FirmwareRequirement::Required,
         firmware_files: &[FirmwareFileSpec {
             filename: "prod.keys",
-            label: "Switch Console Keys (prod.keys)",
+            label: "Switch Console Keys (prod.keys + optional title.keys & firmware)",
             alternatives: &["title.keys"],
             retroarch_subdir: "",
-            standalone_dirs: &["config:Ryujinx/system"],
+            standalone_dirs: &[
+                "config:Ryujinx/system",
+                "flatpak:app.ryujinx.Ryujinx:config/Ryujinx/system",
+                "data:eden/keys",
+                "flatpak:dev.eden_emu.eden:data/eden/keys",
+            ],
         }],
-        firmware_guide: "Switch games require prod.keys and system firmware dumped from your own Switch console using Lockpick_RCM / TegraExplorer. Import prod.keys here, and install your console firmware archive inside the system settings.",
+        firmware_guide: "Switch games require prod.keys and system firmware dumped from your own Switch console using Lockpick_RCM / TegraExplorer. Import prod.keys (plus optional title.keys and firmware folder/zip) here — NeoDesk installs them into the Switch runtime automatically.",
     },
     // ── Nintendo Handheld ──────────────────────────────────────────────────────
     ConsoleSystemSpec {
@@ -436,21 +441,21 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
                 label: "Nintendo DS ARM7 BIOS (bios7.bin)",
                 alternatives: &[],
                 retroarch_subdir: "",
-                standalone_dirs: &["data:melonDS"],
+                standalone_dirs: &["data:melonDS", "flatpak:net.kuribo64.melonDS:data/melonDS"],
             },
             FirmwareFileSpec {
                 filename: "bios9.bin",
                 label: "Nintendo DS ARM9 BIOS (bios9.bin)",
                 alternatives: &[],
                 retroarch_subdir: "",
-                standalone_dirs: &["data:melonDS"],
+                standalone_dirs: &["data:melonDS", "flatpak:net.kuribo64.melonDS:data/melonDS"],
             },
             FirmwareFileSpec {
                 filename: "firmware.bin",
                 label: "Nintendo DS Firmware (firmware.bin)",
                 alternatives: &[],
                 retroarch_subdir: "",
-                standalone_dirs: &["data:melonDS"],
+                standalone_dirs: &["data:melonDS", "flatpak:net.kuribo64.melonDS:data/melonDS"],
             },
         ],
         firmware_guide: "Most Nintendo DS games boot immediately using built-in open firmware. For DSi titles, Wi-Fi features, and 100% accuracy, dump bios7.bin, bios9.bin, and firmware.bin from your own DS/3DS (using GodMode9 or dsbf_dump) and import them here.",
@@ -473,7 +478,11 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
             label: "Optional 3DS Decryption Keys (aes_keys.txt for encrypted cartridges)",
             alternatives: &[],
             retroarch_subdir: "",
-            standalone_dirs: &["data:azahar-emu/sysdata", "data:citra-emu/sysdata"],
+            standalone_dirs: &[
+                "data:azahar-emu/sysdata",
+                "flatpak:org.azahar_emu.Azahar:data/azahar-emu/sysdata",
+                "data:citra-emu/sysdata",
+            ],
         }],
         firmware_guide: "Decrypted .3ds, .cci, and .3dsx titles launch directly out of the box. For encrypted cartridge dumps or Mii/system applets, dump aes_keys.txt from your own 3DS with GodMode9 and import it here.",
     },
@@ -493,12 +502,19 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
         firmware_requirement: FirmwareRequirement::Required,
         firmware_files: &[FirmwareFileSpec {
             filename: "scph5501.bin",
-            label: "PlayStation 1 System BIOS (scph5501.bin / scph5500.bin / scph5502.bin)",
-            alternatives: &["scph5500.bin", "scph5502.bin", "scph1001.bin", "scph7001.bin", "psxonpsp660.bin"],
+            label: "PlayStation 1 System BIOS (any SCPH*.bin, e.g. scph5501.bin / SCPH7003.bin)",
+            alternatives: &[
+                "scph5500.bin",
+                "scph5502.bin",
+                "scph1001.bin",
+                "scph7001.bin",
+                "scph7003.bin",
+                "psxonpsp660.bin",
+            ],
             retroarch_subdir: "",
-            standalone_dirs: &["data:duckstation/bios"],
+            standalone_dirs: &["data:duckstation/bios", "flatpak:org.duckstation.DuckStation:config/duckstation/bios"],
         }],
-        firmware_guide: "PlayStation 1 requires a console BIOS file (such as scph5501.bin for North America, scph5502.bin for Europe, or scph5500.bin for Japan) dumped from your own PlayStation 1 or PS3/PSP classic. Click Import File to add it — NeoDesk automatically syncs it across every PlayStation runtime.",
+        firmware_guide: "PlayStation 1 requires a console BIOS file (such as scph5501.bin, scph5502.bin, scph5500.bin, or SCPH7003.bin) dumped from your own PlayStation 1 or PS3/PSP classic. Click Import File to add it — NeoDesk automatically syncs it across every PlayStation runtime.",
     },
     ConsoleSystemSpec {
         system: ConsoleSystem::PlayStation2,
@@ -516,9 +532,9 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
         firmware_files: &[FirmwareFileSpec {
             filename: "scph39001.bin",
             label: "PlayStation 2 System BIOS (any region SCPH-*.bin)",
-            alternatives: &["scph70012.bin", "scph77001.bin", "scph90001.bin", "ps2-bios.bin"],
+            alternatives: &["scph70012.bin", "scph77001.bin", "scph90001.bin", "scph10000.bin", "ps2-bios.bin"],
             retroarch_subdir: "pcsx2/bios",
-            standalone_dirs: &["config:PCSX2/bios"],
+            standalone_dirs: &["config:PCSX2/bios", "flatpak:net.pcsx2.PCSX2:config/PCSX2/bios"],
         }],
         firmware_guide: "PlayStation 2 games require a BIOS image dumped from your own PS2 console (for example using FreeMcBoot + BIOS Dumper onto a USB stick, producing scph39001.bin or similar). Import your BIOS file here and NeoDesk configures PCSX2 automatically.",
     },
@@ -540,7 +556,7 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
             label: "Official Sony PlayStation 3 System Software (PS3UPDAT.PUP)",
             alternatives: &[],
             retroarch_subdir: "",
-            standalone_dirs: &["config:rpcs3/firmware"],
+            standalone_dirs: &["config:rpcs3/firmware", "flatpak:net.rpcs3.RPCS3:config/rpcs3/firmware"],
         }],
         firmware_guide: "PlayStation 3 requires Sony's official free PlayStation 3 System Software update file (PS3UPDAT.PUP), available directly from playstation.com/support/hardware/ps3/system-software. Download PS3UPDAT.PUP and import it here.",
     },
@@ -709,7 +725,7 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
             label: "Optional Dreamcast BIOS (dc_boot.bin)",
             alternatives: &["dc_flash.bin"],
             retroarch_subdir: "dc",
-            standalone_dirs: &["data:flycast"],
+            standalone_dirs: &["data:flycast", "flatpak:org.flycast.Flycast:data/flycast"],
         }],
         firmware_guide: "Dreamcast games boot right out of the box using built-in open HLE BIOS. Importing dc_boot.bin dumped from your own Dreamcast is optional and restores the original swirl startup and VMU manager.",
     },
@@ -939,14 +955,14 @@ pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
                 label: "Xbox MCPX Boot ROM (mcpx_1.0.bin)",
                 alternatives: &[],
                 retroarch_subdir: "",
-                standalone_dirs: &["data:xemu/xemu"],
+                standalone_dirs: &["data:xemu/xemu", "flatpak:app.xemu.xemu:data/xemu/xemu"],
             },
             FirmwareFileSpec {
                 filename: "Complex_4627v1.03.bin",
                 label: "Xbox Flash BIOS (Complex_4627v1.03.bin / xbox-bios.bin)",
                 alternatives: &["xbox-bios.bin", "xbox_bios.bin"],
                 retroarch_subdir: "",
-                standalone_dirs: &["data:xemu/xemu"],
+                standalone_dirs: &["data:xemu/xemu", "flatpak:app.xemu.xemu:data/xemu/xemu"],
             },
         ],
         firmware_guide: "Original Xbox requires mcpx_1.0.bin, a Flash BIOS image, and a formatted HDD image dumped from your own Original Xbox console (see xemu.app/docs/required-files). Import your boot ROM and BIOS files here.",
@@ -1114,6 +1130,53 @@ pub struct RomInspection {
     pub internal_title: Option<String>,
 }
 
+fn probe_xbox_iso_magic(file: &mut File, size: u64) -> Option<ConsoleSystem> {
+    const MAGIC: &[u8] = b"MICROSOFT*XBOX*MEDIA";
+    let mut buf = [0_u8; 20];
+    // Xbox 360 XGD3 (0x02090000) & XGD2 (0x0FDA0000) partition headers
+    for off in [0x0209_0000_u64, 0x0FDA_0000_u64] {
+        if size >= off + 20
+            && file.seek(SeekFrom::Start(off)).is_ok()
+            && file.read_exact(&mut buf).is_ok()
+            && buf == MAGIC
+        {
+            return Some(ConsoleSystem::Xbox360);
+        }
+    }
+    // Original Xbox Redump (0x18310000) & stripped XISO (0x10000)
+    for off in [0x1831_0000_u64, 0x0001_0000_u64] {
+        if size >= off + 20
+            && file.seek(SeekFrom::Start(off)).is_ok()
+            && file.read_exact(&mut buf).is_ok()
+            && buf == MAGIC
+        {
+            return Some(ConsoleSystem::Xbox);
+        }
+    }
+    None
+}
+
+fn ps3_folder_title(path: &Path) -> Option<String> {
+    let fname = path.file_name()?.to_str()?;
+    if fname.eq_ignore_ascii_case("PS3_DISC.SFB") {
+        let dir_name = path.parent()?.file_name()?.to_str()?;
+        return Some(clean_rom_stem(dir_name));
+    }
+    if fname.eq_ignore_ascii_case("EBOOT.BIN") {
+        let usrdir = path.parent()?;
+        if usrdir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("USRDIR")) {
+            let ps3_game = usrdir.parent()?;
+            if ps3_game.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("PS3_GAME")) {
+                let game_root = ps3_game.parent()?;
+                if let Some(dir_name) = game_root.file_name().and_then(|n| n.to_str()) {
+                    return Some(clean_rom_stem(dir_name));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Inspect a ROM file on disk using a bounded 512 KiB read (safe on 4+ GiB optical ISOs).
 #[must_use]
 pub fn inspect_rom_path(path: &Path) -> Option<RomInspection> {
@@ -1121,20 +1184,33 @@ pub fn inspect_rom_path(path: &Path) -> Option<RomInspection> {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Console Game");
 
-    // Special named files (e.g. PS3 EBOOT.BIN / PS3_DISC.SFB)
     let mut header = Vec::new();
+    let mut file_size = None;
+    let mut deep_xbox = None;
     if let Ok(mut file) = File::open(path) {
+        file_size = file.metadata().ok().map(|m| m.len());
         let mut buf = vec![0_u8; HEADER_SCAN_LIMIT];
         if let Ok(n) = file.read(&mut buf) {
             buf.truncate(n);
             header = buf;
         }
+        if ext == "iso"
+            && let Some(sz) = file_size
+        {
+            deep_xbox = probe_xbox_iso_magic(&mut file, sz);
+        }
     }
 
-    let (system, internal_title) = detect_system_and_title(path, &ext, file_name, &header)?;
+    let (system, internal_title) =
+        detect_system_and_title(path, &ext, file_name, &header, file_size).or_else(|| deep_xbox.map(|s| (s, None)))?;
     let spec = system_spec(system);
-    let display_name =
-        internal_title.as_deref().filter(|t| t.len() >= 3).map_or_else(|| clean_rom_stem(stem), str::to_owned);
+    let fallback_title = if system == ConsoleSystem::PlayStation3 { ps3_folder_title(path) } else { None };
+    let display_name = internal_title
+        .as_deref()
+        .filter(|t| t.len() >= 3)
+        .map(str::to_owned)
+        .or(fallback_title)
+        .unwrap_or_else(|| clean_rom_stem(stem));
     let rom_id = format!("{}-{}", spec.id, sanitize_app_id(&display_name));
 
     Some(RomInspection {
@@ -1155,11 +1231,17 @@ pub fn inspect_rom_path(path: &Path) -> Option<RomInspection> {
 pub fn inspect_rom_bytes(file_name: &str, header: &[u8]) -> Option<RomInspection> {
     let path = Path::new(file_name);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let base_name = path.file_name().and_then(|n| n.to_str()).unwrap_or(file_name);
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Console Game");
-    let (system, internal_title) = detect_system_and_title(path, &ext, file_name, header)?;
+    let (system, internal_title) = detect_system_and_title(path, &ext, base_name, header, None)?;
     let spec = system_spec(system);
-    let display_name =
-        internal_title.as_deref().filter(|t| t.len() >= 3).map_or_else(|| clean_rom_stem(stem), str::to_owned);
+    let fallback_title = if system == ConsoleSystem::PlayStation3 { ps3_folder_title(path) } else { None };
+    let display_name = internal_title
+        .as_deref()
+        .filter(|t| t.len() >= 3)
+        .map(str::to_owned)
+        .or(fallback_title)
+        .unwrap_or_else(|| clean_rom_stem(stem));
     let rom_id = format!("{}-{}", spec.id, sanitize_app_id(&display_name));
     Some(RomInspection {
         source_path: path.to_path_buf(),
@@ -1226,10 +1308,14 @@ fn detect_system_and_title(
     ext: &str,
     file_name: &str,
     data: &[u8],
+    file_size: Option<u64>,
 ) -> Option<(ConsoleSystem, Option<String>)> {
     // 1. Unambiguous magic headers first (works even on renamed/ambiguous files like .iso/.bin/.rom)
     if data.starts_with(b"NES\x1a") {
         return Some((ConsoleSystem::Nes, None));
+    }
+    if data.starts_with(b"XEX2") {
+        return Some((ConsoleSystem::Xbox360, None));
     }
     if data.len() >= 0x40 {
         // N64 big-endian (.z64), byte-swapped (.v64), little-endian (.n64)
@@ -1298,7 +1384,10 @@ fn detect_system_and_title(
             return Some((ConsoleSystem::Genesis, title));
         }
     }
-    if file_name.eq_ignore_ascii_case("PS3_DISC.SFB") {
+    if file_name.eq_ignore_ascii_case("PS3_DISC.SFB")
+        || (file_name.eq_ignore_ascii_case("EBOOT.BIN")
+            && path.to_string_lossy().to_ascii_uppercase().contains("PS3_GAME"))
+    {
         return Some((ConsoleSystem::PlayStation3, None));
     }
 
@@ -1307,11 +1396,11 @@ fn detect_system_and_title(
         if find_bytes(data, b"PSP_GAME").is_some() || ext == "cso" {
             return Some((ConsoleSystem::Psp, None));
         }
-        if find_bytes(data, b"BOOT2 = cdrom0:").is_some() || find_bytes(data, b"BOOT2=cdrom0:").is_some() {
-            return Some((ConsoleSystem::PlayStation2, None));
-        }
         if find_bytes(data, b"PlayStation3").is_some() || find_bytes(data, b"PS3_GAME").is_some() {
             return Some((ConsoleSystem::PlayStation3, None));
+        }
+        if find_bytes(data, b"BOOT2 = cdrom0:").is_some() || find_bytes(data, b"BOOT2=cdrom0:").is_some() {
+            return Some((ConsoleSystem::PlayStation2, None));
         }
         if find_bytes(data, b"SEGA SEGAKATANA").is_some() {
             return Some((ConsoleSystem::Dreamcast, None));
@@ -1322,10 +1411,23 @@ fn detect_system_and_title(
         if find_bytes(data, b"SEGADISCSYSTEM").is_some() {
             return Some((ConsoleSystem::SegaCd, None));
         }
-        if find_bytes(data, b"PLAYSTATION").is_some() || data.starts_with(b"\x00PBP") {
+        if find_bytes(data, b"PLAYSTATION").is_some() {
+            // PS2 DVD images carry an ISO9660 + UDF 1.02 bridge (`BEA01` / `NSR02`) and exceed CD-ROM capacity
+            // (>760 MiB), whereas PS1 discs are strictly CD-ROM images without UDF descriptors.
+            let has_udf = find_bytes(data, b"BEA01").is_some() || find_bytes(data, b"NSR02").is_some();
+            let exceeds_cd = file_size.is_some_and(|sz| sz > 760 * 1024 * 1024);
+            if has_udf || exceeds_cd || infer_system_from_path_hint(path) == Some(ConsoleSystem::PlayStation2) {
+                return Some((ConsoleSystem::PlayStation2, None));
+            }
+            return Some((ConsoleSystem::PlayStation1, None));
+        }
+        if data.starts_with(b"\x00PBP") {
             return Some((ConsoleSystem::PlayStation1, None));
         }
         if find_bytes(data, b"MICROSOFT*XBOX*MEDIA").is_some() {
+            if infer_system_from_path_hint(path) == Some(ConsoleSystem::Xbox360) {
+                return Some((ConsoleSystem::Xbox360, None));
+            }
             return Some((ConsoleSystem::Xbox, None));
         }
         // Fallback: infer from parent folder name (e.g. ~/ROMs/ps2/game.iso or ~/ROMs/dreamcast/game.chd)
@@ -1454,8 +1556,13 @@ fn retroarch_system_dir(dirs: &XdgDirs) -> PathBuf {
 fn resolve_standalone_dir(dirs: &XdgDirs, spec: &str) -> Option<PathBuf> {
     if let Some(rel) = spec.strip_prefix("data:") {
         Some(dirs.data_home.join(rel))
+    } else if let Some(rel) = spec.strip_prefix("config:") {
+        Some(dirs.config_home.join(rel))
+    } else if let Some(rest) = spec.strip_prefix("flatpak:") {
+        let (app_id, rel) = rest.split_once(':')?;
+        Some(dirs.home.join(".var/app").join(app_id).join(rel))
     } else {
-        spec.strip_prefix("config:").map(|rel| dirs.config_home.join(rel))
+        None
     }
 }
 
@@ -1469,6 +1576,36 @@ fn dir_contains_any_ci(dir: &Path, names: &[&str]) -> bool {
         };
         if names.iter().any(|wanted| fname.eq_ignore_ascii_case(wanted)) {
             return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `dir` holds a flexible regional BIOS dump accepted by `system`
+/// (e.g. any `SCPH*.bin` / `psxonpsp*.bin` for PS1 or any `*.bin` BIOS dump for PS2).
+fn dir_contains_flexible_bios(dir: &Path, system: ConsoleSystem) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(fname) = entry.file_name().to_str().map(str::to_ascii_lowercase) else {
+            continue;
+        };
+        let has_ext = |ext: &str| path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        match system {
+            ConsoleSystem::PlayStation1
+                if has_ext("bin") && (fname.starts_with("scph") || fname.starts_with("psxonpsp")) =>
+            {
+                return true;
+            }
+            ConsoleSystem::PlayStation2 if has_ext("bin") || has_ext("rom") => {
+                return true;
+            }
+            _ => {}
         }
     }
     false
@@ -1496,13 +1633,15 @@ pub fn firmware_status(dirs: &XdgDirs, system: ConsoleSystem) -> FirmwareStatus 
         if dir_contains_any_ci(&vault, &names)
             || dir_contains_any_ci(&vault_sys, &names)
             || dir_contains_any_ci(&ra_target, &names)
+            || dir_contains_flexible_bios(&vault_sys, system)
+            || dir_contains_flexible_bios(&ra_target, system)
         {
             return true;
         }
         fw.standalone_dirs
             .iter()
             .filter_map(|d| resolve_standalone_dir(dirs, d))
-            .any(|dir| dir_contains_any_ci(&dir, &names))
+            .any(|dir| dir_contains_any_ci(&dir, &names) || dir_contains_flexible_bios(&dir, system))
     });
 
     if all_present {
@@ -1514,8 +1653,118 @@ pub fn firmware_status(dirs: &XdgDirs, system: ConsoleSystem) -> FirmwareStatus 
     }
 }
 
+fn sync_one_firmware_file(dirs: &XdgDirs, system: ConsoleSystem, vault_file: &Path) {
+    let spec = system_spec(system);
+    let Some(dest_name) = vault_file.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let lower = dest_name.to_ascii_lowercase();
+
+    let is_ext = |ext: &str| vault_file.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+
+    // Nintendo Switch firmware `.nca` archives live under `bis/system/Contents/registered/<id>.nca/00`
+    // (Horizon OS registered layout used by Ryujinx & Eden; `.cnmt.nca` strips `.cnmt` to `<id>.nca`).
+    if system == ConsoleSystem::Switch && is_ext("nca") {
+        let reg_folder = dest_name
+            .strip_suffix(".cnmt.nca")
+            .or_else(|| dest_name.strip_suffix(".CNMT.NCA"))
+            .map_or_else(|| dest_name.to_owned(), |stem| format!("{stem}.nca"));
+        for dir in [
+            dirs.config_home.join("Ryujinx/bis/system/Contents/registered"),
+            dirs.home.join(".var/app/app.ryujinx.Ryujinx/config/Ryujinx/bis/system/Contents/registered"),
+            dirs.data_home.join("eden/nand/system/Contents/registered"),
+            dirs.home.join(".var/app/dev.eden_emu.eden/data/eden/nand/system/Contents/registered"),
+        ] {
+            let entry_dir = dir.join(&reg_folder);
+            if fs::create_dir_all(&entry_dir).is_ok() {
+                let target = entry_dir.join("00");
+                if !target.exists() {
+                    let _ = fs::copy(vault_file, target);
+                }
+            }
+        }
+        return;
+    }
+
+    let matched_fw = spec
+        .firmware_files
+        .iter()
+        .find(|fw| {
+            dest_name.eq_ignore_ascii_case(fw.filename)
+                || fw.alternatives.iter().any(|alt| dest_name.eq_ignore_ascii_case(alt))
+        })
+        .or_else(|| spec.firmware_files.first());
+
+    // Sync into RetroArch system/ directory
+    let ra_dir = match matched_fw {
+        Some(fw) if !fw.retroarch_subdir.is_empty() => retroarch_system_dir(dirs).join(fw.retroarch_subdir),
+        _ => retroarch_system_dir(dirs),
+    };
+    if fs::create_dir_all(&ra_dir).is_ok() {
+        let _ = fs::copy(vault_file, ra_dir.join(dest_name));
+        // Beetle PSX HW strictly looks for scph5501.bin / scph5500.bin / scph5502.bin in system_directory.
+        // Mirror any legitimate 512 KiB PS1 BIOS dump (e.g. SCPH7003.bin) to those regional slots if absent!
+        if system == ConsoleSystem::PlayStation1
+            && is_ext("bin")
+            && (lower.starts_with("scph") || lower.starts_with("psxonpsp"))
+        {
+            for alias in ["scph5501.bin", "scph5500.bin", "scph5502.bin"] {
+                let alias_path = ra_dir.join(alias);
+                if !alias_path.exists() {
+                    let _ = fs::copy(vault_file, alias_path);
+                }
+            }
+        }
+    }
+
+    // Sync into native & Flatpak standalone emulator BIOS/keys folders
+    if let Some(fw) = matched_fw {
+        for dir_spec in fw.standalone_dirs {
+            if let Some(dir) = resolve_standalone_dir(dirs, dir_spec)
+                && fs::create_dir_all(&dir).is_ok()
+            {
+                let _ = fs::copy(vault_file, dir.join(dest_name));
+            }
+        }
+    }
+}
+
+/// Sync every firmware file stored in NeoDesk's vault for `system` into `RetroArch` and all
+/// native/Flatpak standalone emulators, plus Dolphin's system data symlink for GameCube/Wii.
+pub fn sync_firmware_for_system(dirs: &XdgDirs, system: ConsoleSystem) {
+    let spec = system_spec(system);
+    // Ensure libretro-dolphin finds Dolphin's Sys directory automatically from `/usr/share/dolphin-emu/sys`.
+    if matches!(system, ConsoleSystem::GameCube | ConsoleSystem::Wii) {
+        let sys_src = Path::new("/usr/share/dolphin-emu/sys");
+        let ra_dolphin = retroarch_system_dir(dirs).join("dolphin-emu");
+        let ra_sys_dst = ra_dolphin.join("Sys");
+        if sys_src.is_dir() && !ra_sys_dst.exists() && fs::create_dir_all(&ra_dolphin).is_ok() {
+            let _ = std::os::unix::fs::symlink(sys_src, &ra_sys_dst);
+        }
+    }
+
+    let vault_dir = firmware_vault_dir(dirs).join(spec.id);
+    if let Ok(entries) = fs::read_dir(&vault_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                sync_one_firmware_file(dirs, system, &p);
+            } else if p.is_dir()
+                && let Ok(sub) = fs::read_dir(&p)
+            {
+                for sub_entry in sub.flatten() {
+                    let sp = sub_entry.path();
+                    if sp.is_file() {
+                        sync_one_firmware_file(dirs, system, &sp);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Import a user-provided firmware/BIOS file for `system` into NeoDesk's firmware vault and sync
-/// it into `RetroArch`'s `system/` directory and any matching standalone runtime folders.
+/// it into `RetroArch`'s `system/` directory and any matching standalone/Flatpak runtime folders.
 ///
 /// # Errors
 /// Returns a human-readable error if `source` does not exist or cannot be copied.
@@ -1526,53 +1775,54 @@ pub fn import_firmware_file(dirs: &XdgDirs, system: ConsoleSystem, source: &Path
     let spec = system_spec(system);
     let src_name = source.file_name().and_then(|n| n.to_str()).ok_or_else(|| "invalid firmware filename".to_owned())?;
 
-    // Match against one of the system's recognized firmware specs to pick the exact destination subdir.
-    let matched_fw = spec
-        .firmware_files
-        .iter()
-        .find(|fw| {
-            src_name.eq_ignore_ascii_case(fw.filename)
-                || fw.alternatives.iter().any(|alt| src_name.eq_ignore_ascii_case(alt))
-        })
-        .or_else(|| spec.firmware_files.first());
-
-    let dest_name = matched_fw.map_or(src_name, |fw| {
-        if src_name.eq_ignore_ascii_case(fw.filename)
-            || fw.alternatives.iter().any(|alt| src_name.eq_ignore_ascii_case(alt))
-        {
-            src_name
-        } else {
-            // Preserve the user's filename if it differs, e.g. a different region PS2 SCPH BIOS.
-            src_name
-        }
-    });
-
     let vault_dir = firmware_vault_dir(dirs).join(spec.id);
     fs::create_dir_all(&vault_dir).map_err(|err| format!("create firmware vault: {err}"))?;
-    let vault_dest = vault_dir.join(dest_name);
+    let vault_dest = vault_dir.join(src_name);
     fs::copy(source, &vault_dest).map_err(|err| format!("copy firmware to vault: {err}"))?;
 
-    // Sync into RetroArch system/ directory
-    let ra_dir = match matched_fw {
-        Some(fw) if !fw.retroarch_subdir.is_empty() => retroarch_system_dir(dirs).join(fw.retroarch_subdir),
-        _ => retroarch_system_dir(dirs),
-    };
-    if fs::create_dir_all(&ra_dir).is_ok() {
-        let _ = fs::copy(&vault_dest, ra_dir.join(dest_name));
-    }
+    sync_one_firmware_file(dirs, system, &vault_dest);
+    Ok(vault_dest)
+}
 
-    // Sync into standalone system BIOS folders
-    if let Some(fw) = matched_fw {
-        for dir_spec in fw.standalone_dirs {
-            if let Some(dir) = resolve_standalone_dir(dirs, dir_spec)
-                && fs::create_dir_all(&dir).is_ok()
-            {
-                let _ = fs::copy(&vault_dest, dir.join(dest_name));
+/// Import either a single firmware file or a directory of firmware files (such as a Switch
+/// `Firmware/` directory full of `.nca` archives or a PS2 `bios/` folder) into NeoDesk's vault.
+///
+/// # Errors
+/// Returns a human-readable error if `source` does not exist or contains no readable files.
+pub fn import_firmware_path(dirs: &XdgDirs, system: ConsoleSystem, source: &Path) -> Result<usize, String> {
+    if source.is_file() {
+        import_firmware_file(dirs, system, source)?;
+        return Ok(1);
+    }
+    if !source.is_dir() {
+        return Err(format!("firmware path not found: {}", source.display()));
+    }
+    let spec = system_spec(system);
+    let sub_name = source.file_name().and_then(|n| n.to_str()).unwrap_or("imported");
+    let vault_dir = if system == ConsoleSystem::Switch {
+        firmware_vault_dir(dirs).join(spec.id).join(sub_name)
+    } else {
+        firmware_vault_dir(dirs).join(spec.id)
+    };
+    fs::create_dir_all(&vault_dir).map_err(|err| format!("create firmware vault: {err}"))?;
+    let mut imported = 0_usize;
+    let entries = fs::read_dir(source).map_err(|err| format!("read firmware folder: {err}"))?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && let Some(fname) = p.file_name()
+        {
+            let dst = vault_dir.join(fname);
+            if fs::copy(&p, &dst).is_ok() {
+                sync_one_firmware_file(dirs, system, &dst);
+                imported += 1;
             }
         }
     }
-
-    Ok(vault_dest)
+    if imported == 0 {
+        return Err(format!("no firmware files found inside {}", source.display()));
+    }
+    Ok(imported)
 }
 
 // ── Per-ROM Persistent Settings & Slide-Down Menu State ───────────────────────
@@ -1805,7 +2055,231 @@ fn binary_in_path(name: &str) -> bool {
 }
 
 fn flatpak_installed(dirs: &XdgDirs, app_id: &str) -> bool {
-    dirs.data_home.join("flatpak/app").join(app_id).is_dir() || Path::new("/var/lib/flatpak/app").join(app_id).is_dir()
+    dirs.data_home.join("flatpak/app").join(app_id).is_dir()
+        || dirs.home.join(".local/share/flatpak/app").join(app_id).is_dir()
+        || Path::new("/var/lib/flatpak/app").join(app_id).is_dir()
+}
+
+/// Locate a NeoDesk-managed standalone runtime binary (such as `xenia_canary`) under
+/// `$XDG_DATA_HOME/neodesk/compat/runners/` or on `$PATH`.
+fn find_standalone_bin(dirs: &XdgDirs, bin: &str) -> Option<String> {
+    if binary_in_path(bin) {
+        return Some(bin.to_owned());
+    }
+    let runners = dirs.data_home.join(paths::APP_NAME).join("compat/runners");
+    for candidate in [runners.join("xenia").join(bin), runners.join(bin)] {
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// Resolve Windows-style case-mismatched or backslash-separated `FILE "..."` references inside a
+/// `.cue` sheet without ever touching the original file or read-only media.
+///
+/// If any referenced track file (e.g. `FILE "KAL-DW7A.BIN" BINARY` while the file on disk is
+/// `kal-dw7a.bin`) cannot be opened with exact casing on Linux, writes a clean shadow `resolved.cue`
+/// inside `$XDG_DATA_HOME/neodesk/compat/roms/<rom_id>/` pointing via exact absolute paths to the
+/// real sibling track files.
+fn resolve_cue_case_if_needed(dirs: &XdgDirs, rom_id: &str, cue_path: &Path) -> PathBuf {
+    if !cue_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cue")) {
+        return cue_path.to_path_buf();
+    }
+    let Some(parent) = cue_path.parent() else {
+        return cue_path.to_path_buf();
+    };
+    let Ok(raw) = fs::read_to_string(cue_path) else {
+        return cue_path.to_path_buf();
+    };
+
+    let mut needs_rewrite = false;
+    let mut rewritten = String::with_capacity(raw.len() + 256);
+
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.len() >= 5
+            && trimmed[..4].eq_ignore_ascii_case("FILE")
+            && let Some(first_q) = line.find('"')
+            && let Some(rel_end) = line[first_q + 1..].find('"')
+        {
+            let second_q = first_q + 1 + rel_end;
+            let raw_ref = &line[first_q + 1..second_q];
+            let norm_ref = raw_ref.replace('\\', "/");
+            let file_only = Path::new(&norm_ref).file_name().and_then(|n| n.to_str()).unwrap_or(&norm_ref);
+            let exact = parent.join(&norm_ref);
+            if exact.is_file() {
+                let _ = writeln!(rewritten, "{}\"{}\"{}", &line[..first_q], exact.display(), &line[second_q + 1..]);
+                if norm_ref != raw_ref {
+                    needs_rewrite = true;
+                }
+                continue;
+            }
+            if let Ok(entries) = fs::read_dir(parent)
+                && let Some(matched) = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(file_only)))
+            {
+                needs_rewrite = true;
+                let _ = writeln!(rewritten, "{}\"{}\"{}", &line[..first_q], matched.display(), &line[second_q + 1..]);
+                continue;
+            }
+        }
+        rewritten.push_str(line);
+        rewritten.push('\n');
+    }
+
+    if !needs_rewrite {
+        return cue_path.to_path_buf();
+    }
+    let dir = rom_data_dir(dirs, rom_id);
+    if fs::create_dir_all(&dir).is_ok() {
+        let shadow = dir.join("resolved.cue");
+        if fs::write(&shadow, rewritten).is_ok() {
+            return shadow;
+        }
+    }
+    cue_path.to_path_buf()
+}
+
+/// For PS3 disc folders (`PS3_DISC.SFB`), resolve to sibling `PS3_GAME/USRDIR/EBOOT.BIN` when present
+/// so RPCS3 boots straight into the game with `--no-gui`, and for `.cue` sheets resolve any
+/// Windows case-mismatched `.bin` references cleanly.
+fn effective_rom_target(dirs: &XdgDirs, settings: &RomSettings) -> PathBuf {
+    let rom_path = &settings.rom_path;
+    if settings.system == ConsoleSystem::PlayStation3
+        && rom_path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("PS3_DISC.SFB"))
+        && let Some(root) = rom_path.parent()
+    {
+        let eboot = root.join("PS3_GAME/USRDIR/EBOOT.BIN");
+        if eboot.is_file() {
+            return eboot;
+        }
+    }
+    resolve_cue_case_if_needed(dirs, &settings.rom_id, rom_path)
+}
+
+/// Directory to expose read-only to a Flatpak emulator sandbox (`--filesystem=<dir>:ro`).
+fn flatpak_rom_mount_dir(system: ConsoleSystem, rom_path: &Path) -> Option<PathBuf> {
+    if system == ConsoleSystem::PlayStation3 {
+        // Walk up to the PS3 game root directory so RPCS3 can read PS3_GAME/, PS3_DISC.SFB, and sibling files.
+        let fname = rom_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if fname.eq_ignore_ascii_case("EBOOT.BIN")
+            && let Some(root) = rom_path.parent().and_then(Path::parent).and_then(Path::parent)
+        {
+            return Some(root.to_path_buf());
+        }
+    }
+    rom_path.parent().map(Path::to_path_buf)
+}
+
+fn flatpak_engine_kind(fp_id: &str) -> &'static str {
+    match fp_id {
+        "net.pcsx2.PCSX2" => "pcsx2-flatpak",
+        "net.rpcs3.RPCS3" => "rpcs3-flatpak",
+        "app.ryujinx.Ryujinx" => "ryujinx-flatpak",
+        "dev.eden_emu.eden" => "eden-flatpak",
+        "org.duckstation.DuckStation" => "duckstation-flatpak",
+        "org.DolphinEmu.dolphin-emu" => "dolphin-flatpak",
+        "info.cemu.Cemu" => "cemu-flatpak",
+        "org.ppsspp.PPSSPP" => "ppsspp-flatpak",
+        "net.kuribo64.melonDS" => "melonds-flatpak",
+        "org.flycast.Flycast" => "flycast-flatpak",
+        "org.azahar_emu.Azahar" => "azahar-flatpak",
+        "app.xemu.xemu" => "xemu-flatpak",
+        _ => "flatpak",
+    }
+}
+
+fn build_flatpak_emulator_argv(fp_id: &str, settings: &RomSettings, target_path: &Path) -> Vec<String> {
+    let rom_str = target_path.to_string_lossy().into_owned();
+    let mut argv =
+        vec!["flatpak".to_owned(), "run".to_owned(), "--socket=wayland".to_owned(), "--socket=pulseaudio".to_owned()];
+    if let Ok(disp) = std::env::var("DISPLAY")
+        && !disp.is_empty()
+    {
+        argv.push("--socket=x11".to_owned());
+        argv.push(format!("--env=DISPLAY={disp}"));
+    } else if fp_id != "app.ryujinx.Ryujinx" {
+        argv.push("--nosocket=x11".to_owned());
+    }
+    // Support absolute WAYLAND_DISPLAY paths (e.g. nested/isolated test compositors) cleanly inside Flatpak.
+    if let Ok(wd) = std::env::var("WAYLAND_DISPLAY")
+        && wd.starts_with('/')
+    {
+        if let Some(parent) = Path::new(&wd).parent() {
+            argv.push(format!("--filesystem={}", parent.display()));
+        }
+        argv.push(format!("--env=WAYLAND_DISPLAY={wd}"));
+    }
+    if let Some(mount_dir) = flatpak_rom_mount_dir(settings.system, target_path) {
+        argv.push(format!("--filesystem={}:ro", mount_dir.display()));
+    }
+    match fp_id {
+        "net.pcsx2.PCSX2" => {
+            argv.push("--env=QT_QPA_PLATFORM=wayland".to_owned());
+            argv.push(fp_id.to_owned());
+            argv.push("-nogui".to_owned());
+            argv.push("-fastboot".to_owned());
+            if settings.fullscreen {
+                argv.push("-fullscreen".to_owned());
+            } else {
+                argv.push("-nofullscreen".to_owned());
+            }
+            argv.push("--".to_owned());
+            argv.push(rom_str);
+        }
+        "net.rpcs3.RPCS3" => {
+            argv.push("--env=QT_QPA_PLATFORM=wayland".to_owned());
+            argv.push(fp_id.to_owned());
+            argv.push("--no-gui".to_owned());
+            if settings.fullscreen {
+                argv.push("--fullscreen".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "app.ryujinx.Ryujinx" | "org.ppsspp.PPSSPP" => {
+            argv.push("--env=SDL_VIDEODRIVER=wayland".to_owned());
+            argv.push(fp_id.to_owned());
+            if settings.fullscreen {
+                argv.push("--fullscreen".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "org.duckstation.DuckStation" => {
+            argv.push("--env=QT_QPA_PLATFORM=wayland".to_owned());
+            argv.push(fp_id.to_owned());
+            argv.push("-batch".to_owned());
+            if settings.fullscreen {
+                argv.push("-fullscreen".to_owned());
+            }
+            argv.push("--".to_owned());
+            argv.push(rom_str);
+        }
+        "info.cemu.Cemu" => {
+            argv.push(fp_id.to_owned());
+            if settings.fullscreen {
+                argv.push("-f".to_owned());
+            }
+            argv.push("-g".to_owned());
+            argv.push(rom_str);
+        }
+        "org.DolphinEmu.dolphin-emu" => {
+            argv.push("--env=QT_QPA_PLATFORM=wayland".to_owned());
+            argv.push(fp_id.to_owned());
+            argv.push("-platform".to_owned());
+            argv.push("wayland".to_owned());
+            argv.push("-b".to_owned());
+            argv.push("-e".to_owned());
+            argv.push(rom_str);
+        }
+        _ => {
+            argv.push(fp_id.to_owned());
+            argv.push(rom_str);
+        }
+    }
+    argv
 }
 
 fn find_libretro_core(dirs: &XdgDirs, stem: &str) -> Option<PathBuf> {
@@ -1871,6 +2345,8 @@ pub fn render_libretro_core_options(settings: &RomSettings) -> String {
     let _ = writeln!(opts, "reicast_internal_resolution = \"{w43}x{h43}\"");
     let _ = writeln!(opts, "ppsspp_internal_resolution = \"{}x{}\"", 480 * u32::from(s), 272 * u32::from(s));
     let _ = writeln!(opts, "dolphin_efb_scale = \"x{s} ({} x {})\"", 640 * u32::from(s), 528 * u32::from(s));
+    let _ = writeln!(opts, "dolphin_renderer = \"Vulkan\"");
+    let _ = writeln!(opts, "dolphin_osd_enabled = \"disabled\"");
     opts
 }
 
@@ -1929,6 +2405,11 @@ pub fn render_retroarch_override_cfg(dirs: &XdgDirs, settings: &RomSettings, con
     let _ = writeln!(cfg, "fps_show = \"{}\"", settings.show_fps_overlay);
     let _ = writeln!(cfg, "menu_show_load_content_animation = \"false\"");
     let _ = writeln!(cfg, "notification_show_autoconfig = \"false\"");
+    let _ = writeln!(cfg, "notification_show_config_override_load = \"false\"");
+    let _ = writeln!(cfg, "notification_show_remap_load = \"false\"");
+    let _ = writeln!(cfg, "notification_show_patch_applied = \"false\"");
+    let _ = writeln!(cfg, "notification_show_cheats_applied = \"false\"");
+    let _ = writeln!(cfg, "config_save_on_exit = \"false\"");
     let _ = writeln!(
         cfg,
         "input_autodetect_enable = \"{}\"",
@@ -1997,7 +2478,18 @@ fn build_standalone_emulator_argv(bin: &str, settings: &RomSettings, rom_str: St
                 rom_str,
             ]);
         }
-        "pcsx2-qt" | "pcsx2" | "duckstation-qt" | "duckstation-nogui" => {
+        "pcsx2-qt" | "pcsx2" => {
+            argv.push("-nogui".to_owned());
+            argv.push("-fastboot".to_owned());
+            if settings.fullscreen {
+                argv.push("-fullscreen".to_owned());
+            } else {
+                argv.push("-nofullscreen".to_owned());
+            }
+            argv.push("--".to_owned());
+            argv.push(rom_str);
+        }
+        "duckstation-qt" | "duckstation-nogui" => {
             argv.push("-batch".to_owned());
             if settings.fullscreen {
                 argv.push("-fullscreen".to_owned());
@@ -2013,6 +2505,14 @@ fn build_standalone_emulator_argv(bin: &str, settings: &RomSettings, rom_str: St
         }
         "rpcs3" => {
             argv.push("--no-gui".to_owned());
+            if settings.fullscreen {
+                argv.push("--fullscreen".to_owned());
+            }
+            argv.push(rom_str);
+        }
+        "xenia" | "xenia_canary" => {
+            argv.push("--gpu=vulkan".to_owned());
+            argv.push(format!("--fullscreen={}", settings.fullscreen));
             argv.push(rom_str);
         }
         "PPSSPPSDL" | "PPSSPPQt" | "ppsspp" => {
@@ -2077,11 +2577,73 @@ fn build_standalone_emulator_argv(bin: &str, settings: &RomSettings, rom_str: St
 /// Returns a clear, user-friendly explanation if no compatible system runtime is installed yet.
 pub fn resolve_rom_runtime(dirs: &XdgDirs, settings: &RomSettings) -> Result<RomLaunchPlan, String> {
     let spec = system_spec(settings.system);
-    let rom_str = settings.rom_path.to_string_lossy().into_owned();
+    let target_path = effective_rom_target(dirs, settings);
+    let rom_str = target_path.to_string_lossy().into_owned();
 
-    // 1. Prefer RetroArch + matching libretro core when installed because it unlocks live
-    //    Slide-Down Option Menu controls (Save State, Load State, Pause, Reset, Fast Forward, Mute, Shader).
-    if binary_in_path("retroarch") {
+    // PS2 (PCSX2) and GameCube/Wii (upstream Dolphin when XWayland DISPLAY is available) deliver
+    // dramatically higher compatibility and faster boot via their standalone runtimes. When running
+    // pure Wayland without XWayland, GameCube/Wii use RetroArch's native Wayland `dolphin_libretro`.
+    let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    let prefer_standalone = settings.system == ConsoleSystem::PlayStation2
+        || (has_x11 && matches!(settings.system, ConsoleSystem::GameCube | ConsoleSystem::Wii));
+
+    if !prefer_standalone {
+        // 1. Prefer RetroArch + matching libretro core when installed because it unlocks live
+        //    Slide-Down Option Menu controls (Save State, Load State, Pause, Reset, Fast Forward, Mute, Shader).
+        if binary_in_path("retroarch") {
+            for core_stem in spec.libretro_cores {
+                if let Some(core_path) = find_libretro_core(dirs, core_stem) {
+                    let port = pick_ephemeral_udp_port();
+                    let dir = rom_data_dir(dirs, &settings.rom_id);
+                    let _ = fs::create_dir_all(&dir);
+                    let override_path = dir.join("runtime.cfg");
+                    let cfg_text = render_retroarch_override_cfg(dirs, settings, port);
+                    let _ = fs::write(&override_path, cfg_text);
+                    let mut argv = Vec::new();
+                    if settings.show_fps_overlay && binary_in_path("mangohud") {
+                        argv.push("mangohud".to_owned());
+                    }
+                    argv.extend([
+                        "retroarch".to_owned(),
+                        "-L".to_owned(),
+                        core_path.to_string_lossy().into_owned(),
+                        "--appendconfig".to_owned(),
+                        override_path.to_string_lossy().into_owned(),
+                        rom_str,
+                    ]);
+                    return Ok(RomLaunchPlan { argv, live_control_port: port, engine_kind: "retroarch" });
+                }
+            }
+        }
+    }
+
+    // 2. Native standalone Linux console runtimes (Dolphin, PCSX2, RPCS3, Xenia Canary, Cemu, DuckStation, mGBA, PPSSPP, etc.)
+    for bin in spec.standalone_bins {
+        if let Some(resolved) = find_standalone_bin(dirs, bin) {
+            let mut argv = build_standalone_emulator_argv(bin, settings, rom_str);
+            // Replace bare binary name with full managed path when launched from `$XDG_DATA_HOME/neodesk/compat/runners/`
+            if resolved != *bin
+                && let Some(slot) = argv.iter_mut().find(|arg| arg.as_str() == *bin)
+            {
+                *slot = resolved;
+            }
+            return Ok(RomLaunchPlan { argv, live_control_port: None, engine_kind: bin });
+        }
+    }
+
+    // 3. Flathub Flatpak runtime fallback (PCSX2, RPCS3, Ryujinx, Cemu, Azahar, DuckStation, xemu, ...)
+    if let Some(fp_id) = spec.flatpak_id
+        && flatpak_installed(dirs, fp_id)
+    {
+        return Ok(RomLaunchPlan {
+            argv: build_flatpak_emulator_argv(fp_id, settings, &target_path),
+            live_control_port: None,
+            engine_kind: flatpak_engine_kind(fp_id),
+        });
+    }
+
+    // 4. If `prefer_standalone` didn't find a standalone/Flatpak runtime, still fall back to libretro cores.
+    if prefer_standalone && binary_in_path("retroarch") {
         for core_stem in spec.libretro_cores {
             if let Some(core_path) = find_libretro_core(dirs, core_stem) {
                 let port = pick_ephemeral_udp_port();
@@ -2105,25 +2667,6 @@ pub fn resolve_rom_runtime(dirs: &XdgDirs, settings: &RomSettings) -> Result<Rom
                 return Ok(RomLaunchPlan { argv, live_control_port: port, engine_kind: "retroarch" });
             }
         }
-    }
-
-    // 2. Native standalone Linux console runtimes (Dolphin, PCSX2, RPCS3, Cemu, DuckStation, mGBA, PPSSPP, etc.)
-    for bin in spec.standalone_bins {
-        if binary_in_path(bin) {
-            let argv = build_standalone_emulator_argv(bin, settings, rom_str);
-            return Ok(RomLaunchPlan { argv, live_control_port: None, engine_kind: bin });
-        }
-    }
-
-    // 3. Flathub Flatpak runtime fallback
-    if let Some(fp_id) = spec.flatpak_id
-        && flatpak_installed(dirs, fp_id)
-    {
-        return Ok(RomLaunchPlan {
-            argv: vec!["flatpak".to_owned(), "run".to_owned(), fp_id.to_owned(), rom_str],
-            live_control_port: None,
-            engine_kind: "flatpak",
-        });
     }
 
     Err(format!(
@@ -2181,10 +2724,23 @@ mod tests {
         assert_eq!(gc_info.system, ConsoleSystem::GameCube);
         assert_eq!(gc_info.internal_title.as_deref(), Some("Super Smash Br"));
 
-        // PlayStation 2 .iso disambiguation
+        // PlayStation 2 .iso disambiguation (both BOOT2 string and real DVD ISO9660 + UDF BEA01/NSR02 bridge)
         let ps2 = inspect_rom_bytes("game.iso", b"header...BOOT2 = cdrom0:\\SLUS_200.62;1").expect("ps2");
         assert_eq!(ps2.system, ConsoleSystem::PlayStation2);
         assert_eq!(ps2.firmware_requirement, FirmwareRequirement::Required);
+
+        let ps2_udf = inspect_rom_bytes("disc.iso", b"\x01CD001\x01\x00PLAYSTATION...\x00BEA01\x01...\x00NSR02\x01")
+            .expect("ps2 udf");
+        assert_eq!(ps2_udf.system, ConsoleSystem::PlayStation2);
+
+        // PS3 unpacked folder EBOOT.BIN derives game folder title
+        let ps3 = inspect_rom_bytes("/games/Demons Souls/PS3_GAME/USRDIR/EBOOT.BIN", b"SCE\x00").expect("ps3");
+        assert_eq!(ps3.system, ConsoleSystem::PlayStation3);
+        assert_eq!(ps3.display_name, "Demons Souls");
+
+        // Xbox 360 XEX2 header
+        let x360 = inspect_rom_bytes("default.xex", b"XEX2\x00\x00\x00\x01").expect("x360");
+        assert_eq!(x360.system, ConsoleSystem::Xbox360);
 
         // Dreamcast .chd disambiguation
         let dc = inspect_rom_bytes("sonic.chd", b"MComprHD...SEGA SEGAKATANA...").expect("dreamcast");
@@ -2193,6 +2749,61 @@ mod tests {
 
         // Generic Linux OS ISO MUST NOT be misclassified as a console ROM
         assert!(inspect_rom_bytes("archlinux-2026.iso", b"CD001LINUX_BOOT").is_none());
+    }
+
+    #[test]
+    fn accepts_flexible_ps1_ps2_bios_and_switch_firmware_folder() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+
+        // PS1 SCPH7003.bin imports cleanly AND populates Beetle PSX HW aliases scph5501/5500/5502.bin
+        let ps1_bios = tmp.path().join("SCPH7003.bin");
+        fs::write(&ps1_bios, b"ps1-bios").expect("write ps1");
+        import_firmware_file(&dirs, ConsoleSystem::PlayStation1, &ps1_bios).expect("import ps1");
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::PlayStation1), FirmwareStatus::Ready);
+        assert!(dirs.config_home.join("retroarch/system/scph5501.bin").is_file());
+        assert!(dirs.config_home.join("retroarch/system/scph5500.bin").is_file());
+        assert!(dirs.config_home.join("retroarch/system/scph5502.bin").is_file());
+
+        // PS2 arbitrary region BIOS filename (e.g. SCPH-70004_BIOS_V12_PAL_200.BIN)
+        let ps2_bios = tmp.path().join("SCPH-70004_BIOS_V12_PAL_200.BIN");
+        fs::write(&ps2_bios, b"ps2-bios").expect("write ps2");
+        import_firmware_file(&dirs, ConsoleSystem::PlayStation2, &ps2_bios).expect("import ps2");
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::PlayStation2), FirmwareStatus::Ready);
+        assert!(dirs.home.join(".var/app/net.pcsx2.PCSX2/config/PCSX2/bios/SCPH-70004_BIOS_V12_PAL_200.BIN").is_file());
+
+        // Switch keys + firmware folder of .nca archives
+        let prod_keys = tmp.path().join("prod.keys");
+        fs::write(&prod_keys, b"master_key_00 = 00\n").expect("keys");
+        import_firmware_file(&dirs, ConsoleSystem::Switch, &prod_keys).expect("import keys");
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::Switch), FirmwareStatus::Ready);
+        assert!(dirs.home.join(".var/app/app.ryujinx.Ryujinx/config/Ryujinx/system/prod.keys").is_file());
+
+        let fw_dir = tmp.path().join("Firmware 17.0.0");
+        fs::create_dir_all(&fw_dir).expect("fw dir");
+        fs::write(fw_dir.join("0000000000000000.cnmt.nca"), b"nca").expect("nca");
+        let count = import_firmware_path(&dirs, ConsoleSystem::Switch, &fw_dir).expect("import nca dir");
+        assert_eq!(count, 1);
+        assert!(
+            dirs.home
+                .join(
+                    ".var/app/app.ryujinx.Ryujinx/config/Ryujinx/bis/system/Contents/registered/0000000000000000.nca/00"
+                )
+                .is_file()
+        );
+
+        // Windows-style uppercase .cue referencing lowercase .bin on Linux resolves via shadow .cue
+        let disc_dir = tmp.path().join("ps1-disc");
+        fs::create_dir_all(&disc_dir).expect("disc dir");
+        let lower_bin = disc_dir.join("game-track.bin");
+        fs::write(&lower_bin, b"track-bytes").expect("write bin");
+        let cue = disc_dir.join("game-track.cue");
+        fs::write(&cue, "FILE \"GAME-TRACK.BIN\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n")
+            .expect("write cue");
+        let resolved = resolve_cue_case_if_needed(&dirs, "ps1-game", &cue);
+        assert_ne!(resolved, cue);
+        let resolved_text = fs::read_to_string(&resolved).expect("read shadow cue");
+        assert!(resolved_text.contains(&lower_bin.display().to_string()));
     }
 
     #[test]
