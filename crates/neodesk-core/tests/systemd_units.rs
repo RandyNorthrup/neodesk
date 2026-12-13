@@ -128,3 +128,21 @@ fn systemd_analyze_accepts_every_packaged_unit() {
         assert!(output.status.success(), "{name}: systemd-analyze verify failed: {stderr}");
     }
 }
+
+#[test]
+fn greetd_silent_handoff_never_deadlocks_on_plymouth_quit_wait() {
+    let greetd_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/greetd");
+    let silent = parse_unit(&greetd_dir.join("greetd-silent.conf"));
+    assert!(
+        !get(&silent, "Unit", "After").contains("plymouth-quit-wait.service"),
+        "greetd-silent.conf must not wait on plymouth-quit-wait.service while conflicting with plymouth-quit.service"
+    );
+    assert_eq!(get(&silent, "Service", "Type"), "simple");
+    assert!(
+        get(&silent, "Service", "ExecStartPre").contains("plymouth quit --retain-splash"),
+        "greetd must retain the Plymouth splash frame until the Wayland greeter draws"
+    );
+
+    let pqw = parse_unit(&greetd_dir.join("plymouth-quit-wait-neodesk.conf"));
+    assert_eq!(get(&pqw, "Unit", "ConditionPathExists"), "!/etc/greetd/config.toml");
+}

@@ -144,8 +144,7 @@ configure_multilib_and_32bit() {
 		sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
 	fi
 	sudo pacman -S --noconfirm --needed \
-		lib32-vulkan-icd-loader lib32-mesa lib32-gnutls lib32-libpulse \
-		lib32-pipewire lib32-gst-plugins-base lib32-gst-plugins-good \
+		lib32-vulkan-icd-loader lib32-mesa lib32-gnutls lib32-libpulse lib32-pipewire \
 		dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
 }
 

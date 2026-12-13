@@ -34,10 +34,16 @@ trap 'rm -rf "$work"' EXIT
 profile="$work/profile"
 cp -a "$here" "$profile"
 mkdir -p "$profile/airootfs/etc/systemd/system/multi-user.target.wants" \
+	"$profile/airootfs/etc/systemd/system/greetd.service.d" \
+	"$profile/airootfs/etc/systemd/system/plymouth-quit-wait.service.d" \
 	"$profile/airootfs/home/live" \
 	"$profile/airootfs/root"
 ln -sf /usr/lib/systemd/system/greetd.service \
-	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/greetd.service"
+	"$profile/airootfs/etc/systemd/system/display-manager.service"
+cp "$root/data/greetd/greetd-silent.conf" \
+	"$profile/airootfs/etc/systemd/system/greetd.service.d/10-neodesk-silent.conf"
+cp "$root/data/greetd/plymouth-quit-wait-neodesk.conf" \
+	"$profile/airootfs/etc/systemd/system/plymouth-quit-wait.service.d/10-neodesk-greetd.conf"
 ln -sf /usr/lib/systemd/system/NetworkManager.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sf /usr/lib/systemd/system/seatd.service \

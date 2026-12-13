@@ -4,9 +4,9 @@
 vt = 1
 
 [initial_session]
-command = "env WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer"
+command = "env WLR_NO_HARDWARE_CURSORS=1 WLR_LIBINPUT_NO_DEVICES=1 /usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer"
 user = "live"
 
 [default_session]
-command = "env WLR_NO_HARDWARE_CURSORS=1 /usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer"
+command = "env WLR_NO_HARDWARE_CURSORS=1 WLR_LIBINPUT_NO_DEVICES=1 /usr/bin/cage -s -- /usr/bin/sudo -E /usr/bin/neodesk-installer"
 user = "live"

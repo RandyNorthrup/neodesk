@@ -44,8 +44,6 @@ lib32-nvidia-utils
 lib32-gnutls
 lib32-libpulse
 lib32-pipewire
-lib32-gst-plugins-base
-lib32-gst-plugins-good
 steam
 lutris
 wine-mono

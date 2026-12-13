@@ -515,7 +515,7 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
         fs::copy(&installed_greeter, greetd_dir.join("config.toml"))
             .map_err(|err| format!("install greetd config: {err}"))?;
     }
-    // Install greetd silent handoff drop-in (holds Plymouth splash seamlessly until neodesk-greeter draws, zero VT text).
+    // Install greetd silent handoff drop-ins (holds Plymouth splash seamlessly until neodesk-greeter draws, zero VT text).
     let greetd_dropin_src = root.join("usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf");
     if !greetd_dropin_src.is_file() {
         let dropin_dir = root.join("etc/systemd/system/greetd.service.d");
@@ -524,11 +524,11 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
             dropin_dir.join("10-neodesk-silent.conf"),
             "[Unit]\n\
              Conflicts=getty@tty1.service plymouth-quit.service\n\
-             After=systemd-user-sessions.service plymouth-start.service plymouth-quit-wait.service\n\
+             After=systemd-user-sessions.service plymouth-start.service\n\
              OnFailure=plymouth-quit.service\n\
              \n\
              [Service]\n\
-             Type=idle\n\
+             Type=simple\n\
              StandardInput=tty\n\
              StandardOutput=null\n\
              StandardError=null\n\
@@ -538,6 +538,17 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
              ExecStartPre=-/usr/bin/plymouth quit --retain-splash\n",
         )
         .map_err(|err| format!("write 10-neodesk-silent.conf: {err}"))?;
+    }
+    let pqw_dropin_src = root.join("usr/lib/systemd/system/plymouth-quit-wait.service.d/10-neodesk-greetd.conf");
+    if !pqw_dropin_src.is_file() {
+        let pqw_dir = root.join("etc/systemd/system/plymouth-quit-wait.service.d");
+        fs::create_dir_all(&pqw_dir).map_err(|err| format!("mkdir plymouth-quit-wait.service.d: {err}"))?;
+        fs::write(
+            pqw_dir.join("10-neodesk-greetd.conf"),
+            "[Unit]\n\
+             ConditionPathExists=!/etc/greetd/config.toml\n",
+        )
+        .map_err(|err| format!("write 10-neodesk-greetd.conf: {err}"))?;
     }
     // Configure PAM for greetd with optional NeoDesk PIN + Touch ID + automatic gnome-keyring unlock.
     let pam_dir = root.join("etc/pam.d");

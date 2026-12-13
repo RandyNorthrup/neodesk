@@ -71,6 +71,7 @@ package() {
 	install -Dm644 data/greetd/config.toml "$pkgdir/usr/share/neodesk/greetd.toml"
 	install -Dm644 data/greetd/greeter.toml "$pkgdir/etc/neodesk/greeter.toml"
 	install -Dm644 data/greetd/greetd-silent.conf "$pkgdir/usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf"
+	install -Dm644 data/greetd/plymouth-quit-wait-neodesk.conf "$pkgdir/usr/lib/systemd/system/plymouth-quit-wait.service.d/10-neodesk-greetd.conf"
 	# Built-in 4K per-theme NeoDesk Arc Burst Eclipse wallpapers (auto-switch with theme unless a custom wallpaper is set).
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/wallpapers" data/wallpapers/neodesk-*.png data/wallpapers/neodesk-*.svg
