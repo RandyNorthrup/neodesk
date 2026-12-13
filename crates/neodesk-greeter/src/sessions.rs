@@ -108,7 +108,7 @@ pub fn discover_system_sessions() -> Vec<SessionEntry> {
     if found.is_empty() {
         vec![SessionEntry {
             name: "NeoDesk".to_owned(),
-            cmd: vec!["neodesk-comp".to_owned(), "--auto".to_owned()],
+            cmd: vec!["/usr/bin/neodesk-comp".to_owned(), "--auto".to_owned(), "--quiet".to_owned()],
             desktop_name: "neodesk".to_owned(),
         }]
     } else {

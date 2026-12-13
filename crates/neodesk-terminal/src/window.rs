@@ -3,31 +3,42 @@
 
 //! Frosted-glass multi-tab GTK 4 Terminal window (`neodesk-terminal`).
 //!
-//! Renders crisp monospace text directly with `pangocairo`, streams PTY output asynchronously (zero idle polling),
-//! and synchronizes colours with the active NeoDesk theme.
+//! Renders crisp monospace text with run-batched `pangocairo`, draws the active NeoDesk theme wallpaper
+//! watermark seamlessly behind text (automatically switching live when `config.toml` changes theme or wallpaper),
+//! streams PTY output asynchronously (zero idle polling), and provides full daily-driver terminal UX: mouse
+//! selection, SGR mouse forwarding, URL `Ctrl+Click`, inline scrollback search (`Ctrl+Shift+F`), right-click
+//! context menu, CWD-inheriting tabs, bracketed paste, focus events, and drag-and-drop path insertion.
 
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use gtk::prelude::*;
-use gtk::{gdk, glib, pango};
+use gtk::{gdk, gio, glib, pango};
 use neodesk_core::appmenu::{AppMenuRegistration, MenuEntry, MenuSection};
-use neodesk_core::theme::{model as theme_model, recolour};
+use neodesk_core::theme::{self, model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
 use crate::pty::PtySession;
-use crate::screen::{Color, Screen};
+use crate::screen::{Color, CursorStyle, GridPos, MouseMode, Screen, SearchHit};
 
-const DEFAULT_WIDTH: i32 = 880;
-const DEFAULT_HEIGHT: i32 = 560;
+const DEFAULT_WIDTH: i32 = 960;
+const DEFAULT_HEIGHT: i32 = 620;
 const DEFAULT_FONT_PT: i32 = 11;
 const MIN_FONT_PT: i32 = 8;
 const MAX_FONT_PT: i32 = 24;
 const PAD_PX: f64 = 10.0;
+const WALLPAPER_MAX_DIM: i32 = 1280;
+const BUILTIN_WATERMARK_ALPHA: f64 = 0.42;
+const CUSTOM_WALLPAPER_ALPHA: f64 = 0.22;
+const CONFIG_DEBOUNCE_MS: u64 = 120;
+const SYNC_OUTPUT_FALLBACK_MS: u64 = 32;
+const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 const CSS: &str = r"
-window.neodesk-terminal { background: rgba(14, 9, 11, 0.94); color: #f0d4cf; }
+window.neodesk-terminal { background: #0d0809; color: #f0d4cf; }
 window.neodesk-terminal headerbar {
   background: linear-gradient(170deg, #2b1a1e 0%, #160d10 100%);
   color: #f0d4cf;
@@ -49,24 +60,80 @@ window.neodesk-terminal notebook header {
   background: #170e11;
   border-bottom: 1px solid rgba(183, 110, 121, 0.22);
 }
-window.neodesk-terminal notebook tab { padding: 4px 10px; color: rgba(224, 191, 184, 0.72); }
-window.neodesk-terminal notebook tab:checked { color: #f8ebe8; border-bottom: 2px solid #b76e79; }
+window.neodesk-terminal notebook tab {
+  padding: 4px 10px;
+  color: rgba(224, 191, 184, 0.72);
+  border: none;
+  box-shadow: none;
+}
+window.neodesk-terminal notebook tab:checked {
+  color: #f8ebe8;
+  border: none;
+  box-shadow: inset 0 -2px #b76e79;
+}
+window.neodesk-terminal .term-search-bar {
+  background: rgba(26, 16, 19, 0.96);
+  border-bottom: 1px solid rgba(183, 110, 121, 0.30);
+  padding: 6px 10px;
+}
+window.neodesk-terminal .term-search-bar entry {
+  background: rgba(13, 8, 9, 0.92);
+  color: #f6e4e0;
+  border: 1px solid rgba(183, 110, 121, 0.40);
+  border-radius: 7px;
+  padding: 3px 8px;
+  min-height: 26px;
+}
+window.neodesk-terminal .term-search-bar button {
+  background: transparent;
+  color: #e0bfb8;
+  border-radius: 6px;
+  padding: 2px 8px;
+  min-height: 26px;
+}
+window.neodesk-terminal .term-search-bar button:hover { background: rgba(224, 191, 184, 0.14); }
+window.neodesk-terminal .term-search-count {
+  color: rgba(224, 191, 184, 0.75);
+  font-size: 12px;
+  min-width: 54px;
+}
+popover.term-context-menu > contents {
+  background: rgba(24, 14, 17, 0.96);
+  border: 1px solid rgba(183, 110, 121, 0.35);
+  border-radius: 10px;
+  padding: 4px;
+}
+popover.term-context-menu button {
+  background: transparent;
+  color: #f0d4cf;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 12px;
+}
+popover.term-context-menu button:hover { background: rgba(183, 110, 121, 0.24); }
 ";
 
-/// Install the recoloured NeoDesk Terminal stylesheet on `display`.
-pub fn install_style(display: &gdk::Display) {
-    let theme_name = paths::resolve()
+fn load_config() -> config::Config {
+    paths::resolve().ok().and_then(|dirs| config::load(&dirs.config_file()).ok()).unwrap_or_default()
+}
+
+fn recoloured_css(theme_name: &str) -> String {
+    theme_model::builtin(theme_name)
         .ok()
-        .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    let styled = theme_model::builtin(&theme_name)
-        .ok()
-        .and_then(|theme| recolour::recolour(CSS, &theme).ok())
-        .unwrap_or_else(|| CSS.to_owned());
+        .and_then(|t| recolour::recolour(CSS, &t).ok())
+        .unwrap_or_else(|| CSS.to_owned())
+}
+
+/// Install the recoloured NeoDesk Terminal stylesheet on `display` and return its [`gtk::CssProvider`] for live
+/// theme updates.
+#[must_use]
+pub fn install_style(display: &gdk::Display) -> gtk::CssProvider {
+    let cfg = load_config();
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&styled);
+    provider.load_from_string(&recoloured_css(&cfg.appearance.theme));
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     gtk::Settings::for_display(display).set_gtk_interface_color_scheme(gtk::InterfaceColorScheme::Dark);
+    provider
 }
 
 #[derive(Clone, Copy)]
@@ -74,22 +141,138 @@ struct ThemePalette {
     bg: (f64, f64, f64),
     fg: (f64, f64, f64),
     accent: (f64, f64, f64),
+    bg_rgb: Color,
+    fg_rgb: Color,
 }
 
-fn active_palette() -> ThemePalette {
-    let theme_name = paths::resolve()
-        .ok()
-        .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| config::Config::default().appearance.theme, |cfg| cfg.appearance.theme);
-    if let Ok(t) = theme_model::builtin(&theme_name) {
+impl ThemePalette {
+    fn from_theme_name(theme_name: &str) -> Self {
         let f = |c: u8| f64::from(c) / 255.0;
-        return ThemePalette {
-            bg: (f(t.deep.r) * 0.55, f(t.deep.g) * 0.55, f(t.deep.b) * 0.55),
-            fg: (f(t.light.r), f(t.light.g), f(t.light.b)),
-            accent: (f(t.accent.r), f(t.accent.g), f(t.accent.b)),
-        };
+        if let Ok(t) = theme_model::builtin(theme_name) {
+            let text = t.light.mix(t.hi, 0.35);
+            return Self {
+                bg: (f(t.bg.r), f(t.bg.g), f(t.bg.b)),
+                fg: (f(text.r), f(text.g), f(text.b)),
+                accent: (f(t.accent.r), f(t.accent.g), f(t.accent.b)),
+                bg_rgb: Color::new(t.bg.r, t.bg.g, t.bg.b),
+                fg_rgb: Color::new(text.r, text.g, text.b),
+            };
+        }
+        Self {
+            bg: (13.0 / 255.0, 8.0 / 255.0, 9.0 / 255.0),
+            fg: (232.0 / 255.0, 204.0 / 255.0, 198.0 / 255.0),
+            accent: (183.0 / 255.0, 110.0 / 255.0, 121.0 / 255.0),
+            bg_rgb: Color::new(13, 8, 9),
+            fg_rgb: Color::new(232, 204, 198),
+        }
     }
-    ThemePalette { bg: (0.06, 0.035, 0.045), fg: (0.94, 0.85, 0.82), accent: (0.72, 0.43, 0.47) }
+}
+
+struct Backdrop {
+    path: PathBuf,
+    surface: cairo::ImageSurface,
+    width: i32,
+    height: i32,
+    is_builtin: bool,
+}
+
+struct ThemeVisuals {
+    theme_name: String,
+    palette: ThemePalette,
+    backdrop: Option<Backdrop>,
+}
+
+impl ThemeVisuals {
+    fn from_config(cfg: &config::Config) -> Self {
+        let palette = ThemePalette::from_theme_name(&cfg.appearance.theme);
+        let backdrop = resolve_terminal_wallpaper(cfg).and_then(|(path, is_builtin)| load_backdrop(&path, is_builtin));
+        Self { theme_name: cfg.appearance.theme.clone(), palette, backdrop }
+    }
+
+    fn refresh_from_config(&mut self, cfg: &config::Config) -> bool {
+        let next_wp = resolve_terminal_wallpaper(cfg);
+        let same_theme = self.theme_name == cfg.appearance.theme;
+        let same_wp = match (&self.backdrop, &next_wp) {
+            (Some(cur), Some((p, builtin))) => cur.path == *p && cur.is_builtin == *builtin,
+            (None, None) => true,
+            _ => false,
+        };
+        if same_theme && same_wp {
+            return false;
+        }
+        self.theme_name.clone_from(&cfg.appearance.theme);
+        self.palette = ThemePalette::from_theme_name(&cfg.appearance.theme);
+        if !same_wp {
+            self.backdrop = next_wp.and_then(|(path, is_builtin)| load_backdrop(&path, is_builtin));
+        }
+        true
+    }
+}
+
+fn is_static_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| IMAGE_SUFFIXES.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+fn resolve_terminal_wallpaper(cfg: &config::Config) -> Option<(PathBuf, bool)> {
+    let raw = cfg.wallpaper.image.trim();
+    if cfg.wallpaper.mode != "colour"
+        && !raw.is_empty()
+        && let Ok(dirs) = paths::resolve()
+        && let Ok(custom) = config::expand_home(raw, &dirs.home)
+        && custom.is_file()
+        && is_static_image(&custom)
+        && !theme::is_builtin_theme_wallpaper(&custom)
+    {
+        return Some((custom, false));
+    }
+    theme::builtin_wallpaper_path(&cfg.appearance.theme).map(|p| (p, true))
+}
+
+fn load_backdrop(path: &Path, is_builtin: bool) -> Option<Backdrop> {
+    let pixbuf = gdk_pixbuf::Pixbuf::from_file_at_scale(path, WALLPAPER_MAX_DIM, WALLPAPER_MAX_DIM, true).ok()?;
+    let width = pixbuf.width();
+    let height = pixbuf.height();
+    let n_ch = usize::try_from(pixbuf.n_channels()).ok()?;
+    if width <= 0 || height <= 0 || (n_ch != 3 && n_ch != 4) {
+        return None;
+    }
+    let src_stride = usize::try_from(pixbuf.rowstride()).ok()?;
+    let src_bytes = pixbuf.read_pixel_bytes();
+    let src: &[u8] = &src_bytes;
+
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).ok()?;
+    let dst_stride = usize::try_from(surface.stride()).ok()?;
+    let w_us = usize::try_from(width).ok()?;
+    let h_us = usize::try_from(height).ok()?;
+    {
+        let mut dst = surface.data().ok()?;
+        for y in 0..h_us {
+            let src_row = y * src_stride;
+            let dst_row = y * dst_stride;
+            for x in 0..w_us {
+                let si = src_row + x * n_ch;
+                let di = dst_row + x * 4;
+                if si + n_ch > src.len() || di + 4 > dst.len() {
+                    break;
+                }
+                let r = src[si];
+                let g = src[si + 1];
+                let b = src[si + 2];
+                let a = if n_ch == 4 { src[si + 3] } else { 255 };
+                let (pr, pg, pb) = if a == 255 {
+                    (u32::from(r), u32::from(g), u32::from(b))
+                } else {
+                    let au = u32::from(a);
+                    ((u32::from(r) * au + 127) / 255, (u32::from(g) * au + 127) / 255, (u32::from(b) * au + 127) / 255)
+                };
+                let argb = (u32::from(a) << 24) | (pr << 16) | (pg << 8) | pb;
+                dst[di..di + 4].copy_from_slice(&argb.to_ne_bytes());
+            }
+        }
+    }
+    Some(Backdrop { path: path.to_path_buf(), surface, width, height, is_builtin })
 }
 
 struct TermTab {
@@ -98,6 +281,15 @@ struct TermTab {
     screen: RefCell<Screen>,
     pty: RefCell<Option<PtySession>>,
     cell_size: Cell<(f64, f64)>,
+    selection: Cell<Option<(GridPos, GridPos)>>,
+    dragging: Cell<bool>,
+    drag_moved: Cell<bool>,
+    search_hits: RefCell<Vec<SearchHit>>,
+    search_idx: Cell<usize>,
+    last_mouse_cell: Cell<(usize, usize)>,
+    mouse_button_down: Cell<Option<u8>>,
+    sync_timer: RefCell<Option<glib::SourceId>>,
+    context_menu: RefCell<Option<gtk::Popover>>,
 }
 
 const TERM_MENU_PATH: &str = "/org/neodesk/Terminal/Menu";
@@ -119,6 +311,8 @@ const TERM_MENU: &[MenuSection] = &[
         items: &[
             MenuEntry::Action { id: 201, label: "Copy", shortcut: Some(&["Control", "Shift", "c"]) },
             MenuEntry::Action { id: 202, label: "Paste", shortcut: Some(&["Control", "Shift", "v"]) },
+            MenuEntry::Action { id: 203, label: "Find…", shortcut: Some(&["Control", "Shift", "f"]) },
+            MenuEntry::Action { id: 204, label: "Clear Scrollback", shortcut: Some(&["Control", "Shift", "k"]) },
         ],
     },
     MenuSection {
@@ -136,17 +330,29 @@ const TERM_MENU: &[MenuSection] = &[
 pub struct TerminalWindow {
     window: gtk::ApplicationWindow,
     notebook: gtk::Notebook,
+    search_revealer: gtk::Revealer,
+    search_entry: gtk::Entry,
+    search_count: gtk::Label,
     tabs: RefCell<Vec<Rc<TermTab>>>,
     font_pt: Cell<i32>,
-    palette: ThemePalette,
+    visuals: Rc<RefCell<ThemeVisuals>>,
+    css_provider: Option<gtk::CssProvider>,
     command: Option<Vec<String>>,
+    initial_cwd: Option<PathBuf>,
     menu_reg: RefCell<Option<AppMenuRegistration>>,
+    config_monitor: RefCell<Option<gio::FileMonitor>>,
+    reload_timer: Cell<Option<glib::SourceId>>,
 }
 
 impl TerminalWindow {
-    /// Open a frosted-glass terminal window (optionally running `command` instead of `$SHELL`).
+    /// Open a frosted-glass terminal window (optionally running `command` inside `initial_cwd`).
     #[must_use]
-    pub fn open(app: &gtk::Application, command: Option<Vec<String>>) -> Rc<Self> {
+    pub fn open(
+        app: &gtk::Application,
+        css_provider: Option<gtk::CssProvider>,
+        command: Option<Vec<String>>,
+        initial_cwd: Option<PathBuf>,
+    ) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("NeoDesk Terminal")
@@ -161,56 +367,150 @@ impl TerminalWindow {
         new_tab.update_property(&[gtk::accessible::Property::Label("New Terminal Tab")]);
         header.pack_start(&new_tab);
 
-        let copy_btn = gtk::Button::builder()
-            .icon_name("edit-copy-symbolic")
-            .tooltip_text("Copy Visible Text (Ctrl+Shift+C)")
-            .build();
-        copy_btn.update_property(&[gtk::accessible::Property::Label("Copy Output")]);
+        let search_btn =
+            gtk::Button::builder().icon_name("edit-find-symbolic").tooltip_text("Find (Ctrl+Shift+F)").build();
+        search_btn.update_property(&[gtk::accessible::Property::Label("Find in Terminal")]);
+        let copy_btn =
+            gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy (Ctrl+Shift+C)").build();
+        copy_btn.update_property(&[gtk::accessible::Property::Label("Copy")]);
         let paste_btn =
             gtk::Button::builder().icon_name("edit-paste-symbolic").tooltip_text("Paste (Ctrl+Shift+V)").build();
         paste_btn.update_property(&[gtk::accessible::Property::Label("Paste")]);
         header.pack_end(&paste_btn);
         header.pack_end(&copy_btn);
+        header.pack_end(&search_btn);
         window.set_titlebar(Some(&header));
 
+        let (search_revealer, search_entry, search_count, search_prev, search_next, search_close) = build_search_bar();
         let notebook = gtk::Notebook::builder().scrollable(true).hexpand(true).vexpand(true).build();
-        window.set_child(Some(&notebook));
+
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&search_revealer);
+        root.append(&notebook);
+        window.set_child(Some(&root));
+
+        let cfg = load_config();
+        let visuals = Rc::new(RefCell::new(ThemeVisuals::from_config(&cfg)));
 
         let this = Rc::new(Self {
             window,
             notebook,
+            search_revealer,
+            search_entry,
+            search_count,
             tabs: RefCell::new(Vec::new()),
             font_pt: Cell::new(DEFAULT_FONT_PT),
-            palette: active_palette(),
+            visuals,
+            css_provider,
             command,
+            initial_cwd,
             menu_reg: RefCell::default(),
+            config_monitor: RefCell::default(),
+            reload_timer: Cell::new(None),
         });
 
-        this.wire(&new_tab, &copy_btn, &paste_btn);
+        this.wire(&new_tab, &search_btn, &copy_btn, &paste_btn, &search_prev, &search_next, &search_close);
         this.wire_app_menu();
-        this.add_tab();
+        this.watch_theme_config();
+        this.add_tab_with_command(true);
         this.window.present();
         neodesk_core::memory::settle();
         this
     }
 
-    fn wire(self: &Rc<Self>, new_tab: &gtk::Button, copy_btn: &gtk::Button, paste_btn: &gtk::Button) {
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // connects header, search bar, notebook, focus, and keys
+    fn wire(
+        self: &Rc<Self>,
+        new_tab: &gtk::Button,
+        search_btn: &gtk::Button,
+        copy_btn: &gtk::Button,
+        paste_btn: &gtk::Button,
+        search_prev: &gtk::Button,
+        search_next: &gtk::Button,
+        search_close: &gtk::Button,
+    ) {
         let w = Rc::downgrade(self);
         new_tab.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
-                this.add_tab();
+                this.add_tab_with_command(false);
+            }
+        });
+        let w = Rc::downgrade(self);
+        search_btn.connect_clicked(move |_| {
+            if let Some(this) = w.upgrade() {
+                this.open_search();
             }
         });
         let w = Rc::downgrade(self);
         copy_btn.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
-                this.copy_visible();
+                this.copy_selection_or_visible();
             }
         });
         let w = Rc::downgrade(self);
         paste_btn.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
-                this.paste_clipboard();
+                this.paste_clipboard(false);
+            }
+        });
+
+        let w = Rc::downgrade(self);
+        self.search_entry.connect_changed(move |_| {
+            if let Some(this) = w.upgrade() {
+                this.run_search(false);
+            }
+        });
+        let w = Rc::downgrade(self);
+        self.search_entry.connect_activate(move |_| {
+            if let Some(this) = w.upgrade() {
+                this.step_search(1);
+            }
+        });
+        let w = Rc::downgrade(self);
+        search_prev.connect_clicked(move |_| {
+            if let Some(this) = w.upgrade() {
+                this.step_search(-1);
+            }
+        });
+        let w = Rc::downgrade(self);
+        search_next.connect_clicked(move |_| {
+            if let Some(this) = w.upgrade() {
+                this.step_search(1);
+            }
+        });
+        let w = Rc::downgrade(self);
+        search_close.connect_clicked(move |_| {
+            if let Some(this) = w.upgrade() {
+                this.close_search();
+            }
+        });
+
+        let w = Rc::downgrade(self);
+        self.notebook.connect_switch_page(move |_, _, idx| {
+            if let Some(this) = w.upgrade()
+                && let Ok(i) = usize::try_from(idx)
+                && let Some(tab) = this.tabs.borrow().get(i).cloned()
+            {
+                let title = tab.screen.borrow().title.clone();
+                this.window.set_title(Some(&title));
+                tab.area.grab_focus();
+                if this.search_revealer.reveals_child() {
+                    this.run_search(false);
+                }
+            }
+        });
+
+        // Window focus reporting (`CSI ? 1004 h`).
+        let w = Rc::downgrade(self);
+        self.window.connect_is_active_notify(move |win| {
+            let Some(this) = w.upgrade() else { return };
+            let active = win.is_active();
+            if let Some(tab) = this.current_tab() {
+                let want = tab.screen.borrow().focus_reporting;
+                if want && let Some(pty) = tab.pty.borrow().as_ref() {
+                    pty.write_bytes(if active { b"\x1b[I" } else { b"\x1b[O" });
+                }
+                tab.area.queue_draw();
             }
         });
 
@@ -225,7 +525,17 @@ impl TerminalWindow {
 
         let keep = Rc::clone(self);
         self.window.connect_close_request(move |_| {
+            if let Some(id) = keep.reload_timer.take() {
+                id.remove();
+            }
+            keep.config_monitor.borrow_mut().take();
             for tab in keep.tabs.borrow().iter() {
+                if let Some(id) = tab.sync_timer.borrow_mut().take() {
+                    id.remove();
+                }
+                if let Some(pop) = tab.context_menu.borrow_mut().take() {
+                    pop.unparent();
+                }
                 if let Some(pty) = tab.pty.borrow_mut().take() {
                     pty.close();
                 }
@@ -234,6 +544,53 @@ impl TerminalWindow {
             keep.menu_reg.borrow_mut().take();
             glib::Propagation::Proceed
         });
+    }
+
+    fn watch_theme_config(self: &Rc<Self>) {
+        let Ok(dirs) = paths::resolve() else { return };
+        let config_dir = dirs.config_file().parent().map_or_else(|| dirs.config_home.clone(), Path::to_path_buf);
+        let _ = std::fs::create_dir_all(&config_dir);
+        let gdir = gio::File::for_path(&config_dir);
+        let Ok(monitor) = gdir.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) else {
+            return;
+        };
+        let w = Rc::downgrade(self);
+        monitor.connect_changed(move |_, file, other, _| {
+            let touches_config = file.basename().is_some_and(|n| n.as_os_str() == "config.toml")
+                || other.is_some_and(|f| f.basename().is_some_and(|n| n.as_os_str() == "config.toml"));
+            if !touches_config {
+                return;
+            }
+            let Some(this) = w.upgrade() else { return };
+            if let Some(old) = this.reload_timer.take() {
+                old.remove();
+            }
+            let w2 = Rc::downgrade(&this);
+            let id = glib::timeout_add_local_once(Duration::from_millis(CONFIG_DEBOUNCE_MS), move || {
+                if let Some(this) = w2.upgrade() {
+                    this.reload_timer.set(None);
+                    this.reload_theme_visuals();
+                }
+            });
+            this.reload_timer.set(Some(id));
+        });
+        self.config_monitor.replace(Some(monitor));
+    }
+
+    fn reload_theme_visuals(&self) {
+        let cfg = load_config();
+        let changed = self.visuals.borrow_mut().refresh_from_config(&cfg);
+        if !changed {
+            return;
+        }
+        if let Some(provider) = self.css_provider.as_ref() {
+            provider.load_from_string(&recoloured_css(&cfg.appearance.theme));
+        }
+        let pal = self.visuals.borrow().palette;
+        for tab in self.tabs.borrow().iter() {
+            tab.screen.borrow_mut().set_default_colors(pal.fg_rgb, pal.bg_rgb);
+            tab.area.queue_draw();
+        }
     }
 
     fn wire_app_menu(self: &Rc<Self>) {
@@ -245,27 +602,20 @@ impl TerminalWindow {
             Rc::new(move |id| {
                 let Some(this) = weak.upgrade() else { return };
                 match id {
-                    101 => this.add_tab(),
+                    101 => this.add_tab_with_command(false),
                     102 => {
                         if let Some(tab) = this.current_tab() {
                             this.close_tab(&tab.area);
                         }
                     }
                     104 => this.window.close(),
-                    201 => this.copy_visible(),
-                    202 => this.paste_clipboard(),
-                    301 => {
-                        this.font_pt.set((this.font_pt.get() + 1).min(MAX_FONT_PT));
-                        this.redraw_all();
-                    }
-                    302 => {
-                        this.font_pt.set((this.font_pt.get() - 1).max(MIN_FONT_PT));
-                        this.redraw_all();
-                    }
-                    303 => {
-                        this.font_pt.set(DEFAULT_FONT_PT);
-                        this.redraw_all();
-                    }
+                    201 => this.copy_selection_or_visible(),
+                    202 => this.paste_clipboard(false),
+                    203 => this.open_search(),
+                    204 => this.clear_current_scrollback(),
+                    301 => this.adjust_zoom(1),
+                    302 => this.adjust_zoom(-1),
+                    303 => this.reset_zoom(),
                     _ => {}
                 }
             }),
@@ -278,7 +628,8 @@ impl TerminalWindow {
         self.tabs.borrow().get(idx).cloned()
     }
 
-    fn add_tab(self: &Rc<Self>) {
+    #[allow(clippy::too_many_lines)] // tab widget creation + async PTY stream wiring
+    fn add_tab_with_command(self: &Rc<Self>, use_startup_command: bool) {
         let area = gtk::DrawingArea::builder()
             .hexpand(true)
             .vexpand(true)
@@ -294,19 +645,32 @@ impl TerminalWindow {
         tab_box.append(&tab_label);
         tab_box.append(&close_btn);
 
+        let pal = self.visuals.borrow().palette;
+        let mut initial_screen = Screen::new(80, 24);
+        initial_screen.set_default_colors(pal.fg_rgb, pal.bg_rgb);
+
         let tab = Rc::new(TermTab {
             area: area.clone(),
             tab_label: tab_label.clone(),
-            screen: RefCell::new(Screen::new(80, 24)),
+            screen: RefCell::new(initial_screen),
             pty: RefCell::new(None),
             cell_size: Cell::new((8.5, 17.0)),
+            selection: Cell::new(None),
+            dragging: Cell::new(false),
+            drag_moved: Cell::new(false),
+            search_hits: RefCell::new(Vec::new()),
+            search_idx: Cell::new(0),
+            last_mouse_cell: Cell::new((0, 0)),
+            mouse_button_down: Cell::new(None),
+            sync_timer: RefCell::new(None),
+            context_menu: RefCell::new(None),
         });
 
-        let palette = self.palette;
+        let visuals = Rc::clone(&self.visuals);
         let font_pt_ref = self.font_pt.clone();
         let tab_draw = Rc::clone(&tab);
         area.set_draw_func(move |area, cr, width, height| {
-            draw_terminal(area, cr, width, height, &tab_draw, palette, font_pt_ref.get());
+            draw_terminal(area, cr, width, height, &tab_draw, &visuals.borrow(), font_pt_ref.get());
         });
 
         let tab_resize = Rc::clone(&tab);
@@ -314,15 +678,8 @@ impl TerminalWindow {
             resize_tab_grid(&tab_resize, w, h);
         });
 
-        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let tab_scroll = Rc::clone(&tab);
-        scroll.connect_scroll(move |_, _, dy| {
-            let lines = if dy < 0.0 { 3_isize } else { -3_isize };
-            tab_scroll.screen.borrow_mut().scroll_by(lines);
-            tab_scroll.area.queue_draw();
-            glib::Propagation::Stop
-        });
-        area.add_controller(scroll);
+        self.wire_tab_pointer(&tab);
+        wire_tab_drop_target(&tab);
 
         let w = Rc::downgrade(self);
         let area_ref = area.clone();
@@ -332,7 +689,16 @@ impl TerminalWindow {
             }
         });
 
-        match PtySession::spawn(80, 24, self.command.as_deref()) {
+        let inherited_cwd = if use_startup_command {
+            self.initial_cwd.clone()
+        } else {
+            self.current_tab()
+                .and_then(|t| t.pty.borrow().as_ref().and_then(PtySession::current_cwd))
+                .or_else(|| self.initial_cwd.clone())
+        };
+        let cmd_slice = if use_startup_command { self.command.as_deref() } else { None };
+
+        match PtySession::spawn(80, 24, cmd_slice, inherited_cwd.as_deref()) {
             Ok((pty, mut rx)) => {
                 tab.pty.replace(Some(pty));
                 let tab_rx = Rc::downgrade(&tab);
@@ -340,12 +706,44 @@ impl TerminalWindow {
                 glib::MainContext::default().spawn_local(async move {
                     while let Some(chunk) = rx.next().await {
                         let Some(tab) = tab_rx.upgrade() else { break };
-                        {
+                        let (replies, title, sync_active) = {
                             let mut scr = tab.screen.borrow_mut();
                             scr.feed(&chunk);
-                            tab.tab_label.set_text(&scr.title);
+                            (scr.take_replies(), scr.title.clone(), scr.sync_output)
+                        };
+                        if !replies.is_empty()
+                            && let Some(pty) = tab.pty.borrow().as_ref()
+                        {
+                            for reply in replies {
+                                pty.write_bytes(&reply);
+                            }
                         }
-                        tab.area.queue_draw();
+                        tab.tab_label.set_text(&title);
+                        if let Some(this) = win_rx.upgrade()
+                            && this.current_tab().is_some_and(|cur| Rc::ptr_eq(&cur, &tab))
+                        {
+                            this.window.set_title(Some(&title));
+                        }
+                        if sync_active {
+                            if tab.sync_timer.borrow().is_none() {
+                                let t_weak = Rc::downgrade(&tab);
+                                let id = glib::timeout_add_local_once(
+                                    Duration::from_millis(SYNC_OUTPUT_FALLBACK_MS),
+                                    move || {
+                                        if let Some(t) = t_weak.upgrade() {
+                                            t.sync_timer.borrow_mut().take();
+                                            t.area.queue_draw();
+                                        }
+                                    },
+                                );
+                                tab.sync_timer.replace(Some(id));
+                            }
+                        } else {
+                            if let Some(id) = tab.sync_timer.borrow_mut().take() {
+                                id.remove();
+                            }
+                            tab.area.queue_draw();
+                        }
                     }
                     // Shell exited cleanly: close the tab.
                     if let (Some(this), Some(tab)) = (win_rx.upgrade(), tab_rx.upgrade()) {
@@ -360,20 +758,280 @@ impl TerminalWindow {
 
         let page_num = self.notebook.append_page(&area, Some(&tab_box));
         self.tabs.borrow_mut().push(Rc::clone(&tab));
+        self.notebook.set_show_tabs(self.tabs.borrow().len() > 1);
         self.notebook.set_current_page(Some(page_num));
         area.grab_focus();
+    }
+
+    #[allow(clippy::too_many_lines)] // click, drag selection, motion, SGR mouse, and scroll controllers
+    fn wire_tab_pointer(self: &Rc<Self>, tab: &Rc<TermTab>) {
+        // Click gesture (all mouse buttons: 1=left, 2=middle, 3=right).
+        let click = gtk::GestureClick::builder().button(0).build();
+        let tab_p = Rc::clone(tab);
+        let win_p = Rc::downgrade(self);
+        click.connect_pressed(move |g, n_press, x, y| {
+            tab_p.area.grab_focus();
+            let button = g.current_button();
+            let mods = g.current_event_state();
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let (row, col) = pixel_to_cell(&tab_p, x, y);
+            tab_p.last_mouse_cell.set((row, col));
+
+            let (mouse_mode, mouse_sgr, virt_row, cols) = {
+                let scr = tab_p.screen.borrow();
+                (scr.mouse_mode, scr.mouse_sgr, scr.viewport_to_virtual_row(row), scr.cols())
+            };
+
+            if mouse_mode != MouseMode::None && !shift && matches!(button, 1..=3) {
+                let btn_code = u8::try_from(button - 1).unwrap_or(0);
+                tab_p.mouse_button_down.set(Some(btn_code));
+                if let Some(pty) = tab_p.pty.borrow().as_ref() {
+                    let bytes = encode_mouse_event(btn_code, col, row, mods, true, mouse_sgr);
+                    pty.write_bytes(&bytes);
+                }
+                return;
+            }
+
+            match button {
+                1 => {
+                    if ctrl && n_press == 1 {
+                        if let Some(url) = tab_p.screen.borrow().url_at(virt_row, col) {
+                            let _ = gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE);
+                        }
+                        return;
+                    }
+                    let pos = GridPos { row: virt_row, col };
+                    if n_press == 1 {
+                        tab_p.selection.set(Some((pos, pos)));
+                        tab_p.dragging.set(true);
+                        tab_p.drag_moved.set(false);
+                    } else if n_press == 2 {
+                        let bounds = tab_p.screen.borrow().word_bounds_at(virt_row, col);
+                        tab_p.selection.set(Some(bounds));
+                        tab_p.dragging.set(false);
+                        tab_p.drag_moved.set(true);
+                        copy_to_primary(&tab_p);
+                    } else {
+                        let start = GridPos { row: virt_row, col: 0 };
+                        let end = GridPos { row: virt_row, col: cols.saturating_sub(1) };
+                        tab_p.selection.set(Some((start, end)));
+                        tab_p.dragging.set(false);
+                        tab_p.drag_moved.set(true);
+                        copy_to_primary(&tab_p);
+                    }
+                    tab_p.area.queue_draw();
+                }
+                2 => {
+                    if let Some(this) = win_p.upgrade() {
+                        this.paste_clipboard(true);
+                    }
+                }
+                3 => {
+                    if let Some(this) = win_p.upgrade() {
+                        this.show_context_menu(&tab_p, x, y);
+                    }
+                }
+                _ => {}
+            }
+        });
+
+        let tab_r = Rc::clone(tab);
+        click.connect_released(move |g, _, x, y| {
+            let button = g.current_button();
+            let mods = g.current_event_state();
+            let (row, col) = pixel_to_cell(&tab_r, x, y);
+            if let Some(btn_code) = tab_r.mouse_button_down.take() {
+                let (mouse_mode, mouse_sgr) = {
+                    let scr = tab_r.screen.borrow();
+                    (scr.mouse_mode, scr.mouse_sgr)
+                };
+                if mouse_mode != MouseMode::None
+                    && let Some(pty) = tab_r.pty.borrow().as_ref()
+                {
+                    let bytes = encode_mouse_event(btn_code, col, row, mods, false, mouse_sgr);
+                    pty.write_bytes(&bytes);
+                }
+                return;
+            }
+            if button == 1 && tab_r.dragging.replace(false) {
+                if tab_r.drag_moved.get() {
+                    copy_to_primary(&tab_r);
+                } else {
+                    tab_r.selection.set(None);
+                    tab_r.area.queue_draw();
+                }
+            }
+        });
+        tab.area.add_controller(click);
+
+        // Motion controller (drag selection + SGR mouse motion reporting).
+        let motion = gtk::EventControllerMotion::new();
+        let tab_m = Rc::clone(tab);
+        motion.connect_motion(move |ctrl, x, y| {
+            let (row, col) = pixel_to_cell(&tab_m, x, y);
+            let prev = tab_m.last_mouse_cell.replace((row, col));
+            if tab_m.dragging.get() {
+                if let Some((start, _)) = tab_m.selection.get() {
+                    let virt_row = tab_m.screen.borrow().viewport_to_virtual_row(row);
+                    let end = GridPos { row: virt_row, col };
+                    if end != start {
+                        tab_m.drag_moved.set(true);
+                    }
+                    tab_m.selection.set(Some((start, end)));
+                    tab_m.area.queue_draw();
+                }
+                return;
+            }
+            if prev == (row, col) {
+                return;
+            }
+            let (mouse_mode, mouse_sgr) = {
+                let scr = tab_m.screen.borrow();
+                (scr.mouse_mode, scr.mouse_sgr)
+            };
+            let mods = ctrl.current_event_state();
+            let send_btn = match (mouse_mode, tab_m.mouse_button_down.get()) {
+                (MouseMode::Button | MouseMode::Any, Some(btn)) => Some(32 + btn),
+                (MouseMode::Any, None) => Some(35),
+                _ => None,
+            };
+            if let Some(code) = send_btn
+                && !mods.contains(gdk::ModifierType::SHIFT_MASK)
+                && let Some(pty) = tab_m.pty.borrow().as_ref()
+            {
+                let bytes = encode_mouse_event(code, col, row, mods, true, mouse_sgr);
+                pty.write_bytes(&bytes);
+            }
+        });
+        tab.area.add_controller(motion);
+
+        // Scroll controller (SGR wheel forwarding, alt-screen wheel-to-arrows, or scrollback).
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let tab_s = Rc::clone(tab);
+        scroll.connect_scroll(move |ctrl, _, dy| {
+            let mods = ctrl.current_event_state();
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            let (mouse_mode, mouse_sgr, alt_screen, app_cursor) = {
+                let scr = tab_s.screen.borrow();
+                (scr.mouse_mode, scr.mouse_sgr, scr.in_alt_screen(), scr.app_cursor_keys)
+            };
+            if mouse_mode != MouseMode::None && !shift {
+                let (row, col) = tab_s.last_mouse_cell.get();
+                let btn = if dy < 0.0 { 64 } else { 65 };
+                if let Some(pty) = tab_s.pty.borrow().as_ref() {
+                    let bytes = encode_mouse_event(btn, col, row, mods, true, mouse_sgr);
+                    pty.write_bytes(&bytes);
+                }
+                return glib::Propagation::Stop;
+            }
+            if alt_screen {
+                let seq: &[u8] = match (dy < 0.0, app_cursor) {
+                    (true, true) => b"\x1bOA",
+                    (true, false) => b"\x1b[A",
+                    (false, true) => b"\x1bOB",
+                    (false, false) => b"\x1b[B",
+                };
+                if let Some(pty) = tab_s.pty.borrow().as_ref() {
+                    for _ in 0..3 {
+                        pty.write_bytes(seq);
+                    }
+                }
+                return glib::Propagation::Stop;
+            }
+            let lines = if dy < 0.0 { 3_isize } else { -3_isize };
+            tab_s.screen.borrow_mut().scroll_by(lines);
+            tab_s.area.queue_draw();
+            glib::Propagation::Stop
+        });
+        tab.area.add_controller(scroll);
+    }
+
+    fn show_context_menu(self: &Rc<Self>, tab: &Rc<TermTab>, x: f64, y: f64) {
+        if let Some(old) = tab.context_menu.borrow_mut().take() {
+            old.popdown();
+            old.unparent();
+        }
+        let pop = gtk::Popover::new();
+        pop.add_css_class("term-context-menu");
+        pop.set_has_arrow(false);
+        pop.set_parent(&tab.area);
+        #[allow(clippy::cast_possible_truncation)] // GTK widget pointer coordinates fit cleanly in i32
+        let rect = gdk::Rectangle::new(x.round() as i32, y.round() as i32, 1, 1);
+        pop.set_pointing_to(Some(&rect));
+
+        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let items: &[(&str, u32)] = &[
+            ("Copy", 1),
+            ("Paste", 2),
+            ("Select All", 3),
+            ("Find…", 4),
+            ("Clear Scrollback", 5),
+            ("New Tab", 6),
+            ("Close Tab", 7),
+        ];
+        for &(label, action) in items {
+            let btn = gtk::Button::with_label(label);
+            btn.set_halign(gtk::Align::Fill);
+            let w = Rc::downgrade(self);
+            let t = Rc::downgrade(tab);
+            let pop_w = pop.downgrade();
+            btn.connect_clicked(move |_| {
+                if let Some(p) = pop_w.upgrade() {
+                    p.popdown();
+                }
+                let Some(this) = w.upgrade() else { return };
+                match action {
+                    1 => this.copy_selection_or_visible(),
+                    2 => this.paste_clipboard(false),
+                    3 => {
+                        if let Some(tab) = t.upgrade() {
+                            let (total, cols) = {
+                                let scr = tab.screen.borrow();
+                                (scr.total_lines(), scr.cols())
+                            };
+                            if total > 0 && cols > 0 {
+                                tab.selection
+                                    .set(Some((GridPos { row: 0, col: 0 }, GridPos { row: total - 1, col: cols - 1 })));
+                                tab.area.queue_draw();
+                            }
+                        }
+                    }
+                    4 => this.open_search(),
+                    5 => this.clear_current_scrollback(),
+                    6 => this.add_tab_with_command(false),
+                    7 => {
+                        if let Some(tab) = t.upgrade() {
+                            this.close_tab(&tab.area);
+                        }
+                    }
+                    _ => {}
+                }
+            });
+            menu_box.append(&btn);
+        }
+        pop.set_child(Some(&menu_box));
+        pop.popup();
+        tab.context_menu.replace(Some(pop));
     }
 
     fn close_tab(&self, area: &gtk::DrawingArea) {
         let pos = self.tabs.borrow().iter().position(|t| &t.area == area);
         if let Some(pos) = pos {
             let removed = self.tabs.borrow_mut().remove(pos);
+            if let Some(id) = removed.sync_timer.borrow_mut().take() {
+                id.remove();
+            }
+            if let Some(pop) = removed.context_menu.borrow_mut().take() {
+                pop.unparent();
+            }
             if let Some(pty) = removed.pty.borrow_mut().take() {
                 pty.close();
             }
             if let Ok(idx) = u32::try_from(pos) {
                 self.notebook.remove_page(Some(idx));
             }
+            self.notebook.set_show_tabs(self.tabs.borrow().len() > 1);
             neodesk_core::memory::settle();
         }
         if self.tabs.borrow().is_empty() {
@@ -381,13 +1039,133 @@ impl TerminalWindow {
         }
     }
 
+    fn open_search(&self) {
+        self.search_revealer.set_reveal_child(true);
+        self.search_entry.grab_focus();
+        self.search_entry.select_region(0, -1);
+        self.run_search(false);
+    }
+
+    fn close_search(&self) {
+        self.search_revealer.set_reveal_child(false);
+        self.search_count.set_text("");
+        for tab in self.tabs.borrow().iter() {
+            tab.search_hits.borrow_mut().clear();
+            tab.search_idx.set(0);
+            tab.area.queue_draw();
+        }
+        if let Some(tab) = self.current_tab() {
+            tab.area.grab_focus();
+        }
+    }
+
+    fn run_search(&self, jump_to_last: bool) {
+        let Some(tab) = self.current_tab() else { return };
+        let query = self.search_entry.text();
+        let hits = tab.screen.borrow().search(query.as_str());
+        let count = hits.len();
+        let idx = if count == 0 {
+            0
+        } else if jump_to_last {
+            count - 1
+        } else {
+            count.saturating_sub(1)
+        };
+        tab.search_idx.set(idx);
+        if let Some(hit) = hits.get(idx).copied() {
+            tab.screen.borrow_mut().scroll_to_virtual_row(hit.row);
+        }
+        *tab.search_hits.borrow_mut() = hits;
+        if query.is_empty() {
+            self.search_count.set_text("");
+        } else if count == 0 {
+            self.search_count.set_text("0 / 0");
+        } else {
+            self.search_count.set_text(&format!("{} / {count}", idx + 1));
+        }
+        tab.area.queue_draw();
+    }
+
+    fn step_search(&self, delta: isize) {
+        let Some(tab) = self.current_tab() else { return };
+        let count = tab.search_hits.borrow().len();
+        if count == 0 {
+            self.run_search(true);
+            return;
+        }
+        let cur = tab.search_idx.get();
+        let next = if delta >= 0 {
+            (cur + usize::try_from(delta).unwrap_or(1)) % count
+        } else {
+            let step = usize::try_from(-delta).unwrap_or(1) % count;
+            (cur + count - step) % count
+        };
+        tab.search_idx.set(next);
+        if let Some(hit) = tab.search_hits.borrow().get(next).copied() {
+            tab.screen.borrow_mut().scroll_to_virtual_row(hit.row);
+        }
+        self.search_count.set_text(&format!("{} / {count}", next + 1));
+        tab.area.queue_draw();
+    }
+
+    fn clear_current_scrollback(&self) {
+        if let Some(tab) = self.current_tab() {
+            tab.screen.borrow_mut().clear_scrollback();
+            tab.selection.set(None);
+            tab.area.queue_draw();
+        }
+    }
+
+    fn adjust_zoom(&self, delta: i32) {
+        let next = (self.font_pt.get() + delta).clamp(MIN_FONT_PT, MAX_FONT_PT);
+        self.font_pt.set(next);
+        self.redraw_all();
+    }
+
+    fn reset_zoom(&self) {
+        self.font_pt.set(DEFAULT_FONT_PT);
+        self.redraw_all();
+    }
+
+    fn switch_tab_relative(&self, delta: isize) {
+        let count = self.tabs.borrow().len();
+        if count <= 1 {
+            return;
+        }
+        let cur = self.notebook.current_page().and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
+        let next = if delta >= 0 { (cur + 1) % count } else { (cur + count - 1) % count };
+        if let Ok(page) = u32::try_from(next) {
+            self.notebook.set_current_page(Some(page));
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // unified terminal shortcut & key dispatcher
     fn on_key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> bool {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+        let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+
+        // When the inline search entry has focus, let it handle typing/editing cleanly.
+        if self.search_revealer.reveals_child() && self.search_entry.has_focus() {
+            if key == gdk::Key::Escape {
+                self.close_search();
+                return true;
+            }
+            if shift && matches!(key, gdk::Key::Return | gdk::Key::KP_Enter) {
+                self.step_search(-1);
+                return true;
+            }
+            if ctrl && shift && matches!(key, gdk::Key::F | gdk::Key::f) {
+                self.search_entry.select_region(0, -1);
+                return true;
+            }
+            return false;
+        }
+
         if ctrl && shift {
             match key {
                 gdk::Key::T | gdk::Key::t => {
-                    self.add_tab();
+                    self.add_tab_with_command(false);
                     return true;
                 }
                 gdk::Key::W | gdk::Key::w => {
@@ -397,45 +1175,127 @@ impl TerminalWindow {
                     return true;
                 }
                 gdk::Key::C | gdk::Key::c => {
-                    self.copy_visible();
+                    self.copy_selection_or_visible();
                     return true;
                 }
                 gdk::Key::V | gdk::Key::v => {
-                    self.paste_clipboard();
+                    self.paste_clipboard(false);
+                    return true;
+                }
+                gdk::Key::F | gdk::Key::f => {
+                    self.open_search();
+                    return true;
+                }
+                gdk::Key::K | gdk::Key::k => {
+                    self.clear_current_scrollback();
+                    return true;
+                }
+                gdk::Key::Tab | gdk::Key::ISO_Left_Tab => {
+                    self.switch_tab_relative(-1);
                     return true;
                 }
                 _ => {}
             }
         }
-        if ctrl && matches!(key, gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add) {
-            self.font_pt.set((self.font_pt.get() + 1).min(MAX_FONT_PT));
-            self.redraw_all();
-            return true;
-        }
-        if ctrl && matches!(key, gdk::Key::minus | gdk::Key::KP_Subtract) {
-            self.font_pt.set((self.font_pt.get() - 1).max(MIN_FONT_PT));
-            self.redraw_all();
-            return true;
-        }
-        if shift && key == gdk::Key::Page_Up {
-            if let Some(tab) = self.current_tab() {
-                tab.screen.borrow_mut().scroll_by(12);
-                tab.area.queue_draw();
+        if ctrl && !shift && !alt {
+            match key {
+                gdk::Key::Tab | gdk::Key::Page_Down => {
+                    self.switch_tab_relative(1);
+                    return true;
+                }
+                gdk::Key::Page_Up => {
+                    self.switch_tab_relative(-1);
+                    return true;
+                }
+                gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
+                    self.adjust_zoom(1);
+                    return true;
+                }
+                gdk::Key::minus | gdk::Key::KP_Subtract => {
+                    self.adjust_zoom(-1);
+                    return true;
+                }
+                gdk::Key::_0 | gdk::Key::KP_0 => {
+                    self.reset_zoom();
+                    return true;
+                }
+                _ => {}
             }
+        }
+        if ctrl && shift && matches!(key, gdk::Key::plus | gdk::Key::equal) {
+            self.adjust_zoom(1);
             return true;
         }
-        if shift && key == gdk::Key::Page_Down {
-            if let Some(tab) = self.current_tab() {
-                tab.screen.borrow_mut().scroll_by(-12);
-                tab.area.queue_draw();
-            }
+        if alt
+            && !ctrl
+            && !shift
+            && let Some(idx) = alt_digit_index(key)
+            && idx < self.tabs.borrow().len()
+            && let Ok(page) = u32::try_from(idx)
+        {
+            self.notebook.set_current_page(Some(page));
             return true;
+        }
+        if shift && !ctrl && !alt {
+            match key {
+                gdk::Key::Insert => {
+                    self.paste_clipboard(false);
+                    return true;
+                }
+                gdk::Key::Page_Up => {
+                    if let Some(tab) = self.current_tab() {
+                        let half = isize::try_from(tab.screen.borrow().rows() / 2).unwrap_or(12).max(1);
+                        tab.screen.borrow_mut().scroll_by(half);
+                        tab.area.queue_draw();
+                    }
+                    return true;
+                }
+                gdk::Key::Page_Down => {
+                    if let Some(tab) = self.current_tab() {
+                        let half = isize::try_from(tab.screen.borrow().rows() / 2).unwrap_or(12).max(1);
+                        tab.screen.borrow_mut().scroll_by(-half);
+                        tab.area.queue_draw();
+                    }
+                    return true;
+                }
+                gdk::Key::Home => {
+                    if let Some(tab) = self.current_tab() {
+                        let max_sb = tab.screen.borrow().scrollback_len();
+                        tab.screen.borrow_mut().scroll_offset = max_sb;
+                        tab.area.queue_draw();
+                    }
+                    return true;
+                }
+                gdk::Key::End => {
+                    if let Some(tab) = self.current_tab() {
+                        tab.screen.borrow_mut().scroll_offset = 0;
+                        tab.area.queue_draw();
+                    }
+                    return true;
+                }
+                _ => {}
+            }
         }
 
+        if is_modifier_key(key) {
+            return false;
+        }
         let Some(tab) = self.current_tab() else { return false };
-        if let Some(bytes) = encode_key(key, mods) {
+        let app_cursor = tab.screen.borrow().app_cursor_keys;
+        if let Some(bytes) = encode_key(key, mods, app_cursor) {
+            let mut needs_redraw = tab.selection.take().is_some();
+            {
+                let mut scr = tab.screen.borrow_mut();
+                if scr.scroll_offset != 0 {
+                    scr.scroll_offset = 0;
+                    needs_redraw = true;
+                }
+            }
             if let Some(pty) = tab.pty.borrow().as_ref() {
                 pty.write_bytes(&bytes);
+            }
+            if needs_redraw {
+                tab.area.queue_draw();
             }
             return true;
         }
@@ -448,59 +1308,288 @@ impl TerminalWindow {
         }
     }
 
-    fn copy_visible(&self) {
+    fn copy_selection_or_visible(&self) {
         let Some(tab) = self.current_tab() else { return };
-        let text = tab.screen.borrow().visible_text();
+        let text = {
+            let scr = tab.screen.borrow();
+            if let Some((a, b)) = tab.selection.get() { scr.selected_text(a, b) } else { scr.visible_text() }
+        };
         if let Some(display) = gdk::Display::default() {
             display.clipboard().set_text(&text);
         }
     }
 
-    fn paste_clipboard(self: &Rc<Self>) {
+    fn paste_clipboard(self: &Rc<Self>, prefer_primary: bool) {
         let Some(display) = gdk::Display::default() else { return };
+        let clipboard = if prefer_primary { display.primary_clipboard() } else { display.clipboard() };
         let w = Rc::downgrade(self);
-        display.clipboard().read_text_async(gio::Cancellable::NONE, move |res| {
-            if let Ok(Some(text)) = res
-                && let Some(this) = w.upgrade()
-                && let Some(tab) = this.current_tab()
-                && let Some(pty) = tab.pty.borrow().as_ref()
-            {
-                pty.write_bytes(text.as_bytes());
+        clipboard.read_text_async(gio::Cancellable::NONE, move |res| {
+            let text = match res {
+                Ok(Some(t)) if !t.is_empty() => t,
+                _ if prefer_primary => {
+                    if let Some(this) = w.upgrade() {
+                        this.paste_clipboard(false);
+                    }
+                    return;
+                }
+                _ => return,
+            };
+            let Some(this) = w.upgrade() else { return };
+            let Some(tab) = this.current_tab() else { return };
+            let bracketed = tab.screen.borrow().bracketed_paste;
+            tab.screen.borrow_mut().scroll_offset = 0;
+            tab.selection.set(None);
+            if let Some(pty) = tab.pty.borrow().as_ref() {
+                let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+                if bracketed {
+                    pty.write_bytes(b"\x1b[200~");
+                    pty.write_bytes(normalized.as_bytes());
+                    pty.write_bytes(b"\x1b[201~");
+                } else {
+                    pty.write_bytes(normalized.as_bytes());
+                }
             }
+            tab.area.queue_draw();
         });
     }
 }
 
-fn encode_key(key: gdk::Key, mods: gdk::ModifierType) -> Option<Vec<u8>> {
-    let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
-    let seq: &[u8] = match key {
-        gdk::Key::Return | gdk::Key::KP_Enter => b"\r",
-        gdk::Key::BackSpace => b"\x7f",
-        gdk::Key::Tab => b"\t",
-        gdk::Key::ISO_Left_Tab => b"\x1b[Z",
-        gdk::Key::Escape => b"\x1b",
-        gdk::Key::Up => b"\x1b[A",
-        gdk::Key::Down => b"\x1b[B",
-        gdk::Key::Right => b"\x1b[C",
-        gdk::Key::Left => b"\x1b[D",
-        gdk::Key::Home => b"\x1b[H",
-        gdk::Key::End => b"\x1b[F",
-        gdk::Key::Delete => b"\x1b[3~",
-        gdk::Key::Page_Up => b"\x1b[5~",
-        gdk::Key::Page_Down => b"\x1b[6~",
-        _ => {
-            let ch = key.to_unicode()?;
-            if ctrl {
-                let lower = ch.to_ascii_lowercase();
-                if lower.is_ascii_lowercase() {
-                    return Some(vec![(lower as u8) - b'a' + 1]);
-                }
-            }
-            let mut buf = [0_u8; 4];
-            return Some(ch.encode_utf8(&mut buf).as_bytes().to_vec());
+fn build_search_bar() -> (gtk::Revealer, gtk::Entry, gtk::Label, gtk::Button, gtk::Button, gtk::Button) {
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    bar.add_css_class("term-search-bar");
+    let entry = gtk::Entry::builder().placeholder_text("Find in scrollback…").hexpand(true).build();
+    entry.update_property(&[gtk::accessible::Property::Label("Search terminal output")]);
+    let count = gtk::Label::new(None);
+    count.add_css_class("term-search-count");
+    let prev = gtk::Button::builder().icon_name("go-up-symbolic").tooltip_text("Previous Match (Shift+Enter)").build();
+    let next = gtk::Button::builder().icon_name("go-down-symbolic").tooltip_text("Next Match (Enter)").build();
+    let close = gtk::Button::builder().icon_name("window-close-symbolic").tooltip_text("Close Search (Esc)").build();
+    bar.append(&entry);
+    bar.append(&count);
+    bar.append(&prev);
+    bar.append(&next);
+    bar.append(&close);
+
+    let revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .transition_duration(120)
+        .reveal_child(false)
+        .child(&bar)
+        .build();
+    (revealer, entry, count, prev, next, close)
+}
+
+fn wire_tab_drop_target(tab: &Rc<TermTab>) {
+    let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    let tab_d = Rc::clone(tab);
+    drop.connect_drop(move |_, value, _, _| {
+        let Ok(list) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        let quoted: Vec<String> =
+            list.files().into_iter().filter_map(|f| f.path()).map(|p| shell_quote_path(&p.to_string_lossy())).collect();
+        if quoted.is_empty() {
+            return false;
         }
+        let payload = format!("{} ", quoted.join(" "));
+        if let Some(pty) = tab_d.pty.borrow().as_ref() {
+            pty.write_bytes(payload.as_bytes());
+            return true;
+        }
+        false
+    });
+    tab.area.add_controller(drop);
+}
+
+fn copy_to_primary(tab: &TermTab) {
+    if let Some((a, b)) = tab.selection.get() {
+        let text = tab.screen.borrow().selected_text(a, b);
+        if !text.is_empty()
+            && let Some(display) = gdk::Display::default()
+        {
+            display.primary_clipboard().set_text(&text);
+        }
+    }
+}
+
+fn shell_quote_path(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+const fn is_modifier_key(key: gdk::Key) -> bool {
+    matches!(
+        key,
+        gdk::Key::Shift_L
+            | gdk::Key::Shift_R
+            | gdk::Key::Control_L
+            | gdk::Key::Control_R
+            | gdk::Key::Alt_L
+            | gdk::Key::Alt_R
+            | gdk::Key::Super_L
+            | gdk::Key::Super_R
+            | gdk::Key::Meta_L
+            | gdk::Key::Meta_R
+            | gdk::Key::Caps_Lock
+            | gdk::Key::Num_Lock
+            | gdk::Key::ISO_Level3_Shift
+    )
+}
+
+const fn alt_digit_index(key: gdk::Key) -> Option<usize> {
+    match key {
+        gdk::Key::_1 => Some(0),
+        gdk::Key::_2 => Some(1),
+        gdk::Key::_3 => Some(2),
+        gdk::Key::_4 => Some(3),
+        gdk::Key::_5 => Some(4),
+        gdk::Key::_6 => Some(5),
+        gdk::Key::_7 => Some(6),
+        gdk::Key::_8 => Some(7),
+        gdk::Key::_9 => Some(8),
+        _ => None,
+    }
+}
+
+fn xterm_mod_code(mods: gdk::ModifierType) -> u8 {
+    let mut m = 1_u8;
+    if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+        m += 1;
+    }
+    if mods.contains(gdk::ModifierType::ALT_MASK) {
+        m += 2;
+    }
+    if mods.contains(gdk::ModifierType::CONTROL_MASK) {
+        m += 4;
+    }
+    m
+}
+
+fn encode_csi_cursor(letter: char, mods: gdk::ModifierType, app_cursor: bool) -> Vec<u8> {
+    let m = xterm_mod_code(mods);
+    if m > 1 {
+        format!("\x1b[1;{m}{letter}").into_bytes()
+    } else if app_cursor {
+        format!("\x1bO{letter}").into_bytes()
+    } else {
+        format!("\x1b[{letter}").into_bytes()
+    }
+}
+
+fn encode_tilde_key(code: u8, mods: gdk::ModifierType) -> Vec<u8> {
+    let m = xterm_mod_code(mods);
+    if m > 1 { format!("\x1b[{code};{m}~").into_bytes() } else { format!("\x1b[{code}~").into_bytes() }
+}
+
+fn encode_ss3_fn(letter: char, mods: gdk::ModifierType) -> Vec<u8> {
+    let m = xterm_mod_code(mods);
+    if m > 1 { format!("\x1b[1;{m}{letter}").into_bytes() } else { format!("\x1bO{letter}").into_bytes() }
+}
+
+fn encode_key(key: gdk::Key, mods: gdk::ModifierType, app_cursor: bool) -> Option<Vec<u8>> {
+    let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+    let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+    match key {
+        gdk::Key::Return | gdk::Key::KP_Enter => {
+            return Some(if alt { b"\x1b\r".to_vec() } else { b"\r".to_vec() });
+        }
+        gdk::Key::BackSpace => {
+            return Some(match (ctrl, alt) {
+                (true, _) => b"\x17".to_vec(),
+                (false, true) => b"\x1b\x7f".to_vec(),
+                (false, false) => b"\x7f".to_vec(),
+            });
+        }
+        gdk::Key::Tab => return Some(if alt { b"\x1b\t".to_vec() } else { b"\t".to_vec() }),
+        gdk::Key::ISO_Left_Tab => return Some(b"\x1b[Z".to_vec()),
+        gdk::Key::Escape => return Some(b"\x1b".to_vec()),
+        gdk::Key::Up => return Some(encode_csi_cursor('A', mods, app_cursor)),
+        gdk::Key::Down => return Some(encode_csi_cursor('B', mods, app_cursor)),
+        gdk::Key::Right => return Some(encode_csi_cursor('C', mods, app_cursor)),
+        gdk::Key::Left => return Some(encode_csi_cursor('D', mods, app_cursor)),
+        gdk::Key::Home => return Some(encode_csi_cursor('H', mods, app_cursor)),
+        gdk::Key::End => return Some(encode_csi_cursor('F', mods, app_cursor)),
+        gdk::Key::Insert => return Some(encode_tilde_key(2, mods)),
+        gdk::Key::Delete => return Some(encode_tilde_key(3, mods)),
+        gdk::Key::Page_Up => return Some(encode_tilde_key(5, mods)),
+        gdk::Key::Page_Down => return Some(encode_tilde_key(6, mods)),
+        gdk::Key::F1 => return Some(encode_ss3_fn('P', mods)),
+        gdk::Key::F2 => return Some(encode_ss3_fn('Q', mods)),
+        gdk::Key::F3 => return Some(encode_ss3_fn('R', mods)),
+        gdk::Key::F4 => return Some(encode_ss3_fn('S', mods)),
+        gdk::Key::F5 => return Some(encode_tilde_key(15, mods)),
+        gdk::Key::F6 => return Some(encode_tilde_key(17, mods)),
+        gdk::Key::F7 => return Some(encode_tilde_key(18, mods)),
+        gdk::Key::F8 => return Some(encode_tilde_key(19, mods)),
+        gdk::Key::F9 => return Some(encode_tilde_key(20, mods)),
+        gdk::Key::F10 => return Some(encode_tilde_key(21, mods)),
+        gdk::Key::F11 => return Some(encode_tilde_key(23, mods)),
+        gdk::Key::F12 => return Some(encode_tilde_key(24, mods)),
+        _ => {}
+    }
+
+    let ch = key.to_unicode()?;
+    if ctrl {
+        let lower = ch.to_ascii_lowercase();
+        let ctrl_byte = match lower {
+            'a'..='z' => Some((lower as u8) - b'a' + 1),
+            ' ' | '@' | '2' => Some(0x00),
+            '[' | '3' => Some(0x1B),
+            '\\' | '4' => Some(0x1C),
+            ']' | '5' => Some(0x1D),
+            '^' | '6' => Some(0x1E),
+            '_' | '/' | '7' => Some(0x1F),
+            '8' => Some(0x7F),
+            _ => None,
+        };
+        if let Some(b) = ctrl_byte {
+            return Some(if alt { vec![0x1B, b] } else { vec![b] });
+        }
+    }
+    let mut out = Vec::with_capacity(5);
+    if alt {
+        out.push(0x1B);
+    }
+    let mut buf = [0_u8; 4];
+    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+    Some(out)
+}
+
+fn encode_mouse_event(btn: u8, col: usize, row: usize, mods: gdk::ModifierType, press: bool, sgr: bool) -> Vec<u8> {
+    let mut cb = btn;
+    if mods.contains(gdk::ModifierType::SHIFT_MASK) {
+        cb |= 4;
+    }
+    if mods.contains(gdk::ModifierType::ALT_MASK) {
+        cb |= 8;
+    }
+    if mods.contains(gdk::ModifierType::CONTROL_MASK) {
+        cb |= 16;
+    }
+    if sgr {
+        let suffix = if press { 'M' } else { 'm' };
+        format!("\x1b[<{cb};{};{}{suffix}", col + 1, row + 1).into_bytes()
+    } else {
+        let b = if press { cb } else { 3 };
+        let cx = u8::try_from((col + 1).min(222)).unwrap_or(222).saturating_add(32);
+        let cy = u8::try_from((row + 1).min(222)).unwrap_or(222).saturating_add(32);
+        vec![0x1B, b'[', b'M', b.saturating_add(32), cx, cy]
+    }
+}
+
+fn pixel_to_cell(tab: &TermTab, x: f64, y: f64) -> (usize, usize) {
+    let (cw, ch) = tab.cell_size.get();
+    let (rows, cols) = {
+        let scr = tab.screen.borrow();
+        (scr.rows(), scr.cols())
     };
-    Some(seq.to_vec())
+    if cw <= 1.0 || ch <= 1.0 || rows == 0 || cols == 0 {
+        return (0, 0);
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let col = (((x - PAD_PX) / cw).floor().clamp(0.0, (cols - 1) as f64)) as usize;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let row = (((y - PAD_PX) / ch).floor().clamp(0.0, (rows - 1) as f64)) as usize;
+    (row, col)
 }
 
 fn resize_tab_grid(tab: &TermTab, width: i32, height: i32) {
@@ -520,79 +1609,320 @@ fn resize_tab_grid(tab: &TermTab, width: i32, height: i32) {
         scr.resize(cols, rows);
     }
     if let Some(pty) = tab.pty.borrow().as_ref() {
-        pty.resize(u16::try_from(cols).unwrap_or(80), u16::try_from(rows).unwrap_or(24));
+        pty.resize(
+            u16::try_from(cols).unwrap_or(80),
+            u16::try_from(rows).unwrap_or(24),
+            u16::try_from(width).unwrap_or(0),
+            u16::try_from(height).unwrap_or(0),
+        );
     }
     tab.area.queue_draw();
 }
 
+fn paint_backdrop(cr: &cairo::Context, width: i32, height: i32, visuals: &ThemeVisuals) {
+    let p = visuals.palette;
+    cr.set_source_rgba(p.bg.0, p.bg.1, p.bg.2, 0.98);
+    let _ = cr.paint();
+
+    let Some(bd) = visuals.backdrop.as_ref() else {
+        return;
+    };
+    let w = f64::from(width.max(1));
+    let h = f64::from(height.max(1));
+    let iw = f64::from(bd.width.max(1));
+    let ih = f64::from(bd.height.max(1));
+
+    let _ = cr.save();
+    if bd.is_builtin {
+        // Arc Burst Eclipse theme wallpapers have pure black outer edges: `Operator::Screen` makes the outer
+        // black 100% transparent so the glowing orb blends seamlessly at any terminal aspect ratio with zero seam.
+        let scale = (w / iw).min(h / ih) * 1.28;
+        let ox = (w - iw * scale) * 0.5;
+        let oy = (h - ih * scale) * 0.5;
+        cr.translate(ox, oy);
+        cr.scale(scale, scale);
+        cr.set_operator(cairo::Operator::Screen);
+        let _ = cr.set_source_surface(&bd.surface, 0.0, 0.0);
+        let _ = cr.paint_with_alpha(BUILTIN_WATERMARK_ALPHA);
+    } else {
+        // Custom user wallpapers use aspect-cover dimmed gently over the dark backdrop to preserve legibility.
+        let scale = (w / iw).max(h / ih);
+        let ox = (w - iw * scale) * 0.5;
+        let oy = (h - ih * scale) * 0.5;
+        cr.rectangle(0.0, 0.0, w, h);
+        cr.clip();
+        cr.translate(ox, oy);
+        cr.scale(scale, scale);
+        let _ = cr.set_source_surface(&bd.surface, 0.0, 0.0);
+        let _ = cr.paint_with_alpha(CUSTOM_WALLPAPER_ALPHA);
+    }
+    let _ = cr.restore();
+}
+
+fn cell_in_selection(sel: Option<(GridPos, GridPos)>, virt_row: usize, col: usize) -> bool {
+    let Some((a, b)) = sel else { return false };
+    let (start, end) = if a <= b { (a, b) } else { (b, a) };
+    let pos = GridPos { row: virt_row, col };
+    pos >= start && pos <= end
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct RunStyle {
+    fg: (f64, f64, f64),
+    bold: bool,
+    italic: bool,
+    dim: bool,
+}
+
+#[allow(clippy::too_many_lines)] // complete single-pass Cairo + Pango terminal frame painter
 fn draw_terminal(
     area: &gtk::DrawingArea,
     cr: &cairo::Context,
     width: i32,
     height: i32,
     tab: &TermTab,
-    palette: ThemePalette,
+    visuals: &ThemeVisuals,
     font_pt: i32,
 ) {
-    cr.set_source_rgba(palette.bg.0, palette.bg.1, palette.bg.2, 0.96);
-    let _ = cr.paint();
+    paint_backdrop(cr, width, height, visuals);
 
     let mut desc = pango::FontDescription::from_string(&format!("monospace {font_pt}"));
     let layout = pangocairo::functions::create_layout(cr);
     layout.set_font_description(Some(&desc));
-    layout.set_text("M");
-    let (ink_w, ink_h) = layout.pixel_size();
-    let cw = f64::from(ink_w.max(6));
-    let ch = f64::from(ink_h.max(12)) + 2.0;
-    if (tab.cell_size.get().0 - cw).abs() > 0.1 || (tab.cell_size.get().1 - ch).abs() > 0.1 {
+    // Measure 64 glyphs in Pango units (1/1024 px) to capture exact subpixel advance width without right-edge drift.
+    layout.set_text("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
+    let (pango_w, pango_h) = layout.size();
+    let scale = f64::from(pango::SCALE);
+    let cw = (f64::from(pango_w) / (64.0 * scale)).max(6.0);
+    let ch = (f64::from(pango_h) / scale).ceil().max(12.0) + 1.0;
+    if (tab.cell_size.get().0 - cw).abs() > 0.05 || (tab.cell_size.get().1 - ch).abs() > 0.05 {
         tab.cell_size.set((cw, ch));
         resize_tab_grid(tab, width, height);
     }
 
+    let palette = visuals.palette;
     let scr = tab.screen.borrow();
     let (cur_r, cur_c) = scr.cursor();
-    let show_cursor = scr.scroll_offset == 0;
+    let focused = area.has_focus();
+    let show_cursor = scr.scroll_offset == 0 && scr.cursor_visible;
+    let selection = tab.selection.get();
+    let search_hits = tab.search_hits.borrow();
+    let active_search = search_hits.get(tab.search_idx.get()).copied();
     let rgb = |c: Color| (f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0);
 
+    let mut run_text = String::with_capacity(scr.cols());
+
     for r in 0..scr.rows() {
+        let virt_row = scr.viewport_to_virtual_row(r);
         let row = scr.visible_row(r);
-        #[allow(clippy::cast_precision_loss)] // row index fits cleanly in f64
+        #[allow(clippy::cast_precision_loss)]
         let y = PAD_PX + (r as f64) * ch;
+
+        // Pass 1: cell backgrounds, search highlights, selection overlay.
         for (c, cell) in row.iter().enumerate() {
-            #[allow(clippy::cast_precision_loss)] // col index fits cleanly in f64
-            let x = PAD_PX + (c as f64) * cw;
-            let (mut fg, mut bg) = (cell.attr.fg.map_or(palette.fg, rgb), cell.attr.bg.map(rgb));
-            if cell.attr.inverse() {
-                let old_bg = bg.unwrap_or(palette.bg);
-                bg = Some(fg);
-                fg = old_bg;
+            if cell.width == 0 {
+                continue;
             }
+            #[allow(clippy::cast_precision_loss)]
+            let x = PAD_PX + (c as f64) * cw;
+            let span_w = cw * f64::from(cell.width.max(1));
+
+            let fg = cell.attr.fg.map_or(palette.fg, rgb);
+            let bg = if cell.attr.inverse() { Some(fg) } else { cell.attr.bg.map(rgb) };
             if let Some((br, bg_g, bb)) = bg {
                 cr.set_source_rgb(br, bg_g, bb);
-                cr.rectangle(x, y, cw, ch);
+                cr.rectangle(x, y, span_w, ch);
                 let _ = cr.fill();
             }
-            if show_cursor && r == cur_r && c == cur_c {
-                cr.set_source_rgba(
-                    palette.accent.0,
-                    palette.accent.1,
-                    palette.accent.2,
-                    if area.has_focus() { 0.85 } else { 0.35 },
-                );
-                cr.rectangle(x, y, cw, ch);
+            if cell_in_selection(selection, virt_row, c) {
+                cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.38);
+                cr.rectangle(x, y, span_w, ch);
                 let _ = cr.fill();
-                fg = palette.bg;
-            }
-            if cell.ch != ' ' {
-                let alpha = if cell.attr.dim() { 0.6 } else { 1.0 };
-                cr.set_source_rgba(fg.0, fg.1, fg.2, alpha);
-                desc.set_weight(if cell.attr.bold() { pango::Weight::Bold } else { pango::Weight::Normal });
-                layout.set_font_description(Some(&desc));
-                let mut sbuf = [0_u8; 4];
-                layout.set_text(cell.ch.encode_utf8(&mut sbuf));
-                cr.move_to(x, y);
-                pangocairo::functions::show_layout(cr, &layout);
             }
         }
+
+        // Highlight search hits on this virtual row.
+        for hit in search_hits.iter().filter(|h| h.row == virt_row) {
+            #[allow(clippy::cast_precision_loss)]
+            let hx = PAD_PX + (hit.start_col as f64) * cw;
+            #[allow(clippy::cast_precision_loss)]
+            let hw = (hit.end_col.saturating_sub(hit.start_col) as f64) * cw;
+            let is_active = active_search == Some(*hit);
+            cr.set_source_rgba(0.98, 0.78, 0.30, if is_active { 0.58 } else { 0.28 });
+            cr.rectangle(hx, y, hw, ch);
+            let _ = cr.fill();
+        }
+
+        // Draw solid block cursor behind glyph when focused.
+        if show_cursor && r == cur_r && cur_c < row.len() && scr.cursor_style == CursorStyle::Block {
+            #[allow(clippy::cast_precision_loss)]
+            let cx = PAD_PX + (cur_c as f64) * cw;
+            let c_span = cw * f64::from(row[cur_c].width.max(1));
+            if focused {
+                cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.90);
+                cr.rectangle(cx, y, c_span, ch);
+                let _ = cr.fill();
+            } else {
+                cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.55);
+                cr.set_line_width(1.2);
+                cr.rectangle(cx + 0.6, y + 0.6, c_span - 1.2, ch - 1.2);
+                let _ = cr.stroke();
+            }
+        }
+
+        // Pass 2: run-batched ASCII text + pixel-locked non-ASCII/wide glyphs + underline/strikethrough.
+        let mut run_start: usize = 0;
+        let mut run_next_col: usize = 0;
+        let mut run_style: Option<RunStyle> = None;
+        run_text.clear();
+
+        let flush_run = |cr: &cairo::Context,
+                         layout: &pango::Layout,
+                         desc: &mut pango::FontDescription,
+                         start_col: usize,
+                         text: &mut String,
+                         style: Option<RunStyle>| {
+            if text.is_empty() {
+                return;
+            }
+            if let Some(st) = style {
+                let alpha = if st.dim { 0.58 } else { 1.0 };
+                cr.set_source_rgba(st.fg.0, st.fg.1, st.fg.2, alpha);
+                desc.set_weight(if st.bold { pango::Weight::Bold } else { pango::Weight::Normal });
+                desc.set_style(if st.italic { pango::Style::Italic } else { pango::Style::Normal });
+                layout.set_font_description(Some(desc));
+                layout.set_text(text);
+                #[allow(clippy::cast_precision_loss)]
+                cr.move_to(PAD_PX + (start_col as f64) * cw, y);
+                pangocairo::functions::show_layout(cr, layout);
+            }
+            text.clear();
+        };
+
+        for (c, cell) in row.iter().enumerate() {
+            if cell.width == 0 {
+                continue;
+            }
+            let fg_base = if cell.attr.inverse() {
+                cell.attr.bg.map_or(palette.bg, rgb)
+            } else {
+                cell.attr.fg.map_or(palette.fg, rgb)
+            };
+            let on_solid_cursor =
+                show_cursor && focused && scr.cursor_style == CursorStyle::Block && r == cur_r && c == cur_c;
+            let fg = if on_solid_cursor { palette.bg } else { fg_base };
+
+            // Underline & strikethrough decorations.
+            if cell.attr.underline() || cell.attr.strikethrough() {
+                #[allow(clippy::cast_precision_loss)]
+                let x = PAD_PX + (c as f64) * cw;
+                let span_w = cw * f64::from(cell.width.max(1));
+                cr.set_source_rgba(fg.0, fg.1, fg.2, if cell.attr.dim() { 0.58 } else { 0.92 });
+                cr.set_line_width(1.0);
+                if cell.attr.underline() {
+                    cr.move_to(x, y + ch - 2.0);
+                    cr.line_to(x + span_w, y + ch - 2.0);
+                    let _ = cr.stroke();
+                }
+                if cell.attr.strikethrough() {
+                    cr.move_to(x, y + ch * 0.52);
+                    cr.line_to(x + span_w, y + ch * 0.52);
+                    let _ = cr.stroke();
+                }
+            }
+
+            if cell.attr.hidden() || cell.ch == ' ' {
+                flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
+                continue;
+            }
+
+            let style = RunStyle { fg, bold: cell.attr.bold(), italic: cell.attr.italic(), dim: cell.attr.dim() };
+            if cell.width >= 2 || !cell.ch.is_ascii() {
+                // Render non-ASCII / wide glyphs individually at exact cell `x` so fallback font widths never drift
+                // subsequent columns in box-drawing tables, prompts, or CJK/emoji lines.
+                flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
+                let mut tmp = String::with_capacity(4);
+                tmp.push(cell.ch);
+                flush_run(cr, &layout, &mut desc, c, &mut tmp, Some(style));
+                continue;
+            }
+
+            if run_style == Some(style) && !run_text.is_empty() && run_next_col == c {
+                run_text.push(cell.ch);
+                run_next_col = c + 1;
+            } else {
+                flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
+                run_start = c;
+                run_next_col = c + 1;
+                run_style = Some(style);
+                run_text.push(cell.ch);
+            }
+        }
+        flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
+
+        // Underline / Bar cursor overlays.
+        if show_cursor && r == cur_r && cur_c < row.len() && scr.cursor_style != CursorStyle::Block {
+            #[allow(clippy::cast_precision_loss)]
+            let cx = PAD_PX + (cur_c as f64) * cw;
+            let c_span = cw * f64::from(row[cur_c].width.max(1));
+            cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, if focused { 0.95 } else { 0.45 });
+            match scr.cursor_style {
+                CursorStyle::Underline => {
+                    cr.rectangle(cx, y + ch - 2.5, c_span, 2.5);
+                }
+                CursorStyle::Bar => {
+                    cr.rectangle(cx, y + 1.0, 2.0, ch - 2.0);
+                }
+                CursorStyle::Block => {}
+            }
+            let _ = cr.fill();
+        }
+    }
+
+    // Subtle right-edge scrollback indicator when viewing history.
+    let sb_len = scr.scrollback_len();
+    if sb_len > 0 && scr.scroll_offset > 0 {
+        let h = f64::from(height.max(1));
+        let w = f64::from(width.max(1));
+        #[allow(clippy::cast_precision_loss)]
+        let total = (sb_len + scr.rows()) as f64;
+        #[allow(clippy::cast_precision_loss)]
+        let thumb_h = ((scr.rows() as f64 / total) * (h - 16.0)).clamp(24.0, h - 16.0);
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = 1.0 - (scr.scroll_offset as f64 / sb_len as f64);
+        let thumb_y = 8.0 + ratio * (h - 16.0 - thumb_h);
+        cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.55);
+        cr.rectangle(w - 5.0, thumb_y, 3.0, thumb_h);
+        let _ = cr.fill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_cursor_function_and_control_keys() {
+        let none = gdk::ModifierType::empty();
+        assert_eq!(encode_key(gdk::Key::Up, none, false), Some(b"\x1b[A".to_vec()));
+        assert_eq!(encode_key(gdk::Key::Up, none, true), Some(b"\x1bOA".to_vec()));
+        assert_eq!(encode_key(gdk::Key::Right, gdk::ModifierType::CONTROL_MASK, false), Some(b"\x1b[1;5C".to_vec()));
+        assert_eq!(encode_key(gdk::Key::F5, none, false), Some(b"\x1b[15~".to_vec()));
+        assert_eq!(encode_key(gdk::Key::c, gdk::ModifierType::CONTROL_MASK, false), Some(vec![0x03]));
+        assert_eq!(encode_key(gdk::Key::x, gdk::ModifierType::ALT_MASK, false), Some(b"\x1bx".to_vec()));
+        assert_eq!(encode_key(gdk::Key::BackSpace, gdk::ModifierType::CONTROL_MASK, false), Some(vec![0x17]));
+    }
+
+    #[test]
+    fn encodes_sgr_mouse_press_and_release() {
+        let none = gdk::ModifierType::empty();
+        assert_eq!(encode_mouse_event(0, 9, 4, none, true, true), b"\x1b[<0;10;5M".to_vec());
+        assert_eq!(encode_mouse_event(0, 9, 4, none, false, true), b"\x1b[<0;10;5m".to_vec());
+        assert_eq!(encode_mouse_event(64, 0, 0, none, true, true), b"\x1b[<64;1;1M".to_vec());
+    }
+
+    #[test]
+    fn quotes_dropped_file_paths_safely() {
+        assert_eq!(shell_quote_path("/tmp/my file's.txt"), "'/tmp/my file'\\''s.txt'");
     }
 }

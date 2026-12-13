@@ -35,10 +35,37 @@ pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 static QUIET_STDIO: AtomicBool = AtomicBool::new(false);
 
+/// ANSI sequence to hide the Linux VT cursor and clear the visible screen before/after DRM handoff.
+const CLEAR_VT_SEQ: &[u8] = b"\x1b[?25l\x1b[2J\x1b[H";
+
+/// True when `--quiet` / `NEODESK_SILENT_SESSION=1` silenced VT stdio.
+#[must_use]
+pub fn is_quiet_stdio() -> bool {
+    QUIET_STDIO.load(Ordering::Relaxed)
+}
+
+/// Clear the controlling virtual terminal and hide its blinking cursor when attached to a real TTY,
+/// ensuring zero text or cursor flash between Plymouth, greeter, and desktop session handoffs.
+pub fn silence_vt_console() {
+    use std::io::{IsTerminal as _, Write as _};
+
+    if std::io::stdout().is_terminal() {
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(CLEAR_VT_SEQ);
+        let _ = out.flush();
+    } else if std::io::stdin().is_terminal()
+        && let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/tty")
+    {
+        let _ = tty.write_all(CLEAR_VT_SEQ);
+        let _ = tty.flush();
+    }
+}
+
 /// Silence diagnostic stdout/stderr output onto VT1 (redirecting to `$XDG_STATE_HOME/neodesk/comp.log`
 /// or `/dev/null`) so login-to-desktop handoff shows zero terminal text or commands.
 pub fn enable_quiet_stdio() {
     QUIET_STDIO.store(true, Ordering::Relaxed);
+    silence_vt_console();
     let target = neodesk_core::paths::resolve()
         .ok()
         .and_then(|dirs| {

@@ -52,12 +52,18 @@ const MINOR_WORDS: &[&str] =
 
 /// Format a raw hardware/OS device name (e.g. from PipeWire, ALSA, BlueZ, `UDisks2`, or sysfs) into clean,
 /// enterprise-grade Title Case while preserving mixed-case model identifiers (`WH-1000XM5`, `Scarlett 2i2`,
-/// `MX Master 3`) and known technical acronyms (`USB`, `HDMI`, `Wi-Fi`, `MacBook`, `HD`, `NVMe`).
+/// `MX Master 3`) and known technical acronyms (`USB`, `HDMI`, `Wi-Fi`, `MacBook`, `HD`, `NVMe`), and
+/// replacing trademarked built-in webcam driver names (`FaceTime`, `iSight`) with clean OS labels.
 #[must_use]
 pub fn format_device_name(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim().trim_end_matches(':').trim();
     if trimmed.is_empty() {
         return String::new();
+    }
+    let lower_full = trimmed.to_ascii_lowercase();
+    if lower_full.contains("facetime") || lower_full.contains("isight") {
+        let is_hd = lower_full.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| tok == "hd");
+        return if is_hd { "Built-in HD Camera".to_owned() } else { "Built-in Camera".to_owned() };
     }
     // Replace snake_case underscores with spaces when no spaces exist or when clearly a driver slug.
     let normalized = if trimmed.contains('_') { trimmed.replace('_', " ") } else { trimmed.to_owned() };
@@ -158,5 +164,13 @@ mod tests {
         assert_eq!(format_device_name("JBL Flip 6"), "JBL Flip 6");
         assert_eq!(format_device_name("SanDisk Ultra USB"), "SanDisk Ultra USB");
         assert_eq!(format_device_name("AirPods Pro"), "AirPods Pro");
+    }
+
+    #[test]
+    fn sanitizes_trademarked_builtin_camera_driver_names() {
+        assert_eq!(format_device_name("FaceTime HD Camera (Built-in): "), "Built-in HD Camera");
+        assert_eq!(format_device_name("facetime hd camera (built-in)"), "Built-in HD Camera");
+        assert_eq!(format_device_name("FaceTime Camera"), "Built-in Camera");
+        assert_eq!(format_device_name("Apple iSight"), "Built-in Camera");
     }
 }

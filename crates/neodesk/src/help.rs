@@ -33,7 +33,7 @@ commands:
   notes           open NeoDesk Notes
   calculator      open NeoDesk Calculator
   store           open App Store
-  camera          open Camera & Photo Booth (selfies and self-videos)
+  camera          open Camera (photos and videos)
   edit            open NeoDesk Edit (tabbed text & code editor)
   terminal        open NeoDesk Terminal (frosted-glass Wayland terminal)
   comp            run NeoDesk's native pure-Rust Wayland compositor (neodesk-comp)
@@ -111,9 +111,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "notes" => "usage: neodesk notes [-h]\n\nOpen native NeoDesk Notes.",
         "calculator" => "usage: neodesk calculator [-h]\n\nOpen native NeoDesk Calculator.",
         "store" => "usage: neodesk store [-h]\n\nOpen native App Store to browse, search, install, and update apps.",
-        "camera" => {
-            "usage: neodesk camera [-h] [--demo]\n\nOpen native Camera & Photo Booth to take selfies and record self-videos."
-        }
+        "camera" => "usage: neodesk camera [-h] [--demo]\n\nOpen native Camera to take photos and record videos.",
         "edit" => "usage: neodesk edit [-h] [FILE...]\n\nOpen native frosted-glass tabbed Text & Codepad Editor.",
         "terminal" => "usage: neodesk terminal [-h] [-e CMD...]\n\nOpen native frosted-glass Wayland Terminal.",
         "comp" => {

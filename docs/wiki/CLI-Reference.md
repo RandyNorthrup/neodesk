@@ -47,7 +47,7 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk compat [--caps\|--recipes\|--systems\|--firmware\|--inspect FILE\|--configure FILE\|--thumbnail FILE OUT]` | Open Seamless Apps, Gaming Hub & Consoles, inspect Windows/ROM binaries, or query console systems & firmware vault |
 | `neodesk view FILE...` | Open one or more images or PDFs in NeoDesk Image Viewer |
 | `neodesk play FILE...` | Open video or audio in NeoDesk Media Player |
-| `neodesk camera` | Open NeoDesk Camera & Photo Booth |
+| `neodesk camera` | Open NeoDesk Camera |
 | `neodesk edit [FILE...]` | Open NeoDesk Edit (tabbed text & code editor with native DBusMenu) |
 | `neodesk terminal` | Open NeoDesk Terminal (frosted-glass native Wayland terminal) |
 | `neodesk notes` | Open NeoDesk Notes |

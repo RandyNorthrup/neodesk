@@ -14,12 +14,13 @@ gtk.workspace = true
 glib.workspace = true
 glib-unix.workspace = true
 gio.workspace = true
+gdk-pixbuf.workspace = true
 pango.workspace = true
 cairo-rs.workspace = true
 pangocairo.workspace = true
 futures-channel.workspace = true
 futures-util.workspace = true
-nix = { workspace = true, features = ["term"] }
+nix = { workspace = true, features = ["signal", "term"] }
 rustix = { workspace = true, features = ["termios"] }
 
 [lints]

@@ -2165,6 +2165,7 @@ dependencies = [
  "cairo-rs",
  "futures-channel",
  "futures-util",
+ "gdk-pixbuf",
  "gio",
  "glib",
  "glib-unix",

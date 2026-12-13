@@ -468,10 +468,10 @@ const QUICK_ACTIONS: &[QuickAction] = &[
     },
     QuickAction {
         id: "camera",
-        title: "Camera & Photo Booth",
-        detail: "Take selfies, bursts and self-videos",
+        title: "Camera",
+        detail: "Take photos, bursts and videos",
         icon: "camera-photo-symbolic",
-        keywords: &["camera", "selfie", "photo booth", "webcam", "video"],
+        keywords: &["camera", "selfie", "photo", "webcam", "video"],
     },
     QuickAction {
         id: "player",

@@ -41,7 +41,7 @@ flowchart LR
 | `neodesk-helper` | Binary | Polkit-gated privileged helper (`/usr/lib/neodesk/neodesk-helper`): package installs/upgrades, `sched-mode` (`scx_lavd`), stdin-only PIN hashing (`pin-set`/`pin-clear`), and read-only encrypted drive unlock/mount/user-creation for migration (`migrate-*`) |
 | `neodesk-view` | Binary | Off-main-thread native Image & PDF Viewer (`neodesk view`) |
 | `neodesk-player` | Binary | Native Video & Audio Media Player (`neodesk play`) |
-| `neodesk-camera` | Binary | Native Camera & Photo Booth (`neodesk camera`) |
+| `neodesk-camera` | Binary | Native Camera (`neodesk camera`) |
 | `neodesk-edit` | Binary | Tabbed Text & Code Editor (`neodesk edit`) publishing native `com.canonical.dbusmenu` (`File`, `Edit`, `View`) |
 | `neodesk-terminal` | Binary | Frosted-glass native Wayland Terminal (`neodesk terminal`) |
 | `neodesk-notes` | Binary | Native Notes app (`neodesk notes`, `0600` SQLite) |

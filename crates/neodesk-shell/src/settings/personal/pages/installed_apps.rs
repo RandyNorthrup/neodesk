@@ -123,7 +123,7 @@ impl InstalledAppsPage {
     pub fn real(overrides: Overrides) -> Rc<Self> {
         Self::new(
             overrides,
-            Rc::new(desktop_entries::installed),
+            Rc::new(desktop_entries::user_applications),
             Rc::new(|files: &[String]| packages::catalogue(files, &packages::run)),
             Rc::new(|info: &PackageInfo| packages::uninstall(info, &neodesk_core::helper::run_status)),
         )

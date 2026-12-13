@@ -31,7 +31,8 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
             appearance::apply_in_background(desktop),
         )
         .spec(),
-        pages::dock::DockPage::new(desktop, &shared.hypr, compositor, Rc::new(desktop_entries::installed)).spec(),
+        pages::dock::DockPage::new(desktop, &shared.hypr, compositor, Rc::new(desktop_entries::user_applications))
+            .spec(),
         pages::bar::BarPage::new(desktop).spec(),
         pages::gaming::GamingPage::new(desktop).spec(),
         pages::installed_apps::InstalledAppsPage::real(Overrides::new(&desktop.dirs, None)).spec(),

@@ -76,6 +76,9 @@ pub(crate) fn spawn_greeter_child(state: &NeoDeskComp, command: &[String]) -> Op
         .env("WAYLAND_DISPLAY", &state.wayland_socket_name)
         .env(neodesk_core::compositor::neodesk::SOCKET_VAR, state.ipc_socket_path.as_os_str())
         .env(neodesk_core::compositor::neodesk::EVENTS_SOCKET_VAR, state.events_socket_path.as_os_str());
+    if crate::is_quiet_stdio() {
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    }
     match cmd.spawn() {
         Ok(child) => Some(child),
         Err(err) => {

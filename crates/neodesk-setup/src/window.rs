@@ -17,7 +17,7 @@ use neodesk_core::{paths, responsive};
 use crate::migrate::{self, MigrationOutcome, MigrationProgress};
 use crate::model::{
     LOCK_TIMEOUT_PRESETS, SetupChoices, apply_choices, discover_wallpapers, install_mandatory_components,
-    missing_host_components,
+    mark_complete, missing_host_components,
 };
 use crate::restore_ui::RestoreStepController;
 
@@ -78,6 +78,7 @@ pub struct SetupWindow {
     stack: gtk::Stack,
     step_lbl: gtk::Label,
     back_btn: gtk::Button,
+    skip_btn: gtk::Button,
     next_btn: gtk::Button,
     error_lbl: gtk::Label,
     summary_lbl: gtk::Label,
@@ -121,10 +122,13 @@ impl SetupWindow {
 
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         let back_btn = gtk::Button::builder().label("Back").css_classes(["setup-nav-btn"]).build();
+        let skip_btn =
+            gtk::Button::builder().label("Skip for now").visible(!restore_only).css_classes(["setup-nav-btn"]).build();
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         let next_btn = gtk::Button::builder().label("Next").css_classes(["setup-primary-btn"]).build();
         footer.append(&back_btn);
+        footer.append(&skip_btn);
         footer.append(&spacer);
         footer.append(&next_btn);
 
@@ -164,6 +168,7 @@ impl SetupWindow {
             stack,
             step_lbl,
             back_btn,
+            skip_btn,
             next_btn,
             error_lbl,
             summary_lbl,
@@ -198,6 +203,7 @@ impl SetupWindow {
         }
         self.stack.set_visible_child_name(&format!("step-{idx}"));
         self.back_btn.set_sensitive(idx > min_step && !self.transfer_running.get());
+        self.skip_btn.set_sensitive(!self.transfer_running.get());
         let has_plan = self.restore.build_plan().is_some();
         let finish_label = if has_plan {
             "Transfer & Finish"
@@ -317,8 +323,25 @@ fn wire_wizard_navigation(state: &Rc<SetupWindow>) {
     state.window.connect_close_request(move |_| {
         if !s_close.transfer_running.get() {
             s_close.restore.cleanup_untransferred();
+            if !s_close.restore_only
+                && let Ok(dirs) = paths::resolve()
+            {
+                let _ = mark_complete(&dirs);
+            }
         }
         glib::Propagation::Proceed
+    });
+
+    let s_skip = Rc::clone(state);
+    state.skip_btn.connect_clicked(move |_| {
+        if s_skip.transfer_running.get() {
+            return;
+        }
+        if let Ok(dirs) = paths::resolve() {
+            let _ = mark_complete(&dirs);
+        }
+        s_skip.restore.cleanup_untransferred();
+        s_skip.window.close();
     });
 
     let s_back = Rc::clone(state);

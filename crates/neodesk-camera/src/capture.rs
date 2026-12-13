@@ -486,16 +486,17 @@ mod tests {
         fs::create_dir_all(sys.join("video1")).unwrap();
         fs::create_dir_all(&dev).unwrap();
         fs::write(sys.join("video0/index"), "0\n").unwrap();
-        fs::write(sys.join("video0/name"), "facetime hd camera (built-in)\n").unwrap();
+        fs::write(sys.join("video0/name"), "FaceTime HD Camera (Built-in): \n").unwrap();
         fs::write(sys.join("video1/index"), "1\n").unwrap();
-        fs::write(sys.join("video1/name"), "facetime hd camera (built-in)\n").unwrap();
+        fs::write(sys.join("video1/name"), "FaceTime HD Camera (Built-in): \n").unwrap();
         fs::write(dev.join("video0"), "").unwrap();
         fs::write(dev.join("video1"), "").unwrap();
 
         let found = discover_cameras_in(&sys, &dev);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].path, dev.join("video0"));
-        assert!(found[0].label.contains("HD"));
+        assert_eq!(found[0].label, "Built-in HD Camera");
+        assert!(!found[0].label.to_ascii_lowercase().contains("facetime"));
     }
 
     #[test]

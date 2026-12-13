@@ -93,6 +93,138 @@ pub fn from_info(info: &gio::AppInfo) -> Option<App> {
     Entry::of(info)?.app()
 }
 
+/// Desktop entry stems (lowercase, without `.desktop`) for Wine/Windows compatibility plumbing,
+/// OS-managed console emulator runtimes (launched natively 1-click from File Explorer), and low-level
+/// system/hardware/toolkit utilities that belong out of the everyday Applications listing.
+const SYSTEM_UTILITY_IDS: &[&str] = &[
+    // Windows / Wine compatibility plumbing (NeoDesk runs .exe/.msi/.lnk natively and invisibly).
+    "org.neodesk.compat",
+    "winetricks",
+    "protontricks",
+    "q4wine",
+    "wine",
+    "winecfg",
+    "wineboot",
+    "winefile",
+    "winemine",
+    "winebrowser",
+    "regedit",
+    // Built-in console/retro emulator runtimes (ROMs launch natively 1-click via File Explorer).
+    "com.libretro.retroarch",
+    "retroarch",
+    "dolphin-emu",
+    "ppssppsdl",
+    "ppsspp",
+    "io.mgba.mgba",
+    "mgba",
+    "mame",
+    "dosbox",
+    "org.scummvm.scummvm",
+    "scummvm",
+    "net.pcsx2.pcsx2",
+    "pcsx2",
+    "net.rpcs3.rpcs3",
+    "rpcs3",
+    "app.ryujinx.ryujinx",
+    "ryujinx",
+    "org.duckstation.duckstation",
+    "info.cemu.cemu",
+    "org.azahar_emu.azahar",
+    "app.xemu.xemu",
+    "melonds",
+    "flycast",
+    "mesen",
+    "bsnes",
+    "snes9x",
+    // First-run onboarding & low-level system / hardware / dev / toolkit utilities.
+    "org.neodesk.setup",
+    "neodesk-setup",
+    "cmake-gui",
+    "lstopo",
+    "qv4l2",
+    "qvidcap",
+    "stoken-gui",
+    "stoken-gui-small",
+    "networkmanager_dmenu",
+    "nm-connection-editor",
+    "zenmap-root",
+    "avahi-discover",
+    "bssh",
+    "bvnc",
+    "qt5ct",
+    "qt6ct",
+    "kvantummanager",
+    "assistant",
+    "designer",
+    "linguist",
+    "qdbusviewer",
+    "xgps",
+    "xgpsspeed",
+    "xterm",
+    "uxterm",
+    "blueman-adapters",
+    "pavucontrol",
+    "htop",
+    "btop",
+    "nvtop",
+    "vim",
+    "nvim",
+    "fish",
+    "zsh",
+    "nano",
+    "micro",
+    "ranger",
+    "yazi",
+    "imv",
+    "feh",
+];
+
+/// Desktop entry ID prefixes (lowercase) reserved for Wine, JDK consoles, portals, and toolkit probes.
+const SYSTEM_UTILITY_PREFIXES: &[&str] = &[
+    "wine-",
+    "wine_",
+    "jconsole-",
+    "jshell-",
+    "policytool",
+    "gcr-",
+    "polkit-",
+    "xdg-",
+    "ibus-",
+    "fcitx",
+    "org.qt-project.",
+    "qt5-",
+    "qt6-",
+];
+
+/// Whether `app` is OS/compatibility/emulator/system-utility plumbing that should stay out of the
+/// user-facing Applications launcher and grid (while remaining available to MIME handlers and window
+/// icon matching via [`Catalogue::by_window_class`]).
+#[must_use]
+pub fn is_system_utility(app: &App) -> bool {
+    let stem = app.id.strip_suffix(DESKTOP_SUFFIX).unwrap_or(&app.id).to_ascii_lowercase();
+    if SYSTEM_UTILITY_IDS.contains(&stem.as_str())
+        || SYSTEM_UTILITY_PREFIXES.iter().any(|prefix| stem.starts_with(prefix))
+    {
+        return true;
+    }
+    let exe = app.executable.to_ascii_lowercase();
+    if matches!(
+        exe.as_str(),
+        "winetricks" | "protontricks" | "wine" | "wine64" | "winecfg" | "neodesk-compat" | "neodesk-setup" | "lstopo"
+    ) {
+        return true;
+    }
+    let file_lower = app.filename.to_ascii_lowercase();
+    file_lower.contains("/applications/wine/") || file_lower.contains("/wine/programs/")
+}
+
+/// Every user-facing application shown in NeoDesk's Applications grid, Launcher, and Dock picker
+/// (excluding Wine/Windows compatibility plumbing, raw emulator backends, and system utilities).
+#[must_use]
+pub fn user_applications() -> Vec<App> {
+    Catalogue::read().user_applications()
+}
+
 /// Every app shown in menus, one per desktop file id, sorted by name (case-insensitively, ties in GIO's order).
 #[must_use]
 pub fn installed() -> Vec<App> {
@@ -211,6 +343,13 @@ impl Catalogue {
         apps
     }
 
+    /// User-facing applications only: [`Self::installed`] minus system utilities, Wine/Windows
+    /// compatibility plumbing, and OS-managed console emulator runtimes.
+    #[must_use]
+    pub fn user_applications(&self) -> Vec<App> {
+        self.installed().into_iter().filter(|app| !is_system_utility(app)).collect()
+    }
+
     /// Every entry under the keys a window's class can match (see [`by_window_class`]). It makes the icons: call
     /// it on the thread that uses them.
     #[must_use]
@@ -227,5 +366,82 @@ impl Catalogue {
             }
         }
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_app(id: &str, executable: &str, filename: &str) -> App {
+        App {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            generic: String::new(),
+            description: String::new(),
+            keywords: Vec::new(),
+            executable: executable.to_owned(),
+            categories: Vec::new(),
+            filename: filename.to_owned(),
+            icon: None,
+        }
+    }
+
+    #[test]
+    fn hides_wine_emulators_and_system_utilities_while_keeping_real_apps() {
+        for hidden in [
+            fake_app("winetricks.desktop", "winetricks", "/usr/share/applications/winetricks.desktop"),
+            fake_app(
+                "org.neodesk.Compat.desktop",
+                "neodesk-compat",
+                "/usr/share/applications/org.neodesk.Compat.desktop",
+            ),
+            fake_app("org.neodesk.Setup.desktop", "neodesk", "/usr/share/applications/org.neodesk.Setup.desktop"),
+            fake_app("wine-extension-txt.desktop", "wine", "/home/u/.local/share/applications/wine/notepad.desktop"),
+            fake_app(
+                "com.libretro.RetroArch.desktop",
+                "retroarch",
+                "/usr/share/applications/com.libretro.RetroArch.desktop",
+            ),
+            fake_app("dolphin-emu.desktop", "dolphin-emu", "/usr/share/applications/dolphin-emu.desktop"),
+            fake_app(
+                "app.ryujinx.Ryujinx.desktop",
+                "flatpak",
+                "/var/lib/flatpak/exports/share/applications/app.ryujinx.Ryujinx.desktop",
+            ),
+            fake_app("lstopo.desktop", "lstopo", "/usr/share/applications/lstopo.desktop"),
+            fake_app("cmake-gui.desktop", "cmake-gui", "/usr/share/applications/cmake-gui.desktop"),
+            fake_app(
+                "jconsole-java-openjdk.desktop",
+                "jconsole",
+                "/usr/share/applications/jconsole-java-openjdk.desktop",
+            ),
+            fake_app("jshell-java-openjdk.desktop", "jshell", "/usr/share/applications/jshell-java-openjdk.desktop"),
+            fake_app("qv4l2.desktop", "qv4l2", "/usr/share/applications/qv4l2.desktop"),
+            fake_app("stoken-gui.desktop", "stoken-gui", "/usr/share/applications/stoken-gui.desktop"),
+            fake_app(
+                "networkmanager_dmenu.desktop",
+                "networkmanager_dmenu",
+                "/usr/share/applications/networkmanager_dmenu.desktop",
+            ),
+        ] {
+            assert!(is_system_utility(&hidden), "expected {} to be classified as a system utility", hidden.id);
+        }
+
+        for shown in [
+            fake_app("google-chrome.desktop", "google-chrome-stable", "/usr/share/applications/google-chrome.desktop"),
+            fake_app("vscode.desktop", "code", "/home/u/.local/share/applications/vscode.desktop"),
+            fake_app("org.neodesk.Camera.desktop", "neodesk", "/usr/share/applications/org.neodesk.Camera.desktop"),
+            fake_app(
+                "org.neodesk.FileExplorer.desktop",
+                "neodesk",
+                "/usr/share/applications/org.neodesk.FileExplorer.desktop",
+            ),
+            fake_app("steam.desktop", "steam", "/usr/share/applications/steam.desktop"),
+            fake_app("gimp.desktop", "gimp-3.2", "/usr/share/applications/gimp.desktop"),
+            fake_app("vlc.desktop", "vlc", "/usr/share/applications/vlc.desktop"),
+        ] {
+            assert!(!is_system_utility(&shown), "expected real user app {} to remain visible", shown.id);
+        }
     }
 }

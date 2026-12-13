@@ -36,7 +36,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     fn of(catalogue: &Catalogue) -> Self {
-        Self { installed: catalogue.installed(), by_window_class: catalogue.by_window_class() }
+        Self { installed: catalogue.user_applications(), by_window_class: catalogue.by_window_class() }
     }
 
     /// Every icon, by its serialised name.

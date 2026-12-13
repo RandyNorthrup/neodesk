@@ -448,7 +448,7 @@ impl GreeterWindow {
         let idx = usize::try_from(self.session_drop.selected()).unwrap_or(0);
         self.sessions.get(idx).cloned().unwrap_or_else(|| SessionEntry {
             name: "NeoDesk".to_owned(),
-            cmd: vec!["neodesk-comp".to_owned(), "--auto".to_owned()],
+            cmd: vec!["/usr/bin/neodesk-comp".to_owned(), "--auto".to_owned(), "--quiet".to_owned()],
             desktop_name: "neodesk".to_owned(),
         })
     }

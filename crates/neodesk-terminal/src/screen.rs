@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Pure-Rust VT100 / ANSI / xterm-256color / 24-bit RGB terminal grid and escape-sequence parser.
+//! Pure-Rust VT100 / VT220 / xterm-256color / 24-bit RGB terminal grid and escape-sequence emulator.
 //!
-//! Strictly bounds scrollback memory (`MAX_SCROLLBACK` lines) so long-running terminal sessions stay lean.
+//! Supports full daily-driver CLI & TUI workloads (`bash`, `zsh`, `nvim`, `htop`, `tmux`, `less`, `fzf`,
+//! interactive AI CLIs): `DECSTBM` scroll regions, `IL`/`DL`/`SU`/`SD`/`IND`/`NEL`/`RI`, deferred wrap
+//! (`DECAWM`), wide Unicode/CJK/Emoji cells, `DECTCEM` cursor visibility, `DECSCUSR` cursor styles,
+//! alternate screen buffer, bracketed paste (`?2004`), application cursor keys (`?1`), SGR mouse reporting
+//! (`?1000`/`?1002`/`?1003`/`?1006`), focus events (`?1004`), synchronized output (`?2026`), DSR/DA/OSC 10-11
+//! queries, colon-separated SGR (`38:2::r:g:b`), BCE erases, DCS/APC/PM/SOS string framing, bounded 10,000-line
+//! scrollback, text selection extraction, URL detection, and scrollback search.
 
 use std::collections::VecDeque;
 
 /// Maximum lines retained in the scrollback ring buffer.
-pub const MAX_SCROLLBACK: usize = 2000;
+pub const MAX_SCROLLBACK: usize = 10_000;
 
 /// RGB colour triple (`0..=255`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,15 +37,18 @@ impl Color {
 
 const FLAG_BOLD: u8 = 1 << 0;
 const FLAG_DIM: u8 = 1 << 1;
-const FLAG_UNDERLINE: u8 = 1 << 2;
-const FLAG_INVERSE: u8 = 1 << 3;
+const FLAG_ITALIC: u8 = 1 << 2;
+const FLAG_UNDERLINE: u8 = 1 << 3;
+const FLAG_INVERSE: u8 = 1 << 4;
+const FLAG_HIDDEN: u8 = 1 << 5;
+const FLAG_STRIKE: u8 = 1 << 6;
 
 /// Cell visual attributes (packed flags keep scrollback cell memory compact).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Attr {
     /// Foreground colour (`None` = theme default text).
     pub fg: Option<Color>,
-    /// Background colour (`None` = transparent / theme glass surface).
+    /// Background colour (`None` = transparent / theme glass + wallpaper surface).
     pub bg: Option<Color>,
     flags: u8,
 }
@@ -57,10 +66,34 @@ impl Attr {
         self.flags & FLAG_DIM != 0
     }
 
+    /// Whether italic slant is active.
+    #[must_use]
+    pub const fn italic(self) -> bool {
+        self.flags & FLAG_ITALIC != 0
+    }
+
+    /// Whether underline is active.
+    #[must_use]
+    pub const fn underline(self) -> bool {
+        self.flags & FLAG_UNDERLINE != 0
+    }
+
     /// Whether inverse video is active.
     #[must_use]
     pub const fn inverse(self) -> bool {
         self.flags & FLAG_INVERSE != 0
+    }
+
+    /// Whether invisible/hidden text is active (`SGR 8`).
+    #[must_use]
+    pub const fn hidden(self) -> bool {
+        self.flags & FLAG_HIDDEN != 0
+    }
+
+    /// Whether strikethrough is active (`SGR 9`).
+    #[must_use]
+    pub const fn strikethrough(self) -> bool {
+        self.flags & FLAG_STRIKE != 0
     }
 
     fn set_flag(&mut self, mask: u8, on: bool) {
@@ -79,41 +112,118 @@ pub struct Cell {
     pub ch: char,
     /// Active SGR attributes.
     pub attr: Attr,
+    /// Display width in cells (`1` = normal, `2` = wide CJK/emoji head, `0` = trailing spacer of a 2-cell glyph).
+    pub width: u8,
 }
 
 impl Default for Cell {
     fn default() -> Self {
-        Self { ch: ' ', attr: Attr::default() }
+        Self { ch: ' ', attr: Attr::default(), width: 1 }
     }
+}
+
+impl Cell {
+    fn blank_with_bg(bg: Option<Color>) -> Self {
+        Self { ch: ' ', attr: Attr { fg: None, bg, flags: 0 }, width: 1 }
+    }
+}
+
+/// One row of cells with wrap metadata (for clean copy/selection across auto-wrapped lines).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Fixed-width cells of this line.
+    pub cells: Vec<Cell>,
+    /// True when the line auto-wrapped onto the following row (so selection joins without inserting `\n`).
+    pub wrapped: bool,
+}
+
+impl Row {
+    fn blank(cols: usize, bg: Option<Color>) -> Self {
+        Self { cells: vec![Cell::blank_with_bg(bg); cols], wrapped: false }
+    }
+
+    fn clear_with_bg(&mut self, bg: Option<Color>) {
+        self.cells.fill(Cell::blank_with_bg(bg));
+        self.wrapped = false;
+    }
+}
+
+/// Terminal cursor visual shape (`DECSCUSR`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorStyle {
+    /// Solid filled cell block (`CSI 0/1/2 SP q`).
+    #[default]
+    Block,
+    /// Bottom underline bar (`CSI 3/4 SP q`).
+    Underline,
+    /// Thin vertical I-beam (`CSI 5/6 SP q`).
+    Bar,
+}
+
+/// Active mouse reporting mode requested by the running terminal application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MouseMode {
+    /// Mouse events belong to the terminal emulator (selection, scrollback, URL click).
+    #[default]
+    None,
+    /// Button press/release & scroll wheel (`?1000`).
+    Normal,
+    /// Press/release, scroll wheel, and motion while a button is held (`?1002`).
+    Button,
+    /// All mouse motion (`?1003`).
+    Any,
+}
+
+/// Virtual-line coordinate (`row` indexed across `0..scrollback.len() + rows`, `col` in `0..cols`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GridPos {
+    /// Virtual row index (`0` = oldest scrollback line).
+    pub row: usize,
+    /// Column index (`0..cols`).
+    pub col: usize,
+}
+
+/// One search match inside the terminal's scrollback + live screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchHit {
+    /// Virtual row index.
+    pub row: usize,
+    /// Inclusive start column.
+    pub start_col: usize,
+    /// Exclusive end column.
+    pub end_col: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ParserState {
     Ground,
     Escape,
+    EscapeCharset,
     Csi,
     Osc,
     OscEsc,
+    StringSkip,
+    StringSkipEsc,
 }
 
 /// Standard 16 ANSI colours (tuned harmoniously for dark frosted-glass surfaces).
-const ANSI16: [Color; 16] = [
-    Color::new(34, 24, 28),    // 0 black
-    Color::new(232, 102, 114), // 1 red
-    Color::new(138, 212, 158), // 2 green
-    Color::new(240, 190, 116), // 3 yellow
-    Color::new(124, 174, 244), // 4 blue
-    Color::new(212, 148, 176), // 5 magenta
-    Color::new(126, 208, 214), // 6 cyan
-    Color::new(234, 214, 210), // 7 white
-    Color::new(126, 108, 112), // 8 bright black
-    Color::new(248, 134, 144), // 9 bright red
-    Color::new(166, 232, 182), // 10 bright green
-    Color::new(252, 214, 148), // 11 bright yellow
-    Color::new(158, 200, 255), // 12 bright blue
-    Color::new(234, 174, 202), // 13 bright magenta
-    Color::new(160, 232, 236), // 14 bright cyan
-    Color::new(252, 244, 242), // 15 bright white
+pub const ANSI16: [Color; 16] = [
+    Color::new(43, 26, 30),    // 0 black
+    Color::new(232, 115, 124), // 1 red
+    Color::new(168, 196, 143), // 2 green
+    Color::new(232, 194, 127), // 3 yellow
+    Color::new(143, 168, 220), // 4 blue
+    Color::new(214, 143, 160), // 5 magenta
+    Color::new(140, 197, 188), // 6 cyan
+    Color::new(224, 191, 184), // 7 white
+    Color::new(128, 100, 104), // 8 bright black
+    Color::new(242, 149, 156), // 9 bright red
+    Color::new(192, 217, 168), // 10 bright green
+    Color::new(243, 215, 161), // 11 bright yellow
+    Color::new(173, 192, 234), // 12 bright blue
+    Color::new(235, 176, 189), // 13 bright magenta
+    Color::new(172, 220, 212), // 14 bright cyan
+    Color::new(247, 233, 229), // 15 bright white
 ];
 
 /// Map an xterm-256 index (`0..=255`) to an RGB [`Color`].
@@ -134,25 +244,158 @@ pub fn ansi256_color(idx: u8) -> Color {
     Color::new(gray, gray, gray)
 }
 
-/// Terminal screen grid + bounded scrollback + VT100/ANSI state machine.
+/// Terminal column width of Unicode scalar `ch`: `0` for zero-width/combining marks, `2` for East Asian wide
+/// characters and emoji, and `1` for normal/ASCII/box-drawing characters.
+#[must_use]
+pub fn char_width(ch: char) -> u8 {
+    let cp = u32::from(ch);
+    if cp < 0x20 || (0x7F..0xA0).contains(&cp) {
+        return 0;
+    }
+    // Combining marks, zero-width joiners, variation selectors.
+    if matches!(
+        cp,
+        0x0300..=0x036F
+            | 0x0483..=0x0489
+            | 0x0591..=0x05BD
+            | 0x0610..=0x061A
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x206F
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0xFEFF
+            | 0xE0100..=0xE01EF
+    ) {
+        return 0;
+    }
+    // Wide CJK, Hangul, Fullwidth, and Emoji blocks.
+    if matches!(
+        cp,
+        0x1100..=0x115F
+            | 0x231A..=0x231B
+            | 0x2329..=0x232A
+            | 0x23E9..=0x23EC
+            | 0x23F0
+            | 0x23F3
+            | 0x25FD..=0x25FE
+            | 0x2614..=0x2615
+            | 0x2648..=0x2653
+            | 0x267F
+            | 0x2693
+            | 0x26A1
+            | 0x26AA..=0x26AB
+            | 0x26BD..=0x26BE
+            | 0x26C4..=0x26C5
+            | 0x26CE
+            | 0x26D4
+            | 0x26EA
+            | 0x26F2..=0x26F3
+            | 0x26F5
+            | 0x26FA
+            | 0x26FD
+            | 0x2705
+            | 0x270A..=0x270B
+            | 0x2728
+            | 0x274C
+            | 0x274E
+            | 0x2753..=0x2755
+            | 0x2757
+            | 0x2795..=0x2797
+            | 0x27B0
+            | 0x27BF
+            | 0x2B1B..=0x2B1C
+            | 0x2B50
+            | 0x2B55
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0xA4CF
+            | 0xA960..=0xA97C
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE19
+            | 0xFE30..=0xFE6B
+            | 0xFF01..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F004
+            | 0x1F0CF
+            | 0x1F18E
+            | 0x1F191..=0x1F19A
+            | 0x1F1E6..=0x1F1FF
+            | 0x1F200..=0x1F2FF
+            | 0x1F300..=0x1F64F
+            | 0x1F680..=0x1F6FF
+            | 0x1F7E0..=0x1F7EB
+            | 0x1F900..=0x1F9FF
+            | 0x1FA70..=0x1FAFF
+            | 0x20000..=0x3FFFD
+    ) {
+        return 2;
+    }
+    1
+}
+
+struct SavedMainScreen {
+    grid: Vec<Row>,
+    cursor_row: usize,
+    cursor_col: usize,
+    pending_wrap: bool,
+    scroll_top: usize,
+    scroll_bottom: usize,
+    attr: Attr,
+}
+
+/// Terminal screen grid + bounded 10,000-line scrollback + full VT100/VT220/xterm state machine.
+#[allow(clippy::struct_excessive_bools)] // distinct standard DEC private mode flags
 pub struct Screen {
     cols: usize,
     rows: usize,
-    grid: Vec<Vec<Cell>>,
-    scrollback: VecDeque<Vec<Cell>>,
-    alt_saved: Option<(Vec<Vec<Cell>>, usize, usize)>,
+    grid: Vec<Row>,
+    scrollback: VecDeque<Row>,
+    alt_saved: Option<SavedMainScreen>,
     cursor_row: usize,
     cursor_col: usize,
-    saved_cursor: (usize, usize),
+    pending_wrap: bool,
+    saved_cursor: (usize, usize, Attr, bool),
+    scroll_top: usize,
+    scroll_bottom: usize,
     attr: Attr,
+    last_char: Option<char>,
     state: ParserState,
     csi_buf: String,
-    osc_buf: String,
+    osc_buf: Vec<u8>,
     utf8_buf: Vec<u8>,
+    pending_replies: Vec<Vec<u8>>,
+    default_fg: Color,
+    default_bg: Color,
     /// Window title last set by an OSC `0` / `2` sequence.
     pub title: String,
     /// Lines scrolled back above the live viewport (`0` = live bottom).
     pub scroll_offset: usize,
+    /// Whether the cursor is visible (`DECTCEM`, `CSI ? 25 h/l`).
+    pub cursor_visible: bool,
+    /// Active cursor visual shape (`DECSCUSR`).
+    pub cursor_style: CursorStyle,
+    /// Auto-wrap at right margin (`DECAWM`, `CSI ? 7 h/l`).
+    pub auto_wrap: bool,
+    /// Application cursor keys mode (`DECCKM`, `CSI ? 1 h/l`).
+    pub app_cursor_keys: bool,
+    /// Bracketed paste mode (`CSI ? 2004 h/l`).
+    pub bracketed_paste: bool,
+    /// Focus in/out reporting (`CSI ? 1004 h/l`).
+    pub focus_reporting: bool,
+    /// Synchronized output batching (`CSI ? 2026 h/l`).
+    pub sync_output: bool,
+    /// Active mouse tracking level (`?1000`/`?1002`/`?1003`).
+    pub mouse_mode: MouseMode,
+    /// SGR extended mouse coordinate encoding (`?1006`).
+    pub mouse_sgr: bool,
 }
 
 impl Screen {
@@ -164,20 +407,47 @@ impl Screen {
         Self {
             cols: c,
             rows: r,
-            grid: vec![vec![Cell::default(); c]; r],
+            grid: (0..r).map(|_| Row::blank(c, None)).collect(),
             scrollback: VecDeque::new(),
             alt_saved: None,
             cursor_row: 0,
             cursor_col: 0,
-            saved_cursor: (0, 0),
+            pending_wrap: false,
+            saved_cursor: (0, 0, Attr::default(), false),
+            scroll_top: 0,
+            scroll_bottom: r - 1,
             attr: Attr::default(),
+            last_char: None,
             state: ParserState::Ground,
             csi_buf: String::new(),
-            osc_buf: String::new(),
+            osc_buf: Vec::new(),
             utf8_buf: Vec::with_capacity(4),
-            title: "Terminal".to_owned(),
+            pending_replies: Vec::new(),
+            default_fg: Color::new(224, 191, 184),
+            default_bg: Color::new(13, 8, 9),
+            title: "NeoDesk Terminal".to_owned(),
             scroll_offset: 0,
+            cursor_visible: true,
+            cursor_style: CursorStyle::Block,
+            auto_wrap: true,
+            app_cursor_keys: false,
+            bracketed_paste: false,
+            focus_reporting: false,
+            sync_output: false,
+            mouse_mode: MouseMode::None,
+            mouse_sgr: false,
         }
+    }
+
+    /// Update theme default colours reported to `OSC 10 ; ?` / `OSC 11 ; ?` queries.
+    pub fn set_default_colors(&mut self, fg: Color, bg: Color) {
+        self.default_fg = fg;
+        self.default_bg = bg;
+    }
+
+    /// Drain any pending terminal query replies (DSR, DA1, DA2, OSC 10/11) to write back to the PTY.
+    pub fn take_replies(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.pending_replies)
     }
 
     /// Current column count.
@@ -198,20 +468,59 @@ impl Screen {
         (self.cursor_row, self.cursor_col)
     }
 
-    /// Total scrollback lines available above the viewport.
-    #[cfg(test)]
+    /// True while the alternate screen buffer (`nvim`, `htop`, `less`, `tmux`) is active.
+    #[must_use]
+    pub const fn in_alt_screen(&self) -> bool {
+        self.alt_saved.is_some()
+    }
+
+    /// Total scrollback lines available above the live viewport.
     #[must_use]
     pub fn scrollback_len(&self) -> usize {
         self.scrollback.len()
     }
 
+    /// Total virtual lines (`scrollback + live rows`).
+    #[must_use]
+    pub fn total_lines(&self) -> usize {
+        self.scrollback.len() + self.rows
+    }
+
+    /// Map a viewport row (`0..rows`) to a virtual row index (`0..total_lines()`).
+    #[must_use]
+    pub fn viewport_to_virtual_row(&self, view_row: usize) -> usize {
+        let sb = self.scrollback.len();
+        let off = self.scroll_offset.min(sb);
+        sb + view_row.min(self.rows.saturating_sub(1)) - off
+    }
+
     /// Adjust scroll offset (clamped to `0..=scrollback_len()`).
     pub fn scroll_by(&mut self, delta_lines: isize) {
+        if self.in_alt_screen() {
+            self.scroll_offset = 0;
+            return;
+        }
         let next = self.scroll_offset.saturating_add_signed(delta_lines);
         self.scroll_offset = next.min(self.scrollback.len());
     }
 
-    /// Resize the grid while preserving visible lines cleanly.
+    /// Scroll so that `virt_row` is centered inside the viewport.
+    pub fn scroll_to_virtual_row(&mut self, virt_row: usize) {
+        if self.in_alt_screen() {
+            return;
+        }
+        let sb = self.scrollback.len();
+        let desired_top = virt_row.saturating_sub(self.rows / 2);
+        self.scroll_offset = sb.saturating_sub(desired_top).min(sb);
+    }
+
+    /// Clear scrollback history and live screen (`Clear Scrollback` menu action).
+    pub fn clear_scrollback(&mut self) {
+        self.scrollback.clear();
+        self.scroll_offset = 0;
+    }
+
+    /// Resize the grid while preserving visible lines cleanly and resetting scroll margins.
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
         let cols = new_cols.max(10);
         let rows = new_rows.max(4);
@@ -219,10 +528,23 @@ impl Screen {
             return;
         }
         for row in &mut self.grid {
-            row.resize(cols, Cell::default());
+            row.cells.resize(cols, Cell::default());
         }
         if rows > self.rows {
-            self.grid.resize(rows, vec![Cell::default(); cols]);
+            let need = rows - self.rows;
+            if self.in_alt_screen() {
+                self.grid.resize_with(rows, || Row::blank(cols, None));
+            } else {
+                for _ in 0..need {
+                    if let Some(mut pulled) = self.scrollback.pop_back() {
+                        pulled.cells.resize(cols, Cell::default());
+                        self.grid.insert(0, pulled);
+                        self.cursor_row += 1;
+                    } else {
+                        self.grid.push(Row::blank(cols, None));
+                    }
+                }
+            }
         } else {
             while self.grid.len() > rows {
                 if self.cursor_row + 1 < self.grid.len() {
@@ -236,36 +558,162 @@ impl Screen {
         }
         self.cols = cols;
         self.rows = rows;
+        self.scroll_top = 0;
+        self.scroll_bottom = rows - 1;
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
+        self.pending_wrap = false;
+        self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
     }
 
-    /// Return the row currently visible at viewport index `row_idx` (accounting for `scroll_offset`).
+    /// Return the row at virtual index `virt_row` (`0..total_lines()`).
     #[must_use]
-    pub fn visible_row(&self, row_idx: usize) -> &[Cell] {
+    pub fn virtual_row(&self, virt_row: usize) -> &Row {
         let sb = self.scrollback.len();
-        let off = self.scroll_offset.min(sb);
-        let virtual_idx = sb + row_idx - off;
-        if virtual_idx < sb {
-            &self.scrollback[virtual_idx]
+        if virt_row < sb {
+            &self.scrollback[virt_row]
         } else {
-            let live = (virtual_idx - sb).min(self.rows.saturating_sub(1));
+            let live = (virt_row - sb).min(self.rows.saturating_sub(1));
             &self.grid[live]
         }
     }
 
-    /// Plain-text dump of the currently visible viewport (useful for clipboard copy & tests).
+    /// Return the cells currently visible at viewport index `row_idx` (accounting for `scroll_offset`).
+    #[must_use]
+    pub fn visible_row(&self, row_idx: usize) -> &[Cell] {
+        &self.virtual_row(self.viewport_to_virtual_row(row_idx)).cells
+    }
+
+    /// Plain-text dump of the currently visible viewport.
     #[must_use]
     pub fn visible_text(&self) -> String {
         let mut out = String::new();
         for r in 0..self.rows {
-            let line: String = self.visible_row(r).iter().map(|c| c.ch).collect();
+            let row = self.virtual_row(self.viewport_to_virtual_row(r));
+            let line: String = row.cells.iter().filter(|c| c.width > 0).map(|c| c.ch).collect();
             out.push_str(line.trim_end());
             if r + 1 < self.rows {
                 out.push('\n');
             }
         }
         out
+    }
+
+    /// Extract selected text between `a` and `b` (inclusive), joining auto-wrapped lines cleanly.
+    #[must_use]
+    pub fn selected_text(&self, a: GridPos, b: GridPos) -> String {
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        let max_row = self.total_lines().saturating_sub(1);
+        let r0 = start.row.min(max_row);
+        let r1 = end.row.min(max_row);
+        let mut out = String::new();
+        for r in r0..=r1 {
+            let row = self.virtual_row(r);
+            let c0 = if r == r0 { start.col.min(row.cells.len()) } else { 0 };
+            let c1 = if r == r1 { (end.col + 1).min(row.cells.len()) } else { row.cells.len() };
+            let slice: String = row.cells[c0..c1].iter().filter(|c| c.width > 0).map(|c| c.ch).collect();
+            if r == r1 || !row.wrapped {
+                out.push_str(slice.trim_end());
+            } else {
+                out.push_str(&slice);
+            }
+            if r < r1 && !row.wrapped {
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    /// Compute inclusive `(start, end)` column range for double-click word selection at `(virt_row, col)`.
+    #[must_use]
+    pub fn word_bounds_at(&self, virt_row: usize, col: usize) -> (GridPos, GridPos) {
+        let row = self.virtual_row(virt_row.min(self.total_lines().saturating_sub(1)));
+        if row.cells.is_empty() {
+            return (GridPos { row: virt_row, col: 0 }, GridPos { row: virt_row, col: 0 });
+        }
+        let idx = col.min(row.cells.len() - 1);
+        let is_word = |ch: char| {
+            ch.is_alphanumeric()
+                || matches!(ch, '_' | '-' | '.' | '/' | ':' | '~' | '@' | '+' | '%' | '=' | '?' | '&' | '#')
+        };
+        let target = is_word(row.cells[idx].ch);
+        let mut start = idx;
+        while start > 0 && is_word(row.cells[start - 1].ch) == target && row.cells[start - 1].ch != ' ' {
+            start -= 1;
+        }
+        let mut end = idx;
+        while end + 1 < row.cells.len() && is_word(row.cells[end + 1].ch) == target && row.cells[end + 1].ch != ' ' {
+            end += 1;
+        }
+        (GridPos { row: virt_row, col: start }, GridPos { row: virt_row, col: end })
+    }
+
+    /// Detect an `http://` or `https://` URL covering `(virt_row, col)` (for `Ctrl+Click` open).
+    #[must_use]
+    pub fn url_at(&self, virt_row: usize, col: usize) -> Option<String> {
+        let row = self.virtual_row(virt_row.min(self.total_lines().saturating_sub(1)));
+        if col >= row.cells.len() {
+            return None;
+        }
+        let line: String = row.cells.iter().map(|c| if c.width == 0 { ' ' } else { c.ch }).collect();
+        for prefix in ["https://", "http://"] {
+            let mut search_from = 0;
+            while let Some(rel) = line[search_from..].find(prefix) {
+                let byte_start = search_from + rel;
+                let char_start = line[..byte_start].chars().count();
+                let mut byte_end = byte_start;
+                for (off, ch) in line[byte_start..].char_indices() {
+                    if ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>' | '`' | '[' | ']') {
+                        break;
+                    }
+                    byte_end = byte_start + off + ch.len_utf8();
+                }
+                let trimmed = line[byte_start..byte_end].trim_end_matches(['.', ',', ';', ':', ')', '!']);
+                let char_end = char_start + trimmed.chars().count();
+                if col >= char_start && col < char_end && trimmed.len() > prefix.len() {
+                    return Some(trimmed.to_owned());
+                }
+                search_from = byte_end.max(byte_start + prefix.len());
+            }
+        }
+        None
+    }
+
+    /// Case-insensitive substring search across the full scrollback + live viewport.
+    #[must_use]
+    pub fn search(&self, needle: &str) -> Vec<SearchHit> {
+        let query = needle.to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let q_chars = query.chars().count();
+        let mut hits = Vec::new();
+        for virt_row in 0..self.total_lines() {
+            let row = self.virtual_row(virt_row);
+            let mut text = String::with_capacity(row.cells.len());
+            let mut col_map = Vec::with_capacity(row.cells.len());
+            for (c, cell) in row.cells.iter().enumerate() {
+                if cell.width == 0 {
+                    continue;
+                }
+                for low in cell.ch.to_lowercase() {
+                    text.push(low);
+                    col_map.push(c);
+                }
+            }
+            let mut start_byte = 0;
+            while let Some(found) = text[start_byte..].find(&query) {
+                let abs = start_byte + found;
+                let char_idx = text[..abs].chars().count();
+                if let (Some(&start_col), Some(&last_col)) =
+                    (col_map.get(char_idx), col_map.get(char_idx + q_chars.saturating_sub(1)))
+                {
+                    hits.push(SearchHit { row: virt_row, start_col, end_col: (last_col + 1).min(self.cols) });
+                }
+                start_byte = abs + query.len().max(1);
+            }
+        }
+        hits
     }
 
     /// Feed raw PTY bytes into the terminal state machine.
@@ -279,6 +727,7 @@ impl Screen {
         match self.state {
             ParserState::Ground => self.handle_ground(b),
             ParserState::Escape => self.handle_escape(b),
+            ParserState::EscapeCharset => self.state = ParserState::Ground,
             ParserState::Csi => self.handle_csi(b),
             ParserState::Osc => self.handle_osc(b),
             ParserState::OscEsc => {
@@ -287,6 +736,16 @@ impl Screen {
                 }
                 self.osc_buf.clear();
                 self.state = ParserState::Ground;
+            }
+            ParserState::StringSkip => {
+                if b == 0x1B {
+                    self.state = ParserState::StringSkipEsc;
+                } else if b == 0x07 {
+                    self.state = ParserState::Ground;
+                }
+            }
+            ParserState::StringSkipEsc => {
+                self.state = if b == b'\\' { ParserState::Ground } else { ParserState::StringSkip };
             }
         }
     }
@@ -310,14 +769,24 @@ impl Screen {
         }
         match b {
             0x1B => self.state = ParserState::Escape,
-            b'\r' => self.cursor_col = 0,
-            b'\n' | 0x0B | 0x0C => self.line_feed(),
-            0x08 => self.cursor_col = self.cursor_col.saturating_sub(1),
+            b'\r' => {
+                self.cursor_col = 0;
+                self.pending_wrap = false;
+            }
+            b'\n' | 0x0B | 0x0C => {
+                self.pending_wrap = false;
+                self.line_feed();
+            }
+            0x08 => {
+                self.pending_wrap = false;
+                self.cursor_col = self.cursor_col.saturating_sub(1);
+            }
             b'\t' => {
+                self.pending_wrap = false;
                 let next = ((self.cursor_col / 8) + 1) * 8;
                 self.cursor_col = next.min(self.cols - 1);
             }
-            0x07 | 0x00..=0x1F | 0x7F => {}
+            0x00..=0x1F | 0x7F => {}
             0x20..=0x7E => self.put_char(char::from(b)),
             _ => self.utf8_buf.push(b),
         }
@@ -333,33 +802,66 @@ impl Screen {
                 self.osc_buf.clear();
                 self.state = ParserState::Osc;
             }
+            b'P' | b'_' | b'^' | b'X' => {
+                // DCS, APC, PM, SOS control strings: consume cleanly until ST (`ESC \`).
+                self.state = ParserState::StringSkip;
+            }
+            b'(' | b')' | b'*' | b'+' | b'#' => {
+                self.state = ParserState::EscapeCharset;
+            }
             b'7' => {
-                self.saved_cursor = (self.cursor_row, self.cursor_col);
+                self.saved_cursor = (self.cursor_row, self.cursor_col, self.attr, self.pending_wrap);
                 self.state = ParserState::Ground;
             }
             b'8' => {
                 self.cursor_row = self.saved_cursor.0.min(self.rows - 1);
                 self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
+                self.attr = self.saved_cursor.2;
+                self.pending_wrap = self.saved_cursor.3;
+                self.state = ParserState::Ground;
+            }
+            b'D' => {
+                self.pending_wrap = false;
+                self.line_feed();
+                self.state = ParserState::Ground;
+            }
+            b'E' => {
+                self.cursor_col = 0;
+                self.pending_wrap = false;
+                self.line_feed();
                 self.state = ParserState::Ground;
             }
             b'M' => {
-                if self.cursor_row > 0 {
-                    self.cursor_row -= 1;
-                } else {
-                    self.grid.pop();
-                    self.grid.insert(0, vec![Cell::default(); self.cols]);
-                }
+                self.pending_wrap = false;
+                self.reverse_index();
                 self.state = ParserState::Ground;
             }
             b'c' => {
-                self.grid = vec![vec![Cell::default(); self.cols]; self.rows];
-                self.cursor_row = 0;
-                self.cursor_col = 0;
-                self.attr = Attr::default();
+                self.reset_full();
                 self.state = ParserState::Ground;
             }
             _ => self.state = ParserState::Ground,
         }
+    }
+
+    fn reset_full(&mut self) {
+        self.grid = (0..self.rows).map(|_| Row::blank(self.cols, None)).collect();
+        self.alt_saved = None;
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        self.pending_wrap = false;
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows - 1;
+        self.attr = Attr::default();
+        self.cursor_visible = true;
+        self.cursor_style = CursorStyle::Block;
+        self.auto_wrap = true;
+        self.app_cursor_keys = false;
+        self.bracketed_paste = false;
+        self.focus_reporting = false;
+        self.sync_output = false;
+        self.mouse_mode = MouseMode::None;
+        self.mouse_sgr = false;
     }
 
     fn handle_csi(&mut self, b: u8) {
@@ -367,7 +869,7 @@ impl Screen {
             self.apply_csi(char::from(b));
             self.csi_buf.clear();
             self.state = ParserState::Ground;
-        } else if self.csi_buf.len() < 128 {
+        } else if self.csi_buf.len() < 256 {
             self.csi_buf.push(char::from(b));
         }
     }
@@ -380,114 +882,353 @@ impl Screen {
                 self.state = ParserState::Ground;
             }
             0x1B => self.state = ParserState::OscEsc,
-            _ if self.osc_buf.len() < 512 => self.osc_buf.push(char::from(b)),
+            _ if self.osc_buf.len() < 1024 => self.osc_buf.push(b),
             _ => {}
         }
     }
 
     fn apply_osc(&mut self) {
-        if let Some((code, payload)) = self.osc_buf.split_once(';')
-            && matches!(code, "0" | "2")
-        {
-            let trimmed = payload.trim();
-            if !trimmed.is_empty() {
-                trimmed.clone_into(&mut self.title);
-            }
-        }
-    }
-
-    fn apply_csi(&mut self, final_ch: char) {
-        let private = self.csi_buf.starts_with('?');
-        let raw = if private { &self.csi_buf[1..] } else { &self.csi_buf };
-        let params: Vec<usize> =
-            if raw.is_empty() { Vec::new() } else { raw.split(';').map(|s| s.parse::<usize>().unwrap_or(0)).collect() };
-        let p0 = params.first().copied().unwrap_or(0);
-        let p1 = params.get(1).copied().unwrap_or(0);
-
-        if private {
-            if matches!(p0, 1049 | 47 | 1047) {
-                match final_ch {
-                    'h' if self.alt_saved.is_none() => {
-                        let saved =
-                            std::mem::replace(&mut self.grid, vec![vec![Cell::default(); self.cols]; self.rows]);
-                        self.alt_saved = Some((saved, self.cursor_row, self.cursor_col));
-                        self.cursor_row = 0;
-                        self.cursor_col = 0;
-                    }
-                    'l' => {
-                        if let Some((saved, r, c)) = self.alt_saved.take() {
-                            self.grid = saved;
-                            self.resize_saved_grid();
-                            self.cursor_row = r.min(self.rows - 1);
-                            self.cursor_col = c.min(self.cols - 1);
-                        }
-                    }
-                    _ => {}
-                }
-            }
+        let osc_text = String::from_utf8_lossy(&self.osc_buf);
+        let Some((code, payload)) = osc_text.split_once(';') else {
             return;
-        }
-
-        match final_ch {
-            'A' => self.cursor_row = self.cursor_row.saturating_sub(p0.max(1)),
-            'B' => self.cursor_row = (self.cursor_row + p0.max(1)).min(self.rows - 1),
-            'C' => self.cursor_col = (self.cursor_col + p0.max(1)).min(self.cols - 1),
-            'D' => self.cursor_col = self.cursor_col.saturating_sub(p0.max(1)),
-            'G' => self.cursor_col = p0.saturating_sub(1).min(self.cols - 1),
-            'H' | 'f' => {
-                self.cursor_row = p0.saturating_sub(1).min(self.rows - 1);
-                self.cursor_col = p1.saturating_sub(1).min(self.cols - 1);
-            }
-            'J' => self.erase_display(p0),
-            'K' => self.erase_line(p0),
-            'P' => {
-                let n = p0.max(1).min(self.cols - self.cursor_col);
-                let row = &mut self.grid[self.cursor_row];
-                row.drain(self.cursor_col..self.cursor_col + n);
-                row.resize(self.cols, Cell::default());
-            }
-            '@' => {
-                let n = p0.max(1).min(self.cols - self.cursor_col);
-                let row = &mut self.grid[self.cursor_row];
-                for _ in 0..n {
-                    row.insert(self.cursor_col, Cell::default());
+        };
+        match code {
+            "0" | "2" => {
+                let trimmed = payload.trim();
+                if !trimmed.is_empty() {
+                    trimmed.clone_into(&mut self.title);
                 }
-                row.truncate(self.cols);
             }
-            'm' => self.apply_sgr(&params),
-            's' => self.saved_cursor = (self.cursor_row, self.cursor_col),
-            'u' => {
-                self.cursor_row = self.saved_cursor.0.min(self.rows - 1);
-                self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
+            "10" if payload.trim() == "?" => {
+                let c = self.default_fg;
+                self.pending_replies.push(
+                    format!("\x1b]10;rgb:{0:02x}{0:02x}/{1:02x}{1:02x}/{2:02x}{2:02x}\x1b\\", c.r, c.g, c.b)
+                        .into_bytes(),
+                );
+            }
+            "11" if payload.trim() == "?" => {
+                let c = self.default_bg;
+                self.pending_replies.push(
+                    format!("\x1b]11;rgb:{0:02x}{0:02x}/{1:02x}{1:02x}/{2:02x}{2:02x}\x1b\\", c.r, c.g, c.b)
+                        .into_bytes(),
+                );
             }
             _ => {}
         }
     }
 
+    #[allow(clippy::too_many_lines)] // standard ECMA-48 CSI dispatch table
+    fn apply_csi(&mut self, final_ch: char) {
+        let buf = self.csi_buf.clone();
+        // Private prefix (`?`, `>`, `=`, `<`) and trailing intermediate (` ` for DECSCUSR).
+        let (prefix, rest) = if let Some(first) = buf.chars().next()
+            && matches!(first, '?' | '>' | '=' | '<')
+        {
+            (Some(first), &buf[first.len_utf8()..])
+        } else {
+            (None, buf.as_str())
+        };
+        let (param_str, intermediate) =
+            if let Some(stripped) = rest.strip_suffix(' ') { (stripped, Some(' ')) } else { (rest, None) };
+
+        if prefix == Some('>') {
+            if final_ch == 'c' {
+                // Secondary Device Attributes (DA2): VT220-compatible NeoDesk Terminal.
+                self.pending_replies.push(b"\x1b[>0;10;1c".to_vec());
+            }
+            return;
+        }
+        if matches!(prefix, Some('=' | '<')) {
+            return;
+        }
+
+        if intermediate == Some(' ') {
+            if final_ch == 'q' {
+                let mode = param_str.parse::<usize>().unwrap_or(0);
+                self.cursor_style = match mode {
+                    3 | 4 => CursorStyle::Underline,
+                    5 | 6 => CursorStyle::Bar,
+                    _ => CursorStyle::Block,
+                };
+            }
+            return;
+        }
+
+        if prefix == Some('?') {
+            let modes: Vec<usize> =
+                param_str.split(';').filter(|s| !s.is_empty()).map(|s| s.parse::<usize>().unwrap_or(0)).collect();
+            self.apply_private_modes(&modes, final_ch);
+            return;
+        }
+
+        if final_ch == 'm' {
+            self.apply_sgr_raw(param_str);
+            return;
+        }
+
+        let params: Vec<usize> = if param_str.is_empty() {
+            Vec::new()
+        } else {
+            param_str.split(';').map(|s| s.parse::<usize>().unwrap_or(0)).collect()
+        };
+        let p0 = params.first().copied().unwrap_or(0);
+        let p1 = params.get(1).copied().unwrap_or(0);
+
+        match final_ch {
+            'A' => {
+                self.pending_wrap = false;
+                let top = if self.cursor_row >= self.scroll_top { self.scroll_top } else { 0 };
+                self.cursor_row = self.cursor_row.saturating_sub(p0.max(1)).max(top);
+            }
+            'B' | 'e' => {
+                self.pending_wrap = false;
+                let bot = if self.cursor_row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
+                self.cursor_row = (self.cursor_row + p0.max(1)).min(bot);
+            }
+            'C' | 'a' => {
+                self.pending_wrap = false;
+                self.cursor_col = (self.cursor_col + p0.max(1)).min(self.cols - 1);
+            }
+            'D' => {
+                self.pending_wrap = false;
+                self.cursor_col = self.cursor_col.saturating_sub(p0.max(1));
+            }
+            'E' => {
+                self.pending_wrap = false;
+                self.cursor_row = (self.cursor_row + p0.max(1)).min(self.rows - 1);
+                self.cursor_col = 0;
+            }
+            'F' => {
+                self.pending_wrap = false;
+                self.cursor_row = self.cursor_row.saturating_sub(p0.max(1));
+                self.cursor_col = 0;
+            }
+            'G' | '`' => {
+                self.pending_wrap = false;
+                self.cursor_col = p0.saturating_sub(1).min(self.cols - 1);
+            }
+            'd' => {
+                self.pending_wrap = false;
+                self.cursor_row = p0.saturating_sub(1).min(self.rows - 1);
+            }
+            'H' | 'f' => {
+                self.pending_wrap = false;
+                self.cursor_row = p0.saturating_sub(1).min(self.rows - 1);
+                self.cursor_col = p1.saturating_sub(1).min(self.cols - 1);
+            }
+            'J' => {
+                self.pending_wrap = false;
+                self.erase_display(p0);
+            }
+            'K' => {
+                self.pending_wrap = false;
+                self.erase_line(p0);
+            }
+            'X' => {
+                self.pending_wrap = false;
+                let n = p0.max(1).min(self.cols - self.cursor_col);
+                let bg = self.attr.bg;
+                for cell in &mut self.grid[self.cursor_row].cells[self.cursor_col..self.cursor_col + n] {
+                    *cell = Cell::blank_with_bg(bg);
+                }
+            }
+            'L' => {
+                self.pending_wrap = false;
+                if self.cursor_row >= self.scroll_top && self.cursor_row <= self.scroll_bottom {
+                    let n = p0.max(1).min(self.scroll_bottom - self.cursor_row + 1);
+                    let bg = self.attr.bg;
+                    for _ in 0..n {
+                        self.grid.remove(self.scroll_bottom);
+                        self.grid.insert(self.cursor_row, Row::blank(self.cols, bg));
+                    }
+                }
+            }
+            'M' => {
+                self.pending_wrap = false;
+                if self.cursor_row >= self.scroll_top && self.cursor_row <= self.scroll_bottom {
+                    let n = p0.max(1).min(self.scroll_bottom - self.cursor_row + 1);
+                    let bg = self.attr.bg;
+                    for _ in 0..n {
+                        self.grid.remove(self.cursor_row);
+                        self.grid.insert(self.scroll_bottom, Row::blank(self.cols, bg));
+                    }
+                }
+            }
+            'S' => {
+                let n = p0.max(1).min(self.scroll_bottom - self.scroll_top + 1);
+                self.scroll_region_up(n);
+            }
+            'T' => {
+                let n = p0.max(1).min(self.scroll_bottom - self.scroll_top + 1);
+                self.scroll_region_down(n);
+            }
+            'P' => {
+                self.pending_wrap = false;
+                let n = p0.max(1).min(self.cols - self.cursor_col);
+                let bg = self.attr.bg;
+                let row = &mut self.grid[self.cursor_row].cells;
+                row.drain(self.cursor_col..self.cursor_col + n);
+                row.resize(self.cols, Cell::blank_with_bg(bg));
+            }
+            '@' => {
+                self.pending_wrap = false;
+                let n = p0.max(1).min(self.cols - self.cursor_col);
+                let bg = self.attr.bg;
+                let row = &mut self.grid[self.cursor_row].cells;
+                for _ in 0..n {
+                    row.insert(self.cursor_col, Cell::blank_with_bg(bg));
+                }
+                row.truncate(self.cols);
+            }
+            'b' => {
+                if let Some(ch) = self.last_char {
+                    let n = p0.max(1).min(self.cols * self.rows);
+                    for _ in 0..n {
+                        self.put_char(ch);
+                    }
+                }
+            }
+            'r' => {
+                self.pending_wrap = false;
+                let top = p0.saturating_sub(1);
+                let bot = if p1 == 0 { self.rows - 1 } else { p1.saturating_sub(1).min(self.rows - 1) };
+                if top < bot {
+                    self.scroll_top = top;
+                    self.scroll_bottom = bot;
+                } else {
+                    self.scroll_top = 0;
+                    self.scroll_bottom = self.rows - 1;
+                }
+                self.cursor_row = 0;
+                self.cursor_col = 0;
+            }
+            'n' => match p0 {
+                5 => self.pending_replies.push(b"\x1b[0n".to_vec()),
+                6 => {
+                    self.pending_replies
+                        .push(format!("\x1b[{};{}R", self.cursor_row + 1, self.cursor_col + 1).into_bytes());
+                }
+                _ => {}
+            },
+            'c' if p0 == 0 => {
+                // Primary Device Attributes (DA1): VT220 with ANSI colour.
+                self.pending_replies.push(b"\x1b[?62;22c".to_vec());
+            }
+            's' => self.saved_cursor = (self.cursor_row, self.cursor_col, self.attr, self.pending_wrap),
+            'u' => {
+                self.cursor_row = self.saved_cursor.0.min(self.rows - 1);
+                self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
+                self.attr = self.saved_cursor.2;
+                self.pending_wrap = self.saved_cursor.3;
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_private_modes(&mut self, modes: &[usize], final_ch: char) {
+        let on = match final_ch {
+            'h' => true,
+            'l' => false,
+            _ => return,
+        };
+        for &mode in modes {
+            match mode {
+                1 => self.app_cursor_keys = on,
+                7 => self.auto_wrap = on,
+                25 => self.cursor_visible = on,
+                1000 => {
+                    self.mouse_mode = if on {
+                        MouseMode::Normal
+                    } else if self.mouse_mode == MouseMode::Normal {
+                        MouseMode::None
+                    } else {
+                        self.mouse_mode
+                    };
+                }
+                1002 => {
+                    self.mouse_mode = if on {
+                        MouseMode::Button
+                    } else if self.mouse_mode == MouseMode::Button {
+                        MouseMode::None
+                    } else {
+                        self.mouse_mode
+                    };
+                }
+                1003 => {
+                    self.mouse_mode = if on {
+                        MouseMode::Any
+                    } else if self.mouse_mode == MouseMode::Any {
+                        MouseMode::None
+                    } else {
+                        self.mouse_mode
+                    };
+                }
+                1004 => self.focus_reporting = on,
+                1006 => self.mouse_sgr = on,
+                1049 | 47 | 1047 => {
+                    if on && self.alt_saved.is_none() {
+                        let blank = (0..self.rows).map(|_| Row::blank(self.cols, None)).collect();
+                        let saved = std::mem::replace(&mut self.grid, blank);
+                        self.alt_saved = Some(SavedMainScreen {
+                            grid: saved,
+                            cursor_row: self.cursor_row,
+                            cursor_col: self.cursor_col,
+                            pending_wrap: self.pending_wrap,
+                            scroll_top: self.scroll_top,
+                            scroll_bottom: self.scroll_bottom,
+                            attr: self.attr,
+                        });
+                        self.cursor_row = 0;
+                        self.cursor_col = 0;
+                        self.pending_wrap = false;
+                        self.scroll_top = 0;
+                        self.scroll_bottom = self.rows - 1;
+                        self.scroll_offset = 0;
+                    } else if !on && let Some(saved) = self.alt_saved.take() {
+                        self.grid = saved.grid;
+                        self.resize_saved_grid();
+                        self.cursor_row = saved.cursor_row.min(self.rows - 1);
+                        self.cursor_col = saved.cursor_col.min(self.cols - 1);
+                        self.pending_wrap = saved.pending_wrap;
+                        self.scroll_top = saved.scroll_top.min(self.rows - 1);
+                        self.scroll_bottom = saved.scroll_bottom.min(self.rows - 1).max(self.scroll_top);
+                        if mode == 1049 {
+                            self.attr = saved.attr;
+                        }
+                    }
+                }
+                2004 => self.bracketed_paste = on,
+                2026 => self.sync_output = on,
+                _ => {}
+            }
+        }
+    }
+
     fn resize_saved_grid(&mut self) {
         for row in &mut self.grid {
-            row.resize(self.cols, Cell::default());
+            row.cells.resize(self.cols, Cell::default());
         }
-        self.grid.resize(self.rows, vec![Cell::default(); self.cols]);
+        self.grid.resize_with(self.rows, || Row::blank(self.cols, None));
     }
 
     fn erase_display(&mut self, mode: usize) {
+        let bg = self.attr.bg;
         match mode {
             0 => {
                 self.erase_line(0);
                 for r in (self.cursor_row + 1)..self.rows {
-                    self.grid[r].fill(Cell::default());
+                    self.grid[r].clear_with_bg(bg);
                 }
             }
             1 => {
                 for r in 0..self.cursor_row {
-                    self.grid[r].fill(Cell::default());
+                    self.grid[r].clear_with_bg(bg);
                 }
                 self.erase_line(1);
             }
             2 | 3 => {
                 for row in &mut self.grid {
-                    row.fill(Cell::default());
+                    row.clear_with_bg(bg);
                 }
                 if mode == 3 {
                     self.scrollback.clear();
@@ -499,34 +1240,85 @@ impl Screen {
     }
 
     fn erase_line(&mut self, mode: usize) {
+        let bg = self.attr.bg;
         let row = &mut self.grid[self.cursor_row];
         match mode {
-            0 => row[self.cursor_col..].fill(Cell::default()),
-            1 => row[..=self.cursor_col.min(self.cols - 1)].fill(Cell::default()),
-            2 => row.fill(Cell::default()),
+            0 => {
+                row.cells[self.cursor_col..].fill(Cell::blank_with_bg(bg));
+                row.wrapped = false;
+            }
+            1 => row.cells[..=self.cursor_col.min(self.cols - 1)].fill(Cell::blank_with_bg(bg)),
+            2 => row.clear_with_bg(bg),
             _ => {}
         }
     }
 
-    fn apply_sgr(&mut self, params: &[usize]) {
-        if params.is_empty() {
+    /// Parse SGR parameters supporting both semicolon (`38;2;r;g;b`) and colon subparam (`38:2::r:g:b`, `4:3`) syntax.
+    fn apply_sgr_raw(&mut self, param_str: &str) {
+        if param_str.is_empty() {
             self.attr = Attr::default();
             return;
         }
+        let tokens: Vec<&str> = param_str.split(';').collect();
         let mut i = 0;
-        while i < params.len() {
-            match params[i] {
+        while i < tokens.len() {
+            let tok = tokens[i];
+            if tok.contains(':') {
+                let parts: Vec<Option<usize>> =
+                    tok.split(':').map(|s| if s.is_empty() { None } else { s.parse::<usize>().ok() }).collect();
+                match parts.first().copied().flatten().unwrap_or(0) {
+                    4 => self.attr.set_flag(FLAG_UNDERLINE, parts.get(1).copied().flatten().unwrap_or(1) != 0),
+                    code @ (38 | 48) => {
+                        let is_fg = code == 38;
+                        let mode = parts.get(1).copied().flatten().unwrap_or(0);
+                        if mode == 5
+                            && let Some(idx) = parts.get(2).copied().flatten()
+                        {
+                            self.set_color(is_fg, ansi256_color(u8::try_from(idx.min(255)).unwrap_or(0)));
+                        } else if mode == 2 {
+                            // `38:2:cs:r:g:b` (6 parts) or `38:2:r:g:b` (5 parts).
+                            let (r_i, g_i, b_i) = if parts.len() >= 6 { (3, 4, 5) } else { (2, 3, 4) };
+                            if let (Some(r), Some(g), Some(b)) = (
+                                parts.get(r_i).copied().flatten(),
+                                parts.get(g_i).copied().flatten(),
+                                parts.get(b_i).copied().flatten(),
+                            ) {
+                                self.set_color(
+                                    is_fg,
+                                    Color::new(
+                                        u8::try_from(r.min(255)).unwrap_or(0),
+                                        u8::try_from(g.min(255)).unwrap_or(0),
+                                        u8::try_from(b.min(255)).unwrap_or(0),
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+                continue;
+            }
+
+            let val = tok.parse::<usize>().unwrap_or(0);
+            match val {
                 0 => self.attr = Attr::default(),
                 1 => self.attr.set_flag(FLAG_BOLD, true),
                 2 => self.attr.set_flag(FLAG_DIM, true),
+                3 => self.attr.set_flag(FLAG_ITALIC, true),
                 4 => self.attr.set_flag(FLAG_UNDERLINE, true),
                 7 => self.attr.set_flag(FLAG_INVERSE, true),
+                8 => self.attr.set_flag(FLAG_HIDDEN, true),
+                9 => self.attr.set_flag(FLAG_STRIKE, true),
                 22 => {
                     self.attr.set_flag(FLAG_BOLD, false);
                     self.attr.set_flag(FLAG_DIM, false);
                 }
+                23 => self.attr.set_flag(FLAG_ITALIC, false),
                 24 => self.attr.set_flag(FLAG_UNDERLINE, false),
                 27 => self.attr.set_flag(FLAG_INVERSE, false),
+                28 => self.attr.set_flag(FLAG_HIDDEN, false),
+                29 => self.attr.set_flag(FLAG_STRIKE, false),
                 c @ 30..=37 => self.attr.fg = Some(ANSI16[c - 30]),
                 39 => self.attr.fg = None,
                 c @ 40..=47 => self.attr.bg = Some(ANSI16[c - 40]),
@@ -534,34 +1326,29 @@ impl Screen {
                 c @ 90..=97 => self.attr.fg = Some(ANSI16[8 + c - 90]),
                 c @ 100..=107 => self.attr.bg = Some(ANSI16[8 + c - 100]),
                 38 | 48 => {
-                    let is_fg = params[i] == 38;
-                    if let Some(&mode) = params.get(i + 1) {
-                        if mode == 5
-                            && let Some(&idx) = params.get(i + 2)
-                        {
-                            let col = ansi256_color(u8::try_from(idx.min(255)).unwrap_or(0));
-                            if is_fg {
-                                self.attr.fg = Some(col);
-                            } else {
-                                self.attr.bg = Some(col);
-                            }
-                            i += 2;
-                        } else if mode == 2
-                            && let (Some(&r), Some(&g), Some(&b)) =
-                                (params.get(i + 2), params.get(i + 3), params.get(i + 4))
-                        {
-                            let col = Color::new(
+                    let is_fg = val == 38;
+                    let mode = tokens.get(i + 1).and_then(|s| s.parse::<usize>().ok());
+                    if mode == Some(5)
+                        && let Some(idx) = tokens.get(i + 2).and_then(|s| s.parse::<usize>().ok())
+                    {
+                        self.set_color(is_fg, ansi256_color(u8::try_from(idx.min(255)).unwrap_or(0)));
+                        i += 2;
+                    } else if mode == Some(2)
+                        && let (Some(r), Some(g), Some(b)) = (
+                            tokens.get(i + 2).and_then(|s| s.parse::<usize>().ok()),
+                            tokens.get(i + 3).and_then(|s| s.parse::<usize>().ok()),
+                            tokens.get(i + 4).and_then(|s| s.parse::<usize>().ok()),
+                        )
+                    {
+                        self.set_color(
+                            is_fg,
+                            Color::new(
                                 u8::try_from(r.min(255)).unwrap_or(0),
                                 u8::try_from(g.min(255)).unwrap_or(0),
                                 u8::try_from(b.min(255)).unwrap_or(0),
-                            );
-                            if is_fg {
-                                self.attr.fg = Some(col);
-                            } else {
-                                self.attr.bg = Some(col);
-                            }
-                            i += 4;
-                        }
+                            ),
+                        );
+                        i += 4;
                     }
                 }
                 _ => {}
@@ -570,31 +1357,94 @@ impl Screen {
         }
     }
 
+    fn set_color(&mut self, is_fg: bool, col: Color) {
+        if is_fg {
+            self.attr.fg = Some(col);
+        } else {
+            self.attr.bg = Some(col);
+        }
+    }
+
     fn put_char(&mut self, ch: char) {
-        if self.cursor_col >= self.cols {
+        let w = usize::from(char_width(ch));
+        if w == 0 {
+            return;
+        }
+        self.last_char = Some(ch);
+        if self.pending_wrap && self.auto_wrap {
+            self.grid[self.cursor_row].wrapped = true;
+            self.cursor_col = 0;
+            self.pending_wrap = false;
+            self.line_feed();
+        }
+        if w == 2 && self.cursor_col + 1 >= self.cols && self.auto_wrap {
+            self.grid[self.cursor_row].cells[self.cursor_col] = Cell::blank_with_bg(self.attr.bg);
+            self.grid[self.cursor_row].wrapped = true;
             self.cursor_col = 0;
             self.line_feed();
         }
-        self.grid[self.cursor_row][self.cursor_col] = Cell { ch, attr: self.attr };
-        self.cursor_col += 1;
-        if self.cursor_col >= self.cols {
+        // Clear orphaned half if overwriting part of an existing 2-cell glyph.
+        let cur = self.grid[self.cursor_row].cells[self.cursor_col];
+        if cur.width == 0 && self.cursor_col > 0 {
+            self.grid[self.cursor_row].cells[self.cursor_col - 1] = Cell::blank_with_bg(self.attr.bg);
+        } else if cur.width == 2 && self.cursor_col + 1 < self.cols {
+            self.grid[self.cursor_row].cells[self.cursor_col + 1] = Cell::blank_with_bg(self.attr.bg);
+        }
+
+        self.grid[self.cursor_row].cells[self.cursor_col] =
+            Cell { ch, attr: self.attr, width: u8::try_from(w).unwrap_or(1) };
+        if w == 2 && self.cursor_col + 1 < self.cols {
+            self.grid[self.cursor_row].cells[self.cursor_col + 1] = Cell { ch: ' ', attr: self.attr, width: 0 };
+        }
+        if self.cursor_col + w >= self.cols {
             self.cursor_col = self.cols - 1;
+            if self.auto_wrap {
+                self.pending_wrap = true;
+            }
+        } else {
+            self.cursor_col += w;
         }
         self.scroll_offset = 0;
     }
 
     fn line_feed(&mut self) {
-        if self.cursor_row + 1 < self.rows {
+        if self.cursor_row == self.scroll_bottom {
+            self.scroll_region_up(1);
+        } else if self.cursor_row + 1 < self.rows {
             self.cursor_row += 1;
-        } else {
-            let top = self.grid.remove(0);
-            self.push_scrollback(top);
-            self.grid.push(vec![Cell::default(); self.cols]);
         }
     }
 
-    fn push_scrollback(&mut self, line: Vec<Cell>) {
-        if self.alt_saved.is_some() {
+    fn reverse_index(&mut self) {
+        if self.cursor_row == self.scroll_top {
+            self.scroll_region_down(1);
+        } else {
+            self.cursor_row = self.cursor_row.saturating_sub(1);
+        }
+    }
+
+    fn scroll_region_up(&mut self, n: usize) {
+        let bg = self.attr.bg;
+        let full_screen = self.scroll_top == 0 && self.scroll_bottom + 1 == self.rows;
+        for _ in 0..n {
+            let removed = self.grid.remove(self.scroll_top);
+            if full_screen {
+                self.push_scrollback(removed);
+            }
+            self.grid.insert(self.scroll_bottom, Row::blank(self.cols, bg));
+        }
+    }
+
+    fn scroll_region_down(&mut self, n: usize) {
+        let bg = self.attr.bg;
+        for _ in 0..n {
+            self.grid.remove(self.scroll_bottom);
+            self.grid.insert(self.scroll_top, Row::blank(self.cols, bg));
+        }
+    }
+
+    fn push_scrollback(&mut self, line: Row) {
+        if self.in_alt_screen() {
             return;
         }
         if self.scrollback.len() >= MAX_SCROLLBACK {
@@ -611,12 +1461,54 @@ mod tests {
     #[test]
     fn parses_text_sgr_colors_cursor_moves_and_osc_title() {
         let mut s = Screen::new(40, 10);
-        s.feed(b"\x1b]0;NeoDesk Shell\x07\x1b[1;32mHello\x1b[0m World\r\nLine 2");
+        s.feed(b"\x1b]0;NeoDesk Shell\x07\x1b[1;3;4;9;32mHello\x1b[0m World\r\nLine 2");
         assert_eq!(s.title, "NeoDesk Shell");
         assert!(s.visible_text().starts_with("Hello World\nLine 2"));
-        assert!(s.visible_row(0)[0].attr.bold());
-        assert_eq!(s.visible_row(0)[0].attr.fg, Some(ANSI16[2]));
+        let c0 = s.visible_row(0)[0];
+        assert!(c0.attr.bold() && c0.attr.italic() && c0.attr.underline() && c0.attr.strikethrough());
+        assert_eq!(c0.attr.fg, Some(ANSI16[2]));
         assert!(!s.visible_row(0)[6].attr.bold());
+    }
+
+    #[test]
+    fn deferred_wrap_wraps_long_lines_and_joins_in_selection() {
+        let mut s = Screen::new(10, 4);
+        s.feed(b"0123456789ABC");
+        assert_eq!(s.visible_text(), "0123456789\nABC\n\n");
+        let sel = s.selected_text(GridPos { row: 0, col: 0 }, GridPos { row: 1, col: 2 });
+        assert_eq!(sel, "0123456789ABC");
+    }
+
+    #[test]
+    fn scroll_regions_and_insert_delete_lines_match_vt220() {
+        let mut s = Screen::new(20, 5);
+        s.feed(b"TOP\r\nL1\r\nL2\r\nL3\r\nBOT");
+        // Set scroll region to rows 2..4 (1-based), leaving TOP and BOT pinned.
+        s.feed(b"\x1b[2;4r\x1b[4;1H\nNEW");
+        let text = s.visible_text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines, vec!["TOP", "L2", "L3", "NEW", "BOT"]);
+    }
+
+    #[test]
+    fn handles_dsr_da_colon_sgr_wide_emoji_modes_and_urls() {
+        let mut s = Screen::new(40, 6);
+        s.feed(b"\x1b[?25l\x1b[?2004h\x1b[?1h\x1b[?1000;1006h\x1b[5 q");
+        assert!(!s.cursor_visible);
+        assert!(s.bracketed_paste);
+        assert!(s.app_cursor_keys);
+        assert_eq!(s.mouse_mode, MouseMode::Normal);
+        assert!(s.mouse_sgr);
+        assert_eq!(s.cursor_style, CursorStyle::Bar);
+
+        s.feed(b"\x1b[3;5H\x1b[6n\x1b[38:2::10:20:30m\xE2\x9C\x85 https://neodesk.os/docs");
+        let replies = s.take_replies();
+        assert_eq!(replies, vec![b"\x1b[3;5R".to_vec()]);
+        assert_eq!(s.visible_row(2)[4].width, 2);
+        assert_eq!(s.visible_row(2)[5].width, 0);
+        assert_eq!(s.visible_row(2)[4].attr.fg, Some(Color::new(10, 20, 30)));
+        assert_eq!(s.url_at(2, 10).as_deref(), Some("https://neodesk.os/docs"));
+        assert_eq!(s.search("NEODESK.OS").len(), 1);
     }
 
     #[test]
@@ -629,8 +1521,17 @@ mod tests {
 
         let before = s.visible_text();
         s.feed(b"\x1b[?1049hALT SCREEN");
+        assert!(s.in_alt_screen());
         assert!(s.visible_text().starts_with("ALT SCREEN"));
         s.feed(b"\x1b[?1049l");
+        assert!(!s.in_alt_screen());
         assert_eq!(s.visible_text(), before);
+    }
+
+    #[test]
+    fn decodes_utf8_osc_window_titles_losslessly() {
+        let mut s = Screen::new(40, 6);
+        s.feed("\x1b]0;NeoDesk Terminal — Ready 🚀\x07".as_bytes());
+        assert_eq!(s.title, "NeoDesk Terminal — Ready 🚀");
     }
 }

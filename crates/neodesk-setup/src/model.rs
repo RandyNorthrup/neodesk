@@ -84,10 +84,23 @@ pub fn install_mandatory_components(run: StatusRunner<'_>) -> Result<(), String>
         .map_err(|err| err.0)
 }
 
-/// Whether first-run setup has already completed for `dirs`.
+/// Persist the completion marker under `$XDG_STATE_HOME/neodesk/setup-complete` so First-Run Setup
+/// never re-launches on subsequent logins (users can still re-open it anytime via `neodesk setup` or Settings).
+///
+/// # Errors
+/// Returns an error if the state directory or marker file cannot be created.
+pub fn mark_complete(dirs: &XdgDirs) -> Result<(), String> {
+    let state_dir = dirs.state_dir();
+    fs::create_dir_all(&state_dir).map_err(|err| format!("create state dir: {err}"))?;
+    fs::write(state_dir.join(MARKER_FILE), "done\n").map_err(|err| format!("write setup marker: {err}"))?;
+    Ok(())
+}
+
+/// Whether first-run setup has already completed for `dirs` (either explicit marker or an existing
+/// NeoDesk user configuration).
 #[must_use]
 pub fn is_complete(dirs: &XdgDirs) -> bool {
-    dirs.state_dir().join(MARKER_FILE).is_file()
+    dirs.state_dir().join(MARKER_FILE).is_file() || dirs.config_file().is_file()
 }
 
 /// Discover available wallpaper images in `~/Pictures/Wallpapers` and `/usr/share/backgrounds`.
@@ -169,9 +182,7 @@ pub fn apply_choices(dirs: &XdgDirs, choices: &SetupChoices) -> Result<(), Strin
         format!("enabled = {}\ntemperature_k = 3800\nstart = \"21:00\"\nend = \"07:00\"\n", choices.night_light);
     fs::write(cfg_dir.join("night-light.toml"), nl_toml).map_err(|err| format!("write night-light.toml: {err}"))?;
 
-    let state_dir = dirs.state_dir();
-    fs::create_dir_all(&state_dir).map_err(|err| format!("create state dir: {err}"))?;
-    fs::write(state_dir.join(MARKER_FILE), "done\n").map_err(|err| format!("write setup marker: {err}"))?;
+    mark_complete(dirs)?;
     Ok(())
 }
 
@@ -246,5 +257,21 @@ mod tests {
         };
         install_mandatory_components(&runner).expect("helper install");
         assert_eq!(*recorded.borrow(), vec![helper::PKEXEC, helper::HELPER, "install-system-components"]);
+    }
+
+    #[test]
+    fn mark_complete_and_existing_config_prevent_relaunch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(dir.path());
+        assert!(!is_complete(&dirs), "fresh user without marker or config needs onboarding");
+
+        mark_complete(&dirs).expect("mark_complete");
+        assert!(is_complete(&dirs), "explicit completion marker prevents relaunch");
+
+        let existing = tempfile::tempdir().expect("tempdir");
+        let existing_dirs = test_dirs(existing.path());
+        fs::create_dir_all(existing_dirs.config_file().parent().expect("parent")).expect("mkdir");
+        fs::write(existing_dirs.config_file(), "[appearance]\ntheme = \"rose-gold\"\n").expect("write cfg");
+        assert!(is_complete(&existing_dirs), "already-configured user does not re-enter first-run wizard");
     }
 }

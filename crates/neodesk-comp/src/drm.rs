@@ -1687,6 +1687,7 @@ fn start_drm_session_clients(
 ///
 /// # Errors
 /// Returns a descriptive error string if the TTY seat, `udev`, `libinput`, DRM/EGL, or IPC sockets fail.
+#[allow(clippy::too_many_lines)] // full DRM/KMS compositor bootstrap & main event loop
 pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     attach_journal();
     let mut event_loop: EventLoop<'static, NeoDeskComp> =
@@ -1765,6 +1766,10 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         &runtime,
     )?;
 
+    // Paint the clean dark DRM backdrop immediately before starting user services so VT1 never lingers
+    // on screen while D-Bus / systemd --user bootstrap.
+    runtime.borrow_mut().render_all(&mut state);
+
     let mut greeter_child = start_drm_session_clients(config, &mut state, &control_path, &events_path);
 
     let mut exported_x11_display: Option<String> = None;
@@ -1795,6 +1800,9 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     }
 
     stop_greeter_child(&mut greeter_child);
+    if config.greeter || crate::is_quiet_stdio() {
+        crate::silence_vt_console();
+    }
     if !config.greeter {
         stop_bare_metal_session_services();
     }

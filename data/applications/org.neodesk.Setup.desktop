@@ -6,6 +6,7 @@ Comment=Configure your NeoDesk glass theme, wallpaper, Night Light, and security
 Exec=neodesk setup
 Icon=preferences-desktop-theme
 Terminal=false
+NoDisplay=true
 Categories=Settings;System;
 Keywords=setup;welcome;wizard;onboarding;theme;
 StartupWMClass=org.neodesk.Setup
