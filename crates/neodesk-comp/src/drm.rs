@@ -40,7 +40,7 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::multigpu::GpuManager;
-use smithay::backend::renderer::{Color32F, ExportMem, ImportDma, Offscreen, TextureMapping};
+use smithay::backend::renderer::{Color32F, ImportDma, Offscreen};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
@@ -53,16 +53,11 @@ use smithay::reexports::drm::control::connector::{self, Interface, State as Conn
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
 use smithay::reexports::input::{Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
-use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
-use smithay::reexports::wayland_server::protocol::wl_shm;
 use smithay::reexports::wayland_server::{Display, Resource};
-use smithay::utils::{Buffer as BufferCoord, Size};
-use smithay::utils::{DeviceFd, Physical, Rectangle, Scale, Transform};
+use smithay::utils::{DeviceFd, Physical, Rectangle, Scale, Size, Transform};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
-use smithay::wayland::shm::with_buffer_contents_mut;
-use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::Flags as ScreencopyFlags;
 
 use crate::CompConfig;
 use crate::backend::{
@@ -402,17 +397,18 @@ fn push_cursor_element<'a>(
 ///
 /// Each `layer_map_for_output` guard is scoped tightly and dropped before any other call so it can
 /// never self-deadlock on the output's `Mutex<LayerMap>`.
+/// Returns `(elements, cursor_count)` where the first `cursor_count` entries are cursor elements.
 fn build_output_elements<'a>(
     state: &NeoDeskComp,
     output: &Output,
     shaders: Option<&Shaders>,
     caches: &mut RenderCaches,
     renderer: &mut DrmRenderer<'a>,
-) -> Vec<DrmElement<'a>> {
+) -> (Vec<DrmElement<'a>>, usize) {
     let scale = output.current_scale().fractional_scale();
     if state.is_locked() {
         // Atomic lock-screen isolation: NEVER draw normal desktop windows while locked.
-        return state
+        let lock_elems = state
             .lock_surfaces
             .get(&output.name())
             .map_or_default(|ls| {
@@ -421,6 +417,7 @@ fn build_output_elements<'a>(
             .into_iter()
             .map(DrmElement::Surface)
             .collect();
+        return (lock_elems, 0);
     }
 
     let out_geo =
@@ -429,6 +426,7 @@ fn build_output_elements<'a>(
 
     // 1. Cursor element (crisp HiDPI system Xcursor theme or client surface with accurate hotspot).
     push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut out_elements);
+    let cursor_count = out_elements.len();
 
     // 2 & 3. Overlay and Top layers above normal windows (guard dropped immediately).
     let mut markers: Vec<BlurMarker> = Vec::new();
@@ -488,7 +486,7 @@ fn build_output_elements<'a>(
         let clear = Color32F::from(state.effects.backdrop_rgba);
         apply_blur(&mut out_elements, markers, mode.size, scale, clear, shaders, &mut caches.blur, renderer);
     }
-    out_elements
+    (out_elements, cursor_count)
 }
 
 /// Per-runtime render caches kept across frames.
@@ -770,10 +768,14 @@ fn finish_connector(gpu: &mut GpuDevice, name: &str, lit: bool) {
     }
 }
 
-/// Fail every queued screencopy of an output that is no longer driven: it can never be answered with pixels.
+/// Fail every queued screencopy of an output that is no longer driven or is powered off: it can never be
+/// answered with pixels, and leaving it queued would spin `needs_redraw` forever.
 fn fail_orphaned_screencopies(devices: &HashMap<u64, GpuDevice>, state: &mut NeoDeskComp) {
-    let driven: HashSet<String> =
-        devices.values().flat_map(|gpu| gpu.crtcs.values().map(|a| a.connector_name.clone())).collect();
+    let driven: HashSet<String> = devices
+        .values()
+        .flat_map(|gpu| gpu.crtcs.values().map(|a| a.connector_name.clone()))
+        .filter(|name| !state.protocols.is_output_powered_off(name))
+        .collect();
     let (live, orphaned): (Vec<_>, Vec<_>) = std::mem::take(&mut state.protocols.pending_screencopies)
         .into_iter()
         .partition(|p| driven.contains(&p.output_name));
@@ -799,99 +801,6 @@ fn note_failed_frame(
     if active.failed_frames == FAILED_FRAMES_BEFORE_RESET {
         resets.push(crtc_handle);
     }
-}
-
-/// Answer every queued `zwlr_screencopy_frame_v1` copy of `output` with real pixels: `elements` (exactly what
-/// was just submitted to the display) are drawn into an offscreen buffer the size of the output, read back and
-/// copied into each client's `wl_shm` buffer, top row first. Any step failing answers `failed`, never fake pixels.
-fn fulfill_output_screencopies<'a>(
-    state: &mut NeoDeskComp,
-    renderer: &mut DrmRenderer<'a>,
-    output: &Output,
-    elements: &[DrmElement<'a>],
-    clear: Color32F,
-) {
-    let name = output.name();
-    let (mine, rest): (Vec<_>, Vec<_>) =
-        std::mem::take(&mut state.protocols.pending_screencopies).into_iter().partition(|p| p.output_name == name);
-    state.protocols.pending_screencopies = rest;
-    if mine.is_empty() {
-        return;
-    }
-    let readback = output.current_mode().and_then(|mode| {
-        let size: Size<i32, BufferCoord> = (mode.size.w, mode.size.h).into();
-        let mut target: smithay::backend::renderer::gles::GlesTexture =
-            renderer.create_buffer(Fourcc::Abgr8888, size).ok()?;
-        let mut framebuffer = renderer.bind(&mut target).ok()?;
-        let mut tracker =
-            OutputDamageTracker::new(mode.size, output.current_scale().fractional_scale(), Transform::Normal);
-        tracker.render_output(renderer, &mut framebuffer, 0, elements, clear).ok()?;
-        let mut regions_read = Vec::with_capacity(mine.len());
-        for pending in &mine {
-            let (Ok(w), Ok(h)) = (i32::try_from(pending.width), i32::try_from(pending.height)) else {
-                regions_read.push(None);
-                continue;
-            };
-            let region = Rectangle::new(pending.origin.into(), (w, h).into());
-            let read = renderer.copy_framebuffer(&framebuffer, region, Fourcc::Xrgb8888).ok().and_then(|mapping| {
-                let flipped = mapping.flipped();
-                renderer.map_texture(&mapping).ok().map(|bytes| (bytes.to_vec(), flipped))
-            });
-            regions_read.push(read);
-        }
-        Some(regions_read)
-    });
-    let now = smithay::reexports::rustix::time::clock_gettime(smithay::reexports::rustix::time::ClockId::Monotonic);
-    let secs = u64::try_from(now.tv_sec).unwrap_or(0);
-    let nanos = u32::try_from(now.tv_nsec).unwrap_or(0);
-    for (idx, pending) in mine.into_iter().enumerate() {
-        let pixels = readback.as_ref().and_then(|copies| copies.get(idx).cloned().flatten());
-        let written = pixels.is_some_and(|(bytes, flipped)| {
-            write_shm_rows(&pending.buffer, &bytes, pending.width, pending.height, flipped)
-        });
-        if written {
-            pending.frame.flags(ScreencopyFlags::empty());
-            pending.frame.ready(
-                u32::try_from(secs >> 32).unwrap_or(0),
-                u32::try_from(secs & 0xffff_ffff).unwrap_or(0),
-                nanos,
-            );
-        } else {
-            pending.frame.failed();
-        }
-    }
-}
-
-/// Copy `bytes` (tightly packed XRGB8888 rows in the order `flipped` describes, see `protocols::rows_top_down`) into an XRGB8888 `wl_shm` buffer
-/// of exactly `width` x `height`, top row first. Returns whether the buffer matched and was filled.
-#[allow(unsafe_code)] // Smithay hands back the shm buffer as a raw pointer; every write is bounds-checked first
-fn write_shm_rows(buffer: &WlBuffer, bytes: &[u8], width: u32, height: u32, flipped: bool) -> bool {
-    let (Ok(row_bytes), Ok(rows)) = (usize::try_from(width).map(|w| w * 4), usize::try_from(height)) else {
-        return false;
-    };
-    if bytes.len() < row_bytes.saturating_mul(rows) {
-        return false;
-    }
-    with_buffer_contents_mut(buffer, |ptr, len, spec| {
-        let expected = (i32::try_from(width).unwrap_or(-1), i32::try_from(height).unwrap_or(-1));
-        if spec.format != wl_shm::Format::Xrgb8888 || (spec.width, spec.height) != expected {
-            return false;
-        }
-        let stride = usize::try_from(spec.stride).unwrap_or(0);
-        let offset = usize::try_from(spec.offset).unwrap_or(usize::MAX);
-        if stride < row_bytes || offset.saturating_add(stride.saturating_mul(rows)) > len {
-            return false;
-        }
-        // SAFETY: `ptr`/`len` describe the client's mapped shm pool; every write below stays inside
-        // `offset + rows * stride <= len`, checked above.
-        let dst = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
-        for (row, src) in crate::protocols::rows_top_down(bytes, row_bytes, rows, flipped).into_iter().enumerate() {
-            let start = offset + row * stride;
-            dst[start..start + row_bytes].copy_from_slice(src);
-        }
-        true
-    })
-    .unwrap_or(false)
 }
 
 /// Remove the outputs whose connectors this scan positively saw disconnected. A connector that is merely
@@ -1263,7 +1172,7 @@ impl DrmRuntime {
             let mut render_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> =
                 DrmOutputRenderElements::with_capacity(gpu.crtcs.len());
             for (&h, other) in &gpu.crtcs {
-                let elems =
+                let (elems, _cursor_count) =
                     build_output_elements(state, &other.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
                 render_elements.add_output(&h, clear, elems);
             }
@@ -1306,18 +1215,30 @@ impl DrmRuntime {
     }
 
     fn render_all(&mut self, state: &mut NeoDeskComp) {
-        if !self.active || !state.needs_redraw {
+        if !self.active {
+            crate::capture_render::fail_pending_captures(state, "DRM session inactive");
+            crate::capture_render::fail_pending_screencopies(state, "DRM session inactive");
+            return;
+        }
+        // Always refuse queued captures immediately while locked, even if every CRTC is waiting for vblank.
+        let _ = crate::capture_render::fail_if_locked(state);
+        if !state.needs_redraw
+            && state.protocols.pending_captures.is_empty()
+            && state.protocols.pending_screencopies.is_empty()
+        {
             return;
         }
         state.needs_redraw = false;
         state.game_mode.vrr_active = false;
 
         let mut captures_pending = !state.protocols.pending_captures.is_empty();
+        let mut any_renderer = false;
         let mut resets: Vec<(u64, crtc::Handle)> = Vec::new();
         for (dev_id, gpu) in &mut self.devices {
             let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
                 continue;
             };
+            any_renderer = true;
             if captures_pending {
                 crate::capture_render::fulfill_pending_captures(state, &mut renderer);
                 captures_pending = false;
@@ -1336,7 +1257,7 @@ impl DrmRuntime {
                 if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
                     continue;
                 }
-                let elements =
+                let (elements, cursor_count) =
                     build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
 
                 let clear =
@@ -1368,22 +1289,22 @@ impl DrmRuntime {
                     Err(err) => note_failed_frame(active, &mut gpu_resets, *crtc_handle, "render_frame", &err),
                 }
                 if !state.protocols.pending_screencopies.is_empty() {
-                    fulfill_output_screencopies(state, &mut renderer, &active.output, &elements, clear);
+                    crate::capture_render::fulfill_output_screencopies_with_elements(
+                        state,
+                        &mut renderer,
+                        &active.output,
+                        &elements,
+                        cursor_count,
+                        clear,
+                    );
                 }
-                let time = state.start_time.elapsed();
-                for window in state.space.elements() {
-                    window.send_frame(&active.output, time, Some(crate::FRAME_INTERVAL), |_, _| {
-                        Some(active.output.clone())
-                    });
-                }
-                let layer_map = layer_map_for_output(&active.output);
-                for layer in layer_map.layers() {
-                    layer.send_frame(&active.output, time, Some(crate::FRAME_INTERVAL), |_, _| {
-                        Some(active.output.clone())
-                    });
-                }
+                Self::send_output_frames(state, &active.output);
             }
             resets.extend(gpu_resets.into_iter().map(|crtc| (*dev_id, crtc)));
+        }
+        if !any_renderer {
+            crate::capture_render::fail_pending_captures(state, "no DRM renderer available");
+            crate::capture_render::fail_pending_screencopies(state, "no DRM renderer available");
         }
         fail_orphaned_screencopies(&self.devices, state);
         // A copy of an output that was waiting for its vblank is answered on the next frame.
@@ -1394,6 +1315,18 @@ impl DrmRuntime {
         self.caches.decor.retain(|address, _| live.contains(address.as_str()));
         self.caches.blur.retain(|surface, _| state.display_handle.object_info(surface.clone()).is_ok());
         self.reset_failed_outputs(&resets, state);
+    }
+
+    /// Notify mapped windows and layer surfaces on `output` that a frame completed.
+    fn send_output_frames(state: &NeoDeskComp, output: &Output) {
+        let time = state.start_time.elapsed();
+        for window in state.space.elements() {
+            window.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+        }
+        let layer_map = layer_map_for_output(output);
+        for layer in layer_map.layers() {
+            layer.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+        }
     }
 
     /// Tear down outputs the kernel kept refusing frames for and light their connectors again from scratch.

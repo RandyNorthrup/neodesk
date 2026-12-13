@@ -41,6 +41,10 @@ use wayland_protocols::ext::session_lock::v1::client::{
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::screencopy::v1::client::{
+    zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
+    zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
+};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -1757,6 +1761,431 @@ fn monitor_disable_and_reenable_emits_workspace_changed_events() -> TestResult {
     let on_second = after_enable.iter().find(|w| w.monitor == "HEADLESS-2").ok_or("HEADLESS-2 workspace missing")?;
     assert_eq!(on_second.name, "2");
     assert!(on_second.active);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct ScreencopyClient {
+    shm: Option<wl_shm::WlShm>,
+    manager: Option<ZwlrScreencopyManagerV1>,
+    outputs: Vec<(wl_output::WlOutput, Option<String>)>,
+    offered: Option<(u32, u32, u32)>,
+    buffer_done: bool,
+    damage_events: u32,
+    outcome: FrameOutcome,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for ScreencopyClient {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
+                "zwlr_screencopy_manager_v1" => state.manager = Some(registry.bind(name, version.min(3), qh, ())),
+                "wl_output" => {
+                    let idx = state.outputs.len();
+                    let out = registry.bind(name, version.min(4), qh, idx);
+                    state.outputs.push((out, None));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_shm::WlShm, ()> for ScreencopyClient {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_shm::WlShm,
+        _event: wl_shm::Event,
+        (): &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for ScreencopyClient {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_shm_pool::WlShmPool,
+        _event: wl_shm_pool::Event,
+        (): &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for ScreencopyClient {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_buffer::WlBuffer,
+        _event: wl_buffer::Event,
+        (): &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, usize> for ScreencopyClient {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_output::WlOutput,
+        event: wl_output::Event,
+        idx: &usize,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event
+            && let Some((_, slot)) = state.outputs.get_mut(*idx)
+        {
+            *slot = Some(name);
+        }
+    }
+}
+
+impl Dispatch<ZwlrScreencopyManagerV1, ()> for ScreencopyClient {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwlrScreencopyManagerV1,
+        _event: wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::Event,
+        (): &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrScreencopyFrameV1, ()> for ScreencopyClient {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwlrScreencopyFrameV1,
+        event: zwlr_screencopy_frame_v1::Event,
+        (): &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_screencopy_frame_v1::Event::Buffer { width, height, stride, .. } => {
+                state.offered = Some((width, height, stride));
+            }
+            zwlr_screencopy_frame_v1::Event::BufferDone => state.buffer_done = true,
+            zwlr_screencopy_frame_v1::Event::Damage { .. } => state.damage_events += 1,
+            zwlr_screencopy_frame_v1::Event::Ready { .. } => state.outcome = FrameOutcome::Ready,
+            zwlr_screencopy_frame_v1::Event::Failed => state.outcome = FrameOutcome::Failed,
+            _ => {}
+        }
+    }
+}
+
+struct ScreencopyResult {
+    width: u32,
+    height: u32,
+    damage_events: u32,
+    pixels: Vec<u8>,
+}
+
+/// Capture an output or sub-region over `zwlr-screencopy-v1` on a worker thread with a 10 s deadline:
+/// an unanswered request fails the test instead of hanging the suite.
+fn screencopy_blocking(
+    socket_path: &Path,
+    output_name: &str,
+    region: Option<(i32, i32, i32, i32)>,
+    with_damage: bool,
+) -> Result<ScreencopyResult, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = socket_path.to_path_buf();
+    let target = output_name.to_owned();
+    thread::spawn(move || {
+        let _ = tx.send(screencopy_on_thread(&path, &target, region, with_damage));
+    });
+    rx.recv_timeout(Duration::from_secs(10))
+        .map_err(|_| "the compositor never answered the screencopy frame within 10 s".to_owned())?
+}
+
+fn screencopy_on_thread(
+    socket_path: &Path,
+    output_name: &str,
+    region: Option<(i32, i32, i32, i32)>,
+    with_damage: bool,
+) -> Result<ScreencopyResult, String> {
+    use std::os::unix::fs::FileExt as _;
+
+    let stream = UnixStream::connect(socket_path).map_err(|e| format!("connect: {e}"))?;
+    let conn = Connection::from_socket(stream).map_err(|e| format!("connection: {e}"))?;
+    let mut queue = conn.new_event_queue::<ScreencopyClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut sc = ScreencopyClient::default();
+    queue.roundtrip(&mut sc).map_err(|e| format!("registry roundtrip: {e}"))?;
+    queue.roundtrip(&mut sc).map_err(|e| format!("output roundtrip: {e}"))?;
+
+    let output = sc
+        .outputs
+        .iter()
+        .find(|(_, name)| name.as_deref() == Some(output_name))
+        .map(|(out, _)| out.clone())
+        .ok_or_else(|| format!("no wl_output named {output_name}"))?;
+    let manager = sc.manager.as_ref().ok_or("missing zwlr_screencopy_manager_v1")?.clone();
+    let frame = match region {
+        Some((x, y, w, h)) => manager.capture_output_region(0, &output, x, y, w, h, &qh, ()),
+        None => manager.capture_output(0, &output, &qh, ()),
+    };
+    queue.roundtrip(&mut sc).map_err(|e| format!("screencopy offer roundtrip: {e}"))?;
+    let (width, height, stride) = sc.offered.ok_or("compositor offered no screencopy buffer")?;
+    if !sc.buffer_done {
+        return Err("compositor did not emit buffer_done on v3 screencopy".to_owned());
+    }
+    let byte_len = usize::try_from(stride.saturating_mul(height)).map_err(|e| format!("byte_len: {e}"))?;
+    let file = tempfile::tempfile().map_err(|e| format!("screencopy tempfile: {e}"))?;
+    file.set_len(u64::try_from(byte_len).map_err(|e| format!("set_len size: {e}"))?)
+        .map_err(|e| format!("set_len: {e}"))?;
+    let pool = sc.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        i32::try_from(byte_len).map_err(|e| format!("pool len: {e}"))?,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(
+        0,
+        i32::try_from(width).map_err(|e| format!("w: {e}"))?,
+        i32::try_from(height).map_err(|e| format!("h: {e}"))?,
+        i32::try_from(stride).map_err(|e| format!("stride: {e}"))?,
+        wl_shm::Format::Xrgb8888,
+        &qh,
+        (),
+    );
+    if with_damage {
+        frame.copy_with_damage(&buffer);
+    } else {
+        frame.copy(&buffer);
+    }
+    conn.flush().map_err(|e| format!("flush copy: {e}"))?;
+    while sc.outcome == FrameOutcome::Waiting {
+        queue.blocking_dispatch(&mut sc).map_err(|e| format!("blocking_dispatch: {e}"))?;
+    }
+    let mut pixels = vec![0u8; byte_len];
+    file.read_exact_at(&mut pixels, 0).map_err(|e| format!("read screencopy: {e}"))?;
+    frame.destroy();
+    buffer.destroy();
+    pool.destroy();
+    if sc.outcome != FrameOutcome::Ready {
+        if pixels.iter().any(|&b| b != 0) {
+            return Err("screencopy failed but wrote non-zero bytes into the shm buffer".to_owned());
+        }
+        return Err("screencopy frame answered failed".to_owned());
+    }
+    Ok(ScreencopyResult { width, height, damage_events: sc.damage_events, pixels })
+}
+
+#[test]
+fn screencopy_captures_whole_output_and_regions_on_idle_screen() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-screencopy";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "400x300@1"])?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    // Map a window on HEADLESS-1 whose top half is vivid red (BGR 0x20, 0x30, 0xd0) and bottom half is
+    // vivid blue (BGR 0xd0, 0x40, 0x10) so whole-output and sub-region captures prove exact orientation.
+    let stream = UnixStream::connect(&socket_path)?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surf = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_app_id("org.neodesk.ScreencopyTest".to_owned());
+    toplevel.set_title("Two-Tone Window".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let (buf_w, buf_h) = (400_i32, 300_i32);
+    let mut buf_bytes = Vec::with_capacity(usize::try_from(buf_w * buf_h * 4)?);
+    let top_bgr = [0x20_u8, 0x30, 0xd0];
+    let bot_bgr = [0xd0_u8, 0x40, 0x10];
+    for y in 0..buf_h {
+        let px = if y < buf_h / 2 {
+            [top_bgr[0], top_bgr[1], top_bgr[2], 0xff]
+        } else {
+            [bot_bgr[0], bot_bgr[1], bot_bgr[2], 0xff]
+        };
+        for _ in 0..buf_w {
+            buf_bytes.extend_from_slice(&px);
+        }
+    }
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(buf_bytes.len())?)?;
+    file.write_all_at(&buf_bytes, 0)?;
+    let pool = proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        i32::try_from(buf_bytes.len())?,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, buf_w, buf_h, buf_w * 4, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    let (wx, wy, _ww, _wh) = frame_of(&client, "Two-Tone Window")?;
+    let (ww, wh) = (buf_w, buf_h);
+
+    // Let the compositor go completely idle (zero client traffic) before requesting screenshots.
+    thread::sleep(Duration::from_millis(100));
+
+    // 1. Whole-output capture on HEADLESS-1 using blocking_dispatch (never sends extra Wayland requests).
+    let whole = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+    assert_eq!((whole.width, whole.height), (1280, 800));
+    let sample = |shot: &ScreencopyResult, x: i32, y: i32| -> [u8; 3] {
+        let idx = (usize::try_from(y).unwrap_or(0) * usize::try_from(shot.width).unwrap_or(0)
+            + usize::try_from(x).unwrap_or(0))
+            * 4;
+        [shot.pixels[idx], shot.pixels[idx + 1], shot.pixels[idx + 2]]
+    };
+    assert_eq!(sample(&whole, wx + ww / 2, wy + wh / 4), top_bgr, "top half of HEADLESS-1 matches window top colour");
+    assert_eq!(
+        sample(&whole, wx + ww / 2, wy + (3 * wh) / 4),
+        bot_bgr,
+        "bottom half of HEADLESS-1 matches window bottom colour"
+    );
+
+    // 2. Sub-region capture of the bottom half with copy_with_damage: verifies damage event and Y orientation.
+    let bot_region = screencopy_blocking(&socket_path, "HEADLESS-1", Some((wx + 20, wy + wh / 2 + 20, 80, 60)), true)?;
+    assert_eq!((bot_region.width, bot_region.height), (80, 60));
+    assert!(bot_region.damage_events >= 1, "copy_with_damage must emit at least one damage event before ready");
+    assert_eq!(sample(&bot_region, 40, 30), bot_bgr, "bottom sub-region captures bottom-half blue pixels");
+
+    // 3. Sub-region capture of the top half with plain copy.
+    let top_region = screencopy_blocking(&socket_path, "HEADLESS-1", Some((wx + 20, wy + 20, 80, 60)), false)?;
+    assert_eq!((top_region.width, top_region.height), (80, 60));
+    assert_eq!(sample(&top_region, 40, 30), top_bgr, "top sub-region captures top-half red pixels");
+
+    // 4. Second output (HEADLESS-2, 400x300) captures at its own dimensions without HEADLESS-1's window pixels.
+    let second = screencopy_blocking(&socket_path, "HEADLESS-2", None, false)?;
+    assert_eq!((second.width, second.height), (400, 300));
+    let second_center = sample(&second, 200, 150);
+    assert_ne!(second_center, top_bgr, "HEADLESS-2 must not show HEADLESS-1's top colour");
+    assert_ne!(second_center, bot_bgr, "HEADLESS-2 must not show HEADLESS-1's bottom colour");
+
+    // 5. Empty/zero region fails immediately instead of hanging or fabricating pixels.
+    let empty_err = screencopy_blocking(&socket_path, "HEADLESS-1", Some((10, 10, 0, 0)), false)
+        .err()
+        .ok_or("empty region must fail")?;
+    assert!(empty_err.contains("answered failed"), "expected immediate failure on empty region, got: {empty_err}");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn locked_session_refuses_window_and_output_captures_immediately() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-capture-lock";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    // Map a window filled with vivid non-zero pixels so any leak while locked would stand out immediately.
+    let stream = UnixStream::connect(&socket_path)?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surf = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_app_id("org.neodesk.SecretWindow".to_owned());
+    toplevel.set_title("Secret Window".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let (buf_w, buf_h) = (200_i32, 160_i32);
+    let secret_bgr = [0x44_u8, 0xaa, 0xee];
+    let mut buf_bytes = Vec::with_capacity(usize::try_from(buf_w * buf_h * 4)?);
+    for _ in 0..buf_w * buf_h {
+        buf_bytes.extend_from_slice(&[secret_bgr[0], secret_bgr[1], secret_bgr[2], 0xff]);
+    }
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(buf_bytes.len())?)?;
+    file.write_all_at(&buf_bytes, 0)?;
+    let pool = proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        i32::try_from(buf_bytes.len())?,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, buf_w, buf_h, buf_w * 4, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    let (wx, wy, _ww, _wh) = frame_of(&client, "Secret Window")?;
+    let (ww, wh) = (buf_w, buf_h);
+
+    let stable_id = client.wire_windows()?[0].stable_id.clone();
+
+    // Baseline before locking: both window capture and output screencopy succeed with the secret pixels.
+    let pre_win = capture_window_blocking(&socket_path, &stable_id)?;
+    assert_eq!(&pre_win[0..3], &secret_bgr);
+    let pre_out = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+    let center_idx =
+        (usize::try_from(wy + wh / 2)? * usize::try_from(pre_out.width)? + usize::try_from(wx + ww / 2)?) * 4;
+    assert_eq!(&pre_out.pixels[center_idx..center_idx + 3], &secret_bgr);
+
+    // Lock the session over ext-session-lock-v1.
+    let lock = proto.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.lock(&qh, ());
+    let lock_surface_wl = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let out = proto.output.as_ref().ok_or("missing wl_output")?;
+    let _lock_surface = lock.get_lock_surface(&lock_surface_wl, out, &qh, ());
+    queue.roundtrip(&mut proto)?;
+    assert!(proto.locked_count > 0, "session lock confirmed");
+
+    // While locked, BOTH window capture AND output screencopy must fail immediately with zero pixel leak.
+    let win_err =
+        capture_window_blocking(&socket_path, &stable_id).err().ok_or("window capture must fail while locked")?;
+    assert!(win_err.contains("answered failed"), "expected window capture failure while locked, got: {win_err}");
+
+    let out_err = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)
+        .err()
+        .ok_or("output screencopy must fail while locked")?;
+    assert!(out_err.contains("answered failed"), "expected output screencopy failure while locked, got: {out_err}");
+
+    // Unlock and confirm output screencopy works again.
+    lock.unlock_and_destroy();
+    queue.roundtrip(&mut proto)?;
+    let post_out = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+    assert_eq!(&post_out.pixels[center_idx..center_idx + 3], &secret_bgr);
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());

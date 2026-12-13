@@ -4997,7 +4997,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-SCREENSHOTS",
-      "purpose": "Output captures (screenshots over zwlr-screencopy-v1) answered on every backend: the queue (protocols.rs:533) is drained only by the DRM loop (drm.rs:1151, drm.rs:1171), so headless and nested never answer; check that DRM answers on an idle screen and fails while locked; then AC-ENV-SCREENSHOT end to end on neodesk-comp",
+      "purpose": "Output captures (screenshots over zwlr-screencopy-v1) answered on every backend and refused while locked: unified capture_render.rs now fulfills both ext-image-copy-capture-v1 and zwlr-screencopy-v1 across DRM, nested and headless, respects overlay_cursor, emits damage on copy_with_damage, flushes idle clients, fails powered-off/inactive/empty captures instead of hanging or spinning, and refuses both window and output captures immediately when locked (EV-SCR-1). Owed: AC-ENV-SCREENSHOT end-to-end on neodesk-comp",
       "acceptance": [
         "AC-CAPTURE-2",
         "AC-CAPTURE-3"
@@ -5005,9 +5005,32 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "depends_on": [
         "TASK-THUMB-CAPTURE"
       ],
-      "changes": [],
-      "status": "planned",
-      "evidence": [],
+      "changes": [
+        {
+          "path": "crates/neodesk-comp/src/capture_render.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/protocols.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "action": "modify"
+        }
+      ],
+      "status": "implemented",
+      "evidence": [
+        "EV-SCR-1"
+      ],
       "blocker": null,
       "superseded_by": null
     },
@@ -6107,21 +6130,81 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "scope_sha256": null,
       "red": null,
       "reason": "Bare-metal hardware confirmation for 3-monitor 3440x1440@100Hz output, CRTC power-off standby, and per-monitor workspace bar pill on hotplugged DP-3"
+    },
+    {
+      "id": "EV-SCR-1",
+      "acceptance": [
+        "AC-CAPTURE-2",
+        "AC-CAPTURE-3"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-comp"
+      ],
+      "method": "Run 2026-12-12 in the private test session: all 51 neodesk-comp tests pass (36 lib + 2 bin + 13 headless_compositor incl. screencopy_captures_whole_output_and_regions_on_idle_screen proving whole-output, top/bottom sub-region orientation, copy_with_damage damage event, second-output isolation and empty-region refusal on an idle display, plus locked_session_refuses_window_and_output_captures_immediately proving immediate refusal with zero shm pixel writes for both ext-image-copy-capture-v1 and zwlr-screencopy-v1 while locked and clean recovery on unlock); cargo fmt --all --check and cargo clippy --locked -p neodesk-comp --all-targets -- -D warnings clean",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/src/capture_render.rs",
+          "sha256": "0c6bf397909fe39b2d0e5ae092418ba85236bff0593294978f5ed3c4a0a8a34c"
+        },
+        {
+          "path": "crates/neodesk-comp/src/protocols.rs",
+          "sha256": "10ebcb68197f4659cbd521b976526e0856ddc0d1943f756d02db8ca09096965a"
+        },
+        {
+          "path": "crates/neodesk-comp/src/backend.rs",
+          "sha256": "f112195b0a3fed4d7442209dc2a703c3d364f8e0e55f5da102838d892da96f99"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "sha256": "ff2fa7a4a579d74ecd2ef5158e84ff6cdcc1e859ee37ef3e31d40e1e8bb6f53c"
+        },
+        {
+          "path": "crates/neodesk-comp/tests/headless_compositor.rs",
+          "sha256": "87be2c34f7373b8f412b7b32ff5f3ced8f2fd677ead895608d3cdad79dafc86e"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "backend.rs run_headless pending_screencopies drain disabled; failed screencopy_captures_whole_output_and_regions_on_idle_screen with 'the compositor never answered the screencopy frame within 10 s', exit 101",
+          "capture_render.rs fail_if_locked returned false; failed locked_session_refuses_window_and_output_captures_immediately with 'window capture must fail while locked', exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Proves zwlr-screencopy-v1 whole/region captures on idle headless outputs and AC-CAPTURE-3 immediate refusal of window and output captures while locked"
     }
   ],
   "checkpoint": {
     "updated": "2026-12-12",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "working-tree-commit-pending-hotplug-bar-and-drm-setmode",
+    "code_state": "task-screenshots-all-backends-and-lock-refusal",
     "verified_tasks": [
       "TASK-THEME-PROOF"
     ],
-    "context": "Bare-metal 3-monitor setup verified live: eDP-1 (2560x1600@60 2x, ws 1), DP-1 (1920x1080@60 1x, ws 4), and DP-3 ASUS VG35V (3440x1440@100Hz 1x, ws 2, 0 DPCD symbol errors after updating Dell WD19TB firmware to 01.01.03.01 / VMM5331 05.07.08 and moving from faulty dock DP port to the working DP port). Fixed hotplug workspace sync (neodesk-comp output_joined/output_left emitting Event::WorkspaceChanged; neodesk-bar Bars::sync refreshing workspaces on monitor add/remove) and DRM SetMode live-element/relight fallback (apply_set_mode). Installed updated release binaries for neodesk-bar (restarted live; DP-3 bar verified showing [2]) and neodesk-comp (takes effect on next logout/login); rollbacks kept in ~/neodesk-rollback/. Verified: neodesk-comp 49/49, neodesk-bar 60/60, cargo fmt --all --check, cargo clippy -D warnings, and 2 red drills (EV-MON-4, EV-MON-5).",
+    "context": "Unified zwlr-screencopy-v1 and ext-image-copy-capture-v1 in capture_render.rs across DRM, nested and headless backends, fixing idle flush, overlay_cursor filtering, copy_with_damage damage events, empty/powered-off/inactive failure handling, and immediate locked-session capture refusal (EV-SCR-1: neodesk-comp 51/51, fmt, clippy -D warnings, 2 red drills). Generated 5 themed 3840x2400 NeoDesk wallpapers via Codex gpt-6.3-astra (xhigh) in data/wallpapers/ (pending wiring batch).",
     "blockers": [
       "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
       "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
     ],
-    "next_safe_action": "1) TASK-SCREENSHOTS: drain zwlr-screencopy-v1 on headless and nested backends so screenshots work on every backend and unlock headless pixel verification of mirroring (AC-MON-4). 2) Finish TASK-MULTIMONITOR mirroring (AC-MON-4) with owner rules, plus verify DP-1 touch and Night Light live (AC-TOUCH-1, AC-RESP-3). 3) TASK-COMP-SETTINGS live apply and TASK-MOUSE."
+    "next_safe_action": "1) Implement configurable primary display in Settings > Display / monitors.json, fix neodesk-comp lock-surface scale/enter/frame/cursor/focus bugs, and update neodesk-lock and neodesk-greeter (+ greetd compositor config) so full UI appears on the primary display with clean wallpaper on secondary displays (owner, 2026-12-12). 2) Wire automatic theme-switching NeoDesk wallpapers (data/wallpapers/neodesk-<theme>.png) across desktop, lock, login and thumbnails unless a custom wallpaper is set. 3) Finish TASK-MULTIMONITOR mirroring (AC-MON-4) using headless screencopy verification."
   }
 }
 ```

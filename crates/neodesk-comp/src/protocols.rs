@@ -95,6 +95,10 @@ pub struct PendingScreencopy {
     pub height: u32,
     /// Physical-pixel origin of the region inside the output.
     pub origin: (i32, i32),
+    /// Whether the client requested the pointer cursor drawn into the frame.
+    pub overlay_cursor: bool,
+    /// Whether `copy_with_damage` was used (expects a `damage` event before `ready`).
+    pub with_damage: bool,
 }
 
 /// Output name bound to a `zwlr_output_power_v1` handle.
@@ -495,10 +499,13 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
                     .map_or((1, 1), |m| (m.size.w.max(1), m.size.h.max(1)));
                 #[allow(clippy::cast_possible_truncation)] // physical pixel coordinates fit in i32
                 let to_px = |v: i32| (f64::from(v) * scale).round() as i32;
-                let px = to_px(x).clamp(0, mode.0 - 1);
-                let py = to_px(y).clamp(0, mode.1 - 1);
-                let pw = to_px(width).clamp(1, mode.0 - px);
-                let ph = to_px(height).clamp(1, mode.1 - py);
+                let x1 = to_px(x).clamp(0, mode.0);
+                let y1 = to_px(y).clamp(0, mode.1);
+                let x2 = to_px(x.saturating_add(width)).clamp(0, mode.0);
+                let y2 = to_px(y.saturating_add(height)).clamp(0, mode.1);
+                let valid = found.is_some() && width > 0 && height > 0 && x2 > x1 && y2 > y1;
+                let pw = if valid { x2 - x1 } else { 1 };
+                let ph = if valid { y2 - y1 } else { 1 };
                 let w = u32::try_from(pw).unwrap_or(1);
                 let h = u32::try_from(ph).unwrap_or(1);
                 let stride = w.saturating_mul(BYTES_PER_PIXEL_XRGB);
@@ -508,8 +515,8 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
                         width: w,
                         height: h,
                         stride,
-                        output_name: found.map(|o| o.name()),
-                        origin: (px, py),
+                        output_name: if valid { found.map(|o| o.name()) } else { None },
+                        origin: (if valid { x1 } else { 0 }, if valid { y1 } else { 0 }),
                         overlay_cursor: overlay_cursor != 0,
                     },
                 );
@@ -534,26 +541,40 @@ impl Dispatch<ZwlrScreencopyFrameV1, ScreencopyFrameData> for NeoDeskComp {
         _data_init: &mut DataInit<'_, Self>,
     ) {
         match request {
-            zwlr_screencopy_frame_v1::Request::Copy { buffer }
-            | zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer } => {
-                let Some(output_name) = data.output_name.clone() else {
-                    resource.failed(); // not an output this compositor drives
-                    return;
-                };
-                // Filled by the backend after its next render of that output (real pixels, or `failed`).
-                state.protocols.pending_screencopies.push(PendingScreencopy {
-                    frame: resource.clone(),
-                    buffer,
-                    output_name,
-                    width: data.width,
-                    height: data.height,
-                    origin: data.origin,
-                });
-                state.needs_redraw = true;
+            zwlr_screencopy_frame_v1::Request::Copy { buffer } => {
+                queue_screencopy(state, resource, data, buffer, false);
+            }
+            zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer } => {
+                queue_screencopy(state, resource, data, buffer, true);
             }
             zwlr_screencopy_frame_v1::Request::Destroy | _ => {}
         }
     }
+}
+
+fn queue_screencopy(
+    state: &mut NeoDeskComp,
+    resource: &ZwlrScreencopyFrameV1,
+    data: &ScreencopyFrameData,
+    buffer: WlBuffer,
+    with_damage: bool,
+) {
+    let Some(output_name) = data.output_name.clone() else {
+        resource.failed(); // not an output this compositor drives or empty region
+        return;
+    };
+    // Filled by the backend after its next render of that output (real pixels, or `failed`).
+    state.protocols.pending_screencopies.push(PendingScreencopy {
+        frame: resource.clone(),
+        buffer,
+        output_name,
+        width: data.width,
+        height: data.height,
+        origin: data.origin,
+        overlay_cursor: data.overlay_cursor,
+        with_damage,
+    });
+    state.needs_redraw = true;
 }
 
 // 1b. ext-image-copy-capture-v1 (window thumbnails) ------------------------------------------------------------------

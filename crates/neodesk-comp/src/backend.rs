@@ -42,6 +42,7 @@ use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
 
+use crate::cursor::CursorThemeCache;
 use crate::drm::{self, parse_vt_switch_keysym};
 use crate::handlers::focus_at;
 use crate::ipc;
@@ -170,12 +171,14 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         state.add_output(&name, "NeoDesk Virtual Output", extra.width, extra.height, config.refresh_mhz, extra.scale);
     }
 
-    // Headless has no display frame to borrow, so window captures (workspace thumbnails) render offscreen
-    // with a software GLES renderer; without one they fail loudly instead of hanging their client.
+    // Headless has no display frame to borrow, so window captures (workspace thumbnails) and output
+    // screencopies (screenshots) render offscreen with a software GLES renderer; without one they fail
+    // loudly instead of hanging their client.
     let mut capture_renderer = software_renderer();
     if capture_renderer.is_none() {
-        crate::log_line("headless: no EGL device can host a capture renderer; window captures will fail");
+        crate::log_line("headless: no EGL device can host a capture renderer; captures and screenshots will fail");
     }
+    let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
     // Wake calloop immediately whenever any Wayland client sends protocol messages (0.00% idle CPU).
     let display_fd = display
@@ -204,9 +207,26 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         if !state.protocols.pending_captures.is_empty() {
             match capture_renderer.as_mut() {
                 Some(renderer) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
-                None => crate::capture_render::fail_pending_captures(&mut state),
+                None => {
+                    crate::capture_render::fail_pending_captures(&mut state, "no capture renderer on headless backend");
+                }
             }
         }
+        if !state.protocols.pending_screencopies.is_empty() {
+            match capture_renderer.as_mut() {
+                Some(renderer) => {
+                    crate::capture_render::fulfill_pending_screencopies(&mut state, renderer, Some(&mut cursor_cache));
+                }
+                None => {
+                    crate::capture_render::fail_pending_screencopies(
+                        &mut state,
+                        "no capture renderer on headless backend",
+                    );
+                }
+            }
+        }
+        // Flush ready/failed events emitted by captures and screencopies before sleeping on an idle display.
+        let _ = display.flush_clients();
         let _ = event_loop.dispatch(None, &mut state);
     }
 
@@ -250,6 +270,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         config.scale,
     );
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
@@ -267,8 +288,11 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         state.popups.cleanup();
         state.prune_closed_windows();
 
-        if state.needs_redraw {
-            render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker);
+        if state.needs_redraw
+            || !state.protocols.pending_captures.is_empty()
+            || !state.protocols.pending_screencopies.is_empty()
+        {
+            render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker, &mut cursor_cache);
             state.needs_redraw = false;
         }
 
@@ -729,14 +753,20 @@ fn render_nested_frame(
     state: &mut NeoDeskComp,
     output: &Output,
     damage_tracker: &mut OutputDamageTracker,
+    cursor_cache: &mut CursorThemeCache,
 ) {
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
     let Ok((renderer, mut framebuffer)) = backend.bind() else {
+        crate::capture_render::fail_pending_captures(state, "nested renderer bind failed");
+        crate::capture_render::fail_pending_screencopies(state, "nested renderer bind failed");
         return;
     };
     if !state.protocols.pending_captures.is_empty() {
         crate::capture_render::fulfill_pending_captures(state, renderer);
+    }
+    if !state.protocols.pending_screencopies.is_empty() {
+        crate::capture_render::fulfill_pending_screencopies(state, renderer, Some(cursor_cache));
     }
     if state.is_locked() {
         // Atomic lock screen guarantee: NEVER render normal desktop windows while locked.
