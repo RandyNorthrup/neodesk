@@ -13,9 +13,11 @@ use gtk::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use neodesk_core::config::{WallpaperConfig, expand_home};
 use neodesk_core::theme;
+use neodesk_services::compositor::sight::Sight;
 
 use crate::ui::layer;
 use crate::ui::pictures::{self, Pixels};
+use crate::wallpaper_live::{self, ResolvedWallpaper};
 
 /// Image files a wallpaper may be.
 pub const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
@@ -45,6 +47,13 @@ pub fn is_image(path: &Path) -> bool {
 pub fn check_image(value: &str, home: &Path) -> Option<PathBuf> {
     let path = expand_home(value, home).ok()?;
     (path.is_file() && is_image(&path)).then_some(path)
+}
+
+/// An existing static image OR live wallpaper (video, GIF, Wallpaper Engine, Lively, Hidamari folder), or None.
+#[must_use]
+pub fn check_source(value: &str, home: &Path) -> Option<PathBuf> {
+    let path = expand_home(value, home).ok()?;
+    wallpaper_live::is_supported_wallpaper_source(&path).then_some(path)
 }
 
 /// OUTPUT=path entries (unreadable ones are skipped: a removed file must not blank the screen).
@@ -116,7 +125,7 @@ pub fn background_for_theme(
         return shown(images.get(index).cloned());
     }
     if !settings.image.is_empty() {
-        if let Some(path) = check_image(&settings.image, home) {
+        if let Some(path) = check_source(&settings.image, home) {
             if theme::is_builtin_theme_wallpaper(&path)
                 && let Some(themed) = theme_wallpaper
             {
@@ -153,6 +162,8 @@ struct Surface {
     provider: gtk::CssProvider,
     /// Last CSS handed to `provider`: reloading it restyles every widget in the process, so it is skipped.
     colour_css: String,
+    /// Active live wallpaper media stream when showing video/GIF/Wallpaper Engine/Lively content.
+    live_media: Option<gtk::MediaFile>,
 }
 
 type Shown = Option<(PathBuf, f64)>;
@@ -165,6 +176,8 @@ struct State {
     images: HashMap<String, Shown>,
     monitors: gio::ListModel,
     unnamed: Vec<gtk::gdk::Monitor>,
+    /// Compositor visibility & Game Mode tracker (auto-pauses live wallpapers at 0% CPU/GPU).
+    sight: Option<Sight>,
     /// A monitor-change sync is already queued on the idle loop.
     sync_queued: bool,
 }
@@ -193,6 +206,7 @@ impl Wallpaper {
                 images: HashMap::new(),
                 monitors: monitors.clone(),
                 unnamed: Vec::new(),
+                sight: None,
                 sync_queued: false,
             })),
         };
@@ -221,6 +235,42 @@ impl Wallpaper {
             glib::ControlFlow::Continue
         });
         wallpaper
+    }
+
+    /// Follow compositor Game Mode, fullscreen occlusion, session lock, and monitor DPMS power so live
+    /// wallpapers pause immediately (0% background CPU/GPU, zero Direct Scanout/VRR interference) whenever
+    /// gaming optimization or fullscreen playback is active, and resume smoothly afterward.
+    pub fn follow_sight(&self, sight: Sight) {
+        let weak = Rc::downgrade(&self.state);
+        sight.connect_changed(Rc::new(move || {
+            if let Some(state) = weak.upgrade() {
+                Self { state }.sync_live_playback();
+            }
+        }));
+        self.state.borrow_mut().sight = Some(sight);
+        self.sync_live_playback();
+    }
+
+    /// Pause or resume every active live wallpaper stream according to current Game Mode / occlusion state.
+    pub fn sync_live_playback(&self) {
+        let targets: Vec<(gtk::MediaFile, bool)> = {
+            let state = self.state.borrow();
+            let sight = state.sight.as_ref();
+            state
+                .surfaces
+                .iter()
+                .filter_map(|(name, surface)| {
+                    let media = surface.live_media.clone()?;
+                    let paused = sight.is_some_and(|s| s.should_pause_wallpaper(name));
+                    Some((media, !paused))
+                })
+                .collect()
+        };
+        for (media, should_play) in targets {
+            if media.is_playing() != should_play {
+                media.set_playing(should_play);
+            }
+        }
     }
 
     /// Redraw with new settings.
@@ -284,6 +334,10 @@ impl Wallpaper {
             };
             // Destroyed with no borrow held: GTK may run handlers that call back into the wallpaper.
             if let Some(surface) = removed {
+                if let Some(media) = surface.live_media {
+                    media.set_playing(false);
+                    media.clear();
+                }
                 surface.window.destroy();
             }
         }
@@ -327,9 +381,15 @@ impl Wallpaper {
         }
     }
 
-    /// Show `image` on `picture`, decoded off the main loop; nothing to do when it is already shown.
+    /// Show `image` (static image OR live wallpaper video/GIF/package) on `picture`; nothing to do when already shown.
     fn show_image(&self, name: &str, picture: &gtk::Picture, image: Option<&Path>) {
-        let wanted: Shown = image.and_then(|path| {
+        let resolved = image.and_then(wallpaper_live::resolve_media_source);
+        let media_path = match &resolved {
+            Some(ResolvedWallpaper::StaticImage(p)) => Some(p.as_path()),
+            Some(ResolvedWallpaper::LiveMedia { path, .. }) => Some(path.as_path()),
+            None => None,
+        };
+        let wanted: Shown = media_path.and_then(|path| {
             let modified = std::fs::metadata(path).ok()?.modified().ok()?;
             let seconds = modified.duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
             Some((path.to_path_buf(), seconds)) // gone: the colour shows, as for no image
@@ -337,11 +397,32 @@ impl Wallpaper {
         if self.state.borrow().images.get(name) == Some(&wanted) {
             return;
         }
-        self.state.borrow_mut().images.insert(name.to_owned(), wanted.clone());
+        // Stop any previous live decoder cleanly before switching media so zero decoder threads leak.
+        let old_live = {
+            let mut state = self.state.borrow_mut();
+            state.images.insert(name.to_owned(), wanted.clone());
+            state.surfaces.get_mut(name).and_then(|s| s.live_media.take())
+        };
+        if let Some(media) = old_live {
+            media.set_playing(false);
+            media.clear();
+        }
         let Some((path, _)) = wanted.clone() else {
             picture.set_paintable(None::<&gtk::gdk::Paintable>);
             return;
         };
+        if let Some(ResolvedWallpaper::LiveMedia { .. }) = resolved {
+            let media = gtk::MediaFile::for_filename(&path);
+            media.set_loop(true);
+            media.set_muted(true);
+            let paused = self.state.borrow().sight.as_ref().is_some_and(|s| s.should_pause_wallpaper(name));
+            media.set_playing(!paused);
+            picture.set_paintable(Some(&media));
+            if let Some(surface) = self.state.borrow_mut().surfaces.get_mut(name) {
+                surface.live_media = Some(media);
+            }
+            return;
+        }
         let decoding = gio::spawn_blocking(move || decode(&path));
         let (weak, picture, name) = (Rc::downgrade(&self.state), picture.clone(), name.to_owned());
         glib::spawn_future_local(async move {
@@ -375,7 +456,7 @@ impl Wallpaper {
         let picture = gtk::Picture::builder().can_shrink(true).hexpand(true).vexpand(true).build();
         window.set_child(Some(&picture));
         let provider = crate::ui::style::add_provider("", gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
-        Surface { window, picture, provider, colour_css: String::new() }
+        Surface { window, picture, provider, colour_css: String::new(), live_media: None }
     }
 }
 

@@ -36,6 +36,20 @@ pub fn check_image(value: &str, home: &Path) -> Res<PathBuf> {
     Ok(path)
 }
 
+/// An existing static image OR live wallpaper (video, GIF, Wallpaper Engine, Lively, Hidamari folder), or why not.
+///
+/// # Errors
+/// The value is not a supported image, video, GIF, or live wallpaper package.
+pub fn check_wallpaper_source(value: &str, home: &Path) -> Res<PathBuf> {
+    let path = config::expand_home(value, home).map_err(|err| SettingError(err.to_string()))?;
+    if !crate::wallpaper_live::is_supported_wallpaper_source(&path) {
+        return Err(SettingError(format!(
+            "{value} is not a PNG/JPEG/WebP image, video (MP4/WebM/MKV/GIF), or Wallpaper Engine/Lively/Hidamari package"
+        )));
+    }
+    Ok(path)
+}
+
 /// A #rrggbb colour (in lower case), or why not.
 ///
 /// # Errors
@@ -69,17 +83,17 @@ impl Wallpaper {
     }
 
     /// Show `value` on every monitor (empty string clears the custom image and returns to the automatic
-    /// NeoDesk theme wallpaper).
+    /// NeoDesk theme wallpaper; accepts static images, videos, GIFs, and Wallpaper Engine / Lively / Hidamari packages).
     ///
     /// # Errors
-    /// Not an image, or the config cannot be saved.
+    /// Not a supported image or live wallpaper, or the config cannot be saved.
     pub fn set_image(&self, value: &str) -> Res<()> {
         let trimmed = strip(value);
         if trimmed.is_empty() {
             self.desktop.set_config("wallpaper", "image", &ConfigValue::Str(String::new()))?;
             return self.desktop.set_config("wallpaper", "mode", &ConfigValue::Str("image".to_owned()));
         }
-        check_image(trimmed, self.home())?;
+        check_wallpaper_source(trimmed, self.home())?;
         self.desktop.set_config("wallpaper", "image", &ConfigValue::Str(trimmed.to_owned()))?;
         self.desktop.set_config("wallpaper", "mode", &ConfigValue::Str("image".to_owned()))
     }

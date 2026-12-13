@@ -360,6 +360,7 @@ impl Shell {
         follow_dock_windows(&dock, hyprland.as_ref());
         let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
         dock.follow_sight(sight.clone());
+        wallpaper.follow_sight(sight.clone());
         let idle = IdleManager::start(dirs, &sight);
         crate::trace::startup("idle manager started");
         crate::trace::startup_frame(dock.window(), "the dock");

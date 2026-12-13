@@ -32,3 +32,4 @@ pub mod task_manager;
 pub mod trace;
 pub mod ui;
 pub mod wallpaper;
+pub mod wallpaper_live;

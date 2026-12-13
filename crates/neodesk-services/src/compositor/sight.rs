@@ -14,7 +14,7 @@
 //! (no thread, no timer): a compositor without them (Sway, the test compositor, has power management but no lock
 //! notifier) simply never reports that state.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd, AsRawFd};
 use std::rc::{Rc, Weak};
@@ -81,6 +81,7 @@ struct Inner {
     wayland: RefCell<Option<(Connection, EventQueue<State>)>>,
     state: RefCell<State>,
     fullscreen: RefCell<BTreeSet<String>>,
+    game_mode: Cell<bool>,
     neodesk: Option<NeoDeskClient>,
     hyprland: Option<Hyprland>,
     listeners: Listeners,
@@ -135,6 +136,7 @@ impl Sight {
             wayland: RefCell::new(None),
             state: RefCell::new(State::default()),
             fullscreen: RefCell::new(BTreeSet::new()),
+            game_mode: Cell::new(false),
             neodesk,
             hyprland,
             listeners: Listeners::default(),
@@ -167,6 +169,19 @@ impl Sight {
     #[must_use]
     pub fn fullscreen(&self, name: &str) -> bool {
         self.0.fullscreen.borrow().contains(name)
+    }
+
+    /// Whether native compositor Game Mode is currently enabled.
+    #[must_use]
+    pub fn game_mode(&self) -> bool {
+        self.0.game_mode.get()
+    }
+
+    /// Whether a live wallpaper on output `name` must pause immediately (0% CPU/GPU overhead) so gaming
+    /// optimization, Direct Scanout, VRR, and screen blanking/locking suffer zero interference.
+    #[must_use]
+    pub fn should_pause_wallpaper(&self, name: &str) -> bool {
+        wallpaper_should_pause(self.game_mode(), self.locked(), self.powered_off(name), self.fullscreen(name))
     }
 
     fn connect(&self) {
@@ -243,6 +258,9 @@ impl Sight {
         if let Ok(Reply::LockState { locked, .. }) = comp.send(&Request::LockState) {
             self.0.state.borrow_mut().locked = locked;
         }
+        if let Ok(Reply::GameModeState { enabled, .. }) = comp.send(&Request::GameModeState) {
+            self.0.game_mode.set(enabled);
+        }
         self.read_neodesk_fullscreen(&comp);
         let weak: Weak<Inner> = Rc::downgrade(&self.0);
         let again = Coalesce::new(Rc::new(move || {
@@ -268,7 +286,13 @@ impl Sight {
             | CompEvent::WindowClosed { .. }
             | CompEvent::WorkspaceChanged { .. }
             | CompEvent::ActiveWindowChanged { .. } => again.poke(),
-            CompEvent::GameModeChanged { .. } => {}
+            CompEvent::GameModeChanged { enabled } => {
+                if let Some(inner) = weak_ev.upgrade()
+                    && inner.game_mode.replace(*enabled) != *enabled
+                {
+                    inner.listeners.notify();
+                }
+            }
         }));
     }
 
@@ -478,6 +502,14 @@ impl Dispatch<HyprlandLockNotifierV1, ()> for State {
     }
 }
 
+/// Pure live-wallpaper pause predicate: pauses whenever Game Mode is active, the session is locked, the monitor
+/// is powered off (DPMS), or a fullscreen window covers that monitor.
+#[must_use]
+#[allow(clippy::fn_params_excessive_bools)] // four independent compositor pause triggers: Game Mode, lock, DPMS, fullscreen
+pub const fn wallpaper_should_pause(game_mode: bool, locked: bool, powered_off: bool, fullscreen: bool) -> bool {
+    game_mode || locked || powered_off || fullscreen
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -521,5 +553,14 @@ mod tests {
     fn nonsense_answers_cover_nothing() {
         assert!(covered("Hyprland is not answering", "[]").is_empty());
         assert!(covered("[]", "{").is_empty());
+    }
+
+    #[test]
+    fn live_wallpaper_pauses_for_game_mode_fullscreen_lock_and_dpms_off() {
+        assert!(!wallpaper_should_pause(false, false, false, false));
+        assert!(wallpaper_should_pause(true, false, false, false), "Game Mode pauses all live wallpapers");
+        assert!(wallpaper_should_pause(false, true, false, false), "locked session pauses live wallpapers");
+        assert!(wallpaper_should_pause(false, false, true, false), "DPMS off pauses live wallpapers");
+        assert!(wallpaper_should_pause(false, false, false, true), "fullscreen game pauses live wallpaper");
     }
 }
