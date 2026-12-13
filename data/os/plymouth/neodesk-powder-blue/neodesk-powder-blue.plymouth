@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NeoDesk Powder Blue
+Description=Silent NeoDesk Powder Blue NeoDesk OS boot, shutdown, and LUKS2 splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/neodesk-powder-blue
+ScriptFile=/usr/share/plymouth/themes/neodesk-powder-blue/neodesk-powder-blue.script

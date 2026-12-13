@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NeoDesk Forest Green
+Description=Silent NeoDesk Forest Green NeoDesk OS boot, shutdown, and LUKS2 splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/neodesk-forest-green
+ScriptFile=/usr/share/plymouth/themes/neodesk-forest-green/neodesk-forest-green.script

@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Settings -->
+  <defs>
+    <linearGradient id="gearMetal" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#B0BDCC"/>
+      <stop offset="50%" stop-color="#8090A3"/>
+      <stop offset="100%" stop-color="#586677"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCE4EE"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#4CC2FF"/>
+      <stop offset="50%" stop-color="#0078D4"/>
+      <stop offset="100%" stop-color="#004C97"/>
+    </linearGradient>
+  </defs>
+  <!-- Perfectly symmetrical floating 8-tooth Windows 11 Settings gear -->
+  <g transform="translate(32 32)">
+    <g fill="url(#gearMetal)">
+      <rect x="-5.5" y="-26.5" width="11" height="53" rx="3.2"/>
+      <rect x="-5.5" y="-26.5" width="11" height="53" rx="3.2" transform="rotate(45)"/>
+      <rect x="-5.5" y="-26.5" width="11" height="53" rx="3.2" transform="rotate(90)"/>
+      <rect x="-5.5" y="-26.5" width="11" height="53" rx="3.2" transform="rotate(135)"/>
+      <circle r="20.2"/>
+    </g>
+    <!-- Crisp silver inner bevel & signature Fluent azure core -->
+    <circle r="13.2" fill="url(#ring)"/>
+    <circle r="9.8" fill="url(#core)"/>
+    <ellipse cx="-2.4" cy="-3.0" rx="4.0" ry="2.2" fill="#B5E8FF" fill-opacity="0.42" transform="rotate(-25)"/>
+  </g>
+</svg>

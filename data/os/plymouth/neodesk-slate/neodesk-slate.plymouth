@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NeoDesk Slate
+Description=Silent NeoDesk Slate NeoDesk OS boot, shutdown, and LUKS2 splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/neodesk-slate
+ScriptFile=/usr/share/plymouth/themes/neodesk-slate/neodesk-slate.script

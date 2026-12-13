@@ -44,6 +44,7 @@ const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const NMCLI: &str = "/usr/bin/nmcli";
 const IP: &str = "/usr/bin/ip";
 const IW: &str = "/usr/bin/iw";
+const PLYMOUTH_SET_THEME: &str = "/usr/bin/plymouth-set-default-theme";
 
 const PROTECTED_PACKAGES: &[&str] = &[
     "base",
@@ -120,6 +121,8 @@ struct Environment<'a> {
     faillock_conf: PathBuf,
     timesyncd_dir: PathBuf,
     greeter_conf: PathBuf,
+    plymouth_conf: PathBuf,
+    plymouth_themes: PathBuf,
     pins_dir: PathBuf,
     pin_iterations: u32,
     pin_stdin: Option<String>,
@@ -150,6 +153,8 @@ impl<'a> Environment<'a> {
             faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
             timesyncd_dir: PathBuf::from("/etc/systemd/timesyncd.conf.d"),
             greeter_conf: PathBuf::from("/etc/neodesk/greeter.toml"),
+            plymouth_conf: PathBuf::from("/etc/plymouth/plymouthd.conf"),
+            plymouth_themes: PathBuf::from("/usr/share/plymouth/themes"),
             pins_dir: PathBuf::from(neodesk_pam::pin::SYSTEM_PINS_DIR),
             pin_iterations: neodesk_pam::pin::DEFAULT_ITERATIONS,
             pin_stdin: None,
@@ -630,6 +635,41 @@ fn greeter_config(
     Ok(())
 }
 
+/// Synchronize `/etc/plymouth/plymouthd.conf` (instant shutdown/reboot theme) and rebuild initramfs
+/// (`plymouth-set-default-theme -R neodesk-<theme>`) so boot and shutdown animations always match
+/// the active NeoDesk color theme with `UseSimpledrm=1` enabled (preventing gray 3-dot text fallback).
+fn plymouth_theme(theme_key: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    let theme = builtin_theme(theme_key)?;
+    let ply_name = format!("neodesk-{}", theme.key);
+    let ply_file = env.plymouth_themes.join(&ply_name).join(format!("{ply_name}.plymouth"));
+    if !ply_file.is_file() {
+        return Err(HelperError::Refused(format!("Plymouth theme '{ply_name}' is not installed")));
+    }
+    if let Some(parent) = env.plymouth_conf.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let body = format!(
+        "[Daemon]\n\
+         Theme={ply_name}\n\
+         ShowDelay=0\n\
+         DeviceTimeout=5\n\
+         UseSimpledrm=1\n\
+         UseSimpledrmNoLuks=1\n"
+    );
+    let tmp = env.plymouth_conf.with_extension("conf.tmp");
+    fs::write(&tmp, body.as_bytes())?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, &env.plymouth_conf)?;
+    // Rebuild initramfs so the next boot animation matches too (shutdown already reads plymouthd.conf directly).
+    if Path::new(PLYMOUTH_SET_THEME).is_file() || env.use_mock_stdin_exec {
+        let code = (env.run)(&[PLYMOUTH_SET_THEME, "-R", &ply_name]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("plymouth-set-default-theme -R {ply_name} exited with {code}")));
+        }
+    }
+    Ok(())
+}
+
 /// Switch kernel BPF scheduler for `NeoDesk Game Mode` (`"lavd"` starts `scx_lavd.service`,
 /// `"default"` stops it to restore standard EEVDF for laptop battery efficiency).
 fn sched_mode(mode: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
@@ -776,6 +816,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             greeter_config(theme, wallpaper, session, hide_users, clock_24h, env)?;
             Ok(EXIT_OK)
         }
+        ["plymouth-theme", theme] => {
+            plymouth_theme(theme, env)?;
+            Ok(EXIT_OK)
+        }
         ["sched-mode", mode] => {
             sched_mode(mode, env)?;
             Ok(EXIT_OK)
@@ -918,6 +962,8 @@ mod tests {
             faillock_conf: root.join("faillock.conf"),
             timesyncd_dir: root.join("timesyncd.conf.d"),
             greeter_conf: root.join("neodesk/greeter.toml"),
+            plymouth_conf: root.join("plymouth/plymouthd.conf"),
+            plymouth_themes: root.join("plymouth-themes"),
             pins_dir: root.join("neodesk/pins"),
             pin_iterations: 1000,
             pin_stdin: None,
@@ -1270,5 +1316,31 @@ mod tests {
 
         // Cleanup unmounts and closes mapper cleanly.
         assert_eq!(run_with(&words(&["migrate-cleanup", "neodesk-mig-nvme0n1p3"]), &mut env), EXIT_OK);
+    }
+
+    #[test]
+    fn plymouth_theme_validates_writes_simpledrm_config_and_rebuilds_initramfs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["plymouth-theme", "../evil"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["plymouth-theme", "rose-gold"]), &mut env), EXIT_REFUSED);
+        assert!(calls.borrow().is_empty());
+
+        let tdir = env.plymouth_themes.join("neodesk-rose-gold");
+        fs::create_dir_all(&tdir).expect("ply dir");
+        fs::write(tdir.join("neodesk-rose-gold.plymouth"), "[Plymouth Theme]\n").expect("ply file");
+
+        assert_eq!(run_with(&words(&["plymouth-theme", "rose-gold"]), &mut env), EXIT_OK);
+        let conf = fs::read_to_string(&env.plymouth_conf).expect("plymouthd.conf");
+        assert!(conf.contains("Theme=neodesk-rose-gold\n"));
+        assert!(conf.contains("UseSimpledrm=1\n"));
+        assert!(conf.contains("UseSimpledrmNoLuks=1\n"));
+        assert_eq!(*calls.borrow(), vec![vec![PLYMOUTH_SET_THEME, "-R", "neodesk-rose-gold"]]);
     }
 }

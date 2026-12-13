@@ -82,7 +82,17 @@ pub fn apply_in_background(desktop: &Desktop) -> ApplyTheme {
 fn apply_all(dirs: &XdgDirs, theme: &Theme, previous: &Theme) -> Result<(), String> {
     let mut ctx = apply::Context::new(dirs.clone(), apply::load_state(dirs).map_err(|err| err.to_string())?);
     let enabled = config::load(&dirs.config_file()).map_err(|err| err.to_string())?.appearance.themed_surfaces;
-    apply::apply_theme(theme, &enabled, &mut ctx, previous).map(|_| ()).map_err(|err| err.to_string())
+    let res = apply::apply_theme(theme, &enabled, &mut ctx, previous).map(|_| ()).map_err(|err| err.to_string());
+    // Sync Plymouth boot/shutdown animation theme cleanly in the background (Polkit rule allows wheel users).
+    if std::path::Path::new(apply::HELPER).is_file() {
+        let _ = std::process::Command::new(apply::PKEXEC)
+            .args([apply::HELPER, "plymouth-theme", &theme.key])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    res
 }
 
 fn failed(err: impl std::fmt::Display) -> SettingError {

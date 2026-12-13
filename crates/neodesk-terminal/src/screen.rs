@@ -362,9 +362,12 @@ pub struct Screen {
     cursor_row: usize,
     cursor_col: usize,
     pending_wrap: bool,
-    saved_cursor: (usize, usize, Attr, bool),
+    saved_cursor: (usize, usize, Attr, bool, bool),
     scroll_top: usize,
     scroll_bottom: usize,
+    tab_stops: Vec<bool>,
+    insert_mode: bool,
+    origin_mode: bool,
     attr: Attr,
     last_char: Option<char>,
     state: ParserState,
@@ -413,9 +416,12 @@ impl Screen {
             cursor_row: 0,
             cursor_col: 0,
             pending_wrap: false,
-            saved_cursor: (0, 0, Attr::default(), false),
+            saved_cursor: (0, 0, Attr::default(), false, false),
             scroll_top: 0,
             scroll_bottom: r - 1,
+            tab_stops: default_tab_stops(c),
+            insert_mode: false,
+            origin_mode: false,
             attr: Attr::default(),
             last_char: None,
             state: ParserState::Ground,
@@ -558,12 +564,39 @@ impl Screen {
         }
         self.cols = cols;
         self.rows = rows;
+        self.resize_tab_stops(cols);
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
         self.pending_wrap = false;
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
+    }
+
+    fn resize_tab_stops(&mut self, new_cols: usize) {
+        let old_len = self.tab_stops.len();
+        self.tab_stops.resize(new_cols, false);
+        for c in old_len..new_cols {
+            self.tab_stops[c] = c > 0 && c % 8 == 0;
+        }
+    }
+
+    fn next_tab_stop(&self, from_col: usize) -> usize {
+        for c in (from_col + 1)..self.cols {
+            if self.tab_stops.get(c).copied().unwrap_or(false) {
+                return c;
+            }
+        }
+        self.cols.saturating_sub(1)
+    }
+
+    fn prev_tab_stop(&self, from_col: usize) -> usize {
+        for c in (0..from_col).rev() {
+            if self.tab_stops.get(c).copied().unwrap_or(false) {
+                return c;
+            }
+        }
+        0
     }
 
     /// Return the row at virtual index `virt_row` (`0..total_lines()`).
@@ -733,9 +766,13 @@ impl Screen {
             ParserState::OscEsc => {
                 if b == b'\\' {
                     self.apply_osc();
+                    self.osc_buf.clear();
+                    self.state = ParserState::Ground;
+                } else {
+                    self.osc_buf.clear();
+                    self.state = ParserState::Escape;
+                    self.handle_escape(b);
                 }
-                self.osc_buf.clear();
-                self.state = ParserState::Ground;
             }
             ParserState::StringSkip => {
                 if b == 0x1B {
@@ -783,8 +820,7 @@ impl Screen {
             }
             b'\t' => {
                 self.pending_wrap = false;
-                let next = ((self.cursor_col / 8) + 1) * 8;
-                self.cursor_col = next.min(self.cols - 1);
+                self.cursor_col = self.next_tab_stop(self.cursor_col);
             }
             0x00..=0x1F | 0x7F => {}
             0x20..=0x7E => self.put_char(char::from(b)),
@@ -810,7 +846,7 @@ impl Screen {
                 self.state = ParserState::EscapeCharset;
             }
             b'7' => {
-                self.saved_cursor = (self.cursor_row, self.cursor_col, self.attr, self.pending_wrap);
+                self.saved_cursor = (self.cursor_row, self.cursor_col, self.attr, self.pending_wrap, self.origin_mode);
                 self.state = ParserState::Ground;
             }
             b'8' => {
@@ -818,6 +854,14 @@ impl Screen {
                 self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
                 self.attr = self.saved_cursor.2;
                 self.pending_wrap = self.saved_cursor.3;
+                self.origin_mode = self.saved_cursor.4;
+                self.state = ParserState::Ground;
+            }
+            b'H' => {
+                // HTS: Horizontal Tab Set at current column.
+                if let Some(slot) = self.tab_stops.get_mut(self.cursor_col) {
+                    *slot = true;
+                }
                 self.state = ParserState::Ground;
             }
             b'D' => {
@@ -852,7 +896,11 @@ impl Screen {
         self.pending_wrap = false;
         self.scroll_top = 0;
         self.scroll_bottom = self.rows - 1;
+        self.tab_stops = default_tab_stops(self.cols);
+        self.insert_mode = false;
+        self.origin_mode = false;
         self.attr = Attr::default();
+        self.last_char = None;
         self.cursor_visible = true;
         self.cursor_style = CursorStyle::Block;
         self.auto_wrap = true;
@@ -865,12 +913,52 @@ impl Screen {
     }
 
     fn handle_csi(&mut self, b: u8) {
-        if (0x40..=0x7E).contains(&b) {
-            self.apply_csi(char::from(b));
-            self.csi_buf.clear();
-            self.state = ParserState::Ground;
-        } else if self.csi_buf.len() < 256 {
-            self.csi_buf.push(char::from(b));
+        match b {
+            0x1B => {
+                // ESC aborts any in-progress CSI and starts a fresh escape sequence.
+                self.csi_buf.clear();
+                self.state = ParserState::Escape;
+            }
+            0x18 | 0x1A => {
+                // CAN / SUB cancel an escape sequence cleanly.
+                self.csi_buf.clear();
+                self.state = ParserState::Ground;
+            }
+            0x00..=0x17 | 0x19 | 0x1C..=0x1F => {
+                // VT500 rule: C0 controls execute immediately inside CSI without aborting the sequence.
+                self.handle_c0(b);
+            }
+            0x40..=0x7E => {
+                self.apply_csi(char::from(b));
+                self.csi_buf.clear();
+                self.state = ParserState::Ground;
+            }
+            _ if self.csi_buf.len() < 256 => {
+                self.csi_buf.push(char::from(b));
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_c0(&mut self, b: u8) {
+        match b {
+            b'\r' => {
+                self.cursor_col = 0;
+                self.pending_wrap = false;
+            }
+            b'\n' | 0x0B | 0x0C => {
+                self.pending_wrap = false;
+                self.line_feed();
+            }
+            0x08 => {
+                self.pending_wrap = false;
+                self.cursor_col = self.cursor_col.saturating_sub(1);
+            }
+            b'\t' => {
+                self.pending_wrap = false;
+                self.cursor_col = self.next_tab_stop(self.cursor_col);
+            }
+            _ => {}
         }
     }
 
@@ -878,6 +966,10 @@ impl Screen {
         match b {
             0x07 => {
                 self.apply_osc();
+                self.osc_buf.clear();
+                self.state = ParserState::Ground;
+            }
+            0x18 | 0x1A => {
                 self.osc_buf.clear();
                 self.state = ParserState::Ground;
             }
@@ -928,8 +1020,13 @@ impl Screen {
         } else {
             (None, buf.as_str())
         };
-        let (param_str, intermediate) =
-            if let Some(stripped) = rest.strip_suffix(' ') { (stripped, Some(' ')) } else { (rest, None) };
+        let (param_str, intermediate) = if let Some(last) = rest.chars().last()
+            && matches!(last, ' ' | '$' | '!' | '"' | '\'')
+        {
+            (&rest[..rest.len() - last.len_utf8()], Some(last))
+        } else {
+            (rest, None)
+        };
 
         if prefix == Some('>') {
             if final_ch == 'c' {
@@ -954,10 +1051,43 @@ impl Screen {
             return;
         }
 
+        if intermediate == Some('$') {
+            if final_ch == 'p' {
+                // DECRQM: Request Mode (DEC private `CSI ? Ps $ p` or ANSI `CSI Ps $ p`).
+                let mode = param_str.parse::<usize>().unwrap_or(0);
+                if prefix == Some('?') {
+                    let status = self.query_dec_mode(mode);
+                    self.pending_replies.push(format!("\x1b[?{mode};{status}$y").into_bytes());
+                } else if prefix.is_none() {
+                    let status = match mode {
+                        4 => {
+                            if self.insert_mode {
+                                1
+                            } else {
+                                2
+                            }
+                        }
+                        _ => 0,
+                    };
+                    self.pending_replies.push(format!("\x1b[{mode};{status}$y").into_bytes());
+                }
+            }
+            return;
+        }
+
+        if intermediate.is_some() {
+            return;
+        }
+
         if prefix == Some('?') {
             let modes: Vec<usize> =
                 param_str.split(';').filter(|s| !s.is_empty()).map(|s| s.parse::<usize>().unwrap_or(0)).collect();
-            self.apply_private_modes(&modes, final_ch);
+            if final_ch == 'W' && modes.contains(&5) {
+                // DECST8C: reset tab stops to every 8 columns.
+                self.tab_stops = default_tab_stops(self.cols);
+            } else {
+                self.apply_private_modes(&modes, final_ch);
+            }
             return;
         }
 
@@ -975,7 +1105,7 @@ impl Screen {
         let p1 = params.get(1).copied().unwrap_or(0);
 
         match final_ch {
-            'A' => {
+            'A' | 'k' => {
                 self.pending_wrap = false;
                 let top = if self.cursor_row >= self.scroll_top { self.scroll_top } else { 0 };
                 self.cursor_row = self.cursor_row.saturating_sub(p0.max(1)).max(top);
@@ -989,7 +1119,7 @@ impl Screen {
                 self.pending_wrap = false;
                 self.cursor_col = (self.cursor_col + p0.max(1)).min(self.cols - 1);
             }
-            'D' => {
+            'D' | 'j' => {
                 self.pending_wrap = false;
                 self.cursor_col = self.cursor_col.saturating_sub(p0.max(1));
             }
@@ -1007,13 +1137,67 @@ impl Screen {
                 self.pending_wrap = false;
                 self.cursor_col = p0.saturating_sub(1).min(self.cols - 1);
             }
+            'I' => {
+                // CHT: Cursor Horizontal Forward Tabulation (`p0` tab stops forward).
+                self.pending_wrap = false;
+                for _ in 0..p0.max(1) {
+                    let next = self.next_tab_stop(self.cursor_col);
+                    self.cursor_col = next;
+                    if next + 1 >= self.cols {
+                        break;
+                    }
+                }
+            }
+            'Z' => {
+                // CBT: Cursor Backward Tabulation (`p0` tab stops backward).
+                self.pending_wrap = false;
+                for _ in 0..p0.max(1) {
+                    let prev = self.prev_tab_stop(self.cursor_col);
+                    self.cursor_col = prev;
+                    if prev == 0 {
+                        break;
+                    }
+                }
+            }
+            'g' => {
+                // TBC: Tabulation Clear (`0` current col, `3` all tab stops).
+                match p0 {
+                    0 => {
+                        if let Some(slot) = self.tab_stops.get_mut(self.cursor_col) {
+                            *slot = false;
+                        }
+                    }
+                    3 => self.tab_stops.fill(false),
+                    _ => {}
+                }
+            }
+            'h' => {
+                // SM: ANSI Set Mode (`4` = IRM Insert Mode).
+                for &mode in &params {
+                    if mode == 4 {
+                        self.insert_mode = true;
+                    }
+                }
+            }
+            'l' => {
+                // RM: ANSI Reset Mode (`4` = IRM Replace Mode).
+                for &mode in &params {
+                    if mode == 4 {
+                        self.insert_mode = false;
+                    }
+                }
+            }
             'd' => {
                 self.pending_wrap = false;
-                self.cursor_row = p0.saturating_sub(1).min(self.rows - 1);
+                let base = if self.origin_mode { self.scroll_top } else { 0 };
+                let max_r = if self.origin_mode { self.scroll_bottom } else { self.rows - 1 };
+                self.cursor_row = base.saturating_add(p0.saturating_sub(1)).min(max_r);
             }
             'H' | 'f' => {
                 self.pending_wrap = false;
-                self.cursor_row = p0.saturating_sub(1).min(self.rows - 1);
+                let base = if self.origin_mode { self.scroll_top } else { 0 };
+                let max_r = if self.origin_mode { self.scroll_bottom } else { self.rows - 1 };
+                self.cursor_row = base.saturating_add(p0.saturating_sub(1)).min(max_r);
                 self.cursor_col = p1.saturating_sub(1).min(self.cols - 1);
             }
             'J' => {
@@ -1028,7 +1212,9 @@ impl Screen {
                 self.pending_wrap = false;
                 let n = p0.max(1).min(self.cols - self.cursor_col);
                 let bg = self.attr.bg;
-                for cell in &mut self.grid[self.cursor_row].cells[self.cursor_col..self.cursor_col + n] {
+                let end = self.cursor_col + n;
+                clear_orphaned_wide_boundary(&mut self.grid[self.cursor_row].cells, self.cursor_col, end, bg);
+                for cell in &mut self.grid[self.cursor_row].cells[self.cursor_col..end] {
                     *cell = Cell::blank_with_bg(bg);
                 }
             }
@@ -1066,8 +1252,10 @@ impl Screen {
                 self.pending_wrap = false;
                 let n = p0.max(1).min(self.cols - self.cursor_col);
                 let bg = self.attr.bg;
+                let end = self.cursor_col + n;
                 let row = &mut self.grid[self.cursor_row].cells;
-                row.drain(self.cursor_col..self.cursor_col + n);
+                clear_orphaned_wide_boundary(row, self.cursor_col, end, bg);
+                row.drain(self.cursor_col..end);
                 row.resize(self.cols, Cell::blank_with_bg(bg));
             }
             '@' => {
@@ -1075,10 +1263,16 @@ impl Screen {
                 let n = p0.max(1).min(self.cols - self.cursor_col);
                 let bg = self.attr.bg;
                 let row = &mut self.grid[self.cursor_row].cells;
+                clear_orphaned_wide_boundary(row, self.cursor_col, self.cursor_col, bg);
                 for _ in 0..n {
                     row.insert(self.cursor_col, Cell::blank_with_bg(bg));
                 }
                 row.truncate(self.cols);
+                if let Some(last) = row.last_mut()
+                    && last.width == 2
+                {
+                    *last = Cell::blank_with_bg(bg);
+                }
             }
             'b' => {
                 if let Some(ch) = self.last_char {
@@ -1099,14 +1293,18 @@ impl Screen {
                     self.scroll_top = 0;
                     self.scroll_bottom = self.rows - 1;
                 }
-                self.cursor_row = 0;
+                self.cursor_row = if self.origin_mode { self.scroll_top } else { 0 };
                 self.cursor_col = 0;
             }
             'n' => match p0 {
                 5 => self.pending_replies.push(b"\x1b[0n".to_vec()),
                 6 => {
-                    self.pending_replies
-                        .push(format!("\x1b[{};{}R", self.cursor_row + 1, self.cursor_col + 1).into_bytes());
+                    let row_out = if self.origin_mode {
+                        self.cursor_row.saturating_sub(self.scroll_top) + 1
+                    } else {
+                        self.cursor_row + 1
+                    };
+                    self.pending_replies.push(format!("\x1b[{};{}R", row_out, self.cursor_col + 1).into_bytes());
                 }
                 _ => {}
             },
@@ -1114,15 +1312,37 @@ impl Screen {
                 // Primary Device Attributes (DA1): VT220 with ANSI colour.
                 self.pending_replies.push(b"\x1b[?62;22c".to_vec());
             }
-            's' => self.saved_cursor = (self.cursor_row, self.cursor_col, self.attr, self.pending_wrap),
+            's' => {
+                self.saved_cursor = (self.cursor_row, self.cursor_col, self.attr, self.pending_wrap, self.origin_mode);
+            }
             'u' => {
                 self.cursor_row = self.saved_cursor.0.min(self.rows - 1);
                 self.cursor_col = self.saved_cursor.1.min(self.cols - 1);
                 self.attr = self.saved_cursor.2;
                 self.pending_wrap = self.saved_cursor.3;
+                self.origin_mode = self.saved_cursor.4;
             }
             _ => {}
         }
+    }
+
+    fn query_dec_mode(&self, mode: usize) -> u8 {
+        let on = match mode {
+            1 => self.app_cursor_keys,
+            6 => self.origin_mode,
+            7 => self.auto_wrap,
+            25 => self.cursor_visible,
+            1000 => self.mouse_mode == MouseMode::Normal,
+            1002 => self.mouse_mode == MouseMode::Button,
+            1003 => self.mouse_mode == MouseMode::Any,
+            1004 => self.focus_reporting,
+            1006 => self.mouse_sgr,
+            1049 | 47 | 1047 => self.in_alt_screen(),
+            2004 => self.bracketed_paste,
+            2026 => self.sync_output,
+            _ => return 0,
+        };
+        if on { 1 } else { 2 }
     }
 
     fn apply_private_modes(&mut self, modes: &[usize], final_ch: char) {
@@ -1134,6 +1354,12 @@ impl Screen {
         for &mode in modes {
             match mode {
                 1 => self.app_cursor_keys = on,
+                6 => {
+                    self.origin_mode = on;
+                    self.pending_wrap = false;
+                    self.cursor_row = if on { self.scroll_top } else { 0 };
+                    self.cursor_col = 0;
+                }
                 7 => self.auto_wrap = on,
                 25 => self.cursor_visible = on,
                 1000 => {
@@ -1244,10 +1470,15 @@ impl Screen {
         let row = &mut self.grid[self.cursor_row];
         match mode {
             0 => {
+                clear_orphaned_wide_boundary(&mut row.cells, self.cursor_col, self.cols, bg);
                 row.cells[self.cursor_col..].fill(Cell::blank_with_bg(bg));
                 row.wrapped = false;
             }
-            1 => row.cells[..=self.cursor_col.min(self.cols - 1)].fill(Cell::blank_with_bg(bg)),
+            1 => {
+                let end = (self.cursor_col + 1).min(self.cols);
+                clear_orphaned_wide_boundary(&mut row.cells, 0, end, bg);
+                row.cells[..end].fill(Cell::blank_with_bg(bg));
+            }
             2 => row.clear_with_bg(bg),
             _ => {}
         }
@@ -1383,13 +1614,24 @@ impl Screen {
             self.cursor_col = 0;
             self.line_feed();
         }
-        // Clear orphaned half if overwriting part of an existing 2-cell glyph.
-        let cur = self.grid[self.cursor_row].cells[self.cursor_col];
-        if cur.width == 0 && self.cursor_col > 0 {
-            self.grid[self.cursor_row].cells[self.cursor_col - 1] = Cell::blank_with_bg(self.attr.bg);
-        } else if cur.width == 2 && self.cursor_col + 1 < self.cols {
-            self.grid[self.cursor_row].cells[self.cursor_col + 1] = Cell::blank_with_bg(self.attr.bg);
+        // When Insert Mode (IRM, `CSI 4 h`) is active, shift cells right before writing `ch`.
+        if self.insert_mode {
+            let row = &mut self.grid[self.cursor_row].cells;
+            clear_orphaned_wide_boundary(row, self.cursor_col, self.cursor_col, self.attr.bg);
+            for _ in 0..w {
+                row.insert(self.cursor_col, Cell::blank_with_bg(self.attr.bg));
+            }
+            row.truncate(self.cols);
+            if let Some(last) = row.last_mut()
+                && last.width == 2
+            {
+                *last = Cell::blank_with_bg(self.attr.bg);
+            }
         }
+
+        // Clear orphaned half if overwriting part of an existing 2-cell glyph.
+        let end = (self.cursor_col + w).min(self.cols);
+        clear_orphaned_wide_boundary(&mut self.grid[self.cursor_row].cells, self.cursor_col, end, self.attr.bg);
 
         self.grid[self.cursor_row].cells[self.cursor_col] =
             Cell { ch, attr: self.attr, width: u8::try_from(w).unwrap_or(1) };
@@ -1451,6 +1693,20 @@ impl Screen {
             self.scrollback.pop_front();
         }
         self.scrollback.push_back(line);
+    }
+}
+
+fn default_tab_stops(cols: usize) -> Vec<bool> {
+    (0..cols).map(|c| c > 0 && c % 8 == 0).collect()
+}
+
+/// Blank any orphaned half of a 2-cell glyph that straddles `[start, end)`.
+fn clear_orphaned_wide_boundary(cells: &mut [Cell], start: usize, end: usize, bg: Option<Color>) {
+    if start > 0 && start < cells.len() && cells[start].width == 0 {
+        cells[start - 1] = Cell::blank_with_bg(bg);
+    }
+    if end > 0 && end < cells.len() && cells[end].width == 0 {
+        cells[end] = Cell::blank_with_bg(bg);
     }
 }
 
@@ -1533,5 +1789,48 @@ mod tests {
         let mut s = Screen::new(40, 6);
         s.feed("\x1b]0;NeoDesk Terminal — Ready 🚀\x07".as_bytes());
         assert_eq!(s.title, "NeoDesk Terminal — Ready 🚀");
+    }
+
+    #[test]
+    fn supports_ultraviolet_cht_cbt_irm_tabstops_and_decrqm() {
+        let mut s = Screen::new(48, 6);
+        // Simulate charmbracelet/ultraviolet startup queries & tab stop reset.
+        s.feed(b"\x1b[?5W\x1b[?2026$p\x1b[?2027$p\x1b[4$p");
+        let replies = s.take_replies();
+        assert_eq!(replies, vec![b"\x1b[?2026;2$y".to_vec(), b"\x1b[?2027;0$y".to_vec(), b"\x1b[4;2$y".to_vec()]);
+
+        // CHT (`CSI n I`) jumps to exact 8-col tab stops so right-aligned timers never overwrite left text.
+        s.feed(b"Explored 2 files\x1b[3I50s");
+        assert_eq!(s.cursor(), (0, 43));
+        assert_eq!(s.visible_text().lines().next().unwrap(), "Explored 2 files                        50s");
+
+        // CBT (`CSI n Z`) jumps backward across tab stops cleanly.
+        s.feed(b"\x1b[2ZOK");
+        assert_eq!(s.cursor(), (0, 34));
+        assert_eq!(s.visible_text().lines().next().unwrap(), "Explored 2 files                OK      50s");
+
+        // IRM (`CSI 4 h` / `CSI 4 l`) inserts characters without overwriting following text.
+        s.feed(b"\x1b[2;1H> hello world\x1b[2;9H\x1b[4hbig \x1b[4l");
+        assert_eq!(s.visible_text().lines().nth(1).unwrap(), "> hello big world");
+
+        // Custom tab stops (TBC `CSI 3 g` + HTS `ESC H`) + DECST8C reset (`CSI ? 5 W`).
+        s.feed(b"\x1b[3;1H\x1b[3g\x1b[3;6H\x1bH\x1b[3;1H\tX");
+        assert_eq!(s.cursor(), (2, 6));
+        assert_eq!(s.visible_text().lines().nth(2).unwrap(), "     X");
+        s.feed(b"\x1b[?5W\x1b[4;1H\x1b[I!");
+        assert_eq!(s.visible_text().lines().nth(3).unwrap(), "        !");
+    }
+
+    #[test]
+    fn handles_c0_inside_csi_and_origin_mode_cleanly() {
+        let mut s = Screen::new(30, 6);
+        // C0 backspace inside CSI must execute without corrupting parameters.
+        s.feed(b"AB\x1b[\x081mC");
+        assert_eq!(s.visible_text().lines().next().unwrap(), "AC");
+        assert!(s.visible_row(0)[1].attr.bold());
+
+        // DECOM (`CSI ? 6 h`) homes CUP inside scroll region `2..5`.
+        s.feed(b"\x1b[2;5r\x1b[?6h\x1b[1;1HROW2\x1b[?6l");
+        assert_eq!(s.visible_text().lines().nth(1).unwrap(), "ROW2");
     }
 }

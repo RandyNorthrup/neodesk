@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Terminal -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#3E444E"/>
+      <stop offset="55%" stop-color="#282C34"/>
+      <stop offset="100%" stop-color="#191C22"/>
+    </linearGradient>
+    <linearGradient id="tab1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ECEFF4"/>
+      <stop offset="100%" stop-color="#CFD6E0"/>
+    </linearGradient>
+    <linearGradient id="tab2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#B0B8C5"/>
+      <stop offset="100%" stop-color="#8F98A6"/>
+    </linearGradient>
+    <linearGradient id="tab3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#767F8D"/>
+      <stop offset="100%" stop-color="#5B6370"/>
+    </linearGradient>
+    <linearGradient id="prompt" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D4DCE8"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#60CDFF"/>
+      <stop offset="100%" stop-color="#0078D4"/>
+    </linearGradient>
+  </defs>
+  <!-- Main Windows 11 Fluent Terminal window chassis -->
+  <rect x="6" y="10" width="52" height="44" rx="5.5" fill="url(#body)"/>
+  <!-- Iconic 3-segment Windows Terminal top tab bar -->
+  <path d="M11.5,10 H24 V20 H6 V15.5 C6,12.5 8.5,10 11.5,10 Z" fill="url(#tab1)"/>
+  <rect x="24" y="10" width="17" height="10" fill="url(#tab2)"/>
+  <path d="M41,10 H52.5 C55.5,10 58,12.5 58,15.5 V20 H41 Z" fill="url(#tab3)"/>
+  <!-- Subtle top rim highlight -->
+  <path d="M11.5,10.6 H52.5 C55.1,10.6 57.4,12.8 57.4,15.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="0.9"/>
+  <!-- Bold Fluent chevron prompt -->
+  <path d="M16,28.5 L26.5,37 L16,45.5" fill="none" stroke="url(#prompt)" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Fluent azure underscore cursor -->
+  <rect x="31" y="42.5" width="16" height="4.4" rx="2.2" fill="url(#bar)"/>
+</svg>

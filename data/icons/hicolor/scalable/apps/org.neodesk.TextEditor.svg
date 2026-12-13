@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Edit -->
+  <defs>
+    <linearGradient id="page" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2EAF4"/>
+    </linearGradient>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5CD2FF"/>
+      <stop offset="100%" stop-color="#0F82E6"/>
+    </linearGradient>
+    <linearGradient id="pen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4CC2FF"/>
+      <stop offset="60%" stop-color="#0078D4"/>
+      <stop offset="100%" stop-color="#004C9A"/>
+    </linearGradient>
+    <linearGradient id="nib" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFE082"/>
+      <stop offset="100%" stop-color="#E6A100"/>
+    </linearGradient>
+  </defs>
+  <!-- Windows 11 Fluent Notepad spiral rings -->
+  <g fill="#0066B8">
+    <rect x="17.5" y="5" width="4" height="8" rx="2"/>
+    <rect x="27" y="5" width="4" height="8" rx="2"/>
+    <rect x="36.5" y="5" width="4" height="8" rx="2"/>
+    <rect x="46" y="5" width="4" height="8" rx="2"/>
+  </g>
+  <!-- Crisp layered Fluent page -->
+  <rect x="11" y="9" width="42" height="49" rx="6" fill="url(#page)"/>
+  <path d="M17,9 H47 C50.3,9 53,11.7 53,15 V19 H11 V15 C11,11.7 13.7,9 17,9 Z" fill="url(#header)"/>
+  <!-- Clean code / text lines -->
+  <rect x="17" y="25.5" width="22" height="3.2" rx="1.6" fill="#0F7CE0" fill-opacity="0.78"/>
+  <rect x="17" y="33" width="28" height="3.2" rx="1.6" fill="#64748B" fill-opacity="0.45"/>
+  <rect x="17" y="40.5" width="24" height="3.2" rx="1.6" fill="#64748B" fill-opacity="0.38"/>
+  <rect x="17" y="48" width="16" height="3.2" rx="1.6" fill="#64748B" fill-opacity="0.35"/>
+  <!-- Angled Windows 11 Fluent stylus -->
+  <g transform="translate(47 45) rotate(40)">
+    <rect x="-4.5" y="-17" width="9" height="22" rx="2.8" fill="url(#pen)"/>
+    <rect x="-4.5" y="-12" width="9" height="2.6" fill="#B8EDFF" fill-opacity="0.8"/>
+    <polygon points="-4.5,5 4.5,5 0,13.5" fill="url(#nib)"/>
+    <polygon points="-1.6,10.2 1.6,10.2 0,13.5" fill="#1E293B"/>
+  </g>
+</svg>

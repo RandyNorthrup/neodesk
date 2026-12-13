@@ -3320,3 +3320,77 @@ fn csd_pointer_and_popup_coordinates_are_pixel_exact_at_hidpi() -> TestResult {
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn moving_window_to_new_workspace_emits_workspace_changed_and_lists_new_workspace() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let runtime = dir.path().join("run");
+    let config_home = dir.path().join("config");
+    let state_home = dir.path().join("state");
+    let wayland_name = "wayland-neodesk-move-ws-test";
+    let (mut guard, control_sock, events_sock) =
+        spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+
+    let client = NeoDeskComp::new(control_sock);
+    let stream = UnixStream::connect(&events_sock)?;
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut events = BufReader::new(stream);
+
+    let wayland_stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(wayland_stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+
+    let _win = map_test_window(&mut proto, &mut queue, &qh, "SendAway")?;
+    let wins = client.windows()?;
+    assert_eq!(wins.len(), 1);
+    assert_eq!(wins[0].workspace, "1");
+
+    // Drain any initial WindowOpened/ActiveWindowChanged events before sending the window away.
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let mut buf = String::new();
+    while Instant::now() < deadline {
+        buf.clear();
+        if events.get_ref().set_nonblocking(true).is_ok() {
+            match events.read_line(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+    events.get_ref().set_nonblocking(false)?;
+
+    // Silently move window to a brand-new workspace "4" without switching active workspace.
+    client.move_window_to_workspace(&wins[0], "4")?;
+
+    // Must immediately broadcast WorkspaceChanged so neodesk-bar populates workspace "4" right away.
+    let mut saw_ws_changed = false;
+    for _ in 0..8 {
+        buf.clear();
+        let n = events.read_line(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if let Ok(Event::WorkspaceChanged { workspace }) = serde_json::from_str::<Event>(buf.trim()) {
+            assert_eq!(workspace, "1", "active workspace stays 1 when moving silently");
+            saw_ws_changed = true;
+            break;
+        }
+    }
+    assert!(saw_ws_changed, "move_window_to_workspace must broadcast Event::WorkspaceChanged");
+
+    // Workspaces query must now list both active "1" and newly occupied "4".
+    let (workspaces, active) = client.workspaces()?;
+    assert_eq!(active, "1");
+    let names: Vec<&str> = workspaces.iter().map(|w| w.name.as_str()).collect();
+    assert_eq!(names, vec!["1", "4"], "bar workspace query must include newly populated workspace 4");
+    assert_eq!(workspaces.iter().find(|w| w.name == "4").map(|w| w.windows), Some(1));
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

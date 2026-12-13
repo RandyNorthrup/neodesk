@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NeoDesk Rose Gold
+Description=Silent NeoDesk Rose Gold NeoDesk OS boot, shutdown, and LUKS2 splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/neodesk-rose-gold
+ScriptFile=/usr/share/plymouth/themes/neodesk-rose-gold/neodesk-rose-gold.script

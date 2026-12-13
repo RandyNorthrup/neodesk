@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Setup -->
+  <defs>
+    <linearGradient id="stand" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#94A3B8"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#0F7CE0"/>
+      <stop offset="100%" stop-color="#004C9A"/>
+    </linearGradient>
+    <linearGradient id="orb" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFE6DC"/>
+      <stop offset="55%" stop-color="#E8A298"/>
+      <stop offset="100%" stop-color="#B76E79"/>
+    </linearGradient>
+  </defs>
+  <!-- Fluent display stand -->
+  <rect x="27" y="47" width="10" height="7" rx="1.5" fill="url(#stand)"/>
+  <rect x="19" y="53" width="26" height="4" rx="2" fill="url(#stand)"/>
+  <!-- Wide Windows 11 Fluent display panel -->
+  <rect x="6" y="9" width="52" height="39" rx="5.5" fill="url(#bezel)"/>
+  <rect x="9" y="12" width="46" height="33" rx="3" fill="url(#screen)"/>
+  <!-- NeoDesk Arc Burst Eclipse emblem -->
+  <circle cx="32" cy="28.5" r="10" fill="url(#orb)"/>
+  <circle cx="34.2" cy="27.2" r="7.4" fill="#0B3E78" fill-opacity="0.88"/>
+  <circle cx="34.2" cy="27.2" r="5.6" fill="url(#orb)" fill-opacity="0.72"/>
+</svg>

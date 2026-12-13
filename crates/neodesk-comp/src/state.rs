@@ -2298,6 +2298,7 @@ impl NeoDeskComp {
         self.windows[idx].minimised = false;
         self.sync_space();
         self.focus_top_on_active_workspace();
+        self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         self.needs_redraw = true;
         true
     }

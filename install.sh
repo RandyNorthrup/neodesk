@@ -151,6 +151,25 @@ configure_multilib_and_32bit() {
 configure_silent_boot() {
 	if [ -f /usr/share/neodesk/os/plymouthd.conf ] && command -v plymouth-set-default-theme >/dev/null 2>&1; then
 		echo "==> Configuring Arc Burst Eclipse silent boot animation..."
+		# Preload the active DRM KMS driver in initramfs so Plymouth never races GPU initialization.
+		local kms_mods=""
+		for drv in /sys/class/drm/card*/device/driver; do
+			[ -L "$drv" ] || continue
+			local dname
+			dname=$(basename "$(readlink -f "$drv")")
+			case "$dname" in
+				i915|xe|amdgpu|radeon|nouveau|virtio_gpu)
+					case " $kms_mods " in
+						*" $dname "*) ;;
+						*) kms_mods="${kms_mods:+$kms_mods }$dname" ;;
+					esac
+					;;
+			esac
+		done
+		if [ -n "$kms_mods" ]; then
+			printf '# NeoDesk OS early KMS preload for instant graphical Plymouth splash\nMODULES+=(%s)\n' "$kms_mods" \
+				| sudo tee /etc/mkinitcpio.conf.d/98-neodesk-kms.conf >/dev/null
+		fi
 		sudo install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf
 		sudo plymouth-set-default-theme -R neodesk-sand >/dev/null 2>&1 || true
 	fi
@@ -165,7 +184,7 @@ configure_silent_boot() {
 		else
 			echo 'GRUB_TIMEOUT_STYLE=hidden' | sudo tee -a /etc/default/grub >/dev/null
 		fi
-		sudo sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer 8250.nr_uarts=0 splash plymouth.enable=1"|' /etc/default/grub
+		sudo sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer 8250.nr_uarts=0 splash plymouth.enable=1 plymouth.use-simpledrm"|' /etc/default/grub
 		sudo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
 	fi
 }

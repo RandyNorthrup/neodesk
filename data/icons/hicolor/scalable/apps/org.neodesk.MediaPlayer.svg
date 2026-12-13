@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Media Player -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#0F7CE0"/>
+      <stop offset="100%" stop-color="#004C9A"/>
+    </linearGradient>
+    <linearGradient id="clapper" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#76D6FF"/>
+      <stop offset="100%" stop-color="#2CA8F5"/>
+    </linearGradient>
+    <linearGradient id="play" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCEFFF"/>
+    </linearGradient>
+  </defs>
+  <!-- Angled Windows 11 Fluent clapperboard top bar -->
+  <g transform="rotate(-7 32 18)">
+    <rect x="7" y="10" width="49" height="9.5" rx="3" fill="url(#clapper)"/>
+    <path d="M16,10 H23 L19,19.5 H12 Z M30,10 H37 L33,19.5 H26 Z M44,10 H51 L47,19.5 H40 Z" fill="#005FB8" fill-opacity="0.35"/>
+  </g>
+  <!-- Luminous Azure Fluent player slate -->
+  <rect x="7" y="21" width="50" height="35" rx="6.5" fill="url(#body)"/>
+  <path d="M13.5,21.8 H50.5 C53.8,21.8 56.3,24.3 56.3,27.5" fill="none" stroke="#C4EEFF" stroke-opacity="0.55" stroke-width="1"/>
+  <!-- Crisp rounded white Play triangle -->
+  <path d="M26.5,29.5 C26.5,27.9 28.2,26.9 29.6,27.7 L43.4,35.7 C44.8,36.5 44.8,38.5 43.4,39.3 L29.6,47.3 C28.2,48.1 26.5,47.1 26.5,45.5 Z" fill="url(#play)"/>
+</svg>

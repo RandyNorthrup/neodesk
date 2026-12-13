@@ -1,6 +1,6 @@
-// NeoDesk OS — Silent Arc Burst Eclipse Plymouth Boot Animation
-// Matches the approved Sand Arc Burst Eclipse wallpaper pixel-for-pixel (#000000 OLED black)
-// for a zero-flicker, zero-text power-on -> boot splash -> login -> desktop transition.
+# NeoDesk OS - Silent Arc Burst Eclipse Plymouth Boot & Shutdown Animation (NeoDesk Sand)
+# Matches the approved NeoDesk Sand Arc Burst Eclipse wallpaper pixel-for-pixel (#000000 OLED black)
+# for a zero-flicker, zero-text power-on -> boot -> login -> desktop and shutdown/reboot transition.
 
 Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
 Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
@@ -10,7 +10,7 @@ screen_h = Window.GetHeight();
 cx = screen_w / 2;
 cy = (screen_h / 2) - (screen_h * 0.03);
 
-// Responsive scaling across 720p, 1080p, 1600p Retina, and 4K displays.
+# Responsive scaling across 720p, 1080p, 1600p Retina, and 4K displays.
 ui_scale = screen_h / 960.0;
 if (ui_scale < 0.75) ui_scale = 0.75;
 if (ui_scale > 2.0) ui_scale = 2.0;
@@ -31,23 +31,23 @@ fill_img = fill_raw.Scale(fill_raw.GetWidth() * ui_scale, fill_raw.GetHeight() *
 lock_img = lock_raw.Scale(lock_raw.GetWidth() * ui_scale, lock_raw.GetHeight() * ui_scale);
 bullet_img = bullet_raw.Scale(bullet_raw.GetWidth() * ui_scale, bullet_raw.GetHeight() * ui_scale);
 
+mode = Plymouth.GetMode();
+is_closing = (mode == "shutdown" || mode == "reboot");
+
 halo_sprite = Sprite(halo_img);
 halo_sprite.SetX(cx - (halo_img.GetWidth() / 2));
 halo_sprite.SetY(cy - (halo_img.GetHeight() / 2));
 halo_sprite.SetZ(1);
-halo_sprite.SetOpacity(0);
 
 orb_sprite = Sprite(orb_img);
 orb_sprite.SetX(cx - (orb_img.GetWidth() / 2));
 orb_sprite.SetY(cy - (orb_img.GetHeight() / 2));
 orb_sprite.SetZ(2);
-orb_sprite.SetOpacity(0);
 
 ring_sprite = Sprite(ring_img);
 ring_sprite.SetX(cx - (ring_img.GetWidth() / 2));
 ring_sprite.SetY(cy - (ring_img.GetHeight() / 2));
 ring_sprite.SetZ(3);
-ring_sprite.SetOpacity(0);
 
 bar_w = track_img.GetWidth();
 bar_x = cx - (bar_w / 2);
@@ -57,39 +57,54 @@ track_sprite = Sprite(track_img);
 track_sprite.SetX(bar_x);
 track_sprite.SetY(bar_y);
 track_sprite.SetZ(4);
-track_sprite.SetOpacity(0);
 
 fill_w = fill_img.GetWidth();
 fill_sprite = Sprite(fill_img);
 fill_sprite.SetX(bar_x);
 fill_sprite.SetY(bar_y);
 fill_sprite.SetZ(5);
-fill_sprite.SetOpacity(0);
 
 tick = 0;
-fade = 0.0;
+if (is_closing) {
+    # On shutdown/reboot appear immediately so fast NVMe power-off never flashes black.
+    fade = 1.0;
+    halo_sprite.SetOpacity(0.85);
+    orb_sprite.SetOpacity(1.0);
+    ring_sprite.SetOpacity(0.85);
+    track_sprite.SetOpacity(0.95);
+    fill_sprite.SetOpacity(0.95);
+} else {
+    fade = 0.25;
+    halo_sprite.SetOpacity(0.20);
+    orb_sprite.SetOpacity(0.25);
+    ring_sprite.SetOpacity(0.20);
+    track_sprite.SetOpacity(0.25);
+    fill_sprite.SetOpacity(0.25);
+}
 in_password_mode = 0;
 
 fun refresh_callback() {
     tick++;
     if (fade < 1.0) {
-        fade = fade + 0.045;
+        fade = fade + 0.08;
         if (fade > 1.0) fade = 1.0;
     }
 
-    // Gentle warm penumbra breathing behind the Arc Burst Eclipse orb.
-    // Zero per-frame bitmap rotation/allocation so Plymouth uses <30 ms CPU during boot and never races DRM handoff.
+    # Zero per-frame bitmap rotation/allocation so Plymouth uses <25 ms CPU during boot & shutdown.
     breath = 0.72 + 0.28 * Math.Sin(tick * 0.045);
     ring_breath = 0.78 + 0.22 * Math.Cos(tick * 0.035);
     halo_sprite.SetOpacity(fade * breath);
     orb_sprite.SetOpacity(fade);
     ring_sprite.SetOpacity(fade * ring_breath);
 
-    // Smooth cosine-eased Sand shimmer pill gliding along the frosted track.
     if (in_password_mode == 0) {
         track_sprite.SetOpacity(fade);
         fill_sprite.SetOpacity(fade);
-        pos = 0.5 - 0.5 * Math.Cos(tick * 0.055);
+        if (is_closing) {
+            pos = 0.5 + 0.5 * Math.Cos(tick * 0.065);
+        } else {
+            pos = 0.5 - 0.5 * Math.Cos(tick * 0.055);
+        }
         fill_sprite.SetX(bar_x + (bar_w - fill_w) * pos);
     } else {
         track_sprite.SetOpacity(0);
@@ -98,16 +113,23 @@ fun refresh_callback() {
 }
 Plymouth.SetRefreshFunction(refresh_callback);
 
-// Silence all kernel / systemd boot text messages completely.
+# Silence all kernel / systemd boot and shutdown text messages completely.
 fun silent_message_callback(text) {
 }
-Plymouth.SetMessageFunction(silent_message_callback);
+Plymouth.SetDisplayMessageFunction(silent_message_callback);
+Plymouth.SetHideMessageFunction(silent_message_callback);
 
 fun silent_status_callback(status) {
 }
 Plymouth.SetUpdateStatusFunction(silent_status_callback);
 
-// Clean frosted-glass Sand unlock prompt for LUKS2 encrypted disks (zero console text).
+fun quit_callback() {
+    orb_sprite.SetOpacity(1.0);
+    halo_sprite.SetOpacity(0.75);
+}
+Plymouth.SetQuitFunction(quit_callback);
+
+# Clean frosted-glass unlock prompt for LUKS2 encrypted disks (zero console text).
 lock_sprite = Sprite(lock_img);
 lock_sprite.SetX(cx - (lock_img.GetWidth() / 2));
 lock_sprite.SetY(bar_y - 12);
@@ -118,7 +140,6 @@ prompt_sprite = Sprite();
 prompt_sprite.SetZ(7);
 prompt_sprite.SetOpacity(0);
 
-bullet_sprites = [];
 max_bullets = 24;
 for (i = 0; i < max_bullets; i++) {
     bullet_sprites[i] = Sprite(bullet_img);

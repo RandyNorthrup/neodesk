@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Task Manager -->
+  <defs>
+    <linearGradient id="bezel" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#4B5563"/>
+      <stop offset="100%" stop-color="#272D36"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A2633"/>
+      <stop offset="100%" stop-color="#111A24"/>
+    </linearGradient>
+    <linearGradient id="fillGraph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#0D9488" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="strokeGraph" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+  </defs>
+  <!-- Windows 11 Fluent monitor panel -->
+  <rect x="5" y="10" width="54" height="44" rx="6" fill="url(#bezel)"/>
+  <rect x="8.5" y="13.5" width="47" height="37" rx="3.5" fill="url(#screen)"/>
+  <!-- Crisp telemetry grid -->
+  <g stroke="#2B4257" stroke-width="0.8">
+    <line x1="9" y1="22.5" x2="55" y2="22.5"/>
+    <line x1="9" y1="31.5" x2="55" y2="31.5"/>
+    <line x1="9" y1="40.5" x2="55" y2="40.5"/>
+    <line x1="18" y1="14" x2="18" y2="50"/>
+    <line x1="27.5" y1="14" x2="27.5" y2="50"/>
+    <line x1="37" y1="14" x2="37" y2="50"/>
+    <line x1="46.5" y1="14" x2="46.5" y2="50"/>
+  </g>
+  <!-- Area fill & live Fluent telemetry pulse -->
+  <path d="M9,39 L19,39 L24.5,21.5 L30.5,35.5 L35.5,29.5 L40.5,36 L44.5,23.5 L48.5,39 L55,39 V50 H9 Z" fill="url(#fillGraph)"/>
+  <path d="M9,39 L19,39 L24.5,21.5 L30.5,35.5 L35.5,29.5 L40.5,36 L44.5,23.5 L48.5,39 L55,39" fill="none" stroke="url(#strokeGraph)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="24.5" cy="21.5" r="2.2" fill="#E0F2FE"/>
+</svg>

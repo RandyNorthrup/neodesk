@@ -1,18 +1,22 @@
 #%PAM-1.0
 auth        requisite                                       pam_nologin.so
 auth        required                                        pam_faillock.so preauth
-auth        sufficient                                      pam_neodesk_pin.so
+auth        [success=4 default=ignore]                      pam_neodesk_pin.so
 auth        [success=2 new_authtok_reqd=2 default=ignore]   pam_unix.so try_first_pass likeauth nullok
--auth       [success=1 default=ignore]                      pam_fprintd.so timeout=5 max-tries=1
+-auth       [success=2 default=ignore]                      pam_fprintd.so timeout=5 max-tries=1
 auth        [default=die]                                   pam_faillock.so authfail
+-auth       [success=1 default=1]                           pam_neodesk_pin.so keyring_save
+-auth       optional                                        pam_neodesk_pin.so keyring_load
 auth        required                                        pam_faillock.so authsucc
 auth        required                                        pam_env.so
+auth        [success=1 default=ignore]                      pam_succeed_if.so quiet uid < 1000
 -auth       optional                                        pam_gnome_keyring.so
 
 account     include                                         system-local-login
 
 password    include                                         system-local-login
 -password   optional                                        pam_gnome_keyring.so use_authtok
+-password   optional                                        pam_neodesk_pin.so keyring_save
 
 session     optional                                        pam_loginuid.so
 session     optional                                        pam_keyinit.so force revoke
@@ -21,4 +25,5 @@ session     required                                        pam_unix.so
 session     optional                                        pam_umask.so
 -session    optional                                        pam_systemd.so
 session     required                                        pam_env.so
+session     [success=1 default=ignore]                      pam_succeed_if.so quiet uid < 1000
 -session    optional                                        pam_gnome_keyring.so auto_start

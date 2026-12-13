@@ -338,6 +338,7 @@ struct TermTab {
     selection: Cell<Option<(GridPos, GridPos)>>,
     dragging: Cell<bool>,
     drag_moved: Cell<bool>,
+    pending_ctrl_url: RefCell<Option<String>>,
     search_hits: RefCell<Vec<SearchHit>>,
     search_idx: Cell<usize>,
     last_mouse_cell: Cell<(usize, usize)>,
@@ -766,6 +767,7 @@ impl TerminalWindow {
             selection: Cell::new(None),
             dragging: Cell::new(false),
             drag_moved: Cell::new(false),
+            pending_ctrl_url: RefCell::new(None),
             search_hits: RefCell::new(Vec::new()),
             search_idx: Cell::new(0),
             last_mouse_cell: Cell::new((0, 0)),
@@ -828,6 +830,11 @@ impl TerminalWindow {
                         let (replies, title, sync_active) = {
                             let mut scr = tab.screen.borrow_mut();
                             scr.feed(&chunk);
+                            // Drain any additional queued PTY chunks in one batch so multi-chunk TUI frames
+                            // never paint half-drawn intermediate states.
+                            while let Ok(more) = rx.try_recv() {
+                                scr.feed(&more);
+                            }
                             (scr.take_replies(), scr.title.clone(), scr.sync_output)
                         };
                         if !replies.is_empty()
@@ -910,11 +917,14 @@ impl TerminalWindow {
         let tab_p = Rc::clone(tab);
         let win_p = Rc::downgrade(self);
         click.connect_pressed(move |g, n_press, x, y| {
+            let was_focused = tab_p.area.has_focus();
             tab_p.area.grab_focus();
+            tab_p.pending_ctrl_url.borrow_mut().take();
             let button = g.current_button();
             let mods = g.current_event_state();
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
             let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let alt = mods.contains(gdk::ModifierType::ALT_MASK);
             let (row, col) = pixel_to_cell(&tab_p, x, y);
             tab_p.last_mouse_cell.set((row, col));
 
@@ -935,10 +945,16 @@ impl TerminalWindow {
 
             match button {
                 1 => {
-                    if ctrl && n_press == 1 {
-                        if let Some(url) = tab_p.screen.borrow().url_at(virt_row, col) {
-                            let _ = gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE);
-                        }
+                    // Only arm URL open on an intentional, already-focused Ctrl+Click (never Ctrl+Shift+Click,
+                    // never when clicking to focus the window before pasting, and execute on clean release).
+                    if was_focused
+                        && ctrl
+                        && !shift
+                        && !alt
+                        && n_press == 1
+                        && let Some(url) = tab_p.screen.borrow().url_at(virt_row, col)
+                    {
+                        tab_p.pending_ctrl_url.replace(Some(url));
                         return;
                     }
                     let pos = GridPos { row: virt_row, col };
@@ -991,6 +1007,17 @@ impl TerminalWindow {
                 {
                     let bytes = encode_mouse_event(btn_code, col, row, mods, false, mouse_sgr);
                     pty.write_bytes(&bytes);
+                }
+                return;
+            }
+            if button == 1
+                && let Some(url) = tab_r.pending_ctrl_url.borrow_mut().take()
+            {
+                if mods.contains(gdk::ModifierType::CONTROL_MASK)
+                    && !mods.contains(gdk::ModifierType::SHIFT_MASK)
+                    && !tab_r.drag_moved.get()
+                {
+                    let _ = gio::AppInfo::launch_default_for_uri(&url, gio::AppLaunchContext::NONE);
                 }
                 return;
             }
@@ -1286,6 +1313,7 @@ impl TerminalWindow {
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
         let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+        let super_key = mods.contains(gdk::ModifierType::SUPER_MASK) || mods.contains(gdk::ModifierType::META_MASK);
 
         // When the inline search entry has focus, let it handle typing/editing cleanly.
         if self.search_revealer.reveals_child() && self.search_entry.has_focus() {
@@ -1304,6 +1332,10 @@ impl TerminalWindow {
             return false;
         }
 
+        if super_key && !ctrl && !alt && !shift && matches!(key, gdk::Key::V | gdk::Key::v) {
+            self.paste_clipboard(false);
+            return true;
+        }
         if ctrl && shift {
             match key {
                 gdk::Key::T | gdk::Key::t => {
@@ -1482,18 +1514,26 @@ impl TerminalWindow {
             tab.screen.borrow_mut().scroll_offset = 0;
             tab.selection.set(None);
             if let Some(pty) = tab.pty.borrow().as_ref() {
-                let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-                if bracketed {
-                    pty.write_bytes(b"\x1b[200~");
-                    pty.write_bytes(normalized.as_bytes());
-                    pty.write_bytes(b"\x1b[201~");
-                } else {
-                    pty.write_bytes(normalized.as_bytes());
-                }
+                let payload = format_paste_payload(&text, bracketed);
+                pty.write_bytes(&payload);
             }
             tab.area.queue_draw();
         });
     }
+}
+
+/// Format pasted text as one atomic byte buffer, stripping embedded bracketed-paste markers to avoid escape injection.
+fn format_paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
+    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+    if !bracketed {
+        return normalized.into_bytes();
+    }
+    let clean = normalized.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let mut out = Vec::with_capacity(clean.len() + 12);
+    out.extend_from_slice(b"\x1b[200~");
+    out.extend_from_slice(clean.as_bytes());
+    out.extend_from_slice(b"\x1b[201~");
+    out
 }
 
 fn build_search_bar() -> (gtk::Revealer, gtk::Entry, gtk::Label, gtk::Button, gtk::Button, gtk::Button) {
@@ -1522,9 +1562,9 @@ fn build_search_bar() -> (gtk::Revealer, gtk::Entry, gtk::Label, gtk::Button, gt
 }
 
 fn wire_tab_drop_target(tab: &Rc<TermTab>) {
-    let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    let drop_files = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
     let tab_d = Rc::clone(tab);
-    drop.connect_drop(move |_, value, _, _| {
+    drop_files.connect_drop(move |_, value, _, _| {
         let Ok(list) = value.get::<gdk::FileList>() else {
             return false;
         };
@@ -1540,7 +1580,27 @@ fn wire_tab_drop_target(tab: &Rc<TermTab>) {
         }
         false
     });
-    tab.area.add_controller(drop);
+    tab.area.add_controller(drop_files);
+
+    // Also accept dragged URLs / plain text directly into the terminal prompt as atomic bracketed paste.
+    let drop_text = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::COPY);
+    let tab_t = Rc::clone(tab);
+    drop_text.connect_drop(move |_, value, _, _| {
+        let Ok(text) = value.get::<String>() else {
+            return false;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let bracketed = tab_t.screen.borrow().bracketed_paste;
+        if let Some(pty) = tab_t.pty.borrow().as_ref() {
+            pty.write_bytes(&format_paste_payload(trimmed, bracketed));
+            return true;
+        }
+        false
+    });
+    tab.area.add_controller(drop_text);
 }
 
 fn copy_to_primary(tab: &TermTab) {
@@ -2066,5 +2126,15 @@ mod tests {
     #[test]
     fn quotes_dropped_file_paths_safely() {
         assert_eq!(shell_quote_path("/tmp/my file's.txt"), "'/tmp/my file'\\''s.txt'");
+    }
+
+    #[test]
+    fn formats_atomic_bracketed_paste_payload_for_urls_and_strips_escape_injection() {
+        assert_eq!(
+            format_paste_payload("https://icons8.com/icons/set/windows-11", true),
+            b"\x1b[200~https://icons8.com/icons/set/windows-11\x1b[201~".to_vec()
+        );
+        assert_eq!(format_paste_payload("a\r\nb\x1b[201~c", true), b"\x1b[200~a\rbc\x1b[201~".to_vec());
+        assert_eq!(format_paste_payload("line1\nline2", false), b"line1\rline2".to_vec());
     }
 }

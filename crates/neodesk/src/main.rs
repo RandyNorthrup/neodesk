@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
 use neodesk_compat_core::games::GameModeCapabilities;
@@ -585,6 +585,14 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
             let _ = config::write(&updated, &dirs.config_file());
         }
         let _ = neodesk_compat_core::prefix::sync_installed_app_palettes(dirs, &theme);
+        if Path::new(theme_apply::HELPER).is_file() {
+            let _ = Command::new(theme_apply::PKEXEC)
+                .args([theme_apply::HELPER, "plymouth-theme", &theme.key])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        }
         if let Ok(socket) = dirs.socket(ipc::WARM_SOCKET) {
             let _ = ipc::call(&socket, &Request::new("theme").with("theme", key), ipc::DEFAULT_TIMEOUT);
         }
@@ -625,8 +633,8 @@ fn run_systemctl(args: &[&str]) -> i32 {
     Command::new("/usr/bin/systemctl")
         .arg("--user")
         .args(args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map_or(1, |s| s.code().unwrap_or(1))
 }
@@ -634,8 +642,8 @@ fn run_systemctl(args: &[&str]) -> i32 {
 fn waybar_tool(tool: &str) -> i32 {
     Command::new(tool)
         .args(["-x", "waybar"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map_or(1, |s| s.code().unwrap_or(1))
 }

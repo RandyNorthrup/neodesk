@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Calculator -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#48B8F0"/>
+      <stop offset="55%" stop-color="#1E8AE0"/>
+      <stop offset="100%" stop-color="#0E5DB3"/>
+    </linearGradient>
+    <linearGradient id="display" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCECF8"/>
+    </linearGradient>
+    <linearGradient id="eq" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#005FB8"/>
+      <stop offset="100%" stop-color="#003E7E"/>
+    </linearGradient>
+  </defs>
+  <!-- Floating Windows 11 Calculator body -->
+  <rect x="11" y="6" width="42" height="52" rx="7" fill="url(#body)"/>
+  <path d="M18,6.7 H46 C49.5,6.7 52.3,9.5 52.3,13" fill="none" stroke="#C4EEFF" stroke-opacity="0.65" stroke-width="1"/>
+  <!-- Luminous frosted-white top readout -->
+  <rect x="15.5" y="11" width="33" height="12" rx="3.2" fill="url(#display)"/>
+  <rect x="34" y="15.2" width="11" height="3.6" rx="1.6" fill="#0F6CBD" fill-opacity="0.72"/>
+  <!-- Layered Fluent cyan/azure key tiles -->
+  <rect x="15.5" y="27" width="9.5" height="8" rx="2.4" fill="#9AE0FF" fill-opacity="0.88"/>
+  <rect x="27.25" y="27" width="9.5" height="8" rx="2.4" fill="#77D0FC" fill-opacity="0.85"/>
+  <rect x="39" y="27" width="9.5" height="8" rx="2.4" fill="#52BDF7" fill-opacity="0.88"/>
+  <rect x="15.5" y="37" width="9.5" height="8" rx="2.4" fill="#77D0FC" fill-opacity="0.85"/>
+  <rect x="27.25" y="37" width="9.5" height="8" rx="2.4" fill="#52BDF7" fill-opacity="0.85"/>
+  <rect x="15.5" y="47" width="9.5" height="7" rx="2.4" fill="#52BDF7" fill-opacity="0.82"/>
+  <rect x="27.25" y="47" width="9.5" height="7" rx="2.4" fill="#32A8F0" fill-opacity="0.82"/>
+  <!-- Tall deep-azure '=' accent pill -->
+  <rect x="39" y="37" width="9.5" height="17" rx="3" fill="url(#eq)"/>
+  <g stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round">
+    <line x1="41.5" y1="43.8" x2="46" y2="43.8"/>
+    <line x1="41.5" y1="47.5" x2="46" y2="47.5"/>
+  </g>
+</svg>

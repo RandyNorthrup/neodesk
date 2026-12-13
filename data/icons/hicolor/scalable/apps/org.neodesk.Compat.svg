@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Apps & Games -->
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#E4EBF4"/>
+      <stop offset="100%" stop-color="#C5D1E0"/>
+    </linearGradient>
+    <linearGradient id="grip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#374151"/>
+      <stop offset="100%" stop-color="#1F2937"/>
+    </linearGradient>
+  </defs>
+  <!-- Sculpted Windows 11 / Xbox Fluent gamepad silhouette -->
+  <path d="M19,17 H45 C51.5,17 56.2,22 57.6,29.5 L59.4,41 C60.4,47 56.8,51.5 51.6,51.5 C47.8,51.5 45.2,49.2 43,45.5 L40.5,41.5 H23.5 L21,45.5 C18.8,49.2 16.2,51.5 12.4,51.5 C7.2,51.5 3.6,47 4.6,41 L6.4,29.5 C7.8,22 12.5,17 19,17 Z" fill="url(#shell)"/>
+  <!-- Left thumbstick & sculpted D-pad -->
+  <circle cx="19" cy="27.5" r="4.6" fill="url(#grip)"/>
+  <circle cx="19" cy="27.5" r="2.6" fill="#4B5563"/>
+  <path d="M25.5,32.5 H28.5 V35.5 H31.5 V38.5 H28.5 V41.5 H25.5 V38.5 H22.5 V35.5 H25.5 Z" fill="url(#grip)"/>
+  <!-- Right thumbstick -->
+  <circle cx="38.5" cy="36.5" r="4.2" fill="url(#grip)"/>
+  <circle cx="38.5" cy="36.5" r="2.3" fill="#4B5563"/>
+  <!-- Vivid Fluent ABXY buttons -->
+  <circle cx="46.5" cy="23.5" r="2.3" fill="#F59E0B"/>
+  <circle cx="51" cy="27.5" r="2.3" fill="#EF4444"/>
+  <circle cx="46.5" cy="31.5" r="2.3" fill="#22C55E"/>
+  <circle cx="42" cy="27.5" r="2.3" fill="#3B82F6"/>
+</svg>

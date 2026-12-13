@@ -88,8 +88,9 @@ package() {
 	install -Dm644 data/systemd/neodesk-explorer.service "$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"
 	install -Dm644 data/applications/org.neodesk.FileExplorer.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"
-	install -Dm644 data/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg \
-		"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg"
+	# Bespoke Windows 11 Fluent-style scalable icons for all NeoDesk applications.
+	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" \
+		data/icons/hicolor/scalable/apps/org.neodesk.*.svg
 	# Native xdg-desktop-portal FileChooser/Settings/Inhibit/Screenshot backend + neodesk routing.
 	install -Dm644 data/portals/neodesk.portal \
 		"$pkgdir/usr/share/xdg-desktop-portal/portals/neodesk.portal"
@@ -124,8 +125,6 @@ package() {
 	install -Dm755 target/release/neodesk-notes "$pkgdir/usr/bin/neodesk-notes"
 	install -Dm644 data/applications/org.neodesk.Notes.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Notes.desktop"
-	install -Dm644 data/icons/hicolor/scalable/apps/org.neodesk.Notes.svg \
-		"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.Notes.svg"
 	install -Dm755 target/release/neodesk-calculator "$pkgdir/usr/bin/neodesk-calculator"
 	install -Dm644 data/applications/org.neodesk.Calculator.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Calculator.desktop"
@@ -184,12 +183,14 @@ package() {
 	install -Dm644 data/os/crypto/90-neodesk-pqc-sshd.conf "$pkgdir/etc/ssh/sshd_config.d/90-neodesk-pqc.conf"
 	install -Dm644 data/os/crypto/openssl-neodesk-pqc.cnf "$pkgdir/usr/share/neodesk/os/openssl-neodesk-pqc.cnf"
 	install -Dm644 data/os/boot/limine-iso.conf "$pkgdir/usr/share/neodesk/os/limine-iso.conf"
-	install -Dm644 data/os/plymouth/neodesk-sand/neodesk-sand.plymouth \
-		"$pkgdir/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.plymouth"
-	install -Dm644 data/os/plymouth/neodesk-sand/neodesk-sand.script \
-		"$pkgdir/usr/share/plymouth/themes/neodesk-sand/neodesk-sand.script"
-	install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/neodesk-sand" \
-		data/os/plymouth/neodesk-sand/*.png
+	for _ptheme in rose-gold slate powder-blue forest-green sand; do
+		install -Dm644 "data/os/plymouth/neodesk-${_ptheme}/neodesk-${_ptheme}.plymouth" \
+			"$pkgdir/usr/share/plymouth/themes/neodesk-${_ptheme}/neodesk-${_ptheme}.plymouth"
+		install -Dm644 "data/os/plymouth/neodesk-${_ptheme}/neodesk-${_ptheme}.script" \
+			"$pkgdir/usr/share/plymouth/themes/neodesk-${_ptheme}/neodesk-${_ptheme}.script"
+		install -Dm644 -t "$pkgdir/usr/share/plymouth/themes/neodesk-${_ptheme}" \
+			"data/os/plymouth/neodesk-${_ptheme}"/*.png
+	done
 	install -Dm644 packaging/iso/airootfs/etc/plymouth/plymouthd.conf \
 		"$pkgdir/usr/share/neodesk/os/plymouthd.conf"
 	_install_licences "$pkgdir"

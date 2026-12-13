@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk Camera -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#9CA6B4"/>
+      <stop offset="55%" stop-color="#76818F"/>
+      <stop offset="100%" stop-color="#535D6B"/>
+    </linearGradient>
+    <linearGradient id="lensRing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#D4DCE6"/>
+    </linearGradient>
+    <linearGradient id="lensGlass" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#B084FF"/>
+      <stop offset="48%" stop-color="#5C7CFA"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+  <!-- Sky-blue Fluent shutter button -->
+  <rect x="11" y="13" width="9" height="4.5" rx="2" fill="#38BDF8"/>
+  <!-- Brushed titanium Windows 11 Camera body with viewfinder crown -->
+  <path d="M24,11 H40 C42.2,11 43.8,12.2 44.8,14 L46.6,17 H53 C56.3,17 59,19.7 59,23 V48 C59,51.3 56.3,54 53,54 H11 C7.7,54 5,51.3 5,48 V23 C5,19.7 7.7,17 11,17 H17.4 L19.2,14 C20.2,12.2 21.8,11 24,11 Z" fill="url(#body)"/>
+  <!-- Subtle top highlight -->
+  <path d="M24,11.8 H40" stroke="#E2E8F0" stroke-opacity="0.65" stroke-width="1" stroke-linecap="round"/>
+  <!-- Flash LED indicator -->
+  <circle cx="51" cy="24.5" r="2.6" fill="#E2E8F0"/>
+  <!-- Multi-coated iridescent Fluent optical lens -->
+  <circle cx="32" cy="36" r="14" fill="url(#lensRing)"/>
+  <circle cx="32" cy="36" r="10.2" fill="url(#lensGlass)"/>
+  <circle cx="28.5" cy="32.2" r="3.2" fill="#FFFFFF" fill-opacity="0.38"/>
+  <circle cx="35.5" cy="39.5" r="1.4" fill="#FFFFFF" fill-opacity="0.48"/>
+</svg>

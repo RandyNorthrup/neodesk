@@ -8,6 +8,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr;
 
+pub mod keyring_seal;
 pub mod pin;
 
 /// Preferred PAM service name installed by NeoDesk (`/etc/pam.d/neodesk-lock`).
@@ -24,6 +25,7 @@ const PAM_PROMPT_ECHO_ON: c_int = 2;
 const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 const PAM_REFRESH_CRED: c_int = 0x0010;
+const PAM_UPDATE_AUTHTOK: c_int = 0x2000;
 const PAM_SILENT: c_int = 0x8000;
 
 /// Opaque Linux-PAM transaction handle (`pam_handle_t`).
@@ -70,6 +72,8 @@ unsafe extern "C" {
     fn pam_strerror(pamh: *mut PamHandle, errnum: c_int) -> *const c_char;
     fn pam_get_user(pamh: *mut PamHandle, user: *mut *const c_char, prompt: *const c_char) -> c_int;
     fn pam_get_authtok(pamh: *mut PamHandle, item: c_int, authtok: *mut *const c_char, prompt: *const c_char) -> c_int;
+    fn pam_get_item(pamh: *const PamHandle, item_type: c_int, item: *mut *const c_void) -> c_int;
+    fn pam_set_item(pamh: *mut PamHandle, item_type: c_int, item: *const c_void) -> c_int;
 }
 
 /// Failure returned when PAM authentication does not succeed.
@@ -236,14 +240,68 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<(),
     }
 }
 
-/// Linux-PAM authentication hook (`pam_neodesk_pin.so`) verifying a user's optional NeoDesk PIN.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PamModuleMode {
+    PinVerify,
+    KeyringSave,
+    KeyringLoad,
+}
+
+unsafe fn parse_module_mode(argc: c_int, argv: *const *const c_char) -> PamModuleMode {
+    if argc <= 0 || argv.is_null() {
+        return PamModuleMode::PinVerify;
+    }
+    let Ok(count) = usize::try_from(argc) else {
+        return PamModuleMode::PinVerify;
+    };
+    for i in 0..count {
+        // SAFETY: Linux-PAM guarantees `argv` has `argc` valid C-string pointers.
+        let arg_ptr = unsafe { *argv.add(i) };
+        if arg_ptr.is_null() {
+            continue;
+        }
+        // SAFETY: Non-null NUL-terminated argument from PAM configuration.
+        if let Ok(arg) = unsafe { CStr::from_ptr(arg_ptr) }.to_str() {
+            match arg {
+                "keyring_save" => return PamModuleMode::KeyringSave,
+                "keyring_load" => return PamModuleMode::KeyringLoad,
+                _ => {}
+            }
+        }
+    }
+    PamModuleMode::PinVerify
+}
+
+unsafe fn pam_username<'a>(pamh: *mut PamHandle) -> Option<&'a str> {
+    let mut user_ptr: *const c_char = ptr::null();
+    // SAFETY: `pamh` is non-null per caller; `user_ptr` is initialized to null.
+    if unsafe { pam_get_user(pamh, &raw mut user_ptr, ptr::null()) } != PAM_SUCCESS || user_ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `pam_get_user` returns a NUL-terminated C string on `PAM_SUCCESS`.
+    unsafe { CStr::from_ptr(user_ptr) }.to_str().ok()
+}
+
+unsafe fn pam_existing_authtok<'a>(pamh: *mut PamHandle) -> Option<&'a str> {
+    let mut item_ptr: *const c_void = ptr::null();
+    // SAFETY: `pam_get_item` never prompts; it only returns already-stashed `PAM_AUTHTOK`.
+    if unsafe { pam_get_item(pamh, PAM_AUTHTOK, &raw mut item_ptr) } != PAM_SUCCESS || item_ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `PAM_AUTHTOK` is a NUL-terminated C string when non-null.
+    unsafe { CStr::from_ptr(item_ptr.cast::<c_char>()) }.to_str().ok()
+}
+
+/// Linux-PAM authentication hook (`pam_neodesk_pin.so`) supporting three modes via PAM `argv`:
 ///
-/// Placed as `auth sufficient pam_neodesk_pin.so` ahead of `pam_unix.so try_first_pass` in
-/// `/etc/pam.d/greetd` and `/etc/pam.d/neodesk-lock`:
-/// - Returns `PAM_IGNORE` immediately when the user has no PIN configured.
-/// - Prompts once via `pam_get_authtok` (sharing the entered token with `pam_unix.so try_first_pass`).
-/// - Returns `PAM_SUCCESS` when the token matches the salted PBKDF2-HMAC-SHA256 PIN record.
-/// - Returns `PAM_IGNORE` on mismatch or lockout so full Linux passwords still authenticate seamlessly.
+/// - Default (no args): verifies a user's optional NeoDesk PIN (`auth [success=N default=ignore] pam_neodesk_pin.so`).
+///   Returns `PAM_IGNORE` immediately when no PIN is configured or the entered token is empty (e.g. Touch ID),
+///   prompts once via `pam_get_authtok` (shared with `pam_unix.so try_first_pass`), and returns `PAM_SUCCESS` on match.
+/// - `keyring_save`: runs right after a verified `pam_unix.so` password login; seals `PAM_AUTHTOK` with
+///   `systemd-creds` (`0600 root:root`) under `/var/lib/neodesk/keyring-seal/<user>.cred` and returns `PAM_SUCCESS`.
+/// - `keyring_load`: runs right after a passwordless login (`pam_neodesk_pin.so` PIN or `pam_fprintd.so` Touch ID);
+///   unseals the saved login password into `PAM_AUTHTOK` so `pam_gnome_keyring.so` unlocks `login.keyring` silently,
+///   or clears `PAM_AUTHTOK` to `NULL` if none is sealed yet so `pam_gnome_keyring.so` never tries `""` or the PIN.
 ///
 /// # Safety
 /// Called by `libpam` with a valid `pamh` handle conforming to the Linux-PAM module ABI.
@@ -251,21 +309,50 @@ pub fn authenticate(service: &str, username: &str, password: &str) -> Result<(),
 pub unsafe extern "C" fn pam_sm_authenticate(
     pamh: *mut PamHandle,
     _flags: c_int,
-    _argc: c_int,
-    _argv: *const *const c_char,
+    argc: c_int,
+    argv: *const *const c_char,
 ) -> c_int {
     if pamh.is_null() {
         return PAM_IGNORE;
     }
-    let mut user_ptr: *const c_char = ptr::null();
-    // SAFETY: `pamh` is non-null per PAM contract; `user_ptr` is initialized to null.
-    if unsafe { pam_get_user(pamh, &raw mut user_ptr, ptr::null()) } != PAM_SUCCESS || user_ptr.is_null() {
-        return PAM_IGNORE;
-    }
-    // SAFETY: `pam_get_user` returns a NUL-terminated C string when it returns `PAM_SUCCESS`.
-    let Ok(username) = unsafe { CStr::from_ptr(user_ptr) }.to_str() else {
-        return PAM_IGNORE;
+    // SAFETY: `pamh`, `argc`, and `argv` follow the Linux-PAM module ABI.
+    let mode = unsafe { parse_module_mode(argc, argv) };
+    // SAFETY: `pamh` is non-null.
+    let Some(username) = (unsafe { pam_username(pamh) }) else {
+        return if mode == PamModuleMode::KeyringSave { PAM_SUCCESS } else { PAM_IGNORE };
     };
+
+    match mode {
+        PamModuleMode::KeyringSave => {
+            // SAFETY: Non-null `pamh`.
+            if let Some(authtok) = unsafe { pam_existing_authtok(pamh) }
+                && !authtok.is_empty()
+            {
+                let _ = keyring_seal::seal_password(Path::new(keyring_seal::SYSTEM_SEAL_DIR), username, authtok);
+            }
+            return PAM_SUCCESS;
+        }
+        PamModuleMode::KeyringLoad => {
+            let seal_dir = Path::new(keyring_seal::SYSTEM_SEAL_DIR);
+            if let Ok(Some(secret)) = keyring_seal::unseal_password(seal_dir, username)
+                && let Ok(c_secret) = CString::new(secret.as_bytes())
+            {
+                // SAFETY: `pam_set_item` copies the NUL-terminated string internally before we zero `c_secret`.
+                let _ = unsafe { pam_set_item(pamh, PAM_AUTHTOK, c_secret.as_ptr().cast::<c_void>()) };
+                let mut raw = c_secret.into_bytes_with_nul();
+                for byte in &mut raw {
+                    unsafe { ptr::write_volatile(byte, 0) };
+                }
+            } else {
+                // Clear any empty "" or PIN token so pam_gnome_keyring never fails with a bogus mismatch prompt.
+                // SAFETY: Passing NULL to `pam_set_item(PAM_AUTHTOK)` is documented Linux-PAM behaviour to clear it.
+                let _ = unsafe { pam_set_item(pamh, PAM_AUTHTOK, ptr::null()) };
+            }
+            return PAM_IGNORE;
+        }
+        PamModuleMode::PinVerify => {}
+    }
+
     let pins_dir = Path::new(pin::SYSTEM_PINS_DIR);
     let Some(record_file) = pin::record_path(pins_dir, username) else {
         return PAM_IGNORE;
@@ -284,6 +371,9 @@ pub unsafe extern "C" fn pam_sm_authenticate(
     let Ok(token) = unsafe { CStr::from_ptr(tok_ptr) }.to_str() else {
         return PAM_IGNORE;
     };
+    if token.is_empty() {
+        return PAM_IGNORE;
+    }
 
     match pin::verify_user_pin(pins_dir, username, token, pin::now_unix_secs()) {
         pin::PinVerifyOutcome::Matched => PAM_SUCCESS,
@@ -291,6 +381,33 @@ pub unsafe extern "C" fn pam_sm_authenticate(
         | pin::PinVerifyOutcome::Mismatch { .. }
         | pin::PinVerifyOutcome::LockedOut { .. } => PAM_IGNORE,
     }
+}
+
+/// Linux-PAM password-update hook keeping the sealed keyring credential in sync on password changes.
+///
+/// # Safety
+/// Called by `libpam` per the Linux-PAM module ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pam_sm_chauthtok(
+    pamh: *mut PamHandle,
+    flags: c_int,
+    argc: c_int,
+    argv: *const *const c_char,
+) -> c_int {
+    if pamh.is_null() || (flags & PAM_UPDATE_AUTHTOK) == 0 {
+        return PAM_IGNORE;
+    }
+    // SAFETY: `pamh`, `argc`, and `argv` follow the Linux-PAM module ABI.
+    if unsafe { parse_module_mode(argc, argv) } != PamModuleMode::KeyringSave {
+        return PAM_IGNORE;
+    }
+    // SAFETY: Non-null `pamh`.
+    if let (Some(username), Some(authtok)) = (unsafe { pam_username(pamh) }, unsafe { pam_existing_authtok(pamh) })
+        && !authtok.is_empty()
+    {
+        let _ = keyring_seal::seal_password(Path::new(keyring_seal::SYSTEM_SEAL_DIR), username, authtok);
+    }
+    PAM_IGNORE
 }
 
 /// Linux-PAM credential hook required alongside [`pam_sm_authenticate`].

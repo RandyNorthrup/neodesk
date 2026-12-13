@@ -1,5 +1,6 @@
 /* Allow active local administrators (wheel) to install PGP-signed packages from official
- * repositories (`package-install`) and apply PGP-signed system updates (`system-upgrade`)
+ * repositories (`package-install`), apply PGP-signed system updates (`system-upgrade`),
+ * and sync the built-in NeoDesk Plymouth boot/shutdown splash (`plymouth-theme`)
  * via `/usr/lib/neodesk/neodesk-helper` without repeated password prompts.
  *
  * Untrusted/local package installation (`install-verified-package`), package removal,
@@ -12,7 +13,7 @@ polkit.addRule(function(action, subject) {
         subject.active &&
         subject.isInGroup("wheel")) {
         var cmd = action.lookup("command_line") || "";
-        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*)$/.test(cmd)) {
+        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand))$/.test(cmd)) {
             return polkit.Result.YES;
         }
     }
