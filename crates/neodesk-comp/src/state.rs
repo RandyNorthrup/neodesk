@@ -111,6 +111,17 @@ struct PopupConstraintContext {
     bounds: Rectangle<i32, Logical>,
 }
 
+/// Surface buffer lifecycle for a managed window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceMappingState {
+    /// Initial `xdg_toplevel` created and awaiting its first non-null buffer commit.
+    PendingInitialBuffer,
+    /// Currently mapped with a live buffer (or mapped X11 window).
+    Mapped,
+    /// Explicitly unmapped via a null-buffer commit (hidden or closed by the client).
+    Unmapped,
+}
+
 /// Metadata tracked alongside each mapped XDG toplevel window.
 #[derive(Debug, Clone)]
 pub struct ManagedWindow {
@@ -142,9 +153,27 @@ pub struct ManagedWindow {
     pub last_size_bounds: (Size<i32, Logical>, Size<i32, Logical>),
     /// Whether this window was last treated as an auxiliary tiny (`<= 4x4`) helper surface excluded from tiling.
     pub auxiliary_tiny: bool,
+    /// Surface buffer mapping lifecycle (handles Wayland null-buffer unmap/remap cleanly).
+    pub mapping: SurfaceMappingState,
+    /// Number of consecutive close requests sent to this window within `FORCE_CLOSE_WINDOW`.
+    pub close_attempts: u8,
+    /// Timestamp of the last close request (`Super+c` / IPC `close_window`) for stuck-app escalation.
+    pub close_requested_at: Option<Instant>,
 }
 
 impl ManagedWindow {
+    /// Whether this window is currently visible (neither minimised nor unmapped by a null buffer).
+    #[must_use]
+    pub const fn is_visible(&self) -> bool {
+        !self.minimised && !matches!(self.mapping, SurfaceMappingState::Unmapped)
+    }
+
+    /// Whether this window is currently unmapped via a Wayland null-buffer commit.
+    #[must_use]
+    pub const fn is_unmapped(&self) -> bool {
+        matches!(self.mapping, SurfaceMappingState::Unmapped)
+    }
+
     /// Current app ID (`xdg_toplevel.app_id` or X11 `WM_CLASS`).
     #[must_use]
     pub fn app_id(&self) -> String {
@@ -1262,7 +1291,7 @@ impl NeoDeskComp {
             }
         }
         for managed in &self.windows {
-            if managed.minimised {
+            if !managed.is_visible() {
                 continue;
             }
             if let Some(output) = self.output_showing(&managed.workspace)
@@ -1648,7 +1677,7 @@ impl NeoDeskComp {
     /// Map every window an output shows, unmap the rest, then tile every output.
     fn sync_space(&mut self) {
         for m in &self.windows {
-            let shown = !m.minimised && self.output_workspaces.values().any(|ws| *ws == m.workspace);
+            let shown = m.is_visible() && self.output_workspaces.values().any(|ws| *ws == m.workspace);
             if !shown {
                 self.space.unmap_elem(&m.window);
             } else if self.space.element_location(&m.window).is_none() {
@@ -1720,6 +1749,13 @@ impl NeoDeskComp {
             last_frame: None,
             last_size_bounds: (Size::default(), Size::default()),
             auxiliary_tiny: false,
+            mapping: if window.x11_surface().is_some() {
+                SurfaceMappingState::Mapped
+            } else {
+                SurfaceMappingState::PendingInitialBuffer
+            },
+            close_attempts: 0,
+            close_requested_at: None,
         };
         managed.initial_class = managed.app_id();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
@@ -1737,20 +1773,118 @@ impl NeoDeskComp {
         address
     }
 
+    /// Synchronize a Wayland `xdg_toplevel`'s mapped/unmapped state on every `wl_surface.commit`.
+    ///
+    /// Per the `xdg-shell` specification, committing a `null` buffer to a mapped `xdg_toplevel`
+    /// unmaps the window (used by GTK/Qt/Electron apps on close/hide). Unmapping removes it from
+    /// tiling, focus, workspace counts, and the top bar immediately so no ghost tile lingers, and
+    /// re-attaching a non-null buffer later cleanly restores it.
+    pub fn sync_wayland_surface_mapping(&mut self, root: &WlSurface) {
+        let has_buffer = smithay::backend::renderer::utils::with_renderer_surface_state(root, |s| s.buffer().is_some())
+            .unwrap_or(false);
+        let Some(idx) =
+            self.windows.iter().position(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == root.id()))
+        else {
+            return;
+        };
+        if has_buffer {
+            if self.windows[idx].is_unmapped() {
+                let address = self.windows[idx].address.clone();
+                let title = self.windows[idx].title();
+                let app_id = self.windows[idx].app_id();
+                let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(title, app_id);
+                self.windows[idx].stable_id = handle.identifier();
+                self.windows[idx].foreign_handle = Some(handle);
+                self.windows[idx].mapping = SurfaceMappingState::Mapped;
+                self.windows[idx].close_attempts = 0;
+                self.windows[idx].close_requested_at = None;
+                self.windows[idx].workspace.clone_from(&self.active_workspace);
+                let win = self.windows[idx].window.clone();
+                self.space.map_element(win, (0, 0), true);
+                self.relayout_workspace();
+                let wire = self.wire_window_for(&self.windows[idx]);
+                self.focus_window_by_address(&address);
+                self.emit_event(&Event::WindowOpened { window: wire });
+                self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+                self.needs_redraw = true;
+            } else {
+                self.windows[idx].mapping = SurfaceMappingState::Mapped;
+            }
+        } else if self.windows[idx].mapping == SurfaceMappingState::Mapped {
+            let address = self.windows[idx].address.clone();
+            let win = self.windows[idx].window.clone();
+            let handle = self.windows[idx].foreign_handle.take();
+            self.windows[idx].mapping = SurfaceMappingState::Unmapped;
+            self.windows[idx].close_attempts = 0;
+            self.windows[idx].close_requested_at = None;
+            self.space.unmap_elem(&win);
+            if let Some(h) = handle {
+                self.foreign_toplevel_list_state.remove_toplevel(&h);
+            }
+            self.emit_event(&Event::WindowClosed { address });
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+            self.relayout_workspace();
+            self.focus_top_on_active_workspace();
+            self.needs_redraw = true;
+        } else if self.windows[idx].is_unmapped() {
+            // Follow-up null-buffer commit while unmapped (xdg-shell remap handshake): send a fresh
+            // configure so clients waiting for configure before re-attaching a buffer can remap cleanly.
+            if let Some(toplevel) = self.windows[idx].window.toplevel() {
+                toplevel.send_configure();
+            }
+        }
+    }
+
+    /// Explicitly remove a managed window by its Wayland `ToplevelSurface` on `toplevel_destroyed`.
+    pub fn remove_window_by_toplevel(&mut self, surface: &smithay::wayland::shell::xdg::ToplevelSurface) {
+        if let Some(idx) = self.windows.iter().position(|m| m.window.toplevel().is_some_and(|t| t == surface)) {
+            self.remove_window_at(idx);
+        }
+    }
+
+    /// Explicitly remove a managed window by its `X11Surface` on `unmapped_window` / `destroyed_window`.
+    pub fn remove_window_by_x11(&mut self, surface: &smithay::xwayland::X11Surface) -> bool {
+        if let Some(idx) = self.windows.iter().position(|m| m.window.x11_surface().is_some_and(|x| x == surface)) {
+            self.remove_window_at(idx);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn remove_window_at(&mut self, idx: usize) {
+        let removed = self.windows.remove(idx);
+        self.space.unmap_elem(&removed.window);
+        if let Some(ref handle) = removed.foreign_handle {
+            self.foreign_toplevel_list_state.remove_toplevel(handle);
+        }
+        if !removed.is_unmapped() {
+            self.emit_event(&Event::WindowClosed { address: removed.address });
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+        }
+        self.relayout_workspace();
+        self.focus_top_on_active_workspace();
+        self.needs_redraw = true;
+    }
+
     /// Remove any managed window or lock surface whose underlying Wayland object has been destroyed.
     pub fn prune_closed_windows(&mut self) {
         self.lock_surfaces.retain(|_, surface| surface.alive());
         self.sync_idle_inhibitors();
         let mut closed = Vec::new();
         let mut removed_handles = Vec::new();
+        let mut any_removed = false;
         self.windows.retain_mut(|m| {
             let alive = m.window.alive();
             if !alive {
+                any_removed = true;
                 self.space.unmap_elem(&m.window);
                 if let Some(handle) = m.foreign_handle.take() {
                     removed_handles.push(handle);
                 }
-                closed.push(m.address.clone());
+                if !m.is_unmapped() {
+                    closed.push(m.address.clone());
+                }
             }
             alive
         });
@@ -1761,6 +1895,9 @@ impl NeoDeskComp {
             for address in closed {
                 self.emit_event(&Event::WindowClosed { address });
             }
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+        }
+        if any_removed {
             self.relayout_workspace();
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
@@ -2040,7 +2177,7 @@ impl NeoDeskComp {
             counts.entry(shown.clone()).or_insert(0);
         }
         for m in &self.windows {
-            if !m.minimised && !m.workspace.starts_with("special:") {
+            if m.is_visible() && !m.workspace.starts_with("special:") {
                 *counts.entry(m.workspace.clone()).or_insert(0) += 1;
             }
         }
@@ -2059,12 +2196,12 @@ impl NeoDeskComp {
         list
     }
 
-    /// Snapshot the currently focused non-minimised window on the active workspace, if any.
+    /// Snapshot the currently focused visible window on the active workspace, if any.
     #[must_use]
     pub fn active_wire_window(&self) -> Option<WireWindow> {
         self.windows
             .iter()
-            .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
             .map(|m| self.wire_window_for(m))
     }
@@ -2111,10 +2248,10 @@ impl NeoDeskComp {
         self.focus_window_by_address(address)
     }
 
-    /// Snapshot all managed windows ordered most-recently-focused first.
+    /// Snapshot all mapped managed windows ordered most-recently-focused first.
     #[must_use]
     pub fn wire_windows(&self) -> Vec<WireWindow> {
-        let mut sorted: Vec<&ManagedWindow> = self.windows.iter().collect();
+        let mut sorted: Vec<&ManagedWindow> = self.windows.iter().filter(|m| !m.is_unmapped()).collect();
         sorted.sort_by_key(|a| std::cmp::Reverse(a.focus_rank));
         sorted.into_iter().map(|m| self.wire_window_for(m)).collect()
     }
@@ -2211,15 +2348,60 @@ impl NeoDeskComp {
     }
 
     /// Ask a window to close cleanly via `xdg_toplevel.close` or X11 `WM_DELETE_WINDOW`.
+    ///
+    /// If the client ignores polite close (e.g. hung/frozen app or broken runtime) and the user
+    /// presses close again within 6 seconds on the same window, escalates cleanly to `SIGTERM`
+    /// (attempt 2) and `SIGKILL` (attempt 3+) when that PID does not own any other open window.
     pub fn close_window_by_address(&mut self, address: &str) -> bool {
-        let Some(managed) = self.windows.iter().find(|w| w.address == address) else {
+        const FORCE_CLOSE_WINDOW: Duration = Duration::from_secs(6);
+        let Some(idx) = self.windows.iter().position(|w| w.address == address && !w.is_unmapped()) else {
             return false;
         };
-        if let Some(toplevel) = managed.window.toplevel() {
+        let now = Instant::now();
+        let reset = self.windows[idx]
+            .close_requested_at
+            .is_none_or(|prev| now.saturating_duration_since(prev) > FORCE_CLOSE_WINDOW);
+        let attempts = if reset { 1 } else { self.windows[idx].close_attempts.saturating_add(1) };
+        self.windows[idx].close_attempts = attempts;
+        self.windows[idx].close_requested_at = Some(now);
+
+        if let Some(toplevel) = self.windows[idx].window.toplevel() {
             toplevel.send_close();
-        } else if let Some(x11) = managed.window.x11_surface() {
+        } else if let Some(x11) = self.windows[idx].window.x11_surface() {
             let _ = x11.close();
         }
+
+        if attempts >= 2
+            && let Some(pid) = self.client_pid_for(&self.windows[idx])
+            && pid > 1
+            && pid != std::process::id()
+        {
+            let shared_window_pid = self
+                .windows
+                .iter()
+                .enumerate()
+                .any(|(i, other)| i != idx && !other.is_unmapped() && self.client_pid_for(other) == Some(pid));
+            let owns_layer_surface = self.outputs.iter().any(|output| {
+                layer_map_for_output(output).layers().any(|layer| {
+                    self.display_handle
+                        .get_client(layer.wl_surface().id())
+                        .ok()
+                        .and_then(|c| c.get_credentials(&self.display_handle).ok())
+                        .and_then(|creds| u32::try_from(creds.pid).ok())
+                        == Some(pid)
+                })
+            });
+            if !shared_window_pid
+                && !owns_layer_surface
+                && let Ok(raw_pid) = i32::try_from(pid)
+            {
+                let sig =
+                    if attempts == 2 { nix::sys::signal::Signal::SIGTERM } else { nix::sys::signal::Signal::SIGKILL };
+                crate::log_line(&format!("force-closing unresponsive window {address} (pid {pid}, {sig:?})"));
+                let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw_pid), sig);
+            }
+        }
+        self.needs_redraw = true;
         true
     }
 
@@ -2321,7 +2503,7 @@ impl NeoDeskComp {
         let Some(managed) = self.windows.iter().find(|m| m.window == *window) else {
             return true;
         };
-        if managed.minimised {
+        if !managed.is_visible() {
             return false;
         }
         if self.active_grab.as_ref().is_some_and(|g| g.mode == GrabMode::Move && g.address == managed.address) {
@@ -2417,7 +2599,7 @@ impl NeoDeskComp {
         let tiled: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| !m.minimised && !m.fullscreen && !m.is_auxiliary_tiny() && m.workspace == workspace)
+            .filter(|m| m.is_visible() && !m.fullscreen && !m.is_auxiliary_tiny() && m.workspace == workspace)
             .map(|m| m.address.clone())
             .collect();
         let focused = self
@@ -2428,7 +2610,7 @@ impl NeoDeskComp {
             .map(|m| m.address.clone());
         let tree = self.dwindle.entry(workspace.to_owned()).or_default();
         let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
-        for managed in self.windows.iter().filter(|m| !m.minimised && m.workspace == workspace) {
+        for managed in self.windows.iter().filter(|m| m.is_visible() && m.workspace == workspace) {
             let placed = if managed.fullscreen {
                 Some((output_rect, false))
             } else {
@@ -2620,12 +2802,12 @@ impl NeoDeskComp {
         let next = self
             .windows
             .iter()
-            .filter(|m| !m.minimised && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
+            .filter(|m| m.is_visible() && !m.is_auxiliary_tiny() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
             .or_else(|| {
                 self.windows
                     .iter()
-                    .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+                    .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
                     .max_by_key(|m| m.focus_rank)
             })
             .map(|m| (m.address.clone(), m.window.clone(), self.wire_window_for(m)));
@@ -2652,7 +2834,7 @@ impl NeoDeskComp {
     pub fn focused_window_address(&self) -> Option<String> {
         self.windows
             .iter()
-            .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
             .max_by_key(|m| m.focus_rank)
             .map(|m| m.address.clone())
     }
@@ -2723,7 +2905,7 @@ impl NeoDeskComp {
             return;
         };
         let address = self.windows[idx].address.clone();
-        let showing = !self.windows[idx].minimised && self.windows[idx].workspace == self.active_workspace;
+        let showing = self.windows[idx].is_visible() && self.windows[idx].workspace == self.active_workspace;
         if showing {
             self.remember_frames();
             self.windows[idx].workspace = format!("{SCRATCHPAD_PREFIX}{app_id}");
@@ -2743,7 +2925,7 @@ impl NeoDeskComp {
         let visible: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| !m.minimised && m.workspace == self.active_workspace)
+            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
             .map(|m| m.address.clone())
             .collect();
         if visible.len() < 2 {

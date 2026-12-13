@@ -127,6 +127,7 @@ impl CompositorHandler for NeoDeskComp {
                 self.relayout_workspace();
                 toplevel.send_configure();
             }
+            self.sync_wayland_surface_mapping(&root);
             self.refresh_window_metadata(&root);
         }
 
@@ -232,7 +233,8 @@ impl XdgShellHandler for NeoDeskComp {
         surface.send_repositioned(token);
     }
 
-    fn toplevel_destroyed(&mut self, _surface: ToplevelSurface) {
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.remove_window_by_toplevel(&surface);
         self.prune_closed_windows();
     }
 

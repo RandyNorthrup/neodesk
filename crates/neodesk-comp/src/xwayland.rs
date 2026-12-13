@@ -91,23 +91,7 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let addr = self
-            .windows
-            .iter()
-            .find(|m| m.window.x11_surface().is_some_and(|x| x == &surface))
-            .map(|m| m.address.clone());
-        if let Some(address) = addr {
-            if let Some(idx) = self.windows.iter().position(|m| m.address == address) {
-                let removed = self.windows.remove(idx);
-                self.space.unmap_elem(&removed.window);
-                if let Some(handle) = removed.foreign_handle {
-                    self.foreign_toplevel_list_state.remove_toplevel(&handle);
-                }
-                self.emit_event(&neodesk_core::compositor::neodesk::Event::WindowClosed { address });
-            }
-            self.relayout_workspace();
-            self.focus_top_on_active_workspace();
-        } else {
+        if !self.remove_window_by_x11(&surface) {
             let found = self.space.elements().find(|w| w.x11_surface().is_some_and(|x| x == &surface)).cloned();
             if let Some(win) = found {
                 self.space.unmap_elem(&win);
@@ -117,7 +101,8 @@ impl XwmHandler for NeoDeskComp {
         self.needs_redraw = true;
     }
 
-    fn destroyed_window(&mut self, _xwm: XwmId, _window: X11Surface) {
+    fn destroyed_window(&mut self, _xwm: XwmId, surface: X11Surface) {
+        self.remove_window_by_x11(&surface);
         self.prune_closed_windows();
     }
 
@@ -188,15 +173,8 @@ impl XwmHandler for NeoDeskComp {
         self.relayout_workspace();
     }
 
-    fn minimize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let addr = self
-            .windows
-            .iter()
-            .find(|w| w.window.x11_surface().is_some_and(|x| x == &surface))
-            .map(|w| w.address.clone());
-        if let Some(address) = addr {
-            self.minimise_window_by_address(&address);
-        }
+    fn minimize_request(&mut self, _xwm: XwmId, _surface: X11Surface) {
+        // NeoDesk uses multi-monitor workspace parking instead of hidden minimised windows.
     }
 
     fn resize_request(&mut self, _xwm: XwmId, _window: X11Surface, _button: u32, _resize_edge: ResizeEdge) {}

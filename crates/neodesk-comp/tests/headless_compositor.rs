@@ -511,10 +511,10 @@ fn xdg_toplevel_maps_minimises_restores_moves_and_receives_close() -> TestResult
 
 /// One mapped test window and the protocol objects that keep it alive.
 struct TestWindow {
-    _surface: wl_surface::WlSurface,
+    surface: wl_surface::WlSurface,
     _xdg_surface: xdg_surface::XdgSurface,
-    _toplevel: xdg_toplevel::XdgToplevel,
-    _buffer: wl_buffer::WlBuffer,
+    toplevel: xdg_toplevel::XdgToplevel,
+    buffer: wl_buffer::WlBuffer,
     _file: std::fs::File,
 }
 
@@ -547,7 +547,7 @@ fn map_test_window(
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     queue.roundtrip(proto)?;
-    Ok(TestWindow { _surface: surface, _xdg_surface: xdg_surface, _toplevel: toplevel, _buffer: buffer, _file: file })
+    Ok(TestWindow { surface, _xdg_surface: xdg_surface, toplevel, buffer, _file: file })
 }
 
 /// The window titled `title`'s frame `(x, y, width, height)` as the compositor reports it.
@@ -3389,6 +3389,91 @@ fn moving_window_to_new_workspace_emits_workspace_changed_and_lists_new_workspac
     let names: Vec<&str> = workspaces.iter().map(|w| w.name.as_str()).collect();
     assert_eq!(names, vec!["1", "4"], "bar workspace query must include newly populated workspace 4");
     assert_eq!(workspaces.iter().find(|w| w.name == "4").map(|w| w.windows), Some(1));
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn null_buffer_unmap_removes_window_immediately_and_remaps_cleanly() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let wayland_name = "wayland-neodesk-null-unmap";
+    let (mut guard, control_sock, event_sock) =
+        spawn_headless(&runtime, &tmp.path().join("config"), &tmp.path().join("state"), wayland_name, "1")?;
+
+    let client = NeoDeskComp::new(control_sock);
+    let event_stream = UnixStream::connect(&event_sock)?;
+    event_stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let mut events = BufReader::new(event_stream);
+
+    let wayland_stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(wayland_stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    queue.roundtrip(&mut proto)?;
+
+    let win = map_test_window(&mut proto, &mut queue, &qh, "HideOnClose")?;
+    let wins = client.windows()?;
+    assert_eq!(wins.len(), 1);
+    let addr = wins[0].address.clone();
+
+    // Drain initial WindowOpened / ActiveWindowChanged events.
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let mut buf = String::new();
+    while Instant::now() < deadline {
+        buf.clear();
+        if events.get_ref().set_nonblocking(true).is_ok() {
+            match events.read_line(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+    events.get_ref().set_nonblocking(false)?;
+
+    // Commit a NULL buffer (standard xdg-shell unmap used by GTK/Qt/Electron apps when hiding/closing).
+    win.surface.attach(None, 0, 0);
+    win.surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let mut saw_closed = false;
+    let mut saw_ws_changed = false;
+    for _ in 0..8 {
+        buf.clear();
+        let n = events.read_line(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        match serde_json::from_str::<Event>(buf.trim()) {
+            Ok(Event::WindowClosed { address }) if address == addr => saw_closed = true,
+            Ok(Event::WorkspaceChanged { .. }) => saw_ws_changed = true,
+            _ => {}
+        }
+        if saw_closed && saw_ws_changed {
+            break;
+        }
+    }
+    assert!(saw_closed, "null-buffer unmap must emit Event::WindowClosed");
+    assert!(saw_ws_changed, "null-buffer unmap must emit Event::WorkspaceChanged");
+    assert!(client.windows()?.is_empty(), "unmapped window must disappear immediately from window list");
+    let (workspaces, _) = client.workspaces()?;
+    assert_eq!(workspaces.iter().find(|w| w.name == "1").map(|w| w.windows), Some(0));
+
+    // Re-attaching a valid buffer must remap the window cleanly.
+    win.surface.attach(Some(&win.buffer), 0, 0);
+    win.surface.commit();
+    queue.roundtrip(&mut proto)?;
+    assert_eq!(client.windows()?.len(), 1, "re-attaching a buffer must remap the window");
+
+    // Destroying the xdg_toplevel must immediately remove the window.
+    win.toplevel.destroy();
+    queue.roundtrip(&mut proto)?;
+    assert!(client.windows()?.is_empty(), "destroyed toplevel must be removed immediately");
 
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
