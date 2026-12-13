@@ -165,6 +165,15 @@ pub trait Backend {
         Err(CompositorError("workspace switching is not supported".to_owned()))
     }
 
+    /// Switch `monitor` (or the currently focused monitor when `None`) to `workspace`, swapping with another
+    /// monitor if that workspace is currently shown there.
+    ///
+    /// # Errors
+    /// The compositor refused or does not support workspace switching.
+    fn switch_workspace_on(&self, workspace: &str, _monitor: Option<&str>) -> Result<(), CompositorError> {
+        self.switch_workspace(workspace)
+    }
+
     /// Move `window` silently onto `workspace` without following focus.
     ///
     /// # Errors

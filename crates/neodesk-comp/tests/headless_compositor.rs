@@ -588,8 +588,8 @@ fn every_monitor_shows_its_own_workspace_and_its_windows_tile_on_it() -> TestRes
     client.switch_workspace("1")?;
     assert_eq!(frame_of(&client, "first")?, (6, 6, 160, 60));
 
-    // Switching to the workspace the other monitor shows focuses that monitor; nothing moves.
-    client.switch_workspace("2")?;
+    // Focusing HEADLESS-2 directly (its own bar pill) keeps both monitors' workspaces intact.
+    client.switch_workspace_on("2", Some("HEADLESS-2"))?;
     let focused: Vec<String> = client.monitors()?.into_iter().filter(|m| m.focused).map(|m| m.name).collect();
     assert_eq!(focused, vec!["HEADLESS-2".to_owned()]);
     assert_eq!(client.workspaces()?.1, "2");
@@ -602,6 +602,43 @@ fn every_monitor_shows_its_own_workspace_and_its_windows_tile_on_it() -> TestRes
     client.switch_workspace("2")?;
     assert_eq!(frame_of(&client, "second")?, (1286, 6, 160, 60));
     assert_eq!(frame_of(&client, "first")?, (6, 6, 160, 60));
+
+    // Super+1 while active on HEADLESS-2 (which shows "2", while HEADLESS-1 shows "1") SWAPS workspaces:
+    // HEADLESS-2 now shows "1" (with "first" tiled on HEADLESS-2), HEADLESS-1 now shows "2" (with "second"
+    // tiled on HEADLESS-1), and focus stays on HEADLESS-2.
+    client.switch_workspace("1")?;
+    let focused_after_swap: Vec<String> =
+        client.monitors()?.into_iter().filter(|m| m.focused).map(|m| m.name).collect();
+    assert_eq!(focused_after_swap, vec!["HEADLESS-2".to_owned()], "focus stays on the active monitor on swap");
+    assert_eq!(client.workspaces()?.1, "1");
+    assert_eq!(
+        shown_workspaces(&client)?,
+        vec![("HEADLESS-1".to_owned(), "2".to_owned()), ("HEADLESS-2".to_owned(), "1".to_owned())]
+    );
+    assert_eq!(frame_of(&client, "first")?, (1286, 6, 160, 60), "first moved with ws 1 onto HEADLESS-2");
+    assert_eq!(frame_of(&client, "second")?, (6, 6, 160, 60), "second moved with ws 2 onto HEADLESS-1");
+
+    // Super+5 (unshown workspace) while active on HEADLESS-2 creates ws 5 on HEADLESS-2 and parks ws 1
+    // (with "first") in the background, still listed as an inactive workspace with 1 window.
+    client.switch_workspace("5")?;
+    assert_eq!(
+        shown_workspaces(&client)?,
+        vec![("HEADLESS-1".to_owned(), "2".to_owned()), ("HEADLESS-2".to_owned(), "5".to_owned())]
+    );
+    let (all_ws, active_ws) = client.workspaces()?;
+    assert_eq!(active_ws, "5");
+    let parked = all_ws.iter().find(|w| w.name == "1").ok_or("parked workspace 1 must stay listed")?;
+    assert!(
+        !parked.active && parked.monitor.is_empty() && parked.windows == 1,
+        "parked ws 1 stays inactive in background with its open window: {parked:?}"
+    );
+
+    // Clicking [1] on HEADLESS-1's bar brings parked ws 1 onto HEADLESS-1 (parking ws 2 with "second").
+    client.switch_workspace_on("1", Some("HEADLESS-1"))?;
+    assert_eq!(frame_of(&client, "first")?, (6, 6, 160, 60), "ws 1 restored onto HEADLESS-1");
+    // Clicking [2] on HEADLESS-2's bar brings parked ws 2 onto HEADLESS-2.
+    client.switch_workspace_on("2", Some("HEADLESS-2"))?;
+    assert_eq!(shown_workspaces(&client)?, both);
 
     // Moving the first window to the second monitor's workspace tiles it there beside the second; no frame
     // crosses the edge between the monitors, and the first monitor keeps showing its own workspace.
@@ -1465,7 +1502,7 @@ fn turning_a_monitor_off_keeps_its_workspace_reachable_and_turning_it_on_restore
     q1.roundtrip(&mut c1)?;
 
     // Focus HEADLESS-2 (workspace 2) and map Window 2 there
-    client.switch_workspace("2")?;
+    client.switch_workspace_on("2", Some("HEADLESS-2"))?;
     let conn2 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
     let mut q2 = conn2.new_event_queue::<ProtoClient>();
     let _r2 = conn2.display().get_registry(&q2.handle(), ());
@@ -1682,7 +1719,7 @@ fn per_output_fractional_scale_follows_each_monitor_and_live_scale_changes() -> 
     assert_eq!(last_for(&sc.scales, 1), Some(240), "Window 1 on HEADLESS-1 gets scale 2.0 (240/120)");
 
     // Switch focus to HEADLESS-2 (scale 1.25 -> 150/120) and open Window 2 there
-    client.switch_workspace("2")?;
+    client.switch_workspace_on("2", Some("HEADLESS-2"))?;
     let s2 = comp.create_surface(&qh, ());
     let _f2 = frac.get_fractional_scale(&s2, &qh, 2);
     let x2 = xdg.get_xdg_surface(&s2, &qh, ());

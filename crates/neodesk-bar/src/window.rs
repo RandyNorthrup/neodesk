@@ -52,7 +52,14 @@ window.neodesk-bar .workspaces button {
   text-shadow: none; min-height: 0;
   min-width: 16px; border-radius: 5px;  /* what GTK 3's theme gave Waybar's buttons: 32 px wide, rounded */
 }
-window.neodesk-bar .workspaces button.active { color: #ffffff; background: rgba(43, 26, 30, 0.35); }
+window.neodesk-bar .workspaces button.active {
+  color: #ffffff; background: rgba(43, 26, 30, 0.38);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+window.neodesk-bar .workspaces button.other-monitor {
+  color: #2b1a1e; background: rgba(43, 26, 30, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(43, 26, 30, 0.22);
+}
 window.neodesk-bar .item { padding: 0 10px; }
 window.neodesk-bar .status { padding: 0 8px; }
 window.neodesk-bar .status label.off { color: rgba(43, 26, 30, 0.45); }
@@ -115,6 +122,9 @@ pub fn run_command(command: &str, anchor: &str) {
 /// Runs a click command (the command, the item's place).
 pub type Run = Rc<dyn Fn(&str, &str)>;
 
+/// Switches or swaps a workspace on one monitor (`(connector, workspace_id)`).
+pub type SwitchWorkspace = Rc<dyn Fn(&str, i64)>;
+
 /// Opens an item's built-in flyout under it (false: it has none).
 pub type OpenFlyout = Rc<dyn Fn(&str, Anchor) -> bool>;
 
@@ -123,8 +133,8 @@ pub type OpenFlyout = Rc<dyn Fn(&str, Anchor) -> bool>;
 pub struct Wiring {
     /// The click commands.
     pub commands: Commands,
-    /// Show a workspace.
-    pub switch_to: Rc<dyn Fn(i64)>,
+    /// Show or swap a workspace on the clicked bar's monitor `(connector, workspace_id)`.
+    pub switch_to: SwitchWorkspace,
     /// Run a click command (the command, the item's place).
     pub run: Run,
     /// The thumbnails.
@@ -187,7 +197,7 @@ struct BarInner {
     preview: Option<Rc<Preview>>,
     commands: RefCell<Commands>,
     run: Run,
-    switch_to: Rc<dyn Fn(i64)>,
+    switch_to: SwitchWorkspace,
     flyout: Option<OpenFlyout>,
     close_flyout: Option<Rc<dyn Fn()>>,
     toggle_menubar: Option<Rc<dyn Fn()>>,
@@ -508,7 +518,7 @@ impl Bar {
     }
 
     fn update_workspaces(&self, workspaces: &Workspaces) {
-        let wanted = workspaces.on(&self.0.connector);
+        let wanted = workspaces.all_sorted();
         let current: Vec<i64> = self.0.workspace_buttons.borrow().iter().map(|(id, _)| *id).collect();
         if wanted.iter().map(|w| w.id).collect::<Vec<_>>() != current {
             while let Some(child) = self.0.workspace_box.first_child() {
@@ -524,7 +534,7 @@ impl Bar {
                 button.connect_clicked(move |_| {
                     if let Some(inner) = weak.upgrade() {
                         inner.tooltip.hide(); // a click hides a tooltip, as it hid Waybar's
-                        (inner.switch_to)(number);
+                        (inner.switch_to)(&inner.connector, number);
                     }
                 });
                 self.hover_preview(&button, &workspace.name);
@@ -535,10 +545,17 @@ impl Bar {
         }
         let active = workspaces.active.get(&self.0.connector);
         for (number, button) in self.0.workspace_buttons.borrow().iter() {
-            if Some(number) == active {
+            let is_active_here = Some(number) == active;
+            let is_on_other = !is_active_here && workspaces.shown_on_other(&self.0.connector, *number);
+            if is_active_here {
                 button.add_css_class("active");
             } else {
                 button.remove_css_class("active");
+            }
+            if is_on_other {
+                button.add_css_class("other-monitor");
+            } else {
+                button.remove_css_class("other-monitor");
             }
         }
     }

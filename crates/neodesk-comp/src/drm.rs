@@ -373,16 +373,7 @@ fn push_cursor_element<'a>(
             }
             CursorImageStatus::Named(icon) => {
                 let image = cursor_cache.get(*icon, scale);
-                let pos = (local.x * scale - f64::from(image.hotspot.0), local.y * scale - f64::from(image.hotspot.1));
-                if let Ok(elem) = MemoryRenderBufferRenderElement::from_buffer(
-                    renderer,
-                    pos,
-                    &image.buffer,
-                    None,
-                    None,
-                    None,
-                    Kind::Cursor,
-                ) {
+                if let Ok(elem) = image.render_element(renderer, local, scale) {
                     out_elements.push(DrmElement::Cursor(elem));
                 }
             }

@@ -53,8 +53,15 @@
     each display's own scale and refresh rate (variable refresh included); touchscreens work natively (tap, drag,
     long-press, edge swipes, pinch, the on-screen keyboard) with motion that tracks the finger.
   - **Multiple monitors (owner, 2026-12-12):** every monitor is its own workspace: windows tile on the workspace their
-    monitor shows and never span monitors (with no floating windows, nothing straddles an edge). Any monitor can
-    instead mirror any other: one source can feed several mirrors, and separate mirror pairs can run at once.
+    monitor shows and never span monitors (with no floating windows, nothing straddles an edge). Pressing `Super + N`
+    (or clicking workspace `N` on a monitor's bar) while active on monitor A swaps A's workspace with monitor B's if
+    `N` is currently shown on B (keeping focus on A), or opens/switches to `N` on A and parks A's previous workspace in
+    the background when it has open windows. Every monitor's bar displays all workspaces (click to switch/swap, hover
+    to preview), highlighting the workspace shown on that monitor and subtly highlighting workspaces active on other
+    monitors. A configurable primary display (Settings > Display; defaulting to the built-in panel when enabled, else
+    the largest external monitor) hosts the full lock and login UI while secondary displays show a clean wallpaper
+    backdrop. Any monitor can instead mirror any other: one source can feed several mirrors, and separate mirror pairs
+    can run at once.
   - **aarch64 devices (owner, 2026-12-12):** NeoDesk boots as a real Linux session, never nested inside Android, on
     the owner's Nintendo Switch running L4T Linux (switchroot), and on a phone only once its model boots a mainline
     Linux kernel. The owner's phones are recent Galaxy S/Note models, which mainline Linux mostly does not support

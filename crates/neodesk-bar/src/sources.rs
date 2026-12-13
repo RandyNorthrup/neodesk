@@ -51,6 +51,21 @@ impl Workspaces {
         found.sort_by_key(|w| w.id);
         found
     }
+
+    /// Every workspace across all monitors and the background, deduplicated by number in ascending order.
+    #[must_use]
+    pub fn all_sorted(&self) -> Vec<Workspace> {
+        let mut found = self.all.clone();
+        found.sort_by_key(|w| w.id);
+        found.dedup_by_key(|w| w.id);
+        found
+    }
+
+    /// Whether workspace `id` is currently displayed on a monitor other than `monitor`.
+    #[must_use]
+    pub fn shown_on_other(&self, monitor: &str, id: i64) -> bool {
+        self.active.iter().any(|(other, &ws_id)| other != monitor && ws_id == id)
+    }
 }
 
 /// Python's `str()` of a JSON value as `json.loads` gives it (a string as it is, anything else as Python writes it).
@@ -189,7 +204,11 @@ mod tests {
         let found = parse_workspaces(listed, monitors).unwrap();
         let on: Vec<i64> = found.on("eDP-1").iter().map(|w| w.id).collect();
         assert_eq!(on, [1, 2]);
+        let all: Vec<i64> = found.all_sorted().iter().map(|w| w.id).collect();
+        assert_eq!(all, [1, 2, 3]);
         assert_eq!(found.active.get("eDP-1"), Some(&2));
+        assert!(found.shown_on_other("HDMI-A-1", 2));
+        assert!(!found.shown_on_other("eDP-1", 2));
         assert!(parse_workspaces("nope", "[]").is_err());
     }
 

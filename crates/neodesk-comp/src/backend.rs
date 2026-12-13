@@ -583,8 +583,12 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         InputEvent::Keyboard { event } => handle_keyboard_input::<B>(state, &event, on_vt_switch),
         InputEvent::PointerMotion { event } => {
             let delta = event.delta();
+            let prev_output = state.output_at_point(state.pointer_location);
             let pos = clamp_pointer(state, state.pointer_location + delta);
             state.pointer_location = pos;
+            if state.output_at_point(pos) != prev_output {
+                state.sync_cursor_surface_output();
+            }
             if state.active_grab.is_some() {
                 state.update_window_grab();
                 return;
@@ -613,8 +617,12 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 .first()
                 .and_then(|o| state.space.output_geometry(o))
                 .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+            let prev_output = state.output_at_point(state.pointer_location);
             let pos = clamp_pointer(state, event.position_transformed(output_geo.size));
             state.pointer_location = pos;
+            if state.output_at_point(pos) != prev_output {
+                state.sync_cursor_surface_output();
+            }
             if state.active_grab.is_some() {
                 state.update_window_grab();
                 return;

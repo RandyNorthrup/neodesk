@@ -77,7 +77,7 @@ fn show_bar(shot: PathBuf) -> u8 {
     let connector = monitor.connector().map_or_default(|c| c.to_string());
     let wiring = Wiring {
         commands: Commands::default(),
-        switch_to: Rc::new(|_| {}),
+        switch_to: Rc::new(|_, _| {}),
         run: Rc::new(|_, _| {}),
         previews: None,
         flyout: None,
@@ -169,7 +169,7 @@ fn show_icons(folder: PathBuf) -> u8 {
     let connector = monitor.connector().map_or_default(|c| c.to_string());
     let wiring = Wiring {
         commands: Commands::default(),
-        switch_to: Rc::new(|_| {}),
+        switch_to: Rc::new(|_, _| {}),
         run: Rc::new(|_, _| {}),
         previews: None,
         flyout: None,

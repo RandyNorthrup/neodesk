@@ -263,10 +263,13 @@ pub enum Request {
         /// Window handle (`Window::address`).
         address: String,
     },
-    /// Switch active workspace (`"1"`..`"9"` or named).
+    /// Switch active workspace (`"1"`..`"9"` or named) on `monitor` (or the focused monitor when `None`).
     SwitchWorkspace {
         /// Target workspace name.
         workspace: String,
+        /// Optional connector name of the monitor whose bar/action initiated the switch.
+        #[serde(default)]
+        monitor: Option<String>,
     },
     /// Move a window silently onto `workspace`.
     MoveWindowToWorkspace {
@@ -567,7 +570,14 @@ impl Backend for NeoDeskComp {
     }
 
     fn switch_workspace(&self, workspace: &str) -> Result<(), CompositorError> {
-        self.expect_ok(&Request::SwitchWorkspace { workspace: workspace.to_owned() })
+        self.switch_workspace_on(workspace, None)
+    }
+
+    fn switch_workspace_on(&self, workspace: &str, monitor: Option<&str>) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::SwitchWorkspace {
+            workspace: workspace.to_owned(),
+            monitor: monitor.map(str::to_owned),
+        })
     }
 
     fn move_window_to_workspace(&self, window: &Window, workspace: &str) -> Result<(), CompositorError> {
@@ -613,6 +623,15 @@ mod tests {
         let encoded = serde_json::to_string(&mon_req).expect("encode configure_monitor");
         let decoded: Request = serde_json::from_str(&encoded).expect("decode configure_monitor");
         assert_eq!(decoded, mon_req);
+
+        let sw_req = Request::SwitchWorkspace { workspace: "2".into(), monitor: Some("DP-1".into()) };
+        let encoded = serde_json::to_string(&sw_req).expect("encode switch_workspace");
+        let decoded: Request = serde_json::from_str(&encoded).expect("decode switch_workspace");
+        assert_eq!(decoded, sw_req);
+
+        let legacy_sw: Request =
+            serde_json::from_str(r#"{"cmd":"switch_workspace","workspace":"4"}"#).expect("decode legacy switch");
+        assert_eq!(legacy_sw, Request::SwitchWorkspace { workspace: "4".into(), monitor: None });
 
         let reply =
             Reply::Pong { compositor: "neodesk-comp".into(), protocol: 1, active_workspace: "1".into(), locked: false };

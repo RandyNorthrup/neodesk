@@ -235,7 +235,19 @@ pub fn neodesk_workspace_layout(
     clients: &[WireWindow],
 ) -> Option<Layout> {
     let workspace = workspaces.iter().find(|w| w.name == name)?;
-    let found = monitors.iter().find(|m| m.name == workspace.monitor).or_else(|| monitors.first())?;
+    let found = monitors
+        .iter()
+        .find(|m| !workspace.monitor.is_empty() && m.name == workspace.monitor)
+        .or_else(|| {
+            let sample = clients.iter().find(|c| c.workspace == name && c.width > 0 && c.height > 0)?;
+            let cx = i64::from(sample.x) + i64::from(sample.width) / 2;
+            let cy = i64::from(sample.y) + i64::from(sample.height) / 2;
+            monitors.iter().find(|m| {
+                let (lw, lh) = m.logical_size();
+                cx >= m.x && cx < m.x + lw && cy >= m.y && cy < m.y + lh
+            })
+        })
+        .or_else(|| monitors.first())?;
     let scale = if found.scale > 0.0 { found.scale } else { 1.0 };
     let (lw, lh) = found.logical_size();
     let (origin_x, origin_y) = (found.x as f64, found.y as f64);
@@ -862,6 +874,7 @@ mod tests {
             enabled: true,
             vrr: false,
             mirror_of: None,
+            primary: false,
         }];
         let clients = vec![
             WireWindow {
@@ -903,6 +916,63 @@ mod tests {
         assert_eq!(layout.windows[0].stable_id, "win-1");
         assert_eq!((layout.windows[0].x, layout.windows[0].y), (10.0, 40.0));
         assert!(neodesk_workspace_layout("9", &workspaces, &monitors, &clients).is_none());
+    }
+
+    #[test]
+    fn neodesk_workspace_layout_uses_window_monitor_for_parked_workspace() {
+        let workspaces =
+            vec![WireWorkspace { id: 5, name: "5".to_owned(), monitor: String::new(), windows: 1, active: false }];
+        let monitors = vec![
+            neodesk_core::compositor::Monitor {
+                name: "eDP-1".to_owned(),
+                description: "Built-in".to_owned(),
+                mode: neodesk_core::compositor::Mode { width: 2560, height: 1600, refresh_hz: 60.0 },
+                available_modes: Vec::new(),
+                x: 0,
+                y: 0,
+                scale: 2.0,
+                transform: 0,
+                focused: true,
+                enabled: true,
+                vrr: false,
+                mirror_of: None,
+                primary: true,
+            },
+            neodesk_core::compositor::Monitor {
+                name: "DP-3".to_owned(),
+                description: "Ultrawide".to_owned(),
+                mode: neodesk_core::compositor::Mode { width: 3440, height: 1440, refresh_hz: 100.0 },
+                available_modes: Vec::new(),
+                x: 1280,
+                y: 0,
+                scale: 1.0,
+                transform: 0,
+                focused: false,
+                enabled: true,
+                vrr: false,
+                mirror_of: None,
+                primary: false,
+            },
+        ];
+        let clients = vec![WireWindow {
+            address: "5".to_owned(),
+            stable_id: "win-parked".to_owned(),
+            wm_class: "app".to_owned(),
+            initial_class: "app".to_owned(),
+            title: "Parked".to_owned(),
+            workspace: "5".to_owned(),
+            pid: Some(500),
+            monitor: String::new(),
+            x: 1290,
+            y: 40,
+            width: 3420,
+            height: 1390,
+            floating: false,
+            fullscreen: false,
+        }];
+        let layout = neodesk_workspace_layout("5", &workspaces, &monitors, &clients).unwrap();
+        assert_eq!(layout.monitor, Monitor { width: 3440.0, height: 1440.0, scale: 1.0 });
+        assert_eq!((layout.windows[0].x, layout.windows[0].y), (10.0, 40.0));
     }
 
     #[test]

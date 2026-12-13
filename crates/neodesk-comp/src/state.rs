@@ -908,11 +908,17 @@ impl NeoDeskComp {
         }
     }
 
-    /// Preferred fractional scale for `surface`: the scale of the output hosting it (lock surface, layer surface,
-    /// or mapped window), else the focused output, else the first output.
+    /// Preferred fractional scale for `surface`: the scale of the output hosting it (cursor surface under pointer,
+    /// lock surface, layer surface, or mapped window), else the focused output, else the first output.
     #[must_use]
     pub fn scale_for_surface(&self, surface: &WlSurface) -> f64 {
         let id = surface.id();
+        if let CursorImageStatus::Surface(cursor) = &self.cursor_status
+            && cursor.id() == id
+            && let Some(output) = self.output_at_point(self.pointer_location)
+        {
+            return output.current_scale().fractional_scale();
+        }
         if let Some((out_name, _)) = self.lock_surfaces.iter().find(|(_, ls)| ls.wl_surface().id() == id)
             && let Some(output) = self.outputs.iter().find(|o| o.name() == *out_name)
         {
@@ -935,8 +941,36 @@ impl NeoDeskComp {
             .map_or(1.0, |o| o.current_scale().fractional_scale())
     }
 
+    /// Return the enabled output whose logical geometry contains `pos`, if any.
+    #[must_use]
+    pub fn output_at_point(&self, pos: Point<f64, Logical>) -> Option<Output> {
+        self.outputs
+            .iter()
+            .find(|o| self.space.output_geometry(o).is_some_and(|geo| geo.to_f64().contains(pos)))
+            .cloned()
+    }
+
+    /// Push the current output's `wl_output.enter` / `leave` and fractional scale onto a client cursor surface
+    /// whenever the cursor changes or moves onto a different output.
+    pub fn sync_cursor_surface_output(&self) {
+        let CursorImageStatus::Surface(surf) = &self.cursor_status else {
+            return;
+        };
+        let Some(current) = self.output_at_point(self.pointer_location) else {
+            return;
+        };
+        for output in &self.outputs {
+            if output == &current {
+                output.enter(surf);
+            } else {
+                output.leave(surf);
+            }
+        }
+        set_tree_fractional_scale(surf, current.current_scale().fractional_scale());
+    }
+
     /// Push each output's fractional scale (and `wl_output` enter for lock surfaces) to every window, layer surface,
-    /// and lock surface currently living on that output.
+    /// cursor surface, and lock surface currently living on that output.
     pub fn sync_output_scales(&self) {
         for output in &self.outputs {
             let scale = output.current_scale().fractional_scale();
@@ -960,6 +994,7 @@ impl NeoDeskComp {
                 set_tree_fractional_scale(&surface, output.current_scale().fractional_scale());
             }
         }
+        self.sync_cursor_surface_output();
     }
 
     /// Connector name of the resolved primary (main) enabled output: explicit user choice first, else built-in panel
@@ -1460,11 +1495,11 @@ impl NeoDeskComp {
                     Reply::Error { message: format!("unknown window '{address}'") }
                 }
             }
-            Request::SwitchWorkspace { workspace } => {
+            Request::SwitchWorkspace { workspace, monitor } => {
                 if workspace.trim().is_empty() {
                     return Reply::Error { message: "workspace name cannot be empty".to_owned() };
                 }
-                self.switch_workspace(&workspace);
+                self.switch_workspace_on(&workspace, monitor.as_deref());
                 Reply::Ok
             }
             Request::MoveWindowToWorkspace { address, workspace } => {
@@ -1602,8 +1637,10 @@ impl NeoDeskComp {
             .enumerate()
             .map(|(idx, (name, windows))| {
                 let id = name.parse::<i64>().unwrap_or_else(|_| -(i64::try_from(idx + 1).unwrap_or(1)));
-                let active = self.output_showing(&name).is_some();
-                WireWorkspace { active, id, monitor: self.monitor_of_workspace(&name), name, windows }
+                let shown_on = self.output_showing(&name);
+                let active = shown_on.is_some();
+                let monitor = shown_on.map_or_default(|o| o.name());
+                WireWorkspace { active, id, monitor, name, windows }
             })
             .collect();
         list.sort_by_key(|w| w.id);
@@ -1680,7 +1717,11 @@ impl NeoDeskComp {
             self.windows[idx].minimised = false;
             self.windows[idx].workspace.clone_from(&self.active_workspace);
         } else if target_ws != self.active_workspace {
-            self.switch_workspace(&target_ws);
+            if let Some(other_output) = self.output_showing(&target_ws) {
+                self.focus_output(&other_output.name());
+            } else {
+                self.switch_workspace(&target_ws);
+            }
         }
         let rank = self.bump_focus_rank();
         self.windows[idx].focus_rank = rank;
@@ -1746,25 +1787,64 @@ impl NeoDeskComp {
         true
     }
 
-    /// Show `workspace`. When another monitor already shows it, that monitor takes focus and nothing moves;
-    /// otherwise the focused monitor shows it.
+    /// Show `workspace` on the focused monitor: if another monitor already displays `workspace`, swap the two
+    /// monitors' workspaces while keeping focus on the active monitor; otherwise show `workspace` on the active
+    /// monitor and park its previous workspace in the background (keeping any open windows intact).
     pub fn switch_workspace(&mut self, workspace: &str) {
-        if self.active_workspace == workspace {
+        self.switch_workspace_on(workspace, None);
+    }
+
+    /// Show `workspace` on `target_monitor` (or the focused monitor when `None`), swapping with any other monitor
+    /// that currently displays `workspace`, or parking `target_monitor`'s previous workspace in the background.
+    pub fn switch_workspace_on(&mut self, workspace: &str, target_monitor: Option<&str>) {
+        let target_output = target_monitor
+            .filter(|name| self.output_workspaces.contains_key(*name))
+            .map(str::to_owned)
+            .or_else(|| self.focused_output_name.clone())
+            .or_else(|| self.outputs.first().map(Output::name));
+        let Some(target_name) = target_output else {
+            workspace.clone_into(&mut self.active_workspace);
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+            self.needs_redraw = true;
             return;
-        }
-        if let Some(output) = self.output_showing(workspace) {
-            self.focus_output(&output.name());
+        };
+
+        let current_ws =
+            self.output_workspaces.get(&target_name).cloned().unwrap_or_else(|| self.active_workspace.clone());
+        let focus_changed = self.focused_output_name.as_deref() != Some(target_name.as_str());
+        self.focused_output_name = Some(target_name.clone());
+
+        if current_ws == workspace {
+            workspace.clone_into(&mut self.active_workspace);
+            if focus_changed {
+                self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+            }
             self.focus_top_on_active_workspace();
             self.needs_redraw = true;
             return;
         }
+
         self.remember_frames();
-        let old_num = self.active_workspace.parse::<i64>().unwrap_or(1);
+        if let Some(other_output) = self.output_showing(workspace)
+            && other_output.name() != target_name
+        {
+            // Swap the active monitor's workspace with the other monitor's workspace, keeping focus on target_name.
+            let other_name = other_output.name();
+            self.output_workspaces.insert(target_name, workspace.to_owned());
+            self.output_workspaces.insert(other_name, current_ws);
+            workspace.clone_into(&mut self.active_workspace);
+            self.sync_space();
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+            self.focus_top_on_active_workspace();
+            self.needs_redraw = true;
+            return;
+        }
+
+        // Workspace is unshown (new or parked in background): show it on target_name and park current_ws.
+        let old_num = current_ws.parse::<i64>().unwrap_or(1);
         let new_num = workspace.parse::<i64>().unwrap_or(1);
         workspace.clone_into(&mut self.active_workspace);
-        if let Some(focused) = self.focused_output_name.clone() {
-            self.output_workspaces.insert(focused, workspace.to_owned());
-        }
+        self.output_workspaces.insert(target_name, workspace.to_owned());
         self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
         self.sync_space();
         self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });

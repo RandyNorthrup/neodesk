@@ -394,10 +394,10 @@ impl Bars {
         let weak = Rc::downgrade(&self.0);
         Wiring {
             commands: Commands::of(settings),
-            switch_to: Rc::new(move |workspace| {
+            switch_to: Rc::new(move |monitor, workspace| {
                 if let Some(inner) = weak.upgrade() {
                     if let Some(comp) = inner.neodesk_comp.as_ref() {
-                        let _ = comp.backend().switch_workspace(&workspace.to_string());
+                        let _ = comp.backend().switch_workspace_on(&workspace.to_string(), Some(monitor));
                     } else if let Some(hyprland) = inner.hyprland.as_ref() {
                         hyprland.switch_to(workspace);
                     }
@@ -665,7 +665,7 @@ fn read_neodesk_workspaces(comp: &NeoDeskClient, previous: &Workspaces) -> Works
     let mut active = HashMap::new();
     for ws in list {
         if ws.id > 0 {
-            if ws.active || ws.name == active_name {
+            if !ws.monitor.is_empty() && (ws.active || ws.name == active_name) {
                 active.insert(ws.monitor.clone(), ws.id);
             }
             all.push(Workspace { id: ws.id, name: ws.name, monitor: ws.monitor });
@@ -727,6 +727,7 @@ mod tests {
                 workspaces: vec![
                     WireWorkspace { id: 1, name: "1".into(), monitor: "eDP-1".into(), windows: 1, active: true },
                     WireWorkspace { id: 2, name: "2".into(), monitor: "DP-3".into(), windows: 0, active: true },
+                    WireWorkspace { id: 3, name: "3".into(), monitor: String::new(), windows: 2, active: false },
                     WireWorkspace { id: 4, name: "4".into(), monitor: "DP-1".into(), windows: 0, active: true },
                 ],
                 active: "1".into(),
@@ -738,10 +739,14 @@ mod tests {
         let parsed = read_neodesk_workspaces(&client, &Workspaces::default());
         server.join().unwrap();
 
-        assert_eq!(parsed.on("eDP-1").iter().map(|w| w.id).collect::<Vec<_>>(), [1]);
-        assert_eq!(parsed.on("DP-3").iter().map(|w| w.id).collect::<Vec<_>>(), [2]);
-        assert_eq!(parsed.on("DP-1").iter().map(|w| w.id).collect::<Vec<_>>(), [4]);
+        assert_eq!(parsed.all_sorted().iter().map(|w| w.id).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        assert_eq!(parsed.active.get("eDP-1"), Some(&1));
         assert_eq!(parsed.active.get("DP-3"), Some(&2));
+        assert_eq!(parsed.active.get("DP-1"), Some(&4));
+        assert!(parsed.shown_on_other("eDP-1", 2));
+        assert!(parsed.shown_on_other("eDP-1", 4));
+        assert!(!parsed.shown_on_other("eDP-1", 1));
+        assert!(!parsed.shown_on_other("eDP-1", 3), "background parked workspace is not active on another monitor");
 
         // Socket gone: transient IPC failure preserves the last known workspaces.
         let offline = NeoDeskClient::new(NeoDeskComp::new(dir.path().join("missing.sock")), "test");

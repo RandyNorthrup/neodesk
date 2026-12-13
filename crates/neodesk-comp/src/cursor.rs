@@ -15,9 +15,11 @@ use std::path::{Path, PathBuf};
 
 use neodesk_core::paths;
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement};
+use smithay::backend::renderer::{ImportMem, Renderer, RendererSuper};
 use smithay::input::pointer::CursorIcon;
-use smithay::utils::Transform;
+use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
 /// Standard freedesktop Xcursor file magic (`"Xcur"`).
 const XCUR_MAGIC: &[u8; 4] = b"Xcur";
@@ -35,6 +37,8 @@ const MAX_INHERIT_DEPTH: usize = 8;
 /// Decoded single cursor image ready to upload as a Wayland/DRM `MemoryRenderBuffer`.
 #[derive(Debug, Clone)]
 pub struct DecodedCursor {
+    /// Nominal cursor size reported by the Xcursor chunk (e.g. `24` for 1x, `48` for 2x).
+    pub nominal: u32,
     /// Width in physical pixels.
     pub width: u32,
     /// Height in physical pixels.
@@ -47,12 +51,68 @@ pub struct DecodedCursor {
     pub pixels: Vec<u8>,
 }
 
-/// Cached GPU-uploadable cursor buffer paired with its physical-pixel hotspot offset.
+/// Cached GPU-uploadable cursor buffer paired with its logical size and logical hotspot offset.
 pub struct CachedCursor {
-    /// Smithay memory buffer uploaded once and reused every frame.
+    /// Smithay memory buffer uploaded once at physical `HiDPI` resolution and reused every frame.
     pub buffer: MemoryRenderBuffer,
-    /// Physical-pixel hotspot offset `(xhot, yhot)` subtracted from the pointer position.
-    pub hotspot: (i32, i32),
+    /// Physical buffer pixel dimensions `(width, height)`.
+    pub buffer_size: (i32, i32),
+    /// Target size in logical pixels `(width, height)` so `HiDPI` outputs draw crisp 1:1 without double-scaling.
+    pub logical_size: (i32, i32),
+    /// Logical-pixel hotspot offset `(xhot, yhot)` subtracted from the pointer position before output scaling.
+    pub logical_hotspot: (f64, f64),
+}
+
+impl CachedCursor {
+    /// Build a [`MemoryRenderBufferRenderElement`] for `local` (output-local logical pointer position) on an
+    /// output running at `output_scale`.
+    ///
+    /// Samples the full physical cursor texture (`src = buffer_size`) and draws it at [`Self::logical_size`],
+    /// so `2.0x` Retina panels get crisp 48px-at-2x (= 24 logical px) instead of double-scaled 96px cursors,
+    /// and fractional scales (`1.25x`, `1.5x`) scale smoothly to exact physical dimensions.
+    ///
+    /// # Errors
+    /// Propagates any renderer texture-import failure.
+    pub fn render_element<R>(
+        &self,
+        renderer: &mut R,
+        local: Point<f64, Logical>,
+        output_scale: f64,
+    ) -> Result<MemoryRenderBufferRenderElement<R>, R::Error>
+    where
+        R: Renderer + ImportMem,
+        <R as RendererSuper>::TextureId: Send + Clone + 'static,
+    {
+        let pos =
+            ((local.x - self.logical_hotspot.0) * output_scale, (local.y - self.logical_hotspot.1) * output_scale);
+        let src = Rectangle::from_size((f64::from(self.buffer_size.0), f64::from(self.buffer_size.1)).into());
+        let size = Size::from(self.logical_size);
+        MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            pos,
+            &self.buffer,
+            None,
+            Some(src),
+            Some(size),
+            Kind::Cursor,
+        )
+    }
+
+    /// Physical pixel dimensions `(width, height)` this cursor occupies on an output at `output_scale`.
+    #[must_use]
+    pub fn physical_size_at(&self, output_scale: f64) -> (i32, i32) {
+        #[allow(clippy::cast_possible_truncation)] // small positive cursor dimensions
+        (
+            (f64::from(self.logical_size.0) * output_scale).round() as i32,
+            (f64::from(self.logical_size.1) * output_scale).round() as i32,
+        )
+    }
+
+    /// Physical-pixel hotspot offset `(xhot, yhot)` on an output at `output_scale`.
+    #[must_use]
+    pub fn physical_hotspot_at(&self, output_scale: f64) -> (f64, f64) {
+        (self.logical_hotspot.0 * output_scale, self.logical_hotspot.1 * output_scale)
+    }
 }
 
 /// Parse an `Xcursor` binary blob and extract the image frame whose nominal size is closest to `target_px`.
@@ -97,6 +157,7 @@ pub fn parse_xcursor(bytes: &[u8], target_px: u32) -> Option<DecodedCursor> {
     if img_header < 36 || img_type != XCUR_IMAGE_TYPE {
         return None;
     }
+    let subtype_size = read_u32_le(bytes, pos + 8)?;
     let width = read_u32_le(bytes, pos + 16)?;
     let height = read_u32_le(bytes, pos + 20)?;
     let xhot = i32::try_from(read_u32_le(bytes, pos + 24)?).ok()?;
@@ -104,12 +165,13 @@ pub fn parse_xcursor(bytes: &[u8], target_px: u32) -> Option<DecodedCursor> {
     if width == 0 || height == 0 || width > MAX_CURSOR_DIM || height > MAX_CURSOR_DIM {
         return None;
     }
+    let nominal = if subtype_size > 0 { subtype_size } else { width.max(height).max(1) };
     let pixel_bytes = usize::try_from(width.checked_mul(height)?.checked_mul(4)?).ok()?;
     let data_start = pos.checked_add(usize::try_from(img_header).ok()?)?;
     let data_end = data_start.checked_add(pixel_bytes)?;
     let pixels = bytes.get(data_start..data_end)?.to_vec();
 
-    Some(DecodedCursor { width, height, xhot, yhot, pixels })
+    Some(DecodedCursor { nominal, width, height, xhot, yhot, pixels })
 }
 
 fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
@@ -258,7 +320,7 @@ fn fallback_cursor(target_px: u32) -> DecodedCursor {
     let xhot = (2.0 * scale).round() as i32;
     #[allow(clippy::cast_possible_truncation)] // small positive pixel coord
     let yhot = (1.0 * scale).round() as i32;
-    DecodedCursor { width: w, height: h, xhot, yhot, pixels }
+    DecodedCursor { nominal: size, width: w, height: h, xhot, yhot, pixels }
 }
 
 fn point_in_polygon(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
@@ -335,7 +397,27 @@ impl CursorThemeCache {
         Self { themes, search_dirs, nominal_size, cache: HashMap::new() }
     }
 
-    /// Return the cached [`CachedCursor`] for `icon` rendered at `output_scale` (e.g. `2.0` -> `48 px`).
+    /// Build a [`CachedCursor`] from a decoded image, converting its pixel geometry into logical pixels
+    /// relative to `nominal_size` so Smithay never double-scales `HiDPI` buffers on `2.0x` or fractional displays.
+    #[must_use]
+    pub fn build_cached_cursor(decoded: &DecodedCursor, nominal_size: u32) -> CachedCursor {
+        let w = i32::try_from(decoded.width).unwrap_or(24).max(1);
+        let h = i32::try_from(decoded.height).unwrap_or(24).max(1);
+        let nominal_px = f64::from(nominal_size.max(1));
+        let image_nominal = f64::from(decoded.nominal.max(1));
+        let image_scale = (image_nominal / nominal_px).max(0.25);
+        #[allow(clippy::cast_possible_truncation)] // positive bounded cursor dimensions
+        let logical_w = (f64::from(w) / image_scale).round().max(1.0) as i32;
+        #[allow(clippy::cast_possible_truncation)] // positive bounded cursor dimensions
+        let logical_h = (f64::from(h) / image_scale).round().max(1.0) as i32;
+        let logical_hotspot = (f64::from(decoded.xhot) / image_scale, f64::from(decoded.yhot) / image_scale);
+        let buffer =
+            MemoryRenderBuffer::from_slice(&decoded.pixels, Fourcc::Argb8888, (w, h), 1, Transform::Normal, None);
+        CachedCursor { buffer, buffer_size: (w, h), logical_size: (logical_w, logical_h), logical_hotspot }
+    }
+
+    /// Return the cached [`CachedCursor`] for `icon` rendered at `output_scale` (e.g. `2.0` -> `48 px` physical
+    /// drawn into `24 px` logical so it matches `1.0x` displays at the exact same physical size).
     pub fn get(&mut self, icon: CursorIcon, output_scale: f64) -> &CachedCursor {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped positive range
         let target_px = (f64::from(self.nominal_size) * output_scale.clamp(1.0, 4.0)).round() as u32;
@@ -347,11 +429,8 @@ impl CursorThemeCache {
                     (icon != CursorIcon::Default).then(|| self.load_from_disk(CursorIcon::Default, target_px))?
                 })
                 .unwrap_or_else(|| fallback_cursor(target_px));
-            let w = i32::try_from(decoded.width).unwrap_or(24);
-            let h = i32::try_from(decoded.height).unwrap_or(24);
-            let buffer =
-                MemoryRenderBuffer::from_slice(&decoded.pixels, Fourcc::Argb8888, (w, h), 1, Transform::Normal, None);
-            self.cache.insert(key, CachedCursor { buffer, hotspot: (decoded.xhot, decoded.yhot) });
+            let cached = Self::build_cached_cursor(&decoded, self.nominal_size);
+            self.cache.insert(key, cached);
         }
         &self.cache[&key]
     }
@@ -433,8 +512,41 @@ mod tests {
         assert_eq!(cur_1x.pixels.len(), 24 * 24 * 4);
 
         let cur_2x = parse_xcursor(&blob, 48).expect("48px cursor");
-        assert_eq!((cur_2x.width, cur_2x.height, cur_2x.xhot, cur_2x.yhot), (48, 48, 8, 6));
+        assert_eq!((cur_2x.nominal, cur_2x.width, cur_2x.height, cur_2x.xhot, cur_2x.yhot), (48, 48, 48, 8, 6));
         assert_eq!(cur_2x.pixels.len(), 48 * 48 * 4);
+    }
+
+    #[test]
+    fn hidpi_cursor_keeps_constant_logical_size_without_double_scaling() {
+        let blob = build_fake_xcursor(&[(24, 24, 24, 4, 3), (48, 48, 48, 8, 6)]);
+        let cur_1x = parse_xcursor(&blob, 24).expect("24px");
+        let cur_2x = parse_xcursor(&blob, 48).expect("48px");
+
+        let cached_1x = CursorThemeCache::build_cached_cursor(&cur_1x, 24);
+        assert_eq!(cached_1x.buffer_size, (24, 24));
+        assert_eq!(cached_1x.logical_size, (24, 24));
+        assert_eq!(cached_1x.physical_size_at(1.0), (24, 24));
+        assert_eq!(cached_1x.physical_hotspot_at(1.0), (4.0, 3.0));
+
+        // On a 2.0x Retina primary display, the crisp 48x48 physical cursor MUST keep 24x24 logical size
+        // so Smithay draws it at 48x48 physical pixels — NEVER double-scaled to 96x96.
+        let cached_2x = CursorThemeCache::build_cached_cursor(&cur_2x, 24);
+        assert_eq!(cached_2x.buffer_size, (48, 48));
+        assert_eq!(cached_2x.logical_size, (24, 24));
+        assert_eq!(cached_2x.physical_size_at(2.0), (48, 48));
+        assert_eq!(cached_2x.physical_hotspot_at(2.0), (8.0, 6.0));
+
+        // On a 1.5x fractional display using the 48px asset, physical size scales smoothly to 36x36.
+        assert_eq!(cached_2x.physical_size_at(1.5), (36, 36));
+        assert_eq!(cached_2x.physical_hotspot_at(1.5), (6.0, 4.5));
+
+        // Padded cursor themes (e.g. 24-nominal in 32x32 canvas, 48-nominal in 64x64) stay matched.
+        let padded = build_fake_xcursor(&[(24, 32, 32, 6, 4), (48, 64, 64, 12, 8)]);
+        let p1 = CursorThemeCache::build_cached_cursor(&parse_xcursor(&padded, 24).expect("p1"), 24);
+        let p2 = CursorThemeCache::build_cached_cursor(&parse_xcursor(&padded, 48).expect("p2"), 24);
+        assert_eq!(p1.logical_size, (32, 32));
+        assert_eq!(p2.logical_size, (32, 32));
+        assert_eq!(p2.physical_size_at(2.0), (64, 64));
     }
 
     #[test]

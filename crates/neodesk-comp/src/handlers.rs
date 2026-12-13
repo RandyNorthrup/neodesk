@@ -484,6 +484,7 @@ impl SeatHandler for NeoDeskComp {
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
         self.cursor_status = image;
+        self.sync_cursor_surface_output();
         self.needs_redraw = true;
     }
 }

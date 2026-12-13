@@ -3258,8 +3258,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       "id": "AC-MON-2",
       "requirement": "REQ-MULTIMONITOR",
       "given": "Two monitors, each showing a workspace",
-      "when": "The user switches to a workspace or moves a window to one",
-      "then": "A workspace another monitor shows is focused on that monitor instead of being moved; a window moved to it tiles on that monitor; no window frame ever crosses a monitor edge",
+      "when": "The user switches to a workspace (Super+N or clicking a bar pill) or moves a window to one",
+      "then": "If the target workspace is currently shown on another monitor, the active monitor swaps workspaces with that other monitor while keeping focus on the active monitor and re-tiling each workspace onto its new monitor; if the target workspace is unshown, the active monitor opens or restores it and parks its previous workspace in the background when occupied; every monitor's bar displays all workspaces with the active highlight for its own workspace and a subtle highlight for workspaces shown on other monitors; a window moved to another workspace tiles on that monitor and no window frame ever crosses a monitor edge",
       "checks": [
         "behavior",
         "red"
@@ -6283,21 +6283,92 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "green_exit_code": 0
       },
       "reason": "Proves configurable primary display persistence, per-output lock surface wl_output enter + fractional scale + primary focus, and neodesk-comp --greeter exit lifecycle"
+    },
+    {
+      "id": "EV-MON-6",
+      "acceptance": [
+        "AC-MON-2",
+        "AC-RESP-2"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-core",
+        "-p",
+        "neodesk-bar",
+        "-p",
+        "neodesk-comp"
+      ],
+      "exit_code": 0,
+      "when": "2026-12-12",
+      "report": null,
+      "counts": {
+        "passed": 235,
+        "failed": 0,
+        "skipped": 0
+      },
+      "artifacts": [
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "538297f46c2484cbdde5eb69c19552c79bad87154826a08027e3d1ac434d93ee"
+        },
+        {
+          "path": "crates/neodesk-comp/src/cursor.rs",
+          "sha256": "514bf65f0f1931b0abceeec6fbf7a24827b48a8df191dc1592b4465e8ef230ab"
+        },
+        {
+          "path": "crates/neodesk-bar/src/sources.rs",
+          "sha256": "65c49e8d9e69225a85721bd84d8e64b81b6a142024212255af3d466ee7d7a87a"
+        },
+        {
+          "path": "crates/neodesk-bar/src/window.rs",
+          "sha256": "122482d317fefcfc1352e934c549d9021568e6ee06859848f1d74b3d1388a1a0"
+        },
+        {
+          "path": "crates/neodesk-bar/src/bars.rs",
+          "sha256": "cdf05e87fe44ca61ef73dc050c973aae64806c42ded3c2e20654141fc7bfd8e7"
+        },
+        {
+          "path": "crates/neodesk-bar/src/thumbnails.rs",
+          "sha256": "91ae64ae6edafc905aaff1de2914ba3c9c6768f0cb5ed540a8d0f5115b7fc701"
+        },
+        {
+          "path": "crates/neodesk-core/src/compositor/neodesk.rs",
+          "sha256": "8b443875d178227e029652b8384fc027b4dd19361c36b4e1b4f364538bed747b"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "state.rs switch_workspace_on jumped focus instead of swapping; failed every_monitor_shows_its_own_workspace_and_its_windows_tile_on_it at headless_compositor.rs:612 ('focus stays on the active monitor on swap'), exit 101",
+          "cursor.rs build_cached_cursor used physical width as logical_w (2x zoomed on Retina); failed hidpi_cursor_keeps_constant_logical_size_without_double_scaling at cursor.rs:535 (left (48, 24), right (24, 24)), exit 101",
+          "sources.rs shown_on_other returned false; failed workspaces_skip_special_ones_and_sort_by_number at sources.rs:210, exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Proves multi-monitor Super+N workspace swapping, background parking, all-workspaces bar with active/other-monitor highlights and parked-workspace thumbnail resolution, and HiDPI cursor scaling without double-zooming on 2x primary displays"
     }
   ],
   "checkpoint": {
     "updated": "2026-12-12",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "primary-display-and-multimonitor-lock-login",
+    "code_state": "workspace-swap-all-workspaces-bar-and-hidpi-cursor-fix",
     "verified_tasks": [
       "TASK-THEME-PROOF"
     ],
-    "context": "Implemented configurable primary display (Settings > Display toggle, monitors.json persistence, canonical choose_primary_monitor defaulting to built-in eDP-* else largest external), fixed neodesk-comp lock-surface wl_output.enter, per-output fractional scale, wl_surface.frame callbacks, locked cursor rendering, primary keyboard focus and click-to-focus, updated neodesk-lock and neodesk-greeter to place full clock/auth UI on the primary display with clean wallpaper backdrops on secondary monitors (plus primary-disconnect promotion in neodesk-lock), and added neodesk-comp --greeter mode replacing cage + GDK_SCALE=2 in data/greetd/config.toml (EV-LOCK-1: 6 crates clippy clean, 202 tests green, 2 red drills). Five 3840x2400 themed NeoDesk wallpapers generated by Codex gpt-6.3-astra (xhigh) in data/wallpapers/ awaiting owner visual approval.",
+    "context": "Completed Super+N multi-monitor workspace swapping (swaps with other monitor if shown there while keeping focus on active monitor, else creates/restores and parks previous occupied workspace in background with empty wire monitor), all-workspaces bar on every monitor with active + other-monitor subtle highlights and click-to-switch/swap + hover preview across active and parked workspaces, and fixed the 2x zoomed HiDPI mouse cursor on scale-2 primary displays (CachedCursor::render_element explicit logical size & hotspot + client cursor surface output enter/fractional-scale sync). EV-MON-6 verified: neodesk-core (120/120), neodesk-bar (61/61), neodesk-comp (54/54), clippy -D warnings clean, 3 red drills exact restore. Three new non-Netgear Rose Gold NeoDesk wallpaper concepts generated by Codex gpt-6.3-astra (xhigh) in data/wallpapers/concepts/ ready for owner approval.",
     "blockers": [
       "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
       "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
     ],
-    "next_safe_action": "1) Await owner approval of data/wallpapers/neodesk-*.png, then wire automatic theme-switching NeoDesk wallpapers (unless a custom wallpaper is set). 2) Implement Super+N workspace swapping on neodesk-comp (updating AC-MON-2/PROJECT_BRIEF.md) plus show all workspaces on every monitor's bar with subtle highlight for active workspaces on other monitors. 3) Implement silent zero-VT-flash boot handoff and optional 4/6-digit or alphanumeric login/lock PIN. 4) Finish TASK-MULTIMONITOR mirroring (AC-MON-4)."
+    "next_safe_action": "1) Present 3 new Rose Gold wallpaper concepts (data/wallpapers/concepts/) for owner approval, then generate all 5 themes and wire auto theme-switching wallpapers. 2) Implement silent zero-VT-flash boot handoff and optional 4/6-digit or alphanumeric login/lock PIN. 3) Implement live wallpapers supporting popular app formats (MP4/WebM/GIF/WebP/Wallpaper Engine/Lively/Hidamari) with automatic Game Mode / fullscreen pause. 4) Upgrade neodesk-compat-core static PE/MSI/CLR/import-table fingerprinting and 1-click run/install. 5) Update README, docs/config.md, docs/wiki/, and fresh screenshots in docs/media/."
   }
 }
 ```

@@ -192,6 +192,13 @@ impl Backend for SessionBackend {
         }
     }
 
+    fn switch_workspace_on(&self, workspace: &str, monitor: Option<&str>) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.switch_workspace_on(workspace, monitor),
+            Self::Hyprland(h) => h.switch_workspace_on(workspace, monitor),
+        }
+    }
+
     fn move_window_to_workspace(&self, window: &Window, workspace: &str) -> Result<(), CompositorError> {
         match self {
             Self::NeoDesk(c) => c.move_window_to_workspace(window, workspace),
