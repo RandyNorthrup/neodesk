@@ -397,6 +397,10 @@ fn build_output_elements<'a>(
     caches: &mut RenderCaches,
     renderer: &mut DrmRenderer<'a>,
 ) -> (Vec<DrmElement<'a>>, usize) {
+    if caches.cursor_generation != state.cursor_generation {
+        caches.cursor = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
+        caches.cursor_generation = state.cursor_generation;
+    }
     let scale = output.current_scale().fractional_scale();
     let out_geo =
         state.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
@@ -486,6 +490,7 @@ fn build_output_elements<'a>(
 /// Per-runtime render caches kept across frames.
 pub(crate) struct RenderCaches {
     cursor: CursorThemeCache,
+    cursor_generation: u64,
     decor: HashMap<String, DecorCacheEntry>,
     blur: HashMap<ObjectId, BlurCacheEntry>,
 }
@@ -1654,6 +1659,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         devices: HashMap::new(),
         caches: RenderCaches {
             cursor: CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size),
+            cursor_generation: state.cursor_generation,
             decor: HashMap::new(),
             blur: HashMap::new(),
         },

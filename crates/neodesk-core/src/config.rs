@@ -62,6 +62,8 @@ pub const EXPLORER_DELETE_CONFIRMATIONS: &[&str] = &["always", "permanent-only",
 pub const EXPLORER_SIZE_FORMATS: &[&str] = &["binary", "decimal"];
 /// `[compositor] backend`: which compositor runs the desktop (`neodesk.config.COMPOSITOR_BACKENDS`).
 pub const COMPOSITOR_BACKENDS: &[&str] = &["auto", "native", "hyprland"];
+/// `[screensaver] style`: visual style for per-monitor empty-screen OLED protection.
+pub const SCREENSAVER_STYLES: &[&str] = &["arc-drift", "clock-drift", "blackout"];
 
 const FILE_HEADER: &str = "# NeoDesk configuration. NeoDesk Settings rewrites this file; values you edit are kept.";
 /// The lowest glass blur proven to frost (`tests/ui/test_glass.py`, GTK 4.24.1 on Hyprland 0.57.1): 9 px and below
@@ -584,6 +586,20 @@ section! {
     }
 }
 
+section! {
+    /// `[screensaver]`: per-monitor empty-screen burn-in protection that pauses animations during gaming.
+    ScreensaverConfig = "screensaver" {
+        enabled: bool = true, Kind::Bool,
+            "Run an independent screensaver on any idle monitor with no open windows";
+        idle_seconds: i64 = 180, Kind::Int(Some((Limit::Int(30), Limit::Int(3600)))),
+            "Seconds an untouched empty monitor waits before starting its screensaver";
+        style: String = s("arc-drift"), Kind::Str(Some(SCREENSAVER_STYLES)),
+            "Screensaver visual style: 'arc-drift', 'clock-drift', or 'blackout'";
+        game_mode_blackout: bool = true, Kind::Bool,
+            "Switch idle empty monitors to zero-CPU pure black while Game Mode or a fullscreen game is active";
+    }
+}
+
 /// The whole config file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Config {
@@ -607,6 +623,8 @@ pub struct Config {
     pub explorer: ExplorerConfig,
     /// `[compositor]`.
     pub compositor: CompositorConfig,
+    /// `[screensaver]`.
+    pub screensaver: ScreensaverConfig,
 }
 
 /// The tables in file order.
@@ -621,6 +639,7 @@ pub const SECTIONS: &[&str] = &[
     "screenshots",
     "explorer",
     "compositor",
+    "screensaver",
 ];
 
 impl Config {
@@ -636,6 +655,7 @@ impl Config {
             "screenshots" => ScreenshotsConfig::fields(),
             "explorer" => ExplorerConfig::fields(),
             "compositor" => CompositorConfig::fields(),
+            "screensaver" => ScreensaverConfig::fields(),
             _ => return None,
         })
     }
@@ -654,6 +674,7 @@ impl Config {
             "screenshots" => self.screenshots.get(key),
             "explorer" => self.explorer.get(key),
             "compositor" => self.compositor.get(key),
+            "screensaver" => self.screensaver.get(key),
             _ => None,
         }
     }
@@ -670,6 +691,7 @@ impl Config {
             "screenshots" => self.screenshots.set(key, value),
             "explorer" => self.explorer.set(key, value),
             "compositor" => self.compositor.set(key, value),
+            "screensaver" => self.screensaver.set(key, value),
             _ => false,
         }
     }

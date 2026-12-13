@@ -5,6 +5,7 @@ pub mod appearance;
 pub mod bar;
 pub mod default_apps;
 pub mod dock;
+pub mod gaming;
 pub mod installed_apps;
 pub mod privacy;
 pub mod screenshots;

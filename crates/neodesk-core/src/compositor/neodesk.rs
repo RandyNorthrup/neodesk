@@ -289,6 +289,8 @@ pub enum Request {
     GameModeState,
     /// Reload `$XDG_CONFIG_HOME/neodesk/shortcuts.toml`.
     ReloadShortcuts,
+    /// Live-reload `$XDG_CONFIG_HOME/neodesk/config.toml` (`[compositor]` gaps, cursor theme/size, Game Mode, visual effects) and shortcuts without restarting the compositor.
+    ReloadConfig,
     /// Configure a monitor's mode, scale, position, rotation, VRR, enabled state, or mirroring.
     ConfigureMonitor {
         /// Desired configuration for one output connector.

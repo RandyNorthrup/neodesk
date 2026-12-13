@@ -81,6 +81,8 @@ struct Inner {
     wayland: RefCell<Option<(Connection, EventQueue<State>)>>,
     state: RefCell<State>,
     fullscreen: RefCell<BTreeSet<String>>,
+    occupied: RefCell<BTreeSet<String>>,
+    focused_monitor: RefCell<Option<String>>,
     game_mode: Cell<bool>,
     neodesk: Option<NeoDeskClient>,
     hyprland: Option<Hyprland>,
@@ -136,6 +138,8 @@ impl Sight {
             wayland: RefCell::new(None),
             state: RefCell::new(State::default()),
             fullscreen: RefCell::new(BTreeSet::new()),
+            occupied: RefCell::new(BTreeSet::new()),
+            focused_monitor: RefCell::new(None),
             game_mode: Cell::new(false),
             neodesk,
             hyprland,
@@ -169,6 +173,24 @@ impl Sight {
     #[must_use]
     pub fn fullscreen(&self, name: &str) -> bool {
         self.0.fullscreen.borrow().contains(name)
+    }
+
+    /// Whether ANY connected output currently displays a fullscreen window.
+    #[must_use]
+    pub fn any_fullscreen(&self) -> bool {
+        !self.0.fullscreen.borrow().is_empty()
+    }
+
+    /// Whether output `name` currently has zero open non-minimised windows on its active workspace.
+    #[must_use]
+    pub fn monitor_is_empty(&self, name: &str) -> bool {
+        !self.0.occupied.borrow().contains(name)
+    }
+
+    /// Name of the monitor that currently holds compositor focus, if known.
+    #[must_use]
+    pub fn focused_monitor(&self) -> Option<String> {
+        self.0.focused_monitor.borrow().clone()
     }
 
     /// Whether native compositor Game Mode is currently enabled.
@@ -301,13 +323,27 @@ impl Sight {
         let Ok(windows) = comp.wire_windows() else { return };
         let active_ws: BTreeSet<&str> =
             workspaces.iter().filter(|w| w.active || w.name == active).map(|w| w.name.as_str()).collect();
-        let found: BTreeSet<String> = windows
-            .into_iter()
-            .filter(|w| w.fullscreen && active_ws.contains(w.workspace.as_str()) && !w.monitor.is_empty())
-            .map(|w| w.monitor)
-            .collect();
-        if *self.0.fullscreen.borrow() != found {
-            self.0.fullscreen.replace(found);
+        let focused_mon =
+            workspaces.iter().find(|w| w.name == active && !w.monitor.is_empty()).map(|w| w.monitor.clone());
+        let mut found_fs = BTreeSet::new();
+        let mut found_occ = BTreeSet::new();
+        for w in windows {
+            if w.workspace.starts_with("special:") || w.monitor.is_empty() || !active_ws.contains(w.workspace.as_str())
+            {
+                continue;
+            }
+            found_occ.insert(w.monitor.clone());
+            if w.fullscreen {
+                found_fs.insert(w.monitor);
+            }
+        }
+        let changed = *self.0.fullscreen.borrow() != found_fs
+            || *self.0.occupied.borrow() != found_occ
+            || *self.0.focused_monitor.borrow() != focused_mon;
+        if changed {
+            self.0.fullscreen.replace(found_fs);
+            self.0.occupied.replace(found_occ);
+            self.0.focused_monitor.replace(focused_mon);
             self.0.listeners.notify();
         }
     }
@@ -335,16 +371,19 @@ impl Sight {
 
     fn read_fullscreen(&self, hyprland: &Hyprland) {
         let ask = |request: &str| hyprland.request(request).map_err(|err| err.to_string());
-        let found = ask("j/clients").and_then(|clients| ask("j/monitors").map(|monitors| covered(&clients, &monitors)));
-        let found = match found {
-            Ok(found) => found,
+        let found = ask("j/clients").and_then(|clients| {
+            ask("j/monitors").map(|monitors| (covered(&clients, &monitors), occupied_hypr(&clients, &monitors)))
+        });
+        let (found_fs, found_occ) = match found {
+            Ok(pair) => pair,
             Err(problem) => {
                 log::warn(&format!("cannot read Hyprland's fullscreen windows: {problem}"));
                 return;
             }
         };
-        if *self.0.fullscreen.borrow() != found {
-            self.0.fullscreen.replace(found);
+        if *self.0.fullscreen.borrow() != found_fs || *self.0.occupied.borrow() != found_occ {
+            self.0.fullscreen.replace(found_fs);
+            self.0.occupied.replace(found_occ);
             self.0.listeners.notify();
         }
     }
@@ -375,6 +414,34 @@ pub fn covered(clients: &str, monitors: &str) -> BTreeSet<String> {
                 .into_iter()
                 .flatten()
                 .any(|shown| shown != 0 && fullscreen.contains(&shown))
+        })
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+
+/// Outputs currently showing at least one mapped window on their active workspace (Hyprland fallback).
+#[must_use]
+pub fn occupied_hypr(clients: &str, monitors: &str) -> BTreeSet<String> {
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    let id = |value: &Value, key: &str| value.get(key).and_then(|w| w.get("id")).and_then(Value::as_i64);
+    let clients = parse(clients);
+    let workspaces_with_windows: Vec<i64> = clients
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("mapped").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|c| !c.get("hidden").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(|c| id(c, "workspace"))
+        .collect();
+    parse(monitors)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            [id(m, "activeWorkspace"), id(m, "specialWorkspace")]
+                .into_iter()
+                .flatten()
+                .any(|shown| shown != 0 && workspaces_with_windows.contains(&shown))
         })
         .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect()

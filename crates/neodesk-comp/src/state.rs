@@ -482,6 +482,8 @@ pub struct NeoDeskComp {
     pub cursor_theme: String,
     /// Configured cursor size in pixels.
     pub cursor_size: i64,
+    /// Monotonic counter incremented when live `ReloadConfig` changes cursor preferences.
+    pub cursor_generation: u64,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -626,6 +628,7 @@ impl NeoDeskComp {
             gaps,
             cursor_theme,
             cursor_size,
+            cursor_generation: 0,
             output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
             viewporter_state: ViewporterState::new::<Self>(&display_handle),
             single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
@@ -1529,6 +1532,7 @@ impl NeoDeskComp {
                 }
                 Err(err) => Reply::Error { message: err.to_string() },
             },
+            Request::ReloadConfig => self.reload_config(),
             Request::ConfigureMonitor { config } => match self.configure_monitor(&config) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
@@ -1538,6 +1542,29 @@ impl NeoDeskComp {
                 self.loop_signal.stop();
                 Reply::Ok
             }
+        }
+    }
+
+    /// Live-reload `[compositor]` settings, visual effects, and `shortcuts.toml` without restarting.
+    fn reload_config(&mut self) -> Reply {
+        if let Ok(loaded) = ShortcutSet::load_or_default(&self.shortcuts_path) {
+            self.shortcuts = loaded;
+        }
+        match paths::resolve().ok().map(|dirs| config::load(&dirs.config_file())) {
+            Some(Ok(cfg)) => {
+                self.gaps = crate::layout::Gaps::from_config(&cfg);
+                if self.cursor_theme != cfg.compositor.cursor_theme || self.cursor_size != cfg.compositor.cursor_size {
+                    self.cursor_theme = cfg.compositor.cursor_theme;
+                    self.cursor_size = cfg.compositor.cursor_size;
+                    self.cursor_generation = self.cursor_generation.wrapping_add(1);
+                }
+                self.effects = EffectsState::load_or_default();
+                self.set_game_mode(cfg.compositor.game_mode);
+                self.relayout_workspace();
+                Reply::Ok
+            }
+            Some(Err(err)) => Reply::Error { message: err.to_string() },
+            None => Reply::Ok,
         }
     }
 

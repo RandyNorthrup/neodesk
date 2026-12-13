@@ -43,6 +43,7 @@ use crate::packages;
 use crate::polkit::PolkitAgent;
 use crate::power_menu::actions as power_actions;
 use crate::power_menu::window::PowerMenu;
+use crate::screensaver::ScreenSaver;
 use crate::screenshot::{self, Screenshots};
 use crate::settings::window::{Hooks, Settings};
 use crate::snap::SnapZones;
@@ -176,6 +177,7 @@ struct Surfaces {
     latency: Latency,
     stylesheet: RefCell<Stylesheet>,
     wallpaper: Wallpaper,
+    screensaver: ScreenSaver,
     launcher: Launcher,
     /// The key OSD (None: no session or system bus to reach the services through).
     osd: Option<Osd>,
@@ -330,6 +332,7 @@ impl Shell {
         let colour_picker = ColourPicker::new(dirs, screenshots.clone());
         let wallpaper = Wallpaper::new(cfg.wallpaper.clone(), cfg.appearance.theme.clone(), dirs.home.clone(), display);
         wallpaper.sync();
+        let screensaver = ScreenSaver::new(cfg.screensaver.clone(), &cfg.appearance.theme, display.clone());
         crate::trace::startup("wallpaper made");
         // one connection to Hyprland's events for the launcher's outputs and what the dock's orb can be seen on
         let hyprland = neodesk_services::compositor::Hyprland::of_session("outputs and fullscreen windows are missed");
@@ -361,6 +364,7 @@ impl Shell {
         let sight = neodesk_services::compositor::sight::Sight::follow(hyprland);
         dock.follow_sight(sight.clone());
         wallpaper.follow_sight(sight.clone());
+        screensaver.follow_sight(sight.clone());
         let idle = IdleManager::start(dirs, &sight);
         crate::trace::startup("idle manager started");
         crate::trace::startup_frame(dock.window(), "the dock");
@@ -370,6 +374,7 @@ impl Shell {
             latency,
             stylesheet: RefCell::new(stylesheet),
             wallpaper,
+            screensaver,
             launcher,
             osd,
             notifications,
@@ -545,6 +550,7 @@ impl Surfaces {
             self.dock.set_sheet_radius(look.corner_radius);
         }
         self.wallpaper.set_theme(theme.key.clone());
+        self.screensaver.set_theme(&theme.key);
         self.stylesheet.borrow_mut().set(theme.clone(), look);
         neodesk_services::theming::use_theme(theme.clone());
         self.dock.orb().set_theme(theme);
@@ -582,8 +588,12 @@ impl Surfaces {
         if changed.wallpaper != previous.wallpaper {
             self.wallpaper.update(changed.wallpaper.clone());
         }
+        if changed.screensaver != previous.screensaver {
+            self.screensaver.update(changed.screensaver.clone());
+        }
         if changed.appearance.theme != previous.appearance.theme {
             self.wallpaper.set_theme(changed.appearance.theme.clone());
+            self.screensaver.set_theme(&changed.appearance.theme);
         }
         if changed.screenshots != previous.screenshots
             && let Some(screenshots) = &self.screenshots

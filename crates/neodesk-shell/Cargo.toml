@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+neodesk-compat-core = { path = "../neodesk-compat-core" }
 neodesk-core = { path = "../neodesk-core" }
 neodesk-indexer = { path = "../neodesk-indexer" }
 neodesk-pam = { path = "../neodesk-pam" }
