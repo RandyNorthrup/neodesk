@@ -258,7 +258,7 @@ where
         let Some(win_loc) = state.space.element_location(window) else {
             continue;
         };
-        let mut bbox = window.bbox();
+        let mut bbox = window.bbox_with_popups();
         let geom_loc = window.geometry().loc;
         bbox.loc += win_loc - geom_loc;
         if !out_geo.overlaps(bbox) {
@@ -267,12 +267,13 @@ where
         let Some(surface) = window.wl_surface() else { continue };
         let render_loc: Point<i32, Physical> = (win_loc - geom_loc - out_geo.loc).to_physical_precise_round(scale);
         for (popup, popup_offset) in PopupManager::popups_for_surface(&surface) {
-            let offset: Point<i32, Physical> = (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+            let popup_loc: Point<i32, Physical> =
+                (win_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
             elements.extend(
                 render_elements_from_surface_tree(
                     renderer,
                     popup.wl_surface(),
-                    render_loc + offset,
+                    popup_loc,
                     scale,
                     1.0,
                     Kind::Unspecified,

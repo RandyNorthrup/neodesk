@@ -17,7 +17,9 @@ use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
-use smithay::desktop::{PopupManager, Space, Window, layer_map_for_output};
+use smithay::desktop::{
+    PopupKind, PopupManager, Space, Window, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
+};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
@@ -30,7 +32,7 @@ use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
 use smithay::wayland::alpha_modifier::AlphaModifierState;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorState, TraversalAction, with_states, with_surface_tree_downward,
+    CompositorClientState, CompositorState, TraversalAction, get_parent, with_states, with_surface_tree_downward,
 };
 use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
@@ -53,7 +55,7 @@ use smithay::wayland::selection::wlr_data_control::DataControlState as WlrDataCo
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
-use smithay::wayland::shell::xdg::{XdgShellState, XdgToplevelSurfaceData};
+use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
 use smithay::wayland::text_input::{TextInputManagerState, TextInputSeat};
@@ -100,6 +102,13 @@ pub struct ClientState {
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}
+
+/// Output and anchor rectangle used to constrain an `xdg_popup` within screen bounds.
+struct PopupConstraintContext {
+    output: Output,
+    root_origin: Point<i32, Logical>,
+    bounds: Rectangle<i32, Logical>,
 }
 
 /// Metadata tracked alongside each mapped XDG toplevel window.
@@ -1112,10 +1121,20 @@ impl NeoDeskComp {
     }
 
     /// Preferred fractional scale for `surface`: the scale of the output hosting it (cursor surface under pointer,
-    /// lock surface, layer surface, or mapped window), else the focused output, else the first output.
+    /// lock surface, layer surface, mapped window, or any popup/subsurface thereof), else the focused output, else the
+    /// first output.
     #[must_use]
     pub fn scale_for_surface(&self, surface: &WlSurface) -> f64 {
-        let id = surface.id();
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        if let Some(popup) = self.popups.find_popup(&root)
+            && let Ok(popup_root) = find_popup_root_surface(&popup)
+        {
+            root = popup_root;
+        }
+        let id = root.id();
         if let CursorImageStatus::Surface(cursor) = &self.cursor_status
             && cursor.id() == id
             && let Some(output) = self.output_at_point(self.pointer_location)
@@ -1141,6 +1160,58 @@ impl NeoDeskComp {
         self.focused_output()
             .or_else(|| self.outputs.first().cloned())
             .map_or(1.0, |o| o.current_scale().fractional_scale())
+    }
+
+    /// Resolve the hosting output, global anchor origin (root geometry origin), and constraint bounds for `popup`.
+    fn popup_constraint_context(&self, popup: &PopupKind) -> Option<PopupConstraintContext> {
+        let root = find_popup_root_surface(popup).ok()?;
+        let root_id = root.id();
+        if let Some(managed) = self.windows.iter().find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root_id))
+            && let Some(win_loc) = self.space.element_location(&managed.window)
+            && let Some(output) = self.output_showing(&managed.workspace).or_else(|| self.output_at(win_loc.to_f64()))
+            && let Some(bounds) = self.usable_area_of(&output).or_else(|| self.space.output_geometry(&output))
+        {
+            return Some(PopupConstraintContext { output, root_origin: win_loc, bounds });
+        }
+        for output in &self.outputs {
+            let Some(out_geo) = self.space.output_geometry(output) else {
+                continue;
+            };
+            let map = layer_map_for_output(output);
+            if let Some(layer) = map.layers().find(|l| l.wl_surface().id() == root_id)
+                && let Some(layer_geo) = map.layer_geometry(layer)
+            {
+                return Some(PopupConstraintContext {
+                    output: output.clone(),
+                    root_origin: out_geo.loc + layer_geo.loc,
+                    bounds: out_geo,
+                });
+            }
+        }
+        None
+    }
+
+    /// Constrain `popup` within its host output's bounds (applying `xdg_positioner` flip/slide/resize
+    /// adjustments) and deliver the host output's `wl_output.enter` and fractional scale.
+    pub fn constrain_popup(&self, popup: &PopupSurface, positioner: PositionerState) {
+        let kind = PopupKind::Xdg(popup.clone());
+        let Some(PopupConstraintContext { output, root_origin, bounds }) = self.popup_constraint_context(&kind) else {
+            popup.with_pending_state(|state| {
+                state.geometry = positioner.get_geometry();
+                state.positioner = positioner;
+            });
+            return;
+        };
+        let wl_surface = popup.wl_surface();
+        output.enter(wl_surface);
+        set_tree_fractional_scale(wl_surface, output.current_scale().fractional_scale());
+        let parent_offset = get_popup_toplevel_coords(&kind);
+        let target = Rectangle::new(bounds.loc - root_origin - parent_offset, bounds.size);
+        let constrained = positioner.get_unconstrained_geometry(target);
+        popup.with_pending_state(|state| {
+            state.geometry = constrained;
+            state.positioner = positioner;
+        });
     }
 
     /// Return the enabled output whose logical geometry contains `pos`, if any.
@@ -1184,6 +1255,10 @@ impl NeoDeskComp {
                 layer_map_for_output(output).layers().map(|l| l.wl_surface().clone()).collect();
             for surface in surfaces {
                 set_tree_fractional_scale(&surface, scale);
+                for (popup, _) in PopupManager::popups_for_surface(&surface) {
+                    output.enter(popup.wl_surface());
+                    set_tree_fractional_scale(popup.wl_surface(), scale);
+                }
             }
         }
         for managed in &self.windows {
@@ -1193,7 +1268,12 @@ impl NeoDeskComp {
             if let Some(output) = self.output_showing(&managed.workspace)
                 && let Some(surface) = managed.window.wl_surface()
             {
-                set_tree_fractional_scale(&surface, output.current_scale().fractional_scale());
+                let scale = output.current_scale().fractional_scale();
+                set_tree_fractional_scale(&surface, scale);
+                for (popup, _) in PopupManager::popups_for_surface(&surface) {
+                    output.enter(popup.wl_surface());
+                    set_tree_fractional_scale(popup.wl_surface(), scale);
+                }
             }
         }
         self.sync_cursor_surface_output();
@@ -2249,9 +2329,12 @@ impl NeoDeskComp {
         self.output_workspaces.get(&output.name()).is_some_and(|shown| *shown == managed.workspace)
     }
 
-    /// Topmost managed window under global logical point `pos` belonging to the monitor at `pos`.
+    /// Topmost managed window under global logical point `pos` belonging to the monitor at `pos`,
+    /// returning `(window, render_location)` where `render_location = win_loc - window.geometry().loc`
+    /// (matching Smithay's `Space::element_under` and DRM/capture surface placement).
     ///
-    /// Prevents an oversized window on monitor A from intercepting clicks or focus on monitor B.
+    /// Prevents an oversized window on monitor A from intercepting clicks or focus on monitor B, and
+    /// prevents a tiled CSD window's clipped drop-shadow margin from stealing input from adjacent tiles.
     #[must_use]
     pub fn window_under_on_output(&self, pos: Point<f64, Logical>) -> Option<(Window, Point<i32, Logical>)> {
         let output = self.output_at(pos);
@@ -2264,8 +2347,15 @@ impl NeoDeskComp {
             let Some(win_loc) = self.space.element_location(window) else {
                 continue;
             };
-            if window.surface_under(pos - win_loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL).is_some() {
-                return Some((window.clone(), win_loc));
+            let geo = window.geometry();
+            let is_tiled = self.windows.iter().find(|m| m.window == *window).is_some_and(|m| !m.fullscreen);
+            if is_tiled && geo.size.w > 0 && geo.size.h > 0 && !Rectangle::new(win_loc, geo.size).to_f64().contains(pos)
+            {
+                continue;
+            }
+            let render_loc = win_loc - geo.loc;
+            if window.surface_under(pos - render_loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL).is_some() {
+                return Some((window.clone(), render_loc));
             }
         }
         None

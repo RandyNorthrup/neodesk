@@ -289,21 +289,16 @@ fn push_window_elements<'a>(
     let geo = window.geometry();
     let render_loc: smithay::utils::Point<i32, Physical> =
         (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
-    // Popups (menus, tooltips) above the window and never clipped.
+    // Popups (menus, tooltips) above the window and never clipped. `popup_offset` from Smithay's
+    // `PopupManager::popups_for_surface` is relative to the parent window's geometry origin (`win_loc`),
+    // NOT `win_loc - geo.loc` (matching `Window::render_elements` and `Window::surface_under`).
     for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(&surface) {
-        let offset: smithay::utils::Point<i32, Physical> =
-            (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
+        let popup_loc: smithay::utils::Point<i32, Physical> =
+            (win_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
         out.extend(
-            render_elements_from_surface_tree(
-                renderer,
-                popup.wl_surface(),
-                render_loc + offset,
-                scale,
-                1.0,
-                Kind::Unspecified,
-            )
-            .into_iter()
-            .map(DrmElement::Surface),
+            render_elements_from_surface_tree(renderer, popup.wl_surface(), popup_loc, scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(DrmElement::Surface),
         );
     }
     let surfaces = render_elements_from_surface_tree(renderer, &surface, render_loc, scale, 1.0, Kind::Unspecified);
@@ -442,7 +437,7 @@ fn build_output_elements<'a>(
         let Some(win_loc) = state.space.element_location(window) else {
             continue;
         };
-        let mut bbox = window.bbox();
+        let mut bbox = window.bbox_with_popups();
         let geom_loc = window.geometry().loc;
         bbox.loc += win_loc - geom_loc;
         if !out_geo.overlaps(bbox) {

@@ -540,15 +540,15 @@ pub(crate) fn clamp_pointer(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Po
     Point::from((pos.x.clamp(min_x, (max_x - 1.0).max(min_x)), pos.y.clamp(min_y, (max_y - 1.0).max(min_y))))
 }
 
-/// Hit-test active `xdg_popup`s attached to `root` (topmost popup first), matching the exact logical
-/// offset formula used during DRM/headless rendering.
+/// Hit-test active `xdg_popup`s attached to `root` (topmost child popup first), matching the exact
+/// logical offset formula used during DRM/headless rendering (`PopupManager::popups_for_surface`
+/// already yields child submenus before their parent popups).
 pub(crate) fn popup_surface_under(
     root: &WlSurface,
     root_origin: Point<i32, Logical>,
     pos: Point<f64, Logical>,
 ) -> Option<(WlSurface, Point<f64, Logical>)> {
-    let popups: Vec<_> = PopupManager::popups_for_surface(root).collect();
-    for (popup, popup_offset) in popups.into_iter().rev() {
+    for (popup, popup_offset) in PopupManager::popups_for_surface(root) {
         let popup_origin = root_origin + popup_offset - popup.geometry().loc;
         if let Some((surf, surf_loc)) =
             under_from_surface_tree(popup.wl_surface(), pos - popup_origin.to_f64(), (0, 0), WindowSurfaceType::ALL)
@@ -578,8 +578,9 @@ pub(crate) fn window_popup_under_on_output(
         let Some(root) = window.wl_surface() else {
             continue;
         };
-        let root_origin = win_loc - window.geometry().loc;
-        if let Some((surf, surf_origin)) = popup_surface_under(&root, root_origin, pos) {
+        // `popup_offset` from `PopupManager::popups_for_surface` is relative to the parent window's
+        // window-geometry origin (`win_loc`), NOT its unclipped surface origin (`win_loc - geo.loc`).
+        if let Some((surf, surf_origin)) = popup_surface_under(&root, win_loc, pos) {
             let addr = state.windows.iter().find(|m| m.window == *window).map(|m| m.address.clone());
             return Some((surf, surf_origin, addr));
         }
@@ -826,7 +827,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 .and_then(|o| state.space.output_geometry(o))
                 .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
             let prev_output = state.output_at_point(state.pointer_location);
-            let pos = clamp_pointer(state, event.position_transformed(output_geo.size));
+            let pos = clamp_pointer(state, event.position_transformed(output_geo.size) + output_geo.loc.to_f64());
             state.pointer_location = pos;
             if state.output_at_point(pos) != prev_output {
                 state.sync_cursor_surface_output();
@@ -856,6 +857,10 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             if bstate == ButtonState::Pressed {
                 let pos = state.pointer_location;
                 focus_at(state, pos);
+                let under = surface_under(state, pos);
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
+                }
                 let super_held = state.seat.get_keyboard().is_some_and(|k| k.modifier_state().logo);
                 if super_held
                     && !state.is_locked()

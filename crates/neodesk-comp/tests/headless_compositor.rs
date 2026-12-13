@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use neodesk_core::compositor::neodesk::{Event, NeoDeskComp, Reply, Request};
 use neodesk_core::compositor::{Backend, Mode, MonitorConfig};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -41,11 +42,14 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
+};
+use wayland_protocols_wlr::virtual_pointer::v1::client::{
+    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1, zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -2873,6 +2877,445 @@ fn fixed_size_dialogs_and_tiny_helper_windows_preserve_geometry() -> TestResult 
     q_main.roundtrip(&mut pm)?;
     assert_eq!(pm.last_configure_size, size_before_tiny, "1x1 helper window must not shrink tiled windows");
 
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[derive(Default)]
+struct PointerCoordClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
+    vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
+    last_pointer_surface: Option<wayland_client::backend::ObjectId>,
+    last_pointer_coords: Option<(f64, f64)>,
+    popup_configures: Vec<(wayland_client::backend::ObjectId, i32, i32, i32, i32)>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for PointerCoordClient {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
+                "wl_seat" => {
+                    let seat: wl_seat::WlSeat = registry.bind(name, version.min(7), qh, ());
+                    state.pointer = Some(seat.get_pointer(qh, ()));
+                    state.seat = Some(seat);
+                }
+                "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
+                "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_region::WlRegion, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_region::WlRegion,
+        _: wl_region::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_shm::WlShm, ()> for PointerCoordClient {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_surface::WlSurface, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for PointerCoordClient {
+    fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_pointer::WlPointer, ()> for PointerCoordClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
+                state.last_pointer_surface = Some(surface.id());
+                state.last_pointer_coords = Some((surface_x, surface_y));
+            }
+            wl_pointer::Event::Leave { .. } => {
+                state.last_pointer_surface = None;
+                state.last_pointer_coords = None;
+            }
+            wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+                state.last_pointer_coords = Some((surface_x, surface_y));
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial);
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        s: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            s.ack_configure(serial);
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        _: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<xdg_positioner::XdgPositioner, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_positioner::XdgPositioner,
+        _: xdg_positioner::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<xdg_popup::XdgPopup, ()> for PointerCoordClient {
+    fn event(
+        state: &mut Self,
+        popup: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_popup::Event::Configure { x, y, width, height } = event {
+            state.popup_configures.push((popup.id(), x, y, width, height));
+        }
+    }
+}
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrVirtualPointerV1, ()> for PointerCoordClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn csd_pointer_and_popup_coordinates_are_pixel_exact_at_hidpi() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-csd-coords";
+
+    // Match the 2560x1600@2 Retina primary panel (1280x800 logical space).
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        wayland_name,
+        "2",
+        &["--width", "2560", "--height", "1600"],
+    )?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(&socket_path)?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<PointerCoordClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut app = PointerCoordClient::default();
+    queue.roundtrip(&mut app)?;
+
+    let compositor = app.compositor.clone().ok_or("missing wl_compositor")?;
+    let shm = app.shm.clone().ok_or("missing wl_shm")?;
+    let xdg_wm = app.xdg_wm_base.clone().ok_or("missing xdg_wm_base")?;
+    let vptr =
+        app.vptr_mgr.as_ref().ok_or("missing zwlr_virtual_pointer_manager_v1")?.create_virtual_pointer(None, &qh, ());
+
+    let make_solid_buf =
+        |w: i32,
+         h: i32,
+         bgra: [u8; 4]|
+         -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+            let mut bytes = Vec::with_capacity(usize::try_from(w * h * 4)?);
+            for _ in 0..(w * h) {
+                bytes.extend_from_slice(&bgra);
+            }
+            let file = tempfile::NamedTempFile::new()?;
+            file.as_file().set_len(u64::try_from(bytes.len())?)?;
+            file.as_file().write_all_at(&bytes, 0)?;
+            let pool = shm.create_pool(std::os::fd::AsFd::as_fd(file.as_file()), i32::try_from(bytes.len())?, &qh, ());
+            let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+            Ok((file, pool, buf))
+        };
+
+    // 1. Main CSD window matching GTK 4's neodesk-explorer: 20px CSD shadow margin on all sides +
+    //    wider 12px invisible resize-handle input region (8..W-8).
+    let (win_w, win_h, csd) = (1268_i32, 788_i32, 20_i32);
+    let main_surf = compositor.create_surface(&qh, ());
+    let main_xdg = xdg_wm.get_xdg_surface(&main_surf, &qh, ());
+    let main_top = main_xdg.get_toplevel(&qh, ());
+    main_top.set_app_id("org.neodesk.CsdPointerTest".to_owned());
+    main_top.set_title("CSD Pointer Test".to_owned());
+    main_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    let (_f_main, _p_main, b_main) = make_solid_buf(win_w + 2 * csd, win_h + 2 * csd, [240, 40, 20, 255])?;
+    main_xdg.set_window_geometry(csd, csd, win_w, win_h);
+    let input_region = compositor.create_region(&qh, ());
+    input_region.add(8, 8, win_w + 24, win_h + 24);
+    main_surf.set_input_region(Some(&input_region));
+    input_region.destroy();
+    main_surf.attach(Some(&b_main), 0, 0);
+    main_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    let (wx, wy, _, _) = frame_of(&client, "CSD Pointer Test")?;
+    assert!(wx > 0 && wy > 0, "expected tiled gap margin, got ({wx}, {wy})");
+
+    let move_abs =
+        |x: i32, y: i32, queue: &mut EventQueue<PointerCoordClient>, app: &mut PointerCoordClient| -> TestResult {
+            vptr.motion_absolute(10, u32::try_from(x)?, u32::try_from(y)?, 1280, 800);
+            vptr.frame();
+            queue.roundtrip(app)?;
+            Ok(())
+        };
+
+    // Main window hit-test: logical (wx + 50, wy + 70) MUST reach surface-local (50 + 20, 70 + 20) = (70, 90).
+    move_abs(wx + 50, wy + 70, &mut queue, &mut app)?;
+    assert_eq!(app.last_pointer_surface.as_ref(), Some(&main_surf.id()), "pointer must hit main CSD surface");
+    let (sx, sy) = app.last_pointer_coords.ok_or("missing main pointer coords")?;
+    assert!((sx - 70.0).abs() < 0.01 && (sy - 90.0).abs() < 0.01, "expected (70, 90), got ({sx}, {sy})");
+
+    // Tiled CSD shadow isolation: logical (wx - 3, wy + 70) sits inside GTK's invisible resize-handle
+    // margin outside the clipped tile rectangle and MUST NOT steal pointer focus.
+    move_abs(wx - 3, wy + 70, &mut queue, &mut app)?;
+    assert_ne!(
+        app.last_pointer_surface.as_ref(),
+        Some(&main_surf.id()),
+        "tiled window's clipped CSD shadow margin must not capture pointer outside its tile"
+    );
+
+    // 2. Context-menu xdg_popup anchored at (100, 80) relative to window geometry (win_loc),
+    //    with its own (8, 6) CSD shadow offset and solid green pixels.
+    let (anchor_x, anchor_y) = (100_i32, 80_i32);
+    let (pop_w, pop_h) = (160_i32, 120_i32);
+    let (inset_x, inset_y) = (8_i32, 6_i32);
+    let pos = xdg_wm.create_positioner(&qh, ());
+    pos.set_size(pop_w, pop_h);
+    pos.set_anchor_rect(anchor_x, anchor_y, 1, 1);
+    pos.set_anchor(xdg_positioner::Anchor::TopLeft);
+    pos.set_gravity(xdg_positioner::Gravity::BottomRight);
+    let pop_surf = compositor.create_surface(&qh, ());
+    let pop_xdg = xdg_wm.get_xdg_surface(&pop_surf, &qh, ());
+    let pop = pop_xdg.get_popup(Some(&main_xdg), &pos, &qh, ());
+    pop_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    let (_f_pop, _p_pop, b_pop) = make_solid_buf(pop_w + 2 * inset_x, pop_h + 2 * inset_y, [20, 230, 30, 255])?;
+    pop_xdg.set_window_geometry(inset_x, inset_y, pop_w, pop_h);
+    pop_surf.attach(Some(&b_pop), 0, 0);
+    pop_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    // Move pointer into popup at logical (wx + 100 + 30, wy + 80 + 25).
+    // Must hit pop_surf at popup-surface-local (30 + 8, 25 + 6) = (38, 31) with 0 px error!
+    move_abs(wx + anchor_x + 30, wy + anchor_y + 25, &mut queue, &mut app)?;
+    assert_eq!(app.last_pointer_surface.as_ref(), Some(&pop_surf.id()), "pointer must hit xdg_popup");
+    let (px, py) = app.last_pointer_coords.ok_or("missing popup pointer coords")?;
+    assert!((px - 38.0).abs() < 0.01 && (py - 31.0).abs() < 0.01, "expected popup (38, 31), got ({px}, {py})");
+
+    // Verify rendered pixels via 2x HiDPI screencopy match the exact same logical coordinates!
+    thread::sleep(Duration::from_millis(60));
+    let shot = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+    assert_eq!((shot.width, shot.height), (2560, 1600));
+    let px_at = |lx: i32, ly: i32| -> [u8; 4] {
+        let x = usize::try_from(lx * 2).expect("x");
+        let y = usize::try_from(ly * 2).expect("y");
+        let idx = (y * usize::try_from(shot.width).expect("w") + x) * 4;
+        [shot.pixels[idx], shot.pixels[idx + 1], shot.pixels[idx + 2], shot.pixels[idx + 3]]
+    };
+    let inside_popup = px_at(wx + anchor_x + 30, wy + anchor_y + 25);
+    assert!(
+        inside_popup[1] > 200 && inside_popup[0] < 60,
+        "rendered popup pixel at exact hitbox coord must be green, got {inside_popup:?}"
+    );
+    let left_of_popup = px_at(wx + anchor_x - 10, wy + anchor_y + 25);
+    assert!(
+        left_of_popup[0] > 200 && left_of_popup[1] < 80,
+        "10px left of popup anchor must still show blue main window (popup not shifted by -20px CSD offset), got {left_of_popup:?}"
+    );
+
+    // 3. Nested submenu overlapping parent popup by 4px (like neodesk-explorer's `Compress >` submenu).
+    let sub_positioner = xdg_wm.create_positioner(&qh, ());
+    sub_positioner.set_size(100, 80);
+    sub_positioner.set_anchor_rect(pop_w - 4, 20, 1, 1);
+    sub_positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+    sub_positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+    let sub_surf = compositor.create_surface(&qh, ());
+    let sub_xdg = xdg_wm.get_xdg_surface(&sub_surf, &qh, ());
+    let sub_menu = sub_xdg.get_popup(Some(&pop_xdg), &sub_positioner, &qh, ());
+    sub_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    let (_f_sub, _p_sub, b_sub) = make_solid_buf(100, 80, [30, 40, 240, 255])?;
+    sub_xdg.set_window_geometry(0, 0, 100, 80);
+    sub_surf.attach(Some(&b_sub), 0, 0);
+    sub_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    // Pointer inside the 4px overlap zone MUST hit child submenu, NOT parent popup!
+    move_abs(wx + anchor_x + pop_w - 2, wy + anchor_y + 35, &mut queue, &mut app)?;
+    assert_eq!(
+        app.last_pointer_surface.as_ref(),
+        Some(&sub_surf.id()),
+        "nested submenu must win hit-test over overlapping parent popup"
+    );
+    let (mx, my) = app.last_pointer_coords.ok_or("missing submenu coords")?;
+    assert!((mx - 2.0).abs() < 0.01 && (my - 15.0).abs() < 0.01, "expected submenu (2, 15), got ({mx}, {my})");
+
+    sub_menu.destroy();
+    sub_xdg.destroy();
+    sub_surf.destroy();
+    pop.destroy();
+    pop_xdg.destroy();
+    pop_surf.destroy();
+    queue.roundtrip(&mut app)?;
+
+    // 4. Popup anchored near bottom-right corner must be constrained inside output bounds.
+    let edge_positioner = xdg_wm.create_positioner(&qh, ());
+    edge_positioner.set_size(200, 200);
+    edge_positioner.set_anchor_rect(1220, 740, 1, 1);
+    edge_positioner.set_anchor(xdg_positioner::Anchor::TopLeft);
+    edge_positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+    edge_positioner.set_constraint_adjustment(
+        xdg_positioner::ConstraintAdjustment::FlipX
+            | xdg_positioner::ConstraintAdjustment::FlipY
+            | xdg_positioner::ConstraintAdjustment::SlideX
+            | xdg_positioner::ConstraintAdjustment::SlideY,
+    );
+    let edge_surf = compositor.create_surface(&qh, ());
+    let edge_xdg = xdg_wm.get_xdg_surface(&edge_surf, &qh, ());
+    let edge_menu = edge_xdg.get_popup(Some(&main_xdg), &edge_positioner, &qh, ());
+    edge_surf.commit();
+    queue.roundtrip(&mut app)?;
+
+    let (ex, ey, ew, eh) = app
+        .popup_configures
+        .iter()
+        .rev()
+        .find(|(id, ..)| *id == edge_menu.id())
+        .map(|(_, x, y, w, h)| (*x, *y, *w, *h))
+        .ok_or("missing constrained edge popup configure")?;
+    assert!(wx + ex >= 0 && wx + ex + ew <= 1280, "edge popup X ({wx}+{ex}, w={ew}) must stay inside 0..1280");
+    assert!(wy + ey >= 0 && wy + ey + eh <= 800, "edge popup Y ({wy}+{ey}, h={eh}) must stay inside 0..800");
+
+    edge_menu.destroy();
+    edge_xdg.destroy();
+    edge_surf.destroy();
+    pos.destroy();
+    sub_positioner.destroy();
+    edge_positioner.destroy();
+    vptr.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

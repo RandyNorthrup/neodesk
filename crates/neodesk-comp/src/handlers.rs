@@ -218,17 +218,17 @@ impl XdgShellHandler for NeoDeskComp {
         self.register_window(window);
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
-        let _ = self.popups.track_popup(PopupKind::Xdg(surface));
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        if surface.get_parent_surface().is_some() {
+            self.constrain_popup(&surface, positioner);
+            let _ = self.popups.track_popup(PopupKind::Xdg(surface));
+        }
     }
 
     fn grab(&mut self, _surface: PopupSurface, _seat: WlSeat, _serial: Serial) {}
 
     fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
-        surface.with_pending_state(|state| {
-            state.geometry = positioner.get_geometry();
-            state.positioner = positioner;
-        });
+        self.constrain_popup(&surface, positioner);
         surface.send_repositioned(token);
     }
 
@@ -394,6 +394,8 @@ impl WlrLayerShellHandler for NeoDeskComp {
     }
 
     fn new_popup(&mut self, _parent: LayerSurface, popup: PopupSurface) {
+        let positioner = popup.with_pending_state(|state| state.positioner);
+        self.constrain_popup(&popup, positioner);
         let _ = self.popups.track_popup(PopupKind::Xdg(popup));
     }
 
