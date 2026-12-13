@@ -56,7 +56,7 @@ use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
-use smithay::wayland::text_input::TextInputManagerState;
+use smithay::wayland::text_input::{TextInputManagerState, TextInputSeat};
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
@@ -262,6 +262,8 @@ pub struct OutputMeta {
     pub custom_position: Option<Point<i32, Logical>>,
     /// Output connector this monitor mirrors, if any.
     pub mirror_of: Option<String>,
+    /// User-configured scale saved while this output temporarily adopts an aspect-fit mirror scale.
+    pub independent_scale: Option<f64>,
     /// Whether the user explicitly marked this monitor as the primary (main) display.
     pub preferred_primary: bool,
 }
@@ -357,10 +359,18 @@ fn output_mode_from_mode(mode: Mode) -> Option<OutputMode> {
 }
 
 /// Create the primary seat (`seat-0`) with keyboard, pointer and touch capabilities.
-fn init_seat(display_handle: &DisplayHandle) -> (SeatState<NeoDeskComp>, Seat<NeoDeskComp>) {
+fn init_seat(
+    display_handle: &DisplayHandle,
+    prefs: &crate::input_prefs::InputPreferences,
+) -> (SeatState<NeoDeskComp>, Seat<NeoDeskComp>) {
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(display_handle, "seat-0");
-    let _ = seat.add_keyboard(smithay::input::keyboard::XkbConfig::default(), 200, 25);
+    let xkb = smithay::input::keyboard::XkbConfig {
+        layout: &prefs.kb_layout,
+        options: (!prefs.kb_options.is_empty()).then(|| prefs.kb_options.clone()),
+        ..Default::default()
+    };
+    let _ = seat.add_keyboard(xkb, prefs.repeat_delay, prefs.repeat_rate);
     seat.add_pointer();
     seat.add_touch();
     (seat_state, seat)
@@ -395,6 +405,7 @@ pub(crate) fn set_tree_fractional_scale(root: &WlSurface, scale: f64) {
 }
 
 /// Complete live state of `neodesk-comp`.
+#[allow(clippy::struct_excessive_bools)] // top-level compositor state flags
 pub struct NeoDeskComp {
     /// Wayland display handle.
     pub display_handle: DisplayHandle,
@@ -484,6 +495,10 @@ pub struct NeoDeskComp {
     pub cursor_size: i64,
     /// Monotonic counter incremented when live `ReloadConfig` changes cursor preferences.
     pub cursor_generation: u64,
+    /// Live pointer, touchpad, and keyboard preferences loaded from Settings.
+    pub input_prefs: crate::input_prefs::InputPreferences,
+    /// Monotonic counter incremented whenever live `ReloadConfig` updates [`Self::input_prefs`].
+    pub input_generation: u64,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -525,6 +540,14 @@ pub struct NeoDeskComp {
     pub touch_devices: HashMap<String, crate::touch::TouchDevice>,
     /// The touch slots (fingers) currently down.
     pub touch_slots: HashSet<smithay::backend::input::TouchSlot>,
+    /// Recogniser for touchscreen edge swipes, 3-finger swipes, 2-finger pinch, and long-press right-click.
+    pub touch_gestures: crate::touch::TouchGestureTracker,
+    /// Active 3-finger touchpad swipe accumulator `(fingers, dx, dy)`.
+    pub touchpad_swipe: Option<(u32, f64, f64)>,
+    /// True when the most recent user input came from a touchscreen (gates automatic touch OSK show).
+    pub last_input_was_touch: bool,
+    /// True while `neodesk-comp` automatically raised the On-Screen Keyboard for a touch text-input.
+    pub osk_auto_shown: bool,
     /// Next numeric window ID.
     next_window_id: u64,
     /// Next focus rank counter.
@@ -564,6 +587,7 @@ pub struct NeoDeskComp {
 impl NeoDeskComp {
     /// Initialise a fresh compositor instance with all core Wayland protocols registered.
     #[must_use]
+    #[allow(clippy::too_many_lines)] // full protocol registration struct initializer
     pub fn new(
         display_handle: DisplayHandle,
         loop_handle: LoopHandle<'static, Self>,
@@ -578,7 +602,8 @@ impl NeoDeskComp {
         let wlr_data_control_state =
             WlrDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
 
-        let (seat_state, seat) = init_seat(&display_handle);
+        let input_prefs = crate::input_prefs::InputPreferences::load_or_default();
+        let (seat_state, seat) = init_seat(&display_handle, &input_prefs);
 
         let shortcuts_path = paths::resolve()
             .map_or_else(|_| PathBuf::from(neodesk_core::shortcuts::FILE_NAME), |dirs| ShortcutSet::path(&dirs));
@@ -629,6 +654,8 @@ impl NeoDeskComp {
             cursor_theme,
             cursor_size,
             cursor_generation: 0,
+            input_prefs,
+            input_generation: 0,
             output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
             viewporter_state: ViewporterState::new::<Self>(&display_handle),
             single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
@@ -655,6 +682,10 @@ impl NeoDeskComp {
             focused_output_name: None,
             touch_devices: HashMap::new(),
             touch_slots: HashSet::new(),
+            touch_gestures: crate::touch::TouchGestureTracker::default(),
+            touchpad_swipe: None,
+            last_input_was_touch: false,
+            osk_auto_shown: false,
             next_window_id: 1,
             next_focus_rank: 1,
             lock_status: SessionLockState::Unlocked,
@@ -750,6 +781,7 @@ impl NeoDeskComp {
             strict_modes: false,
             custom_position: None,
             mirror_of: None,
+            independent_scale: None,
             preferred_primary: false,
         };
         self.register_output_with_meta(output, meta);
@@ -773,11 +805,24 @@ impl NeoDeskComp {
             }
         }
 
+        let is_mirrored = meta.mirror_of.as_deref().is_some_and(|src| {
+            src != name && self.outputs.iter().any(|o| o.name() == src) && self.resolve_mirror_root(src, &name).is_ok()
+        });
+        if is_mirrored
+            && let Some(src) = meta.mirror_of.as_deref()
+            && let Ok(root) = self.resolve_mirror_root(src, &name)
+        {
+            meta.mirror_of = Some(root);
+            meta.preferred_primary = false;
+        } else {
+            meta.mirror_of = None;
+        }
+
         let was_empty = self.outputs.is_empty();
         self.output_meta.insert(name.clone(), meta);
         let global = output.create_global::<Self>(&self.display_handle);
         self.output_globals.insert(name.clone(), global);
-        self.protocols.output_power_on.insert(name, true);
+        self.protocols.output_power_on.insert(name.clone(), true);
         self.outputs.push(output.clone());
         self.relayout_outputs();
         if was_empty && let Some(geo) = self.space.output_geometry(output) {
@@ -786,7 +831,9 @@ impl NeoDeskComp {
                 f64::from(geo.loc.y) + f64::from(geo.size.h) * 0.5,
             ));
         }
-        self.output_joined(&output.name());
+        if !is_mirrored {
+            self.output_joined(&name);
+        }
         self.sync_output_scales();
         self.protocols.notify_outputs_changed(&self.outputs);
         self.needs_redraw = true;
@@ -830,6 +877,87 @@ impl NeoDeskComp {
         if let Some(primary) = cfg.primary {
             meta.preferred_primary = primary;
         }
+        if let Some(mirror) = cfg.mirror_of.as_ref().filter(|m| !m.is_empty()) {
+            meta.mirror_of = Some(mirror.clone());
+        }
+    }
+
+    /// Whether active output `name` currently mirrors another display.
+    #[must_use]
+    pub fn is_mirrored(&self, name: &str) -> bool {
+        self.output_meta.get(name).and_then(|m| m.mirror_of.as_ref()).is_some()
+    }
+
+    /// Return the active source [`Output`] that `name` mirrors, if any.
+    #[must_use]
+    pub fn mirror_source_output(&self, name: &str) -> Option<Output> {
+        let src_name = self.output_meta.get(name)?.mirror_of.as_deref()?;
+        self.outputs.iter().find(|o| o.name() == src_name).cloned()
+    }
+
+    /// Resolve `(source_output, logical_geometry, render_scale)` for `output`:
+    /// - Independent output: `(output, space_geometry, output.current_scale())`.
+    /// - Mirrored output: `(mirror_source, source_geometry, fit_scale)` uniformly scaled to fit `output`'s physical mode.
+    #[must_use]
+    pub fn render_target_for_output(&self, output: &Output) -> (Output, Rectangle<i32, Logical>, f64) {
+        if let Some(src) = self.mirror_source_output(&output.name())
+            && let Some(src_geo) = self.space.output_geometry(&src)
+        {
+            let phys = output.current_mode().map_or_else(
+                || Size::from(FALLBACK_OUTPUT_SIZE),
+                |m| output.current_transform().transform_size(m.size),
+            );
+            let sx = f64::from(phys.w.max(1)) / f64::from(src_geo.size.w.max(1));
+            let sy = f64::from(phys.h.max(1)) / f64::from(src_geo.size.h.max(1));
+            return (src, src_geo, sx.min(sy).max(0.25));
+        }
+        let scale = output.current_scale().fractional_scale();
+        let geo =
+            self.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+        (output.clone(), geo, scale)
+    }
+
+    /// Resolve a requested mirror target `target` for output `for_output` down to its root non-mirrored active
+    /// source, rejecting self-mirroring, disabled/unknown targets, and cycles.
+    fn resolve_mirror_root(&self, target: &str, for_output: &str) -> Result<String, String> {
+        if target == for_output {
+            return Err(format!("{for_output} cannot mirror itself"));
+        }
+        let mut current = target.to_owned();
+        let mut visited: HashSet<String> = HashSet::new();
+        visited.insert(for_output.to_owned());
+        for _ in 0..16 {
+            if !self.outputs.iter().any(|o| o.name() == current) {
+                if self.disabled_outputs.contains_key(&current) {
+                    return Err(format!("mirror source '{current}' is disabled"));
+                }
+                return Err(format!("unknown mirror source '{current}'"));
+            }
+            if !visited.insert(current.clone()) {
+                return Err(format!("circular display mirroring involving '{current}' is not allowed"));
+            }
+            match self.output_meta.get(&current).and_then(|m| m.mirror_of.as_deref()) {
+                Some(parent) => parent.clone_into(&mut current),
+                None => return Ok(current),
+            }
+        }
+        Err("mirror chain is too deep or cyclic".to_owned())
+    }
+
+    /// Promote any active output that was mirroring `source` back to an independent workspace display.
+    fn promote_mirrors_of(&mut self, source: &str) {
+        let promoted: Vec<String> = self
+            .outputs
+            .iter()
+            .map(Output::name)
+            .filter(|n| self.output_meta.get(n).and_then(|m| m.mirror_of.as_deref()) == Some(source))
+            .collect();
+        for mirror_name in promoted {
+            if let Some(meta) = self.output_meta.get_mut(&mirror_name) {
+                meta.mirror_of = None;
+            }
+            self.output_joined(&mirror_name);
+        }
     }
 
     /// Withdraw an active output from Wayland (`wl_output` global, layer surfaces, space, workspace ownership) and
@@ -861,6 +989,7 @@ impl NeoDeskComp {
         self.space.unmap_output(&output);
         self.lock_surfaces.remove(name);
         self.output_left(name);
+        self.promote_mirrors_of(name);
         self.relayout_outputs();
         self.protocols.notify_outputs_changed(&self.outputs);
         self.relayout_workspace();
@@ -877,13 +1006,19 @@ impl NeoDeskComp {
         detached || was_disabled
     }
 
-    /// Lay out all active outputs in logical space: outputs with an explicit position keep it; outputs without one
-    /// flow left-to-right without overlapping already-placed outputs.
+    /// Lay out all active independent outputs in logical space: outputs with an explicit position keep it; outputs
+    /// without one flow left-to-right without overlapping already-placed outputs. Mirrored outputs stay unmapped from
+    /// logical desktop space and track their source output's origin so pointer coordinates never drift into duplicates.
     pub fn relayout_outputs(&mut self) {
         let mut placed: Vec<Rectangle<i32, Logical>> = Vec::new();
         for output in &self.outputs {
+            let name = output.name();
+            if self.is_mirrored(&name) {
+                self.space.unmap_output(output);
+                continue;
+            }
             let size = logical_output_size(output);
-            if let Some(pos) = self.output_meta.get(&output.name()).and_then(|m| m.custom_position) {
+            if let Some(pos) = self.output_meta.get(&name).and_then(|m| m.custom_position) {
                 output.change_current_state(None, None, None, Some(pos));
                 self.space.map_output(output, pos);
                 placed.push(Rectangle::new(pos, size));
@@ -891,7 +1026,16 @@ impl NeoDeskComp {
         }
         let mut cursor_x = 0_i32;
         for output in &self.outputs {
-            if self.output_meta.get(&output.name()).and_then(|m| m.custom_position).is_some() {
+            let name = output.name();
+            if !self.is_mirrored(&name)
+                && let Some(saved) = self.output_meta.get_mut(&name).and_then(|m| m.independent_scale.take())
+            {
+                output.change_current_state(None, None, Some(Scale::Fractional(saved)), None);
+            }
+        }
+        for output in &self.outputs {
+            let name = output.name();
+            if self.is_mirrored(&name) || self.output_meta.get(&name).and_then(|m| m.custom_position).is_some() {
                 continue;
             }
             let size = logical_output_size(output);
@@ -908,6 +1052,23 @@ impl NeoDeskComp {
             self.space.map_output(output, pos);
             placed.push(Rectangle::new(pos, size));
             cursor_x = cursor_x.saturating_add(size.w);
+        }
+        for output in &self.outputs {
+            let name = output.name();
+            if let Some(src) = self.mirror_source_output(&name) {
+                if let Some(meta) = self.output_meta.get_mut(&name)
+                    && meta.independent_scale.is_none()
+                {
+                    meta.independent_scale = Some(output.current_scale().fractional_scale());
+                }
+                let (_, _, fit_scale) = self.render_target_for_output(output);
+                output.change_current_state(
+                    None,
+                    None,
+                    Some(Scale::Fractional(fit_scale)),
+                    Some(src.current_location()),
+                );
+            }
         }
     }
 
@@ -1007,6 +1168,7 @@ impl NeoDeskComp {
         let candidates: Vec<PrimaryCandidate> = self
             .outputs
             .iter()
+            .filter(|output| !self.is_mirrored(&output.name()))
             .map(|output| {
                 let name = output.name();
                 let mode =
@@ -1025,20 +1187,22 @@ impl NeoDeskComp {
         choose_primary_monitor(&candidates)
     }
 
-    fn validate_monitor_request(&self, cfg: &MonitorConfig) -> Result<(bool, bool), String> {
+    fn validate_monitor_request(&self, cfg: &MonitorConfig) -> Result<(bool, bool, Option<String>), String> {
         validate_monitor_config(cfg)?;
         let is_active = self.outputs.iter().any(|o| o.name() == cfg.name);
         let is_disabled = self.disabled_outputs.contains_key(&cfg.name);
         if !is_active && !is_disabled {
             return Err(format!("unknown monitor '{}'", cfg.name));
         }
-        if let Some(target) = &cfg.mirror_of {
-            let known_target =
-                self.outputs.iter().any(|o| o.name() == *target) || self.disabled_outputs.contains_key(target);
-            if !known_target {
-                return Err(format!("unknown mirror source '{target}'"));
+        let mut resolved_mirror: Option<String> = None;
+        if let Some(target) = cfg.mirror_of.as_deref().filter(|t| !t.is_empty()) {
+            let root = self.resolve_mirror_root(target, &cfg.name)?;
+            let remaining_independent =
+                self.outputs.iter().filter(|o| o.name() != cfg.name && !self.is_mirrored(&o.name())).count();
+            if remaining_independent == 0 {
+                return Err("at least one display must remain independent".to_owned());
             }
-            return Err("display mirroring is not yet supported by neodesk-comp".to_owned());
+            resolved_mirror = Some(root);
         }
         if let Some(wanted_mode) = cfg.mode {
             let strict_missing = self.output_meta.get(&cfg.name).is_some_and(|meta| {
@@ -1062,15 +1226,16 @@ impl NeoDeskComp {
         {
             return Err(format!("position {x}x{y} is out of range"));
         }
-        Ok((is_active, is_disabled))
+        Ok((is_active, is_disabled, resolved_mirror))
     }
 
     /// Apply a [`MonitorConfig`] to one connected output and persist it to `$XDG_STATE_HOME/neodesk/monitors.json`.
     ///
     /// # Errors
     /// Unknown monitor, invalid or unsupported values, refusing to turn off the last screen, or persistence failure.
+    #[allow(clippy::too_many_lines)] // atomic validation, disable/enable/mirror transitions, and persistence
     pub fn configure_monitor(&mut self, cfg: &MonitorConfig) -> Result<(), String> {
-        let (is_active, is_disabled) = self.validate_monitor_request(cfg)?;
+        let (is_active, is_disabled, resolved_mirror) = self.validate_monitor_request(cfg)?;
 
         if !cfg.enabled {
             if is_active {
@@ -1085,11 +1250,18 @@ impl NeoDeskComp {
             }
             if let Some(meta) = self.output_meta.get_mut(&cfg.name) {
                 meta.preferred_primary = false;
+                meta.mirror_of = None;
+                if let Some(saved) = meta.independent_scale.take()
+                    && let Some(disabled) = self.disabled_outputs.get(&cfg.name)
+                {
+                    disabled.output.change_current_state(None, None, Some(Scale::Fractional(saved)), None);
+                }
             }
             self.persist_monitor(&cfg.name, false)?;
             return Ok(());
         }
 
+        let was_mirrored = self.is_mirrored(&cfg.name);
         let output = if is_disabled {
             let Some(disabled) = self.disabled_outputs.remove(&cfg.name) else {
                 return Err(format!("unknown monitor '{}'", cfg.name));
@@ -1105,7 +1277,7 @@ impl NeoDeskComp {
         let old_mode = output.current_mode();
         let new_mode = cfg.mode.and_then(output_mode_from_mode);
         let new_transform = cfg.transform.and_then(transform_from_i64);
-        let new_scale = cfg.scale.map(Scale::Fractional);
+        let new_scale = if resolved_mirror.is_some() { None } else { cfg.scale.map(Scale::Fractional) };
         if new_mode.is_some() || new_transform.is_some() || new_scale.is_some() {
             output.change_current_state(new_mode, new_transform, new_scale, None);
         }
@@ -1119,9 +1291,27 @@ impl NeoDeskComp {
             }
             meta.custom_position =
                 cfg.position.and_then(|(x, y)| Some(Point::from((i32::try_from(x).ok()?, i32::try_from(y).ok()?))));
-            meta.mirror_of = None;
+            meta.mirror_of.clone_from(&resolved_mirror);
+            if resolved_mirror.is_some() {
+                meta.preferred_primary = false;
+                if let Some(s) = cfg.scale {
+                    meta.independent_scale = Some(s);
+                }
+            } else if cfg.scale.is_some() {
+                meta.independent_scale = None;
+            }
         }
-        if let Some(primary) = cfg.primary {
+        // Any third display that previously mirrored this output must now point at the new root source.
+        if let Some(ref root) = resolved_mirror {
+            for (other, other_meta) in &mut self.output_meta {
+                if other != &cfg.name && other_meta.mirror_of.as_deref() == Some(cfg.name.as_str()) {
+                    other_meta.mirror_of = Some(root.clone());
+                }
+            }
+        }
+        if resolved_mirror.is_none()
+            && let Some(primary) = cfg.primary
+        {
             if primary {
                 for (other_name, other_meta) in &mut self.output_meta {
                     other_meta.preferred_primary = *other_name == cfg.name;
@@ -1140,7 +1330,9 @@ impl NeoDeskComp {
             self.protocols.output_power_on.insert(cfg.name.clone(), true);
             self.outputs.push(output);
             self.relayout_outputs();
-            self.output_joined(&cfg.name);
+            if resolved_mirror.is_none() {
+                self.output_joined(&cfg.name);
+            }
             self.sync_output_scales();
             self.protocols.notify_outputs_changed(&self.outputs);
             self.pending_drm_monitor_changes.push(DrmMonitorChange::Enable { name: cfg.name.clone() });
@@ -1151,7 +1343,13 @@ impl NeoDeskComp {
                 self.pending_drm_monitor_changes
                     .push(DrmMonitorChange::SetMode { name: cfg.name.clone(), mode: WireMode::from(wanted_mode) });
             }
+            if resolved_mirror.is_some() && !was_mirrored {
+                self.output_left(&cfg.name);
+            } else if resolved_mirror.is_none() && was_mirrored {
+                self.output_joined(&cfg.name);
+            }
             self.relayout_outputs();
+            self.sync_output_scales();
             self.relayout_workspace();
             self.protocols.notify_outputs_changed(&self.outputs);
         }
@@ -1175,12 +1373,14 @@ impl NeoDeskComp {
             refresh_hz: f64::from(m.refresh) / 1000.0,
         });
         let position = meta.and_then(|m| m.custom_position).map(|p| (i64::from(p.x), i64::from(p.y)));
+        let configured_scale =
+            meta.and_then(|m| m.independent_scale).unwrap_or_else(|| output.current_scale().fractional_scale());
         let saved = MonitorConfig {
             name: name.to_owned(),
             enabled,
             mode,
             position,
-            scale: Some(output.current_scale().fractional_scale()),
+            scale: Some(configured_scale),
             transform: Some(transform_to_i64(output.current_transform())),
             vrr: Some(self.protocols.vrr_for(name)),
             mirror_of: meta.and_then(|m| m.mirror_of.clone()),
@@ -1545,10 +1745,23 @@ impl NeoDeskComp {
         }
     }
 
-    /// Live-reload `[compositor]` settings, visual effects, and `shortcuts.toml` without restarting.
+    /// Live-reload `[compositor]` settings, input/touchpad preferences, visual effects, and `shortcuts.toml`
+    /// without restarting the compositor.
     fn reload_config(&mut self) -> Reply {
         if let Ok(loaded) = ShortcutSet::load_or_default(&self.shortcuts_path) {
             self.shortcuts = loaded;
+        }
+        let next_input = crate::input_prefs::InputPreferences::load_or_default();
+        if next_input != self.input_prefs {
+            let kb_changed = next_input.repeat_rate != self.input_prefs.repeat_rate
+                || next_input.repeat_delay != self.input_prefs.repeat_delay
+                || next_input.kb_layout != self.input_prefs.kb_layout
+                || next_input.kb_options != self.input_prefs.kb_options;
+            self.input_prefs = next_input;
+            self.input_generation = self.input_generation.wrapping_add(1);
+            if kb_changed {
+                self.apply_keyboard_prefs();
+            }
         }
         match paths::resolve().ok().map(|dirs| config::load(&dirs.config_file())) {
             Some(Ok(cfg)) => {
@@ -1565,6 +1778,56 @@ impl NeoDeskComp {
             }
             Some(Err(err)) => Reply::Error { message: err.to_string() },
             None => Reply::Ok,
+        }
+    }
+
+    /// Push updated XKB layout, options, and repeat rate/delay to the active seat keyboard.
+    fn apply_keyboard_prefs(&mut self) {
+        let Some(kbd) = self.seat.get_keyboard() else {
+            return;
+        };
+        kbd.change_repeat_info(self.input_prefs.repeat_rate, self.input_prefs.repeat_delay);
+        let layout = self.input_prefs.kb_layout.clone();
+        let options = (!self.input_prefs.kb_options.is_empty()).then(|| self.input_prefs.kb_options.clone());
+        let xkb = smithay::input::keyboard::XkbConfig { layout: &layout, options, ..Default::default() };
+        if let Err(err) = kbd.set_xkb_config(self, xkb) {
+            crate::log_line(&format!("failed applying XKB config (layout='{layout}'): {err}"));
+        }
+    }
+
+    /// Step the active workspace on the focused monitor by `delta` (`-1` or `+1`, clamped to `1..=9`).
+    pub fn step_workspace(&mut self, delta: i32) {
+        let current = self.active_workspace.parse::<i32>().unwrap_or(1);
+        let next = (current + delta).clamp(1, 9);
+        if next != current {
+            self.switch_workspace(&next.to_string());
+        }
+    }
+
+    /// Spawn a whitespace-separated desktop action command (e.g. `"neodesk dock"`, `"neodesk keyboard show"`).
+    pub fn spawn_action(&self, command: &str) {
+        let argv: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+        if !argv.is_empty() {
+            self.spawn_client(&argv);
+        }
+    }
+
+    /// Automatically show or hide the Wayland On-Screen Keyboard when a touchscreen tap activates or leaves
+    /// a client `zwp_text_input_v3` text field (and hide immediately if a physical keyboard key is pressed).
+    pub fn sync_touch_osk(&mut self) {
+        if self.is_locked() {
+            return;
+        }
+        let mut active_text_input = false;
+        self.seat.text_input().with_active_text_input(|_, _| {
+            active_text_input = true;
+        });
+        if self.last_input_was_touch && active_text_input && !self.osk_auto_shown {
+            self.osk_auto_shown = true;
+            self.spawn_action("neodesk keyboard show");
+        } else if self.osk_auto_shown && (!active_text_input || !self.last_input_was_touch) {
+            self.osk_auto_shown = false;
+            self.spawn_action("neodesk keyboard hide");
         }
     }
 
@@ -1593,7 +1856,9 @@ impl NeoDeskComp {
                 available_modes,
                 x: i64::from(loc.x),
                 y: i64::from(loc.y),
-                scale: output.current_scale().fractional_scale(),
+                scale: meta
+                    .and_then(|m| m.independent_scale)
+                    .unwrap_or_else(|| output.current_scale().fractional_scale()),
                 transform,
                 focused: enabled && self.focused_output_name.as_deref() == Some(name.as_str()),
                 enabled,

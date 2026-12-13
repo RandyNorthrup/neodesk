@@ -2593,3 +2593,91 @@ fn greeter_mode_exits_cleanly_when_greeter_command_finishes() -> TestResult {
     assert_eq!(std::fs::read_to_string(&marker)?, "wayland-neodesk-greeter-test");
     Ok(())
 }
+
+#[test]
+fn mirror_displays_resolves_root_chain_rejects_cycles_promotes_on_disable_and_reloads_input() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    std::fs::create_dir_all(&runtime)?;
+    std::fs::create_dir_all(&config_home)?;
+    std::fs::create_dir_all(&state_home)?;
+
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        "wayland-neodesk-mirror-1",
+        "1",
+        &["--output", "1920x1080@1", "--output", "1600x900@1"],
+    )?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let base = |name: &str, mirror_of: Option<&str>| MonitorConfig {
+        name: name.to_owned(),
+        enabled: true,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: mirror_of.map(str::to_owned),
+        primary: None,
+    };
+
+    // 1. Mirror HEADLESS-2 -> HEADLESS-1.
+    client.configure_monitor(&base("HEADLESS-2", Some("HEADLESS-1")))?;
+    let mons = client.monitors()?;
+    assert_eq!(mons.iter().find(|m| m.name == "HEADLESS-2").and_then(|m| m.mirror_of.as_deref()), Some("HEADLESS-1"));
+
+    // 2. Mirror HEADLESS-3 -> HEADLESS-2: mirror-of-mirror resolves directly to root HEADLESS-1.
+    client.configure_monitor(&base("HEADLESS-3", Some("HEADLESS-2")))?;
+    let mons = client.monitors()?;
+    assert_eq!(mons.iter().find(|m| m.name == "HEADLESS-3").and_then(|m| m.mirror_of.as_deref()), Some("HEADLESS-1"));
+
+    // 3. Reject cycle / leaving zero independent displays when trying to mirror HEADLESS-1 onto HEADLESS-2.
+    assert!(client.configure_monitor(&base("HEADLESS-1", Some("HEADLESS-2"))).is_err());
+    assert!(client.configure_monitor(&base("HEADLESS-1", Some("HEADLESS-1"))).is_err());
+
+    // 4. Disabling mirror source HEADLESS-1 promotes HEADLESS-2 & HEADLESS-3 back to independent displays.
+    let mut disable_src = base("HEADLESS-1", None);
+    disable_src.enabled = false;
+    client.configure_monitor(&disable_src)?;
+    let after_disable = client.monitors()?;
+    assert!(after_disable.iter().find(|m| m.name == "HEADLESS-2").and_then(|m| m.mirror_of.as_deref()).is_none());
+    assert!(after_disable.iter().find(|m| m.name == "HEADLESS-3").and_then(|m| m.mirror_of.as_deref()).is_none());
+
+    // 5. Re-enable HEADLESS-1 and verify live ReloadConfig accepts persisted input preferences JSON.
+    client.configure_monitor(&base("HEADLESS-1", None))?;
+    client.configure_monitor(&base("HEADLESS-2", Some("HEADLESS-1")))?;
+    let settings_dir = state_home.join("neodesk");
+    std::fs::create_dir_all(&settings_dir)?;
+    std::fs::write(
+        settings_dir.join("hyprland-settings.json"),
+        r#"{"config":{"input":{"sensitivity":0.4,"accel_profile":"flat","touchpad":{"tap_to_click":false,"natural_scroll":false,"disable_while_typing":true}}}}"#,
+    )?;
+    client.reload_config()?;
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+
+    // 6. Restart with same state_home and verify HEADLESS-2 still mirrors HEADLESS-1.
+    let (mut guard2, control_sock2, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        "wayland-neodesk-mirror-2",
+        "2",
+        &["--output", "1920x1080@1", "--output", "1600x900@1"],
+    )?;
+    let client2 = NeoDeskComp::new(&control_sock2);
+    let reloaded = client2.monitors()?;
+    assert_eq!(
+        reloaded.iter().find(|m| m.name == "HEADLESS-2").and_then(|m| m.mirror_of.as_deref()),
+        Some("HEADLESS-1")
+    );
+    client2.exit_session()?;
+    assert!(guard2.child.wait()?.success());
+    Ok(())
+}

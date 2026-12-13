@@ -7,14 +7,277 @@
 //! to: the one the system assigned it (the udev `WL_OUTPUT` property), else the monitor whose physical size matches
 //! the panel's, else the focused monitor. A finger keeps the surface it went down on until it lifts.
 
-use smithay::backend::input::{AbsolutePositionEvent, Device as _, Event as _, InputBackend, TouchEvent as _};
+use std::collections::HashMap;
+use std::time::Duration;
+
+use smithay::backend::input::{
+    AbsolutePositionEvent, ButtonState, Device as _, Event as _, InputBackend, TouchEvent as _, TouchSlot,
+};
+use smithay::input::pointer::{
+    ButtonEvent, GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, MotionEvent as PointerMotion,
+};
 use smithay::input::touch::{DownEvent, MotionEvent, UpEvent};
-use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER};
 
 use crate::state::NeoDeskComp;
 
 /// The largest relative difference in width or height at which a touch panel and a monitor count as one screen.
 const SIZE_MATCH_TOLERANCE: f64 = 0.15;
+/// Edge zone width in logical pixels for screen-edge touchscreen swipes.
+const EDGE_MARGIN_PX: f64 = 28.0;
+/// Minimum travel in logical pixels to trigger an edge or 3-finger swipe.
+const SWIPE_THRESHOLD_PX: f64 = 64.0;
+/// Maximum drift in logical pixels while holding a finger for a long-press right-click.
+const LONG_PRESS_DRIFT_PX: f64 = 12.0;
+/// Hold duration required for a touch long-press to synthesize a right-click (`BTN_RIGHT`).
+const LONG_PRESS_DELAY: Duration = Duration::from_millis(550);
+/// Minimum proportional distance change before a 2-finger touch begins emitting a pinch gesture.
+const PINCH_START_DELTA: f64 = 0.12;
+/// Linux evdev right mouse button (`BTN_RIGHT`).
+const BTN_RIGHT: u32 = 0x111;
+
+/// High-level OS gesture recognised from raw touchscreen fingers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchAction {
+    /// Wake/toggle the NeoDesk Dock (bottom-edge swipe up or 3-finger swipe down).
+    Dock,
+    /// Open/toggle Workspace Overview (top-edge swipe down or 3-finger swipe up).
+    Overview,
+    /// Step active workspace on the touched monitor (`-1` = previous, `+1` = next).
+    WorkspaceStep(i32),
+}
+
+/// Pure pinch state transition emitted by [`TouchGestureTracker`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PinchTransition {
+    /// Two fingers crossed the pinch activation threshold.
+    Begin,
+    /// Ongoing two-finger scale/centroid update.
+    Update {
+        /// Multiplicative scale relative to initial 2-finger distance.
+        scale: f64,
+        /// Centroid displacement since the previous update.
+        delta: Point<f64, Logical>,
+    },
+    /// Pinch finished (one or both fingers lifted or cancelled).
+    End {
+        /// True when aborted rather than cleanly released.
+        cancelled: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FingerTrack {
+    start: Point<f64, Logical>,
+    current: Point<f64, Logical>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActivePinch {
+    start_dist: f64,
+    last_center: Point<f64, Logical>,
+    active: bool,
+}
+
+/// Stateful per-compositor tracker recognising touchscreen edge swipes, 3-finger swipes,
+/// 2-finger pinch-zoom, and single-finger long-press right-click.
+#[derive(Debug, Default)]
+pub struct TouchGestureTracker {
+    fingers: HashMap<TouchSlot, FingerTrack>,
+    output_geo: Option<Rectangle<f64, Logical>>,
+    /// Generation bumped on every new touch sequence or cancellation to invalidate old long-press timers.
+    long_press_gen: u64,
+    long_press_slot: Option<TouchSlot>,
+    long_press_fired: bool,
+    swipe_triggered: bool,
+    pinch: Option<ActivePinch>,
+}
+
+impl TouchGestureTracker {
+    /// Record a finger down on `output_geo`. Returns `Some(gen)` if a long-press timer should be armed.
+    pub fn on_down(
+        &mut self,
+        slot: TouchSlot,
+        location: Point<f64, Logical>,
+        output_geo: Rectangle<f64, Logical>,
+    ) -> Option<u64> {
+        if self.fingers.is_empty() {
+            self.output_geo = Some(output_geo);
+            self.swipe_triggered = false;
+            self.long_press_fired = false;
+            self.pinch = None;
+        }
+        self.fingers.insert(slot, FingerTrack { start: location, current: location });
+        self.long_press_gen = self.long_press_gen.wrapping_add(1);
+
+        if self.fingers.len() == 1 {
+            self.long_press_slot = Some(slot);
+            return Some(self.long_press_gen);
+        }
+        // Multiple fingers cancel any pending single-finger long-press.
+        self.long_press_slot = None;
+        if self.fingers.len() == 2 {
+            let (dist, center) = two_finger_metrics(&self.fingers);
+            if dist > 8.0 {
+                self.pinch = Some(ActivePinch { start_dist: dist, last_center: center, active: false });
+            }
+        } else {
+            self.pinch = None;
+        }
+        None
+    }
+
+    /// Update finger position; returns any recognised OS swipe action and/or pinch transition.
+    pub fn on_motion(
+        &mut self,
+        slot: TouchSlot,
+        location: Point<f64, Logical>,
+    ) -> (Option<TouchAction>, Option<PinchTransition>) {
+        if let Some(track) = self.fingers.get_mut(&slot) {
+            track.current = location;
+            if self.long_press_slot == Some(slot)
+                && (track.current.x - track.start.x).hypot(track.current.y - track.start.y) > LONG_PRESS_DRIFT_PX
+            {
+                self.long_press_slot = None;
+                self.long_press_gen = self.long_press_gen.wrapping_add(1);
+            }
+        }
+
+        if self.swipe_triggered {
+            return (None, None);
+        }
+
+        // 1. Single-finger edge swipes (bottom -> Dock, top -> Overview, left/right edge -> Workspace)
+        if self.fingers.len() == 1
+            && let (Some(track), Some(geo)) = (self.fingers.values().next(), self.output_geo)
+        {
+            let dx = track.current.x - track.start.x;
+            let dy = track.current.y - track.start.y;
+            let from_bottom = track.start.y >= geo.loc.y + geo.size.h - EDGE_MARGIN_PX;
+            let from_top = track.start.y <= geo.loc.y + EDGE_MARGIN_PX;
+            let from_left = track.start.x <= geo.loc.x + EDGE_MARGIN_PX;
+            let from_right = track.start.x >= geo.loc.x + geo.size.w - EDGE_MARGIN_PX;
+
+            let action = if from_bottom && dy <= -SWIPE_THRESHOLD_PX && dy.abs() > dx.abs() {
+                Some(TouchAction::Dock)
+            } else if from_top && dy >= SWIPE_THRESHOLD_PX && dy.abs() > dx.abs() {
+                Some(TouchAction::Overview)
+            } else if from_left && dx >= SWIPE_THRESHOLD_PX && dx.abs() > dy.abs() {
+                Some(TouchAction::WorkspaceStep(-1))
+            } else if from_right && dx <= -SWIPE_THRESHOLD_PX && dx.abs() > dy.abs() {
+                Some(TouchAction::WorkspaceStep(1))
+            } else {
+                None
+            };
+            if action.is_some() {
+                self.swipe_triggered = true;
+                self.long_press_slot = None;
+                return (action, None);
+            }
+        }
+
+        // 2. Three-finger touchscreen swipes (horizontal = workspaces, up = overview, down = dock)
+        if self.fingers.len() >= 3 {
+            let count = f64::from(u32::try_from(self.fingers.len()).unwrap_or(3));
+            let mean_x = self.fingers.values().map(|f| f.current.x - f.start.x).sum::<f64>() / count;
+            let mean_y = self.fingers.values().map(|f| f.current.y - f.start.y).sum::<f64>() / count;
+            let action = if mean_x.abs() >= SWIPE_THRESHOLD_PX && mean_x.abs() > mean_y.abs() {
+                Some(TouchAction::WorkspaceStep(if mean_x < 0.0 { 1 } else { -1 }))
+            } else if mean_y <= -SWIPE_THRESHOLD_PX && mean_y.abs() > mean_x.abs() {
+                Some(TouchAction::Overview)
+            } else if mean_y >= SWIPE_THRESHOLD_PX && mean_y.abs() > mean_x.abs() {
+                Some(TouchAction::Dock)
+            } else {
+                None
+            };
+            if action.is_some() {
+                self.swipe_triggered = true;
+                return (action, None);
+            }
+        }
+
+        // 3. Two-finger pinch zoom
+        if self.fingers.len() == 2
+            && let Some(pinch) = self.pinch.as_mut()
+        {
+            let (dist, center) = two_finger_metrics(&self.fingers);
+            let scale = (dist / pinch.start_dist).clamp(0.1, 10.0);
+            let delta = center - pinch.last_center;
+            pinch.last_center = center;
+            if pinch.active {
+                return (None, Some(PinchTransition::Update { scale, delta }));
+            }
+            if (scale - 1.0).abs() >= PINCH_START_DELTA {
+                pinch.active = true;
+                return (None, Some(PinchTransition::Begin));
+            }
+        }
+
+        (None, None)
+    }
+
+    /// Check if long-press timer `press_gen` is still valid; if so, marks long-press fired and returns finger location.
+    pub fn fire_long_press(&mut self, press_gen: u64) -> Option<Point<f64, Logical>> {
+        if self.long_press_gen != press_gen || self.long_press_fired || self.fingers.len() != 1 {
+            return None;
+        }
+        let slot = self.long_press_slot?;
+        let track = self.fingers.get(&slot)?;
+        if (track.current.x - track.start.x).hypot(track.current.y - track.start.y) > LONG_PRESS_DRIFT_PX {
+            return None;
+        }
+        self.long_press_fired = true;
+        self.long_press_slot = None;
+        Some(track.current)
+    }
+
+    /// Record a finger lift; returns `Some(PinchTransition::End)` if a 2-finger pinch was active.
+    pub fn on_up(&mut self, slot: TouchSlot) -> Option<PinchTransition> {
+        self.fingers.remove(&slot);
+        if self.long_press_slot == Some(slot) {
+            self.long_press_slot = None;
+            self.long_press_gen = self.long_press_gen.wrapping_add(1);
+        }
+        let mut pinch_end = None;
+        if self.fingers.len() < 2
+            && let Some(p) = self.pinch.take()
+            && p.active
+        {
+            pinch_end = Some(PinchTransition::End { cancelled: false });
+        }
+        if self.fingers.is_empty() {
+            self.output_geo = None;
+            self.swipe_triggered = false;
+            self.long_press_fired = false;
+        }
+        pinch_end
+    }
+
+    /// Cancel all active touch gesture tracking.
+    pub fn on_cancel(&mut self) -> Option<PinchTransition> {
+        self.fingers.clear();
+        self.output_geo = None;
+        self.long_press_slot = None;
+        self.long_press_fired = false;
+        self.swipe_triggered = false;
+        self.long_press_gen = self.long_press_gen.wrapping_add(1);
+        self.pinch.take().filter(|p| p.active).map(|_| PinchTransition::End { cancelled: true })
+    }
+}
+
+fn two_finger_metrics(fingers: &HashMap<TouchSlot, FingerTrack>) -> (f64, Point<f64, Logical>) {
+    let mut iter = fingers.values();
+    let Some(a) = iter.next() else {
+        return (0.0, Point::from((0.0, 0.0)));
+    };
+    let Some(b) = iter.next() else {
+        return (0.0, a.current);
+    };
+    let dist = (a.current.x - b.current.x).hypot(a.current.y - b.current.y);
+    let center = Point::from((f64::midpoint(a.current.x, b.current.x), f64::midpoint(a.current.y, b.current.y)));
+    (dist, center)
+}
 
 /// What a touch device reports about its panel.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,40 +324,127 @@ pub fn monitor_for(device: &TouchDevice, monitors: &[MonitorSize]) -> Option<Str
         .map(|(m, _)| m.name.clone())
 }
 
-/// Where a touch event lands in global logical coordinates: its fraction of the panel on the panel's monitor.
-fn position<B: InputBackend, E: AbsolutePositionEvent<B>>(
+/// Where a touch event lands in global logical coordinates, paired with its monitor geometry.
+fn position_and_geo<B: InputBackend, E: AbsolutePositionEvent<B>>(
     state: &NeoDeskComp,
     event: &E,
-) -> Option<Point<f64, Logical>> {
+) -> Option<(Point<f64, Logical>, Rectangle<f64, Logical>)> {
     let output = state.touch_output(&event.device().id())?;
     let geo = state.space.output_geometry(&output)?;
-    Some(geo.loc.to_f64() + event.position_transformed(geo.size))
+    Some((geo.loc.to_f64() + event.position_transformed(geo.size), geo.to_f64()))
+}
+
+fn execute_touch_action(state: &mut NeoDeskComp, action: TouchAction) {
+    if state.is_locked() {
+        return;
+    }
+    match action {
+        TouchAction::Dock => state.spawn_action("neodesk dock"),
+        TouchAction::Overview => state.spawn_action("neodesk overview"),
+        TouchAction::WorkspaceStep(delta) => state.step_workspace(delta),
+    }
+}
+
+fn emit_pinch_transition(state: &mut NeoDeskComp, transition: PinchTransition, time: u32) {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return;
+    };
+    let serial = SERIAL_COUNTER.next_serial();
+    match transition {
+        PinchTransition::Begin => {
+            pointer.gesture_pinch_begin(state, &GesturePinchBeginEvent { serial, time, fingers: 2 });
+        }
+        PinchTransition::Update { scale, delta } => {
+            pointer.gesture_pinch_update(state, &GesturePinchUpdateEvent { time, delta, scale, rotation: 0.0 });
+        }
+        PinchTransition::End { cancelled } => {
+            pointer.gesture_pinch_end(state, &GesturePinchEndEvent { serial, time, cancelled });
+        }
+    }
+}
+
+fn synthesize_right_click(state: &mut NeoDeskComp, location: Point<f64, Logical>) {
+    if state.is_locked() {
+        return;
+    }
+    if let Some(touch) = state.seat.get_touch() {
+        touch.cancel(state);
+    }
+    state.touch_slots.clear();
+    state.pointer_location = location;
+    state.sync_cursor_surface_output();
+    let under = crate::backend::surface_under(state, location);
+    let time = u32::try_from(state.start_time.elapsed().as_millis()).unwrap_or(0);
+    if let Some(pointer) = state.seat.get_pointer() {
+        let serial_move = SERIAL_COUNTER.next_serial();
+        pointer.motion(state, under, &PointerMotion { location, serial: serial_move, time });
+        pointer.frame(state);
+        let serial_press = SERIAL_COUNTER.next_serial();
+        pointer
+            .button(state, &ButtonEvent { button: BTN_RIGHT, state: ButtonState::Pressed, serial: serial_press, time });
+        pointer.frame(state);
+        let serial_release = SERIAL_COUNTER.next_serial();
+        pointer.button(
+            state,
+            &ButtonEvent {
+                button: BTN_RIGHT,
+                state: ButtonState::Released,
+                serial: serial_release,
+                time: time.saturating_add(1),
+            },
+        );
+        pointer.frame(state);
+    }
+    state.needs_redraw = true;
 }
 
 /// A finger touched down: the first finger focuses the monitor and window under it, as a click does; every finger
 /// goes to the surface under it.
 pub(crate) fn down<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchDownEvent) {
-    let Some(location) = position::<B, _>(state, event) else {
+    let Some((location, geo)) = position_and_geo::<B, _>(state, event) else {
         return;
     };
+    state.last_input_was_touch = true;
     let slot = event.slot();
     if state.touch_slots.is_empty() {
         crate::handlers::focus_at(state, location);
     }
     state.touch_slots.insert(slot);
+    if let Some(press_gen) = state.touch_gestures.on_down(slot, location, geo) {
+        let _ = state.loop_handle.insert_source(Timer::from_duration(LONG_PRESS_DELAY), move |_, &mut (), comp| {
+            if let Some(pos) = comp.touch_gestures.fire_long_press(press_gen) {
+                synthesize_right_click(comp, pos);
+            }
+            TimeoutAction::Drop
+        });
+    }
     let under = crate::backend::surface_under(state, location);
     if let Some(touch) = state.seat.get_touch() {
         let serial = SERIAL_COUNTER.next_serial();
         touch.down(state, under, &DownEvent { slot, location, serial, time: event.time_msec() });
     }
+    state.sync_touch_osk();
     state.needs_redraw = true;
 }
 
 /// A finger moved; it stays with the surface it went down on.
 pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchMotionEvent) {
-    let Some(location) = position::<B, _>(state, event) else {
+    let Some((location, _)) = position_and_geo::<B, _>(state, event) else {
         return;
     };
+    let (action, pinch) = state.touch_gestures.on_motion(event.slot(), location);
+    if let Some(act) = action {
+        if let Some(touch) = state.seat.get_touch() {
+            touch.cancel(state);
+        }
+        state.touch_slots.clear();
+        execute_touch_action(state, act);
+        state.needs_redraw = true;
+        return;
+    }
+    if let Some(transition) = pinch {
+        emit_pinch_transition(state, transition, event.time_msec());
+    }
     let under = crate::backend::surface_under(state, location);
     if let Some(touch) = state.seat.get_touch() {
         touch.motion(state, under, &MotionEvent { slot: event.slot(), location, time: event.time_msec() });
@@ -106,15 +456,22 @@ pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchM
 pub(crate) fn up<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchUpEvent) {
     let slot = event.slot();
     state.touch_slots.remove(&slot);
+    if let Some(transition) = state.touch_gestures.on_up(slot) {
+        emit_pinch_transition(state, transition, event.time_msec());
+    }
     if let Some(touch) = state.seat.get_touch() {
         let serial = SERIAL_COUNTER.next_serial();
         touch.up(state, &UpEvent { slot, serial, time: event.time_msec() });
     }
+    state.sync_touch_osk();
 }
 
 /// The touch sequence was cancelled: every finger is gone.
 pub(crate) fn cancel(state: &mut NeoDeskComp) {
     state.touch_slots.clear();
+    if let Some(transition) = state.touch_gestures.on_cancel() {
+        emit_pinch_transition(state, transition, 0);
+    }
     if let Some(touch) = state.seat.get_touch() {
         touch.cancel(state);
     }
@@ -539,5 +896,59 @@ mod tests {
         assert_eq!(state.focused_output_name.as_deref(), Some("DP-1"), "the touched monitor has focus");
         assert!(state.touch_slots.is_empty(), "no finger is left down");
         Ok(())
+    }
+
+    #[test]
+    fn touch_gesture_tracker_recognises_edge_swipes_three_finger_pinch_and_long_press() {
+        let geo = Rectangle::new(Point::from((0.0, 0.0)), (1920.0, 1080.0).into());
+        let s0 = TouchSlot::from(Some(0));
+        let s1 = TouchSlot::from(Some(1));
+        let s2 = TouchSlot::from(Some(2));
+
+        // 1. Bottom-edge swipe up -> Dock
+        let mut t = TouchGestureTracker::default();
+        assert!(t.on_down(s0, Point::from((960.0, 1070.0)), geo).is_some());
+        let (act, _) = t.on_motion(s0, Point::from((960.0, 990.0)));
+        assert_eq!(act, Some(TouchAction::Dock));
+        assert!(t.on_up(s0).is_none());
+
+        // 2. Top-edge swipe down -> Overview
+        assert!(t.on_down(s0, Point::from((960.0, 8.0)), geo).is_some());
+        let (act, _) = t.on_motion(s0, Point::from((960.0, 95.0)));
+        assert_eq!(act, Some(TouchAction::Overview));
+        assert!(t.on_up(s0).is_none());
+
+        // 3. Three-finger horizontal swipe left -> next workspace (+1)
+        t.on_down(s0, Point::from((600.0, 500.0)), geo);
+        t.on_down(s1, Point::from((650.0, 500.0)), geo);
+        t.on_down(s2, Point::from((700.0, 500.0)), geo);
+        t.on_motion(s0, Point::from((520.0, 500.0)));
+        t.on_motion(s1, Point::from((570.0, 500.0)));
+        let (act, _) = t.on_motion(s2, Point::from((620.0, 500.0)));
+        assert_eq!(act, Some(TouchAction::WorkspaceStep(1)));
+        t.on_up(s0);
+        t.on_up(s1);
+        t.on_up(s2);
+
+        // 4. Two-finger pinch zoom -> Begin -> Update(scale > 1.2) -> End
+        t.on_down(s0, Point::from((500.0, 500.0)), geo);
+        t.on_down(s1, Point::from((600.0, 500.0)), geo);
+        let (_, pinch) = t.on_motion(s1, Point::from((630.0, 500.0)));
+        assert_eq!(pinch, Some(PinchTransition::Begin));
+        let (_, pinch2) = t.on_motion(s1, Point::from((660.0, 500.0)));
+        assert!(matches!(pinch2, Some(PinchTransition::Update { scale, .. }) if scale > 1.5));
+        assert_eq!(t.on_up(s1), Some(PinchTransition::End { cancelled: false }));
+        assert!(t.on_up(s0).is_none());
+
+        // 5. Long-press fires when stationary, but cancels if finger drifts > 12 px
+        let g_ok = t.on_down(s0, Point::from((300.0, 300.0)), geo).unwrap();
+        t.on_motion(s0, Point::from((303.0, 304.0)));
+        assert_eq!(t.fire_long_press(g_ok), Some(Point::from((303.0, 304.0))));
+        assert!(t.fire_long_press(g_ok).is_none(), "fires at most once");
+        t.on_up(s0);
+
+        let g_moved = t.on_down(s0, Point::from((300.0, 300.0)), geo).unwrap();
+        t.on_motion(s0, Point::from((340.0, 300.0)));
+        assert!(t.fire_long_press(g_moved).is_none(), "drift cancels long-press");
     }
 }

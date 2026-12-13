@@ -51,7 +51,7 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::drm::control::connector::{self, Interface, State as ConnectorState};
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
-use smithay::reexports::input::{Device as InputDevice, DeviceCapability, Led, Libinput};
+use smithay::reexports::input::{AccelProfile, Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_server::{Display, Resource};
 use smithay::utils::{DeviceFd, Physical, Rectangle, Scale, Size, Transform};
@@ -401,16 +401,14 @@ fn build_output_elements<'a>(
         caches.cursor = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
         caches.cursor_generation = state.cursor_generation;
     }
-    let scale = output.current_scale().fractional_scale();
-    let out_geo =
-        state.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+    let (render_output, out_geo, scale) = state.render_target_for_output(output);
     if state.is_locked() {
         // Atomic lock-screen isolation: NEVER draw normal desktop windows or layers while locked, but keep the
         // pointer cursor visible above the lock surface so the user can interact with password/OSK controls.
         let mut lock_elems: Vec<DrmElement<'a>> = Vec::new();
         push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut lock_elems);
         let cursor_count = lock_elems.len();
-        if let Some(ls) = state.lock_surfaces.get(&output.name()) {
+        if let Some(ls) = state.lock_surfaces.get(&render_output.name()) {
             lock_elems.extend(
                 render_elements_from_surface_tree(renderer, ls.wl_surface(), (0, 0), scale, 1.0, Kind::Unspecified)
                     .into_iter()
@@ -429,7 +427,7 @@ fn build_output_elements<'a>(
     // 2 & 3. Overlay and Top layers above normal windows (guard dropped immediately).
     let mut markers: Vec<BlurMarker> = Vec::new();
     {
-        let layer_map = layer_map_for_output(output);
+        let layer_map = layer_map_for_output(&render_output);
         push_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut out_elements, &mut markers);
         push_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut out_elements, &mut markers);
     }
@@ -472,7 +470,7 @@ fn build_output_elements<'a>(
 
     // 5 & 6. Bottom and Background (wallpaper) layers beneath windows.
     {
-        let layer_map = layer_map_for_output(output);
+        let layer_map = layer_map_for_output(&render_output);
         push_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut out_elements, &mut markers);
         push_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut out_elements, &mut markers);
     }
@@ -684,6 +682,7 @@ fn light_connector(
             strict_modes: true,
             custom_position: None,
             mirror_of: None,
+            independent_scale: None,
             preferred_primary: false,
         };
         state.register_disabled_output(&output, meta);
@@ -716,6 +715,7 @@ fn light_connector(
                     strict_modes: true,
                     custom_position: None,
                     mirror_of: None,
+                    independent_scale: None,
                     preferred_primary: false,
                 };
                 state.register_output_with_meta(&output, meta);
@@ -728,6 +728,7 @@ fn light_connector(
                         drm_output,
                         waiting_vblank: false,
                         failed_frames: 0,
+                        vrr_desired: None,
                     },
                 );
                 state.needs_redraw = true;
@@ -897,6 +898,8 @@ struct ActiveCrtc {
     waiting_vblank: bool,
     /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
     failed_frames: u32,
+    /// Last VRR state requested on this CRTC (prevents redundant KMS `use_vrr` calls and error spam).
+    vrr_desired: Option<bool>,
 }
 
 /// Consecutive refused frames after which an output is torn down and lit again from scratch.
@@ -922,6 +925,8 @@ struct DrmRuntime {
     devices: HashMap<u64, GpuDevice>,
     caches: RenderCaches,
     keyboards: Vec<InputDevice>,
+    pointers: Vec<InputDevice>,
+    input_generation: u64,
     last_leds: Option<Led>,
     active: bool,
 }
@@ -1215,6 +1220,7 @@ impl DrmRuntime {
         needs_rescan
     }
 
+    #[allow(clippy::too_many_lines)] // multi-GPU per-CRTC DRM frame submission & screencopy loop
     fn render_all(&mut self, state: &mut NeoDeskComp) {
         if !self.active {
             crate::capture_render::fail_pending_captures(state, "DRM session inactive");
@@ -1228,6 +1234,12 @@ impl DrmRuntime {
             && state.protocols.pending_screencopies.is_empty()
         {
             return;
+        }
+        if self.input_generation != state.input_generation {
+            self.input_generation = state.input_generation;
+            for dev in &mut self.pointers {
+                apply_pointer_prefs(dev, &state.input_prefs);
+            }
         }
         state.needs_redraw = false;
         state.game_mode.vrr_active = false;
@@ -1267,7 +1279,15 @@ impl DrmRuntime {
                     || state.protocols.vrr_for(&active.output.name())
                     || state.protocols.any_tearing_hint();
                 let vrr_ok = active.drm_output.with_compositor(|c| {
-                    let _ = c.use_vrr(want_vrr);
+                    if active.vrr_desired != Some(want_vrr) {
+                        active.vrr_desired = Some(want_vrr);
+                        if let Err(err) = c.use_vrr(want_vrr) {
+                            log_drm(&format!(
+                                "VRR ({want_vrr}) unsupported or refused on {}: {err}",
+                                active.connector_name
+                            ));
+                        }
+                    }
                     c.vrr_enabled()
                 });
                 if vrr_ok {
@@ -1337,6 +1357,15 @@ impl DrmRuntime {
                 |_, _| Some(output.clone()),
             );
         }
+        if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status {
+            smithay::desktop::utils::send_frames_surface_tree(
+                cursor_surf,
+                output,
+                time,
+                Some(crate::FRAME_INTERVAL),
+                |_, _| Some(output.clone()),
+            );
+        }
     }
 
     /// Tear down outputs the kernel kept refusing frames for and light their connectors again from scratch.
@@ -1397,12 +1426,51 @@ struct DrmSources {
     libinput_backend: LibinputInputBackend,
 }
 
-/// Take in a libinput device that was added: set a touchpad up, remember a keyboard (for its LEDs) and a
-/// touchscreen (for the monitor it drives). Returns whether the keyboard LEDs must be synced now.
+/// Apply live pointer and touchpad preferences from [`crate::input_prefs::InputPreferences`] to one `libinput`
+/// device, logging any driver refusal instead of discarding errors.
+fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::InputPreferences) {
+    let name = device.name().to_owned();
+    let is_touchpad = device.config_tap_finger_count() > 0;
+    if is_touchpad {
+        if let Err(err) = device.config_tap_set_enabled(prefs.tap_to_click) {
+            log_drm(&format!("libinput tap_to_click={} failed on '{name}': {err:?}", prefs.tap_to_click));
+        }
+        if device.config_scroll_has_natural_scroll()
+            && let Err(err) = device.config_scroll_set_natural_scroll_enabled(prefs.natural_scroll)
+        {
+            log_drm(&format!("libinput natural_scroll={} failed on '{name}': {err:?}", prefs.natural_scroll));
+        }
+        if device.config_dwt_is_available()
+            && let Err(err) = device.config_dwt_set_enabled(prefs.disable_while_typing)
+        {
+            log_drm(&format!(
+                "libinput disable_while_typing={} failed on '{name}': {err:?}",
+                prefs.disable_while_typing
+            ));
+        }
+    }
+    if device.config_accel_is_available() {
+        if let Err(err) = device.config_accel_set_speed(prefs.pointer_speed.clamp(-1.0, 1.0)) {
+            log_drm(&format!("libinput accel speed={} failed on '{name}': {err:?}", prefs.pointer_speed));
+        }
+        let target_profile = match prefs.accel_profile {
+            crate::input_prefs::PointerAccelProfile::Flat => AccelProfile::Flat,
+            crate::input_prefs::PointerAccelProfile::Adaptive => AccelProfile::Adaptive,
+        };
+        if device.config_accel_profiles().contains(&target_profile)
+            && let Err(err) = device.config_accel_set_profile(target_profile)
+        {
+            log_drm(&format!("libinput accel profile={target_profile:?} failed on '{name}': {err:?}"));
+        }
+    }
+}
+
+/// Take in a libinput device that was added: apply live pointer/touchpad preferences, remember a keyboard
+/// (for its LEDs) and a touchscreen (for the monitor it drives). Returns whether keyboard LEDs must sync now.
 fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: &mut InputDevice) -> bool {
-    if device.config_tap_finger_count() > 0 {
-        let _ = device.config_tap_set_enabled(true);
-        let _ = device.config_scroll_set_natural_scroll_enabled(true);
+    if device.has_capability(DeviceCapability::Pointer) || device.config_tap_finger_count() > 0 {
+        apply_pointer_prefs(device, &comp.input_prefs);
+        runtime.pointers.push(device.clone());
     }
     if device.has_capability(DeviceCapability::Touch) {
         let touch =
@@ -1471,7 +1539,9 @@ fn register_drm_sources(
                     sync_leds_force = input_device_added(&mut rt_input.borrow_mut(), comp, device);
                 }
                 InputEvent::DeviceRemoved { device } => {
-                    rt_input.borrow_mut().keyboards.retain(|d| d != device);
+                    let mut rt = rt_input.borrow_mut();
+                    rt.keyboards.retain(|d| d != device);
+                    rt.pointers.retain(|d| d != device);
                     comp.remove_touch_device(&smithay::backend::input::Device::id(device));
                 }
                 InputEvent::Keyboard { .. } => {
@@ -1668,6 +1738,8 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             blur: HashMap::new(),
         },
         keyboards: Vec::new(),
+        pointers: Vec::new(),
+        input_generation: state.input_generation,
         last_leds: None,
         active: session.is_active(),
     }));

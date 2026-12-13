@@ -18,6 +18,7 @@ pub mod effects;
 #[cfg(test)]
 mod gpu_test;
 pub mod handlers;
+pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
 pub mod protocols;

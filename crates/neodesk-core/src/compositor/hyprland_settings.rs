@@ -359,6 +359,7 @@ pub struct Store {
     dirs: XdgDirs,
     apply_now: Eval,
     reload: Reload,
+    reload_after_option: bool,
     /// The current settings.
     pub settings: HyprSettings,
 }
@@ -367,7 +368,22 @@ impl Store {
     /// `apply_now` runs Lua in the running Hyprland; `reload` re-reads its whole configuration.
     #[must_use]
     pub fn new(dirs: XdgDirs, apply_now: Eval, reload: Reload) -> Self {
-        let mut store = Self { dirs, apply_now, reload, settings: HyprSettings::default() };
+        let mut store = Self { dirs, apply_now, reload, reload_after_option: false, settings: HyprSettings::default() };
+        store.settings = store.load();
+        store
+    }
+
+    /// Create a store wired directly to `neodesk-comp`: persists `hyprland-settings.json` first and then invokes
+    /// `reload` (`NeoDeskComp::reload_config`) so live `libinput` pointer/touchpad & XKB settings apply immediately.
+    #[must_use]
+    pub fn new_neodesk(dirs: XdgDirs, reload: Reload) -> Self {
+        let mut store = Self {
+            dirs,
+            apply_now: Box::new(|_| Ok(())),
+            reload,
+            reload_after_option: true,
+            settings: HyprSettings::default(),
+        };
         store.settings = store.load();
         store
     }
@@ -457,6 +473,11 @@ impl Store {
     /// # Errors
     /// Hyprland refused it (nothing is saved), or it could not be saved.
     pub fn set_option(&mut self, path: &[&str], value: Value) -> Result<(), SettingsError> {
+        if self.reload_after_option {
+            merge(&mut self.settings.config, path, Some(value));
+            self.save()?;
+            return Ok((self.reload)()?);
+        }
         let code = format!("hl.config({})", lua(&nested(path, value.clone()), 0)?);
         (self.apply_now)(&code)?;
         merge(&mut self.settings.config, path, Some(value));

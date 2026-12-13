@@ -171,10 +171,33 @@ pub(crate) fn software_renderer() -> Option<GlesRenderer> {
     None
 }
 
+fn send_headless_frames(state: &NeoDeskComp) {
+    let time = state.start_time.elapsed();
+    for output in &state.outputs {
+        for window in state.space.elements() {
+            window.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+        }
+        let layer_map = layer_map_for_output(output);
+        for layer in layer_map.layers() {
+            layer.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+        }
+        if let Some(ls) = state.lock_surfaces.get(&output.name()) {
+            smithay::desktop::utils::send_frames_surface_tree(
+                ls.wl_surface(),
+                output,
+                time,
+                Some(crate::FRAME_INTERVAL),
+                |_, _| Some(output.clone()),
+            );
+        }
+    }
+}
+
 /// Run `neodesk-comp` in pure headless mode (virtual output, full Wayland & IPC protocols, zero GPU required).
 ///
 /// # Errors
 /// Returns an error if sockets or the event loop cannot be initialised.
+#[allow(clippy::too_many_lines)] // main headless Wayland event loop
 pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     let mut event_loop: EventLoop<'static, NeoDeskComp> =
         EventLoop::try_new().map_err(|err| format!("calloop init failed: {err}"))?;
@@ -239,6 +262,9 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         None
     };
 
+    let mut last_frame =
+        std::time::Instant::now().checked_sub(crate::FRAME_INTERVAL).unwrap_or_else(std::time::Instant::now);
+
     while !state.should_quit {
         if greeter_child_exited(&mut greeter_child) {
             state.should_quit = true;
@@ -249,6 +275,17 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
+        let mut frame_wait: Option<Duration> = None;
+        if state.needs_redraw {
+            let elapsed = last_frame.elapsed();
+            if elapsed >= crate::FRAME_INTERVAL {
+                state.needs_redraw = false;
+                last_frame = std::time::Instant::now();
+                send_headless_frames(&state);
+            } else {
+                frame_wait = Some(crate::FRAME_INTERVAL.saturating_sub(elapsed));
+            }
+        }
         if !state.protocols.pending_captures.is_empty() {
             match ensure_software_renderer(&mut capture_renderer) {
                 Some(renderer) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
@@ -270,9 +307,14 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                 }
             }
         }
-        // Flush ready/failed events emitted by captures and screencopies before sleeping on an idle display.
+        // Flush ready/failed events emitted by captures, screencopies, and frame callbacks before sleeping.
         let _ = display.flush_clients();
-        let timeout = if greeter_child.is_some() { Some(crate::FRAME_INTERVAL) } else { None };
+        let timeout = match (frame_wait, greeter_child.is_some()) {
+            (Some(w), true) => Some(w.min(crate::FRAME_INTERVAL)),
+            (Some(w), false) => Some(w),
+            (None, true) => Some(crate::FRAME_INTERVAL),
+            (None, false) => None,
+        };
         let _ = event_loop.dispatch(timeout, &mut state);
     }
 
@@ -531,6 +573,10 @@ fn handle_keyboard_input<B: InputBackend>(
     let time = InputEventTrait::time_msec(event);
     let key_state = event.state();
     let keycode = event.key_code();
+    if key_state == KeyState::Pressed {
+        state.last_input_was_touch = false;
+        state.sync_touch_osk();
+    }
     let Some(keyboard) = state.seat.get_keyboard() else {
         return;
     };
@@ -721,35 +767,49 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         }
         InputEvent::GestureSwipeBegin { event } => {
             let serial = SERIAL_COUNTER.next_serial();
+            let fingers = event.fingers();
+            if fingers == 3 {
+                state.touchpad_swipe = Some((fingers, 0.0, 0.0));
+            }
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_swipe_begin(
                     state,
-                    &GestureSwipeBeginEvent {
-                        serial,
-                        time: InputEventTrait::time_msec(&event),
-                        fingers: event.fingers(),
-                    },
+                    &GestureSwipeBeginEvent { serial, time: InputEventTrait::time_msec(&event), fingers },
                 );
             }
         }
         InputEvent::GestureSwipeUpdate { event } => {
+            let delta = event.delta();
+            if let Some((_, dx, dy)) = state.touchpad_swipe.as_mut() {
+                *dx += delta.x;
+                *dy += delta.y;
+            }
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_swipe_update(
                     state,
-                    &GestureSwipeUpdateEvent { time: InputEventTrait::time_msec(&event), delta: event.delta() },
+                    &GestureSwipeUpdateEvent { time: InputEventTrait::time_msec(&event), delta },
                 );
             }
         }
         InputEvent::GestureSwipeEnd { event } => {
             let serial = SERIAL_COUNTER.next_serial();
+            let cancelled = event.cancelled();
+            if let Some((3, dx, dy)) = state.touchpad_swipe.take()
+                && !cancelled
+                && !state.is_locked()
+            {
+                if state.input_prefs.workspace_swipe && dx.abs() >= 60.0 && dx.abs() > dy.abs() {
+                    state.step_workspace(if dx < 0.0 { 1 } else { -1 });
+                } else if dy <= -60.0 && dy.abs() > dx.abs() {
+                    state.spawn_action("neodesk overview");
+                } else if dy >= 60.0 && dy.abs() > dx.abs() {
+                    state.spawn_action("neodesk dock");
+                }
+            }
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.gesture_swipe_end(
                     state,
-                    &GestureSwipeEndEvent {
-                        serial,
-                        time: InputEventTrait::time_msec(&event),
-                        cancelled: event.cancelled(),
-                    },
+                    &GestureSwipeEndEvent { serial, time: InputEventTrait::time_msec(&event), cancelled },
                 );
             }
         }

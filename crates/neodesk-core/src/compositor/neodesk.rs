@@ -500,6 +500,14 @@ impl NeoDeskComp {
         self.expect_ok(&Request::SnapWindow { address: address.to_owned(), floating, x, y, width, height })
     }
 
+    /// Ask `neodesk-comp` to live-reload config, input/touchpad preferences, effects, and shortcuts.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if `neodesk-comp` is unreachable or rejects the reload.
+    pub fn reload_config(&self) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::ReloadConfig)
+    }
+
     /// Send one typed [`Request`] and decode the [`Reply`].
     ///
     /// # Errors

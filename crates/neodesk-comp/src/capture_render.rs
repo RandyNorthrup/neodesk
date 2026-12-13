@@ -133,13 +133,14 @@ pub(crate) fn fulfill_output_screencopies_with_elements<R, E>(
     if mine.is_empty() {
         return;
     }
+    let (_, _, scale) = state.render_target_for_output(output);
     let cursor_end = cursor_count.min(elements.len());
     let (with_cursor, without_cursor): (Vec<_>, Vec<_>) = mine.into_iter().partition(|p| p.overlay_cursor);
     if !without_cursor.is_empty() {
-        render_and_complete_screencopies(renderer, output, &elements[cursor_end..], clear, without_cursor);
+        render_and_complete_screencopies(renderer, output, scale, &elements[cursor_end..], clear, without_cursor);
     }
     if !with_cursor.is_empty() {
-        render_and_complete_screencopies(renderer, output, elements, clear, with_cursor);
+        render_and_complete_screencopies(renderer, output, scale, elements, clear, with_cursor);
     }
 }
 
@@ -185,15 +186,16 @@ pub(crate) fn fulfill_pending_screencopies<R>(
             continue;
         }
         let want_cursor = group.iter().any(|p| p.overlay_cursor);
+        let (_, _, scale) = state.render_target_for_output(&output);
         let (elements, cursor_count) =
             build_capture_output_elements(state, &output, renderer, want_cursor, cursor_cache.as_deref_mut());
         let cursor_end = cursor_count.min(elements.len());
         let (with_cursor, without_cursor): (Vec<_>, Vec<_>) = group.into_iter().partition(|p| p.overlay_cursor);
         if !without_cursor.is_empty() {
-            render_and_complete_screencopies(renderer, &output, &elements[cursor_end..], clear, without_cursor);
+            render_and_complete_screencopies(renderer, &output, scale, &elements[cursor_end..], clear, without_cursor);
         }
         if !with_cursor.is_empty() {
-            render_and_complete_screencopies(renderer, &output, &elements, clear, with_cursor);
+            render_and_complete_screencopies(renderer, &output, scale, &elements, clear, with_cursor);
         }
     }
 }
@@ -211,9 +213,7 @@ where
     R: Renderer + ImportAll + ImportMem,
     <R as RendererSuper>::TextureId: Texture + Clone + Send + 'static,
 {
-    let scale = output.current_scale().fractional_scale();
-    let out_geo =
-        state.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+    let (render_output, out_geo, scale) = state.render_target_for_output(output);
     let mut elements: Vec<CaptureOutputElement<R>> = Vec::new();
 
     if include_cursor && out_geo.to_f64().contains(state.pointer_location) {
@@ -246,7 +246,7 @@ where
     let cursor_count = elements.len();
 
     {
-        let layer_map = layer_map_for_output(output);
+        let layer_map = layer_map_for_output(&render_output);
         push_capture_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut elements);
         push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements);
     }
@@ -286,7 +286,7 @@ where
     }
 
     {
-        let layer_map = layer_map_for_output(output);
+        let layer_map = layer_map_for_output(&render_output);
         push_capture_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut elements);
         push_capture_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut elements);
     }
@@ -336,6 +336,7 @@ fn push_capture_layer_elements<R>(
 fn render_and_complete_screencopies<R, E>(
     renderer: &mut R,
     output: &Output,
+    scale: f64,
     elements: &[E],
     clear: Color32F,
     requests: Vec<PendingScreencopy>,
@@ -347,8 +348,7 @@ fn render_and_complete_screencopies<R, E>(
         let size: Size<i32, BufferCoord> = (mode.size.w, mode.size.h).into();
         let mut target: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size).ok()?;
         let mut framebuffer = renderer.bind(&mut target).ok()?;
-        let mut tracker =
-            OutputDamageTracker::new(mode.size, output.current_scale().fractional_scale(), Transform::Normal);
+        let mut tracker = OutputDamageTracker::new(mode.size, scale, Transform::Normal);
         tracker.render_output(renderer, &mut framebuffer, 0, elements, clear).ok()?;
         let mut regions_read = Vec::with_capacity(requests.len());
         for pending in &requests {

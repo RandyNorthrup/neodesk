@@ -207,8 +207,11 @@ impl ScreenSaver {
     }
 
     fn build_overlay(&self, connector: &str, monitor: &gtk::gdk::Monitor) -> Rc<MonitorOverlay> {
-        let window =
-            gtk::Window::builder().decorated(false).resizable(false).css_classes(["neodesk-screensaver"]).build();
+        let window = gtk::Window::builder()
+            .title(format!("Screensaver {connector}"))
+            .decorated(false)
+            .css_classes(["neodesk-screensaver"])
+            .build();
         layer::init(&window, "neodesk-screensaver", Layer::Overlay, KeyboardMode::None);
         layer::anchor(&window, &layer::ALL_EDGES, &[]);
         layer::cover_others(&window);

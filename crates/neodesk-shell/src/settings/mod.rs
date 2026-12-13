@@ -100,15 +100,27 @@ impl Shared {
     /// What the pages of `desktop` share, talking to the active compositor.
     #[must_use]
     pub fn new(desktop: &Rc<Desktop>) -> Self {
-        let store = Store::new(
-            desktop.dirs.clone(),
-            Box::new(|code| Hyprland::default().eval_lua(code)),
-            Box::new(|| Hyprland::default().reload()),
-        );
+        let compositor: Rc<dyn Backend> = Rc::from(active_backend());
+        let store = if compositor.supports_configure_monitor() {
+            Store::new_neodesk(
+                desktop.dirs.clone(),
+                Box::new(|| {
+                    neodesk_core::compositor::neodesk::NeoDeskComp::from_env()
+                        .ok_or_else(|| neodesk_core::compositor::CompositorError("neodesk-comp is not running".into()))?
+                        .reload_config()
+                }),
+            )
+        } else {
+            Store::new(
+                desktop.dirs.clone(),
+                Box::new(|code| Hyprland::default().eval_lua(code)),
+                Box::new(|| Hyprland::default().reload()),
+            )
+        };
         Self {
             desktop: Rc::clone(desktop),
             hypr: Rc::new(RefCell::new(store)),
-            compositor: Rc::from(active_backend()),
+            compositor,
             hypr_client: Rc::new(Hyprland::default()),
         }
     }
