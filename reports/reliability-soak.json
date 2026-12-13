@@ -1,0 +1,66 @@
+{
+  "generated_at": "2026-12-13T11:04:25.411312+00:00",
+  "host": "x86_64",
+  "kernel": "7.2.11-arch1-Watanare-T2-1-t2",
+  "host_uptime_hours": 54.27,
+  "soak_window_seconds": 60.17,
+  "sample_count": 6,
+  "processes": {
+    "neodesk-bar": {
+      "pid": 386665,
+      "pss_mib_start": 40.32,
+      "pss_mib_end": 40.32,
+      "pss_delta_kib": 0,
+      "rss_mib_end": 69.91,
+      "fds_start": 31,
+      "fds_end": 31,
+      "cpu_pct_avg": 0.1,
+      "vol_ctx_per_s": 1.28
+    },
+    "neodesk-comp": {
+      "pid": 386626,
+      "pss_mib_start": 21.19,
+      "pss_mib_end": 21.19,
+      "pss_delta_kib": 0,
+      "rss_mib_end": 36.21,
+      "fds_start": 198,
+      "fds_end": 198,
+      "cpu_pct_avg": 2.127,
+      "vol_ctx_per_s": 67.46
+    },
+    "neodesk-explore": {
+      "pid": 435747,
+      "pss_mib_start": 21.56,
+      "pss_mib_end": 21.58,
+      "pss_delta_kib": 21,
+      "rss_mib_end": 39.05,
+      "fds_start": 12,
+      "fds_end": 12,
+      "cpu_pct_avg": 0.0,
+      "vol_ctx_per_s": 0.0
+    },
+    "neodesk-indexer": {
+      "pid": 468752,
+      "pss_mib_start": 4.2,
+      "pss_mib_end": 4.21,
+      "pss_delta_kib": 19,
+      "rss_mib_end": 7.52,
+      "fds_start": 9,
+      "fds_end": 9,
+      "cpu_pct_avg": 0.0,
+      "vol_ctx_per_s": 0.0
+    },
+    "neodesk-shell": {
+      "pid": 434451,
+      "pss_mib_start": 46.85,
+      "pss_mib_end": 46.87,
+      "pss_delta_kib": 21,
+      "rss_mib_end": 81.33,
+      "fds_start": 110,
+      "fds_end": 110,
+      "cpu_pct_avg": 0.083,
+      "vol_ctx_per_s": 2.21
+    }
+  },
+  "live_session_coredumps_in_window": 0
+}

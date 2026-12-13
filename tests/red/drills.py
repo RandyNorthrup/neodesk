@@ -1059,7 +1059,7 @@ DRILLS = [
         "shell-animations-reach-the-dock",
         "the Animations setting reaches the running native dock",
         "crates/neodesk-shell/src/shell.rs",
-        '        self.dock.set_reduced_motion(changed.appearance.animations != "full"); // All applications',
+        "        self.dock.set_reduced_motion(!full_anim); // All applications",
         "        // All applications",
         _pytest("tests/ui/test_shell_dock.py", "-k", "animations_setting"),
         r"the Animations setting reaches the running dock: False",

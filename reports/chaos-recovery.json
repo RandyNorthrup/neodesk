@@ -1,0 +1,33 @@
+{
+  "generated_at": "2026-12-13T11:03:06.849902+00:00",
+  "host": "x86_64",
+  "kernel": "7.2.11-arch1-Watanare-T2-1-t2",
+  "passed": 4,
+  "total": 4,
+  "drills": [
+    {
+      "drill": "corrupt_config_recovery",
+      "ok": true,
+      "seconds": 1.36,
+      "detail": "config check rejected malformed TOML; neodesk-shell fell back cleanly and answered ping"
+    },
+    {
+      "drill": "daemon_sigkill_restart_recovery",
+      "ok": true,
+      "seconds": 2.09,
+      "detail": "SIGKILL on shell, bar, and indexer left zero stale socket blockers; all 3 recovered"
+    },
+    {
+      "drill": "dbus_loss_and_recovery",
+      "ok": true,
+      "seconds": 3.14,
+      "detail": "compositor survived D-Bus SIGKILL with intact IPC; shell recovered cleanly on bus restart"
+    },
+    {
+      "drill": "compositor_workspace_ipc_churn",
+      "ok": true,
+      "seconds": 0.11,
+      "detail": "rapid workspace switching and monitor/workspace queries completed with zero errors"
+    }
+  ]
+}
