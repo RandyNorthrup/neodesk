@@ -94,9 +94,13 @@
 ---
 
 ## F. Silent Boot, Optional Login/Lock PIN & Onboarding Migration Restore
-- [~] **F1. Silent Zero-GRUB, Zero-VT-Flash Boot-to-Desktop**
-  - *Done*: `data/greetd/config.toml`, `10-neodesk-silent.conf`, `neodesk-comp --greeter --quiet`, ISO/installer kernel params (`864437b`).
-  - *Remaining*: Install updated `/etc/greetd/config.toml`, silent drop-in, and `/usr/bin/neodesk-comp` on the host (and test in QEMU ISO boot) to prove zero GRUB menu, zero kernel/systemd text, and zero terminal flash from power-on → splash → login → desktop.
+- [~] **F1. Silent Zero-GRUB, Animated Splash, Zero-Text Boot-to-Desktop**
+  - *Done*: `data/greetd/config.toml` (`neodesk-comp --drm --greeter --quiet`), `data/greetd/greetd-silent.conf` (`plymouth quit --retain-splash`, `StandardOutput/Error=null`, `TTYVTDisallocate=no`), `data/wayland-sessions/neodesk.desktop` (`--auto --quiet`), Limine `timeout: 0` / `quiet: yes` + silent kernel cmdline in `neodesk-installer` (`864437b`).
+  - *Real Bugs & Gaps Found*:
+    - **Plymouth animation bug**: `data/os/plymouth/neodesk-sand/neodesk-sand.script` currently draws the progress bar with `Image.Text(" ", ...)` (transparent space = invisible bar!) and uses plain `"NeoDesk"` text instead of the approved **Arc Burst Eclipse** animated boot splash with real PNG sprites! Must build a real crisp animated Arc Burst Eclipse Plymouth theme (`logo.png` + smooth pulsing ring/bar PNG sprites + LUKS prompt + multi-monitor centering) and visually preview it (`plymouthd` / QEMU screenshot).
+    - **Live host & GRUB-based systems**: This host still has `GRUB_TIMEOUT=5`, `GRUB_TIMEOUT_STYLE=menu`, `quiet loglevel=3` (missing `splash loglevel=0 rd.systemd.show_status=false systemd.show_status=false rd.udev.log_level=0 udev.log_priority=3 vt.global_cursor_default=0 fbcon=nodefer`), Plymouth theme set to `bgrt`, `/etc/greetd/config.toml` still running `cage`, and no `10-neodesk-silent.conf` drop-in!
+    - **Post-login handoff**: Ensure zero VT/console/text flash between `neodesk-greeter` accepting password/PIN/touch and `neodesk-comp --auto --quiet` painting the first desktop frame (including TTY1 silent mode + keeping DRM framebuffer clean across greeter→session handoff).
+    - **End-to-end proof**: Build & package the updated Plymouth theme + silent GRUB helper/drop-in + `greetd` config into `PKGBUILD`/`neodesk.install`/ISO, apply on host (with owner permission for `/etc/default/grub` + `mkinitcpio` + `/etc/greetd`), AND boot-capture in QEMU to prove zero bootloader menu, real Arc Burst Eclipse boot animation, zero kernel/systemd/terminal text anywhere from power-on → login → desktop.
 - [~] **F2. Optional 4-Digit / 6-Digit / Alphanumeric Login & Lock PIN**
   - *Done*: `pam_neodesk_pin.so` pure-Rust PBKDF2-HMAC-SHA256 module, `neodesk-helper pin-set/pin-clear`, Settings UI, greeter & lock UI (`864437b`).
   - *Remaining*: Build & install `/usr/lib/security/pam_neodesk_pin.so`, `/usr/lib/neodesk/neodesk-helper`, `/etc/pam.d/greetd`, and `/etc/pam.d/neodesk-lock`; test setting 4-digit, 6-digit, and alphanumeric PINs live in Settings and unlocking BOTH `neodesk-lock` and `neodesk-greeter` (plus verify 5-attempt lockout!).
@@ -110,9 +114,9 @@
 ---
 
 ## G. Open `PLAN.md` Core Desktop, Input, Multi-Monitor, Touch & Engineering Tasks
-- [ ] **G1. `TASK-CLIPBOARD-TYPE` — Native Send Clipboard as Typed Text (`Super+Ctrl+V`)**
-  - *Status*: **NOT IMPLEMENTED YET** (must remove premature doc claims or build immediately!).
-  - *Required*: Implement `neodesk clipboard type` + `Super+Ctrl+V` binding typing every clipboard line via Wayland `zwp_virtual_keyboard_v1`, newlines as Enter, no confirmation dialog, `Esc` aborts immediately, with headless + live tests.
+- [x] **G1. `TASK-CLIPBOARD-TYPE` — Native Send Clipboard as Typed Text (`Super+Ctrl+V`)**
+  - *Proven*: Implemented end-to-end across `neodesk-core` (`Super+Ctrl+V` shortcut, `Event::EscapePressed`), `neodesk-comp` (emits `EscapePressed`), `neodesk` CLI (`neodesk clipboard type` / `stop`), and `neodesk-shell` (`typer.rs` + Smithay US keymap restoration after Unicode in `virtual_kb.rs` + non-blocking D-Bus notification).
+  - *Evidence*: Passed unit tests (`neodesk-core shortcuts::tests` 6/6, `neodesk` 7/7, `neodesk-shell --lib clipboard` 6/6) AND real headless Wayland end-to-end integration test (`crates/neodesk-shell/tests/clipboard_type_e2e.rs`, 2.67 s) against real `neodesk-comp --headless`, real `neodesk-shell`, real GTK 4 `TextView`, and real `wl-copy`/`wl-paste` proving `AC-CLIPTYPE-1` (`"Hello, Café! €100\nLine 2\tOK"` typed verbatim with clipboard unchanged), `AC-CLIPTYPE-2` (empty + `image/png` emit notifications & zero keystrokes), and `AC-CLIPTYPE-3` (lock refusal via `ext-session-lock-v1`, mid-stream `stop` abort, and `ActiveWindowChanged` focus-loss abort). Live-reloaded into active desktop.
 - [ ] **G2. `TASK-MOUSE` — Live Pointer & Touchpad Settings in `neodesk-comp`**
   - *Required*: Apply pointer speed, acceleration profile, tap-to-click, natural scroll, and disable-while-typing from Settings → Keyboard & touchpad live to `libinput` devices in `crates/neodesk-comp/src/drm.rs` (no hardcoded forced-on or discarded errors) + unit/headless tests.
 - [ ] **G3. `TASK-MULTIMONITOR` — Monitor Mirroring (`AC-MON-4`)**

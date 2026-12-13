@@ -295,7 +295,7 @@ impl Bars {
                     CompEvent::ActiveWindowChanged { wm_class, pid, .. } => {
                         inner.menubar.set_focus_with_pid(wm_class.clone(), None, *pid);
                     }
-                    CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } => {}
+                    CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } | CompEvent::EscapePressed => {}
                 }
             }));
             if let Ok(Some(win)) = comp.active_window() {

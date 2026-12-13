@@ -401,6 +401,8 @@ pub enum Event {
         /// True when Game Mode is active.
         enabled: bool,
     },
+    /// Physical Escape key was pressed (used by clipboard typing to abort immediately without stealing focus).
+    EscapePressed,
 }
 
 /// Client talking to a running `neodesk-comp` instance over its Unix socket.

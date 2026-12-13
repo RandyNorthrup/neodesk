@@ -86,8 +86,11 @@ const CSS: &str = "
 }
 ";
 
+use super::typer::ClipboardTyper;
+
 struct Inner {
     service: ClipboardService,
+    typer: ClipboardTyper,
     window: gtk::Window,
     search: gtk::SearchEntry,
     count_label: gtk::Label,
@@ -172,6 +175,7 @@ impl ClipboardOverlay {
         let overlay = Self {
             inner: Rc::new(Inner {
                 service,
+                typer: ClipboardTyper::new(),
                 window,
                 search,
                 count_label,
@@ -260,6 +264,8 @@ impl ClipboardOverlay {
                 self.hide();
                 Ok(serde_json::json!({"open": false}))
             }
+            "type" => self.inner.typer.trigger(),
+            "stop" => Ok(serde_json::json!({"stopped": self.inner.typer.stop()})),
             "clear" => {
                 let removed = self.inner.service.clear(false)?;
                 if self.is_open() {
@@ -299,7 +305,7 @@ impl ClipboardOverlay {
                 Ok(serde_json::json!({"entries": rows, "open": self.is_open()}))
             }
             other => Err(format!(
-                "clipboard: unknown action {} (toggle, open, close, clear, clear-all, copy, list)",
+                "clipboard: unknown action {} (toggle, open, close, type, stop, clear, clear-all, copy, list)",
                 neodesk_core::pyrepr::string(other)
             )),
         }

@@ -560,6 +560,9 @@ fn handle_keyboard_input<B: InputBackend>(
         }
         let is_super_key = name.eq_ignore_ascii_case("Super_L") || name.eq_ignore_ascii_case("Super_R");
         if key_state == KeyState::Pressed {
+            if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
+                comp.emit_event(&neodesk_core::compositor::neodesk::Event::EscapePressed);
+            }
             if is_super_key {
                 comp.super_chord_dirty = false;
             } else if mods.logo {

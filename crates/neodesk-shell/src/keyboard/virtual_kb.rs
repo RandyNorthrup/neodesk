@@ -44,6 +44,7 @@ pub struct VirtualKeyboard {
     seat: wl_seat::WlSeat,
     manager: ZwpVirtualKeyboardManagerV1,
     keyboard: ZwpVirtualKeyboardV1,
+    us_keymap: Vec<u8>,
     started: Instant,
 }
 
@@ -65,12 +66,19 @@ impl VirtualKeyboard {
         let manager =
             state.manager.clone().ok_or_else(|| "compositor exposes no zwp_virtual_keyboard_manager_v1".to_owned())?;
 
-        let keymap = compile_us_keymap()?;
+        let us_keymap = compile_us_keymap()?;
         let keyboard = manager.create_virtual_keyboard(&seat, &qh, ());
-        upload_keymap(&keyboard, "neodesk-osk-keymap", &keymap)?;
+        upload_keymap(&keyboard, "neodesk-osk-keymap", &us_keymap)?;
         queue.roundtrip(&mut state).map_err(|err| format!("virtual keyboard keymap roundtrip: {err}"))?;
 
-        Ok(Self { conn, queue, state, seat, manager, keyboard, started: Instant::now() })
+        Ok(Self { conn, queue, state, seat, manager, keyboard, us_keymap, started: Instant::now() })
+    }
+
+    /// Clear any held modifier state (`Shift`, `Ctrl`, `Alt`, `Super`) on the virtual keyboard.
+    pub fn clear_modifiers(&mut self) {
+        self.keyboard.modifiers(0, 0, 0, 0);
+        let _ = self.conn.flush();
+        let _ = self.queue.dispatch_pending(&mut self.state);
     }
 
     /// Tap Linux evdev `code` with XKB `modifiers` held on the permanent US virtual keyboard.
@@ -119,8 +127,12 @@ impl VirtualKeyboard {
         }
         let _ = self.queue.roundtrip(&mut self.state);
         unicode_kb.destroy();
-        let _ = self.conn.flush();
-        let _ = self.queue.dispatch_pending(&mut self.state);
+        // Smithay shares one VirtualKeyboardHandle per wl_seat across all zwp_virtual_keyboard_v1 objects,
+        // so re-upload the full US keymap and push a zero-modifier update to restore the client's keymap
+        // immediately before any subsequent ASCII key tap (or user typing).
+        let _ = upload_keymap(&self.keyboard, "neodesk-osk-keymap", &self.us_keymap);
+        self.keyboard.modifiers(0, 0, 0, 0);
+        let _ = self.queue.roundtrip(&mut self.state);
         Ok(())
     }
 }

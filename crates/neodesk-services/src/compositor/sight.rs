@@ -315,6 +315,7 @@ impl Sight {
                     inner.listeners.notify();
                 }
             }
+            CompEvent::EscapePressed => {}
         }));
     }
 

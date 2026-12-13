@@ -1,6 +1,7 @@
-//! Native Clipboard History overlay and `Super+Shift+V` Hyprland binding.
+//! Native Clipboard History overlay (`Super+Shift+V`) and Clipboard Typer (`Super+Ctrl+V`).
 
 pub mod keys;
+pub mod typer;
 pub mod window;
 
 pub use window::ClipboardOverlay;

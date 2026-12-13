@@ -45,7 +45,7 @@ const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
 const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
 const MENUBAR_ACTIONS: &[&str] = &["toggle", "show", "hide", "state"];
-const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "clear", "clear-all", "list"];
+const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "type", "stop", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
 const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "flip", "emoji", "dock", "position"];
 const KEYBOARD_POSITIONS: &[&str] = &["bottom", "top", "left", "right", "floating"];
@@ -1007,6 +1007,18 @@ mod tests {
         assert_eq!(
             parse(&words("switcher --view=gallery")),
             Some(Native::Surface(Request::new("switcher").with("view", "gallery")))
+        );
+    }
+
+    #[test]
+    fn clipboard_type_and_stop_are_built_natively() {
+        assert_eq!(
+            parse(&words("clipboard type")),
+            Some(Native::Surface(Request::new("clipboard").with("action", "type")))
+        );
+        assert_eq!(
+            parse(&words("clipboard stop")),
+            Some(Native::Surface(Request::new("clipboard").with("action", "stop")))
         );
     }
 

@@ -336,6 +336,7 @@ impl ShortcutSet {
         push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
         push("menubar-toggle", "Toggle App Menu Bar Tray", "Super+Alt+m", false, "neodesk bar menubar toggle");
         push("clipboard", "Open Clipboard History", "Super+Shift+v", false, "neodesk clipboard toggle");
+        push("clipboard-type", "Type Clipboard as Keystrokes", "Super+Ctrl+v", false, "neodesk clipboard type");
         push("snap-zones", "Toggle Window Snap Zones", "Super+Alt+s", false, "neodesk snap toggle");
         push("keyboard", "Toggle On-Screen Keyboard", "Super+Ctrl+k", false, "neodesk keyboard toggle");
         push("screenshot-screen", "Screenshot Screen", "Super+Alt+Shift+3", false, "neodesk screenshot screen");

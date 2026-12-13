@@ -9,20 +9,32 @@ use crate::screenshot::keys::same;
 
 /// Key combination for Clipboard History (agreed with owner: `Super+Shift+V`).
 pub const KEY: &str = "SUPER + SHIFT + V";
-/// Command executed by the binding.
+/// Command executed by the clipboard history binding.
 pub const COMMAND: &str = "neodesk clipboard";
+/// Key combination for typing the live clipboard as keystrokes (agreed with owner: `Super+Ctrl+V`).
+pub const TYPE_KEY: &str = "SUPER + CTRL + V";
+/// Command executed by the clipboard-typing binding.
+pub const TYPE_COMMAND: &str = "neodesk clipboard type";
 
-/// The binding definition.
+/// The clipboard history binding definition.
 #[must_use]
 pub fn bind() -> Bind {
     Bind { keys: KEY.to_owned(), command: COMMAND.to_owned(), release: false }
 }
 
-/// Return `binds_now` with NeoDesk's clipboard binding preserved once at the end.
+/// The clipboard-typing binding definition.
+#[must_use]
+pub fn bind_type() -> Bind {
+    Bind { keys: TYPE_KEY.to_owned(), command: TYPE_COMMAND.to_owned(), release: false }
+}
+
+/// Return `binds_now` with NeoDesk's clipboard history & clipboard typing bindings preserved once at the end.
 #[must_use]
 pub fn with_key(binds_now: &[Bind]) -> Vec<Bind> {
-    let mut wanted: Vec<Bind> = binds_now.iter().filter(|b| b.command != COMMAND).cloned().collect();
+    let mut wanted: Vec<Bind> =
+        binds_now.iter().filter(|b| b.command != COMMAND && b.command != TYPE_COMMAND).cloned().collect();
     wanted.push(bind());
+    wanted.push(bind_type());
     wanted
 }
 
