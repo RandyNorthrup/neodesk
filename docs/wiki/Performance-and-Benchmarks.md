@@ -35,16 +35,42 @@ NeoDesk is engineered and continuously benchmarked to beat heavier desktop Linux
 ### Verified Host Gaming Stack Probes (`gaming_stack`)
 
 - **Direct Kernel Windows Sync (`/dev/ntsync`):** Verified active (`true`)
-- **BPF Extensible Scheduler (`/sys/kernel/sched_ext` + `scx_lavd`):** Installed & ready (`neodesk-helper sched-mode lavd`)
+- **BPF Extensible Scheduler (`/sys/kernel/sched_ext` + `scx_lavd.service`):** Verified active on live kernel (`lavd_1.1.4_x86_64_unknown_linux_gnu` via `neodesk-helper sched-mode lavd`)
 - **Micro-Compositor & HUD (`gamescope`, `mangohud`):** Installed & wired into Game Mode
 - **Memory Map Ceiling (`vm.max_map_count`):** `2,147,483,642` (prevents Steam/AAA/Star Citizen VMA exhaustion)
 
-Run the entire benchmark suite anytime:
+---
+
+## Head-to-Head Comparator Benchmarks (`benchmarks/bench_compare.py`)
+
+Measured on the exact same machine (`Intel Core i5-8210Y`, `Intel UHD Graphics 617`, `Mesa 26.3.1`, `Linux 7.2.11-arch1-Watanare-T2-1-t2`) with equal thermal cooldown and full provenance stamped in [`reports/benchmarks-compare.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-compare.json):
+
+### Real GPU 3D Gaming (`1280×720`, Vulkan `vkmark` + OpenGL `glmark2-wayland` + MangoHud per-frame CSV)
+
+| Session | Vulkan `vkmark` | OpenGL `glmark2` | Vulkan Avg FPS | **1% Low FPS** | **0.1% Low FPS** | **p99 FrameTime** |
+|---|---:|---:|---:|---:|---:|---:|
+| **NeoDesk** | **3724** | **4668** | **1392.3** | **1112.2** | **995.8** | **0.894 ms** |
+| Weston | 3590 | 3875 | 1155.7 | 880.7 | 736.3 | 1.133 ms |
+| Sway | 3567 | 3861 | 1192.2 | 910.8 | 772.1 | 1.096 ms |
+| Labwc | 3465 | 3684 | 1149.6 | 871.4 | 726.8 | 1.141 ms |
+| NeoDesk Live Dual-Monitor DRM (`Game Mode + scx_lavd`) | 3154 | 2615 | 940.2 | 609.7 | 201.7 | 1.623 ms |
+
+### Compositor Efficiency Head-to-Head
+
+| Compositor | Cold Start | Idle PSS | Idle RSS | Idle CPU | Wakeups/s | Native IPC (p50) |
+|---|---:|---:|---:|---:|---:|---:|
+| **NeoDesk (`neodesk-comp`)** | **11.23 ms** | **7.25 MiB** | **11.86 MiB** | **0.000%** | **0.0** | **62.5 µs** |
+| Weston | 26.76 ms | 9.75 MiB | 18.60 MiB | 0.000% | 0.0 | — |
+| Sway | 37.69 ms | 22.67 MiB | 22.67 MiB | 0.000% | 0.0 | 103.5 µs |
+| Labwc | 83.78 ms | 32.75 MiB | 32.75 MiB | 0.000% | 0.0 | — |
+
+- **Live Dual-Monitor NeoDesk Full Session** (`neodesk-comp` + `neodesk-bar` + `neodesk-shell` running on `2560×1600@2×` + `1920×1080@1×`): `261.3 MiB` combined PSS, `1.6%–2.8%` idle CPU (dropping `neodesk-shell` to `0.00%` CPU during Game Mode blackout after optimizing the OLED screensaver from a full-screen 8 fps Cairo surface to a GPU-solid `#000000` overlay with a 2 fps `320×320` drifting badge).
+
+Run either suite anytime:
 
 ```sh
 just bench-os
-# or directly inside the isolated test namespace:
-TMPDIR="$HOME/.cache/neodesk-tests" packaging/test-scope.sh python3 benchmarks/bench_os.py --write-report --check
+python3 benchmarks/bench_compare.py
 ```
 
 ---

@@ -72,6 +72,8 @@ package() {
 	install -Dm644 data/greetd/greetd-silent.conf "$pkgdir/usr/lib/systemd/system/greetd.service.d/10-neodesk-silent.conf"
 	# Built-in 4K per-theme NeoDesk Arc Burst Eclipse wallpapers (auto-switch with theme unless a custom wallpaper is set).
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
+	install -Dm644 -t "$pkgdir/usr/share/neodesk/wallpapers" data/wallpapers/neodesk-*.png data/wallpapers/neodesk-*.svg
+	install -Dm644 data/systemd/scx_lavd.service "$pkgdir/usr/lib/systemd/system/scx_lavd.service"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"

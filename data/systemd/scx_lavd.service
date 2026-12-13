@@ -1,0 +1,16 @@
+[Unit]
+Description=NeoDesk Game Mode sched_ext BPF Latency Scheduler (scx_lavd)
+ConditionPathExists=/sys/kernel/sched_ext/state
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/scx_lavd --performance --log-level warn
+Restart=on-failure
+RestartSec=2
+LimitMEMLOCK=infinity
+CapabilityBoundingSet=CAP_BPF CAP_SYS_ADMIN CAP_PERFMON CAP_SYS_NICE CAP_SYS_RESOURCE
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

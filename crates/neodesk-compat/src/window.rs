@@ -1219,8 +1219,15 @@ fn build_launchers_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledW
                 let b = gtk::Button::builder().label("Install").css_classes(["compat-primary"]).build();
                 let pkg_opt = spec.native_binary.filter(|p| !p.contains(' '));
                 let fp_opt = spec.flatpak_id;
+                let installed_argv: std::rc::Rc<std::cell::RefCell<Option<Vec<String>>>> =
+                    std::rc::Rc::new(std::cell::RefCell::new(None));
                 let b_ref = b.clone();
+                let argv_cell = std::rc::Rc::clone(&installed_argv);
                 b.connect_clicked(move |_| {
+                    if let Some(launch_argv) = argv_cell.borrow().as_ref() {
+                        let _ = launching::spawn::<std::hash::RandomState>(launch_argv, None);
+                        return;
+                    }
                     b_ref.set_sensitive(false);
                     b_ref.set_label("Installing…");
                     let (tx, rx) = std::sync::mpsc::channel();
@@ -1255,13 +1262,12 @@ fn build_launchers_tab(app: &gtk::Application, dirs: &XdgDirs) -> gtk::ScrolledW
                         let _ = tx.send(ok);
                     });
                     let b_done = b_ref.clone();
+                    let argv_done = std::rc::Rc::clone(&argv_cell);
                     glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
                         Ok(Ok(launch_argv)) => {
+                            *argv_done.borrow_mut() = Some(launch_argv);
                             b_done.set_label("Launch");
                             b_done.set_sensitive(true);
-                            b_done.connect_clicked(move |_| {
-                                let _ = launching::spawn::<std::hash::RandomState>(&launch_argv, None);
-                            });
                             glib::ControlFlow::Break
                         }
                         Ok(Err(_)) => {

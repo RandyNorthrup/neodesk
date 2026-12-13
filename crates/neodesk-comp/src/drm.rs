@@ -449,11 +449,8 @@ fn build_output_elements<'a>(
         let fullscreen = managed.is_some_and(|m| m.fullscreen);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
-        let look = shaders.filter(|_| !fullscreen && !address.is_empty()).map(|shaders| WindowLook {
-            shaders,
-            focused,
-            accent: state.effects.accent_rgba,
-            light: state.effects.light_rgba,
+        let look = shaders.filter(|_| !fullscreen && !state.game_mode.enabled && !address.is_empty()).map(|shaders| {
+            WindowLook { shaders, focused, accent: state.effects.accent_rgba, light: state.effects.light_rgba }
         });
         push_window_elements(
             window,
@@ -474,8 +471,10 @@ fn build_output_elements<'a>(
         push_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut out_elements, &mut markers);
         push_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut out_elements, &mut markers);
     }
-    // Frosted glass: blurred backdrops under the panels that asked for them (never under app windows).
+    // Frosted glass: blurred backdrops under the panels that asked for them (never under app windows,
+    // and bypassed while Game Mode is active so every GPU cycle goes to the game).
     if let Some(shaders) = shaders
+        && !state.game_mode.enabled
         && !markers.is_empty()
         && let Some(mode) = output.current_mode()
     {

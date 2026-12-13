@@ -1,0 +1,240 @@
+{
+  "provenance": {
+    "measured_at_utc": "2026-12-13T07:24:58+00:00",
+    "git_commit": "cf2da6cc6d5573a79dccd45084826acd3116a60a",
+    "kernel": "7.2.11-arch1-Watanare-T2-1-t2",
+    "cpu": "Intel(R) Core(TM) i5-8210Y CPU @ 1.60GHz",
+    "cores": 4,
+    "gpu": "Intel(R) UHD Graphics 617 (AML-KBL) (Mesa 26.3.1-arch1.3)"
+  },
+  "isolated_compositors": {
+    "neodesk": {
+      "cold_start_p50_ms": 11.23,
+      "cold_start_min_ms": 5.86,
+      "pss_mib": 7.25,
+      "rss_mib": 11.86,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 94.3,
+        "p95_us": 126.5,
+        "p99_us": 152.5
+      },
+      "ipc_roundtrip": {
+        "p50_us": 62.5,
+        "p95_us": 140.6,
+        "p99_us": 173.0
+      }
+    },
+    "sway": {
+      "cold_start_p50_ms": 37.69,
+      "cold_start_min_ms": 16.27,
+      "pss_mib": 22.67,
+      "rss_mib": 22.67,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 72.8,
+        "p95_us": 128.8,
+        "p99_us": 144.1
+      },
+      "ipc_roundtrip": {
+        "p50_us": 103.5,
+        "p95_us": 204.5,
+        "p99_us": 239.6
+      }
+    },
+    "labwc": {
+      "cold_start_p50_ms": 83.78,
+      "cold_start_min_ms": 62.48,
+      "pss_mib": 32.75,
+      "rss_mib": 32.75,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 80.5,
+        "p95_us": 114.8,
+        "p99_us": 133.8
+      },
+      "ipc_roundtrip": null
+    },
+    "weston": {
+      "cold_start_p50_ms": 26.76,
+      "cold_start_min_ms": 15.93,
+      "pss_mib": 9.75,
+      "rss_mib": 18.6,
+      "idle_cpu_pct": 0.0,
+      "wakeups_per_s": 0.0,
+      "wayland_roundtrip": {
+        "p50_us": 76.5,
+        "p95_us": 111.0,
+        "p99_us": 123.5
+      },
+      "ipc_roundtrip": null
+    }
+  },
+  "gpu_workloads": {
+    "neodesk_headless_gpu": {
+      "start_cpu_temp_c": 71.0,
+      "vkmark": {
+        "vertex": 5216.0,
+        "texture": 4109.0,
+        "shading": 3869.0,
+        "desktop": 1704.0,
+        "score": 3724.0
+      },
+      "glmark2": {
+        "build": 5286.0,
+        "texture": 4745.0,
+        "shading": 3976.0,
+        "score": 4668.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 1392.3,
+        "fps_1pct_low": 1112.2,
+        "fps_0_1pct_low": 995.8,
+        "frame_count": 5560.0,
+        "frametime_p50_ms": 0.711,
+        "frametime_p95_ms": 0.8,
+        "frametime_p99_ms": 0.894
+      }
+    },
+    "sway_headless_gpu": {
+      "start_cpu_temp_c": 79.0,
+      "vkmark": {
+        "vertex": 5027.0,
+        "texture": 3969.0,
+        "shading": 3671.0,
+        "desktop": 1601.0,
+        "score": 3567.0
+      },
+      "glmark2": {
+        "build": 4499.0,
+        "texture": 4077.0,
+        "shading": 3011.0,
+        "score": 3861.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 1192.2,
+        "fps_1pct_low": 910.8,
+        "fps_0_1pct_low": 772.1,
+        "frame_count": 4760.0,
+        "frametime_p50_ms": 0.827,
+        "frametime_p95_ms": 0.981,
+        "frametime_p99_ms": 1.096
+      }
+    },
+    "labwc_headless_gpu": {
+      "start_cpu_temp_c": 80.0,
+      "vkmark": {
+        "vertex": 4707.0,
+        "texture": 3929.0,
+        "shading": 3659.0,
+        "desktop": 1568.0,
+        "score": 3465.0
+      },
+      "glmark2": {
+        "build": 3880.0,
+        "texture": 3946.0,
+        "shading": 3231.0,
+        "score": 3684.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 1149.6,
+        "fps_1pct_low": 871.4,
+        "fps_0_1pct_low": 726.8,
+        "frame_count": 4592.0,
+        "frametime_p50_ms": 0.858,
+        "frametime_p95_ms": 1.03,
+        "frametime_p99_ms": 1.141
+      }
+    },
+    "weston_headless_gpu": {
+      "start_cpu_temp_c": 82.0,
+      "vkmark": {
+        "vertex": 5082.0,
+        "texture": 3946.0,
+        "shading": 3749.0,
+        "desktop": 1583.0,
+        "score": 3590.0
+      },
+      "glmark2": {
+        "build": 4130.0,
+        "texture": 4068.0,
+        "shading": 3432.0,
+        "score": 3875.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 1155.7,
+        "fps_1pct_low": 880.7,
+        "fps_0_1pct_low": 736.3,
+        "frame_count": 4616.0,
+        "frametime_p50_ms": 0.851,
+        "frametime_p95_ms": 1.014,
+        "frametime_p99_ms": 1.133
+      }
+    },
+    "neodesk_live_drm_gamemode": {
+      "start_cpu_temp_c": 81.0,
+      "vkmark": {
+        "vertex": 4289.0,
+        "texture": 3671.0,
+        "shading": 3204.0,
+        "desktop": 1455.0,
+        "score": 3154.0
+      },
+      "glmark2": {
+        "build": 2963.0,
+        "texture": 2753.0,
+        "shading": 2134.0,
+        "score": 2615.0
+      },
+      "vulkan_desktop_pacing": {
+        "avg_fps": 940.2,
+        "fps_1pct_low": 609.7,
+        "fps_0_1pct_low": 201.7,
+        "frame_count": 3754.0,
+        "frametime_p50_ms": 1.047,
+        "frametime_p95_ms": 1.358,
+        "frametime_p99_ms": 1.623
+      },
+      "scx_lavd_active": true
+    }
+  },
+  "live_neodesk_session": {
+    "processes": {
+      "neodesk-comp": {
+        "pid": 386626,
+        "pss_mib": 35.33,
+        "rss_mib": 79.23
+      },
+      "neodesk-bar": {
+        "pid": 386665,
+        "pss_mib": 50.93,
+        "rss_mib": 113.51
+      },
+      "neodesk-shell": {
+        "pid": 393735,
+        "pss_mib": 175.04,
+        "rss_mib": 239.81
+      }
+    },
+    "combined": {
+      "pss_mib": 261.3,
+      "rss_mib": 432.55,
+      "idle_cpu_pct": 2.799,
+      "wakeups_per_s": 84.4
+    }
+  },
+  "boot_timings": {
+    "systemd_analyze_time": "Startup finished in 461ms (kernel) + 2.855s (initrd) + 22.443s (userspace) = 25.760s \ngraphical.target reached after 22.443s in userspace.",
+    "basic_target_chain": [
+      "The time when unit became active or started is printed after the \"@\" character.",
+      "The time the unit took to start is printed after the \"+\" character.",
+      "",
+      "basic.target @1.779s",
+      "\u2514\u2500dbus-broker.service @1.736s +42ms",
+      "  \u2514\u2500dbus.socket @1.719s +96us"
+    ]
+  }
+}

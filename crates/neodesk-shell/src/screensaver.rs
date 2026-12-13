@@ -30,8 +30,11 @@ use crate::ui::layer;
 
 /// Lightweight idle evaluation heartbeat (5 seconds — ~0.00% CPU when no animation is running).
 const HEARTBEAT_S: u64 = 5;
-/// Gentle OLED-drift animation tick (~8 fps — smooth continuous pixel motion with <0.2% CPU).
-const ANIMATION_MS: u64 = 125;
+/// Gentle OLED-drift animation tick (2 fps on a tiny 320×320 badge over GPU-solid `#000000` black — <0.3% CPU).
+const ANIMATION_MS: u64 = 500;
+/// Size of the drifting emblem/clock widget (never rasterizes full-screen 1080p/4K Cairo buffers).
+const BADGE_PX: i32 = 320;
+const SAVER_CSS: &str = "window.neodesk-screensaver { background-color: #000000; background-image: none; }";
 
 /// Effective display mode for one monitor's empty-screen saver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +92,9 @@ pub const fn decide_monitor_saver(input: MonitorSaverInput) -> SaverMode {
 /// One monitor's full-screen OLED-safe overlay surface and independent idle timer.
 struct MonitorOverlay {
     window: gtk::Window,
-    canvas: gtk::DrawingArea,
+    stage: gtk::Fixed,
+    badge: gtk::DrawingArea,
+    monitor: gtk::gdk::Monitor,
     last_activity: Cell<Instant>,
     mode: Cell<SaverMode>,
 }
@@ -114,6 +119,9 @@ impl ScreenSaver {
     /// Start tracking connected monitors with `config` and active theme `accent`.
     #[must_use]
     pub fn new(config: ScreensaverConfig, theme_name: &str, display: gtk::gdk::Display) -> Self {
+        let css = gtk::CssProvider::new();
+        css.load_from_string(SAVER_CSS);
+        gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         let monitors = display.monitors();
         let accent = accent_rgb(theme_name);
         let saver = Self(Rc::new(Inner {
@@ -161,7 +169,7 @@ impl ScreenSaver {
         self.0.accent.set(accent_rgb(theme_name));
         for ov in self.0.overlays.borrow().values() {
             if ov.mode.get() == SaverMode::Animated {
-                ov.canvas.queue_draw();
+                ov.badge.queue_draw();
             }
         }
     }
@@ -217,22 +225,10 @@ impl ScreenSaver {
         layer::cover_others(&window);
         layer::set_monitor(&window, Some(monitor));
 
-        let canvas = gtk::DrawingArea::builder().hexpand(true).vexpand(true).build();
-        let inner_draw = Rc::clone(&self.0);
-        let ov_mode_cell = Rc::new(Cell::new(SaverMode::Off));
-        let mode_for_draw = Rc::clone(&ov_mode_cell);
-        canvas.set_draw_func(move |_, cr, width, height| {
-            draw_screensaver(
-                cr,
-                f64::from(width),
-                f64::from(height),
-                mode_for_draw.get(),
-                &inner_draw.config.borrow().style,
-                inner_draw.accent.get(),
-                inner_draw.phase.get(),
-            );
-        });
-        window.set_child(Some(&canvas));
+        let stage = gtk::Fixed::builder().hexpand(true).vexpand(true).build();
+        let badge = gtk::DrawingArea::builder().content_width(BADGE_PX).content_height(BADGE_PX).visible(false).build();
+        stage.put(&badge, 0.0, 0.0);
+        window.set_child(Some(&stage));
 
         // Any pointer entry, motion, or click on THIS monitor immediately wakes ONLY this monitor!
         let weak_motion = Rc::downgrade(&self.0);
@@ -264,25 +260,24 @@ impl ScreenSaver {
 
         let overlay = Rc::new(MonitorOverlay {
             window,
-            canvas,
+            stage,
+            badge,
+            monitor: monitor.clone(),
             last_activity: Cell::new(Instant::now()),
             mode: Cell::new(SaverMode::Off),
         });
-        // Keep draw closure's mode cell synchronized via overlay evaluation.
-        let _ = ov_mode_cell;
-        // Re-wire draw closure directly to overlay's own mode cell cleanly.
-        let inner_draw2 = Rc::clone(&self.0);
+        let inner_draw = Rc::clone(&self.0);
         let ov_weak = Rc::downgrade(&overlay);
-        overlay.canvas.set_draw_func(move |_, cr, width, height| {
+        overlay.badge.set_draw_func(move |_, cr, width, height| {
             let mode = ov_weak.upgrade().map_or(SaverMode::Off, |o| o.mode.get());
-            draw_screensaver(
+            draw_screensaver_badge(
                 cr,
                 f64::from(width),
                 f64::from(height),
                 mode,
-                &inner_draw2.config.borrow().style,
-                inner_draw2.accent.get(),
-                inner_draw2.phase.get(),
+                &inner_draw.config.borrow().style,
+                inner_draw.accent.get(),
+                inner_draw.phase.get(),
             );
         });
         overlay
@@ -335,15 +330,24 @@ impl ScreenSaver {
             match next_mode {
                 SaverMode::Off => {
                     if prev != SaverMode::Off {
+                        ov.badge.set_visible(false);
                         ov.window.set_visible(false);
                     }
                 }
-                SaverMode::ZeroPowerBlackout | SaverMode::Animated => {
+                SaverMode::ZeroPowerBlackout => {
+                    ov.badge.set_visible(false);
+                    if prev == SaverMode::Off {
+                        ov.window.present();
+                    }
+                }
+                SaverMode::Animated => {
+                    ov.badge.set_visible(true);
+                    position_badge(ov, self.0.phase.get());
                     if prev == SaverMode::Off {
                         ov.window.present();
                     }
                     if prev != next_mode {
-                        ov.canvas.queue_draw();
+                        ov.badge.queue_draw();
                     }
                 }
             }
@@ -351,9 +355,9 @@ impl ScreenSaver {
         self.sync_animator();
     }
 
-    /// Run the low-power ~8 fps animation tick ONLY when >= 1 empty monitor is in `SaverMode::Animated`.
-    /// Whenever all monitors are occupied, awake, or in `ZeroPowerBlackout`, the animation timer is
-    /// completely removed so it consumes 0 wakeups and 0.00% CPU/GPU.
+    /// Run the low-power 2 fps animation tick ONLY when >= 1 empty monitor is in `SaverMode::Animated`.
+    /// Moves a tiny `320×320` badge over the GPU-solid `#000000` window instead of redrawing the entire
+    /// screen, and completely removes the timer in `ZeroPowerBlackout` / awake states (0 wakeups, 0.00% CPU).
     fn sync_animator(&self) {
         let any_animated = self.0.overlays.borrow().values().any(|ov| ov.mode.get() == SaverMode::Animated);
         if any_animated {
@@ -361,12 +365,14 @@ impl ScreenSaver {
                 let weak = Rc::downgrade(&self.0);
                 let id = glib::timeout_add_local(Duration::from_millis(ANIMATION_MS), move || {
                     let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
-                    inner.phase.set((inner.phase.get() + 0.014) % TAU);
+                    let phase = (inner.phase.get() + 0.045) % TAU;
+                    inner.phase.set(phase);
                     let mut still_any = false;
                     for ov in inner.overlays.borrow().values() {
                         if ov.mode.get() == SaverMode::Animated {
                             still_any = true;
-                            ov.canvas.queue_draw();
+                            position_badge(ov, phase);
+                            ov.badge.queue_draw();
                         }
                     }
                     if !still_any {
@@ -383,6 +389,15 @@ impl ScreenSaver {
     }
 }
 
+fn position_badge(ov: &MonitorOverlay, phase: f64) {
+    let geo = ov.monitor.geometry();
+    let max_x = f64::from((geo.width() - BADGE_PX).max(0));
+    let max_y = f64::from((geo.height() - BADGE_PX).max(0));
+    let x = max_x * (0.5 + 0.36 * (phase * 1.0).sin());
+    let y = max_y * (0.5 + 0.36 * (phase * 0.7).cos());
+    ov.stage.move_(&ov.badge, x.round(), y.round());
+}
+
 fn accent_rgb(theme_name: &str) -> (f64, f64, f64) {
     theme_model::builtin(theme_name).or_else(|_| theme_model::builtin("rose-gold")).map_or(
         (0.72, 0.43, 0.47),
@@ -392,9 +407,9 @@ fn accent_rgb(theme_name: &str) -> (f64, f64, f64) {
     )
 }
 
-/// Pure OLED-safe Cairo renderer: always clears to true `#000000` black, and either stops immediately
-/// (`ZeroPowerBlackout`) or draws a low-luminance drifting NeoDesk Arc Eclipse / minimal clock.
-fn draw_screensaver(
+/// Pure OLED-safe Cairo badge renderer: draws ONLY the compact drifting NeoDesk Arc Burst eclipse
+/// or minimal clock inside its `320×320` widget over the GPU-solid `#000000` window background.
+fn draw_screensaver_badge(
     cr: &gtk::cairo::Context,
     width: f64,
     height: f64,
@@ -403,17 +418,12 @@ fn draw_screensaver(
     accent: (f64, f64, f64),
     phase: f64,
 ) {
-    // True OLED #000000 pixel-off background.
-    cr.set_source_rgb(0.0, 0.0, 0.0);
-    let _ = cr.paint();
-
     if mode != SaverMode::Animated {
         return;
     }
 
-    // Lissajous drift covers the display gently so no OLED subpixel stays lit statically.
-    let cx = width * (0.5 + 0.24 * (phase * 1.0).sin());
-    let cy = height * (0.5 + 0.22 * (phase * 0.7).cos());
+    let cx = width * 0.5;
+    let cy = height * 0.5;
     let (red, green, blue) = accent;
 
     if style == "clock-drift" {
@@ -421,7 +431,7 @@ fn draw_screensaver(
             && let Ok(text) = now.format("%H:%M")
         {
             cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
-            cr.set_font_size((width.min(height) * 0.085).clamp(32.0, 96.0));
+            cr.set_font_size(64.0);
             if let Ok(ext) = cr.text_extents(text.as_str()) {
                 cr.move_to(cx - ext.width() / 2.0, cy + ext.height() / 2.0);
                 cr.set_source_rgba(red, green, blue, 0.42);
@@ -432,7 +442,7 @@ fn draw_screensaver(
     }
 
     // Default: "arc-drift" — minimalist low-luminance NeoDesk Arc Burst eclipse ring.
-    let radius = (width.min(height) * 0.095).clamp(44.0, 120.0);
+    let radius = (width.min(height) * 0.28).clamp(44.0, 96.0);
     // Subtle outer halo arc
     cr.set_line_width(2.2);
     cr.set_source_rgba(red, green, blue, 0.28);

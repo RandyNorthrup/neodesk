@@ -151,6 +151,57 @@ pub fn run(config: &CompConfig) -> Result<(), String> {
     }
 }
 
+/// Open a hardware EGL `GlesRenderer` along with its DRM render node ID (for `zwp_linux_dmabuf_v1`
+/// `default_feedback`, required by Mesa EGL OpenGL clients to bind hardware acceleration instead of
+/// falling back to `llvmpipe`).
+#[allow(unsafe_code)] // EGL display and renderer creation are `unsafe` in Smithay; the device outlives both here
+fn hardware_gpu_renderer() -> Option<(GlesRenderer, Option<smithay::backend::drm::DrmNode>)> {
+    use smithay::backend::drm::{DrmNode, NodeType};
+    use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
+
+    let devices = EGLDevice::enumerate().ok()?;
+    for device in devices {
+        if device.is_software() {
+            continue;
+        }
+        let node = device
+            .drm_device_path()
+            .ok()
+            .and_then(|p| DrmNode::from_path(p).ok())
+            .and_then(|n| n.node_with_type(NodeType::Render).and_then(Result::ok).or(Some(n)));
+        // SAFETY: `device` is a live EGL device from enumeration; the display keeps what it needs alive.
+        let Ok(display) = (unsafe { EGLDisplay::new(device) }) else { continue };
+        let Ok(context) = EGLContext::new(&display) else { continue };
+        // SAFETY: the context is fresh and owned by the renderer from here on.
+        if let Ok(renderer) = unsafe { GlesRenderer::new(context) } {
+            return Some((renderer, node));
+        }
+    }
+    None
+}
+
+fn advertise_dmabuf(
+    state: &mut NeoDeskComp,
+    renderer: &GlesRenderer,
+    render_node: Option<smithay::backend::drm::DrmNode>,
+) {
+    use smithay::backend::renderer::ImportDma as _;
+    use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+
+    let formats: Vec<_> = renderer.dmabuf_formats().into_iter().collect();
+    if formats.is_empty() {
+        return;
+    }
+    let global = if let Some(node) = render_node
+        && let Ok(feedback) = DmabufFeedbackBuilder::new(node.dev_id(), formats.clone()).build()
+    {
+        state.dmabuf_state.create_global_with_default_feedback::<NeoDeskComp>(&state.display_handle, &feedback)
+    } else {
+        state.dmabuf_state.create_global::<NeoDeskComp>(&state.display_handle, formats)
+    };
+    state.dmabuf_global = Some(global);
+}
+
 /// A GLES renderer on the first EGL device that can host one (a GPU render node or Mesa's software
 /// rasteriser), or `None` when this machine has no usable EGL device. Headless window captures render with
 /// it; backends with a display use their own renderer instead.
@@ -230,12 +281,23 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         state.add_output(&name, "NeoDesk Virtual Output", extra.width, extra.height, config.refresh_mhz, extra.scale);
     }
 
-    // Lazily initialise the offscreen software GLES renderer only when a client requests a capture
-    // or screencopy so headless sessions keep sub-15 ms startup and ~11 MiB RSS when no capture runs.
+    // Lazily initialise the offscreen GLES renderer only when a client requests a capture/screencopy
+    // so default headless sessions keep sub-15 ms startup and ~11 MiB RSS. When `NEODESK_HEADLESS_GPU=1`
+    // is requested (matching `WLR_RENDERER=gles2` / `weston --use-gl`), advertise `zwp_linux_dmabuf_v1`
+    // with `default_feedback` (render node dev_id) so Vulkan & OpenGL clients run zero-copy on GPU hardware.
     let mut capture_renderer = HeadlessCaptureRenderer::Uninit;
+    if std::env::var("NEODESK_HEADLESS_GPU").is_ok_and(|v| v == "1") {
+        if let Some((renderer, node)) = hardware_gpu_renderer() {
+            advertise_dmabuf(&mut state, &renderer, node);
+            capture_renderer = HeadlessCaptureRenderer::Ready(Box::new(renderer));
+        } else if let Some(renderer) = ensure_software_renderer(&mut capture_renderer) {
+            advertise_dmabuf(&mut state, renderer, None);
+        }
+    }
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
-    // Wake calloop immediately whenever any Wayland client sends protocol messages (0.00% idle CPU).
+    // Wake calloop immediately whenever any Wayland client sends protocol messages (0.00% idle CPU);
+    // do not mark `needs_redraw` for pure roundtrip/sync pings (`commit` sets `needs_redraw` when needed).
     let display_fd = display
         .backend()
         .poll_fd()
@@ -243,10 +305,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         .map_err(|err| format!("could not clone display poll fd: {err}"))?;
     event_loop
         .handle()
-        .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), |_, _, state| {
-            state.needs_redraw = true;
-            Ok(PostAction::Continue)
-        })
+        .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), |_, _, _| Ok(PostAction::Continue))
         .map_err(|err| format!("failed registering display fd: {err}"))?;
 
     let mut greeter_child = if config.greeter {
@@ -371,6 +430,17 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         control_path.clone(),
         events_path.clone(),
     );
+    {
+        use smithay::backend::drm::{DrmNode, NodeType};
+        use smithay::backend::egl::EGLDevice;
+        let node = EGLDevice::enumerate()
+            .ok()
+            .and_then(|devs| devs.into_iter().find(|d| !d.is_software()))
+            .and_then(|d| d.drm_device_path().ok())
+            .and_then(|p| DrmNode::from_path(p).ok())
+            .and_then(|n| n.node_with_type(NodeType::Render).and_then(Result::ok).or(Some(n)));
+        advertise_dmabuf(&mut state, backend.renderer(), node);
+    }
     let output = state.add_output(
         "NESTED-1",
         "NeoDesk Nested Window",
