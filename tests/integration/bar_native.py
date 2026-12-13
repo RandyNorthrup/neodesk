@@ -23,7 +23,6 @@ from tests.ui import native_bar
 type Json = dict[str, Any]
 
 
-
 KEEP_AWAKE_UNIT = "keep-awake.service"
 AGENT_PATH = "/org/neodesk/bar/agent"
 
@@ -130,8 +129,6 @@ class Probe:
             self.process.stdin.close()
         self.process.terminate()
         self.process.wait(timeout=10)
-
-
 
 
 class NativeBlueZ:
@@ -257,5 +254,3 @@ class NativePower:
 def native_power(env: dict[str, str], state_file: Path, lid_file: Path) -> NativePower:
     """The native power sources on the buses of ``env``, keeping keep awake's state in these files."""
     return NativePower(Probe("power", str(state_file), str(lid_file), env=env))
-
-

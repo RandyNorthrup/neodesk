@@ -89,7 +89,7 @@ def _stats(samples: list[float], scale: float, digits: int = 2) -> dict[str, flo
 
 def _git(*args: str) -> str | None:
     res = subprocess.run(  # noqa: S603 - fixed git argv, repository-local
-        ["git", "-C", str(ROOT), *args],
+        ["/usr/bin/git", "-C", str(ROOT), *args],
         check=False,
         capture_output=True,
         text=True,

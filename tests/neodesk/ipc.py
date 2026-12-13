@@ -107,7 +107,6 @@ def receive(sock: socket.socket) -> dict[str, JsonValue]:
     return decode_body(_read_exact(sock, size))
 
 
-
 def call(path: Path, request: Request, timeout: float = DEFAULT_TIMEOUT_S) -> JsonValue:
     """Send ``request`` to the socket at ``path`` and return the result; RemoteError if it failed there.
 
