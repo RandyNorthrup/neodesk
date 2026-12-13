@@ -55,15 +55,35 @@ use crate::{BackendKind, CompConfig};
 /// Solid black used when the session is locked without an active lock surface.
 pub(crate) const LOCKED_BLACK_RGBA: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
-/// Resolve runtime socket paths cleanly from [`CompConfig`] and `$XDG_RUNTIME_DIR`.
-pub(crate) fn socket_paths(config: &CompConfig) -> Result<(PathBuf, PathBuf), String> {
+/// Resolve runtime socket paths cleanly from [`CompConfig`], the active [`BackendKind`], and `$XDG_RUNTIME_DIR`.
+///
+/// Headless instances always isolate omitted IPC sockets per PID so tests or background probes can never collide
+/// with a running desktop session's `neodesk-comp.sock`. Nested instances similarly fall back to PID-scoped sockets
+/// whenever the default session socket already has a live compositor listening on it.
+pub(crate) fn socket_paths(config: &CompConfig, backend: BackendKind) -> Result<(PathBuf, PathBuf), String> {
     if let (Some(c), Some(e)) = (&config.ipc_socket, &config.events_socket) {
         return Ok((c.clone(), e.clone()));
     }
     let dirs = paths::resolve().map_err(|err| format!("XDG path resolution failed: {err}"))?;
     let base = dirs.runtime_dir.unwrap_or_else(|| dirs.state_home.clone());
-    let control = config.ipc_socket.clone().unwrap_or_else(|| base.join(SOCKET_NAME));
-    let events = config.events_socket.clone().unwrap_or_else(|| base.join(EVENTS_SOCKET_NAME));
+    let default_control = base.join(SOCKET_NAME);
+    let default_events = base.join(EVENTS_SOCKET_NAME);
+    let pid = std::process::id();
+
+    let (fallback_control, fallback_events) = match backend {
+        BackendKind::Headless => (
+            base.join(format!("neodesk-comp-headless-{pid}.sock")),
+            base.join(format!("neodesk-comp-headless-{pid}-events.sock")),
+        ),
+        BackendKind::Nested if ipc::socket_is_active(&default_control) || ipc::socket_is_active(&default_events) => (
+            base.join(format!("neodesk-comp-nested-{pid}.sock")),
+            base.join(format!("neodesk-comp-nested-{pid}-events.sock")),
+        ),
+        BackendKind::Drm | BackendKind::Nested | BackendKind::Auto => (default_control, default_events),
+    };
+
+    let control = config.ipc_socket.clone().unwrap_or(fallback_control);
+    let events = config.events_socket.clone().unwrap_or(fallback_events);
     Ok((control, events))
 }
 
@@ -261,7 +281,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     let display_handle = display.handle();
 
     let (wayland_socket_name, mut display) = bind_wayland(config, display, &event_loop)?;
-    let (control_path, events_path) = socket_paths(config)?;
+    let (control_path, events_path) = socket_paths(config, BackendKind::Headless)?;
     ipc::register_sockets(&event_loop.handle(), &control_path, &events_path)
         .map_err(|err| format!("IPC socket init failed: {err}"))?;
 
@@ -419,7 +439,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
     let display_handle = display.handle();
 
     let (wayland_socket_name, mut display) = bind_wayland(config, display, &event_loop)?;
-    let (control_path, events_path) = socket_paths(config)?;
+    let (control_path, events_path) = socket_paths(config, BackendKind::Nested)?;
     ipc::register_sockets(&event_loop.handle(), &control_path, &events_path)
         .map_err(|err| format!("IPC socket init failed: {err}"))?;
 
@@ -1115,5 +1135,21 @@ fn render_nested_frame(
             Some(Duration::ZERO),
             |_, _| Some(output.clone()),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn socket_paths_isolates_headless_instances_by_pid() {
+        let cfg = CompConfig::default();
+        let (ctrl, ev) = socket_paths(&cfg, BackendKind::Headless).expect("headless socket paths");
+        let pid = std::process::id().to_string();
+        let ctrl_name = ctrl.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let ev_name = ev.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        assert!(ctrl_name.contains(&pid) && ctrl_name != SOCKET_NAME, "unexpected headless control path: {ctrl_name}");
+        assert!(ev_name.contains(&pid) && ev_name != EVENTS_SOCKET_NAME, "unexpected headless events path: {ev_name}");
     }
 }

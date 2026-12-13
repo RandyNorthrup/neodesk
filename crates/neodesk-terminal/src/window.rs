@@ -39,37 +39,90 @@ const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 const CSS: &str = r"
 window.neodesk-terminal { background: #0d0809; color: #f0d4cf; }
-window.neodesk-terminal headerbar {
-  background: linear-gradient(170deg, #2b1a1e 0%, #160d10 100%);
-  color: #f0d4cf;
-  border-bottom: 1px solid rgba(183, 110, 121, 0.30);
-  box-shadow: none;
-  min-height: 44px;
-}
-window.neodesk-terminal headerbar button {
-  background: transparent;
-  color: #e0bfb8;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  box-shadow: none;
-  min-width: 30px;
-  min-height: 30px;
-}
-window.neodesk-terminal headerbar button:hover { background: rgba(224, 191, 184, 0.14); }
-window.neodesk-terminal notebook header {
-  background: #170e11;
+window.neodesk-terminal windowhandle,
+window.neodesk-terminal .term-titlebar {
+  background: linear-gradient(180deg, #221417 0%, #150c0f 100%);
+  color: rgba(240, 212, 207, 0.88);
   border-bottom: 1px solid rgba(183, 110, 121, 0.22);
+  min-height: 24px;
+  padding: 0 6px;
 }
-window.neodesk-terminal notebook tab {
-  padding: 4px 10px;
-  color: rgba(224, 191, 184, 0.72);
+window.neodesk-terminal .term-title-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(240, 212, 207, 0.86);
+  padding: 0 4px;
+  min-height: 0;
+}
+window.neodesk-terminal .term-tab-strip {
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+}
+window.neodesk-terminal .term-titlebar .term-tab-pill {
+  background: transparent;
+  color: rgba(224, 191, 184, 0.62);
   border: none;
+  border-radius: 0;
   box-shadow: none;
+  padding: 0 6px;
+  margin: 0;
+  min-height: 22px;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 400;
 }
-window.neodesk-terminal notebook tab:checked {
+window.neodesk-terminal .term-titlebar .term-tab-pill:hover {
+  background: rgba(224, 191, 184, 0.08);
+  color: #f0d4cf;
+}
+window.neodesk-terminal .term-titlebar .term-tab-pill.active-tab {
   color: #f8ebe8;
-  border: none;
+  font-weight: 500;
   box-shadow: inset 0 -2px #b76e79;
+}
+window.neodesk-terminal .term-titlebar button.term-tab-close {
+  background: transparent;
+  color: rgba(224, 191, 184, 0.50);
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+  padding: 0;
+  margin: 0 0 0 2px;
+  min-width: 14px;
+  min-height: 14px;
+  font-size: 10px;
+}
+window.neodesk-terminal .term-titlebar button.term-tab-close:hover {
+  background: rgba(224, 191, 184, 0.16);
+  color: #f8ebe8;
+}
+window.neodesk-terminal .term-titlebar button.term-win-btn {
+  background: transparent;
+  color: rgba(224, 191, 184, 0.68);
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+  padding: 0;
+  margin: 0 1px;
+  min-width: 22px;
+  min-height: 18px;
+  font-size: 12px;
+}
+window.neodesk-terminal .term-titlebar button.term-win-btn:hover {
+  background: rgba(224, 191, 184, 0.14);
+  color: #f8ebe8;
+}
+window.neodesk-terminal .term-titlebar button.term-win-btn.close:hover {
+  background: rgba(232, 115, 124, 0.30);
+  color: #ffffff;
+}
+window.neodesk-terminal notebook,
+window.neodesk-terminal notebook > stack {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
 }
 window.neodesk-terminal .term-search-bar {
   background: rgba(26, 16, 19, 0.96);
@@ -277,6 +330,7 @@ fn load_backdrop(path: &Path, is_builtin: bool) -> Option<Backdrop> {
 
 struct TermTab {
     area: gtk::DrawingArea,
+    tab_pill: gtk::Box,
     tab_label: gtk::Label,
     screen: RefCell<Screen>,
     pty: RefCell<Option<PtySession>>,
@@ -329,6 +383,8 @@ const TERM_MENU: &[MenuSection] = &[
 /// One frosted-glass NeoDesk Terminal window.
 pub struct TerminalWindow {
     window: gtk::ApplicationWindow,
+    title_label: gtk::Label,
+    tab_strip: gtk::Box,
     notebook: gtk::Notebook,
     search_revealer: gtk::Revealer,
     search_entry: gtk::Entry,
@@ -356,35 +412,76 @@ impl TerminalWindow {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("NeoDesk Terminal")
+            .decorated(false)
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .build();
         window.add_css_class("neodesk-terminal");
 
-        let header = gtk::HeaderBar::new();
-        let new_tab =
-            gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text("New Tab (Ctrl+Shift+T)").build();
-        new_tab.update_property(&[gtk::accessible::Property::Label("New Terminal Tab")]);
-        header.pack_start(&new_tab);
+        // Discreet 24-26 px Kitty-style top bar (`WindowHandle` for drag/double-click maximize).
+        let title_bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        title_bar.add_css_class("term-titlebar");
+        title_bar.set_height_request(24);
 
-        let search_btn =
-            gtk::Button::builder().icon_name("edit-find-symbolic").tooltip_text("Find (Ctrl+Shift+F)").build();
-        search_btn.update_property(&[gtk::accessible::Property::Label("Find in Terminal")]);
-        let copy_btn =
-            gtk::Button::builder().icon_name("edit-copy-symbolic").tooltip_text("Copy (Ctrl+Shift+C)").build();
-        copy_btn.update_property(&[gtk::accessible::Property::Label("Copy")]);
-        let paste_btn =
-            gtk::Button::builder().icon_name("edit-paste-symbolic").tooltip_text("Paste (Ctrl+Shift+V)").build();
-        paste_btn.update_property(&[gtk::accessible::Property::Label("Paste")]);
-        header.pack_end(&paste_btn);
-        header.pack_end(&copy_btn);
-        header.pack_end(&search_btn);
-        window.set_titlebar(Some(&header));
+        let title_label = gtk::Label::builder()
+            .label("› NeoDesk Terminal")
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Center)
+            .ellipsize(pango::EllipsizeMode::End)
+            .single_line_mode(true)
+            .build();
+        title_label.add_css_class("term-title-label");
+
+        let tab_strip = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        tab_strip.add_css_class("term-tab-strip");
+        tab_strip.set_visible(false);
+
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+
+        let new_tab = gtk::Button::builder()
+            .label("+")
+            .has_frame(false)
+            .valign(gtk::Align::Center)
+            .tooltip_text("New Tab (Ctrl+Shift+T)")
+            .build();
+        new_tab.add_css_class("term-win-btn");
+        new_tab.update_property(&[gtk::accessible::Property::Label("New Terminal Tab")]);
+
+        let max_btn = gtk::Button::builder()
+            .label("□")
+            .has_frame(false)
+            .valign(gtk::Align::Center)
+            .tooltip_text("Maximize")
+            .build();
+        max_btn.add_css_class("term-win-btn");
+        max_btn.update_property(&[gtk::accessible::Property::Label("Maximize Window")]);
+
+        let close_win_btn = gtk::Button::builder()
+            .label("×")
+            .has_frame(false)
+            .valign(gtk::Align::Center)
+            .tooltip_text("Close Window")
+            .build();
+        close_win_btn.add_css_class("term-win-btn");
+        close_win_btn.add_css_class("close");
+        close_win_btn.update_property(&[gtk::accessible::Property::Label("Close Window")]);
+
+        title_bar.append(&title_label);
+        title_bar.append(&tab_strip);
+        title_bar.append(&spacer);
+        title_bar.append(&new_tab);
+        title_bar.append(&max_btn);
+        title_bar.append(&close_win_btn);
+
+        let title_handle = gtk::WindowHandle::new();
+        title_handle.set_child(Some(&title_bar));
 
         let (search_revealer, search_entry, search_count, search_prev, search_next, search_close) = build_search_bar();
-        let notebook = gtk::Notebook::builder().scrollable(true).hexpand(true).vexpand(true).build();
+        let notebook = gtk::Notebook::builder().show_tabs(false).show_border(false).hexpand(true).vexpand(true).build();
 
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&title_handle);
         root.append(&search_revealer);
         root.append(&notebook);
         window.set_child(Some(&root));
@@ -394,6 +491,8 @@ impl TerminalWindow {
 
         let this = Rc::new(Self {
             window,
+            title_label,
+            tab_strip,
             notebook,
             search_revealer,
             search_entry,
@@ -409,7 +508,7 @@ impl TerminalWindow {
             reload_timer: Cell::new(None),
         });
 
-        this.wire(&new_tab, &search_btn, &copy_btn, &paste_btn, &search_prev, &search_next, &search_close);
+        this.wire(&new_tab, &max_btn, &close_win_btn, &search_prev, &search_next, &search_close);
         this.wire_app_menu();
         this.watch_theme_config();
         this.add_tab_with_command(true);
@@ -418,13 +517,12 @@ impl TerminalWindow {
         this
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // connects header, search bar, notebook, focus, and keys
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // connects slim titlebar, search bar, notebook, focus, and keys
     fn wire(
         self: &Rc<Self>,
         new_tab: &gtk::Button,
-        search_btn: &gtk::Button,
-        copy_btn: &gtk::Button,
-        paste_btn: &gtk::Button,
+        max_btn: &gtk::Button,
+        close_win_btn: &gtk::Button,
         search_prev: &gtk::Button,
         search_next: &gtk::Button,
         search_close: &gtk::Button,
@@ -436,21 +534,19 @@ impl TerminalWindow {
             }
         });
         let w = Rc::downgrade(self);
-        search_btn.connect_clicked(move |_| {
+        max_btn.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
-                this.open_search();
+                if this.window.is_maximized() {
+                    this.window.unmaximize();
+                } else {
+                    this.window.maximize();
+                }
             }
         });
         let w = Rc::downgrade(self);
-        copy_btn.connect_clicked(move |_| {
+        close_win_btn.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
-                this.copy_selection_or_visible();
-            }
-        });
-        let w = Rc::downgrade(self);
-        paste_btn.connect_clicked(move |_| {
-            if let Some(this) = w.upgrade() {
-                this.paste_clipboard(false);
+                this.window.close();
             }
         });
 
@@ -492,7 +588,8 @@ impl TerminalWindow {
                 && let Some(tab) = this.tabs.borrow().get(i).cloned()
             {
                 let title = tab.screen.borrow().title.clone();
-                this.window.set_title(Some(&title));
+                this.set_active_title(&title);
+                this.sync_tab_chrome(i);
                 tab.area.grab_focus();
                 if this.search_revealer.reveals_child() {
                     this.run_search(false);
@@ -638,12 +735,22 @@ impl TerminalWindow {
             .build();
         area.update_property(&[gtk::accessible::Property::Label("Terminal canvas")]);
 
-        let tab_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let tab_label = gtk::Label::new(Some("Terminal"));
-        let close_btn = gtk::Button::builder().icon_name("window-close-symbolic").has_frame(false).build();
+        let tab_pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        tab_pill.add_css_class("term-tab-pill");
+        let tab_label = gtk::Label::builder()
+            .label("Terminal")
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(22)
+            .single_line_mode(true)
+            .build();
+        let tab_select = gtk::Button::builder().has_frame(false).child(&tab_label).build();
+        tab_select.add_css_class("term-tab-pill");
+        let close_btn = gtk::Button::builder().label("×").has_frame(false).valign(gtk::Align::Center).build();
+        close_btn.add_css_class("term-tab-close");
         close_btn.update_property(&[gtk::accessible::Property::Label("Close Terminal Tab")]);
-        tab_box.append(&tab_label);
-        tab_box.append(&close_btn);
+        tab_pill.append(&tab_select);
+        tab_pill.append(&close_btn);
+        self.tab_strip.append(&tab_pill);
 
         let pal = self.visuals.borrow().palette;
         let mut initial_screen = Screen::new(80, 24);
@@ -651,6 +758,7 @@ impl TerminalWindow {
 
         let tab = Rc::new(TermTab {
             area: area.clone(),
+            tab_pill: tab_pill.clone(),
             tab_label: tab_label.clone(),
             screen: RefCell::new(initial_screen),
             pty: RefCell::new(None),
@@ -680,6 +788,17 @@ impl TerminalWindow {
 
         self.wire_tab_pointer(&tab);
         wire_tab_drop_target(&tab);
+
+        let w = Rc::downgrade(self);
+        let area_select = area.clone();
+        tab_select.connect_clicked(move |_| {
+            if let Some(this) = w.upgrade()
+                && let Some(pos) = this.tabs.borrow().iter().position(|t| t.area == area_select)
+                && let Ok(page) = u32::try_from(pos)
+            {
+                this.notebook.set_current_page(Some(page));
+            }
+        });
 
         let w = Rc::downgrade(self);
         let area_ref = area.clone();
@@ -722,7 +841,7 @@ impl TerminalWindow {
                         if let Some(this) = win_rx.upgrade()
                             && this.current_tab().is_some_and(|cur| Rc::ptr_eq(&cur, &tab))
                         {
-                            this.window.set_title(Some(&title));
+                            this.set_active_title(&title);
                         }
                         if sync_active {
                             if tab.sync_timer.borrow().is_none() {
@@ -756,11 +875,32 @@ impl TerminalWindow {
             }
         }
 
-        let page_num = self.notebook.append_page(&area, Some(&tab_box));
+        let page_num = self.notebook.append_page(&area, None::<&gtk::Widget>);
         self.tabs.borrow_mut().push(Rc::clone(&tab));
-        self.notebook.set_show_tabs(self.tabs.borrow().len() > 1);
         self.notebook.set_current_page(Some(page_num));
+        if let Ok(idx) = usize::try_from(page_num) {
+            self.sync_tab_chrome(idx);
+        }
         area.grab_focus();
+    }
+
+    fn set_active_title(&self, title: &str) {
+        self.window.set_title(Some(title));
+        self.title_label.set_text(&format!("› {title}"));
+    }
+
+    fn sync_tab_chrome(&self, active_idx: usize) {
+        let tabs = self.tabs.borrow();
+        let multi = tabs.len() > 1;
+        self.title_label.set_visible(!multi);
+        self.tab_strip.set_visible(multi);
+        for (i, tab) in tabs.iter().enumerate() {
+            if i == active_idx {
+                tab.tab_pill.add_css_class("active-tab");
+            } else {
+                tab.tab_pill.remove_css_class("active-tab");
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines)] // click, drag selection, motion, SGR mouse, and scroll controllers
@@ -1028,10 +1168,12 @@ impl TerminalWindow {
             if let Some(pty) = removed.pty.borrow_mut().take() {
                 pty.close();
             }
+            self.tab_strip.remove(&removed.tab_pill);
             if let Ok(idx) = u32::try_from(pos) {
                 self.notebook.remove_page(Some(idx));
             }
-            self.notebook.set_show_tabs(self.tabs.borrow().len() > 1);
+            let cur = self.notebook.current_page().and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
+            self.sync_tab_chrome(cur);
             neodesk_core::memory::settle();
         }
         if self.tabs.borrow().is_empty() {

@@ -285,9 +285,17 @@ impl Bars {
             comp.listen(Rc::new(move |event| {
                 let Some(inner) = weak.upgrade() else { return };
                 match event {
-                    CompEvent::WorkspaceChanged { .. }
-                    | CompEvent::WindowOpened { .. }
-                    | CompEvent::WindowClosed { .. } => {
+                    CompEvent::WorkspaceChanged { workspace } => {
+                        let bars = Bars(inner);
+                        bars.refresh_workspaces_hint(Some(workspace.as_str()));
+                        bars.refresh();
+                    }
+                    CompEvent::WindowOpened { window } => {
+                        let bars = Bars(inner);
+                        bars.refresh_workspaces_hint(Some(window.workspace.as_str()));
+                        bars.refresh();
+                    }
+                    CompEvent::WindowClosed { .. } => {
                         let bars = Bars(inner);
                         bars.refresh_workspaces();
                         bars.refresh();
@@ -534,9 +542,13 @@ impl Bars {
     }
 
     fn refresh_workspaces(&self) {
+        self.refresh_workspaces_hint(None);
+    }
+
+    fn refresh_workspaces_hint(&self, hint_workspace: Option<&str>) {
         let previous = self.0.state.borrow().workspaces.clone();
         let updated = if let Some(comp) = self.0.neodesk_comp.as_ref() {
-            read_neodesk_workspaces(comp, &previous)
+            read_neodesk_workspaces_or_hint(comp, &previous, hint_workspace)
         } else if let Some(hyprland) = self.0.hyprland.as_ref() {
             read_workspaces(hyprland, &previous)
         } else {
@@ -658,8 +670,32 @@ impl Bars {
 
 /// The workspaces from `neodesk-comp`, falling back to `previous` on transient IPC failure.
 fn read_neodesk_workspaces(comp: &NeoDeskClient, previous: &Workspaces) -> Workspaces {
+    read_neodesk_workspaces_or_hint(comp, previous, None)
+}
+
+fn read_neodesk_workspaces_or_hint(
+    comp: &NeoDeskClient,
+    previous: &Workspaces,
+    hint_workspace: Option<&str>,
+) -> Workspaces {
     let Ok((list, active_name)) = comp.workspaces() else {
-        return previous.clone();
+        let mut fallback = previous.clone();
+        if let Some(raw) = hint_workspace
+            && let Ok(id) = raw.trim().parse::<i64>()
+            && id > 0
+        {
+            if !fallback.all.iter().any(|w| w.id == id) {
+                let monitor = fallback.active.keys().next().cloned().unwrap_or_default();
+                fallback.all.push(Workspace { id, name: id.to_string(), monitor });
+                fallback.all.sort_by_key(|w| w.id);
+            }
+            if fallback.active.len() == 1
+                && let Some(val) = fallback.active.values_mut().next()
+            {
+                *val = id;
+            }
+        }
+        return fallback;
     };
     let mut all = Vec::with_capacity(list.len());
     let mut active = HashMap::new();
@@ -748,8 +784,16 @@ mod tests {
         assert!(!parsed.shown_on_other("eDP-1", 1));
         assert!(!parsed.shown_on_other("eDP-1", 3), "background parked workspace is not active on another monitor");
 
-        // Socket gone: transient IPC failure preserves the last known workspaces.
+        // Socket gone: transient IPC failure preserves the last known workspaces, and with an explicit
+        // workspace event hint still surfaces the newly switched workspace on a single-monitor setup.
         let offline = NeoDeskClient::new(NeoDeskComp::new(dir.path().join("missing.sock")), "test");
         assert_eq!(read_neodesk_workspaces(&offline, &parsed), parsed);
+        let single_mon = Workspaces {
+            all: vec![Workspace { id: 1, name: "1".into(), monitor: "eDP-1".into() }],
+            active: HashMap::from([("eDP-1".into(), 1)]),
+        };
+        let hinted = read_neodesk_workspaces_or_hint(&offline, &single_mon, Some("2"));
+        assert_eq!(hinted.all_sorted().iter().map(|w| w.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(hinted.active.get("eDP-1"), Some(&2));
     }
 }

@@ -1709,7 +1709,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     let libinput_backend = LibinputInputBackend::new(libinput_ctx.clone());
 
     let (wayland_socket_name, mut display) = bind_wayland(config, display, &event_loop)?;
-    let (control_path, events_path) = socket_paths(config)?;
+    let (control_path, events_path) = socket_paths(config, crate::BackendKind::Drm)?;
     ipc::register_sockets(&event_loop.handle(), &control_path, &events_path)
         .map_err(|err| format!("IPC socket init failed: {err}"))?;
 

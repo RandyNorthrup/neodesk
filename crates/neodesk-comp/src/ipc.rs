@@ -11,7 +11,7 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::time::Duration;
 
@@ -24,15 +24,29 @@ use crate::state::NeoDeskComp;
 const SOCKET_MODE: u32 = 0o600;
 const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Bind a `0600` non-blocking Unix listener at `path`, removing any stale socket first.
+/// Return `true` if a live listener is actively accepting connections on `path`.
+#[must_use]
+pub fn socket_is_active(path: &Path) -> bool {
+    UnixStream::connect(path).is_ok()
+}
+
+/// Bind a `0600` non-blocking Unix listener at `path`, removing a stale (dead) socket first while refusing to
+/// overwrite a socket owned by an actively running compositor.
 ///
 /// # Errors
-/// Returns an `io::Error` if parent directories cannot be created or the socket cannot be bound.
+/// Returns [`io::ErrorKind::AddrInUse`] if another live compositor is already listening on `path`, or another
+/// `io::Error` if parent directories cannot be created or the socket cannot be bound.
 pub fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     if path.exists() {
+        if socket_is_active(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                format!("refusing to overwrite active compositor socket at {}", path.display()),
+            ));
+        }
         let _ = fs::remove_file(path);
     }
     let listener = UnixListener::bind(path)?;
@@ -90,7 +104,7 @@ pub fn register_sockets(
     Ok(())
 }
 
-fn handle_stream(stream: &mut std::os::unix::net::UnixStream, state: &mut NeoDeskComp) -> Reply {
+fn handle_stream(stream: &mut UnixStream, state: &mut NeoDeskComp) -> Reply {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     match reader.read_line(&mut line) {
@@ -100,5 +114,30 @@ fn handle_stream(stream: &mut std::os::unix::net::UnixStream, state: &mut NeoDes
             Err(err) => Reply::Error { message: format!("invalid request JSON: {err}") },
         },
         Err(err) => Reply::Error { message: format!("failed reading request: {err}") },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bind_private_socket_refuses_to_overwrite_live_listener_and_cleans_stale_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("neodesk-comp.sock");
+
+        let live = bind_private_socket(&sock).expect("initial bind succeeds");
+        assert!(socket_is_active(&sock));
+
+        let err = bind_private_socket(&sock).expect_err("must refuse overwriting active listener");
+        assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+        assert!(socket_is_active(&sock), "live listener must remain untouched");
+
+        // Once the listener drops, the leftover socket file is stale and may be replaced cleanly.
+        drop(live);
+        assert!(!socket_is_active(&sock));
+        let rebound = bind_private_socket(&sock).expect("stale socket replaced cleanly");
+        assert!(socket_is_active(&sock));
+        drop(rebound);
     }
 }
