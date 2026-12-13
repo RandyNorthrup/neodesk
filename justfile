@@ -121,6 +121,13 @@ deny-explorer:
 mutants-explorer:
     {{scope}} cargo mutants --jobs 1
 
+# Native Rust line coverage across the core logic crates (enforces >=65% floor, writes reports/rust-coverage.json).
+coverage-rust: _tmpdir
+    CARGO_BUILD_JOBS=1 cargo llvm-cov clean --workspace
+    CARGO_BUILD_JOBS=1 cargo build --locked --target-dir target/llvm-cov-target -p neodesk-explorer-core --example sandbox_probe
+    CARGO_BUILD_JOBS=1 {{scope}} cargo llvm-cov --no-clean --locked --fail-under-lines 65 -p neodesk-core -p neodesk-explorer-core -p neodesk-compat-core --summary-only --json --output-path reports/rust-coverage.json
+    python3 -c 'import json; d=json.load(open("reports/rust-coverage.json"))["data"][0]["totals"]["lines"]; print("Rust core line coverage: %.2f%% (%d/%d)" % (d["percent"], d["covered"], d["count"]))'
+
 quality: format-check lint typecheck rust test deadcode security-audit
 
 # The gates that run no test (CI's "checks" job; `quality` runs them too).

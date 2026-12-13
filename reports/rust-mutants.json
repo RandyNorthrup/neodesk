@@ -1,0 +1,11 @@
+{
+  "generated_at": "2026-12-13T11:22:59.720062+00:00",
+  "tool": "cargo-mutants 27.1.0",
+  "host": "x86_64",
+  "target": "crates/neodesk-explorer-core/src/sidebar_mode.rs",
+  "tested": 12,
+  "caught": 9,
+  "unviable": 3,
+  "missed": 0,
+  "kill_rate_pct": 100.0
+}
