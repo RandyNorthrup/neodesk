@@ -31,8 +31,12 @@ pub struct BlockDevice {
     pub model: Option<String>,
     /// Capacity in bytes.
     pub size_bytes: u64,
-    /// Filesystem type (`ext4`, `btrfs`, `crypto_LUKS`, `vfat`, ...).
+    /// Filesystem type (`ext4`, `btrfs`, `crypto_LUKS`, `vfat`, `ntfs`, `BitLocker`, `apfs`, ...).
     pub fstype: Option<String>,
+    /// Filesystem volume label when available (`Windows`, `Macintosh HD`, `Time Machine`, ...).
+    pub label: Option<String>,
+    /// Partition table label (`PARTLABEL`) when available.
+    pub partlabel: Option<String>,
     /// Active mount point when mounted.
     pub mountpoint: Option<String>,
     /// Whether the media is removable.
@@ -102,6 +106,10 @@ struct LsblkNode {
     #[serde(default)]
     fstype: Option<String>,
     #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    partlabel: Option<String>,
+    #[serde(default)]
     mountpoint: Option<String>,
     #[serde(default)]
     rm: bool,
@@ -121,6 +129,8 @@ impl LsblkNode {
             model,
             size_bytes: self.size.unwrap_or(0),
             fstype: self.fstype.filter(|s| !s.is_empty()),
+            label: self.label.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
+            partlabel: self.partlabel.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()),
             mountpoint: self.mountpoint.filter(|s| !s.is_empty()),
             removable: self.rm,
             rotational: self.rota,
@@ -282,7 +292,7 @@ pub fn parse_btrfs_snapshots(stdout: &str) -> Vec<SnapshotInfo> {
 /// `lsblk` could not be executed, exited non-zero, or produced invalid JSON.
 pub fn list_block_devices() -> Result<Vec<BlockDevice>, String> {
     let out = Command::new(LSBLK)
-        .args(["--json", "--bytes", "-o", "NAME,PATH,MODEL,SIZE,FSTYPE,MOUNTPOINT,RM,ROTA"])
+        .args(["--json", "--bytes", "-o", "NAME,PATH,MODEL,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINT,RM,ROTA"])
         .output()
         .map_err(|err| format!("could not run lsblk: {err}"))?;
     if !out.status.success() {

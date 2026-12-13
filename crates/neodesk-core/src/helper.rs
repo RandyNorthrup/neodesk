@@ -159,24 +159,32 @@ pub fn run_status_with_stdin(argv: &[String], stdin_bytes: &[u8]) -> Result<(i32
     Ok((code, if err.is_empty() { out } else { err }))
 }
 
+/// Run one helper action through pkexec passing `stdin_bytes` on stdin (never in argv), returning its trimmed stdout.
+///
+/// # Errors
+/// The helper refused, the password was not given, or it failed.
+pub fn ask_output_with_stdin(action: &[&str], stdin_bytes: &[u8], what: &str) -> Result<String, HelperError> {
+    ask_output(action, what, &|argv| run_status_with_stdin(argv, stdin_bytes))
+}
+
 /// Run one helper action through pkexec passing `stdin_bytes` on stdin (never in argv).
 ///
 /// # Errors
 /// The helper refused, the password was not given, or it failed.
 pub fn ask_with_stdin(action: &[&str], stdin_bytes: &[u8], what: &str) -> Result<(), HelperError> {
-    ask(action, what, &|argv| run_status_with_stdin(argv, stdin_bytes))
+    ask_output_with_stdin(action, stdin_bytes, what).map(|_| ())
 }
 
-/// Run one helper action through pkexec; `what` names it in the error ("the lid action was not changed").
+/// Run one helper action through pkexec and return its trimmed stdout; `what` names it in errors.
 ///
 /// # Errors
 /// The helper refused, the password was not given, or it failed (the message says which).
-pub fn ask(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<(), HelperError> {
+pub fn ask_output(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<String, HelperError> {
     let mut argv = vec![PKEXEC.to_owned(), HELPER.to_owned()];
     argv.extend(action.iter().map(|a| (*a).to_owned()));
     let (code, output) = run(&argv).map_err(|reason| HelperError(format!("{what}: {reason}")))?;
     if code == 0 {
-        return Ok(());
+        return Ok(pyrepr::strip(&output).to_owned());
     }
     let stripped = pyrepr::strip(&output);
     let reason = pkexec_reason(code).map_or_else(
@@ -187,6 +195,14 @@ pub fn ask(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<(), Hel
         str::to_owned,
     );
     Err(HelperError(format!("{what}: {reason}")))
+}
+
+/// Run one helper action through pkexec; `what` names it in the error ("the lid action was not changed").
+///
+/// # Errors
+/// The helper refused, the password was not given, or it failed (the message says which).
+pub fn ask(action: &[&str], what: &str, run: StatusRunner<'_>) -> Result<(), HelperError> {
+    ask_output(action, what, run).map(|_| ())
 }
 
 #[cfg(test)]

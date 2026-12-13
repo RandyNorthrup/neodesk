@@ -119,14 +119,18 @@ case "$TARGET" in
     install_bin neodesk-explorer
     sync_user_assets
     ;;
+  setup)
+    CARGO_BUILD_JOBS=1 cargo build --locked $CARGO_FLAG -p neodesk-setup
+    install_bin neodesk-setup
+    ;;
   assets)
     sync_user_assets
     reload_comp_live
     echo "Synced user icons, MIME types, wallpapers, and reloaded live compositor config/shortcuts."
     ;;
   all)
-    CARGO_BUILD_JOBS=1 cargo build --locked $CARGO_FLAG -p neodesk -p neodesk-bar -p neodesk-shell -p neodesk-compat -p neodesk-explorer -p neodesk-indexer
-    for b in neodesk neodesk-bar neodesk-shell neodesk-compat neodesk-explorer neodesk-indexer; do
+    CARGO_BUILD_JOBS=1 cargo build --locked $CARGO_FLAG -p neodesk -p neodesk-bar -p neodesk-shell -p neodesk-compat -p neodesk-explorer -p neodesk-indexer -p neodesk-setup
+    for b in neodesk neodesk-bar neodesk-shell neodesk-compat neodesk-explorer neodesk-indexer neodesk-setup; do
       install_bin "$b"
     done
     sync_user_assets

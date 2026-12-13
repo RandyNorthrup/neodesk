@@ -1,9 +1,10 @@
 //! Settings → Users & accounts: current account details and local human accounts on this machine.
 
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-use crate::settings::controls::build::{info, rows};
-use crate::settings::controls::{PageSpec, Res, Row, Section, get};
+use crate::settings::controls::build::{action, info, rows};
+use crate::settings::controls::{PageSpec, Res, Row, Section, SettingError, get};
 use crate::settings::system::backends::users::UsersBackend;
 
 /// Users & accounts page bound to a [`UsersBackend`].
@@ -76,6 +77,24 @@ impl UsersPage {
                         get(move || p_list.user_rows()),
                         "No local accounts found",
                         "Human accounts with interactive login shells",
+                    )],
+                ),
+                Section::new(
+                    "Transfer & Restore",
+                    vec![action(
+                        "Import from Windows, Mac, or Time Machine",
+                        get(|| {
+                            Command::new("neodesk-setup")
+                                .arg("--restore")
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .spawn()
+                                .map(|_| Some("Transfer Assistant opened".to_owned()))
+                                .map_err(|err| SettingError(format!("could not launch Transfer Assistant: {err}")))
+                        }),
+                        "Restore user accounts, personal files, browser profiles, app settings, and apps from a Windows drive, Mac drive, Time Machine backup, or encrypted volume.",
+                        false,
                     )],
                 ),
             ]

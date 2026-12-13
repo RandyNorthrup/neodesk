@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! 6-step frosted-glass GTK 4 First-Run Setup Wizard window for `neodesk-setup`.
+//! 7-step frosted-glass GTK 4 First-Run Setup & Data Restore Wizard window for `neodesk-setup`.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -13,14 +14,17 @@ use neodesk_core::helper;
 use neodesk_core::theme::{model as theme_model, recolour};
 use neodesk_core::{paths, responsive};
 
+use crate::migrate::{self, MigrationOutcome, MigrationProgress};
 use crate::model::{
     LOCK_TIMEOUT_PRESETS, SetupChoices, apply_choices, discover_wallpapers, install_mandatory_components,
     missing_host_components,
 };
+use crate::restore_ui::RestoreStepController;
 
-const DEFAULT_WIDTH: i32 = 760;
-const DEFAULT_HEIGHT: i32 = 540;
-const TOTAL_STEPS: usize = 6;
+const DEFAULT_WIDTH: i32 = 820;
+const DEFAULT_HEIGHT: i32 = 600;
+const TOTAL_STEPS: usize = 7;
+const RESTORE_STEP_INDEX: usize = 5;
 /// How often the window polls the mandatory-component install status.
 const STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
@@ -60,6 +64,11 @@ pub fn apply_theme_css(provider: &gtk::CssProvider, theme_name: &str) {
     provider.load_from_string(&css);
 }
 
+enum TransferMsg {
+    Tick(MigrationProgress),
+    Done(MigrationOutcome),
+}
+
 /// Top-level NeoDesk First-Run Setup Wizard controller.
 pub struct SetupWindow {
     window: gtk::ApplicationWindow,
@@ -72,11 +81,16 @@ pub struct SetupWindow {
     next_btn: gtk::Button,
     error_lbl: gtk::Label,
     summary_lbl: gtk::Label,
+    progress_bar: gtk::ProgressBar,
+    progress_lbl: gtk::Label,
+    restore_only: bool,
+    transfer_running: Cell<bool>,
+    restore: Rc<RestoreStepController>,
 }
 
 impl SetupWindow {
-    /// Build and present the Setup Wizard window.
-    pub fn open(app: &gtk::Application) {
+    /// Build and present the Setup & Data Restore Wizard window.
+    pub fn open(app: &gtk::Application, restore_only: bool) {
         let provider = gtk::CssProvider::new();
         apply_theme_css(&provider, "rose-gold");
         if let Some(display) = gdk::Display::default() {
@@ -115,9 +129,18 @@ impl SetupWindow {
         footer.append(&next_btn);
 
         let summary_lbl = gtk::Label::builder().halign(gtk::Align::Start).wrap(true).build();
+        let progress_bar = gtk::ProgressBar::builder().hexpand(true).visible(false).build();
+        let progress_lbl = gtk::Label::builder()
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .visible(false)
+            .css_classes(["setup-sub"])
+            .build();
 
         card.append(&step_lbl);
         card.append(&stack);
+        card.append(&progress_bar);
+        card.append(&progress_lbl);
         card.append(&error_lbl);
         card.append(&footer);
 
@@ -131,17 +154,24 @@ impl SetupWindow {
         window.set_child(Some(&scroller));
         wire_setup_responsive(&window, &card);
 
+        let (restore_page, restore) = RestoreStepController::build(&window);
+
         let state = Rc::new(Self {
             window,
             provider,
             choices: RefCell::new(SetupChoices::default()),
-            step: Cell::new(0),
+            step: Cell::new(if restore_only { RESTORE_STEP_INDEX } else { 0 }),
             stack,
             step_lbl,
             back_btn,
             next_btn,
             error_lbl,
             summary_lbl,
+            progress_bar,
+            progress_lbl,
+            restore_only,
+            transfer_running: Cell::new(false),
+            restore,
         });
 
         state.stack.add_named(&build_step_appearance(&state), Some("step-0"));
@@ -149,37 +179,34 @@ impl SetupWindow {
         state.stack.add_named(&build_step_time_display(&state), Some("step-2"));
         state.stack.add_named(&build_step_security(&state), Some("step-3"));
         state.stack.add_named(&build_step_components(), Some("step-4"));
-        state.stack.add_named(&build_step_ready(&state), Some("step-5"));
+        state.stack.add_named(&restore_page, Some("step-5"));
+        state.stack.add_named(&build_step_ready(&state), Some("step-6"));
 
-        let s_back = Rc::clone(&state);
-        state.back_btn.connect_clicked(move |_| {
-            let cur = s_back.step.get();
-            if cur > 0 {
-                s_back.step.set(cur - 1);
-                s_back.sync_step();
-            }
-        });
-        let s_next = Rc::clone(&state);
-        state.next_btn.connect_clicked(move |_| {
-            let cur = s_next.step.get();
-            if cur + 1 < TOTAL_STEPS {
-                s_next.step.set(cur + 1);
-                s_next.sync_step();
-            } else {
-                s_next.finish();
-            }
-        });
-
+        wire_wizard_navigation(&state);
         state.sync_step();
         state.window.present();
     }
 
     fn sync_step(&self) {
         let idx = self.step.get();
-        self.step_lbl.set_label(&format!("STEP {} OF {TOTAL_STEPS}", idx + 1));
+        let min_step = if self.restore_only { RESTORE_STEP_INDEX } else { 0 };
+        if self.restore_only {
+            let sub = idx.saturating_sub(RESTORE_STEP_INDEX) + 1;
+            self.step_lbl.set_label(&format!("TRANSFER ASSISTANT · STEP {sub} OF 2"));
+        } else {
+            self.step_lbl.set_label(&format!("STEP {} OF {TOTAL_STEPS}", idx + 1));
+        }
         self.stack.set_visible_child_name(&format!("step-{idx}"));
-        self.back_btn.set_sensitive(idx > 0);
-        self.next_btn.set_label(if idx + 1 == TOTAL_STEPS { "Apply & Finish" } else { "Next" });
+        self.back_btn.set_sensitive(idx > min_step && !self.transfer_running.get());
+        let has_plan = self.restore.build_plan().is_some();
+        let finish_label = if has_plan {
+            "Transfer & Finish"
+        } else if self.restore_only {
+            "Close"
+        } else {
+            "Apply & Finish"
+        };
+        self.next_btn.set_label(if idx + 1 == TOTAL_STEPS { finish_label } else { "Next" });
         self.error_lbl.set_label("");
         if idx + 1 == TOTAL_STEPS {
             self.refresh_summary();
@@ -188,11 +215,16 @@ impl SetupWindow {
 
     fn refresh_summary(&self) {
         let c = self.choices.borrow();
+        let transfer_txt = self.restore.summary_line();
+        if self.restore_only {
+            self.summary_lbl.set_label(&format!("Data transfer: {transfer_txt}"));
+            return;
+        }
         let wp = c
             .wallpaper
             .as_ref()
             .and_then(|p| p.file_name())
-            .map_or_else(|| "Keep current".to_owned(), |n| n.to_string_lossy().into_owned());
+            .map_or_else(|| "Theme-matched Arc Burst Eclipse".to_owned(), |n| n.to_string_lossy().into_owned());
         let lock_txt =
             if c.lock_timeout_s == 0 { "Never".to_owned() } else { format!("{} min", c.lock_timeout_s / 60) };
         let total = helper::MANDATORY_SYSTEM_PACKAGES.len();
@@ -204,7 +236,7 @@ impl SetupWindow {
             format!("{installed_count}/{total} installed ({missing_count} missing)")
         };
         self.summary_lbl.set_label(&format!(
-            "Theme: {}\nAnimations: {}\nWallpaper: {}\nNight Light: {}\nLock timeout: {} · Fingerprint: {}\nSystem components: {comp_txt}",
+            "Theme: {}\nAnimations: {}\nWallpaper: {}\nNight Light: {}\nLock timeout: {} · Fingerprint: {}\nSystem components: {comp_txt}\nData transfer: {transfer_txt}",
             c.theme,
             c.animations,
             wp,
@@ -214,17 +246,100 @@ impl SetupWindow {
         ));
     }
 
-    fn finish(&self) {
+    fn finish(self: &Rc<Self>) {
         let Ok(dirs) = paths::resolve() else {
             self.error_lbl.set_label("Could not resolve XDG configuration directories");
             return;
         };
-        if let Err(err) = apply_choices(&dirs, &self.choices.borrow()) {
+        if !self.restore_only
+            && let Err(err) = apply_choices(&dirs, &self.choices.borrow())
+        {
             self.error_lbl.set_label(&err);
             return;
         }
-        self.window.close();
+        let Some(plan) = self.restore.build_plan() else {
+            self.restore.cleanup_untransferred();
+            self.window.close();
+            return;
+        };
+
+        self.transfer_running.set(true);
+        self.back_btn.set_sensitive(false);
+        self.next_btn.set_sensitive(false);
+        self.progress_bar.set_visible(true);
+        self.progress_bar.set_fraction(0.05);
+        self.progress_lbl.set_visible(true);
+        self.progress_lbl.set_label("Starting transfer…");
+
+        let (tx, rx) = mpsc::channel::<TransferMsg>();
+        std::thread::spawn(move || {
+            let outcome = migrate::execute_migration(&plan, &dirs, true, |tick| {
+                let _ = tx.send(TransferMsg::Tick(tick));
+            });
+            let _ = tx.send(TransferMsg::Done(outcome));
+        });
+
+        let s = Rc::clone(self);
+        glib::timeout_add_local(STATUS_POLL, move || {
+            while let Ok(msg) = rx.try_recv() {
+                match msg {
+                    TransferMsg::Tick(tick) => {
+                        s.progress_bar.set_fraction(tick.fraction);
+                        s.progress_lbl.set_label(&tick.message);
+                    }
+                    TransferMsg::Done(outcome) => {
+                        s.transfer_running.set(false);
+                        s.progress_bar.set_fraction(1.0);
+                        s.progress_lbl.set_label(&format!(
+                            "Restored {} file(s) ({}) · {} account(s) · {} app(s) installed. Summary saved to Desktop.",
+                            outcome.files_copied,
+                            migrate::format_bytes(outcome.bytes_copied),
+                            outcome.users_restored.len(),
+                            outcome.apps_installed.len(),
+                        ));
+                        s.next_btn.set_label("Done");
+                        s.next_btn.set_sensitive(true);
+                        let win_close = s.window.clone();
+                        glib::timeout_add_local_once(std::time::Duration::from_millis(1400), move || {
+                            win_close.close();
+                        });
+                        return glib::ControlFlow::Break;
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        });
     }
+}
+
+fn wire_wizard_navigation(state: &Rc<SetupWindow>) {
+    let s_close = Rc::clone(state);
+    state.window.connect_close_request(move |_| {
+        if !s_close.transfer_running.get() {
+            s_close.restore.cleanup_untransferred();
+        }
+        glib::Propagation::Proceed
+    });
+
+    let s_back = Rc::clone(state);
+    state.back_btn.connect_clicked(move |_| {
+        let cur = s_back.step.get();
+        let min_step = if s_back.restore_only { RESTORE_STEP_INDEX } else { 0 };
+        if cur > min_step {
+            s_back.step.set(cur - 1);
+            s_back.sync_step();
+        }
+    });
+    let s_next = Rc::clone(state);
+    state.next_btn.connect_clicked(move |_| {
+        let cur = s_next.step.get();
+        if cur + 1 < TOTAL_STEPS {
+            s_next.step.set(cur + 1);
+            s_next.sync_step();
+        } else {
+            s_next.finish();
+        }
+    });
 }
 
 fn wire_setup_responsive(window: &gtk::ApplicationWindow, card: &gtk::Box) {
@@ -463,7 +578,7 @@ fn build_step_components() -> gtk::Box {
     install_btn.connect_clicked(move |_| {
         btn_ref.set_sensitive(false);
         status_ref.set_label("Installing mandatory system components via neodesk-helper…");
-        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
         std::thread::spawn(move || {
             let _ = tx.send(install_mandatory_components(&helper::run_status));
         });
@@ -480,8 +595,8 @@ fn build_step_components() -> gtk::Box {
                 btn_done.set_sensitive(true);
                 glib::ControlFlow::Break
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(mpsc::TryRecvError::Disconnected) => {
                 btn_done.set_sensitive(true);
                 glib::ControlFlow::Break
             }
@@ -511,9 +626,10 @@ fn build_step_ready(state: &Rc<SetupWindow>) -> gtk::Box {
     for (combo, desc) in [
         ("Super", "Open Arc Burst Dock"),
         ("Super + Space", "Open Universal Launcher"),
-        ("Super + Alt + S", "Open Window Snap Zones"),
-        ("Super + Ctrl + K", "Toggle On-Screen Keyboard"),
+        ("Super + 1–9", "Swap or Park Workspaces Across Monitors"),
+        ("Super + Alt + M", "Toggle Top Bar Slide-Out App Menu"),
         ("Super + Shift + V", "Open Clipboard History"),
+        ("Super + Ctrl + V", "Type Clipboard Directly into Any Window"),
         ("Print", "Screenshot & Screen Recording"),
     ] {
         let r = gtk::Box::new(gtk::Orientation::Horizontal, 10);

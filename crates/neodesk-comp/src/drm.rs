@@ -1608,6 +1608,10 @@ fn start_drm_session_clients(
     start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
+    } else if Path::new("/usr/bin/neodesk-setup").is_file() {
+        // On first login after installation, launch the onboarding & data restore wizard automatically;
+        // returning users exit in <5 ms when `~/.local/state/neodesk/setup-complete` exists.
+        state.spawn_client(&["/usr/bin/neodesk-setup".to_owned(), "--if-needed".to_owned()]);
     }
     None
 }

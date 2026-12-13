@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! `neodesk-setup`: native GTK 4 frosted-glass First-Run Setup Wizard (`neodesk setup`).
+//! `neodesk-setup`: native GTK 4 frosted-glass First-Run Setup & Migration Wizard (`neodesk setup`).
 
+mod migrate;
 mod model;
+mod restore_ui;
 mod window;
 
 use std::io::Write;
@@ -41,19 +43,21 @@ fn main() -> ExitCode {
             }
         };
     }
-    if args.iter().any(|a| a == "--if-needed")
+    let restore_only = args.iter().any(|a| a == "--restore");
+    if !restore_only
+        && args.iter().any(|a| a == "--if-needed")
         && let Ok(dirs) = neodesk_core::paths::resolve()
         && model::is_complete(&dirs)
     {
         return ExitCode::SUCCESS;
     }
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::FLAGS_NONE);
-    app.connect_activate(|app| {
+    app.connect_activate(move |app| {
         if let Some(existing) = app.windows().into_iter().next() {
             existing.present();
             return;
         }
-        window::SetupWindow::open(app);
+        window::SetupWindow::open(app, restore_only);
     });
     let empty: [&str; 0] = [];
     if app.run_with_args(&empty) == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }

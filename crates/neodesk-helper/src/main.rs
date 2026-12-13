@@ -6,6 +6,8 @@
 //! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
+mod migrate_ops;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -123,6 +125,12 @@ struct Environment<'a> {
     pin_stdin: Option<String>,
     sys_net: PathBuf,
     sched_ext_sysfs: PathBuf,
+    migrate_root: PathBuf,
+    migrate_stage_root: PathBuf,
+    passwd_file: PathBuf,
+    apfs_fuse_bin: PathBuf,
+    fvdemount_bin: PathBuf,
+    use_mock_stdin_exec: bool,
     run: &'a mut Runner<'a>,
 }
 
@@ -147,6 +155,12 @@ impl<'a> Environment<'a> {
             pin_stdin: None,
             sys_net: PathBuf::from("/sys/class/net"),
             sched_ext_sysfs: PathBuf::from("/sys/kernel/sched_ext"),
+            migrate_root: PathBuf::from("/run/neodesk-migrate"),
+            migrate_stage_root: PathBuf::from("/tmp"),
+            passwd_file: PathBuf::from("/etc/passwd"),
+            apfs_fuse_bin: PathBuf::from(migrate_ops::DEFAULT_APFS_FUSE),
+            fvdemount_bin: PathBuf::from(migrate_ops::DEFAULT_FVDEMOUNT),
+            use_mock_stdin_exec: false,
             run,
         }
     }
@@ -774,6 +788,26 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             pin_clear(username, env)?;
             Ok(EXIT_OK)
         }
+        ["migrate-mount", device, fstype] => {
+            let _ = migrate_ops::migrate_mount(device, fstype, env)?;
+            Ok(EXIT_OK)
+        }
+        ["migrate-unlock", device, kind] => {
+            let _ = migrate_ops::migrate_unlock(device, kind, env)?;
+            Ok(EXIT_OK)
+        }
+        ["migrate-cleanup", mount_id] => {
+            migrate_ops::migrate_cleanup(mount_id, env)?;
+            Ok(EXIT_OK)
+        }
+        ["migrate-create-user", username, full_name, is_admin] => {
+            migrate_ops::migrate_create_user(username, full_name, is_admin, env)?;
+            Ok(EXIT_OK)
+        }
+        ["migrate-finalize-home", username, staging_dir] => {
+            migrate_ops::migrate_finalize_home(username, staging_dir, env)?;
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
 }
@@ -889,6 +923,12 @@ mod tests {
             pin_stdin: None,
             sys_net: root.join("net"),
             sched_ext_sysfs: root.join("sched_ext"),
+            migrate_root: root.join("run-migrate"),
+            migrate_stage_root: root.join("stage"),
+            passwd_file: root.join("passwd"),
+            apfs_fuse_bin: root.join("bin/apfs-fuse"),
+            fvdemount_bin: root.join("bin/fvdemount"),
+            use_mock_stdin_exec: true,
             run,
         }
     }
@@ -1176,5 +1216,59 @@ mod tests {
         assert_eq!(run_with(&words(&["pin-clear", "alice"]), &mut env), EXIT_OK);
         assert!(neodesk_pam::pin::read_pin_meta(&env.pins_dir, "alice").is_none());
         assert!(!env.pins_dir.join("alice.toml").exists());
+    }
+
+    #[test]
+    fn migrate_actions_validate_devices_keys_users_and_staging_paths() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let calls: std::cell::RefCell<Vec<Vec<String>>> = std::cell::RefCell::default();
+        let mut run = |argv: &[&str]| {
+            calls.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        // Reject hostile device paths, empty secrets, bad encryption kinds, bad mount IDs.
+        assert_eq!(run_with(&words(&["migrate-mount", "/etc/passwd", "ntfs"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["migrate-mount", "/dev/../sda1", "ntfs"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["migrate-unlock", "/dev/sda2", "zip"]), &mut env), EXIT_REFUSED);
+        env.pin_stdin = Some(String::new());
+        assert_eq!(run_with(&words(&["migrate-unlock", "/dev/sda2", "bitlocker"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["migrate-cleanup", "../root"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["migrate-create-user", "root", "Admin", "true"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["migrate-create-user", "alex", "Alex:Evil", "false"]), &mut env), EXIT_REFUSED);
+        assert!(calls.borrow().is_empty(), "refused inputs must never invoke external commands");
+
+        // BitLocker unlock passes --type bitlk --readonly --key-file=- and mounts read-only.
+        env.pin_stdin = Some("123456-234567-345678-456789-567890-678901-789012-890123\n".to_owned());
+        assert_eq!(run_with(&words(&["migrate-unlock", "/dev/nvme0n1p3", "bitlocker"]), &mut env), EXIT_OK);
+        let invoked = calls.borrow();
+        assert!(invoked[0].iter().any(|a| a == "bitlk"), "expected bitlk: {:?}", invoked[0]);
+        assert!(invoked[0].iter().any(|a| a == "--readonly"), "expected --readonly: {:?}", invoked[0]);
+        assert!(invoked[0].iter().any(|a| a == "--key-file=-"), "secret must use stdin: {:?}", invoked[0]);
+        drop(invoked);
+
+        // Create user runs useradd + chpasswd via stdin and finalize-home copies + chowns human home only.
+        env.pin_stdin = Some("WelcomePass123\n".to_owned());
+        assert_eq!(run_with(&words(&["migrate-create-user", "sarah", "Sarah Smith", "false"]), &mut env), EXIT_OK);
+        let new_home = dir.path().join("home/sarah");
+        fs::create_dir_all(&new_home).expect("home");
+        fs::write(
+            &env.passwd_file,
+            format!("root:x:0:0:root:/root:/bin/bash\nsarah:x:1002:1002:Sarah:{}:/bin/bash\n", new_home.display()),
+        )
+        .expect("passwd");
+        let stage = env.migrate_stage_root.join("neodesk-migrate-stage-sarah");
+        fs::create_dir_all(stage.join("Documents")).expect("stage");
+        fs::write(stage.join("Documents/hello.txt"), "restored").expect("file");
+        assert_eq!(run_with(&words(&["migrate-finalize-home", "sarah", &stage.to_string_lossy()]), &mut env), EXIT_OK);
+        assert_eq!(fs::read_to_string(new_home.join("Documents/hello.txt")).expect("restored"), "restored");
+        assert_eq!(
+            run_with(&words(&["migrate-finalize-home", "sarah", "/etc/neodesk-migrate-stage-evil"]), &mut env),
+            EXIT_REFUSED
+        );
+
+        // Cleanup unmounts and closes mapper cleanly.
+        assert_eq!(run_with(&words(&["migrate-cleanup", "neodesk-mig-nvme0n1p3"]), &mut env), EXIT_OK);
     }
 }
