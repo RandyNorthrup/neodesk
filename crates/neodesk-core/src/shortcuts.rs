@@ -334,7 +334,6 @@ impl ShortcutSet {
         push("lock-session", "Lock Screen", "Super+l", false, "@lock-session");
         push("close-focused", "Close Focused Window", "Super+c", false, "@close-focused");
         push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
-        push("minimise-focused", "Minimise Focused Window", "Super+m", false, "@minimise-focused");
         push("menubar-toggle", "Toggle App Menu Bar Tray", "Super+Alt+m", false, "neodesk bar menubar toggle");
         push("clipboard", "Open Clipboard History", "Super+Shift+v", false, "neodesk clipboard toggle");
         push("snap-zones", "Toggle Window Snap Zones", "Super+Alt+s", false, "neodesk snap toggle");
@@ -552,6 +551,7 @@ mod tests {
         assert_eq!(action(screen, "5").as_deref(), Some("neodesk screenshot toolbar"));
         assert_eq!(action(Modifiers::NONE, "Print").as_deref(), Some("neodesk screenshot toolbar"));
         assert!(action(Modifiers::SUPER, "v").is_none(), "floating has no key");
+        assert!(action(Modifiers::SUPER, "m").is_none(), "minimize has no key — use workspace parking");
     }
 
     #[test]

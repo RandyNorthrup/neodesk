@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Automatic, zero-VM, zero-extra-license Application Optimization Profiles.
+//! Automatic, zero-VM, zero-extra-license Application Optimization Profiles and PC Gaming Launchers Hub.
 //!
-//! When a user opens an installer (`.exe`/`.msi`) or inspects it via `neodesk compat`, this module
-//! recognizes the app automatically and applies the exact runtime engine, graphics pipeline,
-//! library overrides, and low-latency studio audio tuning silently in the background.
+//! When a user opens a Windows application or installer (`.exe`/`.msi`) or inspects it via
+//! `neodesk compat`, this module recognizes the app automatically and applies the exact runtime
+//! engine, graphics pipeline, library overrides, unified game-fix ID, and low-latency studio audio
+//! tuning silently in the background.
 //!
 //! All user-facing copy intentionally hides internal abstraction details so the desktop feels
 //! 100% cohesive and native.
@@ -28,7 +29,7 @@ pub enum SupportTier {
     Supported,
 }
 
-/// Curated automatic optimization profile for a popular creative, studio, productivity, or gaming app.
+/// Curated automatic optimization profile for a popular creative, studio, productivity, utility, or gaming app.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct AppRecipe {
     /// Stable profile slug (`"ableton-live"`, `"davinci-resolve"`, ...).
@@ -49,16 +50,19 @@ pub struct AppRecipe {
     pub runtime_verbs: &'static [&'static str],
     /// Internal library overrides persisted silently into the app manifest.
     pub dll_overrides: &'static [(&'static str, &'static str)],
+    /// Optional unified community fix database ID (`GAMEID`) passed silently when launching.
+    pub umu_id: Option<&'static str>,
     /// Enable sub-5 ms low-latency studio audio scheduling (`PIPEWIRE_LATENCY=128/48000`).
     pub realtime_audio: bool,
     /// Clean, jargon-free user-facing summary displayed in the NeoDesk App Installer card.
     pub notes: &'static str,
-    /// Optional native Linux alternative when cloud account DRM restricts newer builds.
+    /// Optional native Linux alternative when a native build is also available.
     pub native_alternative: Option<&'static str>,
 }
 
 /// Built-in automatic application optimization profiles (zero VMs, zero extra OS licenses).
 pub const BUILTIN_RECIPES: &[AppRecipe] = &[
+    // ── Creative & Studio Audio ────────────────────────────────────────────────
     AppRecipe {
         id: "ableton-live",
         display_name: "Ableton Live",
@@ -69,6 +73,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["vcrun2022", "dxvk", "corefonts", "wineasio"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("wineasio64", "native")],
+        umu_id: None,
         realtime_audio: true,
         notes: "Automatically tuned for sub-5 ms low-latency studio audio, real-time audio scheduling, hardware-accelerated UI, and VST3 plugin support.",
         native_alternative: Some("Bitwig Studio or Reaper"),
@@ -83,9 +88,25 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["vcrun2022", "dxvk", "corefonts", "wineasio"],
         dll_overrides: &[("wineasio64", "native"), ("d3d11", "native,builtin")],
+        umu_id: None,
         realtime_audio: true,
         notes: "Automatically tuned for sub-5 ms low-latency studio audio and hardware-accelerated graphics.",
         native_alternative: None,
+    },
+    AppRecipe {
+        id: "reaper-daw",
+        display_name: "REAPER",
+        tier: SupportTier::Native,
+        match_tokens: &["reaper", "cockos"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "wineasio"],
+        dll_overrides: &[("wineasio64", "native")],
+        umu_id: None,
+        realtime_audio: true,
+        notes: "Configured for sub-5 ms studio audio. An official native Linux build of REAPER is also available directly from Cockos.",
+        native_alternative: Some("REAPER (official native edition)"),
     },
     AppRecipe {
         id: "davinci-resolve",
@@ -97,6 +118,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "native",
         runtime_verbs: &[],
         dll_overrides: &[],
+        umu_id: None,
         realtime_audio: true,
         notes: "Official native NeoDesk/Linux edition available directly from Blackmagic Design for full bare-metal GPU acceleration.",
         native_alternative: Some("DaVinci Resolve (official native edition)"),
@@ -105,16 +127,93 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         id: "affinity-suite",
         display_name: "Affinity Photo / Designer / Publisher",
         tier: SupportTier::Verified,
-        match_tokens: &["affinity", "photo2", "designer2", "publisher2"],
+        match_tokens: &["affinity", "photo2", "designer2", "publisher2", "serif"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win11",
         runtime_verbs: &["dotnet48", "vcrun2022", "vkd3d", "corefonts"],
         dll_overrides: &[("d3d12", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: None,
         realtime_audio: false,
         notes: "Automatically configured with hardware-accelerated Vulkan canvas rendering and full NeoDesk desktop integration.",
         native_alternative: None,
     },
+    AppRecipe {
+        id: "clip-studio-paint",
+        display_name: "Clip Studio Paint",
+        tier: SupportTier::Verified,
+        match_tokens: &["clip studio", "clipstudio", "celsys", "csp_"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::X11,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "dxvk", "corefonts", "gdiplus"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured with hardware-accelerated canvas rendering and drawing tablet support.",
+        native_alternative: Some("Krita"),
+    },
+    AppRecipe {
+        id: "paint-net",
+        display_name: "Paint.NET",
+        tier: SupportTier::Verified,
+        match_tokens: &["paint.net", "paintdotnet", "pdn"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dotnetdesktop8", "vcrun2022", "dxvk", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically prepared with modern desktop runtime components and hardware-accelerated image editing.",
+        native_alternative: Some("Pinta or GIMP"),
+    },
+    AppRecipe {
+        id: "adobe-creative",
+        display_name: "Adobe Photoshop / Lightroom",
+        tier: SupportTier::Supported,
+        match_tokens: &["photoshop", "lightroom", "creativecloud", "adobe"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::X11,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "dxvk", "atmlib", "corefonts", "gdiplus"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("gdiplus", "native,builtin")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically tuned with hardware-accelerated graphics for offline creative builds. Affinity Photo, Darktable, and DaVinci Resolve are also ready for full creative workflows.",
+        native_alternative: Some("Affinity Photo, Darktable, or DaVinci Resolve"),
+    },
+    AppRecipe {
+        id: "blender-native",
+        display_name: "Blender",
+        tier: SupportTier::Native,
+        match_tokens: &["blender"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "native",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Native NeoDesk edition available in the App Store with full Vulkan/HIP/CUDA bare-metal rendering.",
+        native_alternative: Some("Blender (App Store native edition)"),
+    },
+    AppRecipe {
+        id: "obs-studio-native",
+        display_name: "OBS Studio",
+        tier: SupportTier::Native,
+        match_tokens: &["obs-studio", "obs studio", "obs64"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "native",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Native NeoDesk edition available in the App Store with PipeWire screen capture and hardware video encoding.",
+        native_alternative: Some("OBS Studio (App Store native edition)"),
+    },
+    // ── Office, Business & Productivity ────────────────────────────────────────
     AppRecipe {
         id: "microsoft-office",
         display_name: "Microsoft Office",
@@ -125,6 +224,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["msxml6", "vcrun2022", "riched20", "corefonts", "gdiplus"],
         dll_overrides: &[("msxml6", "native,builtin"), ("riched20", "native,builtin"), ("gdiplus", "native,builtin")],
+        umu_id: None,
         realtime_audio: false,
         notes: "Automatically configured for Office 2016/2019/2021 desktop suites with full font and document support. Microsoft 365 Web and OnlyOffice are also ready out of the box.",
         native_alternative: Some("OnlyOffice / LibreOffice / Microsoft 365 Web"),
@@ -139,23 +239,223 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["dotnet48", "msxml6", "vcrun2022", "corefonts"],
         dll_overrides: &[("msxml6", "native,builtin"), ("mscoree", "native")],
+        umu_id: None,
         realtime_audio: false,
         notes: "Automatically configured for standalone QuickBooks Desktop with local company files. QuickBooks Online and GnuCash are also supported.",
         native_alternative: Some("QuickBooks Online or GnuCash"),
     },
     AppRecipe {
-        id: "adobe-creative",
-        display_name: "Adobe Photoshop / Lightroom",
-        tier: SupportTier::Supported,
-        match_tokens: &["photoshop", "lightroom", "creativecloud", "adobe"],
+        id: "notion-desktop",
+        display_name: "Notion",
+        tier: SupportTier::Verified,
+        match_tokens: &["notion"],
         engine: WindowsEngine::Wine11,
-        driver: GraphicsDriver::X11,
+        driver: GraphicsDriver::Wayland,
         windows_version: "win10",
-        runtime_verbs: &["vcrun2022", "dxvk", "atmlib", "corefonts", "gdiplus"],
-        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("gdiplus", "native,builtin")],
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
         realtime_audio: false,
-        notes: "Automatically tuned with hardware-accelerated graphics for offline creative builds. Affinity Photo, Darktable, and DaVinci Resolve are also ready for full creative workflows.",
-        native_alternative: Some("Affinity Photo, Darktable, or DaVinci Resolve"),
+        notes: "Automatically tuned for crisp text rendering, smooth scrolling, and seamless NeoDesk desktop integration.",
+        native_alternative: Some("Notion Web or Obsidian"),
+    },
+    AppRecipe {
+        id: "figma-desktop",
+        display_name: "Figma",
+        tier: SupportTier::Verified,
+        match_tokens: &["figma"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "dxvk", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured with GPU-accelerated canvas rendering and local font access.",
+        native_alternative: Some("Figma Web or Penpot"),
+    },
+    AppRecipe {
+        id: "foxit-pdf",
+        display_name: "Foxit PDF Reader / Editor",
+        tier: SupportTier::Verified,
+        match_tokens: &["foxit", "pdfreader", "acrobat", "sumatrapdf"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts", "gdiplus"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Fast, native-speed document viewing, annotation, and printing integration.",
+        native_alternative: Some("Okular or Evince"),
+    },
+    // ── Communication & Media ──────────────────────────────────────────────────
+    AppRecipe {
+        id: "discord-app",
+        display_name: "Discord",
+        tier: SupportTier::Native,
+        match_tokens: &["discord"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Official native NeoDesk/Linux edition is available in the App Store with direct PipeWire screen sharing and voice chat.",
+        native_alternative: Some("Discord (App Store native edition)"),
+    },
+    AppRecipe {
+        id: "spotify-app",
+        display_name: "Spotify",
+        tier: SupportTier::Native,
+        match_tokens: &["spotify"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Official native NeoDesk/Linux edition is available with direct media-key and top-bar playback controls.",
+        native_alternative: Some("Spotify (native client)"),
+    },
+    AppRecipe {
+        id: "musicbee-foobar",
+        display_name: "MusicBee / foobar2000",
+        tier: SupportTier::Verified,
+        match_tokens: &["musicbee", "foobar2000", "aimp", "winamp"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dotnet48", "gdiplus", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Instant launch with bit-perfect PipeWire audio output and seamless access to your Music folder.",
+        native_alternative: None,
+    },
+    // ── Utilities, Networking & Power Tools ────────────────────────────────────
+    AppRecipe {
+        id: "notepad-plus-plus",
+        display_name: "Notepad++",
+        tier: SupportTier::Verified,
+        match_tokens: &["npp.", "notepad++", "notepadplusplus"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Instant native-speed launch with crisp HiDPI text and seamless NeoDesk file access.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "archivers-classic",
+        display_name: "7-Zip / WinRAR",
+        tier: SupportTier::Verified,
+        match_tokens: &["7z", "7-zip", "winrar", "peazip"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Instant native-speed archive manager with full access to your NeoDesk home folders.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "irfanview-faststone",
+        display_name: "IrfanView / FastStone",
+        tier: SupportTier::Verified,
+        match_tokens: &["irfanview", "iview", "faststone", "xnview"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["gdiplus"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Ultra-fast native-speed image viewer and batch converter with direct Pictures folder access.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "everything-search",
+        display_name: "Everything Search",
+        tier: SupportTier::Verified,
+        match_tokens: &["everything-", "everything.exe", "voidtools"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Runs smoothly in one click. NeoDesk also includes an instant built-in file indexer right in the Super launcher.",
+        native_alternative: Some("NeoDesk Instant Search (Super)"),
+    },
+    AppRecipe {
+        id: "dev-admin-tools",
+        display_name: "HeidiSQL / WinSCP / PuTTY / MobaXterm",
+        tier: SupportTier::Verified,
+        match_tokens: &["heidisql", "winscp", "putty", "mobaxterm", "filezilla", "mp3tag", "calibre"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Instant native-speed desktop integration with full network and local file access.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "hardware-monitors",
+        display_name: "CPU-Z / GPU-Z / HWiNFO",
+        tier: SupportTier::Supported,
+        match_tokens: &["cpu-z", "cpuz", "gpu-z", "gpuz", "hwinfo", "crystaldisk"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Runs smoothly for UI and hardware summaries. For full sensor telemetry, NeoDesk System Monitor and CPU-X provide direct hardware readings.",
+        native_alternative: Some("CPU-X / Mission Center"),
+    },
+    AppRecipe {
+        id: "rufus-usb",
+        display_name: "Rufus / BalenaEtcher",
+        tier: SupportTier::Supported,
+        match_tokens: &["rufus", "balenaetcher"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Direct USB flashing works best with native hardware access; NeoDesk's native ISO Writer or Ventoy can flash bootable drives directly.",
+        native_alternative: Some("Impression / BalenaEtcher (native) / Ventoy"),
+    },
+    // ── PC Gaming Storefronts & Launchers ──────────────────────────────────────
+    AppRecipe {
+        id: "steam-windows",
+        display_name: "Steam",
+        tier: SupportTier::Native,
+        match_tokens: &["steamsetup", "steam_installer"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "native",
+        runtime_verbs: &[],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Official native Steam client integrates directly with NeoDesk Game Mode, multi-drive libraries, and automatic hardware tuning.",
+        native_alternative: Some("Steam (App Store native edition)"),
     },
     AppRecipe {
         id: "battle-net",
@@ -167,6 +467,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("locationapi", "disabled")],
+        umu_id: Some("umu-battlenet"),
         realtime_audio: false,
         notes: "Automatically tuned for World of Warcraft, Diablo IV, Overwatch 2, and StarCraft II with NeoDesk Game Mode and isolated game storage.",
         native_alternative: None,
@@ -181,6 +482,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("vulkan-1", "native,builtin")],
+        umu_id: Some("umu-rockstar"),
         realtime_audio: false,
         notes: "Automatically configured for GTA V, Red Dead Redemption 2, and Rockstar Social Club with high-throughput Vulkan frame pacing.",
         native_alternative: None,
@@ -195,6 +497,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("libglesv2", "builtin")],
+        umu_id: Some("umu-ubisoft-connect"),
         realtime_audio: false,
         notes: "Automatically configured for Assassin's Creed, Rainbow Six, Far Cry, and Ubisoft cloud saves with isolated repairable runtime.",
         native_alternative: None,
@@ -209,8 +512,9 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: Some("umu-ea-app"),
         realtime_audio: false,
-        notes: "Automatically tuned for EA Play, Battlefield, Apex Legends, and The Sims with low-latency frame pacing and isolated game library.",
+        notes: "Automatically tuned for EA Play, Mass Effect, Star Wars Jedi, and The Sims with low-latency frame pacing and isolated game library.",
         native_alternative: None,
     },
     AppRecipe {
@@ -223,73 +527,108 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         windows_version: "win10",
         runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: Some("umu-starcitizen"),
         realtime_audio: false,
         notes: "Pre-tuned with NeoDesk's high memory-map ceiling, kernel Game Mode scheduling, and isolated game library for Star Citizen.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "hoyoplay",
+        display_name: "HoYoPlay (HoYoverse)",
+        tier: SupportTier::Verified,
+        match_tokens: &["hoyoplay", "genshin", "starrail", "zenless", "mihoyo", "cognosphere"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: Some("umu-hoyoplay"),
+        realtime_audio: false,
+        notes: "Automatically tuned for Genshin Impact, Honkai: Star Rail, and Zenless Zone Zero with Vulkan frame pacing and Game Mode.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "wargaming-center",
+        display_name: "Wargaming.net Game Center",
+        tier: SupportTier::Verified,
+        match_tokens: &["wargaming", "wgc_install", "worldoftanks", "worldofwarships"],
+        engine: WindowsEngine::GeProton,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dxvk", "vkd3d", "vcrun2022", "corefonts"],
+        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: Some("umu-wargaming"),
+        realtime_audio: false,
+        notes: "Automatically tuned for World of Tanks and World of Warships with NeoDesk Game Mode and isolated game storage.",
         native_alternative: None,
     },
     AppRecipe {
         id: "game-launchers",
         display_name: "PC Game Launcher (Epic / GOG / Amazon / itch.io)",
         tier: SupportTier::Verified,
-        match_tokens: &["epicgames", "gog_galaxy", "amazongames", "itch"],
+        match_tokens: &["epicgames", "gog_galaxy", "galaxyclient", "amazongames", "itch"],
         engine: WindowsEngine::GeProton,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
         runtime_verbs: &["dxvk", "vkd3d", "corefonts"],
         dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin")],
+        umu_id: Some("umu-0"),
         realtime_audio: false,
         notes: "Automatically tuned with NeoDesk Game Mode, hardware-accelerated graphics, and low-latency frame pacing.",
         native_alternative: Some("Heroic Games Launcher or Steam"),
     },
-    AppRecipe {
-        id: "utilities-classic",
-        display_name: "Desktop Utility (Notepad++ / 7-Zip / Foobar2000)",
-        tier: SupportTier::Verified,
-        match_tokens: &["npp.", "notepad++", "7z", "foobar2000"],
-        engine: WindowsEngine::Wine11,
-        driver: GraphicsDriver::Wayland,
-        windows_version: "win10",
-        runtime_verbs: &[],
-        dll_overrides: &[],
-        realtime_audio: false,
-        notes: "Instant native-speed launch with seamless NeoDesk desktop integration.",
-        native_alternative: None,
-    },
 ];
 
-/// First-class PC Game Launcher entry displayed in NeoDesk's Game Launchers Hub.
+/// Grouping category inside NeoDesk's Game Launchers & Systems Hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LauncherCategory {
+    /// Major PC game storefronts and publisher clients.
+    Storefront,
+    /// Multi-storefront managers, modding hubs, and container runners.
+    CommunityHub,
+    /// Native console & retro gaming systems.
+    ConsoleSystem,
+}
+
+/// First-class PC Game Launcher or Console Runtime displayed in NeoDesk's Launchers Hub.
 #[derive(Debug, Clone, Copy)]
 pub struct GameLauncherSpec {
     /// Stable launcher identifier.
     pub id: &'static str,
     /// Human-readable launcher title.
     pub name: &'static str,
+    /// Grouping category in the Launchers Hub.
+    pub category: LauncherCategory,
     /// Short tagline shown in the Launchers hub (never exposes abstraction internals).
     pub tagline: &'static str,
-    /// Native Linux executable name when installed via Arch or Flathub.
+    /// Native Linux executable name when installed via Arch repositories.
     pub native_binary: Option<&'static str>,
     /// Native Flatpak application ID when installed via Flathub.
     pub flatpak_id: Option<&'static str>,
-    /// Official download page URL when installed as an isolated Windows launcher.
+    /// Official download page URL when installed as an isolated Windows launcher or app.
     pub official_url: &'static str,
     /// Matching [`BUILTIN_RECIPES`] ID for automatic hardware & Game Mode tuning.
     pub recipe_id: Option<&'static str>,
 }
 
-/// Complete PC Game Launchers Hub matching and exceeding every storefront on modern gaming distros.
+/// Complete PC Game Launchers & Console Systems Hub matching and exceeding every modern gaming distro.
 pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
+    // ── PC Storefronts & Publishers ────────────────────────────────────────────
     GameLauncherSpec {
         id: "steam",
         name: "Steam",
+        category: LauncherCategory::Storefront,
         tagline: "Valve's PC gaming platform with multi-drive library discovery and NeoDesk Game Mode",
         native_binary: Some("steam"),
-        flatpak_id: None,
+        flatpak_id: Some("com.valvesoftware.Steam"),
         official_url: "https://store.steampowered.com",
         recipe_id: None,
     },
     GameLauncherSpec {
         id: "heroic",
         name: "Epic Games, GOG & Amazon (Heroic)",
+        category: LauncherCategory::Storefront,
         tagline: "Unified fast native client for Epic Games Store, GOG, and Amazon Prime libraries",
         native_binary: Some("heroic"),
         flatpak_id: Some("com.heroicgameslauncher.hgl"),
@@ -299,6 +638,7 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
     GameLauncherSpec {
         id: "battle-net",
         name: "Battle.net",
+        category: LauncherCategory::Storefront,
         tagline: "Blizzard games (World of Warcraft, Diablo IV, Overwatch 2) with isolated game library",
         native_binary: None,
         flatpak_id: None,
@@ -308,6 +648,7 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
     GameLauncherSpec {
         id: "rockstar-launcher",
         name: "Rockstar Games Launcher",
+        category: LauncherCategory::Storefront,
         tagline: "Grand Theft Auto V and Red Dead Redemption 2 with Vulkan tuning and isolated saves",
         native_binary: None,
         flatpak_id: None,
@@ -317,6 +658,7 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
     GameLauncherSpec {
         id: "ubisoft-connect",
         name: "Ubisoft Connect",
+        category: LauncherCategory::Storefront,
         tagline: "Assassin's Creed, Rainbow Six, and Far Cry with isolated non-destructive repair",
         native_binary: None,
         flatpak_id: None,
@@ -326,7 +668,8 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
     GameLauncherSpec {
         id: "ea-app",
         name: "EA App",
-        tagline: "EA Play, Battlefield, Apex Legends, and The Sims with automatic Game Mode",
+        category: LauncherCategory::Storefront,
+        tagline: "EA Play, Mass Effect, Star Wars Jedi, and The Sims with automatic Game Mode",
         native_binary: None,
         flatpak_id: None,
         official_url: "https://www.ea.com/ea-app",
@@ -335,6 +678,7 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
     GameLauncherSpec {
         id: "gog-galaxy",
         name: "GOG Galaxy",
+        category: LauncherCategory::Storefront,
         tagline: "DRM-free PC game client with cloud saves and achievements",
         native_binary: None,
         flatpak_id: None,
@@ -344,6 +688,7 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
     GameLauncherSpec {
         id: "star-citizen",
         name: "Star Citizen (RSI Launcher)",
+        category: LauncherCategory::Storefront,
         tagline: "Pre-tuned with high memory-map ceiling and low-latency BPF gaming scheduler",
         native_binary: None,
         flatpak_id: None,
@@ -351,26 +696,140 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
         recipe_id: Some("star-citizen"),
     },
     GameLauncherSpec {
+        id: "hoyoplay",
+        name: "HoYoPlay (HoYoverse)",
+        category: LauncherCategory::Storefront,
+        tagline: "Genshin Impact, Honkai: Star Rail, and Zenless Zone Zero with automatic Game Mode",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://hoyoplay.hoyoverse.com",
+        recipe_id: Some("hoyoplay"),
+    },
+    GameLauncherSpec {
+        id: "wargaming-center",
+        name: "Wargaming.net Game Center",
+        category: LauncherCategory::Storefront,
+        tagline: "World of Tanks and World of Warships with isolated game library",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://wargaming.net/en/wgc",
+        recipe_id: Some("wargaming-center"),
+    },
+    GameLauncherSpec {
+        id: "itch-io",
+        name: "itch.io",
+        category: LauncherCategory::Storefront,
+        tagline: "Independent games marketplace with automatic local library discovery",
+        native_binary: Some("itch"),
+        flatpak_id: Some("io.itch.itch"),
+        official_url: "https://itch.io/app",
+        recipe_id: Some("game-launchers"),
+    },
+    // ── Community & Modding Hubs ───────────────────────────────────────────────
+    GameLauncherSpec {
         id: "prismlauncher",
         name: "Minecraft Java & Modpacks (Prism)",
+        category: LauncherCategory::CommunityHub,
         tagline: "One-click Modrinth, CurseForge, FTB, and Technic modpack instances",
         native_binary: Some("prismlauncher"),
-        flatpak_id: None,
+        flatpak_id: Some("org.prismlauncher.PrismLauncher"),
         official_url: "https://prismlauncher.org",
         recipe_id: None,
     },
     GameLauncherSpec {
         id: "lutris",
         name: "Lutris",
-        tagline: "Community game scripts, retro consoles, and custom isolated libraries",
+        category: LauncherCategory::CommunityHub,
+        tagline: "Community game scripts, classic PC titles, and custom isolated libraries",
         native_binary: Some("lutris"),
-        flatpak_id: None,
+        flatpak_id: Some("net.lutris.Lutris"),
         official_url: "https://lutris.net",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "bottles",
+        name: "Bottles",
+        category: LauncherCategory::CommunityHub,
+        tagline: "Custom isolated application environments with unified game discovery",
+        native_binary: Some("bottles"),
+        flatpak_id: Some("com.usebottles.bottles"),
+        official_url: "https://usebottles.com",
+        recipe_id: None,
+    },
+    // ── Native Console & Retro Gaming Systems ──────────────────────────────────
+    GameLauncherSpec {
+        id: "retroarch",
+        name: "RetroArch (Multi-System Console Hub)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "Powers native 1-click ROM launch for NES, SNES, N64, Genesis, Saturn, Dreamcast, PS1, Atari, and Arcade",
+        native_binary: Some("retroarch"),
+        flatpak_id: Some("org.libretro.RetroArch"),
+        official_url: "https://www.retroarch.com",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "dolphin-emu",
+        name: "Dolphin (GameCube & Wii)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "HD upscaling, widescreen, and native GameCube/Wii ROM launch with slide-down controls",
+        native_binary: Some("dolphin-emu"),
+        flatpak_id: Some("org.DolphinEmu.dolphin-emu"),
+        official_url: "https://dolphin-emu.org",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "pcsx2",
+        name: "PCSX2 (PlayStation 2)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "Vulkan-accelerated PlayStation 2 system support with 4K upscaling",
+        native_binary: Some("pcsx2-qt"),
+        flatpak_id: Some("net.pcsx2.PCSX2"),
+        official_url: "https://pcsx2.net",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "rpcs3",
+        name: "RPCS3 (PlayStation 3)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "High-performance Vulkan PlayStation 3 system runtime",
+        native_binary: Some("rpcs3"),
+        flatpak_id: Some("net.rpcs3.RPCS3"),
+        official_url: "https://rpcs3.net",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "cemu",
+        name: "Cemu (Wii U)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "Vulkan-accelerated Wii U runtime with 4K graphic packs and motion controls",
+        native_binary: Some("Cemu"),
+        flatpak_id: Some("info.cemu.Cemu"),
+        official_url: "https://cemu.info",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "ppsspp",
+        name: "PPSSPP (PlayStation Portable)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "Crisp HD PlayStation Portable gameplay with instant save states",
+        native_binary: Some("PPSSPPSDL"),
+        flatpak_id: Some("org.ppsspp.PPSSPP"),
+        official_url: "https://www.ppsspp.org",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "mgba",
+        name: "mGBA (Game Boy / GBC / GBA)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "Cycle-accurate Game Boy, Game Boy Color, and Game Boy Advance playback",
+        native_binary: Some("mgba-qt"),
+        flatpak_id: Some("io.mgba.mGBA"),
+        official_url: "https://mgba.io",
         recipe_id: None,
     },
 ];
 
-/// Match a filename or application title against [`BUILTIN_RECIPES`] (case-insensitive).
+/// Match a filename, embedded PE product name, or application title against [`BUILTIN_RECIPES`] (case-insensitive).
 #[must_use]
 pub fn match_recipe(name_or_filename: &str) -> Option<&'static AppRecipe> {
     let lower = name_or_filename.to_ascii_lowercase();
@@ -400,7 +859,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_detects_ableton_davinci_quickbooks_office_and_photoshop() {
+    fn auto_detects_ableton_davinci_quickbooks_office_photoshop_and_launchers() {
         let ableton = match_recipe("Ableton_Live_12_Suite_Installer.exe").expect("ableton recipe");
         assert_eq!(ableton.id, "ableton-live");
         assert_eq!(ableton.tier, SupportTier::Verified);
@@ -426,6 +885,10 @@ mod tests {
         assert_eq!(match_recipe("UbisoftConnectInstaller.exe").expect("ubi").id, "ubisoft-connect");
         assert_eq!(match_recipe("EAappInstaller.exe").expect("ea").id, "ea-app");
         assert_eq!(match_recipe("RSI-Setup-2.1.0.exe").expect("star citizen").id, "star-citizen");
+        assert_eq!(match_recipe("HoYoPlay_install.exe").expect("hoyo").id, "hoyoplay");
+        assert_eq!(match_recipe("npp.8.7.Installer.x64.exe").expect("npp").id, "notepad-plus-plus");
+        assert_eq!(match_recipe("ClipStudioPaint.exe").expect("csp").id, "clip-studio-paint");
+        assert_eq!(match_recipe("Paint.NET.5.1.exe").expect("pdn").id, "paint-net");
 
         assert!(match_recipe("RandomCustomTool.exe").is_none());
     }

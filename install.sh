@@ -138,6 +138,8 @@ configure_services() {
 	echo "==> Enabling NeoDesk system and user services..."
 	sudo modprobe ntsync >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
+	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 	sudo systemctl enable --now \
 		NetworkManager.service \
 		bluetooth.service \

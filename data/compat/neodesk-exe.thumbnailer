@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=neodesk-compat
+Exec=neodesk-compat --thumbnail %i %o
+MimeType=application/x-ms-dos-executable;application/vnd.microsoft.portable-executable;

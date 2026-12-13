@@ -1,0 +1,286 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- Nintendo Home Consoles -->
+  <mime-type type="application/x-nes-rom">
+    <comment>Nintendo Entertainment System ROM</comment>
+    <icon name="neodesk-rom-nes"/>
+    <generic-icon name="neodesk-rom-nes"/>
+    <magic priority="60"><match type="string" offset="0" value="NES\x1a"/></magic>
+    <glob pattern="*.nes"/><glob pattern="*.unf"/><glob pattern="*.unif"/><glob pattern="*.fds"/>
+  </mime-type>
+  <mime-type type="application/vnd.nintendo.snes.rom">
+    <comment>Super Nintendo ROM</comment>
+    <icon name="neodesk-rom-snes"/>
+    <generic-icon name="neodesk-rom-snes"/>
+    <glob pattern="*.sfc"/><glob pattern="*.smc"/><glob pattern="*.fig"/><glob pattern="*.swc"/><glob pattern="*.bs"/>
+  </mime-type>
+  <mime-type type="application/x-n64-rom">
+    <comment>Nintendo 64 ROM</comment>
+    <icon name="neodesk-rom-n64"/>
+    <generic-icon name="neodesk-rom-n64"/>
+    <magic priority="60">
+      <match type="big32" offset="0" value="0x80371240"/>
+      <match type="big32" offset="0" value="0x37804012"/>
+      <match type="big32" offset="0" value="0x40123780"/>
+    </magic>
+    <glob pattern="*.z64"/><glob pattern="*.n64"/><glob pattern="*.v64"/>
+  </mime-type>
+  <mime-type type="application/x-gamecube-rom">
+    <comment>Nintendo GameCube Disc Image</comment>
+    <icon name="neodesk-rom-gamecube"/>
+    <generic-icon name="neodesk-rom-gamecube"/>
+    <magic priority="60">
+      <match type="big32" offset="28" value="0xc2339f3d"/>
+      <match type="string" offset="0" value="RVZ\x01"/>
+    </magic>
+    <glob pattern="*.gcm"/><glob pattern="*.gcz"/><glob pattern="*.rvz"/><glob pattern="*.ciso"/><glob pattern="*.dol"/>
+  </mime-type>
+  <mime-type type="application/x-wii-rom">
+    <comment>Nintendo Wii Disc Image</comment>
+    <icon name="neodesk-rom-wii"/>
+    <generic-icon name="neodesk-rom-wii"/>
+    <magic priority="60"><match type="big32" offset="24" value="0x5d1c9ea3"/></magic>
+    <glob pattern="*.wbfs"/><glob pattern="*.wad"/><glob pattern="*.wia"/>
+  </mime-type>
+  <mime-type type="application/x-wiiu-rom">
+    <comment>Nintendo Wii U Game Image</comment>
+    <icon name="neodesk-rom-wiiu"/>
+    <generic-icon name="neodesk-rom-wiiu"/>
+    <glob pattern="*.wua"/><glob pattern="*.wux"/><glob pattern="*.wud"/><glob pattern="*.rpx"/>
+  </mime-type>
+  <mime-type type="application/x-nintendo-switch-rom">
+    <comment>Nintendo Switch Game Package</comment>
+    <icon name="neodesk-rom-switch"/>
+    <generic-icon name="neodesk-rom-switch"/>
+    <glob pattern="*.nsp"/><glob pattern="*.xci"/><glob pattern="*.nro"/><glob pattern="*.nso"/><glob pattern="*.nca"/>
+  </mime-type>
+
+  <!-- Nintendo Handhelds -->
+  <mime-type type="application/x-gameboy-rom">
+    <comment>Game Boy ROM</comment>
+    <icon name="neodesk-rom-gameboy"/>
+    <generic-icon name="neodesk-rom-gameboy"/>
+    <glob pattern="*.gb"/>
+  </mime-type>
+  <mime-type type="application/x-gameboy-color-rom">
+    <comment>Game Boy Color ROM</comment>
+    <icon name="neodesk-rom-gameboy"/>
+    <generic-icon name="neodesk-rom-gameboy"/>
+    <glob pattern="*.gbc"/>
+  </mime-type>
+  <mime-type type="application/x-gba-rom">
+    <comment>Game Boy Advance ROM</comment>
+    <icon name="neodesk-rom-gba"/>
+    <generic-icon name="neodesk-rom-gba"/>
+    <glob pattern="*.gba"/>
+  </mime-type>
+  <mime-type type="application/x-virtual-boy-rom">
+    <comment>Nintendo Virtual Boy ROM</comment>
+    <icon name="neodesk-rom-gameboy"/>
+    <generic-icon name="neodesk-rom-gameboy"/>
+    <glob pattern="*.vb"/><glob pattern="*.vboy"/>
+  </mime-type>
+  <mime-type type="application/x-nintendo-ds-rom">
+    <comment>Nintendo DS ROM</comment>
+    <icon name="neodesk-rom-nds"/>
+    <generic-icon name="neodesk-rom-nds"/>
+    <glob pattern="*.nds"/><glob pattern="*.dsi"/><glob pattern="*.ids"/>
+  </mime-type>
+  <mime-type type="application/x-nintendo-3ds-rom">
+    <comment>Nintendo 3DS ROM</comment>
+    <icon name="neodesk-rom-nds"/>
+    <generic-icon name="neodesk-rom-nds"/>
+    <magic priority="60"><match type="string" offset="256" value="NCSD"/></magic>
+    <glob pattern="*.3ds"/><glob pattern="*.cci"/><glob pattern="*.cia"/><glob pattern="*.cxi"/><glob pattern="*.3dsx"/>
+  </mime-type>
+
+  <!-- Sony PlayStation -->
+  <mime-type type="application/x-playstation-rom">
+    <comment>PlayStation Disc Image</comment>
+    <icon name="neodesk-rom-ps1"/>
+    <generic-icon name="neodesk-rom-ps1"/>
+    <magic priority="60"><match type="string" offset="0" value="MComprHD"/></magic>
+    <glob pattern="*.psx"/><glob pattern="*.pbp"/><glob pattern="*.chd"/><glob pattern="*.ecm"/><glob pattern="*.mdf"/>
+  </mime-type>
+  <mime-type type="application/x-playstation2-rom">
+    <comment>PlayStation 2 Disc Image</comment>
+    <icon name="neodesk-rom-ps2"/>
+    <generic-icon name="neodesk-rom-ps2"/>
+    <glob pattern="*.ps2"/>
+  </mime-type>
+  <mime-type type="application/x-playstation3-rom">
+    <comment>PlayStation 3 Game Package</comment>
+    <icon name="neodesk-rom-ps3"/>
+    <generic-icon name="neodesk-rom-ps3"/>
+    <glob pattern="*.ps3"/>
+  </mime-type>
+  <mime-type type="application/x-psp-rom">
+    <comment>PlayStation Portable Disc Image</comment>
+    <icon name="neodesk-rom-psp"/>
+    <generic-icon name="neodesk-rom-psp"/>
+    <glob pattern="*.cso"/>
+  </mime-type>
+  <mime-type type="application/x-psvita-rom">
+    <comment>PlayStation Vita Game Package</comment>
+    <icon name="neodesk-rom-psp"/>
+    <generic-icon name="neodesk-rom-psp"/>
+    <glob pattern="*.vpk"/>
+  </mime-type>
+
+  <!-- Sega -->
+  <mime-type type="application/x-sms-rom">
+    <comment>Sega Master System ROM</comment>
+    <icon name="neodesk-rom-sega-cart"/>
+    <generic-icon name="neodesk-rom-sega-cart"/>
+    <glob pattern="*.sms"/><glob pattern="*.sg"/>
+  </mime-type>
+  <mime-type type="application/x-gamegear-rom">
+    <comment>Sega Game Gear ROM</comment>
+    <icon name="neodesk-rom-sega-cart"/>
+    <generic-icon name="neodesk-rom-sega-cart"/>
+    <glob pattern="*.gg"/>
+  </mime-type>
+  <mime-type type="application/x-genesis-rom">
+    <comment>Sega Genesis / Mega Drive ROM</comment>
+    <icon name="neodesk-rom-sega-cart"/>
+    <generic-icon name="neodesk-rom-sega-cart"/>
+    <magic priority="60"><match type="string" offset="256" value="SEGA MEGA DRIVE"/></magic>
+    <magic priority="60"><match type="string" offset="256" value="SEGA GENESIS"/></magic>
+    <glob pattern="*.gen"/><glob pattern="*.smd"/><glob pattern="*.mdx"/>
+  </mime-type>
+  <mime-type type="application/x-genesis-32x-rom">
+    <comment>Sega 32X ROM</comment>
+    <icon name="neodesk-rom-sega-cart"/>
+    <generic-icon name="neodesk-rom-sega-cart"/>
+    <glob pattern="*.32x"/>
+  </mime-type>
+  <mime-type type="application/x-sega-cd-rom">
+    <comment>Sega CD Disc Image</comment>
+    <icon name="neodesk-rom-sega-disc"/>
+    <generic-icon name="neodesk-rom-sega-disc"/>
+    <glob pattern="*.mcd"/>
+  </mime-type>
+  <mime-type type="application/x-saturn-rom">
+    <comment>Sega Saturn Disc Image</comment>
+    <icon name="neodesk-rom-sega-disc"/>
+    <generic-icon name="neodesk-rom-sega-disc"/>
+    <glob pattern="*.sat"/>
+  </mime-type>
+  <mime-type type="application/x-dc-rom">
+    <comment>Sega Dreamcast Disc Image</comment>
+    <icon name="neodesk-rom-sega-disc"/>
+    <generic-icon name="neodesk-rom-sega-disc"/>
+    <glob pattern="*.cdi"/><glob pattern="*.gdi"/>
+  </mime-type>
+
+  <!-- Atari, NEC, SNK, Bandai, Microsoft, Classic & Arcade -->
+  <mime-type type="application/x-atari-2600-rom">
+    <comment>Atari 2600 ROM</comment>
+    <icon name="neodesk-rom-atari"/>
+    <generic-icon name="neodesk-rom-atari"/>
+    <glob pattern="*.a26"/>
+  </mime-type>
+  <mime-type type="application/x-atari-5200-rom">
+    <comment>Atari 5200 ROM</comment>
+    <icon name="neodesk-rom-atari"/>
+    <generic-icon name="neodesk-rom-atari"/>
+    <glob pattern="*.a52"/>
+  </mime-type>
+  <mime-type type="application/x-atari-7800-rom">
+    <comment>Atari 7800 ROM</comment>
+    <icon name="neodesk-rom-atari"/>
+    <generic-icon name="neodesk-rom-atari"/>
+    <glob pattern="*.a78"/>
+  </mime-type>
+  <mime-type type="application/x-atari-lynx-rom">
+    <comment>Atari Lynx ROM</comment>
+    <icon name="neodesk-rom-atari"/>
+    <generic-icon name="neodesk-rom-atari"/>
+    <magic priority="60"><match type="string" offset="0" value="LYNX"/></magic>
+    <glob pattern="*.lnx"/><glob pattern="*.lyx"/>
+  </mime-type>
+  <mime-type type="application/x-atari-jaguar-rom">
+    <comment>Atari Jaguar ROM</comment>
+    <icon name="neodesk-rom-atari"/>
+    <generic-icon name="neodesk-rom-atari"/>
+    <glob pattern="*.j64"/><glob pattern="*.jag"/>
+  </mime-type>
+  <mime-type type="application/x-pc-engine-rom">
+    <comment>PC Engine / TurboGrafx-16 ROM</comment>
+    <icon name="neodesk-rom-pce"/>
+    <generic-icon name="neodesk-rom-pce"/>
+    <glob pattern="*.pce"/><glob pattern="*.sgx"/>
+  </mime-type>
+  <mime-type type="application/x-pc-engine-cd-rom">
+    <comment>PC Engine CD Disc Image</comment>
+    <icon name="neodesk-rom-pce"/>
+    <generic-icon name="neodesk-rom-pce"/>
+    <glob pattern="*.pcecd"/>
+  </mime-type>
+  <mime-type type="application/x-neo-geo-rom">
+    <comment>SNK Neo Geo ROM</comment>
+    <icon name="neodesk-rom-arcade"/>
+    <generic-icon name="neodesk-rom-arcade"/>
+    <glob pattern="*.neo"/>
+  </mime-type>
+  <mime-type type="application/x-neo-geo-pocket-rom">
+    <comment>Neo Geo Pocket ROM</comment>
+    <icon name="neodesk-rom-arcade"/>
+    <generic-icon name="neodesk-rom-arcade"/>
+    <glob pattern="*.ngp"/><glob pattern="*.ngc"/>
+  </mime-type>
+  <mime-type type="application/x-wonderswan-rom">
+    <comment>Bandai WonderSwan ROM</comment>
+    <icon name="neodesk-rom-gameboy"/>
+    <generic-icon name="neodesk-rom-gameboy"/>
+    <glob pattern="*.ws"/><glob pattern="*.wsc"/>
+  </mime-type>
+  <mime-type type="application/x-3do-rom">
+    <comment>3DO Disc Image</comment>
+    <icon name="neodesk-rom-sega-disc"/>
+    <generic-icon name="neodesk-rom-sega-disc"/>
+    <glob pattern="*.3do"/>
+  </mime-type>
+  <mime-type type="application/x-xbox-rom">
+    <comment>Original Xbox Disc Image</comment>
+    <icon name="neodesk-rom-xbox"/>
+    <generic-icon name="neodesk-rom-xbox"/>
+    <glob pattern="*.xiso"/>
+  </mime-type>
+  <mime-type type="application/x-xbox360-rom">
+    <comment>Xbox 360 Game Image</comment>
+    <icon name="neodesk-rom-xbox"/>
+    <generic-icon name="neodesk-rom-xbox"/>
+    <glob pattern="*.xex"/><glob pattern="*.god"/>
+  </mime-type>
+  <mime-type type="application/x-arcade-rom">
+    <comment>Arcade ROM Set</comment>
+    <icon name="neodesk-rom-arcade"/>
+    <generic-icon name="neodesk-rom-arcade"/>
+    <glob pattern="*.mame"/><glob pattern="*.fba"/>
+  </mime-type>
+  <mime-type type="application/x-cbm-rom">
+    <comment>Commodore 64 Disk / Cartridge Image</comment>
+    <icon name="neodesk-rom-retro-pc"/>
+    <generic-icon name="neodesk-rom-retro-pc"/>
+    <glob pattern="*.d64"/><glob pattern="*.t64"/><glob pattern="*.prg"/><glob pattern="*.crt"/><glob pattern="*.tap"/>
+  </mime-type>
+  <mime-type type="application/x-amiga-disk-format">
+    <comment>Commodore Amiga Disk Image</comment>
+    <icon name="neodesk-rom-retro-pc"/>
+    <generic-icon name="neodesk-rom-retro-pc"/>
+    <glob pattern="*.adf"/><glob pattern="*.adz"/><glob pattern="*.dms"/><glob pattern="*.lha"/><glob pattern="*.ipf"/>
+  </mime-type>
+  <mime-type type="application/x-dos-rom">
+    <comment>MS-DOS Game Archive</comment>
+    <icon name="neodesk-rom-retro-pc"/>
+    <generic-icon name="neodesk-rom-retro-pc"/>
+    <glob pattern="*.dosz"/>
+  </mime-type>
+  <mime-type type="application/x-scummvm-rom">
+    <comment>ScummVM Classic Adventure</comment>
+    <icon name="neodesk-rom-retro-pc"/>
+    <generic-icon name="neodesk-rom-retro-pc"/>
+    <glob pattern="*.scummvm"/>
+  </mime-type>
+</mime-info>

@@ -22,6 +22,7 @@ use std::time::Duration;
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::ops as compat_ops;
 use neodesk_compat_core::recipes as compat_recipes;
+use neodesk_compat_core::rom as compat_rom;
 use neodesk_core::ipc::{self, IpcError, Request};
 use neodesk_core::migrate;
 use neodesk_core::paths::{self, XdgDirs};
@@ -788,6 +789,31 @@ fn compat_headless_command(dirs: &XdgDirs, rest: &[String]) -> Option<u8> {
         }
         ["--recipes" | "recipes"] => {
             if let Ok(json) = serde_json::to_string_pretty(compat_recipes::BUILTIN_RECIPES) {
+                say(&json);
+            }
+            Some(EXIT_OK)
+        }
+        ["--systems" | "systems"] => {
+            if let Ok(json) = serde_json::to_string_pretty(compat_rom::CONSOLE_SYSTEMS) {
+                say(&json);
+            }
+            Some(EXIT_OK)
+        }
+        ["--firmware" | "firmware"] => {
+            let rows: Vec<Value> = compat_rom::firmware_capable_systems()
+                .into_iter()
+                .map(|s| {
+                    serde_json::json!({
+                        "id": s.id,
+                        "name": s.name,
+                        "requirement": s.firmware_requirement,
+                        "status": compat_rom::firmware_status(dirs, s.system),
+                        "files": s.firmware_files,
+                        "guide": s.firmware_guide,
+                    })
+                })
+                .collect();
+            if let Ok(json) = serde_json::to_string_pretty(&rows) {
                 say(&json);
             }
             Some(EXIT_OK)

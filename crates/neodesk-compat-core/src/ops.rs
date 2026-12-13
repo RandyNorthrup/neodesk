@@ -1,32 +1,41 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Zero-GTK pure-Rust headless operations for `neodesk compat` (`--caps`, `--inspect`, `--list`, `--games`).
+//! Zero-GTK pure-Rust headless operations for `neodesk compat` (`--caps`, `--inspect`, `--list`,
+//! `--games`, `--systems`, `--firmware`).
 //!
-//! Shared between the lightweight `neodesk` CLI (~8 ms cold start, zero GTK linkage) and the
-//! frosted-glass GTK 4 `neodesk-compat` GUI window so there is one canonical implementation.
+//! Shared between the lightweight `neodesk` CLI (~8 ms cold start, zero GTK linkage), NeoDesk
+//! Settings, and the frosted-glass GTK 4 `neodesk-compat` GUI window so there is one canonical
+//! implementation.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use neodesk_core::paths::XdgDirs;
+use neodesk_core::paths::{self, XdgDirs};
 
-use crate::games::{GameModeCapabilities, InstalledGame, parse_heroic_installed_json, scan_all_steam_libraries};
+use crate::games::{
+    GameModeCapabilities, GameStore, InstalledGame, parse_heroic_installed_json, scan_all_steam_libraries,
+    scan_bottles_dir, scan_lutris_games_dir,
+};
 use crate::lnk;
-use crate::pe::{self, Architecture, ExtractedIcon, Subsystem};
-use crate::prefix::{AppManifest, load_manifest, prefixes_root, sanitize_app_id};
+use crate::pe::{
+    self, AntiCheatAdvisory, Architecture, BinaryKind, ExtractedIcon, InstallerFramework, RuntimePlan, Subsystem,
+    VersionInfo,
+};
+use crate::prefix::{AppManifest, WindowsEngine, load_manifest, prefixes_root, sanitize_app_id};
 use crate::recipes::{self, AppRecipe};
+use crate::rom::{self, RomInspection, RomSettings};
 
-/// Result of inspecting a Windows binary (`.exe`/`.dll`) or shortcut (`.lnk`) before installing.
+/// Result of inspecting a Windows binary (`.exe`/`.dll`/`.msi`), shortcut (`.lnk`), or native Console ROM.
 #[derive(Debug, Clone)]
 pub struct FileInspection {
     /// Original file path on disk.
     pub source_path: PathBuf,
-    /// Suggested human-readable display name.
+    /// Suggested human-readable display name (preferring embedded `ProductName` or ROM title).
     pub suggested_name: String,
-    /// Suggested sanitized lowercase `app_id`.
+    /// Suggested sanitized lowercase `app_id` / `rom_id`.
     pub suggested_id: String,
-    /// Detected architecture (`None` for `.lnk` or `.msi` without PE header).
+    /// Detected architecture (`None` for `.lnk`, `.msi`, or console ROMs).
     pub arch: Option<Architecture>,
     /// Detected subsystem (`None` for non-PE files).
     pub subsystem: Option<Subsystem>,
@@ -34,28 +43,53 @@ pub struct FileInspection {
     pub icon: Option<ExtractedIcon>,
     /// Optional target path parsed from a `.lnk` Shell Link.
     pub link_target: Option<String>,
+    /// Optional command-line arguments parsed from a `.lnk` Shell Link.
+    pub link_args: Option<String>,
+    /// Optional working directory parsed from a `.lnk` Shell Link.
+    pub link_working_dir: Option<String>,
     /// Automatically matched zero-VM compatibility recipe, if recognized.
     pub recipe: Option<&'static AppRecipe>,
+    /// Embedded `VS_VERSION_INFO` or `.msi` product/company/version metadata.
+    pub version: VersionInfo,
+    /// Classification as installer vs portable app vs DLL (for Windows files).
+    pub binary_kind: Option<BinaryKind>,
+    /// Lowercase DLL imports extracted from PE Import & Delay-Import tables.
+    pub imported_dlls: Vec<String>,
+    /// Whether this binary uses the .NET / CLR runtime.
+    pub is_dotnet: bool,
+    /// Synthesized zero-configuration Windows runtime plan.
+    pub runtime_plan: Option<RuntimePlan>,
+    /// Honest anti-cheat advisory when a known anti-cheat module is detected.
+    pub anti_cheat: Option<AntiCheatAdvisory>,
+    /// Populated when the inspected file is a native Console ROM / disc image.
+    pub rom: Option<RomInspection>,
 }
 
-/// Inspect a local `.exe`, `.dll`, `.msi`, or `.lnk` file safely without executing it.
+/// Inspect a local Windows file (`.exe`, `.dll`, `.msi`, `.lnk`) or Console ROM safely without executing it.
+///
+/// Uses memory-bounded header/section reads so inspecting multi-gigabyte installers or optical
+/// console ISOs stays fast and low-memory.
 ///
 /// # Errors
 /// Returns a human-readable error if the file cannot be read or is unrecognized.
+#[allow(clippy::too_many_lines)] // dispatches four file formats cleanly in one entry point
 pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
-    let bytes = fs::read(path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
+    if !path.exists() {
+        return Err(format!("file not found: {}", path.display()));
+    }
     let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Windows App");
-    let suggested_name = stem.replace(['_', '-'], " ");
-    let suggested_id = sanitize_app_id(stem);
-    let recipe = recipes::match_recipe(file_name).or_else(|| recipes::match_recipe(&suggested_name));
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Application");
+    let stem_name = stem.replace(['_', '-'], " ");
 
+    // 1. Windows Shell Link (.lnk)
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+        let bytes = fs::read(path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
         let parsed = lnk::parse(&bytes).map_err(|err| err.to_string())?;
-        let display = parsed.description.filter(|s| !s.trim().is_empty()).unwrap_or(suggested_name);
-        let lnk_recipe = recipe
+        let display = parsed.description.filter(|s| !s.trim().is_empty()).unwrap_or(stem_name);
+        let recipe = recipes::match_recipe(file_name)
             .or_else(|| recipes::match_recipe(&display))
             .or_else(|| parsed.target_path.as_deref().and_then(recipes::match_recipe));
+        let runtime_plan = Some(pe::synthesize_runtime_plan(None, recipe, file_name));
         return Ok(FileInspection {
             source_path: path.to_path_buf(),
             suggested_id: sanitize_app_id(&display),
@@ -64,11 +98,29 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             subsystem: None,
             icon: None,
             link_target: parsed.target_path,
-            recipe: lnk_recipe,
+            link_args: parsed.arguments,
+            link_working_dir: parsed.working_dir,
+            recipe,
+            version: VersionInfo::default(),
+            binary_kind: Some(BinaryKind::PortableApp),
+            imported_dlls: Vec::new(),
+            is_dotnet: false,
+            runtime_plan,
+            anti_cheat: None,
+            rom: None,
         });
     }
 
-    if let Ok(info) = pe::inspect(&bytes) {
+    // 2. Windows PE32 / PE32+ (.exe / .dll) — bounded memory read safe on 4+ GiB installers!
+    if let Ok(info) = pe::inspect_path(path) {
+        let meta_text = info.version.searchable_text();
+        let recipe = recipes::match_recipe(file_name)
+            .or_else(|| recipes::match_recipe(&meta_text))
+            .or_else(|| recipes::match_recipe(&stem_name));
+        let suggested_name = info.version.best_display_name().map(str::to_owned).unwrap_or(stem_name);
+        let suggested_id = sanitize_app_id(&suggested_name);
+        let runtime_plan = Some(pe::synthesize_runtime_plan(Some(&info), recipe, file_name));
+        let anti_cheat = pe::detect_anti_cheat(&info.imported_dlls, &info.version, path);
         return Ok(FileInspection {
             source_path: path.to_path_buf(),
             suggested_name,
@@ -77,11 +129,39 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             subsystem: Some(info.subsystem),
             icon: info.best_icon,
             link_target: None,
+            link_args: None,
+            link_working_dir: None,
             recipe,
+            version: info.version,
+            binary_kind: Some(info.binary_kind),
+            imported_dlls: info.imported_dlls,
+            is_dotnet: info.is_dotnet,
+            runtime_plan,
+            anti_cheat,
+            rom: None,
         });
     }
 
+    // 3. Windows Installer (.msi)
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi")) {
+        let mut head = vec![0_u8; 2 * 1024 * 1024];
+        let version = fs::File::open(path)
+            .and_then(|mut f| {
+                use std::io::Read as _;
+                let n = f.read(&mut head)?;
+                head.truncate(n);
+                Ok(head)
+            })
+            .ok()
+            .and_then(|buf| pe::inspect_msi(&buf))
+            .unwrap_or_default();
+        let meta_text = version.searchable_text();
+        let recipe = recipes::match_recipe(file_name)
+            .or_else(|| recipes::match_recipe(&meta_text))
+            .or_else(|| recipes::match_recipe(&stem_name));
+        let suggested_name = version.best_display_name().map(str::to_owned).unwrap_or(stem_name);
+        let suggested_id = sanitize_app_id(&suggested_name);
+        let runtime_plan = Some(pe::synthesize_runtime_plan(None, recipe, file_name));
         return Ok(FileInspection {
             source_path: path.to_path_buf(),
             suggested_name,
@@ -90,11 +170,43 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             subsystem: Some(Subsystem::Gui),
             icon: None,
             link_target: None,
+            link_args: None,
+            link_working_dir: None,
             recipe,
+            version,
+            binary_kind: Some(BinaryKind::Installer(InstallerFramework::Msi)),
+            imported_dlls: Vec::new(),
+            is_dotnet: false,
+            runtime_plan,
+            anti_cheat: None,
+            rom: None,
         });
     }
 
-    Err(format!("unsupported Windows file format: {}", path.display()))
+    // 4. Native Console ROM / Disc Image (all 43 systems!)
+    if let Some(rom_info) = rom::inspect_rom_path(path) {
+        return Ok(FileInspection {
+            source_path: path.to_path_buf(),
+            suggested_name: rom_info.display_name.clone(),
+            suggested_id: rom_info.rom_id.clone(),
+            arch: None,
+            subsystem: Some(Subsystem::Gui),
+            icon: None,
+            link_target: None,
+            link_args: None,
+            link_working_dir: None,
+            recipe: None,
+            version: VersionInfo::default(),
+            binary_kind: None,
+            imported_dlls: Vec::new(),
+            is_dotnet: false,
+            runtime_plan: None,
+            anti_cheat: None,
+            rom: Some(rom_info),
+        });
+    }
+
+    Err(format!("unsupported application or ROM file format: {}", path.display()))
 }
 
 /// List every installed Windows application managed inside `$XDG_DATA_HOME/neodesk/compat/windows`.
@@ -117,11 +229,13 @@ pub fn list_installed_apps(dirs: &XdgDirs) -> Vec<AppManifest> {
     apps
 }
 
-/// Discover installed Steam (across all secondary drives via `libraryfolders.vdf`) and Heroic
-/// (native + Flathub) games under standard XDG directories without polling.
+/// Discover installed games across Steam (multi-drive), Heroic (Epic/GOG/Amazon native + Flathub),
+/// Lutris, Bottles (native + Flathub), standalone NeoDesk Windows games, and configured Console ROMs.
 #[must_use]
 pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
     let mut games = Vec::new();
+
+    // Steam (primary + all secondary NVMe/SATA drives via libraryfolders.vdf)
     for steamapps in
         [dirs.data_home.join("Steam").join("steamapps"), dirs.home.join(".steam").join("steam").join("steamapps")]
     {
@@ -130,17 +244,66 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
             break;
         }
     }
+
+    // Heroic Games Launcher (Epic / GOG / Amazon Nile — native + Flatpak)
     let flatpak_heroic = dirs.home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic");
     for heroic_json in [
-        dirs.config_home.join("heroic").join("legendaryConfig").join("legendary").join("installed.json"),
-        dirs.config_home.join("heroic").join("gog_store").join("installed.json"),
-        flatpak_heroic.join("legendaryConfig").join("legendary").join("installed.json"),
-        flatpak_heroic.join("gog_store").join("installed.json"),
+        dirs.config_home.join("heroic/legendaryConfig/legendary/installed.json"),
+        dirs.config_home.join("heroic/gog_store/installed.json"),
+        dirs.config_home.join("heroic/nile_config/nile/installed.json"),
+        flatpak_heroic.join("legendaryConfig/legendary/installed.json"),
+        flatpak_heroic.join("gog_store/installed.json"),
+        flatpak_heroic.join("nile_config/nile/installed.json"),
     ] {
         if let Ok(raw) = fs::read_to_string(&heroic_json) {
             games.extend(parse_heroic_installed_json(&raw));
         }
     }
+
+    // Lutris
+    games.extend(scan_lutris_games_dir(&dirs.config_home.join("lutris/games")));
+    games.extend(scan_lutris_games_dir(&dirs.home.join(".var/app/net.lutris.Lutris/config/lutris/games")));
+
+    // Bottles (native + Flatpak)
+    games.extend(scan_bottles_dir(&dirs.data_home.join("bottles/bottles"), false));
+    games.extend(scan_bottles_dir(&dirs.home.join(".var/app/com.usebottles.bottles/data/bottles/bottles"), true));
+
+    // Standalone Windows games managed by NeoDesk
+    for app in list_installed_apps(dirs) {
+        if app.is_game || app.engine == WindowsEngine::GeProton {
+            games.push(InstalledGame {
+                id: app.app_id.clone(),
+                name: app.name,
+                store: GameStore::Standalone,
+                install_dir: PathBuf::from(&app.executable),
+                size_bytes: 0,
+                launch_argv: vec!["neodesk".to_owned(), "compat".to_owned(), "launch".to_owned(), app.app_id],
+            });
+        }
+    }
+
+    // Native Console ROMs remembered by NeoDesk
+    let roms_root = dirs.data_home.join(paths::APP_NAME).join(rom::ROMS_SUBDIR);
+    if let Ok(entries) = fs::read_dir(roms_root) {
+        for entry in entries.flatten() {
+            let settings_path = entry.path().join("settings.toml");
+            if let Ok(raw) = fs::read_to_string(&settings_path)
+                && let Ok(settings) = toml::from_str::<RomSettings>(&raw)
+                && settings.rom_path.is_file()
+            {
+                let spec = rom::system_spec(settings.system);
+                games.push(InstalledGame {
+                    id: settings.rom_id,
+                    name: format!("{} ({})", settings.display_name, spec.name),
+                    store: GameStore::Rom,
+                    install_dir: settings.rom_path.clone(),
+                    size_bytes: fs::metadata(&settings.rom_path).map_or(0, |m| m.len()),
+                    launch_argv: vec!["neodesk-compat".to_owned(), settings.rom_path.to_string_lossy().into_owned()],
+                });
+            }
+        }
+    }
+
     games.sort_by_key(|g| g.name.to_lowercase());
     games
 }
@@ -181,6 +344,13 @@ pub fn inspection_to_json(info: &FileInspection) -> serde_json::Value {
         "subsystem": info.subsystem.map(|s| format!("{s:?}")),
         "has_icon": info.icon.is_some(),
         "link_target": info.link_target,
+        "version": info.version,
+        "binary_kind": info.binary_kind,
+        "is_dotnet": info.is_dotnet,
+        "imported_dlls_count": info.imported_dlls.len(),
+        "runtime_plan": info.runtime_plan,
+        "anti_cheat": info.anti_cheat,
+        "rom": info.rom,
         "recipe": info.recipe,
     })
 }

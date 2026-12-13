@@ -61,6 +61,13 @@ pub fn register(display: &gtk::gdk::Display) {
     for folder in asset_folders(INSTALLED, "icons") {
         theme.add_search_path(folder);
     }
+    // Also expose NeoDesk's scalable console ROM MIME icons in dev builds (installed builds resolve via /usr/share/icons/hicolor).
+    if cfg!(debug_assertions) {
+        let rom_icons = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/icons");
+        if rom_icons.is_dir() {
+            theme.add_search_path(rom_icons);
+        }
+    }
 }
 
 /// A theme in one of `folders`.

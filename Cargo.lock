@@ -1930,6 +1930,7 @@ dependencies = [
  "glib",
  "glib-unix",
  "gtk4",
+ "neodesk-compat-core",
  "neodesk-core",
  "neodesk-explorer-core",
  "neodesk-indexer",

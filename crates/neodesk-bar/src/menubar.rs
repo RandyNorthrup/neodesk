@@ -138,6 +138,11 @@ impl MenuRegistry {
         }
     }
 
+    /// Clear a registered Unix PID menu target.
+    pub fn unregister_pid(&mut self, pid: u32) -> bool {
+        self.by_pid.remove(&pid).is_some()
+    }
+
     /// Remove a window ID registration.
     pub fn unregister_window(&mut self, window_id: u32) -> bool {
         self.by_window.remove(&window_id).is_some()
@@ -377,6 +382,31 @@ mod dbus_ifaces {
 
         fn clear_app_menu(&self, app_id: String) -> bool {
             let removed = self.registry.lock().is_ok_and(|mut reg| reg.unregister_app(&app_id));
+            let _ = self.notify.unbounded_send(Signal::Refresh);
+            removed
+        }
+
+        fn set_pid_menu(
+            &self,
+            pid: u32,
+            service: String,
+            object_path: String,
+            #[zbus(header)] header: zbus::message::Header<'_>,
+        ) -> bool {
+            let sender = header.sender().map_or_default(ToString::to_string);
+            let svc = if service.trim().is_empty() { sender.clone() } else { service };
+            if pid == 0 || svc.is_empty() || !object_path.starts_with('/') {
+                return false;
+            }
+            if let Ok(mut reg) = self.registry.lock() {
+                reg.register_pid(pid, MenuTarget { service: svc, object_path, owner: sender });
+            }
+            let _ = self.notify.unbounded_send(Signal::Refresh);
+            true
+        }
+
+        fn clear_pid_menu(&self, pid: u32) -> bool {
+            let removed = self.registry.lock().is_ok_and(|mut reg| reg.unregister_pid(pid));
             let _ = self.notify.unbounded_send(Signal::Refresh);
             removed
         }

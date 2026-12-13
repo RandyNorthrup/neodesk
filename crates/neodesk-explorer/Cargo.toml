@@ -11,6 +11,7 @@ license = "MIT AND MPL-2.0"
 repository.workspace = true
 
 [dependencies]
+neodesk-compat-core = { path = "../neodesk-compat-core" }
 neodesk-core = { path = "../neodesk-core" }
 neodesk-services = { path = "../neodesk-services" }
 neodesk-explorer-core = { path = "../neodesk-explorer-core" }

@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Randy Northrup
 
 //! Isolated per-app Windows prefix lifecycle, native Wayland (`winewayland.drv`) registry generation,
-//! theme palette sync, `.desktop` desktop integration, and atomic 1-click uninstall.
+//! `HiDPI` & user-folder sync, theme palette sync, Start Menu `.lnk` post-install shortcut discovery,
+//! `.desktop` desktop integration, and atomic 1-click uninstall.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -12,6 +13,8 @@ use std::path::{Path, PathBuf};
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_core::theme::model as theme_model;
 use serde::{Deserialize, Serialize};
+
+use crate::lnk;
 
 /// Relative subfolder under `$XDG_DATA_HOME/neodesk/` storing isolated Windows prefixes.
 pub const WINDOWS_PREFIXES_SUBDIR: &str = "compat/windows";
@@ -39,6 +42,10 @@ pub enum GraphicsDriver {
     X11,
 }
 
+const fn default_dpi() -> u32 {
+    96
+}
+
 /// Persistent metadata for one installed Windows application (`manifest.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppManifest {
@@ -46,7 +53,7 @@ pub struct AppManifest {
     pub app_id: String,
     /// Human-readable application name shown in Launcher / All Applications.
     pub name: String,
-    /// Relative or Windows path to the primary `.exe` inside `drive_c`.
+    /// Relative, Unix, or Windows path to the primary `.exe`.
     pub executable: String,
     /// Optional command-line arguments passed when launching the executable.
     #[serde(default)]
@@ -65,6 +72,46 @@ pub struct AppManifest {
     /// Extracted PNG/ICO icon path tracked for clean 1-click uninstall.
     #[serde(default)]
     pub icon_path: Option<PathBuf>,
+    /// Optional unified game database ID (`GAMEID`) passed silently when launching via `umu-run`.
+    #[serde(default)]
+    pub umu_id: Option<String>,
+    /// Background runtime components needed (e.g. `vcrun2022`, `dxvk`, `dotnet48`).
+    #[serde(default)]
+    pub runtime_verbs: Vec<String>,
+    /// Optional working directory preserved for portable apps & `.lnk` shortcuts.
+    #[serde(default)]
+    pub working_dir: Option<PathBuf>,
+    /// Whether this app should appear in the Games library and auto-engage Game Mode.
+    #[serde(default)]
+    pub is_game: bool,
+    /// Enable sub-5 ms low-latency studio audio scheduling (`PIPEWIRE_LATENCY=128/48000`).
+    #[serde(default)]
+    pub realtime_audio: bool,
+    /// Show performance telemetry HUD (`MangoHud`) on launch.
+    #[serde(default)]
+    pub show_fps_overlay: bool,
+    /// Configured Win32 `LogPixels` DPI (`96` = 100%, `120` = 125%, `144` = 150%, `192` = 200%).
+    #[serde(default = "default_dpi")]
+    pub dpi: u32,
+    /// Additional `.desktop` shortcuts created by multi-app installers (cleaned up atomically).
+    #[serde(default)]
+    pub extra_desktop_entries: Vec<PathBuf>,
+    /// Additional extracted icons created by multi-app installers (cleaned up atomically).
+    #[serde(default)]
+    pub extra_icons: Vec<PathBuf>,
+}
+
+/// Application shortcut discovered inside an isolated Windows prefix after an installer finishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredShortcut {
+    /// Human-readable application name (from `.lnk` stem/description or `.exe` metadata).
+    pub name: String,
+    /// Resolved host Unix path inside `pfx/drive_c/...`.
+    pub executable: PathBuf,
+    /// Optional command-line arguments from the `.lnk` shortcut.
+    pub args: Vec<String>,
+    /// Optional resolved host working directory.
+    pub working_dir: Option<PathBuf>,
 }
 
 /// Sanitize a human app name into a safe, portable lowercase `app_id` slug.
@@ -122,6 +169,45 @@ pub fn ensure_isolated_library_link(prefix_path: &Path) -> std::io::Result<PathB
     Ok(lib)
 }
 
+/// Seamlessly link standard Windows user folders (`Desktop`, `Documents`, `Downloads`, `Pictures`,
+/// `Music`, `Videos`) inside the prefix to the user's real Linux `$HOME` folders so Open/Save
+/// dialogs behave identically to Windows without clobbering existing data.
+pub fn sync_user_folder_links(prefix_path: &Path, home: &Path) {
+    let users_dir = prefix_path.join("pfx/drive_c/users");
+    let username = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+    let mut targets = vec![users_dir.join(&username)];
+    if users_dir.join("steamuser").is_dir() {
+        targets.push(users_dir.join("steamuser"));
+    }
+    for user_root in targets {
+        if fs::create_dir_all(&user_root).is_err() {
+            continue;
+        }
+        for folder in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {
+            let real_dir = home.join(folder);
+            if !real_dir.is_dir() {
+                continue;
+            }
+            let win_folder = user_root.join(folder);
+            match win_folder.symlink_metadata() {
+                Ok(meta) if meta.file_type().is_symlink() => {}
+                Ok(meta) if meta.is_dir() => {
+                    // Only replace if empty so we never clobber user files saved in an existing prefix.
+                    if fs::read_dir(&win_folder).is_ok_and(|mut it| it.next().is_none())
+                        && fs::remove_dir(&win_folder).is_ok()
+                    {
+                        let _ = std::os::unix::fs::symlink(&real_dir, &win_folder);
+                    }
+                }
+                Err(_) => {
+                    let _ = std::os::unix::fs::symlink(&real_dir, &win_folder);
+                }
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
 /// Non-destructively repair an app or game launcher's runtime environment (`pfx/`) while
 /// preserving 100% of `manifest.toml`, desktop entries, and downloaded games in `library/`.
 ///
@@ -136,7 +222,7 @@ pub fn repair_environment(prefix_path: &Path) -> std::io::Result<PathBuf> {
         fs::remove_dir_all(&pfx)?;
     }
     ensure_isolated_library_link(prefix_path)?;
-    let reg = render_registry_patch(manifest.driver, None);
+    let reg = render_registry_patch_with_dpi(manifest.driver, None, manifest.dpi);
     fs::write(prefix_path.join("neodesk.reg"), reg)?;
     Ok(lib)
 }
@@ -167,9 +253,22 @@ pub fn build_launch_env(manifest: &AppManifest, prefix_path: &Path, has_ntsync: 
     }
     if manifest.driver == GraphicsDriver::Wayland {
         env.insert("DISPLAY".to_owned(), String::new());
+        if manifest.engine == WindowsEngine::GeProton {
+            env.insert("PROTON_ENABLE_WAYLAND".to_owned(), "1".to_owned());
+        }
+    }
+    if let Some(umu_id) = manifest.umu_id.as_deref().filter(|s| !s.is_empty()) {
+        env.insert("GAMEID".to_owned(), umu_id.to_owned());
+    }
+    if manifest.realtime_audio {
+        env.insert("PIPEWIRE_LATENCY".to_owned(), "128/48000".to_owned());
+        env.insert("WINEASIO_NUMBER_INPUTS".to_owned(), "4".to_owned());
+        env.insert("WINEASIO_NUMBER_OUTPUTS".to_owned(), "4".to_owned());
     }
     // Silence internal runtime debug spam so apps launch fast and never expose abstraction logs.
     env.insert("WINEDEBUG".to_owned(), "-all".to_owned());
+    env.insert("DXVK_LOG_LEVEL".to_owned(), "none".to_owned());
+    env.insert("VKD3D_DEBUG".to_owned(), "none".to_owned());
     env
 }
 
@@ -220,13 +319,15 @@ impl Win32Palette {
 }
 
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
-/// `winemenubuilder`, silencing crash popups, and syncing NeoDesk's active theme palette.
+/// `winemenubuilder`, silencing crash popups, enabling `ClearType` font smoothing, setting DPI,
+/// and syncing NeoDesk's active theme palette.
 #[must_use]
-pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palette>) -> String {
+pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
     let drv = match driver {
         GraphicsDriver::Wayland => "wayland",
         GraphicsDriver::X11 => "x11",
     };
+    let clean_dpi = dpi.clamp(96, 288);
     let mut out = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\r\n");
     let _ = write!(out, "\"Graphics\"=\"{drv}\"\r\n\r\n");
@@ -236,6 +337,13 @@ pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palett
     out.push_str("\"ShowCrashDialog\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n");
     out.push_str("\"Decorated\"=\"Y\"\r\n\"Managed\"=\"Y\"\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n");
+    let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n");
+    out.push_str("\"FontSmoothing\"=\"2\"\r\n");
+    out.push_str("\"FontSmoothingType\"=dword:00000002\r\n");
+    out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]\r\n");
+    let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
     if let Some(p) = palette {
         out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Colors]\r\n");
         let _ = write!(out, "\"Window\"=\"{}\"\r\n", p.window_bg.win32_spec());
@@ -249,6 +357,182 @@ pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palett
     out
 }
 
+/// Generate a pure-text `.reg` file at default 96 DPI (preserving existing API compatibility).
+#[must_use]
+pub fn render_registry_patch(driver: GraphicsDriver, palette: Option<Win32Palette>) -> String {
+    render_registry_patch_with_dpi(driver, palette, 96)
+}
+
+/// Resolve a Windows `C:\...` path inside `drive_c` case-insensitively on a case-sensitive Linux filesystem.
+#[must_use]
+pub fn resolve_windows_path_in_drive_c(drive_c: &Path, win_path: &str) -> Option<PathBuf> {
+    let trimmed = win_path.trim().trim_matches('"');
+    let rest = trimmed
+        .strip_prefix("C:\\")
+        .or_else(|| trimmed.strip_prefix("c:\\"))
+        .or_else(|| trimmed.strip_prefix("C:/"))
+        .or_else(|| trimmed.strip_prefix("c:/"))?;
+    let mut current = drive_c.to_path_buf();
+    for seg in rest.split(['\\', '/']).filter(|s| !s.is_empty()) {
+        let direct = current.join(seg);
+        if direct.exists() {
+            current = direct;
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&current) else {
+            return None;
+        };
+        let matched =
+            entries.flatten().find(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case(seg)))?;
+        current = matched.path();
+    }
+    Some(current)
+}
+
+fn is_noise_shortcut_or_exe(name_lower: &str) -> bool {
+    let skip_tokens = [
+        "unins",
+        "uninstall",
+        "remove ",
+        "readme",
+        "license",
+        "website",
+        "homepage",
+        "manual",
+        "help",
+        "crashhandler",
+        "crashreporter",
+        "vc_redist",
+        "vcredist",
+        "dxsetup",
+        "update.exe",
+        "updater.exe",
+        "elevate.exe",
+        "createdump.exe",
+    ];
+    skip_tokens.iter().any(|tok| name_lower.contains(tok))
+}
+
+fn collect_files_recursive(root: &Path, ext: &str, max_depth: usize, out: &mut Vec<PathBuf>) {
+    if max_depth == 0 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files_recursive(&path, ext, max_depth - 1, out);
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+            out.push(path);
+        }
+    }
+}
+
+/// Scan an isolated prefix's Start Menu & Desktop `.lnk` files (and fall back to `Program Files`
+/// executables) to discover newly installed Windows applications automatically after an installer finishes.
+#[must_use]
+pub fn discover_installed_shortcuts(prefix_path: &Path) -> Vec<DiscoveredShortcut> {
+    let drive_c = prefix_path.join("pfx/drive_c");
+    if !drive_c.is_dir() {
+        return Vec::new();
+    }
+
+    let mut lnk_files = Vec::new();
+    collect_files_recursive(&drive_c.join("ProgramData/Microsoft/Windows/Start Menu"), "lnk", 5, &mut lnk_files);
+    if let Ok(users) = fs::read_dir(drive_c.join("users")) {
+        for user in users.flatten() {
+            let u = user.path();
+            collect_files_recursive(&u.join("AppData/Roaming/Microsoft/Windows/Start Menu"), "lnk", 5, &mut lnk_files);
+            collect_files_recursive(&u.join("Desktop"), "lnk", 2, &mut lnk_files);
+        }
+    }
+
+    let mut seen_exes: BTreeMap<PathBuf, DiscoveredShortcut> = BTreeMap::new();
+    for lnk_path in lnk_files {
+        let stem = lnk_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if stem.is_empty() || is_noise_shortcut_or_exe(&stem.to_ascii_lowercase()) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&lnk_path) else {
+            continue;
+        };
+        let Ok(parsed) = lnk::parse(&bytes) else {
+            continue;
+        };
+        let Some(target) = parsed.target_path.as_deref() else {
+            continue;
+        };
+        if !target.to_ascii_lowercase().ends_with(".exe") {
+            continue;
+        }
+        let Some(resolved_exe) = resolve_windows_path_in_drive_c(&drive_c, target) else {
+            continue;
+        };
+        let exe_name = resolved_exe.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+        if is_noise_shortcut_or_exe(&exe_name) {
+            continue;
+        }
+        let name = parsed
+            .description
+            .filter(|d| !d.trim().is_empty() && !is_noise_shortcut_or_exe(&d.to_ascii_lowercase()))
+            .unwrap_or_else(|| stem.to_owned());
+        let args = parsed.arguments.map(|a| a.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
+        let working_dir = parsed
+            .working_dir
+            .as_deref()
+            .and_then(|w| resolve_windows_path_in_drive_c(&drive_c, w))
+            .or_else(|| resolved_exe.parent().map(Path::to_path_buf));
+
+        seen_exes.entry(resolved_exe.clone()).or_insert(DiscoveredShortcut {
+            name,
+            executable: resolved_exe,
+            args,
+            working_dir,
+        });
+    }
+
+    // Fallback: if the installer wrote no Start Menu `.lnk` files, inspect newly created Program Files `.exe`s.
+    if seen_exes.is_empty() {
+        let mut exes = Vec::new();
+        for root in [drive_c.join("Program Files"), drive_c.join("Program Files (x86)")] {
+            if let Ok(dirs) = fs::read_dir(&root) {
+                for entry in dirs.flatten() {
+                    let p = entry.path();
+                    let folder_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    if matches!(
+                        folder_lower.as_str(),
+                        "common files" | "internet explorer" | "windows media player" | "windows nt"
+                    ) {
+                        continue;
+                    }
+                    collect_files_recursive(&p, "exe", 3, &mut exes);
+                }
+            }
+        }
+        for exe in exes {
+            let fname = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let lower = fname.to_ascii_lowercase();
+            if is_noise_shortcut_or_exe(&lower) {
+                continue;
+            }
+            let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("App").replace(['_', '-'], " ");
+            let working_dir = exe.parent().map(Path::to_path_buf);
+            seen_exes.entry(exe.clone()).or_insert(DiscoveredShortcut {
+                name: stem,
+                executable: exe,
+                args: Vec::new(),
+                working_dir,
+            });
+        }
+    }
+
+    let mut out: Vec<DiscoveredShortcut> = seen_exes.into_values().collect();
+    out.sort_by_key(|s| s.name.to_lowercase());
+    out
+}
+
 /// Generate a standards-compliant Freedesktop `.desktop` file for an installed Windows app.
 #[must_use]
 pub fn render_desktop_entry(manifest: &AppManifest) -> String {
@@ -257,9 +541,10 @@ pub fn render_desktop_entry(manifest: &AppManifest) -> String {
         .as_ref()
         .map_or_else(|| "application-x-ms-dos-executable".to_owned(), |p| p.to_string_lossy().into_owned());
     let wm_class = Path::new(&manifest.executable).file_name().and_then(|n| n.to_str()).unwrap_or(&manifest.app_id);
+    let categories = if manifest.is_game { "Game;" } else { "Utility;" };
     format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}\nIcon={}\nCategories=Utility;\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
-        manifest.name, manifest.app_id, icon_line, wm_class
+        "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}\nIcon={}\nCategories={}\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
+        manifest.name, manifest.app_id, icon_line, categories, wm_class
     )
 }
 
@@ -301,7 +586,7 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
         if pfx.is_dir()
             && let Ok(manifest) = load_manifest(&pfx)
         {
-            let reg = render_registry_patch(manifest.driver, Some(palette));
+            let reg = render_registry_patch_with_dpi(manifest.driver, Some(palette), manifest.dpi);
             if fs::write(pfx.join("neodesk.reg"), reg).is_ok() {
                 updated += 1;
             }
@@ -310,8 +595,8 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
     updated
 }
 
-/// Atomically uninstall an isolated Windows app: deletes its tracked `.desktop` file, extracted icon,
-/// and entire isolated prefix folder with zero leftover clutter.
+/// Atomically uninstall an isolated Windows app: deletes its tracked `.desktop` files, extracted
+/// icons, and entire isolated prefix folder with zero leftover clutter.
 ///
 /// # Errors
 /// Returns an `io::Error` if removing the prefix directory fails.
@@ -322,6 +607,12 @@ pub fn uninstall_app(prefix_path: &Path) -> std::io::Result<()> {
         }
         if let Some(icon) = manifest.icon_path {
             let _ = fs::remove_file(icon);
+        }
+        for extra in manifest.extra_desktop_entries {
+            let _ = fs::remove_file(extra);
+        }
+        for extra_icon in manifest.extra_icons {
+            let _ = fs::remove_file(extra_icon);
         }
     }
     if prefix_path.exists() {
@@ -334,25 +625,46 @@ pub fn uninstall_app(prefix_path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sanitizes_app_ids_and_builds_wayland_ntsync_env() {
-        assert_eq!(sanitize_app_id("Notepad++ (64-bit)!"), "notepad-64-bit");
-        assert_eq!(sanitize_app_id("   "), "windows-app");
-
-        let manifest = AppManifest {
-            app_id: "notepad".to_owned(),
-            name: "Notepad++".to_owned(),
-            executable: "C:\\Program Files\\Notepad++\\notepad++.exe".to_owned(),
+    fn sample_manifest(app_id: &str, name: &str, exe: &str, engine: WindowsEngine) -> AppManifest {
+        AppManifest {
+            app_id: app_id.to_owned(),
+            name: name.to_owned(),
+            executable: exe.to_owned(),
             args: Vec::new(),
-            engine: WindowsEngine::Wine11,
+            engine,
             driver: GraphicsDriver::Wayland,
             dll_overrides: BTreeMap::new(),
             desktop_entry: None,
             icon_path: None,
-        };
+            umu_id: None,
+            runtime_verbs: Vec::new(),
+            working_dir: None,
+            is_game: false,
+            realtime_audio: false,
+            show_fps_overlay: false,
+            dpi: 96,
+            extra_desktop_entries: Vec::new(),
+            extra_icons: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sanitizes_app_ids_and_builds_wayland_ntsync_umu_env() {
+        assert_eq!(sanitize_app_id("Notepad++ (64-bit)!"), "notepad-64-bit");
+        assert_eq!(sanitize_app_id("   "), "windows-app");
+
+        let mut manifest = sample_manifest(
+            "notepad",
+            "Notepad++",
+            "C:\\Program Files\\Notepad++\\notepad++.exe",
+            WindowsEngine::GeProton,
+        );
+        manifest.umu_id = Some("umu-battlenet".to_owned());
         let env = build_launch_env(&manifest, Path::new("/tmp/pfx-root"), true);
         assert_eq!(env.get("WINE_NTSYNC").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_USE_NTSYNC").map(String::as_str), Some("1"));
+        assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
+        assert_eq!(env.get("GAMEID").map(String::as_str), Some("umu-battlenet"));
         assert_eq!(env.get("WINEDLLOVERRIDES").map(String::as_str), Some("winemenubuilder.exe="));
         assert_eq!(env.get("DISPLAY").map(String::as_str), Some(""));
 
@@ -362,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_manifests_generates_reg_and_uninstalls_atomically() {
+    fn saves_manifests_generates_hidpi_reg_and_uninstalls_atomically() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let pfx = tmp.path().join("demo");
         let desktop = tmp.path().join("demo.desktop");
@@ -370,21 +682,15 @@ mod tests {
         fs::write(&desktop, "[Desktop Entry]\n").expect("write desktop");
         fs::write(&icon, b"png").expect("write icon");
 
-        let manifest = AppManifest {
-            app_id: "demo".to_owned(),
-            name: "Demo App".to_owned(),
-            executable: "demo.exe".to_owned(),
-            args: vec!["--fast".to_owned()],
-            engine: WindowsEngine::GeProton,
-            driver: GraphicsDriver::Wayland,
-            dll_overrides: BTreeMap::new(),
-            desktop_entry: Some(desktop.clone()),
-            icon_path: Some(icon.clone()),
-        };
+        let mut manifest = sample_manifest("demo", "Demo App", "demo.exe", WindowsEngine::GeProton);
+        manifest.args = vec!["--fast".to_owned()];
+        manifest.desktop_entry = Some(desktop.clone());
+        manifest.icon_path = Some(icon.clone());
+        manifest.dpi = 192;
         save_manifest(&pfx, &manifest).expect("save manifest");
         assert_eq!(load_manifest(&pfx).expect("load manifest"), manifest);
 
-        let reg = render_registry_patch(
+        let reg = render_registry_patch_with_dpi(
             GraphicsDriver::Wayland,
             Some(Win32Palette {
                 window_bg: Rgb(24, 15, 18),
@@ -393,10 +699,12 @@ mod tests {
                 highlight_text: Rgb(255, 255, 255),
                 button_face: Rgb(42, 26, 30),
             }),
+            192,
         );
         assert!(reg.contains("\"Graphics\"=\"wayland\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
         assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
+        assert!(reg.contains("\"LogPixels\"=dword:000000c0"));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));
 
         let entry = render_desktop_entry(&manifest);
@@ -407,6 +715,31 @@ mod tests {
         assert!(!pfx.exists());
         assert!(!desktop.exists());
         assert!(!icon.exists());
+    }
+
+    #[test]
+    fn links_user_folders_and_discovers_installed_program_files_apps() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join("Documents")).expect("mkdir docs");
+        fs::create_dir_all(home.join("Downloads")).expect("mkdir dl");
+        let pfx = tmp.path().join("app");
+        let app_dir = pfx.join("pfx/drive_c/Program Files/CoolEditor");
+        fs::create_dir_all(&app_dir).expect("mkdir app");
+        fs::write(app_dir.join("CoolEditor.exe"), b"MZ").expect("write exe");
+        fs::write(app_dir.join("unins000.exe"), b"MZ").expect("write unins");
+
+        sync_user_folder_links(&pfx, &home);
+        let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+        assert!(pfx.join(format!("pfx/drive_c/users/{user}/Documents")).symlink_metadata().is_ok());
+
+        let found = discover_installed_shortcuts(&pfx);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "CoolEditor");
+        assert!(
+            resolve_windows_path_in_drive_c(&pfx.join("pfx/drive_c"), "C:\\program files\\cooleditor\\COOLEDITOR.EXE")
+                .is_some()
+        );
     }
 
     #[test]
@@ -431,17 +764,7 @@ mod tests {
             runtime_dir: Some(tmp.path().join("run")),
         };
         let pfx = prefix_dir(&dirs, "studio-app");
-        let manifest = AppManifest {
-            app_id: "studio-app".to_owned(),
-            name: "Studio App".to_owned(),
-            executable: "studio.exe".to_owned(),
-            args: Vec::new(),
-            engine: WindowsEngine::Wine11,
-            driver: GraphicsDriver::Wayland,
-            dll_overrides: BTreeMap::new(),
-            desktop_entry: None,
-            icon_path: None,
-        };
+        let manifest = sample_manifest("studio-app", "Studio App", "studio.exe", WindowsEngine::Wine11);
         save_manifest(&pfx, &manifest).expect("save manifest");
 
         let forest = theme_model::builtin("forest-green").expect("forest-green");
@@ -455,17 +778,7 @@ mod tests {
     fn repair_environment_rebuilds_runtime_without_deleting_downloaded_games() {
         let td = tempfile::tempdir().expect("tempdir");
         let pfx_root = td.path().join("battle-net");
-        let manifest = AppManifest {
-            app_id: "battle-net".to_owned(),
-            name: "Battle.net".to_owned(),
-            executable: "Battle.net Launcher.exe".to_owned(),
-            args: Vec::new(),
-            engine: WindowsEngine::GeProton,
-            driver: GraphicsDriver::Wayland,
-            dll_overrides: BTreeMap::new(),
-            desktop_entry: None,
-            icon_path: None,
-        };
+        let manifest = sample_manifest("battle-net", "Battle.net", "Battle.net Launcher.exe", WindowsEngine::GeProton);
         save_manifest(&pfx_root, &manifest).expect("save manifest");
         let lib = ensure_isolated_library_link(&pfx_root).expect("link isolated library");
         let saved_game = lib.join("Diablo IV/Data.pak");

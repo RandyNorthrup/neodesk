@@ -1,0 +1,2105 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Pure-Rust Native Console ROM Engine covering all classic, handheld, optical, arcade, and modern
+//! gaming systems.
+//!
+//! Zero `unsafe` code, zero polling daemons:
+//! - Inspects cartridge & optical disc headers (bounded read — safe on 4+ GiB ISOs) to identify
+//!   the exact console system and internal game title even for ambiguous `.iso`/`.bin`/`.chd` files.
+//! - Tracks optional & required console firmware with clear, plain-English legal setup guides and
+//!   one-click import into NeoDesk's unified firmware vault (`$XDG_DATA_HOME/neodesk/compat/firmware`).
+//! - Persists per-ROM settings (`aspect_ratio`, `resolution_scale`, `video_filter`, `vsync`,
+//!   `rewind`, `fast_forward`, `controller_profile`, `game_mode`, `show_fps_overlay`) applied
+//!   automatically on launch and controlled live from NeoDesk's Slide-Down Option Menu.
+
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::Read;
+use std::net::UdpSocket;
+use std::path::{Path, PathBuf};
+
+use neodesk_core::paths::{self, XdgDirs};
+use serde::{Deserialize, Serialize};
+
+use crate::prefix::sanitize_app_id;
+
+/// Relative folder storing per-ROM settings and generated runtime configs.
+pub const ROMS_SUBDIR: &str = "compat/roms";
+/// Relative folder storing NeoDesk's unified user-imported console firmware vault.
+pub const FIRMWARE_SUBDIR: &str = "compat/firmware";
+
+/// Maximum bytes read from a ROM/disc image during header inspection (safe on multi-GiB ISOs).
+const HEADER_SCAN_LIMIT: usize = 512 * 1024;
+
+/// Supported console, handheld, arcade, and classic computer systems.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConsoleSystem {
+    // ── Nintendo Home ──────────────────────────────────────────────────────────
+    /// Nintendo Entertainment System / Famicom.
+    Nes,
+    /// Super Nintendo Entertainment System / Super Famicom.
+    Snes,
+    /// Nintendo 64.
+    N64,
+    /// Nintendo `GameCube`.
+    GameCube,
+    /// Nintendo Wii.
+    Wii,
+    /// Nintendo Wii U.
+    WiiU,
+    /// Nintendo Switch.
+    Switch,
+    // ── Nintendo Handheld ──────────────────────────────────────────────────────
+    /// Nintendo Game Boy.
+    GameBoy,
+    /// Nintendo Game Boy Color.
+    GameBoyColor,
+    /// Nintendo Game Boy Advance.
+    GameBoyAdvance,
+    /// Nintendo Virtual Boy.
+    VirtualBoy,
+    /// Nintendo DS / `DSi`.
+    NintendoDs,
+    /// Nintendo 3DS.
+    Nintendo3ds,
+    // ── Sony PlayStation ───────────────────────────────────────────────────────
+    /// Sony `PlayStation` (PS1 / PSX).
+    PlayStation1,
+    /// Sony `PlayStation` 2.
+    PlayStation2,
+    /// Sony `PlayStation` 3.
+    PlayStation3,
+    /// Sony `PlayStation` Portable.
+    Psp,
+    /// Sony `PlayStation` Vita.
+    PsVita,
+    // ── Sega ───────────────────────────────────────────────────────────────────
+    /// Sega Master System / SG-1000.
+    MasterSystem,
+    /// Sega Game Gear.
+    GameGear,
+    /// Sega Genesis / Mega Drive.
+    Genesis,
+    /// Sega 32X.
+    Sega32x,
+    /// Sega CD / Mega-CD.
+    SegaCd,
+    /// Sega Saturn.
+    Saturn,
+    /// Sega Dreamcast.
+    Dreamcast,
+    // ── Atari, NEC, SNK, Bandai, Microsoft, Classic & Arcade ───────────────────
+    /// Atari 2600.
+    Atari2600,
+    /// Atari 5200.
+    Atari5200,
+    /// Atari 7800.
+    Atari7800,
+    /// Atari Lynx.
+    AtariLynx,
+    /// Atari Jaguar.
+    AtariJaguar,
+    /// PC Engine / TurboGrafx-16 / `SuperGrafx`.
+    PcEngine,
+    /// PC Engine CD / TurboGrafx-CD.
+    PcEngineCd,
+    /// SNK Neo Geo (MVS / AES).
+    NeoGeo,
+    /// SNK Neo Geo Pocket & Pocket Color.
+    NeoGeoPocket,
+    /// Bandai `WonderSwan` & `WonderSwan` Color.
+    WonderSwan,
+    /// 3DO Interactive Multiplayer.
+    ThreeDo,
+    /// Microsoft Original Xbox.
+    Xbox,
+    /// Microsoft Xbox 360.
+    Xbox360,
+    /// Arcade (MAME / `FinalBurn` Neo).
+    Arcade,
+    /// Commodore 64.
+    Commodore64,
+    /// Commodore Amiga.
+    Amiga,
+    /// MS-DOS / `DOSBox`.
+    Dos,
+    /// Classic point-and-click adventures (`ScummVM`).
+    ScummVm,
+}
+
+/// Whether a console system requires external user-owned firmware/BIOS files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FirmwareRequirement {
+    /// Runs 100% out of the box with no external firmware needed.
+    None,
+    /// Works out of the box via built-in open firmware; user firmware is optional for extra accuracy.
+    Optional,
+    /// Requires user-owned console firmware/BIOS or official system update before booting games.
+    Required,
+}
+
+/// Live presence state of a console system's firmware on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FirmwareStatus {
+    /// System needs no external firmware.
+    NotNeeded,
+    /// Firmware file(s) are installed and ready.
+    Ready,
+    /// Optional firmware is not yet installed (open built-in firmware will be used).
+    OptionalMissing,
+    /// Required firmware has not been imported yet.
+    RequiredMissing,
+}
+
+/// One recognized firmware/BIOS file for a console system.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct FirmwareFileSpec {
+    /// Canonical filename expected by the runtime (e.g. `"scph5501.bin"`).
+    pub filename: &'static str,
+    /// Human-readable label shown in Settings.
+    pub label: &'static str,
+    /// Alternate accepted filenames (matched case-insensitively).
+    pub alternatives: &'static [&'static str],
+    /// Subdirectory under `~/.config/retroarch/system/` if not root (e.g. `"dc"` for Dreamcast).
+    pub retroarch_subdir: &'static str,
+    /// Additional standalone BIOS folders relative to `$XDG_DATA_HOME` or `$XDG_CONFIG_HOME`.
+    pub standalone_dirs: &'static [&'static str],
+}
+
+/// Complete specification of a natively supported console system.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ConsoleSystemSpec {
+    /// System identifier enum.
+    pub system: ConsoleSystem,
+    /// URL/filesystem slug (`"n64"`, `"ps2"`, ...).
+    pub id: &'static str,
+    /// Display name shown to users (`"Nintendo 64"`, `"PlayStation 2"`, ...).
+    pub name: &'static str,
+    /// Manufacturer / family grouping (`"Nintendo"`, `"Sony"`, `"Sega"`, ...).
+    pub manufacturer: &'static str,
+    /// Recognized file extensions (lowercase, without leading dot).
+    pub extensions: &'static [&'static str],
+    /// Preferred standalone native Linux binaries (checked in order on `PATH`).
+    pub standalone_bins: &'static [&'static str],
+    /// Preferred `RetroArch` libretro core library stems (e.g. `"mupen64plus_next_libretro"`).
+    pub libretro_cores: &'static [&'static str],
+    /// Optional Flathub Flatpak ID fallback.
+    pub flatpak_id: Option<&'static str>,
+    /// Default aspect ratio label for this console (`"4:3"` or `"16:9"` or `"native"`).
+    pub native_aspect: &'static str,
+    /// Freedesktop icon name for OS & File Explorer (`"neodesk-rom-n64"`, ...).
+    pub icon_name: &'static str,
+    /// Freedesktop MIME type for this console's ROM files.
+    pub mime_type: &'static str,
+    /// Whether external firmware is none, optional, or required.
+    pub firmware_requirement: FirmwareRequirement,
+    /// Recognized firmware files for this system.
+    pub firmware_files: &'static [FirmwareFileSpec],
+    /// Clear, plain-English legal explanation of what firmware is needed and how to set it up.
+    pub firmware_guide: &'static str,
+}
+
+const NO_FW: &[FirmwareFileSpec] = &[];
+
+/// All 43 natively supported console, handheld, arcade, and classic computer systems.
+pub const CONSOLE_SYSTEMS: &[ConsoleSystemSpec] = &[
+    // ── Nintendo Home ──────────────────────────────────────────────────────────
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Nes,
+        id: "nes",
+        name: "Nintendo Entertainment System (NES)",
+        manufacturer: "Nintendo",
+        extensions: &["nes", "unf", "unif", "fds"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["mesen_libretro", "nestopia_libretro", "fceumm_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-nes",
+        mime_type: "application/x-nes-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "disksys.rom",
+            label: "Famicom Disk System BIOS (only needed for .fds disk games)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "Standard .nes cartridge games need no firmware and run immediately. Only Famicom Disk System (.fds) games require disksys.rom dumped from your own Famicom Disk System; import it here to enable .fds playback.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Snes,
+        id: "snes",
+        name: "Super Nintendo (SNES)",
+        manufacturer: "Nintendo",
+        extensions: &["sfc", "smc", "fig", "swc", "bs"],
+        standalone_bins: &["snes9x-gtk", "ares", "mednafen"],
+        libretro_cores: &["bsnes_libretro", "bsnes_hd_beta_libretro", "snes9x_libretro", "mesen-s_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-snes",
+        mime_type: "application/vnd.nintendo.snes.rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Super Nintendo games run immediately out of the box.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::N64,
+        id: "n64",
+        name: "Nintendo 64",
+        manufacturer: "Nintendo",
+        extensions: &["z64", "n64", "v64"],
+        standalone_bins: &["ares", "mupen64plus"],
+        libretro_cores: &["mupen64plus_next_libretro", "parallel_n64_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-n64",
+        mime_type: "application/x-n64-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Nintendo 64 games run immediately out of the box with HD upscaling.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::GameCube,
+        id: "gamecube",
+        name: "Nintendo GameCube",
+        manufacturer: "Nintendo",
+        extensions: &["gcm", "gcz", "rvz", "ciso", "dol"],
+        standalone_bins: &["dolphin-emu", "dolphin-emu-nogui"],
+        libretro_cores: &["dolphin_libretro"],
+        flatpak_id: Some("org.DolphinEmu.dolphin-emu"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-gamecube",
+        mime_type: "application/x-gamecube-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "IPL.bin",
+            label: "Optional GameCube Boot Menu (IPL.bin)",
+            alternatives: &["ipl_usa.bin", "ipl_eur.bin", "ipl_jpn.bin"],
+            retroarch_subdir: "dolphin-emu/Sys/GC/USA",
+            standalone_dirs: &["data:dolphin-emu/GC/USA"],
+        }],
+        firmware_guide: "GameCube games run immediately without firmware using built-in open boot support. Importing IPL.bin dumped from your own GameCube is completely optional and restores the original cube startup animation and system font.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Wii,
+        id: "wii",
+        name: "Nintendo Wii",
+        manufacturer: "Nintendo",
+        extensions: &["wbfs", "wad", "wia"],
+        standalone_bins: &["dolphin-emu", "dolphin-emu-nogui"],
+        libretro_cores: &["dolphin_libretro"],
+        flatpak_id: Some("org.DolphinEmu.dolphin-emu"),
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-wii",
+        mime_type: "application/x-wii-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Wii discs run directly with built-in open system support.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::WiiU,
+        id: "wiiu",
+        name: "Nintendo Wii U",
+        manufacturer: "Nintendo",
+        extensions: &["wua", "wux", "wud", "rpx"],
+        standalone_bins: &["Cemu", "cemu"],
+        libretro_cores: &[],
+        flatpak_id: Some("info.cemu.Cemu"),
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-wiiu",
+        mime_type: "application/x-wiiu-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "keys.txt",
+            label: "Wii U Disc Keys (needed for encrypted .wud/.wux images; .wua needs none)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &["data:Cemu"],
+        }],
+        firmware_guide: "Decrypted .wua and .rpx Wii U games run immediately without extra files. If you use encrypted .wud or .wux disc dumps from your own Wii U, import your console's keys.txt file here.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Switch,
+        id: "switch",
+        name: "Nintendo Switch",
+        manufacturer: "Nintendo",
+        extensions: &["nsp", "xci", "nro", "nso", "nca"],
+        standalone_bins: &["ryujinx", "Ryujinx", "eden", "suyu"],
+        libretro_cores: &[],
+        flatpak_id: None,
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-switch",
+        mime_type: "application/x-nintendo-switch-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "prod.keys",
+            label: "Switch Console Keys (prod.keys)",
+            alternatives: &["title.keys"],
+            retroarch_subdir: "",
+            standalone_dirs: &["config:Ryujinx/system"],
+        }],
+        firmware_guide: "Switch games require prod.keys and system firmware dumped from your own Switch console using Lockpick_RCM / TegraExplorer. Import prod.keys here, and install your console firmware archive inside the system settings.",
+    },
+    // ── Nintendo Handheld ──────────────────────────────────────────────────────
+    ConsoleSystemSpec {
+        system: ConsoleSystem::GameBoy,
+        id: "gb",
+        name: "Game Boy",
+        manufacturer: "Nintendo",
+        extensions: &["gb"],
+        standalone_bins: &["mgba-qt", "ares", "mednafen"],
+        libretro_cores: &["sameboy_libretro", "gambatte_libretro", "mgba_libretro"],
+        flatpak_id: Some("io.mgba.mGBA"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-gameboy",
+        mime_type: "application/x-gameboy-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Game Boy titles run immediately out of the box.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::GameBoyColor,
+        id: "gbc",
+        name: "Game Boy Color",
+        manufacturer: "Nintendo",
+        extensions: &["gbc"],
+        standalone_bins: &["mgba-qt", "ares", "mednafen"],
+        libretro_cores: &["sameboy_libretro", "gambatte_libretro", "mgba_libretro"],
+        flatpak_id: Some("io.mgba.mGBA"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-gameboy",
+        mime_type: "application/x-gameboy-color-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Game Boy Color titles run immediately out of the box.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::GameBoyAdvance,
+        id: "gba",
+        name: "Game Boy Advance",
+        manufacturer: "Nintendo",
+        extensions: &["gba"],
+        standalone_bins: &["mgba-qt", "ares", "mednafen"],
+        libretro_cores: &["mgba_libretro"],
+        flatpak_id: Some("io.mgba.mGBA"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-gba",
+        mime_type: "application/x-gba-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "gba_bios.bin",
+            label: "Optional GBA System BIOS (gba_bios.bin)",
+            alternatives: &["gbabios.bin"],
+            retroarch_subdir: "",
+            standalone_dirs: &["config:mgba"],
+        }],
+        firmware_guide: "GBA games work immediately out of the box with built-in open firmware. Optionally import gba_bios.bin dumped from your own Game Boy Advance to show the original startup chime and maximize edge-case compatibility.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::VirtualBoy,
+        id: "virtualboy",
+        name: "Nintendo Virtual Boy",
+        manufacturer: "Nintendo",
+        extensions: &["vb", "vboy"],
+        standalone_bins: &["mednafen"],
+        libretro_cores: &["mednafen_vb_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-gameboy",
+        mime_type: "application/x-virtual-boy-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Virtual Boy cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::NintendoDs,
+        id: "nds",
+        name: "Nintendo DS / DSi",
+        manufacturer: "Nintendo",
+        extensions: &["nds", "dsi", "ids"],
+        standalone_bins: &["melonDS", "melonds", "desmume"],
+        libretro_cores: &["melonds_libretro", "melondsds_libretro", "desmume_libretro"],
+        flatpak_id: Some("net.kuribo64.melonDS"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-nds",
+        mime_type: "application/x-nintendo-ds-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[
+            FirmwareFileSpec {
+                filename: "bios7.bin",
+                label: "Nintendo DS ARM7 BIOS (bios7.bin)",
+                alternatives: &[],
+                retroarch_subdir: "",
+                standalone_dirs: &["data:melonDS"],
+            },
+            FirmwareFileSpec {
+                filename: "bios9.bin",
+                label: "Nintendo DS ARM9 BIOS (bios9.bin)",
+                alternatives: &[],
+                retroarch_subdir: "",
+                standalone_dirs: &["data:melonDS"],
+            },
+            FirmwareFileSpec {
+                filename: "firmware.bin",
+                label: "Nintendo DS Firmware (firmware.bin)",
+                alternatives: &[],
+                retroarch_subdir: "",
+                standalone_dirs: &["data:melonDS"],
+            },
+        ],
+        firmware_guide: "Most Nintendo DS games boot immediately using built-in open firmware. For DSi titles, Wi-Fi features, and 100% accuracy, dump bios7.bin, bios9.bin, and firmware.bin from your own DS/3DS (using GodMode9 or dsbf_dump) and import them here.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Nintendo3ds,
+        id: "3ds",
+        name: "Nintendo 3DS",
+        manufacturer: "Nintendo",
+        extensions: &["3ds", "cci", "cia", "cxi", "3dsx"],
+        standalone_bins: &["azahar", "lime3ds", "citra-qt"],
+        libretro_cores: &["citra_libretro"],
+        flatpak_id: Some("org.azahar_emu.Azahar"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-nds",
+        mime_type: "application/x-nintendo-3ds-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "aes_keys.txt",
+            label: "Optional 3DS Decryption Keys (aes_keys.txt for encrypted cartridges)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &["data:azahar-emu/sysdata", "data:citra-emu/sysdata"],
+        }],
+        firmware_guide: "Decrypted .3ds, .cci, and .3dsx titles launch directly out of the box. For encrypted cartridge dumps or Mii/system applets, dump aes_keys.txt from your own 3DS with GodMode9 and import it here.",
+    },
+    // ── Sony PlayStation ───────────────────────────────────────────────────────
+    ConsoleSystemSpec {
+        system: ConsoleSystem::PlayStation1,
+        id: "ps1",
+        name: "PlayStation (PS1)",
+        manufacturer: "Sony",
+        extensions: &["psx", "pbp", "ecm", "mdf"],
+        standalone_bins: &["duckstation-qt", "duckstation-nogui", "ares", "mednafen"],
+        libretro_cores: &["swanstation_libretro", "mednafen_psx_hw_libretro", "mednafen_psx_libretro"],
+        flatpak_id: Some("org.duckstation.DuckStation"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-ps1",
+        mime_type: "application/x-playstation-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "scph5501.bin",
+            label: "PlayStation 1 System BIOS (scph5501.bin / scph5500.bin / scph5502.bin)",
+            alternatives: &["scph5500.bin", "scph5502.bin", "scph1001.bin", "scph7001.bin", "psxonpsp660.bin"],
+            retroarch_subdir: "",
+            standalone_dirs: &["data:duckstation/bios"],
+        }],
+        firmware_guide: "PlayStation 1 requires a console BIOS file (such as scph5501.bin for North America, scph5502.bin for Europe, or scph5500.bin for Japan) dumped from your own PlayStation 1 or PS3/PSP classic. Click Import File to add it — NeoDesk automatically syncs it across every PlayStation runtime.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::PlayStation2,
+        id: "ps2",
+        name: "PlayStation 2",
+        manufacturer: "Sony",
+        extensions: &["ps2"],
+        standalone_bins: &["pcsx2-qt", "pcsx2"],
+        libretro_cores: &["pcsx2_libretro", "play_libretro"],
+        flatpak_id: Some("net.pcsx2.PCSX2"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-ps2",
+        mime_type: "application/x-playstation2-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "scph39001.bin",
+            label: "PlayStation 2 System BIOS (any region SCPH-*.bin)",
+            alternatives: &["scph70012.bin", "scph77001.bin", "scph90001.bin", "ps2-bios.bin"],
+            retroarch_subdir: "pcsx2/bios",
+            standalone_dirs: &["config:PCSX2/bios"],
+        }],
+        firmware_guide: "PlayStation 2 games require a BIOS image dumped from your own PS2 console (for example using FreeMcBoot + BIOS Dumper onto a USB stick, producing scph39001.bin or similar). Import your BIOS file here and NeoDesk configures PCSX2 automatically.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::PlayStation3,
+        id: "ps3",
+        name: "PlayStation 3",
+        manufacturer: "Sony",
+        extensions: &["ps3", "pkg"],
+        standalone_bins: &["rpcs3"],
+        libretro_cores: &[],
+        flatpak_id: Some("net.rpcs3.RPCS3"),
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-ps3",
+        mime_type: "application/x-playstation3-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "PS3UPDAT.PUP",
+            label: "Official Sony PlayStation 3 System Software (PS3UPDAT.PUP)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &["config:rpcs3/firmware"],
+        }],
+        firmware_guide: "PlayStation 3 requires Sony's official free PlayStation 3 System Software update file (PS3UPDAT.PUP), available directly from playstation.com/support/hardware/ps3/system-software. Download PS3UPDAT.PUP and import it here.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Psp,
+        id: "psp",
+        name: "PlayStation Portable (PSP)",
+        manufacturer: "Sony",
+        extensions: &["cso"],
+        standalone_bins: &["PPSSPPSDL", "PPSSPPQt", "ppsspp"],
+        libretro_cores: &["ppsspp_libretro"],
+        flatpak_id: Some("org.ppsspp.PPSSPP"),
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-psp",
+        mime_type: "application/x-psp-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — PlayStation Portable games run immediately in HD out of the box.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::PsVita,
+        id: "psvita",
+        name: "PlayStation Vita",
+        manufacturer: "Sony",
+        extensions: &["vpk"],
+        standalone_bins: &["Vita3K", "vita3k"],
+        libretro_cores: &[],
+        flatpak_id: None,
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-psp",
+        mime_type: "application/x-psvita-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "PSP2UPDAT.PUP",
+            label: "Official Sony PS Vita System Software (PSP2UPDAT.PUP)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &["data:Vita3K/Vita3K/firmware"],
+        }],
+        firmware_guide: "PlayStation Vita requires Sony's official free PS Vita System Software update file (PSP2UPDAT.PUP) from playstation.com. Download PSP2UPDAT.PUP and import it here.",
+    },
+    // ── Sega ───────────────────────────────────────────────────────────────────
+    ConsoleSystemSpec {
+        system: ConsoleSystem::MasterSystem,
+        id: "sms",
+        name: "Sega Master System / SG-1000",
+        manufacturer: "Sega",
+        extensions: &["sms", "sg"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["genesis_plus_gx_libretro", "picodrive_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-cart",
+        mime_type: "application/x-sms-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Master System titles run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::GameGear,
+        id: "gamegear",
+        name: "Sega Game Gear",
+        manufacturer: "Sega",
+        extensions: &["gg"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["genesis_plus_gx_libretro", "picodrive_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-sega-cart",
+        mime_type: "application/x-gamegear-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Game Gear titles run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Genesis,
+        id: "genesis",
+        name: "Sega Genesis / Mega Drive",
+        manufacturer: "Sega",
+        extensions: &["md", "gen", "smd", "mdx"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["genesis_plus_gx_libretro", "blastem_libretro", "picodrive_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-cart",
+        mime_type: "application/x-genesis-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Genesis and Mega Drive cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Sega32x,
+        id: "sega32x",
+        name: "Sega 32X",
+        manufacturer: "Sega",
+        extensions: &["32x"],
+        standalone_bins: &["ares"],
+        libretro_cores: &["picodrive_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-cart",
+        mime_type: "application/x-genesis-32x-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Sega 32X cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::SegaCd,
+        id: "segacd",
+        name: "Sega CD / Mega-CD",
+        manufacturer: "Sega",
+        extensions: &["mcd"],
+        standalone_bins: &["ares"],
+        libretro_cores: &["genesis_plus_gx_libretro", "picodrive_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-disc",
+        mime_type: "application/x-sega-cd-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "bios_CD_U.bin",
+            label: "Sega CD BIOS (bios_CD_U.bin / bios_CD_E.bin / bios_CD_J.bin)",
+            alternatives: &["bios_CD_E.bin", "bios_CD_J.bin"],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "Sega CD / Mega-CD disc images require the console CD BIOS (bios_CD_U.bin for USA, bios_CD_E.bin for Europe, or bios_CD_J.bin for Japan) dumped from your own Sega CD hardware. Import it here to enable Sega CD discs.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Saturn,
+        id: "saturn",
+        name: "Sega Saturn",
+        manufacturer: "Sega",
+        extensions: &["sat"],
+        standalone_bins: &["mednafen"],
+        libretro_cores: &["kronos_libretro", "yabause_libretro", "mednafen_saturn_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-disc",
+        mime_type: "application/x-saturn-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "mpr-17933.bin",
+            label: "Sega Saturn BIOS (mpr-17933.bin / sega_101.bin / saturn_bios.bin)",
+            alternatives: &["sega_101.bin", "saturn_bios.bin"],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "Many Saturn games boot with built-in open HLE firmware, while importing mpr-17933.bin (US/EU) or sega_101.bin (JP) dumped from your own Sega Saturn greatly improves compatibility across the full library.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Dreamcast,
+        id: "dreamcast",
+        name: "Sega Dreamcast",
+        manufacturer: "Sega",
+        extensions: &["cdi", "gdi"],
+        standalone_bins: &["flycast"],
+        libretro_cores: &["flycast_libretro"],
+        flatpak_id: Some("org.flycast.Flycast"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-disc",
+        mime_type: "application/x-dc-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "dc_boot.bin",
+            label: "Optional Dreamcast BIOS (dc_boot.bin)",
+            alternatives: &["dc_flash.bin"],
+            retroarch_subdir: "dc",
+            standalone_dirs: &["data:flycast"],
+        }],
+        firmware_guide: "Dreamcast games boot right out of the box using built-in open HLE BIOS. Importing dc_boot.bin dumped from your own Dreamcast is optional and restores the original swirl startup and VMU manager.",
+    },
+    // ── Atari, NEC, SNK, Bandai, Microsoft, Classic & Arcade ───────────────────
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Atari2600,
+        id: "atari2600",
+        name: "Atari 2600",
+        manufacturer: "Atari",
+        extensions: &["a26"],
+        standalone_bins: &["stella"],
+        libretro_cores: &["stella_libretro", "stella2014_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-atari",
+        mime_type: "application/x-atari-2600-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Atari 2600 cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Atari5200,
+        id: "atari5200",
+        name: "Atari 5200",
+        manufacturer: "Atari",
+        extensions: &["a52"],
+        standalone_bins: &["atari800"],
+        libretro_cores: &["atari800_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-atari",
+        mime_type: "application/x-atari-5200-rom",
+        firmware_requirement: FirmwareRequirement::Optional,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "5200.rom",
+            label: "Atari 5200 System ROM (5200.rom)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "Atari 5200 games use 5200.rom dumped from an Atari 5200 console for full compatibility.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Atari7800,
+        id: "atari7800",
+        name: "Atari 7800",
+        manufacturer: "Atari",
+        extensions: &["a78"],
+        standalone_bins: &[],
+        libretro_cores: &["prosystem_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-atari",
+        mime_type: "application/x-atari-7800-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Atari 7800 cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::AtariLynx,
+        id: "lynx",
+        name: "Atari Lynx",
+        manufacturer: "Atari",
+        extensions: &["lnx", "lyx"],
+        standalone_bins: &["mednafen"],
+        libretro_cores: &["handy_libretro", "mednafen_lynx_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-atari",
+        mime_type: "application/x-atari-lynx-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "lynxboot.img",
+            label: "Atari Lynx Boot ROM (lynxboot.img)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "Atari Lynx cartridges require lynxboot.img (512 bytes) dumped from an Atari Lynx handheld. Import lynxboot.img here to enable Lynx playback.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::AtariJaguar,
+        id: "jaguar",
+        name: "Atari Jaguar",
+        manufacturer: "Atari",
+        extensions: &["j64", "jag"],
+        standalone_bins: &[],
+        libretro_cores: &["virtualjaguar_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-atari",
+        mime_type: "application/x-atari-jaguar-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Atari Jaguar cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::PcEngine,
+        id: "pce",
+        name: "PC Engine / TurboGrafx-16",
+        manufacturer: "NEC",
+        extensions: &["pce", "sgx"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["mednafen_pce_libretro", "mednafen_pce_fast_libretro", "mednafen_supergrafx_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-pce",
+        mime_type: "application/x-pc-engine-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — HuCard PC Engine / TurboGrafx-16 cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::PcEngineCd,
+        id: "pcecd",
+        name: "PC Engine CD / TurboGrafx-CD",
+        manufacturer: "NEC",
+        extensions: &["pcecd"],
+        standalone_bins: &["mednafen"],
+        libretro_cores: &["mednafen_pce_libretro", "mednafen_pce_fast_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-pce",
+        mime_type: "application/x-pc-engine-cd-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "syscard3.pce",
+            label: "Super CD-ROM2 System Card (syscard3.pce)",
+            alternatives: &["syscard2.pce", "syscard1.pce"],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "PC Engine CD / TurboGrafx-CD discs require syscard3.pce dumped from a Super System Card 3.0. Import syscard3.pce here to boot CD titles.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::NeoGeo,
+        id: "neogeo",
+        name: "SNK Neo Geo",
+        manufacturer: "SNK",
+        extensions: &["neo"],
+        standalone_bins: &["mame"],
+        libretro_cores: &["fbneo_libretro", "mame_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-arcade",
+        mime_type: "application/x-neo-geo-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "neogeo.zip",
+            label: "Neo Geo System BIOS Archive (neogeo.zip)",
+            alternatives: &[],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "Neo Geo arcade/home titles require neogeo.zip (or Universe BIOS) dumped from Neo Geo hardware. Import neogeo.zip here and NeoDesk shares it cleanly across Arcade runtimes.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::NeoGeoPocket,
+        id: "ngp",
+        name: "Neo Geo Pocket & Color",
+        manufacturer: "SNK",
+        extensions: &["ngp", "ngc"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["mednafen_ngp_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-arcade",
+        mime_type: "application/x-neo-geo-pocket-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Neo Geo Pocket & Pocket Color cartridges run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::WonderSwan,
+        id: "wonderswan",
+        name: "Bandai WonderSwan & Color",
+        manufacturer: "Bandai",
+        extensions: &["ws", "wsc"],
+        standalone_bins: &["ares", "mednafen"],
+        libretro_cores: &["mednafen_wswan_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "native",
+        icon_name: "neodesk-rom-gameboy",
+        mime_type: "application/x-wonderswan-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — WonderSwan and WonderSwan Color titles run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::ThreeDo,
+        id: "3do",
+        name: "3DO Interactive Multiplayer",
+        manufacturer: "3DO",
+        extensions: &["3do"],
+        standalone_bins: &[],
+        libretro_cores: &["opera_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-sega-disc",
+        mime_type: "application/x-3do-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "panafz1.bin",
+            label: "3DO System BIOS (panafz1.bin / panafz10.bin)",
+            alternatives: &["panafz10.bin", "goldstar.bin"],
+            retroarch_subdir: "",
+            standalone_dirs: &[],
+        }],
+        firmware_guide: "3DO disc images require a system BIOS such as panafz1.bin or panafz10.bin dumped from a 3DO console. Import it here to enable 3DO playback.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Xbox,
+        id: "xbox",
+        name: "Original Xbox",
+        manufacturer: "Microsoft",
+        extensions: &["xiso"],
+        standalone_bins: &["xemu"],
+        libretro_cores: &[],
+        flatpak_id: Some("app.xemu.xemu"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-xbox",
+        mime_type: "application/x-xbox-rom",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[
+            FirmwareFileSpec {
+                filename: "mcpx_1.0.bin",
+                label: "Xbox MCPX Boot ROM (mcpx_1.0.bin)",
+                alternatives: &[],
+                retroarch_subdir: "",
+                standalone_dirs: &["data:xemu/xemu"],
+            },
+            FirmwareFileSpec {
+                filename: "Complex_4627v1.03.bin",
+                label: "Xbox Flash BIOS (Complex_4627v1.03.bin / xbox-bios.bin)",
+                alternatives: &["xbox-bios.bin", "xbox_bios.bin"],
+                retroarch_subdir: "",
+                standalone_dirs: &["data:xemu/xemu"],
+            },
+        ],
+        firmware_guide: "Original Xbox requires mcpx_1.0.bin, a Flash BIOS image, and a formatted HDD image dumped from your own Original Xbox console (see xemu.app/docs/required-files). Import your boot ROM and BIOS files here.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Xbox360,
+        id: "xbox360",
+        name: "Xbox 360",
+        manufacturer: "Microsoft",
+        extensions: &["xex", "god"],
+        standalone_bins: &["xenia", "xenia_canary"],
+        libretro_cores: &[],
+        flatpak_id: None,
+        native_aspect: "16:9",
+        icon_name: "neodesk-rom-xbox",
+        mime_type: "application/x-xbox360-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No external BIOS files required for decrypted Xbox 360 game images.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Arcade,
+        id: "arcade",
+        name: "Arcade (MAME / FBNeo)",
+        manufacturer: "Arcade",
+        extensions: &["mame", "fba"],
+        standalone_bins: &["mame"],
+        libretro_cores: &["fbneo_libretro", "mame_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-arcade",
+        mime_type: "application/x-arcade-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "Most classic arcade ROM sets run immediately; system-specific arcade boards (like Neo Geo) use their respective optional firmware archive if needed.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Commodore64,
+        id: "c64",
+        name: "Commodore 64",
+        manufacturer: "Commodore",
+        extensions: &["d64", "t64", "prg", "crt", "tap"],
+        standalone_bins: &["x64sc", "x64"],
+        libretro_cores: &["vice_x64_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-retro-pc",
+        mime_type: "application/x-cbm-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — Commodore 64 disk, tape, and cartridge images run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Amiga,
+        id: "amiga",
+        name: "Commodore Amiga",
+        manufacturer: "Commodore",
+        extensions: &["adf", "adz", "dms", "lha", "ipf"],
+        standalone_bins: &["fs-uae"],
+        libretro_cores: &["puae_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-retro-pc",
+        mime_type: "application/x-amiga-disk-format",
+        firmware_requirement: FirmwareRequirement::Required,
+        firmware_files: &[FirmwareFileSpec {
+            filename: "kick34005.A500",
+            label: "Amiga Kickstart ROM (kick34005.A500 / kick40068.A1200)",
+            alternatives: &["kick40068.A1200", "kick31.rom", "kick13.rom"],
+            retroarch_subdir: "",
+            standalone_dirs: &["data:fs-uae/Kickstarts"],
+        }],
+        firmware_guide: "Commodore Amiga software requires licensed Kickstart ROMs (available legally via Cloanto Amiga Forever or dumped from your own Amiga hardware, e.g. kick34005.A500 or kick40068.A1200). Import your Kickstart ROM here.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::Dos,
+        id: "dos",
+        name: "MS-DOS",
+        manufacturer: "PC Classic",
+        extensions: &["dosz"],
+        standalone_bins: &["dosbox", "dosbox-staging"],
+        libretro_cores: &["dosbox_pure_libretro"],
+        flatpak_id: Some("org.libretro.RetroArch"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-retro-pc",
+        mime_type: "application/x-dos-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — DOS game archives run immediately.",
+    },
+    ConsoleSystemSpec {
+        system: ConsoleSystem::ScummVm,
+        id: "scummvm",
+        name: "ScummVM Classic Adventures",
+        manufacturer: "PC Classic",
+        extensions: &["scummvm"],
+        standalone_bins: &["scummvm"],
+        libretro_cores: &["scummvm_libretro"],
+        flatpak_id: Some("org.scummvm.ScummVM"),
+        native_aspect: "4:3",
+        icon_name: "neodesk-rom-retro-pc",
+        mime_type: "application/x-scummvm-rom",
+        firmware_requirement: FirmwareRequirement::None,
+        firmware_files: NO_FW,
+        firmware_guide: "No extra firmware required — classic adventure titles run immediately.",
+    },
+];
+
+/// Look up the static [`ConsoleSystemSpec`] for `system`.
+#[must_use]
+pub fn system_spec(system: ConsoleSystem) -> &'static ConsoleSystemSpec {
+    CONSOLE_SYSTEMS.iter().find(|s| s.system == system).unwrap_or(&CONSOLE_SYSTEMS[0])
+}
+
+/// Look up a [`ConsoleSystemSpec`] by its slug ID (e.g. `"ps2"`, `"n64"`).
+#[must_use]
+pub fn system_by_id(id: &str) -> Option<&'static ConsoleSystemSpec> {
+    CONSOLE_SYSTEMS.iter().find(|s| s.id.eq_ignore_ascii_case(id))
+}
+
+/// Every console system that uses optional or required firmware (shown in Settings -> Gaming & ROMs).
+#[must_use]
+pub fn firmware_capable_systems() -> Vec<&'static ConsoleSystemSpec> {
+    CONSOLE_SYSTEMS.iter().filter(|s| s.firmware_requirement != FirmwareRequirement::None).collect()
+}
+
+/// Fast zero-I/O Freedesktop icon name lookup by ROM filename/extension for File Explorer & Launcher.
+///
+/// Deliberately skips ambiguous generic `.md` (Markdown) when checking plain filenames without
+/// ROM context — wait: `.md` is used for both Markdown and Mega Drive! Use `neodesk-rom-sega-cart`
+/// only for unambiguous Sega extensions (`.gen`, `.smd`, `.mdx`, `.sms`, `.gg`, `.32x`) so
+/// `README.md` always keeps its Markdown text icon!
+#[must_use]
+pub fn icon_name_for_filename(file_name: &str) -> Option<&'static str> {
+    let ext = Path::new(file_name).extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    if ext == "md" {
+        return None;
+    }
+    if ext == "chd" {
+        return Some("neodesk-rom-ps1");
+    }
+    CONSOLE_SYSTEMS.iter().find(|spec| spec.extensions.iter().any(|e| *e == ext)).map(|spec| spec.icon_name)
+}
+
+/// Inspection result for a local console ROM or disc image.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RomInspection {
+    /// Source ROM path on disk.
+    pub source_path: PathBuf,
+    /// Stable lowercase identifier for per-game settings & desktop entry.
+    pub rom_id: String,
+    /// Clean human-readable game title (from embedded cartridge/disc header when available).
+    pub display_name: String,
+    /// Detected console system.
+    pub system: ConsoleSystem,
+    /// System slug (`"n64"`, `"ps2"`, ...).
+    pub system_id: String,
+    /// System display name (`"Nintendo 64"`, `"PlayStation 2"`, ...).
+    pub system_name: String,
+    /// Manufacturer grouping (`"Nintendo"`, `"Sony"`, `"Sega"`, ...).
+    pub manufacturer: String,
+    /// Whether this system needs optional or required firmware.
+    pub firmware_requirement: FirmwareRequirement,
+    /// Internal game header title if extracted directly from binary bytes.
+    pub internal_title: Option<String>,
+}
+
+/// Inspect a ROM file on disk using a bounded 512 KiB read (safe on 4+ GiB optical ISOs).
+#[must_use]
+pub fn inspect_rom_path(path: &Path) -> Option<RomInspection> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Console Game");
+
+    // Special named files (e.g. PS3 EBOOT.BIN / PS3_DISC.SFB)
+    let mut header = Vec::new();
+    if let Ok(mut file) = File::open(path) {
+        let mut buf = vec![0_u8; HEADER_SCAN_LIMIT];
+        if let Ok(n) = file.read(&mut buf) {
+            buf.truncate(n);
+            header = buf;
+        }
+    }
+
+    let (system, internal_title) = detect_system_and_title(path, &ext, file_name, &header)?;
+    let spec = system_spec(system);
+    let display_name =
+        internal_title.as_deref().filter(|t| t.len() >= 3).map_or_else(|| clean_rom_stem(stem), str::to_owned);
+    let rom_id = format!("{}-{}", spec.id, sanitize_app_id(&display_name));
+
+    Some(RomInspection {
+        source_path: path.to_path_buf(),
+        rom_id,
+        display_name,
+        system,
+        system_id: spec.id.to_owned(),
+        system_name: spec.name.to_owned(),
+        manufacturer: spec.manufacturer.to_owned(),
+        firmware_requirement: spec.firmware_requirement,
+        internal_title,
+    })
+}
+
+/// Inspect raw bytes + filename (pure, testable without filesystem access).
+#[must_use]
+pub fn inspect_rom_bytes(file_name: &str, header: &[u8]) -> Option<RomInspection> {
+    let path = Path::new(file_name);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Console Game");
+    let (system, internal_title) = detect_system_and_title(path, &ext, file_name, header)?;
+    let spec = system_spec(system);
+    let display_name =
+        internal_title.as_deref().filter(|t| t.len() >= 3).map_or_else(|| clean_rom_stem(stem), str::to_owned);
+    let rom_id = format!("{}-{}", spec.id, sanitize_app_id(&display_name));
+    Some(RomInspection {
+        source_path: path.to_path_buf(),
+        rom_id,
+        display_name,
+        system,
+        system_id: spec.id.to_owned(),
+        system_name: spec.name.to_owned(),
+        manufacturer: spec.manufacturer.to_owned(),
+        firmware_requirement: spec.firmware_requirement,
+        internal_title,
+    })
+}
+
+fn clean_rom_stem(stem: &str) -> String {
+    // Strip common ROM tags like `(USA)`, `[!]`, `(Rev 1)` for a clean native app title.
+    let mut out = String::with_capacity(stem.len());
+    let mut paren_depth: u32 = 0;
+    let mut bracket_depth: u32 = 0;
+    for ch in stem.chars() {
+        match ch {
+            '(' => paren_depth += 1,
+            ')' => paren_depth = paren_depth.saturating_sub(1),
+            '[' => bracket_depth += 1,
+            ']' => bracket_depth = bracket_depth.saturating_sub(1),
+            '_' if paren_depth == 0 && bracket_depth == 0 => out.push(' '),
+            c if paren_depth == 0 && bracket_depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    let clean = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() { stem.replace('_', " ") } else { clean }
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let first = needle[0];
+    let limit = haystack.len() - needle.len() + 1;
+    let mut i = 0;
+    while i < limit {
+        if haystack[i] == first && &haystack[i..i + needle.len()] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn clean_ascii_title(bytes: &[u8]) -> Option<String> {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    let slice = &bytes[..end];
+    if slice.is_empty() || !slice.iter().all(|&b| b == b'\t' || (0x20..=0x7e).contains(&b)) {
+        return None;
+    }
+    let trimmed = String::from_utf8_lossy(slice).trim().to_owned();
+    if trimmed.len() >= 3 && trimmed.chars().any(char::is_alphanumeric) { Some(trimmed) } else { None }
+}
+
+#[allow(clippy::too_many_lines)] // ordered magic-header + disc-image + extension detection table
+fn detect_system_and_title(
+    path: &Path,
+    ext: &str,
+    file_name: &str,
+    data: &[u8],
+) -> Option<(ConsoleSystem, Option<String>)> {
+    // 1. Unambiguous magic headers first (works even on renamed/ambiguous files like .iso/.bin/.rom)
+    if data.starts_with(b"NES\x1a") {
+        return Some((ConsoleSystem::Nes, None));
+    }
+    if data.len() >= 0x40 {
+        // N64 big-endian (.z64), byte-swapped (.v64), little-endian (.n64)
+        let m4 = &data[0..4];
+        if m4 == [0x80, 0x37, 0x12, 0x40] {
+            return Some((ConsoleSystem::N64, clean_ascii_title(&data[0x20..0x34])));
+        }
+        if m4 == [0x37, 0x80, 0x40, 0x12] {
+            let mut swapped = data[0x20..0x34].to_vec();
+            for pair in swapped.as_chunks_mut::<2>().0 {
+                pair.swap(0, 1);
+            }
+            return Some((ConsoleSystem::N64, clean_ascii_title(&swapped)));
+        }
+        if m4 == [0x40, 0x12, 0x37, 0x80] {
+            let mut swapped = data[0x20..0x34].to_vec();
+            for quad in swapped.as_chunks_mut::<4>().0 {
+                quad.reverse();
+            }
+            return Some((ConsoleSystem::N64, clean_ascii_title(&swapped)));
+        }
+        // GameCube (0x1c == 0xC2339F3D) and Wii (0x18 == 0x5D1C9EA3)
+        if data[0x1c..0x20] == [0xc2, 0x33, 0x9f, 0x3d] {
+            let title = data.get(0x20..0x60).and_then(clean_ascii_title);
+            return Some((ConsoleSystem::GameCube, title));
+        }
+        if data[0x18..0x1c] == [0x5d, 0x1c, 0x9e, 0xa3] {
+            let title = data.get(0x20..0x60).and_then(clean_ascii_title);
+            return Some((ConsoleSystem::Wii, title));
+        }
+    }
+    // RVZ compressed GameCube/Wii image ("RVZ\x01" header; disc header begins at 0x58)
+    if data.starts_with(b"RVZ\x01") && data.len() >= 0xb8 {
+        if data[0x58 + 0x18..0x58 + 0x1c] == [0x5d, 0x1c, 0x9e, 0xa3] {
+            return Some((ConsoleSystem::Wii, data.get(0x58 + 0x20..0x58 + 0x60).and_then(clean_ascii_title)));
+        }
+        return Some((ConsoleSystem::GameCube, data.get(0x58 + 0x20..0x58 + 0x60).and_then(clean_ascii_title)));
+    }
+    if data.starts_with(b"LYNX") {
+        let title = data.get(10..42).and_then(clean_ascii_title);
+        return Some((ConsoleSystem::AtariLynx, title));
+    }
+    if data.len() >= 0x110 && &data[0x100..0x104] == b"NCSD" {
+        return Some((ConsoleSystem::Nintendo3ds, None));
+    }
+    if data.len() >= 0x150 && data[0x104..0x108] == [0xce, 0xed, 0x66, 0x66] && matches!(ext, "gb" | "gbc" | "rom" | "")
+    {
+        let cgb_flag = data[0x143];
+        let title = clean_ascii_title(&data[0x134..0x143]);
+        if cgb_flag == 0xc0 || ext == "gbc" {
+            return Some((ConsoleSystem::GameBoyColor, title));
+        }
+        return Some((ConsoleSystem::GameBoy, title));
+    }
+    if data.len() >= 0xc0 && data[0x04..0x08] == [0x24, 0xff, 0xae, 0x51] && matches!(ext, "gba" | "rom" | "") {
+        let title = clean_ascii_title(&data[0xa0..0xac]);
+        return Some((ConsoleSystem::GameBoyAdvance, title));
+    }
+    if data.len() >= 0x160 && &data[0x100..0x104] == b"SEGA" {
+        let header_str = String::from_utf8_lossy(&data[0x100..0x110]);
+        let title = data.get(0x120..0x150).and_then(clean_ascii_title);
+        if header_str.contains("32X") || ext == "32x" {
+            return Some((ConsoleSystem::Sega32x, title));
+        }
+        if header_str.contains("MEGA DRIVE") || header_str.contains("GENESIS") || matches!(ext, "md" | "gen" | "smd") {
+            return Some((ConsoleSystem::Genesis, title));
+        }
+    }
+    if file_name.eq_ignore_ascii_case("PS3_DISC.SFB") {
+        return Some((ConsoleSystem::PlayStation3, None));
+    }
+
+    // 2. Ambiguous optical disc images (.iso, .bin, .cue, .chd, .img, .cso, .pbp): inspect disc markers!
+    if matches!(ext, "iso" | "bin" | "cue" | "chd" | "img" | "cso" | "pbp") {
+        if find_bytes(data, b"PSP_GAME").is_some() || ext == "cso" {
+            return Some((ConsoleSystem::Psp, None));
+        }
+        if find_bytes(data, b"BOOT2 = cdrom0:").is_some() || find_bytes(data, b"BOOT2=cdrom0:").is_some() {
+            return Some((ConsoleSystem::PlayStation2, None));
+        }
+        if find_bytes(data, b"PlayStation3").is_some() || find_bytes(data, b"PS3_GAME").is_some() {
+            return Some((ConsoleSystem::PlayStation3, None));
+        }
+        if find_bytes(data, b"SEGA SEGAKATANA").is_some() {
+            return Some((ConsoleSystem::Dreamcast, None));
+        }
+        if find_bytes(data, b"SEGA SEGASATURN").is_some() {
+            return Some((ConsoleSystem::Saturn, None));
+        }
+        if find_bytes(data, b"SEGADISCSYSTEM").is_some() {
+            return Some((ConsoleSystem::SegaCd, None));
+        }
+        if find_bytes(data, b"PLAYSTATION").is_some() || data.starts_with(b"\x00PBP") {
+            return Some((ConsoleSystem::PlayStation1, None));
+        }
+        if find_bytes(data, b"MICROSOFT*XBOX*MEDIA").is_some() {
+            return Some((ConsoleSystem::Xbox, None));
+        }
+        // Fallback: infer from parent folder name (e.g. ~/ROMs/ps2/game.iso or ~/ROMs/dreamcast/game.chd)
+        if let Some(sys) = infer_system_from_path_hint(path) {
+            return Some((sys, None));
+        }
+        // Unidentified .chd defaults to PlayStation 1 (most common compressed disc), whereas generic
+        // Linux OS .iso/.bin/.img files MUST NOT be hijacked as ROMs!
+        if ext == "chd" {
+            return Some((ConsoleSystem::PlayStation1, None));
+        }
+        if ext == "pbp" {
+            return Some((ConsoleSystem::PlayStation1, None));
+        }
+        return None;
+    }
+
+    // 3. Direct system-specific extensions (all 43 systems).
+    // Guard `.md` so Markdown documents (`README.md`) are never mistaken for Sega Mega Drive ROMs
+    // unless they already matched the `SEGA` header above or sit inside a Genesis/ROMs folder.
+    for spec in CONSOLE_SYSTEMS {
+        if spec.extensions.contains(&ext) {
+            if ext == "md" && !is_sega_rom_folder(path) {
+                continue;
+            }
+            let title = extract_title_for_system(spec.system, data);
+            return Some((spec.system, title));
+        }
+    }
+
+    // 4. Arcade ZIP/7z sets inside an arcade/mame/fbneo/neogeo folder
+    if matches!(ext, "zip" | "7z")
+        && let Some(sys) = infer_system_from_path_hint(path)
+    {
+        return Some((sys, None));
+    }
+
+    None
+}
+
+fn is_sega_rom_folder(path: &Path) -> bool {
+    path.parent().is_some_and(|p| {
+        let lower = p.to_string_lossy().to_ascii_lowercase();
+        lower.contains("genesis")
+            || lower.contains("megadrive")
+            || lower.contains("mega-drive")
+            || lower.contains("roms")
+    })
+}
+
+fn extract_title_for_system(system: ConsoleSystem, data: &[u8]) -> Option<String> {
+    match system {
+        ConsoleSystem::NintendoDs if data.len() >= 12 => clean_ascii_title(&data[0..12]),
+        ConsoleSystem::Snes => {
+            // Try LoROM (0x7fc0) and HiROM (0xffc0), accounting for optional 512-byte copier header.
+            for off in [0x7fc0_usize, 0xffc0, 0x81c0, 0x101c0] {
+                if let Some(slice) = data.get(off..off + 21)
+                    && let Some(title) = clean_ascii_title(slice)
+                {
+                    return Some(title);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn infer_system_from_path_hint(path: &Path) -> Option<ConsoleSystem> {
+    let hint = path.parent()?.to_string_lossy().to_ascii_lowercase();
+    let pairs: &[(&str, ConsoleSystem)] = &[
+        ("ps3", ConsoleSystem::PlayStation3),
+        ("playstation 3", ConsoleSystem::PlayStation3),
+        ("ps2", ConsoleSystem::PlayStation2),
+        ("playstation 2", ConsoleSystem::PlayStation2),
+        ("ps1", ConsoleSystem::PlayStation1),
+        ("psx", ConsoleSystem::PlayStation1),
+        ("playstation", ConsoleSystem::PlayStation1),
+        ("psp", ConsoleSystem::Psp),
+        ("dreamcast", ConsoleSystem::Dreamcast),
+        ("saturn", ConsoleSystem::Saturn),
+        ("segacd", ConsoleSystem::SegaCd),
+        ("sega-cd", ConsoleSystem::SegaCd),
+        ("megacd", ConsoleSystem::SegaCd),
+        ("gamecube", ConsoleSystem::GameCube),
+        ("gc", ConsoleSystem::GameCube),
+        ("wiiu", ConsoleSystem::WiiU),
+        ("wii", ConsoleSystem::Wii),
+        ("pcecd", ConsoleSystem::PcEngineCd),
+        ("tgcd", ConsoleSystem::PcEngineCd),
+        ("3do", ConsoleSystem::ThreeDo),
+        ("xbox360", ConsoleSystem::Xbox360),
+        ("xbox", ConsoleSystem::Xbox),
+        ("neogeo", ConsoleSystem::NeoGeo),
+        ("arcade", ConsoleSystem::Arcade),
+        ("mame", ConsoleSystem::Arcade),
+        ("fbneo", ConsoleSystem::Arcade),
+    ];
+    for &(tok, sys) in pairs {
+        if hint.split('/').any(|seg| seg == tok || seg.contains(tok)) {
+            return Some(sys);
+        }
+    }
+    None
+}
+
+// ── Firmware Vault & Legal Setup Helper ───────────────────────────────────────
+
+/// NeoDesk's unified user firmware vault (`$XDG_DATA_HOME/neodesk/compat/firmware`).
+#[must_use]
+pub fn firmware_vault_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join(FIRMWARE_SUBDIR)
+}
+
+fn retroarch_system_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.config_home.join("retroarch").join("system")
+}
+
+fn resolve_standalone_dir(dirs: &XdgDirs, spec: &str) -> Option<PathBuf> {
+    if let Some(rel) = spec.strip_prefix("data:") {
+        Some(dirs.data_home.join(rel))
+    } else {
+        spec.strip_prefix("config:").map(|rel| dirs.config_home.join(rel))
+    }
+}
+
+fn dir_contains_any_ci(dir: &Path, names: &[&str]) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let Some(fname) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if names.iter().any(|wanted| fname.eq_ignore_ascii_case(wanted)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Check live whether optional or required firmware for `system` is present on this machine.
+#[must_use]
+pub fn firmware_status(dirs: &XdgDirs, system: ConsoleSystem) -> FirmwareStatus {
+    let spec = system_spec(system);
+    if spec.firmware_requirement == FirmwareRequirement::None || spec.firmware_files.is_empty() {
+        return FirmwareStatus::NotNeeded;
+    }
+
+    let vault = firmware_vault_dir(dirs);
+    let ra_sys = retroarch_system_dir(dirs);
+
+    let all_present = spec.firmware_files.iter().all(|fw| {
+        let mut names = Vec::with_capacity(1 + fw.alternatives.len());
+        names.push(fw.filename);
+        names.extend_from_slice(fw.alternatives);
+
+        let vault_sys = vault.join(spec.id);
+        let ra_target = if fw.retroarch_subdir.is_empty() { ra_sys.clone() } else { ra_sys.join(fw.retroarch_subdir) };
+
+        if dir_contains_any_ci(&vault, &names)
+            || dir_contains_any_ci(&vault_sys, &names)
+            || dir_contains_any_ci(&ra_target, &names)
+        {
+            return true;
+        }
+        fw.standalone_dirs
+            .iter()
+            .filter_map(|d| resolve_standalone_dir(dirs, d))
+            .any(|dir| dir_contains_any_ci(&dir, &names))
+    });
+
+    if all_present {
+        FirmwareStatus::Ready
+    } else if spec.firmware_requirement == FirmwareRequirement::Required {
+        FirmwareStatus::RequiredMissing
+    } else {
+        FirmwareStatus::OptionalMissing
+    }
+}
+
+/// Import a user-provided firmware/BIOS file for `system` into NeoDesk's firmware vault and sync
+/// it into `RetroArch`'s `system/` directory and any matching standalone runtime folders.
+///
+/// # Errors
+/// Returns a human-readable error if `source` does not exist or cannot be copied.
+pub fn import_firmware_file(dirs: &XdgDirs, system: ConsoleSystem, source: &Path) -> Result<PathBuf, String> {
+    if !source.is_file() {
+        return Err(format!("firmware file not found: {}", source.display()));
+    }
+    let spec = system_spec(system);
+    let src_name = source.file_name().and_then(|n| n.to_str()).ok_or_else(|| "invalid firmware filename".to_owned())?;
+
+    // Match against one of the system's recognized firmware specs to pick the exact destination subdir.
+    let matched_fw = spec
+        .firmware_files
+        .iter()
+        .find(|fw| {
+            src_name.eq_ignore_ascii_case(fw.filename)
+                || fw.alternatives.iter().any(|alt| src_name.eq_ignore_ascii_case(alt))
+        })
+        .or_else(|| spec.firmware_files.first());
+
+    let dest_name = matched_fw.map_or(src_name, |fw| {
+        if src_name.eq_ignore_ascii_case(fw.filename)
+            || fw.alternatives.iter().any(|alt| src_name.eq_ignore_ascii_case(alt))
+        {
+            src_name
+        } else {
+            // Preserve the user's filename if it differs, e.g. a different region PS2 SCPH BIOS.
+            src_name
+        }
+    });
+
+    let vault_dir = firmware_vault_dir(dirs).join(spec.id);
+    fs::create_dir_all(&vault_dir).map_err(|err| format!("create firmware vault: {err}"))?;
+    let vault_dest = vault_dir.join(dest_name);
+    fs::copy(source, &vault_dest).map_err(|err| format!("copy firmware to vault: {err}"))?;
+
+    // Sync into RetroArch system/ directory
+    let ra_dir = match matched_fw {
+        Some(fw) if !fw.retroarch_subdir.is_empty() => retroarch_system_dir(dirs).join(fw.retroarch_subdir),
+        _ => retroarch_system_dir(dirs),
+    };
+    if fs::create_dir_all(&ra_dir).is_ok() {
+        let _ = fs::copy(&vault_dest, ra_dir.join(dest_name));
+    }
+
+    // Sync into standalone system BIOS folders
+    if let Some(fw) = matched_fw {
+        for dir_spec in fw.standalone_dirs {
+            if let Some(dir) = resolve_standalone_dir(dirs, dir_spec)
+                && fs::create_dir_all(&dir).is_ok()
+            {
+                let _ = fs::copy(&vault_dest, dir.join(dest_name));
+            }
+        }
+    }
+
+    Ok(vault_dest)
+}
+
+// ── Per-ROM Persistent Settings & Slide-Down Menu State ───────────────────────
+
+/// Screen aspect ratio option exposed in the Slide-Down Option Menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AspectRatio {
+    /// Use the console's authentic native aspect ratio.
+    #[default]
+    Auto,
+    /// Classic 4:3 television framing.
+    FourThree,
+    /// Full 16:9 widescreen framing.
+    SixteenNine,
+    /// Pixel-perfect integer scaling with crisp edges.
+    Integer,
+}
+
+/// Visual presentation filter / shader preset exposed in the Slide-Down Option Menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoFilter {
+    /// Crisp nearest-neighbor pixels (zero blur).
+    #[default]
+    Sharp,
+    /// Smooth bilinear filtering.
+    Smooth,
+    /// Classic CRT scanline appearance (uses slang CRT shader when installed).
+    Crt,
+    /// Handheld LCD subpixel grid appearance.
+    Lcd,
+}
+
+/// Frame pacing / V-Sync mode exposed in the Slide-Down Option Menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VsyncMode {
+    /// Adaptive VRR / `FreeSync` / G-Sync pacing (lowest jitter).
+    #[default]
+    Adaptive,
+    /// Strict display refresh lock.
+    Locked,
+    /// Minimal input latency (hard GPU sync).
+    LowLatency,
+}
+
+/// Input / controller mapping profile exposed in the Slide-Down Option Menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ControllerProfile {
+    /// Automatic plug-and-play controller detection with keyboard fallback.
+    #[default]
+    AutoGamepad,
+    /// Keyboard + mouse focus.
+    KeyboardMouse,
+    /// Classic D-Pad digital mapping.
+    ClassicDpad,
+}
+
+/// Persistent per-ROM configuration managed by NeoDesk's Slide-Down Option Menu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // independent user settings persisted to settings.toml
+pub struct RomSettings {
+    /// Stable ROM slug (`<system>-<title>`).
+    pub rom_id: String,
+    /// Human-readable title shown in the slide-down menu and optional desktop entry.
+    pub display_name: String,
+    /// Console system ID.
+    pub system: ConsoleSystem,
+    /// Original ROM file path.
+    pub rom_path: PathBuf,
+    /// Aspect ratio mode.
+    #[serde(default)]
+    pub aspect_ratio: AspectRatio,
+    /// Internal rendering scale factor (`1` = native, `2` = HD, `3` = 1080p, `4` = 4K).
+    #[serde(default = "default_scale")]
+    pub resolution_scale: u8,
+    /// Visual filter / shader style.
+    #[serde(default)]
+    pub video_filter: VideoFilter,
+    /// Frame pacing / V-Sync mode.
+    #[serde(default)]
+    pub vsync: VsyncMode,
+    /// Enable instant gameplay rewind buffer.
+    #[serde(default = "default_true")]
+    pub rewind_enabled: bool,
+    /// Fast-forward multiplier (`2` or `4`).
+    #[serde(default = "default_ff")]
+    pub fast_forward_rate: u8,
+    /// Audio mute state.
+    #[serde(default)]
+    pub mute: bool,
+    /// Show FPS / frame-time telemetry overlay.
+    #[serde(default)]
+    pub show_fps_overlay: bool,
+    /// Automatically engage NeoDesk Game Mode while running.
+    #[serde(default = "default_true")]
+    pub game_mode: bool,
+    /// Start in fullscreen mode.
+    #[serde(default)]
+    pub fullscreen: bool,
+    /// Controller mapping preset.
+    #[serde(default)]
+    pub controller_profile: ControllerProfile,
+    /// Optional generated `.desktop` file when pinned to All Applications.
+    #[serde(default)]
+    pub desktop_entry: Option<PathBuf>,
+}
+
+const fn default_scale() -> u8 {
+    2
+}
+const fn default_true() -> bool {
+    true
+}
+const fn default_ff() -> u8 {
+    2
+}
+
+impl RomSettings {
+    /// Default zero-config settings tailored to an inspected ROM.
+    #[must_use]
+    pub fn for_inspection(info: &RomInspection) -> Self {
+        Self {
+            rom_id: info.rom_id.clone(),
+            display_name: info.display_name.clone(),
+            system: info.system,
+            rom_path: info.source_path.clone(),
+            aspect_ratio: AspectRatio::Auto,
+            resolution_scale: 2,
+            video_filter: VideoFilter::Sharp,
+            vsync: VsyncMode::Adaptive,
+            rewind_enabled: true,
+            fast_forward_rate: 2,
+            mute: false,
+            show_fps_overlay: false,
+            game_mode: true,
+            fullscreen: false,
+            controller_profile: ControllerProfile::AutoGamepad,
+            desktop_entry: None,
+        }
+    }
+}
+
+/// Directory storing one ROM's settings, save states, and generated runtime override config.
+#[must_use]
+pub fn rom_data_dir(dirs: &XdgDirs, rom_id: &str) -> PathBuf {
+    dirs.data_home.join(paths::APP_NAME).join(ROMS_SUBDIR).join(sanitize_app_id(rom_id))
+}
+
+/// Load persisted [`RomSettings`] for `info`, or return defaults if never customized.
+#[must_use]
+pub fn load_rom_settings(dirs: &XdgDirs, info: &RomInspection) -> RomSettings {
+    let path = rom_data_dir(dirs, &info.rom_id).join("settings.toml");
+    fs::read_to_string(&path).ok().and_then(|raw| toml::from_str::<RomSettings>(&raw).ok()).map_or_else(
+        || RomSettings::for_inspection(info),
+        |mut s| {
+            s.rom_path.clone_from(&info.source_path);
+            s
+        },
+    )
+}
+
+/// Atomically persist [`RomSettings`] to disk.
+///
+/// # Errors
+/// Returns an `io::Error` if the settings file cannot be written.
+pub fn save_rom_settings(dirs: &XdgDirs, settings: &RomSettings) -> std::io::Result<()> {
+    let dir = rom_data_dir(dirs, &settings.rom_id);
+    fs::create_dir_all(&dir)?;
+    let rendered = toml::to_string_pretty(settings).map_err(std::io::Error::other)?;
+    let tmp = dir.join("settings.toml.tmp");
+    let final_path = dir.join("settings.toml");
+    fs::write(&tmp, rendered)?;
+    fs::rename(&tmp, final_path)
+}
+
+/// Render a Freedesktop `.desktop` file so a ROM appears as a first-class app in NeoDesk Launcher & Dock.
+#[must_use]
+pub fn render_rom_desktop_entry(settings: &RomSettings) -> String {
+    let spec = system_spec(settings.system);
+    let escaped_path = settings.rom_path.to_string_lossy().replace('"', "\\\"");
+    format!(
+        "[Desktop Entry]\nType=Application\nName={}\nComment={} on NeoDesk\nExec=neodesk-compat \"{}\"\nIcon={}\nCategories=Game;\nX-NeoDesk-Compat=rom\nX-NeoDesk-System={}\n",
+        settings.display_name, spec.name, escaped_path, spec.icon_name, spec.id
+    )
+}
+
+/// Pin a ROM into `$XDG_DATA_HOME/applications/` so it shows up natively in NeoDesk Launcher & Dock.
+///
+/// # Errors
+/// Returns a human-readable error on write failure.
+pub fn pin_rom_to_applications(dirs: &XdgDirs, settings: &mut RomSettings) -> Result<PathBuf, String> {
+    let apps_dir = dirs.data_home.join("applications");
+    fs::create_dir_all(&apps_dir).map_err(|err| format!("create applications dir: {err}"))?;
+    let desktop_path = apps_dir.join(format!("neodesk-rom-{}.desktop", sanitize_app_id(&settings.rom_id)));
+    fs::write(&desktop_path, render_rom_desktop_entry(settings)).map_err(|err| format!("write .desktop: {err}"))?;
+    settings.desktop_entry = Some(desktop_path.clone());
+    save_rom_settings(dirs, settings).map_err(|err| format!("save ROM settings: {err}"))?;
+    Ok(desktop_path)
+}
+
+/// Remove a pinned ROM's `.desktop` entry from All Applications.
+///
+/// # Errors
+/// Returns a human-readable error if updating settings fails.
+pub fn unpin_rom_from_applications(dirs: &XdgDirs, settings: &mut RomSettings) -> Result<(), String> {
+    if let Some(desktop) = settings.desktop_entry.take() {
+        let _ = fs::remove_file(desktop);
+    }
+    save_rom_settings(dirs, settings).map_err(|err| format!("save ROM settings: {err}"))
+}
+
+// ── Runtime Resolution & Live RetroArch Control ───────────────────────────────
+
+/// Concrete runtime command prepared to launch a ROM natively.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RomLaunchPlan {
+    /// Executable + arguments to spawn.
+    pub argv: Vec<String>,
+    /// Optional localhost UDP port when launched via `RetroArch` with live slide-down menu control.
+    pub live_control_port: Option<u16>,
+    /// Human-readable engine label (internal/logging only).
+    pub engine_kind: &'static str,
+}
+
+fn binary_in_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+}
+
+fn flatpak_installed(dirs: &XdgDirs, app_id: &str) -> bool {
+    dirs.data_home.join("flatpak/app").join(app_id).is_dir() || Path::new("/var/lib/flatpak/app").join(app_id).is_dir()
+}
+
+fn find_libretro_core(dirs: &XdgDirs, stem: &str) -> Option<PathBuf> {
+    let fname = format!("{stem}.so");
+    for base in [
+        PathBuf::from("/usr/lib/libretro"),
+        PathBuf::from("/usr/lib64/libretro"),
+        dirs.config_home.join("retroarch/cores"),
+        dirs.home.join(".var/app/org.libretro.RetroArch/config/retroarch/cores"),
+    ] {
+        let candidate = base.join(&fname);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn pick_ephemeral_udp_port() -> Option<u16> {
+    UdpSocket::bind("127.0.0.1:0").ok().and_then(|sock| sock.local_addr().ok()).map(|a| a.port())
+}
+
+/// Generate a per-ROM `RetroArch` override config reflecting `settings` and enabling localhost live control.
+#[must_use]
+pub fn render_retroarch_override_cfg(dirs: &XdgDirs, settings: &RomSettings, control_port: Option<u16>) -> String {
+    let mut cfg = String::new();
+    let rom_dir = rom_data_dir(dirs, &settings.rom_id);
+    let saves_dir = rom_dir.join("saves");
+    let states_dir = rom_dir.join("states");
+    let _ = fs::create_dir_all(&saves_dir);
+    let _ = fs::create_dir_all(&states_dir);
+
+    let _ = writeln!(cfg, "system_directory = \"{}\"", retroarch_system_dir(dirs).display());
+    let _ = writeln!(cfg, "savefile_directory = \"{}\"", saves_dir.display());
+    let _ = writeln!(cfg, "savestate_directory = \"{}\"", states_dir.display());
+    let _ = writeln!(cfg, "video_fullscreen = \"{}\"", settings.fullscreen);
+    let _ = writeln!(cfg, "video_smooth = \"{}\"", settings.video_filter == VideoFilter::Smooth);
+    let _ = writeln!(cfg, "video_scale_integer = \"{}\"", settings.aspect_ratio == AspectRatio::Integer);
+
+    match settings.aspect_ratio {
+        AspectRatio::Auto | AspectRatio::Integer => {
+            let _ = writeln!(cfg, "aspect_ratio_index = \"22\""); // Core provided
+        }
+        AspectRatio::FourThree => {
+            let _ = writeln!(cfg, "aspect_ratio_index = \"0\""); // 4:3
+        }
+        AspectRatio::SixteenNine => {
+            let _ = writeln!(cfg, "aspect_ratio_index = \"1\""); // 16:9
+        }
+    }
+
+    match settings.vsync {
+        VsyncMode::Adaptive => {
+            let _ = writeln!(cfg, "video_vsync = \"true\"");
+            let _ = writeln!(cfg, "video_adaptive_vsync = \"true\"");
+            let _ = writeln!(cfg, "vrr_runloop_enable = \"true\"");
+        }
+        VsyncMode::Locked => {
+            let _ = writeln!(cfg, "video_vsync = \"true\"");
+            let _ = writeln!(cfg, "vrr_runloop_enable = \"false\"");
+        }
+        VsyncMode::LowLatency => {
+            let _ = writeln!(cfg, "video_vsync = \"false\"");
+            let _ = writeln!(cfg, "video_hard_sync = \"true\"");
+        }
+    }
+
+    let _ = writeln!(cfg, "rewind_enable = \"{}\"", settings.rewind_enabled);
+    let _ = writeln!(cfg, "fastforward_ratio = \"{}.0\"", settings.fast_forward_rate.clamp(2, 8));
+    let _ = writeln!(cfg, "audio_mute_enable = \"{}\"", settings.mute);
+    let _ = writeln!(cfg, "fps_show = \"{}\"", settings.show_fps_overlay);
+    let _ = writeln!(cfg, "menu_show_load_content_animation = \"false\"");
+    let _ = writeln!(cfg, "notification_show_autoconfig = \"false\"");
+    let _ = writeln!(
+        cfg,
+        "video_shader_enable = \"{}\"",
+        matches!(settings.video_filter, VideoFilter::Crt | VideoFilter::Lcd)
+    );
+
+    if let Some(port) = control_port {
+        let _ = writeln!(cfg, "network_cmd_enable = \"true\"");
+        let _ = writeln!(cfg, "network_cmd_port = \"{port}\"");
+    }
+    cfg
+}
+
+/// Resolve the best installed native runtime command to launch `settings.rom_path` directly.
+///
+/// # Errors
+/// Returns a clear, user-friendly explanation if no compatible system runtime is installed yet.
+pub fn resolve_rom_runtime(dirs: &XdgDirs, settings: &RomSettings) -> Result<RomLaunchPlan, String> {
+    let spec = system_spec(settings.system);
+    let rom_str = settings.rom_path.to_string_lossy().into_owned();
+
+    // 1. Prefer RetroArch + matching libretro core when installed because it unlocks live
+    //    Slide-Down Option Menu controls (Save State, Load State, Pause, Reset, Fast Forward, Mute, Shader).
+    if binary_in_path("retroarch") {
+        for core_stem in spec.libretro_cores {
+            if let Some(core_path) = find_libretro_core(dirs, core_stem) {
+                let port = pick_ephemeral_udp_port();
+                let dir = rom_data_dir(dirs, &settings.rom_id);
+                let _ = fs::create_dir_all(&dir);
+                let override_path = dir.join("runtime.cfg");
+                let cfg_text = render_retroarch_override_cfg(dirs, settings, port);
+                let _ = fs::write(&override_path, cfg_text);
+                let mut argv = Vec::new();
+                if settings.show_fps_overlay && binary_in_path("mangohud") {
+                    argv.push("mangohud".to_owned());
+                }
+                argv.extend([
+                    "retroarch".to_owned(),
+                    "-L".to_owned(),
+                    core_path.to_string_lossy().into_owned(),
+                    "--appendconfig".to_owned(),
+                    override_path.to_string_lossy().into_owned(),
+                    rom_str,
+                ]);
+                return Ok(RomLaunchPlan { argv, live_control_port: port, engine_kind: "retroarch" });
+            }
+        }
+    }
+
+    // 2. Native standalone Linux console runtimes (Dolphin, PCSX2, RPCS3, Cemu, DuckStation, mGBA, PPSSPP, etc.)
+    for bin in spec.standalone_bins {
+        if binary_in_path(bin) {
+            let mut argv = Vec::new();
+            if settings.show_fps_overlay && binary_in_path("mangohud") {
+                argv.push("mangohud".to_owned());
+            }
+            argv.push((*bin).to_owned());
+            match *bin {
+                "dolphin-emu" | "dolphin-emu-nogui" => {
+                    argv.push("-b".to_owned());
+                    argv.push("-e".to_owned());
+                    argv.push(rom_str);
+                }
+                "pcsx2-qt" | "pcsx2" | "duckstation-qt" | "duckstation-nogui" => {
+                    argv.push("-batch".to_owned());
+                    if settings.fullscreen {
+                        argv.push("-fullscreen".to_owned());
+                    }
+                    argv.push(rom_str);
+                }
+                "Cemu" | "cemu" => {
+                    if settings.fullscreen {
+                        argv.push("-f".to_owned());
+                    }
+                    argv.push("-g".to_owned());
+                    argv.push(rom_str);
+                }
+                "rpcs3" => {
+                    argv.push("--no-gui".to_owned());
+                    argv.push(rom_str);
+                }
+                "PPSSPPSDL" | "PPSSPPQt" | "ppsspp" => {
+                    if settings.fullscreen {
+                        argv.push("--fullscreen".to_owned());
+                    }
+                    argv.push(rom_str);
+                }
+                "mgba-qt" => {
+                    if settings.fullscreen {
+                        argv.push("-f".to_owned());
+                    }
+                    argv.push(rom_str);
+                }
+                _ => argv.push(rom_str),
+            }
+            return Ok(RomLaunchPlan { argv, live_control_port: None, engine_kind: bin });
+        }
+    }
+
+    // 3. Flathub Flatpak runtime fallback
+    if let Some(fp_id) = spec.flatpak_id
+        && flatpak_installed(dirs, fp_id)
+    {
+        return Ok(RomLaunchPlan {
+            argv: vec!["flatpak".to_owned(), "run".to_owned(), fp_id.to_owned(), rom_str],
+            live_control_port: None,
+            engine_kind: "flatpak",
+        });
+    }
+
+    Err(format!(
+        "{} playback support is not installed yet. Install it from NeoDesk App Store (Console & Retro Systems) and double-click this game again.",
+        spec.name
+    ))
+}
+
+/// Send a live command (`SAVE_STATE`, `LOAD_STATE`, `PAUSE_TOGGLE`, `RESET`, `FAST_FORWARD`,
+/// `MUTE`, `SCREENSHOT`, `FULLSCREEN_TOGGLE`, `QUIT`) to a running `RetroArch` game over localhost UDP.
+#[must_use]
+pub fn send_live_command(port: u16, command: &str) -> bool {
+    let Ok(sock) = UdpSocket::bind("127.0.0.1:0") else {
+        return false;
+    };
+    let payload = format!("{command}\n");
+    sock.send_to(payload.as_bytes(), ("127.0.0.1", port)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dirs(root: &Path) -> XdgDirs {
+        XdgDirs {
+            home: root.to_path_buf(),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+            state_home: root.join("state"),
+            cache_home: root.join("cache"),
+            runtime_dir: Some(root.join("run")),
+        }
+    }
+
+    #[test]
+    fn identifies_cartridges_and_disambiguates_optical_disc_isos() {
+        // NES iNES magic
+        let nes = inspect_rom_bytes("Super_Mario_Bros_(USA).nes", b"NES\x1a\x02\x01").expect("nes");
+        assert_eq!(nes.system, ConsoleSystem::Nes);
+        assert_eq!(nes.display_name, "Super Mario Bros");
+
+        // N64 big-endian header with embedded title
+        let mut n64_bytes = vec![0_u8; 0x40];
+        n64_bytes[0..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        n64_bytes[0x20..0x2e].copy_from_slice(b"SUPER MARIO 64");
+        let n64 = inspect_rom_bytes("rom_01.z64", &n64_bytes).expect("n64");
+        assert_eq!(n64.system, ConsoleSystem::N64);
+        assert_eq!(n64.display_name, "SUPER MARIO 64");
+
+        // GameCube disc magic on ambiguous .iso
+        let mut gc = vec![0_u8; 0x80];
+        gc[0x1c..0x20].copy_from_slice(&[0xc2, 0x33, 0x9f, 0x3d]);
+        gc[0x20..0x2e].copy_from_slice(b"Super Smash Br");
+        let gc_info = inspect_rom_bytes("disc.iso", &gc).expect("gamecube iso");
+        assert_eq!(gc_info.system, ConsoleSystem::GameCube);
+        assert_eq!(gc_info.internal_title.as_deref(), Some("Super Smash Br"));
+
+        // PlayStation 2 .iso disambiguation
+        let ps2 = inspect_rom_bytes("game.iso", b"header...BOOT2 = cdrom0:\\SLUS_200.62;1").expect("ps2");
+        assert_eq!(ps2.system, ConsoleSystem::PlayStation2);
+        assert_eq!(ps2.firmware_requirement, FirmwareRequirement::Required);
+
+        // Dreamcast .chd disambiguation
+        let dc = inspect_rom_bytes("sonic.chd", b"MComprHD...SEGA SEGAKATANA...").expect("dreamcast");
+        assert_eq!(dc.system, ConsoleSystem::Dreamcast);
+        assert_eq!(dc.firmware_requirement, FirmwareRequirement::Optional);
+
+        // Generic Linux OS ISO MUST NOT be misclassified as a console ROM
+        assert!(inspect_rom_bytes("archlinux-2026.iso", b"CD001LINUX_BOOT").is_none());
+    }
+
+    #[test]
+    fn imports_firmware_syncs_vault_and_persists_rom_settings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::Snes), FirmwareStatus::NotNeeded);
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::PlayStation1), FirmwareStatus::RequiredMissing);
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::GameBoyAdvance), FirmwareStatus::OptionalMissing);
+
+        let fake_bios = tmp.path().join("scph5501.bin");
+        fs::write(&fake_bios, b"ps1-bios-bytes").expect("write bios");
+        let imported = import_firmware_file(&dirs, ConsoleSystem::PlayStation1, &fake_bios).expect("import");
+        assert!(imported.is_file());
+        assert_eq!(firmware_status(&dirs, ConsoleSystem::PlayStation1), FirmwareStatus::Ready);
+        assert!(dirs.config_home.join("retroarch/system/scph5501.bin").is_file());
+        assert!(dirs.data_home.join("duckstation/bios/scph5501.bin").is_file());
+
+        let rom = inspect_rom_bytes("Metroid.gba", &[0; 4]).expect("gba");
+        let mut settings = load_rom_settings(&dirs, &rom);
+        settings.video_filter = VideoFilter::Crt;
+        settings.aspect_ratio = AspectRatio::FourThree;
+        settings.resolution_scale = 3;
+        save_rom_settings(&dirs, &settings).expect("save settings");
+
+        let reloaded = load_rom_settings(&dirs, &rom);
+        assert_eq!(reloaded.video_filter, VideoFilter::Crt);
+        assert_eq!(reloaded.aspect_ratio, AspectRatio::FourThree);
+        assert_eq!(reloaded.resolution_scale, 3);
+
+        let cfg = render_retroarch_override_cfg(&dirs, &reloaded, Some(55355));
+        assert!(cfg.contains("network_cmd_enable = \"true\""));
+        assert!(cfg.contains("network_cmd_port = \"55355\""));
+        assert!(cfg.contains("video_shader_enable = \"true\""));
+        assert!(cfg.contains("aspect_ratio_index = \"0\""));
+
+        let desktop = pin_rom_to_applications(&dirs, &mut settings).expect("pin");
+        assert!(desktop.is_file());
+        unpin_rom_from_applications(&dirs, &mut settings).expect("unpin");
+        assert!(!desktop.exists());
+    }
+
+    #[test]
+    fn firmware_guides_never_expose_windows_abstraction_jargon() {
+        let forbidden = ["wine", "proton", "dxvk", "vkd3d", "prefix", "umu-run", "winetricks", "wineasio", "ntsync"];
+        for spec in CONSOLE_SYSTEMS {
+            for text in [spec.name, spec.firmware_guide] {
+                let lower = text.to_ascii_lowercase();
+                for word in forbidden {
+                    assert!(!lower.contains(word), "system '{}' leaked '{word}': {text}", spec.id);
+                }
+            }
+        }
+    }
+}

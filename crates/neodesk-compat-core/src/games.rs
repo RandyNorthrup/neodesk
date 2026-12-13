@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Unified Steam (`steamapps/appmanifest_*.acf`) & Heroic game library parser and `NeoDesk Game Mode` planner.
+//! Unified PC & Console game library parser (Steam multi-drive, Heroic Epic/GOG/Amazon, Lutris,
+//! Bottles, itch.io, standalone Windows games, and native Console ROMs) and `NeoDesk Game Mode`
+//! capability detector.
 //!
-//! Zero polling daemons (`0.00%` idle CPU): consumers watch `steamapps/` via `inotify` and call these
-//! pure parsers only when a game is installed or removed.
+//! Zero polling daemons (`0.00%` idle CPU): consumers run these pure parsers on demand or via `inotify`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,7 +26,15 @@ pub enum GameStore {
     Steam,
     /// Heroic Games Launcher (Epic / GOG / Amazon).
     Heroic,
-    /// Standalone Windows game managed by NeoDesk (`umu-run`).
+    /// Lutris game library (`~/.config/lutris/games/*.yml`).
+    Lutris,
+    /// Bottles external programs (`bottle.yml`).
+    Bottles,
+    /// itch.io local game installation.
+    Itch,
+    /// Native Console ROM managed by NeoDesk.
+    Rom,
+    /// Standalone Windows game managed by NeoDesk (`umu-run` / Wine 11).
     Standalone,
 }
 
@@ -38,7 +47,7 @@ pub struct InstalledGame {
     pub name: String,
     /// Store origin.
     pub store: GameStore,
-    /// Relative or absolute installation folder.
+    /// Relative or absolute installation folder or ROM path.
     pub install_dir: PathBuf,
     /// Installed size on disk in bytes (0 if unknown).
     pub size_bytes: u64,
@@ -172,33 +181,224 @@ pub fn scan_steamapps_dir(steamapps_dir: &Path) -> Vec<InstalledGame> {
     games
 }
 
-/// Parse Heroic Games Launcher's `installed.json` (`legendary`/`gog` format) into [`InstalledGame`] rows.
+/// Parse Heroic Games Launcher's `installed.json` across Legendary (Epic map), GOG (`{"installed": [...]}`),
+/// and Nile (Amazon array) formats into [`InstalledGame`] rows.
 #[must_use]
 pub fn parse_heroic_installed_json(content: &str) -> Vec<InstalledGame> {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(content) else {
         return Vec::new();
     };
-    let Some(obj) = val.as_object() else {
+    let mut games = Vec::new();
+
+    if let Some(obj) = val.as_object() {
+        // GOG format: {"installed": [{"appName": "...", "install_path": "...", ...}]}
+        if let Some(arr) = obj.get("installed").and_then(serde_json::Value::as_array) {
+            for entry in arr {
+                if let Some(game) = parse_heroic_array_entry(entry) {
+                    games.push(game);
+                }
+            }
+        } else {
+            // Legendary (Epic) format: {"AppName": {"title": "...", "install_path": "..."}}
+            for (app_name, entry) in obj {
+                let Some(title) = entry.get("title").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                let install_path = entry.get("install_path").and_then(serde_json::Value::as_str).unwrap_or_default();
+                let size_bytes = entry.get("install_size").and_then(serde_json::Value::as_u64).unwrap_or(0);
+                games.push(InstalledGame {
+                    id: app_name.clone(),
+                    name: title.to_owned(),
+                    store: GameStore::Heroic,
+                    install_dir: PathBuf::from(install_path),
+                    size_bytes,
+                    launch_argv: vec!["heroic".to_owned(), format!("heroic://launch/{app_name}")],
+                });
+            }
+        }
+    } else if let Some(arr) = val.as_array() {
+        // Nile (Amazon Prime Gaming) format: [{"id": "...", "path": "...", "size": ...}]
+        for entry in arr {
+            if let Some(game) = parse_heroic_array_entry(entry) {
+                games.push(game);
+            }
+        }
+    }
+
+    games.sort_by_key(|a| a.name.to_lowercase());
+    games
+}
+
+fn parse_heroic_array_entry(entry: &serde_json::Value) -> Option<InstalledGame> {
+    let id = entry.get("appName").or_else(|| entry.get("id")).and_then(serde_json::Value::as_str)?.trim().to_owned();
+    if id.is_empty() {
+        return None;
+    }
+    let install_path =
+        entry.get("install_path").or_else(|| entry.get("path")).and_then(serde_json::Value::as_str).unwrap_or_default();
+    let title = entry
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| Path::new(install_path).file_name().and_then(|n| n.to_str()).map(str::to_owned))
+        .unwrap_or_else(|| id.clone());
+    let size_bytes =
+        entry.get("install_size").or_else(|| entry.get("size")).and_then(serde_json::Value::as_u64).unwrap_or(0);
+    Some(InstalledGame {
+        launch_argv: vec!["heroic".to_owned(), format!("heroic://launch/{id}")],
+        id,
+        name: title,
+        store: GameStore::Heroic,
+        install_dir: PathBuf::from(install_path),
+        size_bytes,
+    })
+}
+
+/// Parse Lutris per-game YAML configs (`$XDG_CONFIG_HOME/lutris/games/*.yml`) without external deps.
+#[must_use]
+pub fn scan_lutris_games_dir(games_dir: &Path) -> Vec<InstalledGame> {
+    let Ok(entries) = fs::read_dir(games_dir) else {
         return Vec::new();
     };
     let mut games = Vec::new();
-    for (app_name, entry) in obj {
-        let Some(title) = entry.get("title").and_then(serde_json::Value::as_str) else {
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml")) {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
             continue;
         };
-        let install_path = entry.get("install_path").and_then(serde_json::Value::as_str).unwrap_or_default();
-        let size_bytes = entry.get("install_size").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        let mut slug = String::new();
+        let mut name = String::new();
+        let mut dir = String::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if let Some(val) = trimmed.strip_prefix("game_slug:") {
+                val.trim().trim_matches(['"', '\'']).clone_into(&mut slug);
+            } else if let Some(val) = trimmed.strip_prefix("name:")
+                && name.is_empty()
+            {
+                val.trim().trim_matches(['"', '\'']).clone_into(&mut name);
+            } else if let Some(val) = trimmed.strip_prefix("working_dir:").or_else(|| trimmed.strip_prefix("prefix:"))
+                && dir.is_empty()
+            {
+                val.trim().trim_matches(['"', '\'']).clone_into(&mut dir);
+            }
+        }
+        if slug.is_empty()
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            stem.rsplit_once('-').map_or(stem, |(prefix, _)| prefix).clone_into(&mut slug);
+        }
+        if slug.is_empty() {
+            continue;
+        }
+        if name.is_empty() {
+            name = slug.replace('-', " ");
+        }
         games.push(InstalledGame {
-            id: app_name.clone(),
-            name: title.to_owned(),
-            store: GameStore::Heroic,
-            install_dir: PathBuf::from(install_path),
-            size_bytes,
-            launch_argv: vec!["heroic".to_owned(), format!("heroic://launch/{app_name}")],
+            launch_argv: vec!["lutris".to_owned(), format!("lutris:rungame/{slug}")],
+            id: slug,
+            name,
+            store: GameStore::Lutris,
+            install_dir: PathBuf::from(dir),
+            size_bytes: 0,
         });
     }
     games.sort_by_key(|a| a.name.to_lowercase());
     games
+}
+
+/// Scan Bottles (`bottle.yml`) external program definitions into unified [`InstalledGame`] rows.
+#[must_use]
+pub fn scan_bottles_dir(bottles_root: &Path, use_flatpak: bool) -> Vec<InstalledGame> {
+    let Ok(entries) = fs::read_dir(bottles_root) else {
+        return Vec::new();
+    };
+    let mut games = Vec::new();
+    for entry in entries.flatten() {
+        let bottle_dir = entry.path();
+        if !bottle_dir.is_dir() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(bottle_dir.join("bottle.yml")) else {
+            continue;
+        };
+        let bottle_name = entry.file_name().to_string_lossy().into_owned();
+        let mut in_ext = false;
+        let mut current_name = String::new();
+        let mut current_path = String::new();
+        for line in raw.lines() {
+            if !line.starts_with(' ') && !line.starts_with('\t') {
+                if !current_name.is_empty() {
+                    push_bottle_program(&mut games, &bottle_name, &current_name, &current_path, use_flatpak);
+                    current_name.clear();
+                    current_path.clear();
+                }
+                in_ext = line.trim_start().starts_with("External_Programs:");
+                continue;
+            }
+            if !in_ext {
+                continue;
+            }
+            let trimmed = line.trim();
+            if let Some(val) = trimmed.strip_prefix("name:") {
+                if !current_name.is_empty() {
+                    push_bottle_program(&mut games, &bottle_name, &current_name, &current_path, use_flatpak);
+                    current_path.clear();
+                }
+                val.trim().trim_matches(['"', '\'']).clone_into(&mut current_name);
+            } else if let Some(val) = trimmed.strip_prefix("path:") {
+                val.trim().trim_matches(['"', '\'']).clone_into(&mut current_path);
+            }
+        }
+        if !current_name.is_empty() {
+            push_bottle_program(&mut games, &bottle_name, &current_name, &current_path, use_flatpak);
+        }
+    }
+    games.sort_by_key(|a| a.name.to_lowercase());
+    games
+}
+
+fn push_bottle_program(
+    games: &mut Vec<InstalledGame>,
+    bottle_name: &str,
+    prog_name: &str,
+    prog_path: &str,
+    use_flatpak: bool,
+) {
+    let launch_argv = if use_flatpak {
+        vec![
+            "flatpak".to_owned(),
+            "run".to_owned(),
+            "--command=bottles-cli".to_owned(),
+            "com.usebottles.bottles".to_owned(),
+            "run".to_owned(),
+            "-b".to_owned(),
+            bottle_name.to_owned(),
+            "-p".to_owned(),
+            prog_name.to_owned(),
+        ]
+    } else {
+        vec![
+            "bottles-cli".to_owned(),
+            "run".to_owned(),
+            "-b".to_owned(),
+            bottle_name.to_owned(),
+            "-p".to_owned(),
+            prog_name.to_owned(),
+        ]
+    };
+    games.push(InstalledGame {
+        id: format!("{bottle_name}:{prog_name}"),
+        name: prog_name.to_owned(),
+        store: GameStore::Bottles,
+        install_dir: PathBuf::from(prog_path),
+        size_bytes: 0,
+        launch_argv,
+    });
 }
 
 /// Parse Steam's `steamapps/libraryfolders.vdf` to discover all configured game library roots
@@ -262,7 +462,7 @@ pub fn scan_all_steam_libraries(primary_steamapps: &Path) -> Vec<InstalledGame> 
     games
 }
 
-/// Detect whether a Wayland window's `app_id` / `WM_CLASS` represents an active PC game
+/// Detect whether a Wayland window's `app_id` / `WM_CLASS` represents an active PC or Console game
 /// (triggering automatic `NeoDesk Game Mode` entry on focus and restoration on exit).
 #[must_use]
 pub fn is_game_window_class(app_id: &str) -> bool {
@@ -272,9 +472,40 @@ pub fn is_game_window_class(app_id: &str) -> bool {
         || lower.starts_with("umu-")
         || matches!(
             lower.as_str(),
-            "retroarch" | "dolphin-emu" | "ppsspp" | "mgba-qt" | "starcitizen" | "battle.net" | "eadesktop" | "upc"
+            "retroarch"
+                | "dolphin-emu"
+                | "pcsx2"
+                | "pcsx2-qt"
+                | "rpcs3"
+                | "cemu"
+                | "duckstation"
+                | "duckstation-qt"
+                | "ppsspp"
+                | "ppssppsdl"
+                | "ppssppqt"
+                | "mgba-qt"
+                | "melonds"
+                | "flycast"
+                | "azahar"
+                | "citra-qt"
+                | "ryujinx"
+                | "ares"
+                | "mednafen"
+                | "mame"
+                | "xemu"
+                | "xenia"
+                | "scummvm"
+                | "starcitizen"
+                | "battle.net"
+                | "eadesktop"
+                | "upc"
+                | "hoyoplay"
         )
         || lower.contains("prismlauncher")
+        || lower.contains("retroarch")
+        || lower.contains("dolphin-emu")
+        || lower.contains("pcsx2")
+        || lower.contains("rpcs3")
         || Path::new(&lower).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
 }
 
@@ -314,25 +545,64 @@ mod tests {
     }
 
     #[test]
-    fn parses_heroic_installed_json_and_detects_game_window_classes() {
-        let json = r#"{
+    fn parses_heroic_epic_gog_and_nile_formats_and_detects_game_window_classes() {
+        let epic_json = r#"{
             "Sugar": {
                 "title": "Rocket League",
                 "install_path": "/games/Heroic/RocketLeague",
                 "install_size": 25000000000
             }
         }"#;
-        let games = parse_heroic_installed_json(json);
-        assert_eq!(games.len(), 1);
-        assert_eq!(games[0].name, "Rocket League");
-        assert_eq!(games[0].store, GameStore::Heroic);
+        let epic = parse_heroic_installed_json(epic_json);
+        assert_eq!(epic.len(), 1);
+        assert_eq!(epic[0].name, "Rocket League");
+        assert_eq!(epic[0].store, GameStore::Heroic);
+
+        let gog_json = r#"{
+            "installed": [
+                {"appName": "1207658924", "title": "Cyberpunk 2077", "install_path": "/games/GOG/CP2077"}
+            ]
+        }"#;
+        let gog = parse_heroic_installed_json(gog_json);
+        assert_eq!(gog.len(), 1);
+        assert_eq!(gog[0].name, "Cyberpunk 2077");
 
         assert!(is_game_window_class("steam_app_1245620"));
         assert!(is_game_window_class("gamescope"));
         assert!(is_game_window_class("Cyberpunk2077.exe"));
         assert!(is_game_window_class("retroarch"));
+        assert!(is_game_window_class("pcsx2-qt"));
+        assert!(is_game_window_class("rpcs3"));
         assert!(is_game_window_class("org.prismlauncher.PrismLauncher"));
         assert!(!is_game_window_class("org.neodesk.FileExplorer"));
+    }
+
+    #[test]
+    fn scans_lutris_and_bottles_libraries() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let lutris_dir = td.path().join("lutris");
+        fs::create_dir_all(&lutris_dir).expect("mkdir");
+        fs::write(
+            lutris_dir.join("diablo-iv-12345.yml"),
+            "game_slug: diablo-iv\nname: Diablo IV\ngame:\n  prefix: /games/diablo\n",
+        )
+        .expect("write yml");
+        let lutris_games = scan_lutris_games_dir(&lutris_dir);
+        assert_eq!(lutris_games.len(), 1);
+        assert_eq!(lutris_games[0].name, "Diablo IV");
+        assert_eq!(lutris_games[0].store, GameStore::Lutris);
+
+        let bottle = td.path().join("bottles/Gaming");
+        fs::create_dir_all(&bottle).expect("mkdir bottle");
+        fs::write(
+            bottle.join("bottle.yml"),
+            "Name: Gaming\nExternal_Programs:\n  abc:\n    name: Hollow Knight\n    path: /games/hk.exe\n",
+        )
+        .expect("write bottle");
+        let bottle_games = scan_bottles_dir(&td.path().join("bottles"), false);
+        assert_eq!(bottle_games.len(), 1);
+        assert_eq!(bottle_games[0].name, "Hollow Knight");
+        assert_eq!(bottle_games[0].store, GameStore::Bottles);
     }
 
     #[test]

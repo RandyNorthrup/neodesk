@@ -138,7 +138,7 @@ package() {
 	# Native pure-Rust Wayland compositor (`neodesk comp`) + Wayland session entry for greeters.
 	install -Dm755 target/release/neodesk-comp "$pkgdir/usr/bin/neodesk-comp"
 	install -Dm644 data/wayland-sessions/neodesk.desktop "$pkgdir/usr/share/wayland-sessions/neodesk.desktop"
-	# Native Windows App Installer & Game Mode Runtime Manager (`neodesk compat`) + kernel ntsync & MZ binfmt_misc.
+	# Native Windows App & Console ROM Runner (`neodesk compat`) + kernel ntsync, MZ & ROM binfmt_misc, MIME types, thumbnails & ROM icons.
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
@@ -146,6 +146,14 @@ package() {
 		"$pkgdir/usr/lib/modules-load.d/neodesk-compat.conf"
 	install -Dm644 data/compat/binfmt-neodesk-win32.conf \
 		"$pkgdir/usr/lib/binfmt.d/neodesk-win32.conf"
+	install -Dm644 data/compat/binfmt-neodesk-roms.conf \
+		"$pkgdir/usr/lib/binfmt.d/neodesk-roms.conf"
+	install -Dm644 data/compat/neodesk-exe.thumbnailer \
+		"$pkgdir/usr/share/thumbnailers/neodesk-exe.thumbnailer"
+	install -Dm644 data/mime/neodesk-roms.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-roms.xml"
+	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes" \
+		data/icons/hicolor/scalable/mimetypes/neodesk-rom-*.svg
 	# NeoDesk OS bare-metal installer (`neodesk-installer`), performance/gaming/CNSA 2.0 PQC tuning, Sand Plymouth & Limine configs.
 	install -Dm755 target/release/neodesk-installer "$pkgdir/usr/bin/neodesk-installer"
 	install -Dm644 data/os/sysctl/20-neodesk-quiet.conf "$pkgdir/usr/lib/sysctl.d/20-neodesk-quiet.conf"

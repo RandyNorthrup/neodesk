@@ -1,31 +1,69 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Native Windows App Installer, Isolated Prefix Manager, and `NeoDesk Game Mode` library.
+//! Native Windows App Runner/Installer, Console ROM Launcher, Top Bar Slide-Out Menu Bridge,
+//! Isolated Prefix Manager, and `NeoDesk Game Mode` library.
 //!
-//! Pure, testable filesystem & runtime operations live here and in [`neodesk_compat_core::ops`];
-//! [`window`] renders the frosted-glass GTK 4 interface using `neodesk_services::shared_css!()`.
+//! Pure, testable filesystem & runtime operations live here and in [`neodesk_compat_core`];
+//! [`barmenu`] bridges running Windows apps and Console ROMs into NeoDesk's existing Top Bar
+//! Slide-Out Menu Bar Tray (`org.neodesk.Bar.MenuBar` / `com.canonical.dbusmenu`), and [`window`]
+//! renders the full Apps, Games, Launchers, and Optional Console Firmware Hub.
 
+pub mod barmenu;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 
 pub use neodesk_compat_core::ops::{
     FileInspection, capability_badges, discover_games, inspect_file, inspection_to_json, list_installed_apps,
 };
+use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{
-    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_launch_env, ensure_isolated_library_link,
-    kernel_has_ntsync, load_manifest, prefix_dir, render_desktop_entry, render_registry_patch, repair_environment,
-    sanitize_app_id, save_manifest, uninstall_app,
+    AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_launch_env, discover_installed_shortcuts,
+    ensure_isolated_library_link, kernel_has_ntsync, load_manifest, prefix_dir, render_desktop_entry,
+    render_registry_patch_with_dpi, repair_environment, sanitize_app_id, save_manifest, sync_user_folder_links,
+    uninstall_app,
 };
 use neodesk_compat_core::recipes;
+use neodesk_compat_core::rom::{self, RomLaunchPlan, RomSettings};
+use neodesk_core::compositor::neodesk::{NeoDeskComp, Request as CompRequest};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model as theme_model;
 use neodesk_core::{config, launching};
 
-/// Create an isolated per-app Windows prefix, write `manifest.toml` & `neodesk.reg`, extract its
-/// icon into `$XDG_DATA_HOME/icons/hicolor/`, and install a clean `.desktop` entry.
+fn binary_in_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+}
+
+fn active_palette(dirs: &XdgDirs) -> Option<Win32Palette> {
+    config::load(&dirs.config_file())
+        .ok()
+        .and_then(|cfg| theme_model::builtin(&cfg.appearance.theme).ok())
+        .or_else(|| theme_model::builtin("rose-gold").ok())
+        .map(|theme| Win32Palette::from_theme(&theme))
+}
+
+/// Toggle NeoDesk compositor Game Mode live via IPC (best-effort; never blocks launch).
+pub fn set_compositor_game_mode(enabled: bool) {
+    if let Some(comp) = NeoDeskComp::from_env() {
+        let _ = comp.send(&CompRequest::SetGameMode { enabled });
+    }
+}
+
+fn write_extracted_icon(dirs: &XdgDirs, app_id: &str, icon: &pe::ExtractedIcon) -> Result<PathBuf, String> {
+    let ext = if icon.is_png { "png" } else { "ico" };
+    let icon_dir = dirs.data_home.join("icons").join("hicolor").join("256x256").join("apps");
+    fs::create_dir_all(&icon_dir).map_err(|err| format!("create icon dir: {err}"))?;
+    let dest = icon_dir.join(format!("neodesk-win-{app_id}.{ext}"));
+    fs::write(&dest, &icon.bytes).map_err(|err| format!("write icon: {err}"))?;
+    Ok(dest)
+}
+
+/// Create an isolated per-app Windows prefix, write `manifest.toml` & `neodesk.reg`, sync user
+/// folders (`Documents`, `Downloads`, `Desktop`, ...), extract its icon, and install a `.desktop` entry.
 ///
 /// # Errors
 /// Returns a descriptive error string on filesystem failure.
@@ -43,8 +81,9 @@ pub fn install_windows_app(
     let app_id = sanitize_app_id(clean_name);
     let pfx_root = prefix_dir(dirs, &app_id);
     ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated app library: {err}"))?;
+    sync_user_folder_links(&pfx_root, &dirs.home);
 
-    // Copy executable payload into isolated prefix so deleting Downloads never breaks the app.
+    // Copy executable payload into isolated prefix so deleting Downloads never breaks standalone installs.
     let file_name = inspection.source_path.file_name().and_then(|n| n.to_str()).unwrap_or("app.exe");
     let app_bin_dir = pfx_root.join("app");
     fs::create_dir_all(&app_bin_dir).map_err(|err| format!("create app dir: {err}"))?;
@@ -53,43 +92,47 @@ pub fn install_windows_app(
         fs::copy(&inspection.source_path, &installed_bin).map_err(|err| format!("copy payload: {err}"))?;
     }
 
-    // Sync the user's active NeoDesk theme palette + native display + crash-free settings into the app registry.
-    let active_palette = config::load(&dirs.config_file())
-        .ok()
-        .and_then(|cfg| theme_model::builtin(&cfg.appearance.theme).ok())
-        .or_else(|| theme_model::builtin("rose-gold").ok())
-        .map(|theme| Win32Palette::from_theme(&theme));
-    let reg = render_registry_patch(driver, active_palette);
+    let reg = render_registry_patch_with_dpi(driver, active_palette(dirs), 96);
     fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
-    // Extract icon into user hicolor icon folder if available.
-    let icon_path = if let Some(icon) = &inspection.icon {
-        let ext = if icon.is_png { "png" } else { "ico" };
-        let icon_dir = dirs.data_home.join("icons").join("hicolor").join("256x256").join("apps");
-        fs::create_dir_all(&icon_dir).map_err(|err| format!("create icon dir: {err}"))?;
-        let dest = icon_dir.join(format!("neodesk-win-{app_id}.{ext}"));
-        fs::write(&dest, &icon.bytes).map_err(|err| format!("write icon: {err}"))?;
-        Some(dest)
-    } else {
-        None
+    let icon_path = match &inspection.icon {
+        Some(icon) => Some(write_extracted_icon(dirs, &app_id, icon)?),
+        None => None,
     };
 
     let apps_dir = dirs.data_home.join("applications");
     fs::create_dir_all(&apps_dir).map_err(|err| format!("create applications dir: {err}"))?;
     let desktop_path = apps_dir.join(format!("neodesk-win-{app_id}.desktop"));
 
-    let dll_overrides = inspection.recipe.map_or_else(BTreeMap::new, recipes::recipe_dll_overrides);
+    let plan = inspection.runtime_plan.as_ref();
+    let dll_overrides = plan.map_or_else(
+        || inspection.recipe.map_or_else(BTreeMap::new, recipes::recipe_dll_overrides),
+        |p| p.dll_overrides.clone(),
+    );
+    let runtime_verbs = plan.map_or_else(Vec::new, |p| p.runtime_verbs.clone());
+    let umu_id = plan.and_then(|p| p.umu_id.clone());
+    let is_game = plan.is_some_and(|p| p.is_game) || engine == WindowsEngine::GeProton;
+    let realtime_audio = plan.is_some_and(|p| p.realtime_audio);
 
     let manifest = AppManifest {
         app_id: app_id.clone(),
         name: clean_name.to_owned(),
         executable: installed_bin.to_string_lossy().into_owned(),
-        args: Vec::new(),
+        args: plan.map_or_else(Vec::new, |p| p.extra_args.clone()),
         engine,
         driver,
         dll_overrides,
         desktop_entry: Some(desktop_path.clone()),
         icon_path,
+        umu_id,
+        runtime_verbs,
+        working_dir: Some(app_bin_dir),
+        is_game,
+        realtime_audio,
+        show_fps_overlay: false,
+        dpi: 96,
+        extra_desktop_entries: Vec::new(),
+        extra_icons: Vec::new(),
     };
 
     fs::write(&desktop_path, render_desktop_entry(&manifest)).map_err(|err| format!("write .desktop: {err}"))?;
@@ -97,14 +140,98 @@ pub fn install_windows_app(
     Ok(manifest)
 }
 
-/// Launch an installed isolated Windows app cleanly inside its own `systemd-run --user --scope`.
+/// Prepare a portable Windows `.exe` or `.lnk` for immediate 1-click native launch **in-place**
+/// (keeping its parent folder as the working directory so sibling `.dll`s and data files work
+/// identically to Windows!).
 ///
 /// # Errors
-/// Returns an error if the manifest cannot be loaded or the runtime binary cannot be spawned.
-pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
-    let pfx = prefix_dir(dirs, app_id);
-    let manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
-    let launch_env = build_launch_env(&manifest, &pfx, kernel_has_ntsync());
+/// Returns a descriptive error string on filesystem failure.
+pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Result<AppManifest, String> {
+    let app_id = sanitize_app_id(&inspection.suggested_id);
+    let pfx_root = prefix_dir(dirs, &app_id);
+
+    // Reuse existing user-tuned manifest if already prepared for this portable app.
+    if let Ok(mut existing) = load_manifest(&pfx_root) {
+        ensure_isolated_library_link(&pfx_root).map_err(|err| format!("sync app library: {err}"))?;
+        sync_user_folder_links(&pfx_root, &dirs.home);
+        if inspection.source_path.is_file() && inspection.link_target.is_none() {
+            existing.executable = inspection.source_path.to_string_lossy().into_owned();
+            existing.working_dir = inspection.source_path.parent().map(Path::to_path_buf);
+            let _ = save_manifest(&pfx_root, &existing);
+        }
+        return Ok(existing);
+    }
+
+    ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated app library: {err}"))?;
+    sync_user_folder_links(&pfx_root, &dirs.home);
+
+    let plan = inspection
+        .runtime_plan
+        .clone()
+        .unwrap_or_else(|| pe::synthesize_runtime_plan(None, inspection.recipe, &inspection.suggested_name));
+    let reg = render_registry_patch_with_dpi(plan.driver, active_palette(dirs), 96);
+    fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+
+    let icon_path = match &inspection.icon {
+        Some(icon) => write_extracted_icon(dirs, &app_id, icon).ok(),
+        None => None,
+    };
+
+    let (executable, working_dir, args) = if let Some(target) = &inspection.link_target {
+        let link_args = inspection
+            .link_args
+            .as_deref()
+            .map(|a| a.split_whitespace().map(str::to_owned).collect())
+            .unwrap_or_default();
+        (target.clone(), inspection.source_path.parent().map(Path::to_path_buf), link_args)
+    } else {
+        (
+            inspection.source_path.to_string_lossy().into_owned(),
+            inspection.source_path.parent().map(Path::to_path_buf),
+            plan.extra_args,
+        )
+    };
+
+    let manifest = AppManifest {
+        app_id,
+        name: inspection.suggested_name.clone(),
+        executable,
+        args,
+        engine: plan.engine,
+        driver: plan.driver,
+        dll_overrides: plan.dll_overrides,
+        desktop_entry: None,
+        icon_path,
+        umu_id: plan.umu_id,
+        runtime_verbs: plan.runtime_verbs,
+        working_dir,
+        is_game: plan.is_game,
+        realtime_audio: plan.realtime_audio,
+        show_fps_overlay: false,
+        dpi: 96,
+        extra_desktop_entries: Vec::new(),
+        extra_icons: Vec::new(),
+    };
+    save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+    Ok(manifest)
+}
+
+/// Pin or update a Windows app's `.desktop` entry so it appears in NeoDesk Launcher & All Applications.
+///
+/// # Errors
+/// Returns a human-readable error if creating the `.desktop` entry or saving the manifest fails.
+pub fn pin_windows_app(dirs: &XdgDirs, manifest: &mut AppManifest) -> Result<PathBuf, String> {
+    let apps_dir = dirs.data_home.join("applications");
+    fs::create_dir_all(&apps_dir).map_err(|err| format!("create applications dir: {err}"))?;
+    let desktop_path = apps_dir.join(format!("neodesk-win-{}.desktop", manifest.app_id));
+    fs::write(&desktop_path, render_desktop_entry(manifest)).map_err(|err| format!("write .desktop: {err}"))?;
+    manifest.desktop_entry = Some(desktop_path.clone());
+    save_manifest(&prefix_dir(dirs, &manifest.app_id), manifest).map_err(|err| format!("save manifest: {err}"))?;
+    Ok(desktop_path)
+}
+
+fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
+    let launch_env = build_launch_env(manifest, pfx, kernel_has_ntsync());
     let mut env: HashMap<String, String> = std::env::vars().collect();
     for (k, v) in launch_env {
         if v.is_empty() {
@@ -121,18 +248,264 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
             env.insert(k, v);
         }
     }
+    env
+}
 
-    let runner = match manifest.engine {
-        WindowsEngine::Wine11 => "wine",
-        WindowsEngine::GeProton => "umu-run",
-    };
+fn pick_windows_runner(engine: WindowsEngine) -> Result<&'static str, String> {
+    match engine {
+        WindowsEngine::GeProton => {
+            if binary_in_path("umu-run") {
+                Ok("umu-run")
+            } else if binary_in_path("wine") {
+                Ok("wine")
+            } else {
+                Err("Windows app runtime is not installed yet. Install it from NeoDesk App Store and try again."
+                    .to_owned())
+            }
+        }
+        WindowsEngine::Wine11 => {
+            if binary_in_path("wine") {
+                Ok("wine")
+            } else if binary_in_path("umu-run") {
+                Ok("umu-run")
+            } else {
+                Err("Windows app runtime is not installed yet. Install it from NeoDesk App Store and try again."
+                    .to_owned())
+            }
+        }
+    }
+}
+
+fn apply_runtime_verbs_if_needed(pfx: &Path, verbs: &[String], env: &HashMap<String, String>) {
+    if verbs.is_empty() || !binary_in_path("winetricks") {
+        return;
+    }
+    let stamp = pfx.join(".verbs-applied");
+    if stamp.exists() {
+        return;
+    }
+    let mut cmd = Command::new("winetricks");
+    cmd.arg("-q");
+    for verb in verbs {
+        cmd.arg(verb);
+    }
+    let ok = cmd.envs(env).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    if ok {
+        let _ = fs::write(&stamp, verbs.join("\n"));
+    }
+}
+
+/// Spawn a managed Windows app as a tracked child process so the Slide-Down Option Menu follows
+/// its lifecycle and closes cleanly when the app exits.
+///
+/// # Errors
+/// Returns a descriptive error string if the runtime is unavailable or spawning fails.
+pub fn spawn_windows_child(dirs: &XdgDirs, manifest: &AppManifest) -> Result<Child, String> {
+    let pfx = prefix_dir(dirs, &manifest.app_id);
+    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
+    sync_user_folder_links(&pfx, &dirs.home);
+    let env = build_windows_env(manifest, &pfx);
+    let runner = pick_windows_runner(manifest.engine)?;
     sync_registry_if_needed(&pfx, &env);
-    let mut argv = vec![runner.to_owned(), manifest.executable];
+    apply_runtime_verbs_if_needed(&pfx, &manifest.runtime_verbs, &env);
+
+    let mut cmd = if manifest.show_fps_overlay && binary_in_path("mangohud") {
+        let mut c = Command::new("mangohud");
+        c.arg(runner);
+        c
+    } else {
+        Command::new(runner)
+    };
+    cmd.arg(&manifest.executable).args(&manifest.args).envs(&env);
+    if let Some(wd) = &manifest.working_dir
+        && wd.is_dir()
+    {
+        cmd.current_dir(wd);
+    }
+    if manifest.is_game {
+        set_compositor_game_mode(true);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("could not start {}: {err}", manifest.name))
+}
+
+/// Run a Windows setup wizard (`.exe` installer or `.msi` package) inside its isolated prefix,
+/// wait for setup to complete, then automatically discover newly installed Start Menu shortcuts /
+/// `Program Files` binaries, extract crisp PE icons, and register native `.desktop` entries!
+///
+/// # Errors
+/// Returns a descriptive error string if launching the installer fails.
+pub fn run_installer_and_register(
+    dirs: &XdgDirs,
+    inspection: &FileInspection,
+    name: &str,
+    engine: WindowsEngine,
+    driver: GraphicsDriver,
+) -> Result<AppManifest, String> {
+    let mut manifest = install_windows_app(dirs, inspection, name, engine, driver)?;
+    let pfx = prefix_dir(dirs, &manifest.app_id);
+    let env = build_windows_env(&manifest, &pfx);
+    let runner = pick_windows_runner(manifest.engine)?;
+    sync_registry_if_needed(&pfx, &env);
+    apply_runtime_verbs_if_needed(&pfx, &manifest.runtime_verbs, &env);
+
+    let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
+        || inspection.source_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+
+    let mut cmd = Command::new(runner);
+    if is_msi {
+        cmd.args(["msiexec", "/i"]).arg(&inspection.source_path);
+    } else {
+        cmd.arg(&inspection.source_path);
+    }
+    if let Some(parent) = inspection.source_path.parent() {
+        cmd.current_dir(parent);
+    }
+    let status = cmd
+        .envs(&env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("could not run installer: {err}"))?;
+
+    if !status.success() {
+        // User may have cancelled the installer wizard cleanly; still scan in case a child installer finished.
+        let shortcuts = discover_installed_shortcuts(&pfx);
+        if shortcuts.is_empty() {
+            return Err("Installer closed before finishing setup.".to_owned());
+        }
+    }
+
+    // Post-install shortcut & PE icon discovery so the installed app behaves 100% natively!
+    let shortcuts = discover_installed_shortcuts(&pfx);
+    if let Some(primary) = shortcuts.first() {
+        manifest.executable = primary.executable.to_string_lossy().into_owned();
+        manifest.args.clone_from(&primary.args);
+        manifest.working_dir.clone_from(&primary.working_dir);
+        if let Ok(pe_info) = pe::inspect_path(&primary.executable) {
+            if let Some(best_name) = pe_info.version.best_display_name() {
+                best_name.clone_into(&mut manifest.name);
+            }
+            if let Some(icon) = pe_info.best_icon
+                && let Ok(icon_path) = write_extracted_icon(dirs, &manifest.app_id, &icon)
+            {
+                manifest.icon_path = Some(icon_path);
+            }
+        }
+        if let Some(desktop) = &manifest.desktop_entry {
+            let _ = fs::write(desktop, render_desktop_entry(&manifest));
+        }
+
+        // Register secondary apps from multi-app suites (e.g., Office Word/Excel/PowerPoint).
+        let apps_dir = dirs.data_home.join("applications");
+        let _ = fs::create_dir_all(&apps_dir);
+        for extra in shortcuts.iter().skip(1).take(8) {
+            let extra_slug = sanitize_app_id(&format!("{}-{}", manifest.app_id, extra.name));
+            let extra_icon = pe::inspect_path(&extra.executable)
+                .ok()
+                .and_then(|p| p.best_icon)
+                .and_then(|ic| write_extracted_icon(dirs, &extra_slug, &ic).ok());
+            if let Some(ref ic) = extra_icon {
+                manifest.extra_icons.push(ic.clone());
+            }
+            let icon_line = extra_icon
+                .as_ref()
+                .or(manifest.icon_path.as_ref())
+                .map_or_else(|| "application-x-ms-dos-executable".to_owned(), |p| p.to_string_lossy().into_owned());
+            let wm_class = extra.executable.file_name().and_then(|n| n.to_str()).unwrap_or(&extra_slug);
+            let escaped_exe = extra.executable.to_string_lossy().replace('"', "\\\"");
+            let desktop_text = format!(
+                "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk-compat \"{}\"\nIcon={}\nCategories={}\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
+                extra.name,
+                escaped_exe,
+                icon_line,
+                if manifest.is_game { "Game;" } else { "Utility;" },
+                wm_class
+            );
+            let desktop_file = apps_dir.join(format!("neodesk-win-{extra_slug}.desktop"));
+            if fs::write(&desktop_file, desktop_text).is_ok() {
+                manifest.extra_desktop_entries.push(desktop_file);
+            }
+        }
+        save_manifest(&pfx, &manifest).map_err(|err| format!("update manifest after install: {err}"))?;
+    }
+
+    Ok(manifest)
+}
+
+/// Spawn a native Console ROM as a tracked child process for the Slide-Down Option Menu.
+///
+/// # Errors
+/// Returns a clear user-facing error if no compatible system runtime is installed yet.
+pub fn spawn_rom_child(dirs: &XdgDirs, settings: &RomSettings) -> Result<(Child, RomLaunchPlan), String> {
+    let plan = rom::resolve_rom_runtime(dirs, settings)?;
+    let (program, args) = plan.argv.split_first().ok_or_else(|| "empty ROM launch command".to_owned())?;
+    if settings.game_mode {
+        set_compositor_game_mode(true);
+    }
+    let child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("could not launch {}: {err}", settings.display_name))?;
+    Ok((child, plan))
+}
+
+/// Launch an installed isolated Windows app cleanly (re-applying theme/HiDPI registry when updated).
+///
+/// # Errors
+/// Returns an error if the manifest cannot be loaded or the runtime binary cannot be spawned.
+pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
+    let pfx = prefix_dir(dirs, app_id);
+    let manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
+    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
+    sync_user_folder_links(&pfx, &dirs.home);
+    let env = build_windows_env(&manifest, &pfx);
+    let runner = pick_windows_runner(manifest.engine)?;
+    sync_registry_if_needed(&pfx, &env);
+    apply_runtime_verbs_if_needed(&pfx, &manifest.runtime_verbs, &env);
+    if manifest.is_game {
+        set_compositor_game_mode(true);
+    }
+    let mut argv = Vec::new();
+    if manifest.show_fps_overlay && binary_in_path("mangohud") {
+        argv.push("mangohud".to_owned());
+    }
+    argv.push(runner.to_owned());
+    argv.push(manifest.executable);
     argv.extend(manifest.args);
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({runner}): {err}"))
 }
 
-fn sync_registry_if_needed(pfx: &std::path::Path, env: &HashMap<String, String>) {
+/// Update `neodesk.reg` after the user tweaks Display Pipeline or DPI inside the Slide-Down Option Menu.
+///
+/// # Errors
+/// Returns a descriptive error on filesystem failure.
+pub fn save_windows_settings(dirs: &XdgDirs, manifest: &AppManifest) -> Result<(), String> {
+    let pfx = prefix_dir(dirs, &manifest.app_id);
+    let reg = render_registry_patch_with_dpi(manifest.driver, active_palette(dirs), manifest.dpi);
+    fs::write(pfx.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    let _ = fs::remove_file(pfx.join(".reg-applied"));
+    save_manifest(&pfx, manifest).map_err(|err| format!("save manifest.toml: {err}"))
+}
+
+/// Extract the best embedded PE icon from an `.exe` as a PNG/ICO file for File Explorer thumbnails.
+///
+/// # Errors
+/// Returns a descriptive error if the binary has no embedded icon or cannot be written.
+pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path) -> Result<(), String> {
+    let info = pe::inspect_path(exe_path).map_err(|err| err.to_string())?;
+    let icon = info.best_icon.ok_or_else(|| "no embedded icon found".to_owned())?;
+    fs::write(out_path, &icon.bytes).map_err(|err| format!("write icon thumbnail: {err}"))
+}
+
+fn sync_registry_if_needed(pfx: &Path, env: &HashMap<String, String>) {
     let reg = pfx.join("neodesk.reg");
     let stamp = pfx.join(".reg-applied");
     let Ok(reg_meta) = fs::metadata(&reg) else {
@@ -145,12 +518,12 @@ fn sync_registry_if_needed(pfx: &std::path::Path, env: &HashMap<String, String>)
     if !needs_apply {
         return;
     }
-    let applied = std::process::Command::new("wine")
+    let applied = Command::new("wine")
         .args(["regedit", "/s"])
         .arg(&reg)
         .envs(env)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
     if applied {
@@ -171,7 +544,7 @@ pub fn repair_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     repair_environment(&pfx).map(|_| ()).map_err(|err| format!("repair '{app_id}' failed: {err}"))
 }
 
-/// Atomically uninstall an isolated Windows app (removes prefix, `.desktop`, and extracted icon).
+/// Atomically uninstall an isolated Windows app (removes prefix, `.desktop` files, and extracted icons).
 ///
 /// # Errors
 /// Returns an error if the app does not exist or cannot be removed.
@@ -202,12 +575,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn installs_lists_and_atomically_uninstalls_windows_app_prefix() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let dirs = test_dirs(tmp.path());
-        let src_exe = tmp.path().join("My_Tool.exe");
-        // Minimal valid PE32+ header
+    fn minimal_pe64() -> Vec<u8> {
         let mut pe = vec![0_u8; 0x200];
         pe[0..2].copy_from_slice(b"MZ");
         pe[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
@@ -216,7 +584,15 @@ mod tests {
         pe[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
         pe[0x98..0x9a].copy_from_slice(&0x020b_u16.to_le_bytes());
         pe[0x98 + 68..0x98 + 70].copy_from_slice(&2_u16.to_le_bytes());
-        fs::write(&src_exe, &pe).expect("write exe");
+        pe
+    }
+
+    #[test]
+    fn installs_lists_and_atomically_uninstalls_windows_app_prefix() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let src_exe = tmp.path().join("My_Tool.exe");
+        fs::write(&src_exe, minimal_pe64()).expect("write exe");
 
         let inspected = inspect_file(&src_exe).expect("inspect PE");
         assert_eq!(inspected.suggested_id, "my-tool");
@@ -236,19 +612,26 @@ mod tests {
     }
 
     #[test]
+    fn portable_app_keeps_parent_working_dir_for_sibling_dlls() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let folder = tmp.path().join("PortableTool");
+        fs::create_dir_all(&folder).expect("mkdir");
+        let src_exe = folder.join("CoolApp.exe");
+        fs::write(&src_exe, minimal_pe64()).expect("write exe");
+
+        let inspected = inspect_file(&src_exe).expect("inspect");
+        let manifest = prepare_portable_app(&dirs, &inspected).expect("prepare portable");
+        assert_eq!(manifest.executable, src_exe.to_string_lossy());
+        assert_eq!(manifest.working_dir.as_deref(), Some(folder.as_path()));
+    }
+
+    #[test]
     fn recipe_dll_overrides_apply_automatically_during_install() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dirs = test_dirs(tmp.path());
         let src_exe = tmp.path().join("Ableton_Live_12_Suite_Installer.exe");
-        let mut pe = vec![0_u8; 0x200];
-        pe[0..2].copy_from_slice(b"MZ");
-        pe[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
-        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
-        pe[0x84..0x86].copy_from_slice(&0x8664_u16.to_le_bytes());
-        pe[0x94..0x96].copy_from_slice(&240_u16.to_le_bytes());
-        pe[0x98..0x9a].copy_from_slice(&0x020b_u16.to_le_bytes());
-        pe[0x98 + 68..0x98 + 70].copy_from_slice(&2_u16.to_le_bytes());
-        fs::write(&src_exe, &pe).expect("write exe");
+        fs::write(&src_exe, minimal_pe64()).expect("write exe");
 
         let inspected = inspect_file(&src_exe).expect("inspect PE");
         let recipe = inspected.recipe.expect("ableton recipe matched");
@@ -258,5 +641,6 @@ mod tests {
             install_windows_app(&dirs, &inspected, "Ableton Live 12", recipe.engine, recipe.driver).expect("install");
         assert_eq!(manifest.dll_overrides.get("wineasio64").map(String::as_str), Some("native"));
         assert_eq!(manifest.dll_overrides.get("d3d11").map(String::as_str), Some("native,builtin"));
+        assert!(manifest.realtime_audio);
     }
 }

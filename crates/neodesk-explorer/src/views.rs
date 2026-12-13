@@ -147,6 +147,12 @@ pub fn icon_for(item: &Item) -> gio::Icon {
     // the user's own folders have their own icons in the list too, as Windows' shell gives Files them
     let special = item.is_dir.then(|| crate::icons::special_folder_icon(item.target_uri.as_ref().unwrap_or(&item.uri)));
     let mut names: Vec<&str> = special.flatten().into_iter().collect();
+    if !item.is_dir
+        && let Some(rom_icon) = neodesk_compat_core::rom::icon_name_for_filename(&item.name)
+    {
+        names.push(rom_icon);
+        names.push("input-gaming");
+    }
     names.extend(item.icon_names.iter().map(String::as_str));
     names.push(if item.is_dir { "folder" } else { "text-x-generic" });
     crate::icons::largest(&gio::ThemedIcon::from_names(&names).upcast())
