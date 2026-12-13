@@ -289,10 +289,7 @@ impl Bars {
                     | CompEvent::WindowOpened { .. }
                     | CompEvent::WindowClosed { .. } => {
                         let bars = Bars(inner);
-                        let previous = bars.0.state.borrow().workspaces.clone();
-                        if let Some(c) = bars.0.neodesk_comp.as_ref() {
-                            bars.0.state.borrow_mut().workspaces = read_neodesk_workspaces(c, &previous);
-                        }
+                        bars.refresh_workspaces();
                         bars.refresh();
                     }
                     CompEvent::ActiveWindowChanged { wm_class, pid, .. } => {
@@ -311,10 +308,7 @@ impl Bars {
                 Rc::new(move || {
                     if let Some(inner) = weak.upgrade() {
                         let bars = Bars(inner);
-                        let previous = bars.0.state.borrow().workspaces.clone();
-                        if let Some(workspaces) = bars.0.hyprland.as_ref().map(|h| read_workspaces(h, &previous)) {
-                            bars.0.state.borrow_mut().workspaces = workspaces;
-                        }
+                        bars.refresh_workspaces();
                         bars.refresh();
                     }
                 }),
@@ -504,6 +498,11 @@ impl Bars {
         }
         let gone: Vec<String> =
             self.0.bars.borrow().keys().filter(|name| !present.contains_key(*name)).cloned().collect();
+        let added = order.iter().any(|name| !self.0.bars.borrow().contains_key(name));
+        let topology_changed = !gone.is_empty() || added;
+        if topology_changed {
+            self.refresh_workspaces();
+        }
         for name in gone {
             self.0.menubar.detach_monitor(&name);
             if let Some(bar) = self.0.bars.borrow_mut().remove(&name) {
@@ -529,6 +528,21 @@ impl Bars {
             self.0.menubar.attach_monitor(&name, monitor);
             self.0.bars.borrow_mut().insert(name, bar);
         }
+        if topology_changed {
+            self.refresh();
+        }
+    }
+
+    fn refresh_workspaces(&self) {
+        let previous = self.0.state.borrow().workspaces.clone();
+        let updated = if let Some(comp) = self.0.neodesk_comp.as_ref() {
+            read_neodesk_workspaces(comp, &previous)
+        } else if let Some(hyprland) = self.0.hyprland.as_ref() {
+            read_workspaces(hyprland, &previous)
+        } else {
+            return;
+        };
+        self.0.state.borrow_mut().workspaces = updated;
     }
 
     /// New `[bar]` settings, at once: the click commands and the thumbnails (the items and look are fixed).
@@ -687,4 +701,50 @@ fn read_active_window(hyprland: &Hyprland) -> (Option<String>, Option<u32>, Opti
         .and_then(|hex| u32::from_str_radix(hex, 16).ok());
     let pid = val.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok());
     (class, xid, pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+
+    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply, WireWorkspace};
+
+    use super::*;
+
+    #[test]
+    fn read_neodesk_workspaces_maps_each_monitor_and_preserves_previous_on_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let control = dir.path().join("control.sock");
+        let listener = UnixListener::bind(&control).unwrap();
+
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+            let reply = Reply::Workspaces {
+                workspaces: vec![
+                    WireWorkspace { id: 1, name: "1".into(), monitor: "eDP-1".into(), windows: 1, active: true },
+                    WireWorkspace { id: 2, name: "2".into(), monitor: "DP-3".into(), windows: 0, active: true },
+                    WireWorkspace { id: 4, name: "4".into(), monitor: "DP-1".into(), windows: 0, active: true },
+                ],
+                active: "1".into(),
+            };
+            writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+        });
+
+        let client = NeoDeskClient::new(NeoDeskComp::new(&control), "test");
+        let parsed = read_neodesk_workspaces(&client, &Workspaces::default());
+        server.join().unwrap();
+
+        assert_eq!(parsed.on("eDP-1").iter().map(|w| w.id).collect::<Vec<_>>(), [1]);
+        assert_eq!(parsed.on("DP-3").iter().map(|w| w.id).collect::<Vec<_>>(), [2]);
+        assert_eq!(parsed.on("DP-1").iter().map(|w| w.id).collect::<Vec<_>>(), [4]);
+        assert_eq!(parsed.active.get("DP-3"), Some(&2));
+
+        // Socket gone: transient IPC failure preserves the last known workspaces.
+        let offline = NeoDeskClient::new(NeoDeskComp::new(dir.path().join("missing.sock")), "test");
+        assert_eq!(read_neodesk_workspaces(&offline, &parsed), parsed);
+    }
 }

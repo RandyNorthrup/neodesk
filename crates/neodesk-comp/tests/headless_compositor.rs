@@ -1702,3 +1702,63 @@ fn per_output_fractional_scale_follows_each_monitor_and_live_scale_changes() -> 
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn monitor_disable_and_reenable_emits_workspace_changed_events() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-ws-events";
+
+    let (mut guard, control_sock, events_sock) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1920x1080@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let ev_stream = UnixStream::connect(&events_sock)?;
+    ev_stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut ev_reader = BufReader::new(ev_stream);
+
+    // Disable the unfocused secondary monitor (HEADLESS-2): clients watching events must hear
+    // WorkspaceChanged so bars drop its workspace even though HEADLESS-1 stays on workspace "1".
+    let disable = MonitorConfig {
+        name: "HEADLESS-2".to_owned(),
+        enabled: false,
+        mode: None,
+        position: None,
+        scale: None,
+        transform: None,
+        vrr: None,
+        mirror_of: None,
+    };
+    client.configure_monitor(&disable)?;
+    let mut line = String::new();
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line after disable: {e}"))?;
+    assert_eq!(serde_json::from_str::<Event>(&line)?, Event::WorkspaceChanged { workspace: "1".to_owned() });
+
+    let Reply::Workspaces { workspaces: after_disable, .. } = client.send(&Request::Workspaces)? else {
+        return Err("expected Workspaces reply after disable".into());
+    };
+    assert!(
+        !after_disable.iter().any(|w| w.monitor == "HEADLESS-2"),
+        "disabled monitor has no shown workspace: {after_disable:?}"
+    );
+
+    // Re-enable HEADLESS-2: it joins with its own workspace and emits WorkspaceChanged again.
+    let enable = MonitorConfig { enabled: true, ..disable };
+    client.configure_monitor(&enable)?;
+    line.clear();
+    ev_reader.read_line(&mut line).map_err(|e| format!("read_line after enable: {e}"))?;
+    assert_eq!(serde_json::from_str::<Event>(&line)?, Event::WorkspaceChanged { workspace: "1".to_owned() });
+
+    let Reply::Workspaces { workspaces: after_enable, .. } = client.send(&Request::Workspaces)? else {
+        return Err("expected Workspaces reply after enable".into());
+    };
+    let on_second = after_enable.iter().find(|w| w.monitor == "HEADLESS-2").ok_or("HEADLESS-2 workspace missing")?;
+    assert_eq!(on_second.name, "2");
+    assert!(on_second.active);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

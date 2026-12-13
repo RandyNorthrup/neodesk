@@ -1106,22 +1106,29 @@ impl NeoDeskComp {
             self.focused_output_name = Some(name.to_owned());
         }
         self.sync_space();
+        self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
     }
 
     /// An output left the layout: its workspace stays, unshown, with its windows (any output can show it again),
     /// and focus moves to a remaining output.
     fn output_left(&mut self, name: &str) {
-        self.output_workspaces.remove(name);
+        let removed = self.output_workspaces.remove(name).is_some();
+        let mut emitted = false;
         if self.focused_output_name.as_deref() == Some(name) {
             self.focused_output_name = None;
             let next = self.outputs.iter().map(Output::name).find(|n| self.output_workspaces.contains_key(n));
             if let Some(next) = next {
+                let prev_ws = self.active_workspace.clone();
                 self.focus_output(&next);
+                emitted = self.active_workspace != prev_ws;
             }
             self.sync_space();
             self.focus_top_on_active_workspace();
         } else {
             self.sync_space();
+        }
+        if removed && !emitted {
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         }
     }
 

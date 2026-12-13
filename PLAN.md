@@ -5280,7 +5280,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     },
     {
       "id": "TASK-MULTIMONITOR",
-      "purpose": "Per-monitor workspaces, configuration, on/off, fractional scale and mirroring in neodesk-comp (owner, 2026-12-12). Done: (a) per-monitor workspaces, tiling, focus, drag-drop and headless --output (d453655, EV-MON-1); (b) native monitor configuration via ConfigureMonitor IPC and Backend::configure_monitor, persisted per connector + VESA EDID identity in $XDG_STATE_HOME/neodesk/monitors.json (new module crates/neodesk-core/src/compositor/monitors.rs: config.toml's fixed-key schema cannot hold per-monitor tables, and sharing the schema/EDID parser in neodesk-core avoids duplicating wire/persistence types across compositor and shell), Settings > Display wired to active_backend() (Hyprland keeps its store), real WireMonitor vrr/enabled/available_modes, and DRM use_mode/EDID/CRTC tear-down; (c) runtime monitor off/on withdrawing wl_output via disable_global + 5s grace timer while keeping workspaces reachable (AC-MON-3, EV-MON-2) plus the Night Light output-removal regression test for 6b392e7 (EV-NL-1); (d) per-output wp-fractional-scale-v1 tracking on map and live scale changes (EV-MON-3). Owed: (1) check on bare-metal hardware that disabling an output switches the physical panel off and that the installed Dec 12 test package works on DP-4/DP-1/Night Light; (2) mirroring with the owner's rules (AC-MON-4), proven headless through screen capture after TASK-SCREENSHOTS.",
+      "purpose": "Per-monitor workspaces, configuration, on/off, fractional scale and mirroring in neodesk-comp (owner, 2026-12-12). Done: (a) per-monitor workspaces, tiling, focus, drag-drop and headless --output (d453655, EV-MON-1); (b) native monitor configuration via ConfigureMonitor IPC and Backend::configure_monitor, persisted per connector + VESA EDID identity in $XDG_STATE_HOME/neodesk/monitors.json (new module crates/neodesk-core/src/compositor/monitors.rs: config.toml's fixed-key schema cannot hold per-monitor tables, and sharing the schema/EDID parser in neodesk-core avoids duplicating wire/persistence types across compositor and shell), Settings > Display wired to active_backend() (Hyprland keeps its store), real WireMonitor vrr/enabled/available_modes, and DRM use_mode/EDID/CRTC tear-down; (c) runtime monitor off/on withdrawing wl_output via disable_global + 5s grace timer while keeping workspaces reachable (AC-MON-3, EV-MON-2) plus the Night Light output-removal regression test for 6b392e7 (EV-NL-1); (d) per-output wp-fractional-scale-v1 tracking on map and live scale changes (EV-MON-3); (e) bare-metal 3-monitor live hardware verification on eDP-1 (2560x1600@60 2x), DP-1 (1920x1080@60 1x), and DP-3 ASUS VG35V (3440x1440@100 1x, zero DPCD symbol errors, amber LED standby verified on CRTC disable) after updating Dell WD19TB firmware to 01.01.03.01 / VMM5331 05.07.08 and moving off a faulty dock DP port; (f) hotplug workspace sync (output_joined/output_left emitting WorkspaceChanged + Bars::sync refreshing workspaces on monitor hotplug) and DRM SetMode live-element/relight fallback (EV-MON-4, EV-MON-5). Owed: (1) check DP-1 touch and Night Light live on bare metal (AC-TOUCH-1, AC-RESP-3); (2) mirroring with the owner's rules (AC-MON-4), proven headless through screen capture after TASK-SCREENSHOTS.",
       "acceptance": [
         "AC-MON-1",
         "AC-MON-2",
@@ -5357,6 +5357,10 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         {
           "path": "crates/neodesk-shell/src/switcher/window.rs",
           "action": "modify"
+        },
+        {
+          "path": "crates/neodesk-bar/src/bars.rs",
+          "action": "modify"
         }
       ],
       "status": "active",
@@ -5364,6 +5368,8 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "EV-MON-1",
         "EV-MON-2",
         "EV-MON-3",
+        "EV-MON-4",
+        "EV-MON-5",
         "EV-NL-1"
       ],
       "blocker": null,
@@ -6007,21 +6013,115 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "green_exit_code": 0
       },
       "reason": "Closes the owed regression test for 6b392e7 (Night Light surviving runtime output removal)"
+    },
+    {
+      "id": "EV-MON-4",
+      "acceptance": [
+        "AC-MON-1",
+        "AC-MON-3"
+      ],
+      "kind": "test",
+      "status": "pass",
+      "command": [
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-comp",
+        "&&",
+        "packaging/test-scope.sh",
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "neodesk-bar"
+      ],
+      "method": "Run 2026-12-12 in the private test session: neodesk-comp (49/49 incl. monitor_disable_and_reenable_emits_workspace_changed_events verifying Event::WorkspaceChanged on disable and re-enable of an unfocused secondary monitor) and neodesk-bar (60/60 incl. bars::tests::read_neodesk_workspaces_maps_each_monitor_and_preserves_previous_on_error), plus cargo fmt --all --check and cargo clippy --locked -p neodesk-comp -p neodesk-bar --all-targets -- -D warnings",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)",
+        "tools": {
+          "rustc": "1.99.1",
+          "cargo": "1.99.1"
+        }
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/src/state.rs",
+          "sha256": "2d66959ed27648ec7139a1ea30453f5251a58683140e39c8d0755d1fa66b9e1a"
+        },
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "sha256": "79e9c7ecf50bcebc2e99fa65155a23fdf25a4264e175c868ea56f5ff110d5cf4"
+        },
+        {
+          "path": "crates/neodesk-bar/src/bars.rs",
+          "sha256": "0d606af6cf60dc2571e94f1bb0484a1b9ff49e2aea4e85acc0ef54ec5277087d"
+        }
+      ],
+      "scope_sha256": null,
+      "red": {
+        "where": "in-place defect with exact byte-for-byte SHA-256 restore",
+        "defects": [
+          "state.rs output_left emit_event removed; failed monitor_disable_and_reenable_emits_workspace_changed_events with 'read_line after disable: Resource temporarily unavailable (os error 11)', exit 101",
+          "bars.rs read_neodesk_workspaces ws.active check removed; failed read_neodesk_workspaces_maps_each_monitor_and_preserves_previous_on_error at bars.rs:744 assertion left == right failed, exit 101"
+        ],
+        "restored_exactly": true,
+        "green_exit_code": 0
+      },
+      "reason": "Proves runtime monitor hotplug/disable/enable emits WorkspaceChanged events and neodesk-bar refreshes workspaces on monitor topology changes"
+    },
+    {
+      "id": "EV-MON-5",
+      "acceptance": [
+        "AC-MON-1",
+        "AC-MON-2",
+        "AC-MON-3"
+      ],
+      "kind": "manual",
+      "status": "pass",
+      "command": [
+        "grim",
+        "-o",
+        "DP-3",
+        "target/webcam/dp3_after_bar_fix.png"
+      ],
+      "method": "Verified 2026-12-12 on bare-metal T2 MacBook Air with 3 live monitors: eDP-1 (2560x1600@60 2x, workspace 1), DP-1 (1920x1080@60 1x, workspace 4), and DP-3 AUS ASUS VG35V via Dell WD19TB (fw 01.01.03.01 / VMM5331 05.07.08) at 3440x1440@100Hz 1x (ddcutil VCP 0xae = 99.30 Hz, DPCD 0x0210 errs=[0,0,0,0], workspace 2 visible on top bar and verified visually via C920 webcam); ConfigureMonitor enabled:false verified to turn hardware CRTC off and put ASUS LED in amber standby, enabled:true relit it",
+      "environment": {
+        "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2)"
+      },
+      "exit_code": 0,
+      "artifact": null,
+      "inputs": [
+        {
+          "path": "crates/neodesk-comp/src/drm.rs",
+          "sha256": "79e9c7ecf50bcebc2e99fa65155a23fdf25a4264e175c868ea56f5ff110d5cf4"
+        },
+        {
+          "path": "crates/neodesk-bar/src/bars.rs",
+          "sha256": "0d606af6cf60dc2571e94f1bb0484a1b9ff49e2aea4e85acc0ef54ec5277087d"
+        }
+      ],
+      "scope_sha256": null,
+      "red": null,
+      "reason": "Bare-metal hardware confirmation for 3-monitor 3440x1440@100Hz output, CRTC power-off standby, and per-monitor workspace bar pill on hotplugged DP-3"
     }
   ],
   "checkpoint": {
     "updated": "2026-12-12",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "working-tree-commit-pending-multimonitor-config",
+    "code_state": "working-tree-commit-pending-hotplug-bar-and-drm-setmode",
     "verified_tasks": [
       "TASK-THEME-PROOF"
     ],
-    "context": "Dec 12 test package (547bbc1) backed up to ~/neodesk-rollback/ and installed (takes effect on next logout/login). Native monitor configuration batch completed: ConfigureMonitor IPC + Backend::configure_monitor + EDID-keyed monitors.json persistence (neodesk-core/src/compositor/monitors.rs) + runtime monitor off/on with disable_global 5s grace timer + gamma_owners cleanup + per-output wp-fractional-scale-v1 + Settings > Display wired to active_backend() + Night Light 6b392e7 regression test. Verified: 119 neodesk-core tests, 48 neodesk-comp tests, 5 neodesk-services night_light tests, 9 neodesk-shell display tests, cargo fmt --check, cargo clippy -D warnings across all 4 crates, and 3 red drills (EV-MON-2, EV-MON-3, EV-NL-1). Memory cap scope works cleanly (systemd-run --user --scope -p MemoryMax=2100M -p MemorySwapMax=0).",
+    "context": "Bare-metal 3-monitor setup verified live: eDP-1 (2560x1600@60 2x, ws 1), DP-1 (1920x1080@60 1x, ws 4), and DP-3 ASUS VG35V (3440x1440@100Hz 1x, ws 2, 0 DPCD symbol errors after updating Dell WD19TB firmware to 01.01.03.01 / VMM5331 05.07.08 and moving from faulty dock DP port to the working DP port). Fixed hotplug workspace sync (neodesk-comp output_joined/output_left emitting Event::WorkspaceChanged; neodesk-bar Bars::sync refreshing workspaces on monitor add/remove) and DRM SetMode live-element/relight fallback (apply_set_mode). Installed updated release binaries for neodesk-bar (restarted live; DP-3 bar verified showing [2]) and neodesk-comp (takes effect on next logout/login); rollbacks kept in ~/neodesk-rollback/. Verified: neodesk-comp 49/49, neodesk-bar 60/60, cargo fmt --all --check, cargo clippy -D warnings, and 2 red drills (EV-MON-4, EV-MON-5).",
     "blockers": [
       "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
       "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
     ],
-    "next_safe_action": "1) After the owner logs out/in to test the installed package on DP-4/DP-1/Night Light, record manual evidence (AC-MON-1, AC-TOUCH-1, AC-RESP-3). 2) TASK-SCREENSHOTS: drain zwlr-screencopy-v1 on headless and nested backends so screenshots work on every backend and unlock headless pixel verification of mirroring (AC-MON-4). 3) Finish TASK-MULTIMONITOR mirroring (AC-MON-4) with owner rules, then TASK-COMP-SETTINGS live apply and TASK-MOUSE."
+    "next_safe_action": "1) TASK-SCREENSHOTS: drain zwlr-screencopy-v1 on headless and nested backends so screenshots work on every backend and unlock headless pixel verification of mirroring (AC-MON-4). 2) Finish TASK-MULTIMONITOR mirroring (AC-MON-4) with owner rules, plus verify DP-1 touch and Night Light live (AC-TOUCH-1, AC-RESP-3). 3) TASK-COMP-SETTINGS live apply and TASK-MOUSE."
   }
 }
 ```

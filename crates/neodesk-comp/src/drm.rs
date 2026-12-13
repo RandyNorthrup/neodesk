@@ -1222,41 +1222,8 @@ impl DrmRuntime {
                     rescan_all = true;
                 }
                 DrmMonitorChange::SetMode { name, mode } => {
-                    for gpu in self.devices.values_mut() {
-                        let Some(active) = gpu.crtcs.values_mut().find(|a| a.connector_name == name) else {
-                            continue;
-                        };
-                        let Ok(info) = gpu.output_manager.device().get_connector(active.connector, false) else {
-                            continue;
-                        };
-                        let Some(drm_mode) = find_drm_mode(info.modes(), mode) else {
-                            log_drm(&format!(
-                                "requested mode {}x{}@{:.2} not found on {name}",
-                                mode.width, mode.height, mode.refresh_hz
-                            ));
-                            continue;
-                        };
-                        let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
-                            continue;
-                        };
-                        let empty_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> =
-                            DrmOutputRenderElements::new();
-                        if let Err(err) = active.drm_output.use_mode(drm_mode, &mut renderer, &empty_elements) {
-                            log_drm(&format!(
-                                "use_mode {}x{}@{}Hz failed on {name}: {err:?}",
-                                drm_mode.size().0,
-                                drm_mode.size().1,
-                                drm_mode.vrefresh()
-                            ));
-                        } else {
-                            log_drm(&format!(
-                                "switched {name} to {}x{}@{}Hz",
-                                drm_mode.size().0,
-                                drm_mode.size().1,
-                                drm_mode.vrefresh()
-                            ));
-                            state.needs_redraw = true;
-                        }
+                    if self.apply_set_mode(state, &name, mode) {
+                        rescan_all = true;
                     }
                 }
             }
@@ -1267,6 +1234,75 @@ impl DrmRuntime {
                 self.scan_connectors(dev_id, state);
             }
         }
+    }
+
+    /// Switch an active connector to `mode`, passing live output elements so modifier fallbacks never blank, and
+    /// return `true` when `use_mode` failed and the CRTC was torn down for a clean rescan.
+    fn apply_set_mode(&mut self, state: &mut NeoDeskComp, name: &str, mode: WireMode) -> bool {
+        let mut needs_rescan = false;
+        for gpu in self.devices.values_mut() {
+            let Some((crtc_handle, connector_handle)) =
+                gpu.crtcs.iter().find(|(_, active)| active.connector_name == name).map(|(h, a)| (*h, a.connector))
+            else {
+                continue;
+            };
+            let Ok(info) = gpu.output_manager.device().get_connector(connector_handle, false) else {
+                continue;
+            };
+            let Some(drm_mode) = find_drm_mode(info.modes(), mode) else {
+                log_drm(&format!(
+                    "requested mode {}x{}@{:.2} not found on {name}",
+                    mode.width, mode.height, mode.refresh_hz
+                ));
+                continue;
+            };
+            let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
+                continue;
+            };
+            let clear = Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
+            let mut render_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> =
+                DrmOutputRenderElements::with_capacity(gpu.crtcs.len());
+            for (&h, other) in &gpu.crtcs {
+                let elems =
+                    build_output_elements(state, &other.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
+                render_elements.add_output(&h, clear, elems);
+            }
+            let switched = gpu
+                .crtcs
+                .get_mut(&crtc_handle)
+                .map(|active| active.drm_output.use_mode(drm_mode, &mut renderer, &render_elements));
+            match switched {
+                Some(Ok(())) => {
+                    if let Some(active) = gpu.crtcs.get_mut(&crtc_handle) {
+                        active.waiting_vblank = false;
+                        active.failed_frames = 0;
+                    }
+                    log_drm(&format!(
+                        "switched {name} to {}x{}@{}Hz",
+                        drm_mode.size().0,
+                        drm_mode.size().1,
+                        drm_mode.vrefresh()
+                    ));
+                    state.needs_redraw = true;
+                }
+                Some(Err(err)) => {
+                    log_drm(&format!(
+                        "use_mode {}x{}@{}Hz failed on {name}: {err:?}; relighting CRTC",
+                        drm_mode.size().0,
+                        drm_mode.size().1,
+                        drm_mode.vrefresh()
+                    ));
+                    if let Some(removed) = gpu.crtcs.remove(&crtc_handle) {
+                        state.remove_output(&removed.connector_name);
+                        drop(removed);
+                    }
+                    gpu.failed_connectors.remove(name);
+                    needs_rescan = true;
+                }
+                None => {}
+            }
+        }
+        needs_rescan
     }
 
     fn render_all(&mut self, state: &mut NeoDeskComp) {
