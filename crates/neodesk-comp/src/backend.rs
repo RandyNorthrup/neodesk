@@ -207,13 +207,9 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         state.add_output(&name, "NeoDesk Virtual Output", extra.width, extra.height, config.refresh_mhz, extra.scale);
     }
 
-    // Headless has no display frame to borrow, so window captures (workspace thumbnails) and output
-    // screencopies (screenshots) render offscreen with a software GLES renderer; without one they fail
-    // loudly instead of hanging their client.
-    let mut capture_renderer = software_renderer();
-    if capture_renderer.is_none() {
-        crate::log_line("headless: no EGL device can host a capture renderer; captures and screenshots will fail");
-    }
+    // Lazily initialise the offscreen software GLES renderer only when a client requests a capture
+    // or screencopy so headless sessions keep sub-15 ms startup and ~11 MiB RSS when no capture runs.
+    let mut capture_renderer = HeadlessCaptureRenderer::Uninit;
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
     // Wake calloop immediately whenever any Wayland client sends protocol messages (0.00% idle CPU).
@@ -254,7 +250,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         state.popups.cleanup();
         state.prune_closed_windows();
         if !state.protocols.pending_captures.is_empty() {
-            match capture_renderer.as_mut() {
+            match ensure_software_renderer(&mut capture_renderer) {
                 Some(renderer) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
                 None => {
                     crate::capture_render::fail_pending_captures(&mut state, "no capture renderer on headless backend");
@@ -262,7 +258,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             }
         }
         if !state.protocols.pending_screencopies.is_empty() {
-            match capture_renderer.as_mut() {
+            match ensure_software_renderer(&mut capture_renderer) {
                 Some(renderer) => {
                     crate::capture_render::fulfill_pending_screencopies(&mut state, renderer, Some(&mut cursor_cache));
                 }
@@ -283,6 +279,27 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     stop_greeter_child(&mut greeter_child);
     cleanup_sockets(&control_path, &events_path);
     Ok(())
+}
+
+enum HeadlessCaptureRenderer {
+    Uninit,
+    Ready(Box<GlesRenderer>),
+    Unavailable,
+}
+
+fn ensure_software_renderer(slot: &mut HeadlessCaptureRenderer) -> Option<&mut GlesRenderer> {
+    if matches!(slot, HeadlessCaptureRenderer::Uninit) {
+        *slot = if let Some(renderer) = software_renderer() {
+            HeadlessCaptureRenderer::Ready(Box::new(renderer))
+        } else {
+            crate::log_line("headless: no EGL device can host a capture renderer; captures and screenshots will fail");
+            HeadlessCaptureRenderer::Unavailable
+        };
+    }
+    match slot {
+        HeadlessCaptureRenderer::Ready(renderer) => Some(renderer),
+        HeadlessCaptureRenderer::Uninit | HeadlessCaptureRenderer::Unavailable => None,
+    }
 }
 
 /// Run `neodesk-comp` inside a nested desktop window (`winit` + OpenGL ES 2.0 `GlesRenderer`).

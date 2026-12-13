@@ -43,23 +43,29 @@ STAT_STIME = 14
 CLI_RUNS = 15
 WARMUP_RUNS = 3
 IPC_RUNS = 200
+RELOAD_RUNS = 40
+TIMER_JITTER_RUNS = 400
 IDLE_SAMPLE_S = 1.5
 
-# Production performance budgets (p50/p95 ceilings in ms, RSS in MiB, idle CPU in %).
+# Production performance budgets (p50/p95 ceilings in ms/us, RSS in MiB, idle CPU in %).
 BUDGETS: dict[str, float] = {
     "cli_version_p50_ms": 12.0,
     "cli_config_check_p50_ms": 18.0,
     "cli_compat_caps_p50_ms": 15.0,
     "cli_compat_recipes_p50_ms": 15.0,
+    "cli_compat_systems_p50_ms": 15.0,
+    "cli_compat_firmware_p50_ms": 15.0,
     "cli_theme_list_p50_ms": 18.0,
     "indexer_status_p50_ms": 20.0,
     "comp_startup_ms": 100.0,
     "comp_ipc_ping_p95_us": 250.0,
     "comp_ipc_workspace_switch_p95_us": 250.0,
     "comp_ipc_gamemode_toggle_p95_us": 250.0,
+    "comp_ipc_reload_config_p95_us": 5000.0,
     "comp_idle_cpu_pct": 0.5,
     "comp_peak_rss_mb": 32.0,
     "compat_pe_inspect_p50_ms": 15.0,
+    "compat_rom_inspect_p50_ms": 15.0,
     "installer_gui_cold_start_p50_ms": 95.0,
     "explorer_sort_10k_ms": 35.0,
 }
@@ -221,6 +227,7 @@ def _bench_compositor(comp_bin: Path, tmp_dir: Path) -> dict[str, object]:
         gm_samples = [
             _comp_ipc_call(control, {"cmd": "set_game_mode", "enabled": (i % 2) == 0}) for i in range(IPC_RUNS)
         ]
+        reload_samples = [_comp_ipc_call(control, {"cmd": "reload_config"}) for _ in range(RELOAD_RUNS)]
 
         cpu_before = _cpu_seconds(proc.pid)
         time.sleep(IDLE_SAMPLE_S)
@@ -242,21 +249,93 @@ def _bench_compositor(comp_bin: Path, tmp_dir: Path) -> dict[str, object]:
         "ping_us": _stats(ping_samples, US_PER_S, digits=1),
         "workspace_switch_us": _stats(ws_samples, US_PER_S, digits=1),
         "gamemode_toggle_us": _stats(gm_samples, US_PER_S, digits=1),
+        "reload_config_us": _stats(reload_samples, US_PER_S, digits=1),
         "idle_cpu_pct": idle_cpu_pct,
         "peak_rss_mb": peak_mb,
     }
 
 
 def _make_sample_pe(path: Path) -> None:
-    pe = bytearray(0x200)
+    pe = bytearray(0x600)
     pe[0:2] = b"MZ"
     pe[0x3C:0x40] = (0x80).to_bytes(4, "little")
     pe[0x80:0x84] = b"PE\x00\x00"
     pe[0x84:0x86] = (0x8664).to_bytes(2, "little")
+    pe[0x86:0x88] = (1).to_bytes(2, "little")
     pe[0x94:0x96] = (240).to_bytes(2, "little")
     pe[0x98:0x9A] = (0x020B).to_bytes(2, "little")
     pe[0x98 + 68 : 0x98 + 70] = (2).to_bytes(2, "little")
+    # Section header + realistic Inno Setup installer signature in overlay.
+    sec = 0x98 + 240
+    pe[sec : sec + 8] = b".text\x00\x00\x00"
+    pe[sec + 8 : sec + 12] = (0x200).to_bytes(4, "little")
+    pe[sec + 12 : sec + 16] = (0x1000).to_bytes(4, "little")
+    pe[sec + 16 : sec + 20] = (0x200).to_bytes(4, "little")
+    pe[sec + 20 : sec + 24] = (0x200).to_bytes(4, "little")
+    marker = b"Inno Setup Setup Data (6.2.0)"
+    pe[0x400 : 0x400 + len(marker)] = marker
     path.write_bytes(bytes(pe))
+
+
+def _make_sample_n64_rom(path: Path) -> None:
+    rom = bytearray(0x1000)
+    rom[0:4] = bytes([0x80, 0x37, 0x12, 0x40])  # N64 big-endian .z64 magic
+    title = b"NEODESK BENCHMARK   "
+    rom[0x20 : 0x20 + len(title)] = title
+    path.write_bytes(bytes(rom))
+
+
+def _read_text_opt(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _measure_timer_wakeup_jitter_us() -> dict[str, float]:
+    target_ns = 1_000_000
+    overshoots_s: list[float] = []
+    for _ in range(TIMER_JITTER_RUNS):
+        t0 = time.perf_counter_ns()
+        time.sleep(0.001)
+        elapsed_ns = time.perf_counter_ns() - t0
+        overshoots_s.append(max(0, elapsed_ns - target_ns) / 1_000_000_000.0)
+    return _stats(overshoots_s, US_PER_S, digits=1)
+
+
+def _live_desktop_rss_mb() -> dict[str, float]:
+    targets = {"neodesk-comp", "neodesk-bar", "neodesk-shell", "neodesk-indexer", "neodesk-explorer"}
+    rss: dict[str, float] = {}
+    proc_root = Path("/proc")
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        comm = _read_text_opt(entry / "comm")
+        if comm not in targets:
+            continue
+        status = _read_text_opt(entry / "status") or ""
+        for line in status.splitlines():
+            if line.startswith("VmRSS:"):
+                mb = round(int(line.split()[1]) / KIB_PER_MIB, 2)
+                rss[comm] = round(rss.get(comm, 0.0) + mb, 2)
+                break
+    return rss
+
+
+def _probe_gaming_stack() -> dict[str, object]:
+    max_map_raw = _read_text_opt(Path("/proc/sys/vm/max_map_count"))
+    return {
+        "ntsync_device": Path("/dev/ntsync").exists(),
+        "sched_ext_available": Path("/sys/kernel/sched_ext").exists(),
+        "sched_ext_state": _read_text_opt(Path("/sys/kernel/sched_ext/state")),
+        "sched_ext_ops": _read_text_opt(Path("/sys/kernel/sched_ext/root/ops")),
+        "scx_lavd_installed": Path("/usr/bin/scx_lavd").is_file(),
+        "gamescope_installed": Path("/usr/bin/gamescope").is_file(),
+        "mangohud_installed": Path("/usr/bin/mangohud").is_file(),
+        "vm_max_map_count": int(max_map_raw) if max_map_raw and max_map_raw.isdigit() else None,
+        "timer_wakeup_jitter_us": _measure_timer_wakeup_jitter_us(),
+        "live_desktop_rss_mb": _live_desktop_rss_mb(),
+    }
 
 
 def _resolve_binary(name: str, release_dir: Path) -> Path:
@@ -312,23 +391,30 @@ def check_budgets(results: dict[str, object]) -> list[str]:
         "cli_config_check_p50_ms": _number(_mapping(cli, "config_check_ms"), "p50"),
         "cli_compat_caps_p50_ms": _number(_mapping(cli, "compat_caps_ms"), "p50"),
         "cli_compat_recipes_p50_ms": _number(_mapping(cli, "compat_recipes_ms"), "p50"),
+        "cli_compat_systems_p50_ms": _number(_mapping(cli, "compat_systems_ms"), "p50"),
+        "cli_compat_firmware_p50_ms": _number(_mapping(cli, "compat_firmware_ms"), "p50"),
         "cli_theme_list_p50_ms": _number(_mapping(cli, "theme_list_ms"), "p50"),
         "indexer_status_p50_ms": _number(_mapping(indexer, "status_ms"), "p50"),
         "comp_startup_ms": _number(comp, "startup_ms"),
         "comp_ipc_ping_p95_us": _number(_mapping(comp, "ping_us"), "p95"),
         "comp_ipc_workspace_switch_p95_us": _number(_mapping(comp, "workspace_switch_us"), "p95"),
         "comp_ipc_gamemode_toggle_p95_us": _number(_mapping(comp, "gamemode_toggle_us"), "p95"),
+        "comp_ipc_reload_config_p95_us": _number(_mapping(comp, "reload_config_us"), "p95"),
         "comp_idle_cpu_pct": _number(comp, "idle_cpu_pct"),
         "comp_peak_rss_mb": _number(comp, "peak_rss_mb"),
         "compat_pe_inspect_p50_ms": _number(_mapping(compat, "pe_inspect_ms"), "p50"),
+        "compat_rom_inspect_p50_ms": _number(_mapping(compat, "rom_inspect_ms"), "p50"),
         "installer_gui_cold_start_p50_ms": _number(_mapping(installer, "plan_json_ms"), "p50"),
         "explorer_sort_10k_ms": _number(explorer, "sort_10k_ms"),
     }
-    return [
+    violations = [
         f"{metric}: {observed[metric]} > budget {limit}"
         for metric, limit in BUDGETS.items()
         if observed[metric] > limit
     ]
+    if observed["explorer_sort_10k_ms"] <= 0.0:
+        violations.append("explorer_sort_10k_ms: not measured (build neodesk-explorer --example sort_timing --release)")
+    return violations
 
 
 def main() -> int:
@@ -350,13 +436,18 @@ def main() -> int:
         tmp = Path(tmp_str)
         sample_pe = tmp / "Ableton_Live_12_Suite_Installer.exe"
         _make_sample_pe(sample_pe)
+        sample_rom = tmp / "Super_Mario_64.z64"
+        _make_sample_n64_rom(sample_rom)
 
         results: dict[str, object] = {
+            "provenance": provenance(),
             "cli": {
                 "version_ms": _time_command([str(neodesk), "--version"], CLI_RUNS),
                 "config_check_ms": _time_command([str(neodesk), "config", "check"], CLI_RUNS),
                 "compat_caps_ms": _time_command([str(neodesk), "compat", "--caps"], CLI_RUNS),
                 "compat_recipes_ms": _time_command([str(neodesk), "compat", "--recipes"], CLI_RUNS),
+                "compat_systems_ms": _time_command([str(neodesk), "compat", "--systems"], CLI_RUNS),
+                "compat_firmware_ms": _time_command([str(neodesk), "compat", "--firmware"], CLI_RUNS),
                 "theme_list_ms": _time_command([str(neodesk), "theme", "list"], CLI_RUNS),
             },
             "indexer": {
@@ -365,11 +456,13 @@ def main() -> int:
             "compositor": _bench_compositor(comp, tmp),
             "compat": {
                 "pe_inspect_ms": _time_command([str(neodesk), "compat", "--inspect", str(sample_pe)], CLI_RUNS),
+                "rom_inspect_ms": _time_command([str(neodesk), "compat", "--inspect", str(sample_rom)], CLI_RUNS),
             },
             "installer": {
                 "plan_json_ms": _time_command([str(installer), "--demo", "--plan-json"], CLI_RUNS),
             },
             "explorer": _bench_explorer_sort(args.release_dir),
+            "gaming_stack": _probe_gaming_stack(),
             "budgets": BUDGETS,
         }
 
