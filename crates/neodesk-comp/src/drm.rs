@@ -436,6 +436,9 @@ fn build_output_elements<'a>(
     let focused_id =
         state.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus()).map(|surface| surface.id());
     for window in state.space.elements().rev() {
+        if !state.window_belongs_to_output(window, &render_output) {
+            continue;
+        }
         let Some(win_loc) = state.space.element_location(window) else {
             continue;
         };

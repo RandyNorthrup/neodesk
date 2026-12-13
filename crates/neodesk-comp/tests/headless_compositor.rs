@@ -2681,3 +2681,81 @@ fn mirror_displays_resolves_root_chain_rejects_cycles_promotes_on_disable_and_re
     assert!(guard2.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn oversized_window_never_bleeds_onto_adjacent_monitor() -> TestResult {
+    use std::os::unix::fs::FileExt as _;
+
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-no-bleed";
+
+    let (mut guard, control_sock, _) = spawn_headless_with(
+        &runtime,
+        &config_home,
+        &state_home,
+        wayland_name,
+        "1",
+        &["--output", "400x300@1", "--output", "400x300@1"],
+    )?;
+    let socket_path = runtime.join(wayland_name);
+    let client = NeoDeskComp::new(&control_sock);
+
+    // Map a window on HEADLESS-1 (workspace 1) that ignores configure size and commits an 800x300 bright
+    // magenta buffer (spanning 400 px past the right edge of HEADLESS-1 into HEADLESS-2's coordinate space).
+    let stream = UnixStream::connect(&socket_path)?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _registry = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+
+    let surface = proto.compositor.as_ref().ok_or("missing wl_compositor")?.create_surface(&qh, ());
+    let xdg_surf = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.get_xdg_surface(&surface, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_app_id("org.neodesk.OversizedTest".to_owned());
+    toplevel.set_title("Oversized Client".to_owned());
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let (buf_w, buf_h) = (800_i32, 300_i32);
+    let magenta = [0xff_u8, 0x00, 0xff, 0xff]; // BGRX bright magenta
+    let mut buf_bytes = Vec::with_capacity(usize::try_from(buf_w * buf_h * 4)?);
+    for _ in 0..(buf_w * buf_h) {
+        buf_bytes.extend_from_slice(&magenta);
+    }
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::try_from(buf_bytes.len())?)?;
+    file.write_all_at(&buf_bytes, 0)?;
+    let pool = proto.shm.as_ref().ok_or("missing wl_shm")?.create_pool(
+        std::os::fd::AsFd::as_fd(&file),
+        i32::try_from(buf_bytes.len())?,
+        &qh,
+        (),
+    );
+    let buffer = pool.create_buffer(0, buf_w, buf_h, buf_w * 4, wl_shm::Format::Argb8888, &qh, ());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    queue.roundtrip(&mut proto)?;
+    let _ = frame_of(&client, "Oversized Client")?;
+    thread::sleep(Duration::from_millis(80));
+
+    let mon1 = screencopy_blocking(&socket_path, "HEADLESS-1", None, false)?;
+    let mon2 = screencopy_blocking(&socket_path, "HEADLESS-2", None, false)?;
+
+    let has_magenta = |shot: &ScreencopyResult| -> bool {
+        shot.pixels.as_chunks::<4>().0.iter().any(|px| px[0] > 240 && px[1] < 15 && px[2] > 240)
+    };
+    assert!(has_magenta(&mon1), "HEADLESS-1 should display its own workspace-1 window");
+    assert!(
+        !has_magenta(&mon2),
+        "HEADLESS-2 (workspace 2) must NEVER render a single pixel of HEADLESS-1's oversized window"
+    );
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

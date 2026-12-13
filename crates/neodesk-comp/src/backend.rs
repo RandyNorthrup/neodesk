@@ -605,7 +605,7 @@ pub(crate) fn surface_under(state: &NeoDeskComp, pos: Point<f64, Logical>) -> Op
             return Some(hit);
         }
     }
-    if let Some((window, loc)) = state.space.element_under(pos)
+    if let Some((window, loc)) = state.window_under_on_output(pos)
         && let Some((surf, surf_loc)) = window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
     {
         return Some((surf, (loc + surf_loc).to_f64()));

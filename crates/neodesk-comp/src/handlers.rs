@@ -656,7 +656,7 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
             return;
         }
     }
-    let hit = state.space.element_under(pos).map(|(w, _)| w.clone());
+    let hit = state.window_under_on_output(pos).map(|(w, _)| w);
     if let Some(window) = hit
         && let Some(addr) = state.windows.iter().find(|m| m.window == window).map(|m| m.address.clone())
     {

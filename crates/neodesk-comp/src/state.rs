@@ -2165,6 +2165,48 @@ impl NeoDeskComp {
         self.workspace_area(&self.active_workspace)
     }
 
+    /// Whether `window` is allowed to render or receive pointer input on `output`.
+    ///
+    /// A managed window belongs strictly to the single monitor showing its workspace — so an oversized
+    /// client that ignores its tiled configure width can NEVER spill across onto an adjacent monitor.
+    /// Only a window currently in an interactive `GrabMode::Move` drag is allowed to cross monitors
+    /// until dropped.
+    #[must_use]
+    pub fn window_belongs_to_output(&self, window: &Window, output: &Output) -> bool {
+        let Some(managed) = self.windows.iter().find(|m| m.window == *window) else {
+            return true;
+        };
+        if managed.minimised {
+            return false;
+        }
+        if self.active_grab.as_ref().is_some_and(|g| g.mode == GrabMode::Move && g.address == managed.address) {
+            return true;
+        }
+        self.output_workspaces.get(&output.name()).is_some_and(|shown| *shown == managed.workspace)
+    }
+
+    /// Topmost managed window under global logical point `pos` belonging to the monitor at `pos`.
+    ///
+    /// Prevents an oversized window on monitor A from intercepting clicks or focus on monitor B.
+    #[must_use]
+    pub fn window_under_on_output(&self, pos: Point<f64, Logical>) -> Option<(Window, Point<i32, Logical>)> {
+        let output = self.output_at(pos);
+        for window in self.space.elements().rev() {
+            if let Some(ref out) = output
+                && !self.window_belongs_to_output(window, out)
+            {
+                continue;
+            }
+            let Some(win_loc) = self.space.element_location(window) else {
+                continue;
+            };
+            if window.surface_under(pos - win_loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL).is_some() {
+                return Some((window.clone(), win_loc));
+            }
+        }
+        None
+    }
+
     /// Tile the windows of every workspace a monitor shows inside that monitor's usable area.
     pub fn relayout_workspace(&mut self) {
         let shown: Vec<(Output, String)> = self
@@ -2223,6 +2265,7 @@ impl NeoDeskComp {
             if let Some(toplevel) = managed.window.toplevel() {
                 toplevel.with_pending_state(|state| {
                     state.size = Some(rect.size);
+                    state.bounds = Some(rect.size);
                     for edge in TILED_STATES {
                         if tiled_state {
                             state.states.set(edge);
@@ -2232,6 +2275,8 @@ impl NeoDeskComp {
                     }
                 });
                 toplevel.send_pending_configure();
+            } else if let Some(x11) = managed.window.x11_surface() {
+                let _ = x11.configure(rect);
             }
         }
         self.needs_redraw = true;
