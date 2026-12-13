@@ -3,7 +3,7 @@ pkgname=neodesk
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
 # Pure native Rust + GTK 4 full desktop environment: zero Python GTK runtime dependencies.
@@ -13,7 +13,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
          'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
-         'xorg-xwayland' 'wine' 'wine-mono' 'wine-gecko' 'winetricks' 'cabextract' '7zip' 'unzip' 'xdg-utils'
+         'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'xdg-utils'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth'
          'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
@@ -25,6 +25,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
          'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
          'libretro-mame' 'libretro-scummvm')
+depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')

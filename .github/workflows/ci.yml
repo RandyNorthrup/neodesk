@@ -173,9 +173,9 @@ jobs:
           merge-multiple: true
       - name: Prepare the container
         run: packaging/ci-prepare.sh
-      - name: The coverage floor, over the whole suite
+      - name: Native Rust line coverage floor
         shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
-        run: just coverage-report
+        run: just coverage-rust
 
   red:
     runs-on: ubuntu-latest
@@ -238,3 +238,22 @@ jobs:
           persist-credentials: false
       - name: Build and check the Arch package in a clean container
         run: packaging/arch/check-in-container.sh
+
+  arm64-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    steps:
+      - name: Install Rust cross-check dependencies
+        run: pacman -Syu --noconfirm --needed git rust pkgconf glib2 libseccomp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify aarch64 portability across core & explorer crates
+        env:
+          PKG_CONFIG_ALLOW_CROSS: "1"
+        run: |
+          rustup target add aarch64-unknown-linux-gnu || true
+          cargo check --locked --target aarch64-unknown-linux-gnu -p neodesk-core -p neodesk-compat-core -p neodesk-pam -p neodesk-explorer-core

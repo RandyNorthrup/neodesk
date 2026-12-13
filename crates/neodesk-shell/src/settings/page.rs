@@ -58,6 +58,8 @@ struct Inner {
     widgets: RefCell<HashMap<ControlId, Widget>>,
     /// The sliders' rows, shown or hidden by what each reads ([`Value::Hidden`]).
     slider_rows: RefCell<HashMap<ControlId, gtk::Box>>,
+    /// Rows with wide controls (text entries, dropdowns, sliders, meters) that stack vertically on compact sheets.
+    stackable_rows: RefCell<Vec<gtk::Box>>,
     /// Row title labels that wrap only on compact portrait/zoomed sheets (keeping desktop measurement exact).
     row_labels: RefCell<Vec<gtk::Label>>,
     /// Row description labels whose `width_chars` shrinks only on compact sheets.
@@ -98,6 +100,7 @@ impl Page {
                 send,
                 widgets: RefCell::new(HashMap::new()),
                 slider_rows: RefCell::new(HashMap::new()),
+                stackable_rows: RefCell::new(Vec::new()),
                 row_labels: RefCell::new(Vec::new()),
                 detail_labels: RefCell::new(Vec::new()),
                 entries: RefCell::new(Vec::new()),
@@ -143,10 +146,21 @@ impl Page {
         for label in self.inner.detail_labels.borrow().iter() {
             label.set_width_chars(width_chars);
         }
+        for row in self.inner.stackable_rows.borrow().iter() {
+            row.set_orientation(if compact { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal });
+            row.set_spacing(if compact { 6 } else { ROW_SPACING });
+        }
         for widget in self.inner.widgets.borrow().values() {
             match widget {
                 Widget::Slider { scale, .. } => scale.set_size_request(width, -1),
                 Widget::Meter { bar, .. } => bar.set_size_request(width, -1),
+                Widget::Text { entry } => {
+                    entry.set_width_chars(if compact { 12 } else { TEXT_WIDTH_CHARS });
+                    entry.set_hexpand(compact);
+                }
+                Widget::Choice { menu, .. } => {
+                    menu.set_hexpand(compact);
+                }
                 _ => {}
             }
         }
@@ -347,8 +361,17 @@ impl Page {
         // A live list (networks, devices, apps) can be taller than the window: its label goes above it, where it
         // stays in view, and the list takes the full width.
         let row = gtk::Box::new(gtk::Orientation::Horizontal, ROW_SPACING);
-        if matches!(control.kind, Kind::Rows { .. }) {
+        let compact = self.inner.compact.get();
+        let stackable =
+            matches!(control.kind, Kind::Text { .. } | Kind::Choice | Kind::Slider { .. } | Kind::Meter { .. });
+        if matches!(control.kind, Kind::Rows { .. }) || (stackable && compact) {
             row.set_orientation(gtk::Orientation::Vertical);
+            if stackable {
+                row.set_spacing(6);
+            }
+        }
+        if stackable {
+            self.inner.stackable_rows.borrow_mut().push(row.clone());
         }
         row.add_css_class("settings-row");
         let text = gtk::Box::builder()
@@ -356,7 +379,6 @@ impl Page {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        let compact = self.inner.compact.get();
         let width_chars = if compact { 1 } else { -1 };
         let title = gtk::Label::builder()
             .label(control.label.as_str())
@@ -405,7 +427,8 @@ impl Page {
                 (switch.clone().upcast(), Widget::Toggle { switch, updating })
             }
             Kind::Choice => {
-                let menu = gtk::DropDown::builder().valign(gtk::Align::Center).build();
+                let menu =
+                    gtk::DropDown::builder().valign(gtk::Align::Center).hexpand(self.inner.compact.get()).build();
                 // A long option (a date format, a time zone) widened the whole sheet, and with it every page: the
                 // menu shows the chosen option ending in "…" when it does not fit, and its list shows every option
                 // whole.
@@ -441,17 +464,7 @@ impl Page {
                 });
                 (scale.clone().upcast(), Widget::Slider { scale, updating })
             }
-            Kind::Text { placeholder } => {
-                let entry = gtk::Entry::builder()
-                    .placeholder_text(placeholder.as_str())
-                    .valign(gtk::Align::Center)
-                    .width_chars(TEXT_WIDTH_CHARS)
-                    .build();
-                let page = self.clone();
-                entry.connect_activate(move |entry| page.set(id, Input::Text(entry.text().to_string())));
-                self.inner.entries.borrow_mut().push((id, entry.clone()));
-                (entry.clone().upcast(), Widget::Text { entry })
-            }
+            Kind::Text { placeholder } => self.text_widget(id, placeholder),
             Kind::Items { reorderable, .. } => {
                 let holder = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 (holder.clone().upcast(), Widget::Items { holder, reorderable: *reorderable })
@@ -493,6 +506,20 @@ impl Page {
         };
         self.inner.widgets.borrow_mut().insert(id, state);
         widget
+    }
+
+    fn text_widget(&self, id: ControlId, placeholder: &str) -> (gtk::Widget, Widget) {
+        let compact = self.inner.compact.get();
+        let entry = gtk::Entry::builder()
+            .placeholder_text(placeholder)
+            .valign(gtk::Align::Center)
+            .width_chars(if compact { 12 } else { TEXT_WIDTH_CHARS })
+            .hexpand(compact)
+            .build();
+        let page = self.clone();
+        entry.connect_activate(move |entry| page.set(id, Input::Text(entry.text().to_string())));
+        self.inner.entries.borrow_mut().push((id, entry.clone()));
+        (entry.clone().upcast(), Widget::Text { entry })
     }
 
     /// The user changed control `id` to `input` (the Python `_apply`: set, show its outcome, refresh).
