@@ -15,4 +15,5 @@ def write_config(path: Path, values: dict[tuple[str, str], object]) -> None:
     grouped: dict[str, dict[str, object]] = {}
     for (section, key), value in values.items():
         grouped.setdefault(section, {})[key] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(tomli_w.dumps(grouped).encode())

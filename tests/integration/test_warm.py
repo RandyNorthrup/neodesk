@@ -8,7 +8,6 @@ Every request and reply here is the one the Python host gave.
 
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -110,8 +109,8 @@ def test_theme_requests_restyle_or_are_rejected(warm_host: tuple[Session, Path])
 def test_launcher_command_toggles_through_the_host(warm_host: tuple[Session, Path], tmp_path: Path) -> None:
     session, _sock = warm_host
     env = session.env | {"HOME": str(tmp_path / "home")}
-    first = subprocess.run(
-        [sys.executable, "-m", "neodesk", "launcher", "calc"],
+    first = subprocess.run(  # noqa: S603
+        [str(NATIVE_COMMAND), "launcher", "calc"],
         env=env,
         capture_output=True,
         text=True,
@@ -119,8 +118,8 @@ def test_launcher_command_toggles_through_the_host(warm_host: tuple[Session, Pat
         check=False,
     )
     assert first.returncode == 0, first.stderr
-    second = subprocess.run(
-        [sys.executable, "-m", "neodesk", "launcher"], env=env, capture_output=True, text=True, timeout=20, check=False
+    second = subprocess.run(  # noqa: S603
+        [str(NATIVE_COMMAND), "launcher"], env=env, capture_output=True, text=True, timeout=20, check=False
     )
     assert second.returncode == 0, second.stderr
     sock = session.runtime_dir / "neodesk-warm.sock"
@@ -132,8 +131,8 @@ def test_power_menu_command_toggles_through_the_host(warm_host: tuple[Session, P
     session, sock = warm_host
     env = session.env | {"HOME": str(tmp_path / "home")}
     for _press in range(2):
-        proc = subprocess.run(
-            [sys.executable, "-m", "neodesk", "power-menu"],
+        proc = subprocess.run(  # noqa: S603
+            [str(NATIVE_COMMAND), "power-menu"],
             env=env,
             capture_output=True,
             text=True,
@@ -149,8 +148,8 @@ def test_launcher_without_host_reports_not_running(tmp_path: Path) -> None:
     runtime = tmp_path / "r"
     runtime.mkdir()
     env = dict(os.environ) | {"HOME": str(tmp_path / "home"), "XDG_RUNTIME_DIR": str(runtime)}
-    proc = subprocess.run(
-        [sys.executable, "-m", "neodesk", "launcher"], env=env, capture_output=True, text=True, timeout=20, check=False
+    proc = subprocess.run(  # noqa: S603
+        [str(NATIVE_COMMAND), "launcher"], env=env, capture_output=True, text=True, timeout=20, check=False
     )
     assert proc.returncode == 3
     assert "not running" in proc.stderr

@@ -18,3 +18,4 @@ packaging/arch/src/
 .claude/
 target/
 coverage-data/
+*.profraw

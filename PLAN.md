@@ -156,11 +156,6 @@ rule has no reason below.
 <!-- suppressions:start -->
 | Rule | Count | Why it is allowed | Where |
 |---|---|---|---|
-| `FBT003` | 20 | a boolean passed positionally to a GTK/GIO API that only takes it that way | `config.py` |
-| `E402` | 19 | imports after gi.require_version(), which must run first | `desktop_entries.py`, `launching.py`, `osd/audio.py`, `osd/backlight.py` and 5 more |
-| `PLC0415` | 10 | a deliberately late import that keeps a command or module light (GTK not loaded for CLI use) | `cli.py` |
-| `S603` | 6 | subprocess with a fixed program and separate arguments, never a shell | `cli.py`, `compositor/hyprland.py`, `helper/client.py`, `helper/main.py` and 1 more |
-| `N818` | 1 | an exception named for its outcome (Refused) | `helper/main.py` |
 <!-- suppressions:end -->
 
 ## Security gates

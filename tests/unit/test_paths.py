@@ -9,7 +9,7 @@ import pytest
 
 from tests.neodesk import paths
 
-SRC = Path(__file__).resolve().parents[2] / "src" / "neodesk"
+CRATES = Path(__file__).resolve().parents[2] / "crates"
 
 
 def test_defaults_follow_the_xdg_spec() -> None:
@@ -39,11 +39,11 @@ def test_home_must_be_absolute() -> None:
 
 
 def test_package_contains_no_literal_home_paths() -> None:
-    sources = sorted(SRC.rglob("*.py"))
-    assert sources, "the scan must look at real files"
-    # Hard-coded home folders and ad-hoc ~ expansion; "~/..." placeholder hints shown to the user are fine.
-    pattern = re.compile(r"""["']/home/\w|expanduser\(""")
-    offenders = [str(p) for p in sources if pattern.search(p.read_text(encoding="utf-8"))]
+    sources = sorted(p for p in CRATES.glob("*/src/**/*.rs"))
+    assert sources, "the scan must look at real Rust source files"
+    # Hard-coded home folders in production code (inline `#[cfg(test)]` modules may use synthetic `/home/u` fixtures).
+    pattern = re.compile(r"""["']/home/\w""")
+    offenders = [str(p) for p in sources if pattern.search(p.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0])]
     assert offenders == []
 
 

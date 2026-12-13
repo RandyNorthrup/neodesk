@@ -1,19 +1,14 @@
-"""The native `neodesk` command answers exactly as the Python command does (crates/neodesk).
-
-Both run on the same inputs, and their output, messages and exit codes must be the same; the requests the native
-command sends must be the ones the Python command sends (with the key press's start time, which both add).
-"""
+"""The native `neodesk` command contract: CLI subcommands, exit codes, IPC frames, indexer, and bar (crates/neodesk)."""
 
 import os
 import re
 import subprocess
-import sys
 import threading
 from pathlib import Path
 
 import pytest
 
-from tests.integration.indexer_scenario import CARGO, ROOT, Service, native_dir
+from tests.integration.indexer_scenario import CARGO, Service, native_dir
 from tests.neodesk import ipc, paths
 from tests.neodesk.config_write import write_config
 
@@ -24,21 +19,6 @@ SCAN_TIME = re.compile(r"'last_scan_s': [0-9.e-]+")
 @pytest.fixture(scope="module")
 def native() -> Path:
     return native_dir() / "neodesk"
-
-
-def both(native: Path, args: list[str], env: dict[str, str]) -> tuple[subprocess.CompletedProcess[str], ...]:
-    python = [sys.executable, "-m", "neodesk"]
-    environment = os.environ | env | {"PYTHONPATH": str(ROOT / "src")}
-    return tuple(
-        subprocess.run([*command, *args], env=environment, capture_output=True, text=True, timeout=60, check=False)  # noqa: S603
-        for command in ([str(native)], python)
-    )
-
-
-def same(native: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    ours, reference = both(native, args, env)
-    assert (ours.returncode, ours.stdout, ours.stderr) == (reference.returncode, reference.stdout, reference.stderr)
-    return ours
 
 
 def environment(xdg: paths.XdgDirs) -> dict[str, str]:
@@ -52,18 +32,39 @@ def environment(xdg: paths.XdgDirs) -> dict[str, str]:
     }
 
 
-def test_version_and_config_commands_match(native: Path, xdg_env: paths.XdgDirs) -> None:
-    env = environment(xdg_env)
-    same(native, ["--version"], env)
-    same(native, ["config", "path"], env)
-    assert same(native, ["config", "show"], env).stdout.startswith("appearance.theme = 'rose-gold'\n")
-    same(native, ["config", "check"], env)
-    xdg_env.config_file.write_text("[dock]\nmagnification = 3\n", encoding="utf-8")
-    assert (
-        "dock.magnification: expected a value from 1.0 to 2.0, got 3" in same(native, ["config", "check"], env).stderr
+def run_native(native: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    environment_vars = os.environ | env | {"PYTHONPATH": ""}
+    return subprocess.run(  # noqa: S603
+        [str(native), *args], env=environment_vars, capture_output=True, text=True, timeout=60, check=False
     )
+
+
+def test_version_and_config_commands(native: Path, xdg_env: paths.XdgDirs) -> None:
+    env = environment(xdg_env)
+    version = run_native(native, ["--version"], env)
+    assert (version.returncode, version.stderr) == (0, "")
+    assert version.stdout.startswith("neodesk ")
+
+    config_path = run_native(native, ["config", "path"], env)
+    assert (config_path.returncode, config_path.stdout, config_path.stderr) == (0, f"{xdg_env.config_file}\n", "")
+
+    shown = run_native(native, ["config", "show"], env)
+    assert shown.returncode == 0
+    assert shown.stdout.startswith("appearance.theme = 'rose-gold'\n")
+
+    checked = run_native(native, ["config", "check"], env)
+    assert (checked.returncode, checked.stdout, checked.stderr) == (0, "", "")
+
+    xdg_env.config_file.parent.mkdir(parents=True, exist_ok=True)
+    xdg_env.config_file.write_text("[dock]\nmagnification = 3\n", encoding="utf-8")
+    bad = run_native(native, ["config", "check"], env)
+    assert bad.returncode == 1
+    assert "dock.magnification: expected a value from 1.0 to 2.0, got 3" in bad.stderr
+
     xdg_env.config_file.write_text("[nope]\n", encoding="utf-8")
-    same(native, ["config", "show"], env)
+    unknown_section = run_native(native, ["config", "show"], env)
+    assert unknown_section.returncode == 1
+    assert "unknown section" in unknown_section.stderr
 
 
 def test_a_blur_below_the_minimum_is_read_as_it_but_does_not_check_out(native: Path, xdg_env: paths.XdgDirs) -> None:
@@ -72,10 +73,10 @@ def test_a_blur_below_the_minimum_is_read_as_it_but_does_not_check_out(native: P
     xdg_env.config_file.parent.mkdir(parents=True, exist_ok=True)
     xdg_env.config_file.write_text("[appearance]\nglass_blur = 0\n", encoding="utf-8")
     where = f"{xdg_env.config_file}:2: appearance.glass_blur"
-    checked = same(native, ["config", "check"], env)
+    checked = run_native(native, ["config", "check"], env)
     assert checked.returncode == 1
     assert checked.stderr == f"neodesk: {where}: expected a value from {10} to 48, got 0\n"
-    shown = same(native, ["config", "show"], env)
+    shown = run_native(native, ["config", "show"], env)
     assert shown.returncode == 0
     assert f"appearance.glass_blur = {10}\n" in shown.stdout
     assert shown.stderr == f"{where}: 0 is below the minimum; {10} is used\n"
@@ -84,27 +85,33 @@ def test_a_blur_below_the_minimum_is_read_as_it_but_does_not_check_out(native: P
 def test_without_a_host_the_messages_and_codes_match(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
     for args in (["ping"], ["stats"], ["dock", "toggle"], ["launcher", "calc"], ["apps"], ["power-menu"]):
-        same(native, args, env)
+        res = run_native(native, args, env)
+        assert res.returncode == 3, (args, res.returncode, res.stderr)
+        assert "not running" in res.stderr, (args, res.stderr)
 
 
 def test_help_is_served_natively_without_python(native: Path, xdg_env: paths.XdgDirs) -> None:
-    env = os.environ | environment(xdg_env) | {"PYTHONPATH": ""}
-    top = subprocess.run([str(native), "--help"], env=env, capture_output=True, text=True, timeout=30, check=False)  # noqa: S603
+    env = environment(xdg_env)
+    top = run_native(native, ["--help"], env)
     assert top.returncode == 0
     assert "NeoDesk" in top.stdout
     for cmd in ("store", "explorer", "notes", "calculator", "setup", "snap", "indexer"):
         assert cmd in top.stdout
-        sub = subprocess.run(  # noqa: S603
-            [str(native), cmd, "--help"], env=env, capture_output=True, text=True, timeout=30, check=False
-        )
+        sub = run_native(native, [cmd, "--help"], env)
         assert sub.returncode == 0
         assert f"neodesk {cmd}" in sub.stdout
 
 
-def test_what_is_not_native_is_handed_to_the_python_command(native: Path, xdg_env: paths.XdgDirs) -> None:
+def test_invalid_arguments_are_rejected_and_theme_list_runs_natively(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
-    for args in (["dock", "fly"], ["osd", "eject"], ["theme", "list"], ["switcher", "--view", "wall"]):
-        same(native, args, env)
+    themes = run_native(native, ["theme", "list"], env)
+    assert themes.returncode == 0
+    assert "rose-gold" in themes.stdout
+    assert "slate" in themes.stdout
+    for args in (["dock", "fly"], ["osd", "eject"], ["switcher", "--view", "wall"]):
+        bad = run_native(native, args, env)
+        assert bad.returncode == 2, (args, bad.returncode, bad.stderr)
+        assert "unrecognized command or arguments" in bad.stderr
 
 
 def serve(socket: Path, count: int) -> tuple[threading.Thread, list[ipc.Request]]:
@@ -128,67 +135,55 @@ def serve(socket: Path, count: int) -> tuple[threading.Thread, list[ipc.Request]
 
 
 @pytest.mark.parametrize(
-    "args",
+    ("args", "expected_cmd", "expected_args"),
     [
-        ["dock", "toggle"],
-        ["dock", "wake"],
-        ["apps"],
-        ["power-menu"],
-        ["settings"],
-        ["settings", "network"],
-        ["launcher"],
-        ["launcher", "open", "the", "pod", "bay"],
-        ["switcher"],
-        ["switcher", "--view", "list", "--preview", "2.5"],
-        ["osd", "volume-up"],
+        (["dock", "toggle"], "dock", {"action": "toggle"}),
+        (["dock", "wake"], "dock", {"action": "wake"}),
+        (["apps"], "all-apps", {}),
+        (["power-menu"], "power-menu", {}),
+        (["settings"], "settings", {"page": ""}),
+        (["settings", "network"], "settings", {"page": "network"}),
+        (["launcher"], "launcher", {"query": ""}),
+        (["launcher", "open", "the", "pod", "bay"], "launcher", {"query": "open the pod bay"}),
+        (["switcher"], "switcher", {"view": ""}),
+        (["switcher", "--view", "list", "--preview", "2.5"], "switcher", {"view": "list", "preview": 2.5}),
+        (["osd", "volume-up"], "osd", {"action": "volume-up"}),
     ],
 )
-def test_each_keys_request_is_the_python_commands(native: Path, xdg_env: paths.XdgDirs, args: list[str]) -> None:
+def test_each_keys_request_reaches_the_warm_socket(
+    native: Path,
+    xdg_env: paths.XdgDirs,
+    args: list[str],
+    expected_cmd: str,
+    expected_args: dict[str, object],
+) -> None:
     env = environment(xdg_env)
     assert xdg_env.runtime_dir is not None
     socket = xdg_env.socket(ipc.WARM_SOCKET)
-    requests = []
-    for command in ([str(native)], [sys.executable, "-m", "neodesk"]):
-        thread, seen = serve(socket, 1)
-        done = subprocess.run(  # noqa: S603
-            [*command, *args],
-            env=os.environ | env | {"PYTHONPATH": str(ROOT / "src")},
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        thread.join(5)
-        assert done.returncode == 0, done.stderr
-        assert len(seen) == 1
-        requests.append(seen[0])
-    ours, reference = requests
-    assert ours.cmd == reference.cmd
-    started_ours, started_reference = ours.args.pop("started"), reference.args.pop("started")
-    assert isinstance(started_ours, float)
-    assert isinstance(started_reference, float)
-    assert ours.args == reference.args
+    thread, seen = serve(socket, 1)
+    done = run_native(native, args, env)
+    thread.join(5)
+    assert done.returncode == 0, done.stderr
+    assert len(seen) == 1
+    req = seen[0]
+    assert req.cmd == expected_cmd
+    started = req.args.pop("started")
+    assert isinstance(started, float)
+    assert req.args == expected_args
 
 
-def run_native(native: Path, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    environment = os.environ | env | {"PYTHONPATH": str(ROOT / "src")}
-    return subprocess.run(  # noqa: S603
-        [str(native), *args], env=environment, capture_output=True, text=True, timeout=60, check=False
-    )
-
-
-def test_the_indexer_commands_match_without_a_service(native: Path, xdg_env: paths.XdgDirs) -> None:
+def test_the_indexer_commands_without_a_service(native: Path, xdg_env: paths.XdgDirs) -> None:
     env = environment(xdg_env)
-    assert same(native, ["indexer", "status"], env).returncode == 3
-    same(native, ["indexer", "rebuild"], env)
+    assert run_native(native, ["indexer", "status"], env).returncode == 3
+    assert run_native(native, ["indexer", "rebuild"], env).returncode == 3
     missing = run_native(native, ["indexer", "search", "tax"], env)
     assert (missing.returncode, missing.stderr) == (3, "neodesk: the file index is missing\n")
     assert run_native(native, ["indexer", "search"], env).returncode == 0, "no words: nothing to look for"
     for args in (["indexer"], ["indexer", "nope"], ["indexer", "search", "-x"]):
-        same(native, args, env)
+        assert run_native(native, args, env).returncode == 2
 
 
-def test_the_indexer_commands_match_with_a_service(native: Path, xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
+def test_the_indexer_commands_with_a_service(native: Path, xdg_env: paths.XdgDirs, tmp_path: Path) -> None:
     env = environment(xdg_env)
     for rel in ("Documents/tax-return-2026.pdf", "Documents/old tax/notes.txt", "Taxes", "Résumé tax.odt"):
         path = xdg_env.home / rel
@@ -204,25 +199,28 @@ def test_the_indexer_commands_match_with_a_service(native: Path, xdg_env: paths.
         narrowed = run_native(native, ["indexer", "search", "TAX", "old"], env)
         assert narrowed.returncode == 0
         assert narrowed.stdout.count("\n") == 1, narrowed.stdout
-        ours, reference = both(native, ["indexer", "status"], env)
-        assert (ours.returncode, ours.stderr) == (reference.returncode, reference.stderr) == (0, "")
-        assert SCAN_TIME.sub("", ours.stdout) == SCAN_TIME.sub("", reference.stdout)
-        assert ours.stdout.startswith("{'files': 3, 'folders': 3, 'watched': 4, 'last_scan_s': ")
-        assert same(native, ["indexer", "rebuild"], env).stdout == "rebuilding\n"
+        status = run_native(native, ["indexer", "status"], env)
+        assert (status.returncode, status.stderr) == (0, "")
+        assert SCAN_TIME.search(status.stdout)
+        assert status.stdout.startswith("{'files': 3, 'folders': 3, 'watched': 4, 'last_scan_s': ")
+        rebuild = run_native(native, ["indexer", "rebuild"], env)
+        assert (rebuild.returncode, rebuild.stdout) == (0, "rebuilding\n")
         write_config(xdg_env.config_file, {})
         xdg_env.config_file.write_text("[search]\nindexed_folders = ['Music']\n", encoding="utf-8")
-        refused = same(native, ["indexer", "rebuild"], env)
+        refused = run_native(native, ["indexer", "rebuild"], env)
         assert (refused.returncode, refused.stderr) == (
             1,
             "neodesk: rebuild: folder 'Music' must be absolute or start with ~\n",
         )
 
 
-def test_the_bar_says_the_same_before_it_starts(native: Path, xdg_env: paths.XdgDirs) -> None:
-    """`neodesk bar` runs the native bar (neodesk-bar), which refuses to start just as the Python bar does."""
-    env = environment(xdg_env) | {"WAYLAND_DISPLAY": "nowhere"}  # neither may reach a display: both stop before
+def test_the_bar_validates_config_before_starting(native: Path, xdg_env: paths.XdgDirs) -> None:
+    """`neodesk bar` runs the native bar (neodesk-bar), which honours bar.enabled and rejects bad config."""
+    env = environment(xdg_env) | {"WAYLAND_DISPLAY": "nowhere"}
     xdg_env.config_file.parent.mkdir(parents=True, exist_ok=True)
     xdg_env.config_file.write_text("[bar]\nenabled = false\n", encoding="utf-8")
-    assert "the bar is off" in same(native, ["bar"], env).stdout
+    disabled = run_native(native, ["bar"], env)
+    assert disabled.returncode == 0
+    assert "the bar is off" in disabled.stdout
     xdg_env.config_file.write_text("[bar]\nenabled = 'yes'\n", encoding="utf-8")
-    assert same(native, ["bar"], env).returncode != 0
+    assert run_native(native, ["bar"], env).returncode != 0
