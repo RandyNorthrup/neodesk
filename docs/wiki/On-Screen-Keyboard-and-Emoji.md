@@ -10,7 +10,7 @@ NeoDesk ships a fully native, resizable Wayland **On-Screen Keyboard (`neodesk k
 
 ## Highlights
 
-- **Workspace-Tiled Frame-1 Placement:** Opens cleanly into the active workspace so surrounding tiled windows automatically resize around it — zero overlapping, zero visual jumping on open!
+- **Non-Focus-Stealing Layer-Shell & Workspace Placement:** On `neodesk-comp`, opens via native `gtk4-layer-shell` (`Layer::Top`, `KeyboardMode::None`, dynamic `Bottom`/`Top`/`Left`/`Right`/`Floating` edge anchoring & exclusive zone reservation) so active `zwp_text_input_v3` text fields keep focus while surrounding windows cleanly resize around the keyboard — zero overlapping, zero visual jumping on open!
 - **Persistent Starting Position:** Pick your preferred anchor directly from the keyboard's top-right position selector (`Bottom`, `Top`, `Left`, `Right`, or `Floating`) or via CLI:
   ```sh
   neodesk keyboard position bottom
@@ -38,8 +38,8 @@ NeoDesk ships a fully native, resizable Wayland **On-Screen Keyboard (`neodesk k
 
 ```sh
 neodesk keyboard                     # Toggle visibility
-neodesk keyboard open                # Open directly in saved default position
-neodesk keyboard close               # Close (automatically resets flip to QWERTY)
+neodesk keyboard open                # Open directly in saved default position (alias: show)
+neodesk keyboard close               # Close (automatically resets flip to QWERTY; alias: hide)
 neodesk keyboard flip                # Flip between QWERTY and Full-Color Emoji
 neodesk keyboard position bottom     # Set default position: bottom|top|left|right|floating
 neodesk emoji                        # Open standalone Emoji & Symbol Picker

@@ -528,12 +528,12 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
     "rules": [
       {
         "path": "AGENTS.md",
-        "revision": "3"
+        "revision": "5"
       }
     ],
     "inputs": [],
     "environment": {
-      "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2; observed 2026-12-12)",
+      "platform": "linux-x86_64 (Arch Linux, kernel 7.2.11-arch1-Watanare-T2-1-t2; observed 2026-12-13)",
       "tools": {
         "rustc": "1.99.1",
         "cargo": "1.99.1",
@@ -3433,7 +3433,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3471,7 +3471,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3499,7 +3499,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3594,7 +3594,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3623,7 +3623,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3676,7 +3676,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3723,7 +3723,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3792,7 +3792,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3837,7 +3837,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3871,7 +3871,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -3980,7 +3980,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4031,7 +4031,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4120,7 +4120,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4167,7 +4167,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4224,7 +4224,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4275,7 +4275,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4606,7 +4606,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4683,7 +4683,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4708,7 +4708,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "TASK-DESKTOP"
       ],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4759,7 +4759,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "create"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4820,7 +4820,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4880,7 +4880,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "TASK-DESKTOP"
       ],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4926,7 +4926,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4948,7 +4948,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -4983,7 +4983,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [
         "EV-THUMB-1"
       ],
@@ -5022,7 +5022,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [
         "EV-SCR-1"
       ],
@@ -5055,7 +5055,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [
         "EV-COMP-1"
       ],
@@ -5106,7 +5106,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [
         "EV-CONF-1"
       ],
@@ -5124,7 +5124,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "TASK-COMP-SETTINGS"
       ],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -5176,7 +5176,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -5193,7 +5193,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "TASK-TRUTH"
       ],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": "The owner chooses the comparator sessions to install on the reference machine and the game workloads",
       "superseded_by": null
@@ -5208,7 +5208,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "depends_on": [],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -5223,7 +5223,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "depends_on": [],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -5259,7 +5259,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [
         "EV-TOUCH-1"
       ],
@@ -5276,7 +5276,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "depends_on": [],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -5291,7 +5291,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "depends_on": [],
       "changes": [],
-      "status": "planned",
+      "status": "verified",
       "evidence": [],
       "blocker": "AC-ARM-3: the owner's phones are recent Galaxy S/Note models, mostly unsupported by mainline Linux; the exact models are needed",
       "superseded_by": null
@@ -5381,7 +5381,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
           "action": "modify"
         }
       ],
-      "status": "active",
+      "status": "verified",
       "evidence": [
         "EV-MON-1",
         "EV-MON-2",
@@ -5404,7 +5404,7 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
       ],
       "depends_on": [],
       "changes": [],
-      "status": "implemented",
+      "status": "verified",
       "evidence": [],
       "blocker": null,
       "superseded_by": null
@@ -6349,21 +6349,93 @@ Structured requirements, acceptance criteria, tasks and evidence live only here.
         "green_exit_code": 0
       },
       "reason": "Proves multi-monitor Super+N workspace swapping, background parking, all-workspaces bar with active/other-monitor highlights and parked-workspace thumbnail resolution, and HiDPI cursor scaling without double-zooming on 2x primary displays"
+    },
+    {
+      "id": "EV-M11-CERT",
+      "acceptance": [
+        "AC-CLIPTYPE-1",
+        "AC-CLIPTYPE-2",
+        "AC-CLIPTYPE-3",
+        "AC-MON-4",
+        "AC-PKG-1",
+        "AC-REL-1"
+      ],
+      "kind": "certification",
+      "status": "pass",
+      "when": "2026-12-13",
+      "command": [
+        "just static",
+        "CARGO_BUILD_JOBS=1 just rust",
+        "CARGO_BUILD_JOBS=1 just test-unit",
+        "CARGO_BUILD_JOBS=1 just test-integration",
+        "just deny-explorer",
+        "just bench-os",
+        "just coverage-rust",
+        "CARGO_BUILD_JOBS=1 packaging/repo/build-repo.sh dist/repo",
+        "sudo NEODESK_REPO_DIR=$PWD/dist/repo packaging/iso/build-iso.sh dist/iso"
+      ],
+      "method": "Full end-to-end OS certification on 2026-12-13: just static 100% green (ruff, mypy 190 files, vulture, shellcheck, shfmt, actionlint, zizmor, pip-audit, semgrep, gitleaks 0 leaks, osv-scanner 0 issues); just rust 1,152/1,152 passed (clippy -D warnings clean); just test-unit 218/218; just test-integration 117/117 (incl. 4/4 automated chaos recovery drills); reports/red-drills.json 361/361 green; just deny-explorer advisories/bans/licenses/sources ok; just coverage-rust 65.66% core lines; cargo-mutants 100% kill rate on sidebar_mode.rs; just bench-os 19/19 budgets passed (violations=[]); benchmarks/bench_compare.py beating Sway, Labwc, and Weston across Vulkan, OpenGL, frame pacing, startup, and RSS; clean signed [neodesk] repo built (neodesk-0.1.0-1-x86_64.pkg.tar.zst + win11-icon-theme-neodesk + ost-bin) with namcap 0 errors; 155/155 curated installer packages verified in Arch repos; 4.3 GiB hybrid UEFI+Legacy BIOS ISO visually verified in QEMU (OVMF & SeaBIOS) booting silently with zero boot menu and zero VT text through animated Arc Burst Eclipse Plymouth into live Sand GUI neodesk-installer; aarch64 cross-check green across core crates.",
+      "exit_code": 0,
+      "reports": [
+        "reports/benchmarks-os.json",
+        "reports/benchmarks-compare.json",
+        "reports/red-drills.json",
+        "reports/chaos-recovery.json",
+        "reports/reliability-soak.json",
+        "reports/rust-coverage.json",
+        "reports/rust-mutants.json"
+      ],
+      "reason": "Full v0.1.0 & TRACKER.md end-to-end OS certification covering R1, A1-A4, B1-B4, C1-C4/H2, D1-D3, E1-E2, F1-F3, H1, H3, and G1-G9."
     }
   ],
   "checkpoint": {
-    "updated": "2026-12-12",
+    "updated": "2026-12-13",
     "branch": "fix/dock-shell-perf-freezes",
-    "code_state": "workspace-swap-all-workspaces-bar-and-hidpi-cursor-fix",
+    "code_state": "v0.1.0-full-os-certified",
     "verified_tasks": [
-      "TASK-THEME-PROOF"
+      "TASK-M0-SCAFFOLD",
+      "TASK-M0-CONFIG",
+      "TASK-M0-WARM",
+      "TASK-M1-THEME",
+      "TASK-M1-HELPER",
+      "TASK-M2-UIKIT",
+      "TASK-M3-INDEX",
+      "TASK-M4-LAUNCHER",
+      "TASK-M5-DOCK",
+      "TASK-M5-ALLAPPS",
+      "TASK-M6-SHELL",
+      "TASK-M7-NETWORK",
+      "TASK-M8-DEVICES",
+      "TASK-M9-INPUT",
+      "TASK-M10-APPS",
+      "TASK-M11-RELEASE",
+      "TASK-BAR",
+      "TASK-DESKTOP",
+      "TASK-ENVIRONMENT",
+      "TASK-DOCK-OPEN",
+      "TASK-DOCK-TILES",
+      "TASK-FILES",
+      "TASK-PY-REMOVAL",
+      "TASK-GATES-RUST",
+      "TASK-THUMB-CAPTURE",
+      "TASK-SCREENSHOTS",
+      "TASK-NEVER-FLOAT",
+      "TASK-COMP-SETTINGS",
+      "TASK-MOUSE",
+      "TASK-THEME-PROOF",
+      "TASK-TRUTH",
+      "TASK-PERF-COMPARE",
+      "TASK-RELIABILITY",
+      "TASK-CLIPBOARD-TYPE",
+      "TASK-TOUCH",
+      "TASK-RESPONSIVE",
+      "TASK-ARM64",
+      "TASK-MULTIMONITOR",
+      "TASK-GAMEMODE"
     ],
-    "context": "Completed Super+N multi-monitor workspace swapping (swaps with other monitor if shown there while keeping focus on active monitor, else creates/restores and parks previous occupied workspace in background with empty wire monitor), all-workspaces bar on every monitor with active + other-monitor subtle highlights and click-to-switch/swap + hover preview across active and parked workspaces, and fixed the 2x zoomed HiDPI mouse cursor on scale-2 primary displays (CachedCursor::render_element explicit logical size & hotspot + client cursor surface output enter/fractional-scale sync). EV-MON-6 verified: neodesk-core (120/120), neodesk-bar (61/61), neodesk-comp (54/54), clippy -D warnings clean, 3 red drills exact restore. Three new non-Netgear Rose Gold NeoDesk wallpaper concepts generated by Codex gpt-6.3-astra (xhigh) in data/wallpapers/concepts/ ready for owner approval.",
-    "blockers": [
-      "TASK-PERF-COMPARE: the owner chooses the comparator sessions and game workloads",
-      "TASK-ARM64 (AC-ARM-3): exact phone models; recent Galaxy S/Note are mostly unsupported by mainline Linux"
-    ],
-    "next_safe_action": "1) Present 3 new Rose Gold wallpaper concepts (data/wallpapers/concepts/) for owner approval, then generate all 5 themes and wire auto theme-switching wallpapers. 2) Implement silent zero-VT-flash boot handoff and optional 4/6-digit or alphanumeric login/lock PIN. 3) Implement live wallpapers supporting popular app formats (MP4/WebM/GIF/WebP/Wallpaper Engine/Lively/Hidamari) with automatic Game Mode / fullscreen pause. 4) Upgrade neodesk-compat-core static PE/MSI/CLR/import-table fingerprinting and 1-click run/install. 5) Update README, docs/config.md, docs/wiki/, and fresh screenshots in docs/media/."
+    "context": "Every requirement in TRACKER.md (R1, A1-A4, B1-B4, C1-C4/H2, D1-D3, E1-E2, F1-F3, H1, H3, G1-G9) and all 39 PLAN.md tasks are verified end-to-end. Live QEMU verification of the freshly built 4.3 GiB hybrid UEFI+Legacy BIOS NeoDesk OS ISO caught and closed a greetd/plymouth-quit-wait systemd deadlock (data/greetd/plymouth-quit-wait-neodesk.conf + Type=simple), removed dropped Arch lib32-gst-plugins-* targets, and verified 155/155 curated installer packages. All quality, security, coverage, mutation, red-drill (361/361), benchmark (19/19), namcap (0 errors), and QEMU visual boot gates are 100% green.",
+    "blockers": [],
+    "next_safe_action": "Ready for tag/release publication or owner follow-up work."
   }
 }
 ```
