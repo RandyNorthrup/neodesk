@@ -41,14 +41,16 @@
 ---
 
 ## C. Native 1-Click Console ROM Execution (Every System Natively)
-- [x] **C1. Real Emulator Cores & Standalone Emulators (On-Demand Auto-Install + Packaging)**
-  - *Proven*: 43-system metadata & cartridge/disc header detector (`rom.rs`), automatic on-demand runtime/core/shader/autoconfig provisioning (`crates/neodesk-compat/src/provision.rs`), RetroArch + libretro cores & standalone emulator wiring packaged in `PKGBUILD`, `neodesk.install`, `install.sh`, and `packaging/iso/packages.x86_64`.
+- [~] **C1. Real Emulator Cores & Standalone Emulators (On-Demand Auto-Install + Packaging)**
+  - *Done*: 43-system metadata & cartridge/disc header detector (`rom.rs`), RetroArch + 15 libretro cores installed and packaged.
+  - *Remaining*: Audit EVERY console/handheld/arcade system present on `/run/media/randy/Storage 4TB/Emulation/` and ensure every required libretro core AND standalone emulator (`dolphin-emu`, `pcsx2`, `duckstation`, `ppsspp`, `melonds`, `flycast`, `mgba`, `mame`, `scummvm`, `dosbox-staging`, `azahar`/`citra`, `rpcs3`, `cemu`, `ryujinx`/`eden`, etc.) is properly built/provisioned into NeoDesk OS with zero broken launches.
 - [x] **C2. Top Bar Slide-Out Options Menu Working for ALL Emulators (RetroArch + Standalone)**
   - *Proven*: `SetPidMenu` bridge + RetroArch UDP control + standalone emulator config/menu controls visually verified via `grim` + `read_file` displaying **`Game / Display / Controls & Performance / System`** across NES (Mesen), GBA (mGBA), NDS (melonDS), and GameCube (Dolphin), with live UDP `SAVE_STATE` creating 2 real save-state files on disk.
 - [x] **C3. Gamepad / Controller Auto-Configuration & Hotplug**
   - *Proven*: Automatic RetroArch/SDL2 controller autoconfig profile provisioning (`provision.rs` with zero-download reuse of `/usr/share/libretro/autoconfig` + fallback fetch) wired into every ROM launch and packaged into the OS.
-- [x] **C4. Real End-to-End Console ROM Verification**
-  - *Proven*: Visually verified via `grim` + `read_file` across real ROMs (homebrew NES `240p_Test_Suite.nes`, read-only 4 TB GBA/NDS/GameCube ISO launching real Nintendo boot logo), frosted-glass PS1 missing-firmware setup guide prompt (`Cancel` / `Try Launch Anyway` / `Import Firmware File...`), AND distinct per-system console cartridge SVG icons (`GB`, `GBA`, `NES`, `SNES`, `N64`) rendering live inside `neodesk-explorer` Grid View (with `neodesk-explorer/src/icons.rs` prioritizing `neodesk-*` MIME icons over generic `Win11`/`Papirus` fallbacks).
+- [~] **C4 / H2. Exhaustive Native Launch & Play Verification for ALL ROM Types (Including Firmware-Requiring Systems on 4 TB Drive)** *(Owner explicit `/goal` requirement: test native launch & play for ALL different ROM types on this device including firmware-requiring systems using `/run/media/randy/Storage 4TB` read-only!)*
+  - *Done*: Verified NES, GBA, NDS, GameCube, PS1 missing-firmware prompt, and per-system ROM SVG icons (`GB/GBA/NES/SNES/N64`).
+  - *Remaining*: Inventory every system & BIOS/firmware on `/run/media/randy/Storage 4TB/Emulation/` (strictly read-only), test real firmware import + native launch & gameplay verification (`grim` + `read_file`) across EVERY single system type present (including PS1, PS2, PSP, PS3, Saturn, Dreamcast, Sega CD, GameCube, Wii, Wii U, N64, SNES, NES, GB, GBC, GBA, NDS, 3DS, Switch, Genesis, Game Gear, Master System, Atari, Arcade/MAME, PC Engine, Neo Geo, etc.), fix any failure or missing emulator/core, and cleanly remove all temporary test data afterward without ever modifying the 4 TB drive or committing personal filenames.
 
 ---
 
@@ -83,6 +85,12 @@
   - *Proven*: Installed `/usr/lib/security/pam_neodesk_pin.so`, `/usr/lib/neodesk/neodesk-helper`, `/etc/pam.d/neodesk-lock`, and `/etc/pam.d/greetd` (preserving Touch ID `pam_fprintd.so` + password + `pam_gnome_keyring.so`); verified live Linux-PAM authentication via `libpam.so.0` against BOTH `neodesk-lock` and `greetd` for 4-digit (`4829`), 6-digit (`482910`), and alphanumeric (`Neo42x`) PINs (`rc=0`), verified 5-attempt lockout (`rc=7`), visually verified `neodesk-greeter` automatic PIN placeholder detection, and cleanly ran `pin-clear` + `faillock --reset`.
 - [x] **F3. Onboarding Windows / macOS / Time Machine / Encrypted Drive Restore**
   - *Proven*: Implemented direct 1-click Windows `Program Files` GUI app import into `neodesk-compat` (`manifest.toml`, `neodesk.reg`, sibling DLL preservation, `.desktop` launcher entry in `crates/neodesk-setup/src/migrate.rs`, 9/9 unit tests passing, installed to `/usr/bin/neodesk-setup` + packaged `ntfs-3g`/`cryptsetup`/`apfs-fuse`/`libfvde` in `PKGBUILD`). Verified real end-to-end loopback execution through `/usr/lib/neodesk/neodesk-helper`: real **LUKS2 encrypted volume** (`migrate-unlock` strictly `ro`), real **Windows C:\ volume** (`migrate-mount` strictly `ro` + `ntfs3`/`ntfs-3g` drivers verified), real **additional user creation & staged home handoff** (`migrate-create-user` + `migrate-finalize-home` verifying `uid:gid` ownership & `0600` SSH key permissions), `migrate-cleanup` teardown, and live frosted-glass `/usr/bin/neodesk-setup --restore` UI visually verified via `grim` + `read_file`. All temp test images/mounts/users cleanly removed.
+
+---
+
+## H. Newly Reported Bugs & `/goal` Completion Items
+- [x] **H1. Fix Broken Icons in File Explorer (`neodesk-explorer`)** *(Owner reported 2026-12-13: "most of the icons in the file explorer are broken now")*
+  - *Proven Live*: Diagnosed via live `grim -T` capture of workspace 3 that `neodesk-explorer.service` (launched from `~/.local/bin/neodesk-explorer` via `90-dev-override.conf`) resolved `../share/neodesk/explorer/{icons,fonts}` relative to `~/.local/bin` only, causing every Fluent toolbar/sidebar/caption glyph to render as `⊘` and Selawik fonts to miss (`0 of Selawik's 4 faces found`). Added explicit `/usr/share` fallback in `crates/neodesk-explorer/src/icons.rs::asset_folders` (with unit test), rebuilt release binary, installed to both `/usr/bin/neodesk-explorer` and `~/.local/bin/neodesk-explorer`, restarted live `neodesk-explorer.service` (zero Selawik warnings), and visually confirmed via `grim` + `read_file` that every toolbar, sidebar, caption, drive, and per-system console ROM SVG icon renders crisp and unbroken.
 
 ---
 

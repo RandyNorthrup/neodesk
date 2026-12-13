@@ -38,8 +38,9 @@ pub fn layered(key: &str) -> String {
     format!("explorer-{}-layered-symbolic", key.replace('.', "-").to_lowercase())
 }
 
-/// Where File Explorer's own files of a kind are: `installed` relative to the program's folder, and in a development
-/// build the crate's own folder `in_crate` too. Only folders that are there.
+/// Where File Explorer's own files of a kind are: `installed` relative to the program's folder, the system
+/// `/usr/share/…` location (so release builds launched from `~/.local/bin` or `target/release` still find
+/// packaged icons and Selawik fonts), and in a development build the crate's own folder `in_crate` too.
 #[must_use]
 pub fn asset_folders(installed: &str, in_crate: &str) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
@@ -48,8 +49,17 @@ pub fn asset_folders(installed: &str, in_crate: &str) -> Vec<PathBuf> {
     {
         folders.push(bin.join(installed));
     }
+    if let Some(rel) = installed.strip_prefix("../share/") {
+        let sys = PathBuf::from("/usr/share").join(rel);
+        if !folders.contains(&sys) {
+            folders.push(sys);
+        }
+    }
     if cfg!(debug_assertions) {
-        folders.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(in_crate));
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(in_crate);
+        if !folders.contains(&crate_dir) {
+            folders.push(crate_dir);
+        }
     }
     folders.retain(|folder| folder.is_dir());
     folders
@@ -428,5 +438,16 @@ mod tests {
     fn keys_become_theme_names() {
         assert_eq!(super::name("NavBack"), "explorer-navback-symbolic");
         assert_eq!(super::name("New.Folder"), "explorer-new-folder-symbolic");
+    }
+
+    #[test]
+    fn asset_folders_includes_system_share_fallback() {
+        // When `/usr/share/neodesk/explorer/icons` is installed on the host, `asset_folders` must include it even
+        // when the binary is launched from `target/release` or `~/.local/bin`.
+        let sys_icons = std::path::Path::new("/usr/share/neodesk/explorer/icons");
+        let folders = super::asset_folders(super::INSTALLED, "icons");
+        if sys_icons.is_dir() {
+            assert!(folders.iter().any(|p| p == sys_icons), "expected system fallback {sys_icons:?} in {folders:?}");
+        }
     }
 }
