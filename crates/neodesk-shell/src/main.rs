@@ -94,6 +94,7 @@ fn main() -> ExitCode {
         Ok(shell) => Rc::new(shell),
         Err(_) => return fail("no display: NeoDesk surfaces need the graphical session"),
     };
+    neodesk_shell::polkit::ensure_session_keyring_unlocked_async();
     let (serving, server) = (Rc::clone(&shell), Rc::clone(&listening));
     let serving_source =
         glib_unix::unix_fd_add_local(listening.listener.as_raw_fd(), glib::IOCondition::IN, move |_, _| {

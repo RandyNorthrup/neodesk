@@ -568,7 +568,7 @@ pub struct ExtraUser {
 /// Return the supplementary group list for an installed user (`wheel` granted only to administrators).
 #[must_use]
 pub const fn user_groups(is_admin: bool) -> &'static str {
-    if is_admin { "wheel,video,input,audio,seat" } else { "video,input,audio,seat" }
+    if is_admin { "wheel,video,input,audio,seat,storage" } else { "video,input,audio,seat,storage" }
 }
 
 /// Install a `systemd-tmpfiles` rule that wipes `/home/guest` cleanly on boot for visitor privacy.
@@ -653,29 +653,9 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
         )
         .map_err(|err| format!("write 10-neodesk-greetd.conf: {err}"))?;
     }
-    // Configure PAM for greetd with optional NeoDesk PIN + Touch ID + automatic gnome-keyring unlock.
-    let pam_dir = root.join("etc/pam.d");
-    fs::create_dir_all(&pam_dir).map_err(|err| format!("mkdir etc/pam.d: {err}"))?;
-    let pam_greetd_src = root.join("usr/share/neodesk/pam-greetd");
-    if pam_greetd_src.is_file() {
-        fs::copy(&pam_greetd_src, pam_dir.join("greetd")).map_err(|err| format!("install etc/pam.d/greetd: {err}"))?;
-    } else {
-        fs::write(
-            pam_dir.join("greetd"),
-            "#%PAM-1.0\n\
-             auth       requisite  pam_nologin.so\n\
-             auth       sufficient pam_neodesk_pin.so\n\
-             auth       include    system-local-login\n\
-             -auth      optional   pam_gnome_keyring.so\n\
-             account    include    system-local-login\n\
-             password   include    system-local-login\n\
-             -password  optional   pam_gnome_keyring.so use_authtok\n\
-             session    optional   pam_keyinit.so force revoke\n\
-             session    include    system-local-login\n\
-             -session   optional   pam_gnome_keyring.so auto_start\n",
-        )
-        .map_err(|err| format!("write etc/pam.d/greetd: {err}"))?;
-    }
+    // Configure PAM for greetd, neodesk-lock, neodesk-passwd-check, passwd, and sudo with
+    // automatic machine-sealed keyring/wallet unlock across password, Touch ID, and PIN.
+    install_target_pam_configs(root)?;
     let plymouth_src = root.join("usr/share/neodesk/os/plymouthd.conf");
     if plymouth_src.is_file() {
         let plymouth_dir = root.join("etc/plymouth");
@@ -698,6 +678,145 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Install target `greetd` PAM configuration and wire `neodesk-passwd-check`, `passwd`, and `sudo`
+/// so `login.keyring`, `KWallet`, and `/var/lib/neodesk/keyring-seal/<user>.cred` stay synchronized automatically.
+fn install_target_pam_configs(root: &Path) -> Result<(), String> {
+    let pam_dir = root.join("etc/pam.d");
+    fs::create_dir_all(&pam_dir).map_err(|err| format!("mkdir etc/pam.d: {err}"))?;
+    let pam_greetd_src = root.join("usr/share/neodesk/pam-greetd");
+    if pam_greetd_src.is_file() {
+        fs::copy(&pam_greetd_src, pam_dir.join("greetd")).map_err(|err| format!("install etc/pam.d/greetd: {err}"))?;
+    } else {
+        fs::write(
+            pam_dir.join("greetd"),
+            "#%PAM-1.0\n\
+             auth        requisite                                       pam_nologin.so\n\
+             auth        required                                        pam_faillock.so preauth\n\
+             auth        [success=4 default=ignore]                      pam_neodesk_pin.so\n\
+             auth        [success=2 new_authtok_reqd=2 default=ignore]   pam_unix.so try_first_pass likeauth nullok\n\
+             -auth       [success=2 default=ignore]                      pam_fprintd.so timeout=5 max-tries=1\n\
+             auth        [default=die]                                   pam_faillock.so authfail\n\
+             -auth       [success=1 default=1]                           pam_neodesk_pin.so keyring_save\n\
+             -auth       optional                                        pam_neodesk_pin.so keyring_load\n\
+             auth        required                                        pam_faillock.so authsucc\n\
+             auth        required                                        pam_env.so\n\
+             auth        [success=2 default=ignore]                      pam_succeed_if.so quiet uid < 1000\n\
+             -auth       optional                                        pam_gnome_keyring.so\n\
+             -auth       optional                                        pam_kwallet5.so\n\
+             account     include                                         system-local-login\n\
+             password    include                                         system-local-login\n\
+             -password   optional                                        pam_gnome_keyring.so use_authtok\n\
+             -password   optional                                        pam_kwallet5.so use_authtok\n\
+             -password   optional                                        pam_neodesk_pin.so keyring_save\n\
+             session     optional                                        pam_loginuid.so\n\
+             session     optional                                        pam_keyinit.so force revoke\n\
+             session     required                                        pam_limits.so\n\
+             session     required                                        pam_unix.so\n\
+             session     optional                                        pam_umask.so\n\
+             -session    optional                                        pam_systemd.so\n\
+             session     required                                        pam_env.so\n\
+             session     [success=2 default=ignore]                      pam_succeed_if.so quiet uid < 1000\n\
+             -session    optional                                        pam_gnome_keyring.so auto_start\n\
+             -session    optional                                        pam_kwallet5.so auto_start\n",
+        )
+        .map_err(|err| format!("write etc/pam.d/greetd: {err}"))?;
+    }
+    ensure_keyring_pam_wiring(&pam_dir)
+}
+
+/// Ensure `/etc/pam.d/neodesk-passwd-check`, `/etc/pam.d/passwd`, and `/etc/pam.d/sudo` inside `pam_dir`
+/// keep `login.keyring`, `KWallet`, and `/var/lib/neodesk/keyring-seal/<user>.cred` synchronized automatically.
+fn ensure_keyring_pam_wiring(pam_dir: &Path) -> Result<(), String> {
+    let check_path = pam_dir.join("neodesk-passwd-check");
+    if !check_path.is_file() {
+        fs::write(
+            &check_path,
+            "#%PAM-1.0\n\
+             auth        required                                        pam_unix.so nullok\n\
+             account     required                                        pam_unix.so\n",
+        )
+        .map_err(|err| format!("write etc/pam.d/neodesk-passwd-check: {err}"))?;
+    }
+
+    let passwd_path = pam_dir.join("passwd");
+    if passwd_path.is_file() {
+        let mut content = fs::read_to_string(&passwd_path).map_err(|err| format!("read etc/pam.d/passwd: {err}"))?;
+        let mut changed = false;
+        if !content.ends_with('\n') {
+            content.push('\n');
+        }
+        for line in [
+            "-password   optional    pam_gnome_keyring.so use_authtok",
+            "-password   optional    pam_kwallet5.so use_authtok",
+            "-password   optional    pam_neodesk_pin.so keyring_save",
+        ] {
+            let needle = line.split_whitespace().nth(2).unwrap_or(line);
+            if !content.contains(needle) {
+                content.push_str(line);
+                content.push('\n');
+                changed = true;
+            }
+        }
+        if changed {
+            fs::write(&passwd_path, content).map_err(|err| format!("write etc/pam.d/passwd: {err}"))?;
+        }
+    }
+
+    let sudo_path = pam_dir.join("sudo");
+    if sudo_path.is_file() {
+        let content = fs::read_to_string(&sudo_path).map_err(|err| format!("read etc/pam.d/sudo: {err}"))?;
+        if !content.contains("pam_neodesk_pin.so") {
+            let mut out = String::with_capacity(content.len() + 64);
+            let mut inserted = false;
+            for line in content.lines() {
+                out.push_str(line);
+                out.push('\n');
+                if !inserted && line.trim_start().starts_with("auth") && line.contains("system-auth") {
+                    out.push_str("-auth\t\toptional\tpam_neodesk_pin.so keyring_save\n");
+                    inserted = true;
+                }
+            }
+            if inserted {
+                fs::write(&sudo_path, out).map_err(|err| format!("write etc/pam.d/sudo: {err}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn seal_target_user_keyring(root: &Path, username: &str, password: &str) {
+    if password.is_empty() || username.is_empty() {
+        return;
+    }
+    let seal_dir = root.join("var/lib/neodesk/keyring-seal");
+    if fs::create_dir_all(&seal_dir).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&seal_dir, fs::Permissions::from_mode(0o700));
+    }
+    let cred_in_chroot = format!("/var/lib/neodesk/keyring-seal/{username}.cred");
+    let cred_name = format!("--name=neodesk-keyring-{username}");
+    // Best-effort host-key sealing inside the installed root so first-boot Touch ID / PIN
+    // logins unlock login.keyring with zero prompts before the user ever types their password again.
+    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemd-creds", "setup"], None);
+    let _ = run_logged(
+        "/usr/bin/arch-chroot",
+        &[TARGET_MOUNT, "/usr/bin/systemd-creds", "encrypt", "--with-key=host", &cred_name, "-", &cred_in_chroot],
+        Some(password.as_bytes()),
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let cred_host = seal_dir.join(format!("{username}.cred"));
+        if cred_host.is_file() {
+            let _ = fs::set_permissions(&cred_host, fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
 fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), String> {
     run_logged(
         "/usr/bin/arch-chroot",
@@ -706,6 +825,7 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
     )?;
     let chpasswd_input = format!("{}:{}\n", account.username, account.password);
     run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
+    seal_target_user_keyring(root, account.username, account.password);
 
     for extra in account.extra_users {
         run_logged(
@@ -724,6 +844,7 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
         )?;
         let extra_pass = format!("{}:{}\n", extra.username, extra.password);
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(extra_pass.as_bytes()))?;
+        seal_target_user_keyring(root, &extra.username, &extra.password);
     }
 
     if account.enable_guest {
@@ -815,8 +936,8 @@ pub fn finalize_live_target(
         let doc = render_recovery_key_document(rk, account.username, account.device_label);
         write_recovery_key_file(&desktop_file, &doc)?;
         let owner = format!("{}:{}", account.username, account.username);
-        let rel_path = format!("/home/{}/Desktop/{DESKTOP_RECOVERY_FILENAME}", account.username);
-        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chown", &owner, &rel_path], None)?;
+        let desktop_dir = format!("/home/{}/Desktop", account.username);
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chown", "-R", &owner, &desktop_dir], None)?;
     }
 
     let is_online_iso = Path::new(ONLINE_ISO_MARKER).exists();
@@ -845,6 +966,8 @@ pub fn finalize_live_target(
         let _ = fs::remove_dir_all(&pkg_dir);
     }
 
+    finalize_target_services_and_caches(root)?;
+
     emit(0.95, "Installing silent unified UEFI + Legacy BIOS bootloader (Limine)…");
     let limine_conf = render_installed_limine_conf(&mounted.root_uuid, mounted.luks_uuid.as_deref(), has_nvidia);
     let limine_dir = root.join("boot/limine");
@@ -863,6 +986,53 @@ pub fn finalize_live_target(
     }
     let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/mkinitcpio", "-P"], None);
     let _ = run_logged("/usr/bin/umount", &["-R", TARGET_MOUNT], None);
+    Ok(())
+}
+
+fn finalize_target_services_and_caches(root: &Path) -> Result<(), String> {
+    install_target_pam_configs(root)?;
+    let _ = run_logged(
+        "/usr/bin/arch-chroot",
+        &[
+            TARGET_MOUNT,
+            "/usr/bin/systemctl",
+            "--global",
+            "enable",
+            "neodesk-warm.service",
+            "neodesk-bar.service",
+            "neodesk-indexer.service",
+            "neodesk-explorer.service",
+            "gnome-keyring-daemon.socket",
+            "pipewire.socket",
+            "pipewire-pulse.socket",
+            "wireplumber.service",
+        ],
+        None,
+    );
+    let _ = run_logged(
+        "/usr/bin/arch-chroot",
+        &[
+            TARGET_MOUNT,
+            "/usr/bin/flatpak",
+            "remote-add",
+            "--if-not-exists",
+            "flathub",
+            "https://flathub.org/repo/flathub.flatpakrepo",
+        ],
+        None,
+    );
+    let _ = run_logged(
+        "/usr/bin/arch-chroot",
+        &[TARGET_MOUNT, "/usr/bin/update-desktop-database", "/usr/share/applications"],
+        None,
+    );
+    let _ =
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/update-mime-database", "/usr/share/mime"], None);
+    let _ = run_logged(
+        "/usr/bin/arch-chroot",
+        &[TARGET_MOUNT, "/usr/bin/gtk-update-icon-cache", "-q", "-t", "-f", "/usr/share/icons/hicolor"],
+        None,
+    );
     Ok(())
 }
 
@@ -913,7 +1083,14 @@ mod tests {
         fs::create_dir_all(root.join("etc/mkinitcpio.conf.d")).expect("mkdir");
         fs::create_dir_all(root.join("etc/sudoers.d")).expect("mkdir");
         fs::create_dir_all(root.join("etc/greetd")).expect("mkdir");
+        fs::create_dir_all(root.join("etc/pam.d")).expect("mkdir");
         fs::create_dir_all(root.join("usr/share/neodesk")).expect("mkdir");
+        fs::write(root.join("etc/pam.d/passwd"), "#%PAM-1.0\npassword include system-auth\n").expect("passwd pam");
+        fs::write(
+            root.join("etc/pam.d/sudo"),
+            "#%PAM-1.0\nauth\t\tinclude\t\tsystem-auth\naccount\t\tinclude\t\tsystem-auth\n",
+        )
+        .expect("sudo pam");
         fs::write(root.join("etc/mkinitcpio.conf.d/archiso.conf"), "HOOKS=(archiso)\n").expect("write");
         fs::write(root.join("etc/sudoers.d/10-neodesk-live"), "live ALL=(ALL) NOPASSWD: ALL\n").expect("write");
         fs::write(root.join("etc/neodesk-online-iso"), "").expect("write");
@@ -929,6 +1106,14 @@ mod tests {
         let pam = fs::read_to_string(root.join("etc/pam.d/greetd")).expect("pam greetd");
         assert!(pam.contains("pam_gnome_keyring.so"));
         assert!(pam.contains("pam_gnome_keyring.so auto_start"));
+        assert!(pam.contains("pam_neodesk_pin.so keyring_save"));
+        assert!(pam.contains("pam_neodesk_pin.so keyring_load"));
+        assert!(root.join("etc/pam.d/neodesk-passwd-check").is_file());
+        let passwd_pam = fs::read_to_string(root.join("etc/pam.d/passwd")).expect("passwd pam");
+        assert!(passwd_pam.contains("pam_gnome_keyring.so use_authtok"));
+        assert!(passwd_pam.contains("pam_neodesk_pin.so keyring_save"));
+        let sudo_pam = fs::read_to_string(root.join("etc/pam.d/sudo")).expect("sudo pam");
+        assert!(sudo_pam.contains("pam_neodesk_pin.so keyring_save"));
         assert!(fs::read_to_string(root.join("etc/sudoers.d/10-wheel")).expect("wheel").contains("%wheel"));
         assert_eq!(fs::read_to_string(root.join("etc/hostname")).expect("hostname"), "neodesk\n");
     }

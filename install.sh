@@ -134,15 +134,20 @@ install_win11_icons() {
 	sudo pacman -U --noconfirm "$icon_work"/win11-icon-theme-neodesk-*.pkg.tar.zst
 }
 
-configure_multilib_and_32bit() {
-	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib])..."
+enable_multilib_repo() {
 	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
+		echo "==> Enabling Arch [multilib] repository for 32-bit Windows & Vulkan support..."
 		if [ ! -f /etc/pacman.conf.before-neodesk ]; then
 			sudo cp /etc/pacman.conf /etc/pacman.conf.before-neodesk
 		fi
 		sudo sed -i '/^#\[multilib\]/{N;s/^#\[multilib\]\n#Include/[multilib]\nInclude/}' /etc/pacman.conf
 		sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
 	fi
+}
+
+configure_multilib_and_32bit() {
+	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib])..."
+	enable_multilib_repo
 	sudo pacman -S --noconfirm --needed \
 		lib32-vulkan-icd-loader lib32-mesa lib32-gnutls lib32-libpulse lib32-pipewire \
 		umu-launcher innoextract qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
@@ -170,8 +175,14 @@ configure_silent_boot() {
 			printf '# NeoDesk OS early KMS preload for instant graphical Plymouth splash\nMODULES+=(%s)\n' "$kms_mods" |
 				sudo tee /etc/mkinitcpio.conf.d/98-neodesk-kms.conf >/dev/null
 		fi
+		if [ -f /etc/mkinitcpio.conf ] && ! grep -Eq '^HOOKS=.*plymouth' /etc/mkinitcpio.conf /etc/mkinitcpio.conf.d/*.conf 2>/dev/null; then
+			if [ ! -f /etc/mkinitcpio.conf.before-neodesk ]; then
+				sudo cp /etc/mkinitcpio.conf /etc/mkinitcpio.conf.before-neodesk
+			fi
+			sudo sed -i -E 's/^(HOOKS=\([^)]*\b(udev|systemd)\b)/\1 plymouth/' /etc/mkinitcpio.conf || true
+		fi
 		sudo install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf
-		sudo plymouth-set-default-theme -R neodesk-sand >/dev/null 2>&1 || true
+		sudo plymouth-set-default-theme -R neodesk-rose-gold >/dev/null 2>&1 || true
 	fi
 	if [ -f /etc/default/grub ] && command -v grub-mkconfig >/dev/null 2>&1; then
 		echo "==> Configuring silent zero-menu GRUB boot..."
@@ -214,12 +225,32 @@ configure_services() {
 		fi
 		configure_silent_boot
 		sudo systemctl daemon-reload >/dev/null 2>&1 || true
-		sudo systemctl enable greetd.service >/dev/null 2>&1 || true
+		sudo systemctl enable --force greetd.service >/dev/null 2>&1 || true
+	fi
+
+	# Ensure Flathub is configured cleanly for 1-click App Store installs.
+	if command -v flatpak >/dev/null 2>&1; then
+		sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+		flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 || true
+	fi
+
+	# Ensure password changes and sudo password auth keep login.keyring, KWallet, and sealed credentials synced.
+	if [ -f /etc/pam.d/passwd ]; then
+		grep -q 'pam_gnome_keyring.so' /etc/pam.d/passwd || printf '\n-password   optional    pam_gnome_keyring.so use_authtok\n' | sudo tee -a /etc/pam.d/passwd >/dev/null
+		grep -q 'pam_kwallet5.so' /etc/pam.d/passwd || printf '%s\n' '-password   optional    pam_kwallet5.so use_authtok' | sudo tee -a /etc/pam.d/passwd >/dev/null
+		grep -q 'pam_neodesk_pin.so' /etc/pam.d/passwd || printf '%s\n' '-password   optional    pam_neodesk_pin.so keyring_save' | sudo tee -a /etc/pam.d/passwd >/dev/null
+	fi
+	if [ -f /etc/pam.d/sudo ] && ! grep -q 'pam_neodesk_pin.so' /etc/pam.d/sudo; then
+		sudo sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-auth/a -auth\t\toptional\tpam_neodesk_pin.so keyring_save' /etc/pam.d/sudo || true
 	fi
 
 	if [ -n "${XDG_RUNTIME_DIR:-}" ] && systemctl --user status >/dev/null 2>&1; then
 		systemctl --user daemon-reload || true
 		systemctl --user enable --now \
+			gnome-keyring-daemon.socket \
+			pipewire.socket \
+			pipewire-pulse.socket \
+			wireplumber.service \
 			neodesk-warm.service \
 			neodesk-bar.service \
 			neodesk-indexer.service \
@@ -227,6 +258,7 @@ configure_services() {
 	fi
 }
 
+enable_multilib_repo
 if [ "$MODE" = "source" ]; then
 	install_from_source
 else

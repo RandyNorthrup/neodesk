@@ -6,6 +6,7 @@
 //! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
+mod keyring_ops;
 mod migrate_ops;
 
 use std::collections::BTreeMap;
@@ -124,6 +125,11 @@ struct Environment<'a> {
     plymouth_conf: PathBuf,
     plymouth_themes: PathBuf,
     pins_dir: PathBuf,
+    keyring_seal_dir: PathBuf,
+    systemd_creds_bin: PathBuf,
+    runtime_root: PathBuf,
+    caller_uid_override: Option<u32>,
+    mock_verify_password: Option<String>,
     pin_iterations: u32,
     pin_stdin: Option<String>,
     sys_net: PathBuf,
@@ -156,6 +162,11 @@ impl<'a> Environment<'a> {
             plymouth_conf: PathBuf::from("/etc/plymouth/plymouthd.conf"),
             plymouth_themes: PathBuf::from("/usr/share/plymouth/themes"),
             pins_dir: PathBuf::from(neodesk_pam::pin::SYSTEM_PINS_DIR),
+            keyring_seal_dir: PathBuf::from(neodesk_pam::keyring_seal::SYSTEM_SEAL_DIR),
+            systemd_creds_bin: PathBuf::from("/usr/bin/systemd-creds"),
+            runtime_root: PathBuf::from("/run/user"),
+            caller_uid_override: None,
+            mock_verify_password: None,
             pin_iterations: neodesk_pam::pin::DEFAULT_ITERATIONS,
             pin_stdin: None,
             sys_net: PathBuf::from("/sys/class/net"),
@@ -762,6 +773,7 @@ fn install_system_components(env: &mut Environment<'_>) -> i32 {
     (env.run)(&argv)
 }
 
+#[allow(clippy::too_many_lines)] // flat allow-listed subcommand match table
 fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperError> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -830,6 +842,18 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["pin-clear", username] => {
             pin_clear(username, env)?;
+            Ok(EXIT_OK)
+        }
+        ["keyring-seal"] => {
+            keyring_ops::keyring_seal(env)?;
+            Ok(EXIT_OK)
+        }
+        ["keyring-unlock"] => {
+            keyring_ops::keyring_unlock(env)?;
+            Ok(EXIT_OK)
+        }
+        ["keyring-unlock-client", runtime_dir] => {
+            keyring_ops::keyring_unlock_client(runtime_dir, env)?;
             Ok(EXIT_OK)
         }
         ["migrate-mount", device, fstype] => {
@@ -965,6 +989,11 @@ mod tests {
             plymouth_conf: root.join("plymouth/plymouthd.conf"),
             plymouth_themes: root.join("plymouth-themes"),
             pins_dir: root.join("neodesk/pins"),
+            keyring_seal_dir: root.join("neodesk/keyring-seal"),
+            systemd_creds_bin: root.join("bin/mock-systemd-creds"),
+            runtime_root: root.join("run-user"),
+            caller_uid_override: Some(1000),
+            mock_verify_password: None,
             pin_iterations: 1000,
             pin_stdin: None,
             sys_net: root.join("net"),
@@ -1342,5 +1371,93 @@ mod tests {
         assert!(conf.contains("UseSimpledrm=1\n"));
         assert!(conf.contains("UseSimpledrmNoLuks=1\n"));
         assert_eq!(*calls.borrow(), vec![vec![PLYMOUTH_SET_THEME, "-R", "neodesk-rose-gold"]]);
+    }
+
+    #[test]
+    fn keyring_seal_and_unlock_verify_password_seal_cred_and_speak_gkd_control() {
+        use std::io::Read as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mock_creds = dir.path().join("bin/mock-systemd-creds");
+        fs::create_dir_all(mock_creds.parent().expect("parent")).expect("mkdir bin");
+        fs::write(
+            &mock_creds,
+            "#!/bin/sh\n\
+             mode=\"$1\"\n\
+             if [ \"$mode\" = \"encrypt\" ]; then\n\
+               name=\"$3\"\n\
+               out=\"$5\"\n\
+               printf '%s\\n' \"$name\" > \"$out\"\n\
+               cat >> \"$out\"\n\
+               exit 0\n\
+             elif [ \"$mode\" = \"decrypt\" ]; then\n\
+               name=\"$2\"\n\
+               inp=\"$3\"\n\
+               hdr=$(head -n1 \"$inp\")\n\
+               if [ \"$hdr\" != \"$name\" ]; then exit 1; fi\n\
+               tail -n +2 \"$inp\"\n\
+               exit 0\n\
+             fi\n\
+             exit 2\n",
+        )
+        .expect("write mock creds");
+        fs::set_permissions(&mock_creds, fs::Permissions::from_mode(0o755)).expect("chmod mock");
+
+        let mut run = |_argv: &[&str]| 0;
+        let mut env = test_env(dir.path(), &mut run);
+        fs::write(&env.passwd_file, "root:x:0:0:root:/root:/bin/bash\nrandy:x:1000:1000:Randy:/home/randy:/bin/bash\n")
+            .expect("passwd");
+        env.mock_verify_password = Some("CorrectHorse!".to_owned());
+
+        // Refuses non-human caller UIDs (root / greeter / nobody).
+        env.caller_uid_override = Some(0);
+        env.pin_stdin = Some("CorrectHorse!".to_owned());
+        assert_eq!(run_with(&words(&["keyring-seal"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["keyring-unlock"]), &mut env), EXIT_REFUSED);
+
+        // Wrong password (e.g. a PIN) is refused and does not create a sealed credential.
+        env.caller_uid_override = Some(1000);
+        env.pin_stdin = Some("1234".to_owned());
+        assert_eq!(run_with(&words(&["keyring-seal"]), &mut env), EXIT_REFUSED);
+        assert!(!env.keyring_seal_dir.join("randy.cred").exists());
+
+        // Unlock with no sealed credential yet is a clean non-fatal no-op.
+        assert_eq!(run_with(&words(&["keyring-unlock"]), &mut env), EXIT_OK);
+
+        // Start a mock gnome-keyring control socket to verify BOTH seal and unlock deliver the exact password.
+        let sock_dir = env.runtime_root.join("1000/keyring");
+        fs::create_dir_all(&sock_dir).expect("mkdir keyring");
+        let sock = sock_dir.join("control");
+        let listener = UnixListener::bind(&sock).expect("bind control");
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let (mut conn, _) = listener.accept().expect("accept");
+                let mut cred = [0u8; 1];
+                conn.read_exact(&mut cred).expect("cred");
+                let mut len_buf = [0u8; 4];
+                conn.read_exact(&mut len_buf).expect("len");
+                let total = usize::try_from(u32::from_be_bytes(len_buf)).expect("usize");
+                let mut body = vec![0u8; total - 4];
+                conn.read_exact(&mut body).expect("body");
+                seen.push(String::from_utf8(body[8..].to_vec()).expect("utf8"));
+                let mut reply = Vec::with_capacity(8);
+                reply.extend_from_slice(&8u32.to_be_bytes());
+                reply.extend_from_slice(&0u32.to_be_bytes());
+                conn.write_all(&reply).expect("reply");
+            }
+            seen
+        });
+
+        env.pin_stdin = Some("CorrectHorse!\n".to_owned());
+        assert_eq!(run_with(&words(&["keyring-seal"]), &mut env), EXIT_OK);
+        assert!(env.keyring_seal_dir.join("randy.cred").is_file());
+
+        // Subsequent Touch ID / PIN unlock unseals randy.cred and unlocks the control socket.
+        assert_eq!(run_with(&words(&["keyring-unlock"]), &mut env), EXIT_OK);
+        let received = server.join().expect("server");
+        assert_eq!(received, vec!["CorrectHorse!".to_owned(), "CorrectHorse!".to_owned()]);
     }
 }

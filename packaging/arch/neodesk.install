@@ -4,7 +4,11 @@ post_install() {
 			neodesk-warm.service \
 			neodesk-bar.service \
 			neodesk-indexer.service \
-			neodesk-explorer.service >/dev/null 2>&1 || true
+			neodesk-explorer.service \
+			gnome-keyring-daemon.socket \
+			pipewire.socket \
+			pipewire-pulse.socket \
+			wireplumber.service >/dev/null 2>&1 || true
 		systemctl enable \
 			NetworkManager.service \
 			bluetooth.service \
@@ -24,6 +28,15 @@ post_install() {
 	fi
 	if [ -f /usr/share/neodesk/os/plymouthd.conf ] && [ ! -f /etc/plymouth/plymouthd.conf ]; then
 		install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf >/dev/null 2>&1 || true
+	fi
+	# Keep login.keyring, KWallet, and sealed credentials in sync on password changes & sudo auth.
+	if [ -f /etc/pam.d/passwd ]; then
+		grep -q 'pam_gnome_keyring.so' /etc/pam.d/passwd || printf '\n-password   optional    pam_gnome_keyring.so use_authtok\n' >>/etc/pam.d/passwd
+		grep -q 'pam_kwallet5.so' /etc/pam.d/passwd || printf '%s\n' '-password   optional    pam_kwallet5.so use_authtok' >>/etc/pam.d/passwd
+		grep -q 'pam_neodesk_pin.so' /etc/pam.d/passwd || printf '%s\n' '-password   optional    pam_neodesk_pin.so keyring_save' >>/etc/pam.d/passwd
+	fi
+	if [ -f /etc/pam.d/sudo ] && ! grep -q 'pam_neodesk_pin.so' /etc/pam.d/sudo; then
+		sed -i '/^auth[[:space:]]\+include[[:space:]]\+system-auth/a -auth\t\toptional\tpam_neodesk_pin.so keyring_save' /etc/pam.d/sudo || true
 	fi
 }
 

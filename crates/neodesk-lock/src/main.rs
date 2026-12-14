@@ -29,8 +29,11 @@ fn main() -> ExitCode {
     let resolved = config::load(&dirs);
     let username = current_username();
     let service = neodesk_pam::resolve_service();
-    let auth: ui::Authenticator =
-        Arc::new(move |user, password| neodesk_pam::authenticate(service, user, password).map_err(|err| err.message));
+    let auth: ui::Authenticator = Arc::new(move |user, password| {
+        neodesk_pam::authenticate(service, user, password).map_err(|err| err.message)?;
+        neodesk_lock::keyring::sync_after_token_unlock(password);
+        Ok(())
+    });
     let code = ui::run(&username, &resolved, auth);
     if code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }

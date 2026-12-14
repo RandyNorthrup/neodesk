@@ -71,7 +71,7 @@ impl HubSection {
             Self::Epic => "Epic Games",
             Self::Gog => "GOG",
             Self::Amazon => "Amazon Games",
-            Self::Minecraft => "Minecraft (Prism Launcher)",
+            Self::Minecraft => "Minecraft",
             Self::Consoles => "Console ROMs",
             Self::InstallScripts => "Install Games & Storefronts",
             Self::Runners => "Runners & Runtimes",
@@ -453,11 +453,38 @@ fn game_matches_section(game: &InstalledGame, sec: HubSection) -> bool {
     }
 }
 
+fn launch_prism_manager() {
+    let argv = if Path::new("/usr/bin/prismlauncher").is_file() {
+        vec!["prismlauncher".to_owned()]
+    } else if Path::new("/var/lib/flatpak/exports/bin/org.prismlauncher.PrismLauncher").is_file()
+        || std::env::var_os("HOME").is_some_and(|h| {
+            PathBuf::from(h).join(".local/share/flatpak/exports/bin/org.prismlauncher.PrismLauncher").is_file()
+        })
+    {
+        vec!["flatpak".to_owned(), "run".to_owned(), "org.prismlauncher.PrismLauncher".to_owned()]
+    } else {
+        vec!["neodesk-store".to_owned(), "--category".to_owned(), "gaming".to_owned()]
+    };
+    let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+}
+
 fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::ScrolledWindow {
     let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
-    list.append(
-        &gtk::Label::builder().label(sec.title()).halign(gtk::Align::Start).css_classes(["compat-title"]).build(),
+    let header = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    header.append(
+        &gtk::Label::builder()
+            .label(sec.title())
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .css_classes(["compat-title"])
+            .build(),
     );
+    if sec == HubSection::Minecraft {
+        let manage_btn = gtk::Button::builder().label("Manage Instances").build();
+        manage_btn.connect_clicked(|_| launch_prism_manager());
+        header.append(&manage_btn);
+    }
+    list.append(&header);
 
     let games: Vec<InstalledGame> = discover_games(&ctx.dirs)
         .into_iter()
@@ -475,7 +502,7 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
         let msg = match sec {
             HubSection::Favorites => "No favorite games yet. Click ☆ on any game in your library to pin it here.",
             HubSection::Minecraft => {
-                "No Minecraft instances found yet. Create an instance in Prism Launcher (install it from App Store → Gaming) and it will appear here automatically for 1-click launch."
+                "No Minecraft instances found yet. Click 'Manage Instances' above to create or mod a Minecraft instance and it will appear here automatically for 1-click launch."
             }
             HubSection::Consoles => {
                 "No Console ROMs indexed yet. Double-click any ROM in File Explorer or click '+ Add Game → Add Game / ROM Scan Folder…'."

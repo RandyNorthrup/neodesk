@@ -546,6 +546,7 @@ impl LockController {
     }
 
     fn dispatch(self: &Rc<Self>, event: LockEvent) {
+        let unlocked_via_fprint = matches!(event, LockEvent::Fprint(crate::fprint::FprintEvent::Matched));
         let effects = self.state.borrow_mut().handle(event);
         self.refresh_ui();
         for effect in effects {
@@ -563,6 +564,9 @@ impl LockController {
                 LockEffect::Unlock => {
                     if let Some(fprint) = self.fprint.borrow().as_ref() {
                         fprint.stop();
+                    }
+                    if unlocked_via_fprint {
+                        crate::keyring::unlock_via_helper();
                     }
                     self.lock.unlock();
                 }

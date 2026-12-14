@@ -284,7 +284,7 @@ pub(crate) fn migrate_create_user(
         "false" => false,
         _ => return Err(HelperError::Refused(format!("is_admin must be true or false, got {is_admin_raw:?}"))),
     };
-    let groups = if is_admin { "wheel,audio,video,input,storage" } else { "audio,video,input,storage" };
+    let groups = if is_admin { "wheel,video,input,audio,seat,storage" } else { "video,input,audio,seat,storage" };
     let code = (env.run)(&[USERADD, "-m", "-s", "/bin/bash", "-c", full_name, "-G", groups, "--", username]);
     if code != 0 && code != 9 {
         // exit 9 = user already exists (safe idempotent handoff)
@@ -300,6 +300,14 @@ pub(crate) fn migrate_create_user(
         };
         if ch_code != 0 {
             return Err(HelperError::Failed(format!("failed to set password for {username}")));
+        }
+        if !env.use_mock_stdin_exec {
+            let _ = neodesk_pam::keyring_seal::seal_password_with_bin(
+                &env.systemd_creds_bin,
+                &env.keyring_seal_dir,
+                username,
+                &password,
+            );
         }
     }
     Ok(())

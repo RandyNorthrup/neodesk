@@ -6,5 +6,6 @@
 
 pub mod config;
 pub mod fprint;
+pub mod keyring;
 pub mod state;
 pub mod ui;

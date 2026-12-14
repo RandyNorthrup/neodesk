@@ -3,16 +3,25 @@
  * and sync the built-in NeoDesk Plymouth boot/shutdown splash (`plymouth-theme`)
  * via `/usr/lib/neodesk/neodesk-helper` without repeated password prompts.
  *
+ * Also allow any active local human user to invoke `keyring-seal` (which verifies the
+ * stdin password against `/etc/shadow` for `PKEXEC_UID` before sealing it `0600 root:root`)
+ * and `keyring-unlock` (which unlocks only `PKEXEC_UID`'s own active session keyring
+ * without returning or logging secrets) so Touch ID, PIN, and password logins/unlocks
+ * never trigger secondary keyring password dialogs.
+ *
  * Untrusted/local package installation (`install-verified-package`), package removal,
  * user management, service control, and all other privileged actions still require
  * administrator authentication (`auth_admin_keep`).
  */
 polkit.addRule(function(action, subject) {
-    if (action.id === "org.neodesk.helper" &&
-        subject.local &&
-        subject.active &&
-        subject.isInGroup("wheel")) {
-        var cmd = action.lookup("command_line") || "";
+    if (action.id !== "org.neodesk.helper" || !subject.local || !subject.active) {
+        return;
+    }
+    var cmd = action.lookup("command_line") || "";
+    if (/^\/usr\/lib\/neodesk\/neodesk-helper (keyring-seal|keyring-unlock)$/.test(cmd)) {
+        return polkit.Result.YES;
+    }
+    if (subject.isInGroup("wheel")) {
         if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand))$/.test(cmd)) {
             return polkit.Result.YES;
         }

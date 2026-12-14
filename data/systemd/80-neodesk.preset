@@ -2,3 +2,7 @@ enable neodesk-warm.service
 enable neodesk-bar.service
 enable neodesk-indexer.service
 enable neodesk-explorer.service
+enable gnome-keyring-daemon.socket
+enable pipewire.socket
+enable pipewire-pulse.socket
+enable wireplumber.service

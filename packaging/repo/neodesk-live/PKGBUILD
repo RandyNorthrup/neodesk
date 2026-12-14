@@ -12,16 +12,16 @@ license=('MIT')
 # this package to full `neodesk` automatically.
 depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
-         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
+         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts-emoji' 'ttf-dejavu'
          'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
-         'xorg-xwayland' 'xdg-utils' 'greetd' 'cage' 'plymouth'
+         'xorg-xwayland' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal' 'greetd' 'cage' 'plymouth'
          'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap'
          'dosfstools' 'ntfs-3g' 'cryptsetup' 'flatpak')
 provides=("neodesk=$pkgver")
 conflicts=('neodesk')
 install=neodesk.install
-backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
+backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check' 'etc/neodesk/greeter.toml'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 source=("neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst")
 noextract=("neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst")

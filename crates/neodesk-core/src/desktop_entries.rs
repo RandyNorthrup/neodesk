@@ -109,9 +109,11 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "winemine",
     "winebrowser",
     "regedit",
-    // Built-in console/retro emulator runtimes (ROMs launch natively 1-click via File Explorer).
+    // Built-in console/retro emulator & Minecraft runtimes (launched natively 1-click via File Explorer / Games Hub).
     "com.libretro.retroarch",
     "retroarch",
+    "org.prismlauncher.prismlauncher",
+    "prismlauncher",
     "dolphin-emu",
     "ppssppsdl",
     "ppsspp",
@@ -210,7 +212,7 @@ pub fn is_system_utility(app: &App) -> bool {
     let exe = app.executable.to_ascii_lowercase();
     if matches!(
         exe.as_str(),
-        "winetricks" | "protontricks" | "wine" | "wine64" | "winecfg" | "neodesk-setup" | "lstopo"
+        "winetricks" | "protontricks" | "wine" | "wine64" | "winecfg" | "neodesk-setup" | "lstopo" | "prismlauncher"
     ) {
         return true;
     }
@@ -404,6 +406,11 @@ mod tests {
                 "/usr/share/applications/com.libretro.RetroArch.desktop",
             ),
             fake_app("dolphin-emu.desktop", "dolphin-emu", "/usr/share/applications/dolphin-emu.desktop"),
+            fake_app(
+                "org.prismlauncher.PrismLauncher.desktop",
+                "prismlauncher",
+                "/usr/share/applications/org.prismlauncher.PrismLauncher.desktop",
+            ),
             fake_app(
                 "app.ryujinx.Ryujinx.desktop",
                 "flatpak",

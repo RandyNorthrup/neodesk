@@ -8,6 +8,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr;
 
+pub mod keyring_control;
 pub mod keyring_seal;
 pub mod pin;
 
@@ -177,6 +178,19 @@ unsafe extern "C" fn pam_conversation(
 #[must_use]
 pub fn resolve_service() -> &'static str {
     if Path::new("/etc/pam.d").join(DEFAULT_SERVICE).is_file() { DEFAULT_SERVICE } else { FALLBACK_SERVICE }
+}
+
+/// Strictly verify `username`'s Linux account password against `/etc/shadow` via `pam_unix.so`
+/// (rejecting PINs and biometrics). Used by `neodesk-helper keyring-seal` before sealing credentials.
+///
+/// # Errors
+/// Returns [`PamError`] when `/etc/pam.d/neodesk-passwd-check` is missing or `pam_unix.so` rejects `password`.
+pub fn verify_unix_password(username: &str, password: &str) -> Result<(), PamError> {
+    let svc = keyring_control::PASSWD_CHECK_SERVICE;
+    if !Path::new("/etc/pam.d").join(svc).is_file() {
+        return Err(PamError { message: format!("PAM service /etc/pam.d/{svc} is not installed"), code: PAM_CONV_ERR });
+    }
+    authenticate(svc, username, password)
 }
 
 /// Authenticate `username` with `password` against Linux-PAM `service`.
