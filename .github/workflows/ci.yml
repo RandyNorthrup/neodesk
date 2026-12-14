@@ -142,16 +142,7 @@ jobs:
                   just test-shard "$SHARD/$SHARDS"
               fi
             '
-      - name: Keep the shard's coverage
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-${{ matrix.shard }}
-          path: coverage-data/
-          if-no-files-found: error
-          retention-days: 3
-
   coverage:
-    needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -165,12 +156,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Every shard's coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: coverage-*
-          path: coverage-data/
-          merge-multiple: true
       - name: Prepare the container
         run: packaging/ci-prepare.sh
       - name: Native Rust line coverage floor

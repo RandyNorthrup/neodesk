@@ -139,7 +139,7 @@ impl EditorWindow {
     pub fn open(app: &gtk::Application, initial_files: &[PathBuf]) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("NeoDesk Edit")
+            .title("Text Editor")
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
             .build();
@@ -147,7 +147,7 @@ impl EditorWindow {
 
         let header = gtk::HeaderBar::new();
         let header_title =
-            gtk::Label::builder().label("NeoDesk Edit").ellipsize(pango::EllipsizeMode::End).width_chars(1).build();
+            gtk::Label::builder().label("Text Editor").ellipsize(pango::EllipsizeMode::End).width_chars(1).build();
         header.set_title_widget(Some(&header_title));
         let new_btn = gtk::Button::builder().icon_name("tab-new-symbolic").tooltip_text("New Tab (Ctrl+T)").build();
         new_btn.update_property(&[gtk::accessible::Property::Label("New Tab")]);
@@ -688,7 +688,7 @@ impl EditorWindow {
         self.status_pos.set_text(&format!("Ln {line}, Col {col}"));
         self.status_lang.set_text(&format!("{}  \u{00b7}  UTF-8", doc.lang.get().label()));
         let title = tab_title(doc.path.borrow().as_deref(), doc.dirty.get());
-        let full_title = format!("{title} \u{2014} NeoDesk Edit");
+        let full_title = format!("{title} \u{2014} Text Editor");
         self.header_title.set_text(&full_title);
         self.window.set_title(Some(&full_title));
     }

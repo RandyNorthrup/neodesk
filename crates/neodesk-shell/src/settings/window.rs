@@ -185,6 +185,7 @@ impl Settings {
         // on into empty space.
         let stack = gtk::Stack::builder()
             .hexpand(true)
+            .hhomogeneous(false)
             .vhomogeneous(false)
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();

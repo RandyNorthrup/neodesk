@@ -351,6 +351,17 @@ struct SavedMainScreen {
     attr: Attr,
 }
 
+/// Frozen clean viewport captured when `CSI ? 2026 h` (Synchronized Output) begins so repaints
+/// triggered mid-update never expose half-erased or half-scrolled TUI frames.
+#[derive(Clone)]
+struct SyncSnapshot {
+    grid: Vec<Row>,
+    cursor_row: usize,
+    cursor_col: usize,
+    cursor_visible: bool,
+    cursor_style: CursorStyle,
+}
+
 /// Terminal screen grid + bounded 10,000-line scrollback + full VT100/VT220/xterm state machine.
 #[allow(clippy::struct_excessive_bools)] // distinct standard DEC private mode flags
 pub struct Screen {
@@ -359,6 +370,7 @@ pub struct Screen {
     grid: Vec<Row>,
     scrollback: VecDeque<Row>,
     alt_saved: Option<SavedMainScreen>,
+    sync_snapshot: Option<SyncSnapshot>,
     cursor_row: usize,
     cursor_col: usize,
     pending_wrap: bool,
@@ -413,6 +425,7 @@ impl Screen {
             grid: (0..r).map(|_| Row::blank(c, None)).collect(),
             scrollback: VecDeque::new(),
             alt_saved: None,
+            sync_snapshot: None,
             cursor_row: 0,
             cursor_col: 0,
             pending_wrap: false,
@@ -431,7 +444,7 @@ impl Screen {
             pending_replies: Vec::new(),
             default_fg: Color::new(224, 191, 184),
             default_bg: Color::new(13, 8, 9),
-            title: "NeoDesk Terminal".to_owned(),
+            title: "Terminal".to_owned(),
             scroll_offset: 0,
             cursor_visible: true,
             cursor_style: CursorStyle::Block,
@@ -469,6 +482,7 @@ impl Screen {
     }
 
     /// Cursor `(row, col)` inside the live grid.
+    #[cfg(test)]
     #[must_use]
     pub const fn cursor(&self) -> (usize, usize) {
         (self.cursor_row, self.cursor_col)
@@ -570,14 +584,15 @@ impl Screen {
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
         self.pending_wrap = false;
+        self.sync_snapshot = None;
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
     }
 
     fn resize_tab_stops(&mut self, new_cols: usize) {
         let old_len = self.tab_stops.len();
         self.tab_stops.resize(new_cols, false);
-        for c in old_len..new_cols {
-            self.tab_stops[c] = c > 0 && c % 8 == 0;
+        for (c, stop) in self.tab_stops.iter_mut().enumerate().skip(old_len) {
+            *stop = c > 0 && c % 8 == 0;
         }
     }
 
@@ -615,6 +630,38 @@ impl Screen {
     #[must_use]
     pub fn visible_row(&self, row_idx: usize) -> &[Cell] {
         &self.virtual_row(self.viewport_to_virtual_row(row_idx)).cells
+    }
+
+    /// Return the row to paint at viewport index `row_idx`, preferring the frozen pre-update snapshot while
+    /// `CSI ? 2026 h` synchronized output is active on the live viewport so repaints never tear or scramble TUI frames.
+    #[must_use]
+    pub fn render_row(&self, row_idx: usize) -> &[Cell] {
+        if self.scroll_offset == 0
+            && self.sync_output
+            && let Some(snap) = &self.sync_snapshot
+            && let Some(row) = snap.grid.get(row_idx)
+        {
+            return &row.cells;
+        }
+        self.visible_row(row_idx)
+    }
+
+    /// Return `(row, col, visible, style)` for painting the cursor, frozen consistently during `DEC 2026` updates.
+    #[must_use]
+    pub fn render_cursor(&self) -> (usize, usize, bool, CursorStyle) {
+        if self.scroll_offset == 0
+            && self.sync_output
+            && let Some(snap) = &self.sync_snapshot
+        {
+            return (snap.cursor_row, snap.cursor_col, snap.cursor_visible, snap.cursor_style);
+        }
+        (self.cursor_row, self.cursor_col, self.cursor_visible, self.cursor_style)
+    }
+
+    /// Abort a stalled `CSI ? 2026 h` synchronized-output block after the safety timeout so output resumes painting.
+    pub fn abort_sync_output(&mut self) {
+        self.sync_output = false;
+        self.sync_snapshot = None;
     }
 
     /// Plain-text dump of the currently visible viewport.
@@ -908,6 +955,7 @@ impl Screen {
         self.bracketed_paste = false;
         self.focus_reporting = false;
         self.sync_output = false;
+        self.sync_snapshot = None;
         self.mouse_mode = MouseMode::None;
         self.mouse_sgr = false;
     }
@@ -1125,12 +1173,14 @@ impl Screen {
             }
             'E' => {
                 self.pending_wrap = false;
-                self.cursor_row = (self.cursor_row + p0.max(1)).min(self.rows - 1);
+                let bot = if self.cursor_row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
+                self.cursor_row = (self.cursor_row + p0.max(1)).min(bot);
                 self.cursor_col = 0;
             }
             'F' => {
                 self.pending_wrap = false;
-                self.cursor_row = self.cursor_row.saturating_sub(p0.max(1));
+                let top = if self.cursor_row >= self.scroll_top { self.scroll_top } else { 0 };
+                self.cursor_row = self.cursor_row.saturating_sub(p0.max(1)).max(top);
                 self.cursor_col = 0;
             }
             'G' | '`' => {
@@ -1410,6 +1460,7 @@ impl Screen {
                         self.scroll_top = 0;
                         self.scroll_bottom = self.rows - 1;
                         self.scroll_offset = 0;
+                        self.sync_snapshot = None;
                     } else if !on && let Some(saved) = self.alt_saved.take() {
                         self.grid = saved.grid;
                         self.resize_saved_grid();
@@ -1418,13 +1469,27 @@ impl Screen {
                         self.pending_wrap = saved.pending_wrap;
                         self.scroll_top = saved.scroll_top.min(self.rows - 1);
                         self.scroll_bottom = saved.scroll_bottom.min(self.rows - 1).max(self.scroll_top);
+                        self.sync_snapshot = None;
                         if mode == 1049 {
                             self.attr = saved.attr;
                         }
                     }
                 }
                 2004 => self.bracketed_paste = on,
-                2026 => self.sync_output = on,
+                2026 => {
+                    if on && !self.sync_output {
+                        self.sync_snapshot = Some(SyncSnapshot {
+                            grid: self.grid.clone(),
+                            cursor_row: self.cursor_row,
+                            cursor_col: self.cursor_col,
+                            cursor_visible: self.cursor_visible,
+                            cursor_style: self.cursor_style,
+                        });
+                    } else if !on {
+                        self.sync_snapshot = None;
+                    }
+                    self.sync_output = on;
+                }
                 _ => {}
             }
         }
@@ -1646,7 +1711,6 @@ impl Screen {
         } else {
             self.cursor_col += w;
         }
-        self.scroll_offset = 0;
     }
 
     fn line_feed(&mut self) {
@@ -1689,10 +1753,15 @@ impl Screen {
         if self.in_alt_screen() {
             return;
         }
-        if self.scrollback.len() >= MAX_SCROLLBACK {
+        let dropped_front = self.scrollback.len() >= MAX_SCROLLBACK;
+        if dropped_front {
             self.scrollback.pop_front();
         }
         self.scrollback.push_back(line);
+        // Keep scrolled-back history viewports anchored on the exact lines being read while new output rolls in.
+        if self.scroll_offset > 0 && !dropped_front {
+            self.scroll_offset = (self.scroll_offset + 1).min(self.scrollback.len());
+        }
     }
 }
 
@@ -1832,5 +1901,33 @@ mod tests {
         // DECOM (`CSI ? 6 h`) homes CUP inside scroll region `2..5`.
         s.feed(b"\x1b[2;5r\x1b[?6h\x1b[1;1HROW2\x1b[?6l");
         assert_eq!(s.visible_text().lines().nth(1).unwrap(), "ROW2");
+    }
+
+    #[test]
+    fn synchronized_output_freezes_render_snapshot_until_commit_and_scrollback_stays_anchored() {
+        let mut s = Screen::new(30, 4);
+        s.feed(b"FRAME_1_LINE_0\r\nFRAME_1_LINE_1");
+
+        // Enter DEC 2026 synchronized update and partially erase/overwrite the live grid.
+        s.feed(b"\x1b[?2026h\x1b[2J\x1b[1;1HPARTIAL_TEAR");
+        assert!(s.sync_output);
+        let frozen_row0: String = s.render_row(0).iter().map(|c| c.ch).collect();
+        assert!(frozen_row0.starts_with("FRAME_1_LINE_0"), "mid-sync repaint must show frozen clean frame");
+
+        // Finish synchronized update (`CSI ? 2026 l`): new complete frame swaps atomically.
+        s.feed(b"\x1b[1;1HFRAME_2_CLEAN  \x1b[?2026l");
+        assert!(!s.sync_output);
+        let live_row0: String = s.render_row(0).iter().map(|c| c.ch).collect();
+        assert!(live_row0.starts_with("FRAME_2_CLEAN"));
+
+        // While scrolled up in history, rolling new lines must keep the viewed line steady instead of snapping.
+        for i in 0..8 {
+            s.feed(format!("\r\nLOG_{i}").as_bytes());
+        }
+        s.scroll_by(3);
+        let viewed_before: String = s.visible_row(0).iter().map(|c| c.ch).collect();
+        s.feed(b"\r\nLOG_EXTRA_1\r\nLOG_EXTRA_2");
+        let viewed_after: String = s.visible_row(0).iter().map(|c| c.ch).collect();
+        assert_eq!(viewed_before, viewed_after, "rolling output must not jump or scramble scrolled history");
     }
 }

@@ -15,7 +15,7 @@ use neodesk_core::paths::{self, XdgDirs};
 
 use crate::games::{
     GameModeCapabilities, GameStore, InstalledGame, load_game_scan_folders, parse_heroic_installed_json,
-    scan_all_steam_libraries, scan_bottles_dir, scan_lutris_games_dir, scan_rom_directory,
+    scan_all_steam_libraries, scan_bottles_dir, scan_lutris_games_dir, scan_prism_instances_dir, scan_rom_directory,
 };
 use crate::lnk;
 use crate::pe::{
@@ -254,9 +254,26 @@ pub fn list_installed_apps(dirs: &XdgDirs) -> Vec<AppManifest> {
     apps
 }
 
+fn discover_prism_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
+    let mut found = Vec::new();
+    let mut seen_prism = std::collections::HashSet::new();
+    for (prism_root, is_flatpak) in [
+        (dirs.data_home.join("PrismLauncher"), false),
+        (dirs.home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"), true),
+    ] {
+        for mc in scan_prism_instances_dir(&prism_root, is_flatpak) {
+            if seen_prism.insert(mc.id.clone()) {
+                found.push(mc);
+            }
+        }
+    }
+    found
+}
+
 /// Discover installed games across Steam (multi-drive), Epic / GOG / Amazon store manifests,
-/// standalone NeoDesk PC/Linux games, imported legacy configs, configured scan folders, and
-/// Console ROMs — all runnable natively through NeoDesk without external Lutris/Heroic apps.
+/// Prism Launcher Minecraft instances, standalone NeoDesk PC/Linux games, imported legacy configs,
+/// configured scan folders, and Console ROMs — all runnable natively through NeoDesk without
+/// external Lutris/Heroic apps.
 #[must_use]
 pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
     let mut games = Vec::new();
@@ -295,6 +312,9 @@ pub fn discover_games(dirs: &XdgDirs) -> Vec<InstalledGame> {
     // Legacy Bottles configs
     games.extend(scan_bottles_dir(&dirs.data_home.join("bottles/bottles"), false));
     games.extend(scan_bottles_dir(&dirs.home.join(".var/app/com.usebottles.bottles/data/bottles/bottles"), true));
+
+    // Prism Launcher Minecraft instances (native + Flatpak, deduplicated by instance ID)
+    games.extend(discover_prism_games(dirs));
 
     // NeoDesk native managed PC & Linux games
     for app in list_installed_apps(dirs) {

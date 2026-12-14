@@ -85,11 +85,11 @@ def test_terminal_runs_shell_command_and_closes_cleanly(tmp_path: Path) -> None:
         wait=False,
         extra_env={"XDG_DATA_DIRS": "/usr/share"},
     ) as shell:
-        assert wait_for(lambda: "New Terminal Tab" in _visible_names(shell)), (
+        assert wait_for(lambda: "Terminal canvas" in _visible_names(shell)), (
             f"terminal controls missing: {_visible_names(shell)}"
         )
-        assert "Copy Output" in _visible_names(shell)
-        assert "Paste" in _visible_names(shell)
+        assert "+" in _visible_names(shell)
+        assert "\u00d7" in _visible_names(shell)
 
         shell.type(f"touch {marker}")
         shell.key("Return")

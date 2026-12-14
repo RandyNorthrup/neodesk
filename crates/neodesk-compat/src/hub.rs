@@ -54,6 +54,7 @@ enum HubSection {
     Epic,
     Gog,
     Amazon,
+    Minecraft,
     Consoles,
     InstallScripts,
     Runners,
@@ -70,6 +71,7 @@ impl HubSection {
             Self::Epic => "Epic Games",
             Self::Gog => "GOG",
             Self::Amazon => "Amazon Games",
+            Self::Minecraft => "Minecraft (Prism Launcher)",
             Self::Consoles => "Console ROMs",
             Self::InstallScripts => "Install Games & Storefronts",
             Self::Runners => "Runners & Runtimes",
@@ -171,6 +173,7 @@ impl HubCtx {
             | HubSection::Epic
             | HubSection::Gog
             | HubSection::Amazon
+            | HubSection::Minecraft
             | HubSection::Consoles => build_games_library_pane(self, sec, &q).upcast(),
             HubSection::WindowsApps => build_windows_apps_pane(self, &q).upcast(),
             HubSection::InstallScripts => build_install_scripts_pane(self).upcast(),
@@ -249,6 +252,7 @@ pub fn open_games_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
                 (HubSection::Epic, "Epic Games"),
                 (HubSection::Gog, "GOG"),
                 (HubSection::Amazon, "Amazon Games"),
+                (HubSection::Minecraft, "Minecraft"),
                 (HubSection::Consoles, "Console ROMs"),
             ],
         ),
@@ -443,6 +447,7 @@ fn game_matches_section(game: &InstalledGame, sec: HubSection) -> bool {
         HubSection::Epic => matches!(game.store, GameStore::Epic | GameStore::Heroic),
         HubSection::Gog => game.store == GameStore::Gog,
         HubSection::Amazon => game.store == GameStore::Amazon,
+        HubSection::Minecraft => game.store == GameStore::Minecraft,
         HubSection::Consoles => game.store == GameStore::Rom,
         _ => false,
     }
@@ -469,6 +474,9 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
             gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["compat-card"]).build();
         let msg = match sec {
             HubSection::Favorites => "No favorite games yet. Click ☆ on any game in your library to pin it here.",
+            HubSection::Minecraft => {
+                "No Minecraft instances found yet. Create an instance in Prism Launcher (install it from App Store → Gaming) and it will appear here automatically for 1-click launch."
+            }
             HubSection::Consoles => {
                 "No Console ROMs indexed yet. Double-click any ROM in File Explorer or click '+ Add Game → Add Game / ROM Scan Folder…'."
             }
@@ -528,6 +536,14 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
             .css_classes(["hub-cover"])
             .build()
             .upcast()
+    } else if let Some(svg_path) = game.cover_path.as_ref().filter(|p| {
+        p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    }) {
+        let pic = gtk::Picture::for_filename(svg_path);
+        pic.set_size_request(52, 52);
+        pic.set_content_fit(gtk::ContentFit::Contain);
+        pic.add_css_class("hub-cover");
+        pic.upcast()
     } else {
         let icon_name = if game.store == GameStore::Rom { "input-gaming-symbolic" } else { "org.neodesk.Games" };
         gtk::Image::builder().icon_name(icon_name).pixel_size(40).width_request(52).height_request(52).build().upcast()

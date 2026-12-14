@@ -38,6 +38,8 @@ pub enum GameStore {
     Bottles,
     /// itch.io local game installation.
     Itch,
+    /// Minecraft Java / modpack instance managed by Prism Launcher.
+    Minecraft,
     /// Native Linux game managed by NeoDesk.
     Linux,
     /// Native Console ROM managed by NeoDesk.
@@ -59,6 +61,7 @@ impl GameStore {
             Self::Lutris => "Imported PC Game",
             Self::Bottles => "Imported Windows App",
             Self::Itch => "itch.io",
+            Self::Minecraft => "Minecraft (Prism)",
             Self::Linux => "Native Linux",
             Self::Rom => "Console ROM",
             Self::Standalone => "NeoDesk PC",
@@ -633,6 +636,102 @@ pub fn scan_all_steam_libraries(primary_steamapps: &Path) -> Vec<InstalledGame> 
     games
 }
 
+/// Scan a Prism Launcher data root (e.g. `~/.local/share/PrismLauncher` or its Flatpak data dir)
+/// for installed Minecraft instances (`instances/*/instance.cfg`) so each instance appears
+/// directly in NeoDesk Games with 1-click `--launch`, custom icon art, and recorded playtime.
+#[must_use]
+pub fn scan_prism_instances_dir(prism_root: &Path, is_flatpak: bool) -> Vec<InstalledGame> {
+    let instances_dir = prism_root.join("instances");
+    let Ok(entries) = fs::read_dir(&instances_dir) else {
+        return Vec::new();
+    };
+    let icons_dir = prism_root.join("icons");
+    let mut games = Vec::new();
+
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(folder_id) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if folder_id.starts_with('.') || folder_id.starts_with('_') {
+            continue;
+        }
+        let cfg_path = dir.join("instance.cfg");
+        let Ok(raw) = fs::read_to_string(&cfg_path) else {
+            continue;
+        };
+
+        let mut display_name: Option<String> = None;
+        let mut icon_key: Option<String> = None;
+        let mut playtime_secs: u64 = 0;
+
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+                continue;
+            }
+            let Some((key, val)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let k = key.trim();
+            let v = val.trim();
+            match k {
+                "name" if !v.is_empty() => display_name = Some(v.to_owned()),
+                "iconKey" if !v.is_empty() => icon_key = Some(v.to_owned()),
+                "totalTimePlayed" => {
+                    if let Ok(secs) = v.parse::<u64>() {
+                        playtime_secs = secs;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let cover_path = icon_key.as_deref().and_then(|key| {
+            for base in [&icons_dir, &dir] {
+                for ext in ["png", "svg", "webp", "jpg", "jpeg"] {
+                    let candidate = base.join(format!("{key}.{ext}"));
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+            None
+        });
+
+        let launch_argv = if is_flatpak {
+            vec![
+                "flatpak".to_owned(),
+                "run".to_owned(),
+                "org.prismlauncher.PrismLauncher".to_owned(),
+                "--launch".to_owned(),
+                folder_id.to_owned(),
+            ]
+        } else {
+            vec!["prismlauncher".to_owned(), "--launch".to_owned(), folder_id.to_owned()]
+        };
+
+        games.push(InstalledGame {
+            id: format!("prism:{folder_id}"),
+            name: display_name.unwrap_or_else(|| folder_id.to_owned()),
+            store: GameStore::Minecraft,
+            install_dir: dir,
+            size_bytes: 0,
+            launch_argv,
+            cover_path,
+            app_id: None,
+            favorite: false,
+            playtime_secs,
+        });
+    }
+
+    games.sort_by_key(|g| g.name.to_lowercase());
+    games
+}
+
 /// Detect whether a Wayland window's `app_id` / `WM_CLASS` represents an active PC or Console game
 /// (triggering automatic `NeoDesk Game Mode` entry on focus and restoration on exit).
 #[must_use]
@@ -807,5 +906,37 @@ mod tests {
         assert_eq!(games.len(), 2);
         assert_eq!(games[0].name, "NVMe Drive Game");
         assert_eq!(games[1].name, "Primary Game");
+    }
+
+    #[test]
+    fn scans_prism_launcher_minecraft_instances_and_icons() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let prism = td.path().join("PrismLauncher");
+        let inst = prism.join("instances/NeoDeskSurvival");
+        let icons = prism.join("icons");
+        fs::create_dir_all(&inst).expect("mkdir inst");
+        fs::create_dir_all(&icons).expect("mkdir icons");
+        fs::create_dir_all(prism.join("instances/_MMC_TEMP")).expect("mkdir temp");
+        fs::write(icons.join("grass_custom.png"), b"\x89PNG\r\n\x1a\n").expect("write icon");
+        fs::write(
+            inst.join("instance.cfg"),
+            "[General]\nname=NeoDesk Survival 1.21\niconKey=grass_custom\ntotalTimePlayed=5400\n",
+        )
+        .expect("write cfg");
+
+        let native = scan_prism_instances_dir(&prism, false);
+        assert_eq!(native.len(), 1);
+        assert_eq!(native[0].id, "prism:NeoDeskSurvival");
+        assert_eq!(native[0].name, "NeoDesk Survival 1.21");
+        assert_eq!(native[0].store, GameStore::Minecraft);
+        assert_eq!(native[0].playtime_secs, 5400);
+        assert_eq!(native[0].cover_path, Some(icons.join("grass_custom.png")));
+        assert_eq!(native[0].launch_argv, vec!["prismlauncher", "--launch", "NeoDeskSurvival"]);
+
+        let flatpak = scan_prism_instances_dir(&prism, true);
+        assert_eq!(
+            flatpak[0].launch_argv,
+            vec!["flatpak", "run", "org.prismlauncher.PrismLauncher", "--launch", "NeoDeskSurvival"]
+        );
     }
 }

@@ -113,6 +113,13 @@ def test_the_dock_rests_wakes_opens_and_closes(tmp_path: Path) -> None:
         assert wait_for(lambda: abs(orb_brightness(shell) - resting) < 3), "the orb rests when the pointer leaves"
         shell.click(orb_x, orb_y)  # a click on the orb opens the dock (and gives it the keyboard)
         assert wait_for(lambda: shown_tiles(shell) == TILES), "opening shows every tile, All applications at the apex"
+
+        def _arc_settled() -> bool:
+            a = on_screen(shell, "All applications")
+            b = on_screen(shell, "Test Browser")
+            return a is not None and b is not None and a[1] < b[1] and b[0] < a[0]
+
+        assert wait_for(_arc_settled, timeout=SETTLE_S), "the tiles settle on an arc above the orb"
         apex = on_screen(shell, "All applications")
         browser = on_screen(shell, "Test Browser")
         assert apex is not None

@@ -724,6 +724,7 @@ fn light_connector(
                         output,
                         drm_output,
                         waiting_vblank: false,
+                        pending_redraw: true,
                         failed_frames: 0,
                         vrr_desired: None,
                     },
@@ -893,6 +894,8 @@ struct ActiveCrtc {
     output: Output,
     drm_output: ManagedDrmOutput,
     waiting_vblank: bool,
+    /// Whether new client/compositor damage arrived for this CRTC while it was waiting for `VBlank`.
+    pending_redraw: bool,
     /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
     failed_frames: u32,
     /// Last VRR state requested on this CRTC (prevents redundant KMS `use_vrr` calls and error spam).
@@ -1013,19 +1016,32 @@ impl DrmRuntime {
                 let mut rt = rt_rc.borrow_mut();
                 match event {
                     DrmEvent::VBlank(crtc_handle) => {
+                        let mut finished_output: Option<Output> = None;
+                        let mut needs_next_frame = false;
                         if let Some(gpu) = rt.devices.get_mut(&dev_id)
                             && let Some(active) = gpu.crtcs.get_mut(&crtc_handle)
                         {
                             let _ = active.drm_output.frame_submitted();
                             active.waiting_vblank = false;
+                            finished_output = Some(active.output.clone());
+                            needs_next_frame = active.pending_redraw;
                         }
-                        comp.needs_redraw = true;
+                        drop(rt);
+                        if let Some(output) = finished_output {
+                            // Deliver VSync-aligned frame callbacks right on page-flip completion so active
+                            // animations and scrolling stay locked to the panel's native refresh rate.
+                            Self::send_output_frames(comp, &output);
+                        }
+                        if needs_next_frame {
+                            comp.needs_redraw = true;
+                        }
                     }
                     DrmEvent::Error(_) => {
                         if let Some(gpu) = rt.devices.get_mut(&dev_id) {
                             for active in gpu.crtcs.values_mut() {
                                 let _ = active.drm_output.frame_submitted();
                                 active.waiting_vblank = false;
+                                active.pending_redraw = true;
                             }
                         }
                         comp.needs_redraw = true;
@@ -1187,6 +1203,7 @@ impl DrmRuntime {
                 Some(Ok(())) => {
                     if let Some(active) = gpu.crtcs.get_mut(&crtc_handle) {
                         active.waiting_vblank = false;
+                        active.pending_redraw = true;
                         active.failed_frames = 0;
                     }
                     log_drm(&format!(
@@ -1226,7 +1243,17 @@ impl DrmRuntime {
         }
         // Always refuse queued captures immediately while locked, even if every CRTC is waiting for vblank.
         let _ = crate::capture_render::fail_if_locked(state);
-        if !state.needs_redraw
+        if state.needs_redraw {
+            for gpu in self.devices.values_mut() {
+                for active in gpu.crtcs.values_mut() {
+                    active.pending_redraw = true;
+                }
+            }
+            state.needs_redraw = false;
+        }
+        let any_crtc_dirty =
+            self.devices.values().any(|g| g.crtcs.values().any(|a| !a.waiting_vblank && a.pending_redraw));
+        if !any_crtc_dirty
             && state.protocols.pending_captures.is_empty()
             && state.protocols.pending_screencopies.is_empty()
         {
@@ -1238,7 +1265,6 @@ impl DrmRuntime {
                 apply_pointer_prefs(dev, &state.input_prefs);
             }
         }
-        state.needs_redraw = false;
         state.game_mode.vrr_active = false;
 
         let mut captures_pending = !state.protocols.pending_captures.is_empty();
@@ -1267,6 +1293,12 @@ impl DrmRuntime {
                 if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
                     continue;
                 }
+                let has_screencopy =
+                    state.protocols.pending_screencopies.iter().any(|p| p.output_name == active.connector_name);
+                if !active.pending_redraw && !has_screencopy {
+                    continue;
+                }
+                active.pending_redraw = false;
                 let (elements, cursor_count) =
                     build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
 
@@ -1336,33 +1368,38 @@ impl DrmRuntime {
     }
 
     /// Notify mapped windows, layer surfaces, and lock surfaces on `output` that a frame completed.
+    ///
+    /// Uses `Duration::ZERO` throttling because hardware DRM `VBlank` already paces scanout to the panel's exact
+    /// refresh rate; passing a synthetic `16.67 ms` throttle dropped callbacks whenever `VBlank` jittered early
+    /// (halving smoothness to 30 fps on 60 Hz panels and stuttering high-refresh monitors).
     fn send_output_frames(state: &NeoDeskComp, output: &Output) {
         let time = state.start_time.elapsed();
+        let no_throttle = Some(std::time::Duration::ZERO);
         for window in state.space.elements() {
-            window.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+            window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
-            layer.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+            layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
         if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
             smithay::desktop::utils::send_frames_surface_tree(
                 lock_surface.wl_surface(),
                 output,
                 time,
-                Some(crate::FRAME_INTERVAL),
+                no_throttle,
                 |_, _| Some(output.clone()),
             );
         }
         if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status {
-            smithay::desktop::utils::send_frames_surface_tree(
-                cursor_surf,
-                output,
-                time,
-                Some(crate::FRAME_INTERVAL),
-                |_, _| Some(output.clone()),
-            );
+            smithay::desktop::utils::send_frames_surface_tree(cursor_surf, output, time, no_throttle, |_, _| {
+                Some(output.clone())
+            });
         }
+    }
+
+    fn any_waiting_vblank(&self) -> bool {
+        self.devices.values().any(|g| g.crtcs.values().any(|a| a.waiting_vblank))
     }
 
     /// Tear down outputs the kernel kept refusing frames for and light their connectors again from scratch.
@@ -1797,22 +1834,27 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             state.space.refresh();
             state.popups.cleanup();
             state.prune_closed_windows();
+            state.flush_expired_pending_tile_locations();
         }
-        {
+        let waiting_vblank = {
             let mut rt = runtime.borrow_mut();
             rt.apply_monitor_changes(&mut state);
             rt.render_all(&mut state);
-        }
+            rt.any_waiting_vblank()
+        };
         // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.
         let _ = display.borrow_mut().flush_clients();
         // True event-driven epoll sleep when idle (0 unnecessary 60 Hz wakeups); poll only while a
-        // frame, capture, screencopy, or greeter child lifecycle needs timely ticks.
+        // frame, synchronized resize deadline, capture, screencopy, or greeter child needs timely ticks.
         let idle_timeout = if greeter_child.is_some()
             || state.needs_redraw
+            || state.has_pending_tile_locations()
             || !state.protocols.pending_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()
         {
             Some(crate::FRAME_INTERVAL)
+        } else if waiting_vblank {
+            Some(std::time::Duration::from_millis(50))
         } else {
             None
         };

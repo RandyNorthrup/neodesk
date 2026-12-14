@@ -302,7 +302,8 @@ def accent_of(theme: str) -> tuple[int, int, int]:
     theme_file = (
         Path(__file__).resolve().parents[2] / "crates" / "neodesk-core" / "src" / "theme" / "builtin" / f"{theme}.toml"
     )
-    accent = tomllib.loads(theme_file.read_text(encoding="utf-8"))["accent"]
+    parsed = tomllib.loads(theme_file.read_text(encoding="utf-8"))
+    accent = str(parsed.get("accent") or parsed["colors"]["accent"])
     base = (int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16))
     return (
         round(base[0] + (255 - base[0]) * 0.5),

@@ -82,7 +82,7 @@ impl UsersPage {
                 Section::new(
                     "Transfer & Restore",
                     vec![action(
-                        "Import from Windows, Mac, or Time Machine",
+                        "Transfer & restore",
                         get(|| {
                             Command::new("neodesk-setup")
                                 .arg("--restore")

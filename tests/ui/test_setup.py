@@ -61,10 +61,10 @@ def test_setup_wizard_steps_through_and_writes_configs(tmp_path: Path) -> None:
     ) as shell:
         assert wait_for(lambda: bool(shell.showing("Next", "button"))), f"setup never opened: {shell.output()[-1500:]}"
 
-        # Advance through steps 1 -> 6, confirming each step renders before advancing.
-        for step_num in range(2, 7):
+        # Advance through steps 1 -> 7, confirming each step renders before advancing.
+        for step_num in range(2, 8):
             assert shell.act("Next", "button")
-            expected = f"STEP {step_num} OF 6"
+            expected = f"STEP {step_num} OF 7"
 
             def _reached(lbl: str = expected) -> bool:
                 return bool(shell.showing(lbl, "label"))

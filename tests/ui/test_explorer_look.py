@@ -122,7 +122,8 @@ def tokens(theme: str) -> dict[str, str]:
 def _default_accent() -> tuple[int, int, int]:
     """The default theme's accent, from the crate's own theme file."""
     theme_file = explorer_driver.ROOT / "crates" / "neodesk-core" / "src" / "theme" / "builtin" / "rose-gold.toml"
-    accent = tomllib.loads(theme_file.read_text(encoding="utf-8"))["accent"]
+    parsed = tomllib.loads(theme_file.read_text(encoding="utf-8"))
+    accent = str(parsed.get("accent") or parsed["colors"]["accent"])
     return (int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16))
 
 

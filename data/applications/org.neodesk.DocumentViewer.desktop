@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Document Preview
+Name=Document Viewer
 GenericName=PDF & Document Viewer
 Comment=Fast frosted-glass PDF preview and markup viewer
 Exec=neodesk view %F

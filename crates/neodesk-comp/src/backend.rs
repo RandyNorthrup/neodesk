@@ -249,22 +249,19 @@ pub(crate) fn software_renderer() -> Option<GlesRenderer> {
 
 fn send_headless_frames(state: &NeoDeskComp) {
     let time = state.start_time.elapsed();
+    let no_throttle = Some(Duration::ZERO);
     for output in &state.outputs {
         for window in state.space.elements() {
-            window.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+            window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
-            layer.send_frame(output, time, Some(crate::FRAME_INTERVAL), |_, _| Some(output.clone()));
+            layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
         if let Some(ls) = state.lock_surfaces.get(&output.name()) {
-            smithay::desktop::utils::send_frames_surface_tree(
-                ls.wl_surface(),
-                output,
-                time,
-                Some(crate::FRAME_INTERVAL),
-                |_, _| Some(output.clone()),
-            );
+            smithay::desktop::utils::send_frames_surface_tree(ls.wl_surface(), output, time, no_throttle, |_, _| {
+                Some(output.clone())
+            });
         }
     }
 }
@@ -370,6 +367,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             state.space.refresh();
             state.popups.cleanup();
             state.prune_closed_windows();
+            state.flush_expired_pending_tile_locations();
             need_flush = true;
         }
         let mut frame_wait: Option<Duration> = None;

@@ -10,7 +10,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::neodesk::Event as CompEvent;
-use neodesk_core::config::BarConfig;
+use neodesk_core::config::{BarConfig, Config};
 use neodesk_core::paths;
 use neodesk_services::keep_awake::{self, KeepAwake};
 use zbus::Connection;
@@ -163,13 +163,11 @@ fn sharpest_scale(display: &gdk::Display) -> i32 {
 }
 
 fn start_previews(
-    settings: &BarConfig,
+    options: thumbnails::Options,
     display: &gdk::Display,
     neodesk_comp: Option<&NeoDeskClient>,
     hyprland: Option<&Hyprland>,
-    home: &std::path::Path,
 ) -> Option<Rc<Store>> {
-    let options = thumbnails::options_of(settings, home);
     let scale = sharpest_scale(display);
     let store = if let Some(comp) = neodesk_comp {
         Store::new_neodesk(comp.clone(), options, scale)
@@ -189,6 +187,25 @@ impl Bars {
     /// Read everything once and start following changes (nothing is shown until `show`).
     #[must_use]
     pub fn new(settings: &BarConfig, display: &gdk::Display, feeds: Feeds, home: PathBuf) -> Self {
+        let options = thumbnails::options_of(settings, &home);
+        Self::build(settings, options, display, feeds, home)
+    }
+
+    /// Like [`Bars::new`], resolving workspace hover thumbnail backdrops from the full [`Config`]
+    /// (mirroring `[wallpaper]` and `[appearance].theme` unless `[bar] preview_wallpaper` overrides it).
+    #[must_use]
+    pub fn new_with_config(config: &Config, display: &gdk::Display, feeds: Feeds, home: PathBuf) -> Self {
+        let options = thumbnails::options_of_config(config, &home);
+        Self::build(&config.bar, options, display, feeds, home)
+    }
+
+    fn build(
+        settings: &BarConfig,
+        preview_options: thumbnails::Options,
+        display: &gdk::Display,
+        feeds: Feeds,
+        home: PathBuf,
+    ) -> Self {
         let Feeds { neodesk_comp, hyprland, network, system_bus, session_bus } = feeds;
         let bluez = BlueZ::new(system_bus.clone(), session_bus.clone());
         let timedate = TimeDate::new(system_bus.clone());
@@ -211,7 +228,7 @@ impl Bars {
         };
         let tray = Tray::new(session_bus.clone());
         traymenu::install_css(display);
-        let previews = start_previews(settings, display, neodesk_comp.as_ref(), hyprland.as_ref(), &home);
+        let previews = start_previews(preview_options, display, neodesk_comp.as_ref(), hyprland.as_ref());
         let xdg = paths::resolve().ok();
         let (awake_state, awake_lid) = xdg.as_ref().map_or_default(keep_awake::files);
         // The recording state file lives in the runtime folder (beside the warm socket); without one, the state home.
@@ -562,6 +579,16 @@ impl Bars {
 
     /// New `[bar]` settings, at once: the click commands and the thumbnails (the items and look are fixed).
     pub fn apply_settings(&self, settings: &BarConfig) {
+        self.apply_bar_and_previews(settings, thumbnails::options_of(settings, &self.0.home));
+    }
+
+    /// Apply full [`Config`] updates live: click commands plus workspace thumbnail backdrops synced to `[wallpaper]`
+    /// and `[appearance].theme`.
+    pub fn apply_config(&self, config: &Config) {
+        self.apply_bar_and_previews(&config.bar, thumbnails::options_of_config(config, &self.0.home));
+    }
+
+    fn apply_bar_and_previews(&self, settings: &BarConfig, preview_options: thumbnails::Options) {
         self.0.settings.replace(settings.clone());
         let commands = Commands::of(settings);
         if let Some(wiring) = self.0.wiring.borrow_mut().as_mut() {
@@ -571,7 +598,7 @@ impl Bars {
             bar.set_commands(commands.clone());
         }
         if let Some(previews) = &self.0.previews {
-            previews.use_options(thumbnails::options_of(settings, &self.0.home));
+            previews.use_options(preview_options);
         }
     }
 

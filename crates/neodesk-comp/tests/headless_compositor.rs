@@ -3479,3 +3479,116 @@ fn null_buffer_unmap_removes_window_immediately_and_remaps_cleanly() -> TestResu
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn exclusive_zone_relocate_syncs_atomically_on_resized_commit_and_layer_redraw_skips_relayout() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-excl-sync";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // 1. Map a top layer surface reserving 30 px (like neodesk-bar).
+    let lstream = UnixStream::connect(runtime.join(wayland_name))?;
+    let lconn = Connection::from_socket(lstream)?;
+    let mut lqueue = lconn.new_event_queue::<LayerClient>();
+    let lqh = lqueue.handle();
+    let _lreg = lconn.display().get_registry(&lqh, ());
+    let mut lc = LayerClient::default();
+    lqueue.roundtrip(&mut lc)?;
+    let lcomp = lc.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let lshell = lc.layer_shell.as_ref().ok_or("missing zwlr_layer_shell_v1")?.clone();
+    let bar_surf = lcomp.create_surface(&lqh, ());
+    let bar_layer =
+        lshell.get_layer_surface(&bar_surf, None, zwlr_layer_shell_v1::Layer::Top, "neodesk-bar".to_owned(), &lqh, ());
+    bar_layer.set_anchor(
+        zwlr_layer_surface_v1::Anchor::Top | zwlr_layer_surface_v1::Anchor::Left | zwlr_layer_surface_v1::Anchor::Right,
+    );
+    bar_layer.set_size(0, 30);
+    bar_layer.set_exclusive_zone(30);
+    bar_surf.commit();
+    lqueue.roundtrip(&mut lc)?;
+
+    // 2. Map a tiled toplevel matching the compositor's exact configured size.
+    let wstream = UnixStream::connect(runtime.join(wayland_name))?;
+    let wconn = Connection::from_socket(wstream)?;
+    let mut wqueue = wconn.new_event_queue::<ProtoClient>();
+    let wqh = wqueue.handle();
+    let _wreg = wconn.display().get_registry(&wqh, ());
+    let mut proto = ProtoClient::default();
+    wqueue.roundtrip(&mut proto)?;
+    let wcomp = proto.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let wm_base = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let shm = proto.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let win_surf = wcomp.create_surface(&wqh, ());
+    let xdg_surf = wm_base.get_xdg_surface(&win_surf, &wqh, ());
+    let toplevel = xdg_surf.get_toplevel(&wqh, ());
+    toplevel.set_title("SyncResize".to_owned());
+    win_surf.commit();
+    wqueue.roundtrip(&mut proto)?;
+    let (w0, h0) = proto.last_configure_size;
+    assert!(w0 > 0 && h0 > 0, "compositor sent initial tiled size");
+
+    let make_buf =
+        |w: i32,
+         h: i32|
+         -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+            let f = tempfile::NamedTempFile::new()?;
+            let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+            f.as_file().set_len(u64::try_from(len)?)?;
+            let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), len, &wqh, ());
+            let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &wqh, ());
+            Ok((f, pool, buf))
+        };
+    let (_f0, _p0, buf0) = make_buf(w0, h0)?;
+    xdg_surf.set_window_geometry(0, 0, w0, h0);
+    win_surf.attach(Some(&buf0), 0, 0);
+    win_surf.commit();
+    wqueue.roundtrip(&mut proto)?;
+
+    let before = client.wire_windows()?;
+    assert_eq!(before.len(), 1);
+    let y0 = before[0].y;
+    assert!(y0 >= 30, "window starts below 30px bar, got y={y0}");
+
+    // 3. A layer redraw that does NOT change exclusive_zone must NOT spam redundant configures.
+    let cfg_count_before = proto.configure_count;
+    bar_surf.commit();
+    lqueue.roundtrip(&mut lc)?;
+    wqueue.roundtrip(&mut proto)?;
+    assert_eq!(
+        proto.configure_count, cfg_count_before,
+        "layer commit without exclusive-zone change must not spam xdg_toplevel configures"
+    );
+
+    // 4. Increase exclusive_zone 30 -> 60 (slide-down menu opens): compositor configures smaller height
+    //    and holds the window at y0 until the client commits the matching resized buffer.
+    bar_layer.set_size(0, 60);
+    bar_layer.set_exclusive_zone(60);
+    bar_surf.commit();
+    lqueue.roundtrip(&mut lc)?;
+
+    let mid = client.wire_windows()?;
+    assert_eq!(mid[0].y, y0, "window must not jump down before committing its resized buffer");
+
+    // Client receives the new configure, acks it, and commits the matching resized buffer.
+    wqueue.roundtrip(&mut proto)?;
+    let (w1, h1) = proto.last_configure_size;
+    assert_eq!(h1, h0 - 30, "compositor configured 30px shorter height");
+    let (_f1, _p1, buf1) = make_buf(w1, h1)?;
+    xdg_surf.set_window_geometry(0, 0, w1, h1);
+    win_surf.attach(Some(&buf1), 0, 0);
+    win_surf.commit();
+    wqueue.roundtrip(&mut proto)?;
+
+    let after = client.wire_windows()?;
+    assert_eq!(after[0].y, y0 + 30, "window relocates atomically on the exact resized commit");
+    assert_eq!(after[0].height, h1);
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

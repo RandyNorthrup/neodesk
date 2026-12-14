@@ -95,6 +95,7 @@ impl CompositorHandler for NeoDeskComp {
         unreachable!("every connected client carries ClientState or XWaylandClientData")
     }
 
+    #[allow(clippy::too_many_lines)] // full Wayland surface commit path across toplevels, popups, and layers
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         crate::blur::commit(surface);
@@ -114,6 +115,7 @@ impl CompositorHandler for NeoDeskComp {
             .map(|m| m.window.clone())
         {
             window.on_commit();
+            self.apply_pending_tile_location(&root);
             let initial_done = with_states(&root, |states| {
                 states
                     .data_map
@@ -154,7 +156,9 @@ impl CompositorHandler for NeoDeskComp {
         for output in &self.outputs {
             let mut map = layer_map_for_output(output);
             if let Some(layer) = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).cloned() {
+                let prev_zone = map.non_exclusive_zone();
                 map.arrange();
+                let next_zone = map.non_exclusive_zone();
                 let initial_done = with_states(&root, |states| {
                     states
                         .data_map
@@ -172,7 +176,12 @@ impl CompositorHandler for NeoDeskComp {
                         fs.set_preferred_scale(scale);
                     });
                 });
-                layers_changed = true;
+                // Only re-tile workspace windows when a layer surface actually changed the usable work area
+                // (prevents bar clock ticks, hover tooltips, dock bursts, and menubar slide frames from spamming
+                // redundant xdg_toplevel configures and causing visible window jitter).
+                if next_zone != prev_zone {
+                    layers_changed = true;
+                }
                 let interactivity = layer.cached_state().keyboard_interactivity;
                 let has_buffer =
                     smithay::backend::renderer::utils::with_renderer_surface_state(&root, |s| s.buffer().is_some())

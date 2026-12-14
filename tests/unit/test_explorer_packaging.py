@@ -55,7 +55,9 @@ def test_the_package_installs_the_program_unit_and_entry() -> None:
     assert 'install -Dm755 target/release/neodesk-explorer "$pkgdir/usr/bin/neodesk-explorer"' in text
     assert '"$pkgdir/usr/lib/systemd/user/neodesk-explorer.service"' in text
     assert '"$pkgdir/usr/share/applications/org.neodesk.FileExplorer.desktop"' in text
-    assert '"$pkgdir/usr/share/icons/hicolor/scalable/apps/org.neodesk.FileExplorer.svg"' in text
+    assert 'install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"' in text
+    assert "data/icons/hicolor/scalable/apps/org.neodesk.*.svg" in text
+    assert (ROOT / "data" / "icons" / "hicolor" / "scalable" / "apps" / "org.neodesk.FileExplorer.svg").is_file()
     assert (ROOT / "data" / "icons" / "hicolor" / "scalable" / "apps" / "org.neodesk.FileExplorer.svg").is_file()
     # the icons go where the program looks for them: ../share/neodesk/explorer/icons from /usr/bin
     icons = (ROOT / "crates" / "neodesk-explorer" / "src" / "icons.rs").read_text(encoding="utf-8")
@@ -99,3 +101,9 @@ def test_the_package_is_pure_native_rust_with_no_python_dependencies() -> None:
         assert forbidden not in text, f"Python runtime/build dependency still present in PKGBUILD: {forbidden}"
     assert "makedepends=('rust')" in text
     assert "'cairo'" in text
+
+
+def test_the_package_installs_the_viewer_desktop_entry() -> None:
+    """The Arch package installs NeoDesk Image Viewer's desktop entry."""
+    text = PKGBUILD.read_text(encoding="utf-8")
+    assert '"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"' in text

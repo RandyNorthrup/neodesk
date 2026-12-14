@@ -115,6 +115,27 @@ struct Inner {
 #[derive(Clone)]
 pub struct ScreenSaver(Rc<Inner>);
 
+fn has_interactive_shell_window() -> bool {
+    let toplevels = gtk::Window::toplevels();
+    for i in 0..toplevels.n_items() {
+        let Some(win) = toplevels.item(i).and_downcast::<gtk::Window>() else { continue };
+        if !win.is_visible() {
+            continue;
+        }
+        // Ignore passive background/chrome layers: screensaver itself, wallpaper, resting dock orb, and toasts.
+        let passive = win.has_css_class("neodesk-screensaver")
+            || win.has_css_class("neodesk-wallpaper")
+            || win.has_css_class("neodesk-dock")
+            || win.has_css_class("dock-window")
+            || win.has_css_class("neodesk-notification")
+            || win.title().is_some_and(|t| t.starts_with("Screensaver ") || t.starts_with("Wallpaper "));
+        if !passive {
+            return true;
+        }
+    }
+    false
+}
+
 impl ScreenSaver {
     /// Start tracking connected monitors with `config` and active theme `accent`.
     #[must_use]
@@ -303,8 +324,12 @@ impl ScreenSaver {
         let idle_seconds = u64::try_from(cfg.idle_seconds.max(30)).unwrap_or(180);
         let blackout_style = cfg.style == "blackout";
 
+        let interactive_shell_open = has_interactive_shell_window();
+
         for (conn, ov) in self.0.overlays.borrow().iter() {
-            let monitor_is_empty = sight.as_ref().is_none_or(|s| s.monitor_is_empty(conn));
+            // Fail-safe: without live compositor window visibility (`sight`), never assume a monitor is empty,
+            // and never paint the screensaver over an open NeoDesk shell surface (Settings, Launcher, Overview, etc.).
+            let monitor_is_empty = !interactive_shell_open && sight.as_ref().is_some_and(|s| s.monitor_is_empty(conn));
             let monitor_is_focused = focused.as_deref() == Some(conn.as_str());
             let powered_off = sight.as_ref().is_some_and(|s| s.powered_off(conn));
 

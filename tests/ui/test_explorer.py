@@ -960,7 +960,8 @@ def test_the_viewers_show_in_folder_shows_the_picture_in_file_explorer(tmp_path:
     with running(tmp_path, open_window=False) as explorer:
         photo = explorer.home / "Pictures" / "photo.png"
         name = "Show in folder (Ctrl+Enter)"
-        with beside(explorer, sys.executable, "-m", "neodesk", "view", str(photo)) as viewer:
+        viewer_bin = str(explorer_driver.BINARY.with_name("neodesk-view"))
+        with beside(explorer, viewer_bin, str(photo)) as viewer:
             assert explorer.wait(lambda: viewer.showing(name)), "the viewer has the button"
             assert viewer.act(name)
             assert explorer.wait(lambda: selected_in(explorer, "Pictures", "photo.png")), explorer.titles()

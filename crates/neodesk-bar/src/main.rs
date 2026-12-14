@@ -75,7 +75,7 @@ fn serve(dirs: &XdgDirs, settings: &Config) -> u8 {
         return EXIT_FAILED;
     };
     use_theme(settings);
-    let shown = Bars::new(&settings.bar, &display, feeds(), dirs.home.clone());
+    let shown = Bars::new_with_config(settings, &display, feeds(), dirs.home.clone());
     shown.show();
     // Return start-up shader/thumbnail allocations to the OS and reclaim after flyouts/previews hide.
     neodesk_core::memory::settle();
@@ -101,7 +101,7 @@ fn serve(dirs: &XdgDirs, settings: &Config) -> u8 {
             Box::new(move |changed: Config| {
                 if changed.bar.enabled {
                     use_theme(&changed);
-                    shown.apply_settings(&changed.bar);
+                    shown.apply_config(&changed);
                 } else {
                     main_loop.quit();
                 }

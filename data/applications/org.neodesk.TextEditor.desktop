@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=NeoDesk Edit
+Name=Text Editor
 GenericName=Text Editor
 Comment=Fast native frosted-glass tabbed text and code editor
 Exec=neodesk edit %F

@@ -175,10 +175,7 @@ impl GamingPage {
                     info(
                         "Built-in console support",
                         get(move || {
-                            Ok(format!(
-                                "{} console systems supported natively ({ready_no_fw} run immediately with no extra firmware). Double-click any ROM in File Explorer to play directly with top-bar slide-out options.",
-                                CONSOLE_SYSTEMS.len()
-                            ))
+                            Ok(format!("{} systems ({ready_no_fw} ready with no firmware)", CONSOLE_SYSTEMS.len()))
                         }),
                     ),
                     action(

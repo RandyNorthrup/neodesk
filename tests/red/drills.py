@@ -236,8 +236,8 @@ DRILLS = [
         "\tinstall -Dm644 data/applications/org.neodesk.ImageViewer.desktop \\\n"
         '\t\t"$pkgdir/usr/share/applications/org.neodesk.ImageViewer.desktop"\n',
         "",
-        _pytest("tests/unit/test_viewer.py"),
-        r"FAILED .*test_the_package_installs_the_desktop_entry",
+        _pytest("tests/unit/test_explorer_packaging.py", "-k", "viewer_desktop_entry"),
+        r"FAILED .*test_the_package_installs_the_viewer_desktop_entry",
     ),
     # The native file index (crates/neodesk-indexer) and the defects found in the reference while porting it.
     Drill(
@@ -337,8 +337,8 @@ DRILLS = [
         "data/systemd/neodesk-indexer.service",
         "Nice=10\n",
         "Nice=0\n",
-        _pytest("tests/unit/test_units.py", "-k", "low_priority"),
-        r"FAILED .*test_the_index_runs_at_low_priority",
+        ("cargo", "test", "--locked", "-p", "neodesk-core", "--test", "systemd_units", "indexer_runs_at_low_priority"),
+        r"indexer_runs_at_low_priority.*FAILED",
     ),
     Drill(
         "indexer-command-refusal",
@@ -3648,7 +3648,6 @@ GPU_TEST_FILES = frozenset(
         "tests/ui/test_explorer_hyprland.py",
         "tests/ui/test_explorer_timing.py",
         "tests/ui/test_idle_screen.py",
-        "tests/ui/test_shell_dock_windows.py",
         "tests/ui/test_shell_orb_unseen.py",
     }
 )

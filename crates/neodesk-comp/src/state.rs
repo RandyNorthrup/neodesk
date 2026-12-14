@@ -122,6 +122,23 @@ pub enum SurfaceMappingState {
     Unmapped,
 }
 
+/// Maximum time to hold an already-mapped window at its prior location awaiting a synchronized resized commit
+/// (e.g. when the top slide-down menu or OSK adjusts exclusive zone) before applying the new location anyway.
+const PENDING_TILE_SYNC_TIMEOUT: Duration = Duration::from_millis(120);
+
+/// Pending atomic location update awaiting the client's matching `xdg_surface.ack_configure` + buffer commit.
+#[derive(Debug, Clone, Copy)]
+pub struct PendingTileLocation {
+    /// Configure serial sent alongside the new target size.
+    pub serial: smithay::utils::Serial,
+    /// Target logical origin once the client commits its resized buffer.
+    pub location: Point<i32, Logical>,
+    /// Target logical size sent in the configure.
+    pub size: Size<i32, Logical>,
+    /// Timestamp when the synchronized relocate was queued.
+    pub queued_at: Instant,
+}
+
 /// Metadata tracked alongside each mapped XDG toplevel window.
 #[derive(Debug, Clone)]
 pub struct ManagedWindow {
@@ -159,6 +176,8 @@ pub struct ManagedWindow {
     pub close_attempts: u8,
     /// Timestamp of the last close request (`Super+c` / IPC `close_window`) for stuck-app escalation.
     pub close_requested_at: Option<Instant>,
+    /// Synchronized target location held until the client commits the matching resized buffer.
+    pub pending_tile_loc: Option<PendingTileLocation>,
 }
 
 impl ManagedWindow {
@@ -1756,6 +1775,7 @@ impl NeoDeskComp {
             },
             close_attempts: 0,
             close_requested_at: None,
+            pending_tile_loc: None,
         };
         managed.initial_class = managed.app_id();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
@@ -2597,6 +2617,7 @@ impl NeoDeskComp {
     }
 
     /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`.
+    #[allow(clippy::too_many_lines)] // handles fullscreen, tiled Wayland/X11, and atomic configure->commit sync
     fn tile_workspace(&mut self, workspace: &str, area: Rectangle<i32, Logical>, output_rect: Rectangle<i32, Logical>) {
         let tiled: Vec<String> = self
             .windows
@@ -2612,6 +2633,7 @@ impl NeoDeskComp {
             .map(|m| m.address.clone());
         let tree = self.dwindle.entry(workspace.to_owned()).or_default();
         let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
+        let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         for managed in self.windows.iter().filter(|m| m.is_visible() && m.workspace == workspace) {
             let placed = if managed.fullscreen {
                 Some((output_rect, false))
@@ -2620,6 +2642,7 @@ impl NeoDeskComp {
             };
             let Some((rect, tiled_state)) = placed else {
                 self.space.map_element(managed.window.clone(), area.loc, false);
+                pending_updates.push((managed.address.clone(), None));
                 if let Some(toplevel) = managed.window.toplevel() {
                     let initial_done = with_states(toplevel.wl_surface(), |states| {
                         states
@@ -2651,7 +2674,19 @@ impl NeoDeskComp {
                 });
                 let (place_loc, target_size, constrained) =
                     Self::constrained_placement(rect, area, min_sz, max_sz, tiled_state);
-                self.space.map_element(managed.window.clone(), place_loc, false);
+                let current_loc = self.space.element_location(&managed.window);
+                let current_size = managed.window.geometry().size;
+                let prev_configured_size = toplevel.current_state().size;
+                let same_output = current_loc.is_some_and(|loc| output_rect.contains(loc));
+                let client_tracks_configure = prev_configured_size.is_some_and(|sz| sz == current_size);
+                let defer_relocate = initial_done
+                    && managed.mapping == SurfaceMappingState::Mapped
+                    && same_output
+                    && client_tracks_configure
+                    && current_loc.is_some_and(|loc| loc != place_loc)
+                    && current_size.w > 0
+                    && current_size.h > 0
+                    && current_size != target_size;
                 toplevel.with_pending_state(|state| {
                     state.size = Some(target_size);
                     state.bounds = Some(area.size);
@@ -2663,8 +2698,22 @@ impl NeoDeskComp {
                         }
                     }
                 });
-                if initial_done {
-                    toplevel.send_pending_configure();
+                let configured_serial = if initial_done { toplevel.send_pending_configure() } else { None };
+                if defer_relocate && let Some(serial) = configured_serial {
+                    // Hold the window at its existing origin until the client commits the matching resized
+                    // buffer so exclusive-zone changes (e.g. top slide-down menu) swap atomically with zero jump.
+                    pending_updates.push((
+                        managed.address.clone(),
+                        Some(PendingTileLocation {
+                            serial,
+                            location: place_loc,
+                            size: target_size,
+                            queued_at: Instant::now(),
+                        }),
+                    ));
+                } else {
+                    self.space.map_element(managed.window.clone(), place_loc, false);
+                    pending_updates.push((managed.address.clone(), None));
                 }
             } else if let Some(x11) = managed.window.x11_surface() {
                 let target_rect = x11
@@ -2686,10 +2735,70 @@ impl NeoDeskComp {
                     })
                     .unwrap_or(rect);
                 self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                pending_updates.push((managed.address.clone(), None));
                 let _ = x11.configure(target_rect);
             }
         }
+        for (addr, pending) in pending_updates {
+            if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
+                m.pending_tile_loc = pending;
+            }
+        }
         self.needs_redraw = true;
+    }
+
+    /// Apply a deferred synchronized tile relocation on the exact commit where the client attaches its resized buffer.
+    pub fn apply_pending_tile_location(&mut self, root: &WlSurface) {
+        let Some(idx) = self.windows.iter().position(|m| {
+            m.pending_tile_loc.is_some() && m.window.toplevel().is_some_and(|t| t.wl_surface().id() == root.id())
+        }) else {
+            return;
+        };
+        let Some(pending) = self.windows[idx].pending_tile_loc else {
+            return;
+        };
+        let acked = with_states(root, |states| {
+            states.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().ok()).and_then(|d| d.current_serial)
+        })
+        .is_some_and(|s| s >= pending.serial);
+        let size_matches = self.windows[idx].window.geometry().size == pending.size;
+        if acked || size_matches || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT {
+            let window = self.windows[idx].window.clone();
+            self.windows[idx].pending_tile_loc = None;
+            let workspace = self.windows[idx].workspace.clone();
+            if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
+                self.space.map_element(window, pending.location, false);
+                self.needs_redraw = true;
+            }
+        }
+    }
+
+    /// Whether any window is currently awaiting a synchronized resized buffer commit.
+    #[must_use]
+    pub fn has_pending_tile_locations(&self) -> bool {
+        self.windows.iter().any(|m| m.pending_tile_loc.is_some())
+    }
+
+    /// Settle any synchronized tile relocation whose client did not acknowledge within [`PENDING_TILE_SYNC_TIMEOUT`].
+    pub fn flush_expired_pending_tile_locations(&mut self) {
+        let now = Instant::now();
+        let mut expired: Vec<(usize, Point<i32, Logical>)> = Vec::new();
+        for (idx, m) in self.windows.iter().enumerate() {
+            if let Some(pending) = m.pending_tile_loc
+                && now.saturating_duration_since(pending.queued_at) >= PENDING_TILE_SYNC_TIMEOUT
+            {
+                expired.push((idx, pending.location));
+            }
+        }
+        for (idx, loc) in expired {
+            let window = self.windows[idx].window.clone();
+            self.windows[idx].pending_tile_loc = None;
+            let workspace = self.windows[idx].workspace.clone();
+            if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
+                self.space.map_element(window, loc, false);
+                self.needs_redraw = true;
+            }
+        }
     }
 
     /// Begin an interactive move or resize grab on the window identified by `address`.

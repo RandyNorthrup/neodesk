@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=NeoDesk Terminal
+Name=Terminal
 GenericName=Terminal Emulator
 Comment=Fast native frosted-glass pure-Rust Wayland terminal emulator
 Exec=neodesk terminal

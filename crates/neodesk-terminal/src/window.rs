@@ -34,7 +34,8 @@ const WALLPAPER_MAX_DIM: i32 = 1280;
 const BUILTIN_WATERMARK_ALPHA: f64 = 0.42;
 const CUSTOM_WALLPAPER_ALPHA: f64 = 0.22;
 const CONFIG_DEBOUNCE_MS: u64 = 120;
-const SYNC_OUTPUT_FALLBACK_MS: u64 = 32;
+const SYNC_OUTPUT_FALLBACK_MS: u64 = 200;
+const MAX_PTY_DRAIN_BYTES: usize = 128 * 1024;
 const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 const CSS: &str = r"
@@ -229,7 +230,16 @@ struct Backdrop {
     is_builtin: bool,
 }
 
+struct CachedBackdrop {
+    width: i32,
+    height: i32,
+    scale: i32,
+    generation: u64,
+    surface: cairo::ImageSurface,
+}
+
 struct ThemeVisuals {
+    generation: u64,
     theme_name: String,
     palette: ThemePalette,
     backdrop: Option<Backdrop>,
@@ -239,7 +249,7 @@ impl ThemeVisuals {
     fn from_config(cfg: &config::Config) -> Self {
         let palette = ThemePalette::from_theme_name(&cfg.appearance.theme);
         let backdrop = resolve_terminal_wallpaper(cfg).and_then(|(path, is_builtin)| load_backdrop(&path, is_builtin));
-        Self { theme_name: cfg.appearance.theme.clone(), palette, backdrop }
+        Self { generation: 1, theme_name: cfg.appearance.theme.clone(), palette, backdrop }
     }
 
     fn refresh_from_config(&mut self, cfg: &config::Config) -> bool {
@@ -253,6 +263,7 @@ impl ThemeVisuals {
         if same_theme && same_wp {
             return false;
         }
+        self.generation = self.generation.wrapping_add(1);
         self.theme_name.clone_from(&cfg.appearance.theme);
         self.palette = ThemePalette::from_theme_name(&cfg.appearance.theme);
         if !same_wp {
@@ -335,6 +346,9 @@ struct TermTab {
     screen: RefCell<Screen>,
     pty: RefCell<Option<PtySession>>,
     cell_size: Cell<(f64, f64)>,
+    cell_font_pt: Cell<i32>,
+    backdrop_cache: RefCell<Option<CachedBackdrop>>,
+    last_title: RefCell<String>,
     selection: Cell<Option<(GridPos, GridPos)>>,
     dragging: Cell<bool>,
     drag_moved: Cell<bool>,
@@ -412,7 +426,7 @@ impl TerminalWindow {
     ) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("NeoDesk Terminal")
+            .title("Terminal")
             .decorated(false)
             .default_width(DEFAULT_WIDTH)
             .default_height(DEFAULT_HEIGHT)
@@ -425,7 +439,7 @@ impl TerminalWindow {
         title_bar.set_height_request(24);
 
         let title_label = gtk::Label::builder()
-            .label("› NeoDesk Terminal")
+            .label("› Terminal")
             .halign(gtk::Align::Start)
             .valign(gtk::Align::Center)
             .ellipsize(pango::EllipsizeMode::End)
@@ -764,6 +778,9 @@ impl TerminalWindow {
             screen: RefCell::new(initial_screen),
             pty: RefCell::new(None),
             cell_size: Cell::new((8.5, 17.0)),
+            cell_font_pt: Cell::new(0),
+            backdrop_cache: RefCell::new(None),
+            last_title: RefCell::new("Terminal".to_owned()),
             selection: Cell::new(None),
             dragging: Cell::new(false),
             drag_moved: Cell::new(false),
@@ -784,7 +801,9 @@ impl TerminalWindow {
         });
 
         let tab_resize = Rc::clone(&tab);
-        area.connect_resize(move |_, w, h| {
+        let font_pt_resize = self.font_pt.clone();
+        area.connect_resize(move |area, w, h| {
+            sync_tab_metrics(area, &tab_resize, font_pt_resize.get());
             resize_tab_grid(&tab_resize, w, h);
         });
 
@@ -827,15 +846,23 @@ impl TerminalWindow {
                 glib::MainContext::default().spawn_local(async move {
                     while let Some(chunk) = rx.next().await {
                         let Some(tab) = tab_rx.upgrade() else { break };
-                        let (replies, title, sync_active) = {
+                        let (replies, title, sync_active, hit_budget) = {
                             let mut scr = tab.screen.borrow_mut();
+                            let mut drained = chunk.len();
                             scr.feed(&chunk);
-                            // Drain any additional queued PTY chunks in one batch so multi-chunk TUI frames
-                            // never paint half-drawn intermediate states.
-                            while let Ok(more) = rx.try_recv() {
+                            // Drain queued PTY chunks in one bounded batch so multi-chunk TUI frames paint
+                            // atomically while massive scroll floods still yield cleanly to GTK's VSync clock.
+                            let mut hit_budget = false;
+                            while drained < MAX_PTY_DRAIN_BYTES
+                                && let Ok(more) = rx.try_recv()
+                            {
+                                drained += more.len();
                                 scr.feed(&more);
+                                if drained >= MAX_PTY_DRAIN_BYTES {
+                                    hit_budget = true;
+                                }
                             }
-                            (scr.take_replies(), scr.title.clone(), scr.sync_output)
+                            (scr.take_replies(), scr.title.clone(), scr.sync_output, hit_budget)
                         };
                         if !replies.is_empty()
                             && let Some(pty) = tab.pty.borrow().as_ref()
@@ -844,11 +871,24 @@ impl TerminalWindow {
                                 pty.write_bytes(&reply);
                             }
                         }
-                        tab.tab_label.set_text(&title);
-                        if let Some(this) = win_rx.upgrade()
-                            && this.current_tab().is_some_and(|cur| Rc::ptr_eq(&cur, &tab))
-                        {
-                            this.set_active_title(&title);
+                        // Only mutate GTK titlebar labels when the title actually changed (avoids titlebar
+                        // relayout churn on every PTY chunk during fast rolling output).
+                        let title_changed = {
+                            let mut last = tab.last_title.borrow_mut();
+                            if *last == title {
+                                false
+                            } else {
+                                last.clone_from(&title);
+                                true
+                            }
+                        };
+                        if title_changed {
+                            tab.tab_label.set_text(&title);
+                            if let Some(this) = win_rx.upgrade()
+                                && this.current_tab().is_some_and(|cur| Rc::ptr_eq(&cur, &tab))
+                            {
+                                this.set_active_title(&title);
+                            }
                         }
                         if sync_active {
                             if tab.sync_timer.borrow().is_none() {
@@ -858,6 +898,7 @@ impl TerminalWindow {
                                     move || {
                                         if let Some(t) = t_weak.upgrade() {
                                             t.sync_timer.borrow_mut().take();
+                                            t.screen.borrow_mut().abort_sync_output();
                                             t.area.queue_draw();
                                         }
                                     },
@@ -869,6 +910,9 @@ impl TerminalWindow {
                                 id.remove();
                             }
                             tab.area.queue_draw();
+                        }
+                        if hit_budget {
+                            glib::timeout_future(Duration::from_millis(1)).await;
                         }
                     }
                     // Shell exited cleanly: close the tab.
@@ -1288,12 +1332,22 @@ impl TerminalWindow {
     fn adjust_zoom(&self, delta: i32) {
         let next = (self.font_pt.get() + delta).clamp(MIN_FONT_PT, MAX_FONT_PT);
         self.font_pt.set(next);
+        self.refresh_all_metrics();
         self.redraw_all();
     }
 
     fn reset_zoom(&self) {
         self.font_pt.set(DEFAULT_FONT_PT);
+        self.refresh_all_metrics();
         self.redraw_all();
+    }
+
+    fn refresh_all_metrics(&self) {
+        let pt = self.font_pt.get();
+        for tab in self.tabs.borrow().iter() {
+            sync_tab_metrics(&tab.area, tab, pt);
+            resize_tab_grid(tab, tab.area.width(), tab.area.height());
+        }
     }
 
     fn switch_tab_relative(&self, delta: isize) {
@@ -1876,6 +1930,54 @@ struct RunStyle {
     dim: bool,
 }
 
+fn sync_tab_metrics(area: &gtk::DrawingArea, tab: &TermTab, font_pt: i32) {
+    if tab.cell_font_pt.get() == font_pt {
+        return;
+    }
+    let desc = pango::FontDescription::from_string(&format!("monospace {font_pt}"));
+    let layout = area.create_pango_layout(Some("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"));
+    layout.set_font_description(Some(&desc));
+    let (pango_w, pango_h) = layout.size();
+    let scale = f64::from(pango::SCALE);
+    let cw = (f64::from(pango_w) / (64.0 * scale)).max(6.0);
+    let ch = (f64::from(pango_h) / scale).ceil().max(12.0) + 1.0;
+    tab.cell_size.set((cw, ch));
+    tab.cell_font_pt.set(font_pt);
+}
+
+fn paint_cached_backdrop(
+    area: &gtk::DrawingArea,
+    cr: &cairo::Context,
+    width: i32,
+    height: i32,
+    tab: &TermTab,
+    visuals: &ThemeVisuals,
+) {
+    let w = width.max(1);
+    let h = height.max(1);
+    let scale = area.scale_factor().max(1);
+    let mut cache = tab.backdrop_cache.borrow_mut();
+    let needs_rebuild = cache
+        .as_ref()
+        .is_none_or(|c| c.width != w || c.height != h || c.scale != scale || c.generation != visuals.generation);
+    if needs_rebuild && let Ok(surface) = cairo::ImageSurface::create(cairo::Format::ARgb32, w * scale, h * scale) {
+        surface.set_device_scale(f64::from(scale), f64::from(scale));
+        if let Ok(bg_cr) = cairo::Context::new(&surface) {
+            paint_backdrop(&bg_cr, w, h, visuals);
+            *cache = Some(CachedBackdrop { width: w, height: h, scale, generation: visuals.generation, surface });
+        }
+    }
+    if let Some(cached) = cache.as_ref() {
+        let _ = cr.save();
+        cr.set_operator(cairo::Operator::Source);
+        let _ = cr.set_source_surface(&cached.surface, 0.0, 0.0);
+        let _ = cr.paint();
+        let _ = cr.restore();
+    } else {
+        paint_backdrop(cr, w, h, visuals);
+    }
+}
+
 #[allow(clippy::too_many_lines)] // complete single-pass Cairo + Pango terminal frame painter
 fn draw_terminal(
     area: &gtk::DrawingArea,
@@ -1886,27 +1988,21 @@ fn draw_terminal(
     visuals: &ThemeVisuals,
     font_pt: i32,
 ) {
-    paint_backdrop(cr, width, height, visuals);
+    paint_cached_backdrop(area, cr, width, height, tab, visuals);
 
+    if tab.cell_font_pt.get() != font_pt {
+        sync_tab_metrics(area, tab, font_pt);
+    }
+    let (cw, ch) = tab.cell_size.get();
     let mut desc = pango::FontDescription::from_string(&format!("monospace {font_pt}"));
     let layout = pangocairo::functions::create_layout(cr);
     layout.set_font_description(Some(&desc));
-    // Measure 64 glyphs in Pango units (1/1024 px) to capture exact subpixel advance width without right-edge drift.
-    layout.set_text("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
-    let (pango_w, pango_h) = layout.size();
-    let scale = f64::from(pango::SCALE);
-    let cw = (f64::from(pango_w) / (64.0 * scale)).max(6.0);
-    let ch = (f64::from(pango_h) / scale).ceil().max(12.0) + 1.0;
-    if (tab.cell_size.get().0 - cw).abs() > 0.05 || (tab.cell_size.get().1 - ch).abs() > 0.05 {
-        tab.cell_size.set((cw, ch));
-        resize_tab_grid(tab, width, height);
-    }
 
     let palette = visuals.palette;
     let scr = tab.screen.borrow();
-    let (cur_r, cur_c) = scr.cursor();
+    let (cur_r, cur_c, cur_vis, cur_style) = scr.render_cursor();
     let focused = area.has_focus();
-    let show_cursor = scr.scroll_offset == 0 && scr.cursor_visible;
+    let show_cursor = scr.scroll_offset == 0 && cur_vis;
     let selection = tab.selection.get();
     let search_hits = tab.search_hits.borrow();
     let active_search = search_hits.get(tab.search_idx.get()).copied();
@@ -1916,9 +2012,13 @@ fn draw_terminal(
 
     for r in 0..scr.rows() {
         let virt_row = scr.viewport_to_virtual_row(r);
-        let row = scr.visible_row(r);
+        let row = scr.render_row(r);
         #[allow(clippy::cast_precision_loss)]
         let y = PAD_PX + (r as f64) * ch;
+        // Clip each row vertically so tall fallback/emoji glyphs never bleed into adjacent lines while scrolling.
+        let _ = cr.save();
+        cr.rectangle(0.0, y, f64::from(width.max(1)), ch);
+        cr.clip();
 
         // Pass 1: cell backgrounds, search highlights, selection overlay.
         for (c, cell) in row.iter().enumerate() {
@@ -1956,7 +2056,7 @@ fn draw_terminal(
         }
 
         // Draw solid block cursor behind glyph when focused.
-        if show_cursor && r == cur_r && cur_c < row.len() && scr.cursor_style == CursorStyle::Block {
+        if show_cursor && r == cur_r && cur_c < row.len() && cur_style == CursorStyle::Block {
             #[allow(clippy::cast_precision_loss)]
             let cx = PAD_PX + (cur_c as f64) * cw;
             let c_span = cw * f64::from(row[cur_c].width.max(1));
@@ -2010,8 +2110,7 @@ fn draw_terminal(
             } else {
                 cell.attr.fg.map_or(palette.fg, rgb)
             };
-            let on_solid_cursor =
-                show_cursor && focused && scr.cursor_style == CursorStyle::Block && r == cur_r && c == cur_c;
+            let on_solid_cursor = show_cursor && focused && cur_style == CursorStyle::Block && r == cur_r && c == cur_c;
             let fg = if on_solid_cursor { palette.bg } else { fg_base };
 
             // Underline & strikethrough decorations.
@@ -2063,12 +2162,12 @@ fn draw_terminal(
         flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
 
         // Underline / Bar cursor overlays.
-        if show_cursor && r == cur_r && cur_c < row.len() && scr.cursor_style != CursorStyle::Block {
+        if show_cursor && r == cur_r && cur_c < row.len() && cur_style != CursorStyle::Block {
             #[allow(clippy::cast_precision_loss)]
             let cx = PAD_PX + (cur_c as f64) * cw;
             let c_span = cw * f64::from(row[cur_c].width.max(1));
             cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, if focused { 0.95 } else { 0.45 });
-            match scr.cursor_style {
+            match cur_style {
                 CursorStyle::Underline => {
                     cr.rectangle(cx, y + ch - 2.5, c_span, 2.5);
                 }
@@ -2079,6 +2178,7 @@ fn draw_terminal(
             }
             let _ = cr.fill();
         }
+        let _ = cr.restore();
     }
 
     // Subtle right-edge scrollback indicator when viewing history.

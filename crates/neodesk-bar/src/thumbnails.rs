@@ -24,7 +24,8 @@ use gtk4::subclass::prelude::*;
 use gtk4::{gdk, glib};
 use neodesk_core::compositor::Backend;
 use neodesk_core::compositor::neodesk::{Event as CompEvent, WireWindow, WireWorkspace};
-use neodesk_core::config::{self, BarConfig};
+use neodesk_core::config::{self, BarConfig, Config, WallpaperConfig};
+use neodesk_core::theme;
 use serde_json::Value;
 
 use crate::sources::{self, Hyprland, NeoDeskClient, py_int, py_str};
@@ -67,7 +68,7 @@ impl Fit {
     fn of(name: &str) -> Self {
         match name {
             "fit" => Fit::Fit,
-            "center" => Fit::Center,
+            "center" | "centre" => Fit::Center,
             "stretch" => Fit::Stretch,
             _ => Fit::Fill,
         }
@@ -83,25 +84,108 @@ pub struct Options {
     pub background: [u8; 4],
     /// Drawn behind the windows.
     pub wallpaper: Option<PathBuf>,
+    /// Per-monitor wallpaper overrides (`OUTPUT` → image path).
+    pub per_monitor_wallpapers: HashMap<String, PathBuf>,
     /// How it fills the thumbnail.
     pub fit: Fit,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { width: WIDTH_PX, background: [0, 0, 0, 255], wallpaper: None, fit: Fit::Fill }
+        Self {
+            width: WIDTH_PX,
+            background: [0, 0, 0, 255],
+            wallpaper: None,
+            per_monitor_wallpapers: HashMap::new(),
+            fit: Fit::Fill,
+        }
     }
 }
 
-/// The thumbnail options set in `[bar]` (the plugin's `width`, `background`, `wallpaper`...).
+fn parse_rgba(text: &str, fallback: gdk::RGBA) -> [u8; 4] {
+    let rgba = gdk::RGBA::parse(text).unwrap_or(fallback);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped into range first
+    let channel = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+    [channel(rgba.red()), channel(rgba.green()), channel(rgba.blue()), channel(rgba.alpha())]
+}
+
+fn is_static_image(path: &Path) -> bool {
+    path.is_file()
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+            matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "svg")
+        })
+}
+
+fn find_live_wallpaper_poster(path: &Path) -> Option<PathBuf> {
+    let dir = if path.is_dir() { path } else { path.parent()? };
+    for name in ["preview.png", "preview.jpg", "preview.jpeg", "preview.gif", "thumbnail.png", "thumbnail.jpg"] {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_static_wallpaper(
+    raw: &str,
+    home: &Path,
+    active_theme: &str,
+    wallpaper_dirs: &[PathBuf],
+) -> Option<(PathBuf, bool)> {
+    let path = config::expand_home(raw, home).ok()?;
+    if theme::is_builtin_theme_wallpaper(&path) {
+        let themed = theme::builtin_wallpaper_in(active_theme, wallpaper_dirs).unwrap_or(path);
+        return themed.is_file().then_some((themed, true));
+    }
+    if is_static_image(&path) {
+        return Some((path, false));
+    }
+    if path.exists()
+        && let Some(poster) = find_live_wallpaper_poster(&path)
+    {
+        return Some((poster, false));
+    }
+    None
+}
+
+fn first_slideshow_image(folder: &str, home: &Path) -> Option<PathBuf> {
+    if folder.is_empty() {
+        return None;
+    }
+    let root = config::expand_home(folder, home).ok()?;
+    let mut images: Vec<PathBuf> =
+        std::fs::read_dir(root).ok()?.filter_map(Result::ok).map(|e| e.path()).filter(|p| is_static_image(p)).collect();
+    images.sort();
+    images.into_iter().next()
+}
+
+fn per_monitor_wallpapers(
+    wallpaper: &WallpaperConfig,
+    home: &Path,
+    active_theme: &str,
+    wallpaper_dirs: &[PathBuf],
+) -> HashMap<String, PathBuf> {
+    let mut map = HashMap::new();
+    for entry in &wallpaper.per_monitor {
+        let Some((output, value)) = entry.split_once('=') else { continue };
+        let output = neodesk_core::pyrepr::strip(output);
+        let value = neodesk_core::pyrepr::strip(value);
+        if !output.is_empty()
+            && !value.is_empty()
+            && let Some((path, _)) = resolve_static_wallpaper(value, home, active_theme, wallpaper_dirs)
+        {
+            map.insert(output.to_owned(), path);
+        }
+    }
+    map
+}
+
+/// The thumbnail options set in `[bar]` alone (explicit `[bar] preview_wallpaper` without desktop fallback).
 #[must_use]
 pub fn options_of(settings: &BarConfig, home: &Path) -> Options {
     // the plugin's default, transparent, when the colour does not parse
-    let rgba =
-        gdk::RGBA::parse(settings.preview_background.as_str()).unwrap_or_else(|_| gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped into range first
-    let channel = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
-    let background = [channel(rgba.red()), channel(rgba.green()), channel(rgba.blue()), channel(rgba.alpha())];
+    let background = parse_rgba(settings.preview_background.as_str(), gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     let wallpaper = if settings.preview_wallpaper.is_empty() {
         None
     } else {
@@ -111,7 +195,101 @@ pub fn options_of(settings: &BarConfig, home: &Path) -> Options {
         }
         path
     };
-    Options { width: settings.preview_width, background, wallpaper, fit: Fit::of(&settings.preview_wallpaper_fit) }
+    Options {
+        width: settings.preview_width,
+        background,
+        wallpaper,
+        per_monitor_wallpapers: HashMap::new(),
+        fit: Fit::of(&settings.preview_wallpaper_fit),
+    }
+}
+
+/// The thumbnail options resolved from the full NeoDesk config: respects an explicit existing `[bar] preview_wallpaper`
+/// override, and otherwise mirrors the active desktop `[wallpaper]` and `[appearance].theme` wallpaper live.
+#[must_use]
+pub fn options_of_config(settings: &Config, home: &Path) -> Options {
+    options_of_config_in(settings, home, &theme::builtin_wallpaper_dirs())
+}
+
+fn options_of_config_in(settings: &Config, home: &Path, wallpaper_dirs: &[PathBuf]) -> Options {
+    let active_theme = settings.appearance.theme.as_str();
+    let width = settings.bar.preview_width;
+    let bar_bg = parse_rgba(settings.bar.preview_background.as_str(), gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+    let builtin_bg = parse_rgba(theme::BUILTIN_WALLPAPER_BACKDROP, gdk::RGBA::new(0.0, 0.0, 0.0, 1.0));
+
+    if !settings.bar.preview_wallpaper.is_empty() {
+        match config::expand_home(&settings.bar.preview_wallpaper, home) {
+            Ok(path) if theme::is_builtin_theme_wallpaper(&path) => {
+                if let Some(themed) = theme::builtin_wallpaper_in(active_theme, wallpaper_dirs).filter(|p| p.is_file())
+                {
+                    return Options {
+                        width,
+                        background: builtin_bg,
+                        wallpaper: Some(themed),
+                        per_monitor_wallpapers: HashMap::new(),
+                        fit: Fit::Fit,
+                    };
+                }
+            }
+            Ok(path) if path.is_file() => {
+                return Options {
+                    width,
+                    background: bar_bg,
+                    wallpaper: Some(path),
+                    per_monitor_wallpapers: HashMap::new(),
+                    fit: Fit::of(&settings.bar.preview_wallpaper_fit),
+                };
+            }
+            Ok(_) => {} // stale override path: fall through to the active desktop wallpaper
+            Err(_) => {
+                log::warn("the thumbnails' wallpaper must be an absolute path or start with ~/");
+            }
+        }
+    }
+
+    let wp = &settings.wallpaper;
+    let wp_bg = parse_rgba(wp.colour.as_str(), gdk::RGBA::new(0.0, 0.0, 0.0, 1.0));
+    if wp.mode == "colour" {
+        return Options {
+            width,
+            background: wp_bg,
+            wallpaper: None,
+            per_monitor_wallpapers: HashMap::new(),
+            fit: Fit::Fill,
+        };
+    }
+
+    let per_monitor = per_monitor_wallpapers(wp, home, active_theme, wallpaper_dirs);
+    if let Some(slide) = first_slideshow_image(&wp.slideshow_folder, home) {
+        return Options {
+            width,
+            background: wp_bg,
+            wallpaper: Some(slide),
+            per_monitor_wallpapers: per_monitor,
+            fit: Fit::of(&wp.fit),
+        };
+    }
+    if !wp.image.is_empty()
+        && let Some((resolved, is_builtin)) = resolve_static_wallpaper(&wp.image, home, active_theme, wallpaper_dirs)
+    {
+        return Options {
+            width,
+            background: if is_builtin { builtin_bg } else { wp_bg },
+            wallpaper: Some(resolved),
+            per_monitor_wallpapers: per_monitor,
+            fit: if is_builtin { Fit::Fit } else { Fit::of(&wp.fit) },
+        };
+    }
+    if let Some(themed) = theme::builtin_wallpaper_in(active_theme, wallpaper_dirs).filter(|p| p.is_file()) {
+        return Options {
+            width,
+            background: builtin_bg,
+            wallpaper: Some(themed),
+            per_monitor_wallpapers: per_monitor,
+            fit: Fit::Fit,
+        };
+    }
+    Options { width, background: wp_bg, wallpaper: None, per_monitor_wallpapers: per_monitor, fit: Fit::of(&wp.fit) }
 }
 
 /// A window to draw: where it is on its monitor (logical pixels) and how to capture it.
@@ -147,6 +325,8 @@ pub struct Monitor {
 /// A workspace to draw: its monitor and its windows, bottom to top.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
+    /// Its monitor's connector name (e.g. `eDP-1`, for per-monitor wallpaper matching).
+    pub monitor_name: String,
     /// Its monitor.
     pub monitor: Monitor,
     /// Its windows, bottom to top.
@@ -222,7 +402,8 @@ pub fn workspace_layout(name: &str, listed: &Value, monitors: &Value, clients: &
             focus_history: client.get("focusHistoryID").and_then(py_int).unwrap_or(NO_FOCUS_HISTORY),
         });
     }
-    Some(Layout { monitor: Monitor { width, height, scale }, windows: drawing_order(windows) })
+    let monitor_name = found.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+    Some(Layout { monitor_name, monitor: Monitor { width, height, scale }, windows: drawing_order(windows) })
 }
 
 /// The monitor and windows of workspace `name` from `neodesk-comp`'s IPC state, or None when it does not exist.
@@ -273,7 +454,11 @@ pub fn neodesk_workspace_layout(
             focus_history: i64::try_from(idx).unwrap_or(NO_FOCUS_HISTORY),
         });
     }
-    Some(Layout { monitor: Monitor { width: lw as f64, height: lh as f64, scale }, windows: drawing_order(windows) })
+    Some(Layout {
+        monitor_name: found.name.clone(),
+        monitor: Monitor { width: lw as f64, height: lh as f64, scale },
+        windows: drawing_order(windows),
+    })
 }
 
 /// `src` scaled by `factor` with its top-left at `origin`, drawn onto `dest` and clipped to it.
@@ -356,7 +541,7 @@ enum Job {
 }
 
 fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &async_mpsc::UnboundedSender<Composed>) {
-    let mut backdrops: HashMap<(i32, i32), Pixbuf> = HashMap::new();
+    let mut backdrops: HashMap<((i32, i32), Option<PathBuf>), Pixbuf> = HashMap::new();
     while let Ok(job) = jobs.recv() {
         let (name, layout, width_px) = match job {
             Job::ClearBackdrops => {
@@ -369,14 +554,17 @@ fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &asyn
             capture_windows(&layout.windows).into_iter().map(|shot| shot.and_then(|s| decode_ppm(&s))).collect();
         let size = thumbnail_size(layout.monitor, width_px);
         let current = options.lock().map_or_default(|o| o.clone());
-        if let std::collections::hash_map::Entry::Vacant(slot) = backdrops.entry(size) {
+        let wp_path =
+            current.per_monitor_wallpapers.get(&layout.monitor_name).cloned().or_else(|| current.wallpaper.clone());
+        let cache_key = (size, wp_path.clone());
+        if let std::collections::hash_map::Entry::Vacant(slot) = backdrops.entry(cache_key.clone()) {
             // The full-size wallpaper is read only to make a backdrop for a new size, then let go.
-            let wallpaper = load_wallpaper(current.wallpaper.as_deref());
+            let wallpaper = load_wallpaper(wp_path.as_deref());
             if let Some(made) = backdrop(size, &current, wallpaper.as_ref()) {
                 slot.insert(made);
             }
         }
-        let picture = backdrops.get(&size).and_then(|under| compose(&layout, &shots, under)).map(|canvas| {
+        let picture = backdrops.get(&cache_key).and_then(|under| compose(&layout, &shots, under)).map(|canvas| {
             let stride = usize::try_from(canvas.rowstride()).unwrap_or(0);
             (canvas.read_pixel_bytes(), canvas.width(), canvas.height(), stride, canvas.has_alpha())
         });
@@ -542,10 +730,18 @@ impl Store {
         match &self.source {
             PreviewSource::NeoDesk(comp) => {
                 comp.listen(Rc::new(move |event| {
-                    if let CompEvent::WorkspaceChanged { workspace, .. } = event
-                        && let Some(store) = weak.upgrade()
-                    {
-                        store.workspace_switched(workspace);
+                    let Some(store) = weak.upgrade() else { return };
+                    match event {
+                        CompEvent::WorkspaceChanged { workspace, .. } => {
+                            store.workspace_switched(workspace);
+                        }
+                        CompEvent::WindowClosed { .. } => {
+                            let active = store.active.borrow().clone();
+                            if !active.is_empty() {
+                                store.capture(&active);
+                            }
+                        }
+                        _ => {}
                     }
                 }));
             }
@@ -584,6 +780,9 @@ impl Store {
 
     fn workspace_switched(self: &Rc<Self>, name: &str) {
         let left = self.active.replace(name.to_owned());
+        if !name.is_empty() && !self.pictures.borrow().contains_key(name) {
+            self.capture(name);
+        }
         if !left.is_empty() && left != name {
             if !self.leaving.borrow().contains(&left) {
                 self.leaving.borrow_mut().push(left);
@@ -988,5 +1187,74 @@ mod tests {
         assert_eq!((pixbuf.width(), pixbuf.height(), pixbuf.has_alpha()), (2, 1, false));
         assert!(decode_ppm(&glib::Bytes::from_static(b"P5\n1 1\n255\n\0")).is_none());
         assert!(decode_ppm(&glib::Bytes::from_static(b"P6\n2 2\n255\n\0\0\0")).is_none());
+    }
+
+    #[test]
+    fn options_of_config_mirrors_desktop_and_theme_wallpapers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let custom = home.join("custom.png");
+        let per_mon = home.join("hdmi.png");
+        let explicit = home.join("explicit.png");
+        std::fs::write(&custom, b"fake").unwrap();
+        std::fs::write(&per_mon, b"fake").unwrap();
+        std::fs::write(&explicit, b"fake").unwrap();
+
+        // 1. Plain colour mode uses [wallpaper] colour and no image
+        let mut cfg = Config::default();
+        cfg.wallpaper.mode = "colour".to_owned();
+        cfg.wallpaper.colour = "#112233".to_owned();
+        let opts = options_of_config(&cfg, home);
+        assert_eq!(opts.wallpaper, None);
+        assert_eq!(opts.background, [0x11, 0x22, 0x33, 0xff]);
+
+        // 2. Custom desktop image + British "centre" fit + per-monitor override
+        cfg.wallpaper.mode = "image".to_owned();
+        cfg.wallpaper.image = custom.display().to_string();
+        cfg.wallpaper.fit = "centre".to_owned();
+        cfg.wallpaper.per_monitor = vec![format!("HDMI-A-1={}", per_mon.display())];
+        let opts = options_of_config(&cfg, home);
+        assert_eq!(opts.wallpaper.as_deref(), Some(custom.as_path()));
+        assert_eq!(opts.fit, Fit::Center);
+        assert_eq!(opts.per_monitor_wallpapers.get("HDMI-A-1").map(PathBuf::as_path), Some(per_mon.as_path()));
+
+        // 3. Stale nonexistent [bar] preview_wallpaper falls back to active desktop wallpaper
+        cfg.bar.preview_wallpaper = "~/Pictures/Wallpapers/deleted.png".to_owned();
+        let opts = options_of_config(&cfg, home);
+        assert_eq!(opts.wallpaper.as_deref(), Some(custom.as_path()));
+
+        // 4. Explicit existing [bar] preview_wallpaper overrides desktop wallpaper
+        cfg.bar.preview_wallpaper = explicit.display().to_string();
+        cfg.bar.preview_wallpaper_fit = "stretch".to_owned();
+        let opts = options_of_config(&cfg, home);
+        assert_eq!(opts.wallpaper.as_deref(), Some(explicit.as_path()));
+        assert_eq!(opts.fit, Fit::Stretch);
+    }
+
+    #[test]
+    fn options_of_config_follows_builtin_theme_wallpaper_when_theme_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wp_dir = tmp.path().join("wallpapers");
+        std::fs::create_dir_all(&wp_dir).unwrap();
+        let rose = wp_dir.join("neodesk-rose-gold.png");
+        let slate = wp_dir.join("neodesk-slate.png");
+        std::fs::write(&rose, b"fake").unwrap();
+        std::fs::write(&slate, b"fake").unwrap();
+
+        let mut cfg = Config::default();
+        cfg.appearance.theme = "slate".to_owned();
+        cfg.wallpaper.mode = "image".to_owned();
+        cfg.wallpaper.image = rose.display().to_string();
+        let opts = options_of_config_in(&cfg, tmp.path(), std::slice::from_ref(&wp_dir));
+
+        assert_eq!(opts.wallpaper.as_deref(), Some(slate.as_path()));
+        assert_eq!(opts.fit, Fit::Fit);
+        assert_eq!(opts.background, [0, 0, 0, 255]);
+
+        // Empty [wallpaper] image also automatically picks up the active theme's built-in wallpaper
+        cfg.wallpaper.image.clear();
+        cfg.appearance.theme = "rose-gold".to_owned();
+        let opts = options_of_config_in(&cfg, tmp.path(), std::slice::from_ref(&wp_dir));
+        assert_eq!(opts.wallpaper.as_deref(), Some(rose.as_path()));
     }
 }
