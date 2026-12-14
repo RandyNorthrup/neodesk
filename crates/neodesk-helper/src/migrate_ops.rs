@@ -121,13 +121,19 @@ fn mount_ro_device(
     let mp_str = mount_point.to_string_lossy().into_owned();
     let code = match fstype {
         "apfs" => {
-            if !env.apfs_fuse_bin.is_file() {
+            // Prefer native kernel APFS (`linux-apfs-rw`, present on T2/macOS-ready kernels) first,
+            // falling back cleanly to userspace `apfs-fuse` when the kernel has no `apfs` module.
+            let kernel_code = (env.run)(&[MOUNT, "-t", "apfs", "-o", "ro,nosuid,nodev", "--", device, &mp_str]);
+            if kernel_code == 0 {
+                0
+            } else if env.apfs_fuse_bin.is_file() {
+                let apfs_bin = env.apfs_fuse_bin.to_string_lossy().into_owned();
+                (env.run)(&[&apfs_bin, "-o", "ro,allow_other", device, &mp_str])
+            } else {
                 return Err(HelperError::Failed(
-                    "macOS APFS driver (apfs-fuse) is not installed; install apfs-fuse to read APFS drives".to_owned(),
+                    "macOS APFS mount failed (neither kernel apfs nor apfs-fuse succeeded)".to_owned(),
                 ));
             }
-            let apfs_bin = env.apfs_fuse_bin.to_string_lossy().into_owned();
-            (env.run)(&[&apfs_bin, "-o", "ro,allow_other", device, &mp_str])
         }
         "ntfs" | "ntfs3" => {
             let c1 = (env.run)(&[MOUNT, "-t", "ntfs3", "-o", "ro,nosuid,nodev", "--", device, &mp_str]);
@@ -383,6 +389,7 @@ pub(crate) fn migrate_finalize_home(
         return Err(HelperError::Refused("staging path must be a real directory (not a symlink)".to_owned()));
     }
     let (uid, gid, home) = lookup_human_user(&env.passwd_file, username)?;
+    neodesk_core::paths::ensure_standard_user_dirs(&home);
     copy_tree_no_symlinks(staging, &home)?;
     let owner = format!("{uid}:{gid}");
     let home_str = home.to_string_lossy().into_owned();

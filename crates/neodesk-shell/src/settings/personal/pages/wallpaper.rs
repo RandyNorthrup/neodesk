@@ -12,14 +12,28 @@ use neodesk_core::paths::APP_NAME;
 use neodesk_core::pyrepr::strip;
 
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{action, choice, items, slider, text};
-use crate::settings::controls::{PageSpec, Res, Section, SettingError, always, get, options, set};
+use crate::settings::controls::build::{action, choice, gallery, items, slider, text, toggle};
+use crate::settings::controls::{
+    GalleryItem, GalleryState, Options, PageSpec, Res, Section, SettingError, always, get, options, set,
+};
 use crate::settings::tools::{self, Helper};
 use crate::wallpaper;
+use crate::wallpaper_live;
 
 /// How an image fits the screen.
 pub const FITS: [(&str, &str); 4] =
     [("fill", "Fill the screen"), ("fit", "Fit inside"), ("centre", "Centre"), ("stretch", "Stretch")];
+
+/// Preset slideshow intervals offered in the dropdown (in minutes).
+pub const SLIDESHOW_INTERVALS: [(&str, &str); 7] = [
+    ("1", "Every minute"),
+    ("5", "Every 5 minutes"),
+    ("15", "Every 15 minutes"),
+    ("30", "Every 30 minutes"),
+    ("60", "Every hour"),
+    ("360", "Every 6 hours"),
+    ("1440", "Once a day"),
+];
 
 #[allow(clippy::unwrap_used)] // literal pattern, checked by the tests
 static COLOUR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#[0-9a-fA-F]{6}$").unwrap());
@@ -42,7 +56,7 @@ pub fn check_image(value: &str, home: &Path) -> Res<PathBuf> {
 /// The value is not a supported image, video, GIF, or live wallpaper package.
 pub fn check_wallpaper_source(value: &str, home: &Path) -> Res<PathBuf> {
     let path = config::expand_home(value, home).map_err(|err| SettingError(err.to_string()))?;
-    if !crate::wallpaper_live::is_supported_wallpaper_source(&path) {
+    if !wallpaper_live::is_supported_wallpaper_source(&path) {
         return Err(SettingError(format!(
             "{value} is not a PNG/JPEG/WebP image, video (MP4/WebM/MKV/GIF), or Wallpaper Engine/Lively/Hidamari package"
         )));
@@ -106,17 +120,17 @@ impl Wallpaper {
         self.desktop.set_config("wallpaper", "colour", &ConfigValue::Str(check_colour(value)?))
     }
 
-    /// Add OUTPUT=path.
+    /// Add OUTPUT=path (accepts static images, live videos, GIFs, Wallpaper Engine, Lively, and Hidamari packages).
     ///
     /// # Errors
-    /// Not written as OUTPUT=path, not an image, or the config cannot be saved.
+    /// Not written as OUTPUT=path, not a supported wallpaper source, or the config cannot be saved.
     pub fn add_monitor_image(&self, entry: &str) -> Res<()> {
         let (output, value) = entry.split_once('=').unwrap_or((entry, ""));
         let (output, value) = (strip(output), strip(value));
         if output.is_empty() || value.is_empty() {
             return Err(SettingError::new("write it as OUTPUT=path, e.g. HDMI-A-1=~/Pictures/wide.png"));
         }
-        check_image(value, self.home())?;
+        check_wallpaper_source(value, self.home())?;
         let mut entries: Vec<String> = self
             .settings()?
             .per_monitor
@@ -182,75 +196,243 @@ impl Wallpaper {
         Ok("The login screen shows the new image from the next login".to_owned())
     }
 
-    /// Basic settings.
+    /// Build the visual Wallpaper & Live Wallpaper Preview Gallery state (hero preview + built-in 4K + discovered
+    /// static/live wallpapers + currently selected custom wallpaper).
+    ///
+    /// # Errors
+    /// The desktop config cannot be loaded.
+    pub fn gallery_state(&self) -> Res<GalleryState> {
+        let full = self.desktop.load()?;
+        let cfg = full.wallpaper;
+        let theme_key = full.appearance.theme;
+        let cache_dir = &self.desktop.dirs.cache_home;
+        let mut discovered = wallpaper_live::discover_wallpapers(self.home(), cache_dir, &theme_key);
+
+        let current_raw = cfg.image.trim().to_owned();
+        let current_expanded =
+            (!current_raw.is_empty()).then(|| config::expand_home(&current_raw, self.home()).ok()).flatten();
+
+        // If the user browsed a custom static or live wallpaper outside the scanned library folders, include it too.
+        if let Some(ref cur_path) = current_expanded
+            && !discovered.iter().any(|d| d.value == current_raw || Path::new(&d.value) == cur_path.as_path())
+            && let Some(extra) = wallpaper_live::describe_wallpaper(cur_path, cache_dir)
+        {
+            discovered.insert(1.min(discovered.len()), extra);
+        }
+
+        let is_colour_mode = cfg.mode == "colour";
+        let fit_label = FITS.iter().find(|(k, _)| *k == cfg.fit).map_or("Fill", |(_, l)| *l);
+
+        let mut active_title = "Match Active Theme".to_owned();
+        let mut active_subtitle = format!("4K Built-in · {fit_label}");
+        let mut active_preview =
+            neodesk_core::theme::builtin_wallpaper_path(&theme_key).map(|p| p.display().to_string());
+        let mut active_media = active_preview.clone();
+        let mut active_is_live = false;
+
+        if is_colour_mode {
+            active_title = format!("Solid Colour ({})", cfg.colour);
+            "0% GPU static colour backdrop".clone_into(&mut active_subtitle);
+            active_preview = None;
+            active_media = None;
+        } else if let Some(ref cur_path) = current_expanded
+            && let Some(desc) = wallpaper_live::describe_wallpaper(cur_path, cache_dir)
+        {
+            active_title = desc.title;
+            active_subtitle = if desc.is_live {
+                let state = if cfg.live_playing { "Playing" } else { "Paused" };
+                format!("{} · {state} · {fit_label}", desc.subtitle)
+            } else {
+                format!("{} · {fit_label}", desc.subtitle)
+            };
+            active_preview = desc.preview_path.map(|p| p.display().to_string());
+            active_media = desc.media_path.map(|p| p.display().to_string());
+            active_is_live = desc.is_live;
+        }
+
+        let items: Vec<GalleryItem> = discovered
+            .into_iter()
+            .map(|d| {
+                let selected = !is_colour_mode
+                    && ((d.value.is_empty() && current_raw.is_empty())
+                        || (!d.value.is_empty()
+                            && (d.value == current_raw
+                                || current_expanded.as_ref().is_some_and(|p| Path::new(&d.value) == p.as_path()))));
+                GalleryItem {
+                    value: d.value,
+                    title: d.title,
+                    subtitle: d.subtitle,
+                    preview_path: d.preview_path.map(|p| p.display().to_string()),
+                    is_live: d.is_live,
+                    selected,
+                }
+            })
+            .collect();
+
+        Ok(GalleryState {
+            active_title,
+            active_subtitle,
+            active_preview,
+            active_media,
+            active_is_live,
+            active_colour: cfg.colour,
+            is_colour_mode,
+            fit: cfg.fit,
+            items,
+        })
+    }
+
+    fn slideshow_interval_options(&self) -> Res<Options> {
+        let mut opts = options(&SLIDESHOW_INTERVALS);
+        let cur = self.settings()?.slideshow_minutes.to_string();
+        if !opts.iter().any(|(v, _)| v == &cur) {
+            opts.push((cur.clone(), format!("{cur} minutes")));
+        }
+        Ok(opts)
+    }
+
+    /// Basic settings: Visual Wallpaper & Live Wallpaper Gallery, Display Mode/Fit, and Live Wallpaper controls.
     #[must_use]
+    #[allow(clippy::too_many_lines)] // declarative settings section builder
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
-        let (s1, s2, s3, s4, s5) =
+        let (sg1, sg2) = (Rc::clone(self), Rc::clone(self));
+        let (s1, s2, s3, s4, s5, s6) =
+            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        let (sl1, sl2, sl3, sl4, sl5) =
             (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
-        vec![Section::new(
-            "Desktop",
-            vec![
-                choice(
-                    "Show",
-                    always(|| options(&[("image", "An image"), ("colour", "A colour")])),
-                    get(move || Ok(s1.settings()?.mode)),
-                    self.desktop.text_setter("wallpaper", "mode"),
-                    "",
-                ),
-                text(
-                    "Image",
-                    get(move || Ok(s2.settings()?.image)),
-                    set(move |value: String| s3.set_image(&value)),
-                    "~/Pictures/wallpaper.png",
-                    "",
-                ),
-                text(
-                    "Colour",
-                    get(move || Ok(s4.settings()?.colour)),
-                    set(move |value: String| s5.set_colour(&value)),
-                    "#0d0809",
-                    "",
-                ),
-                choice(
-                    "Fit",
-                    always(|| options(&FITS)),
-                    {
-                        let page = Rc::clone(self);
-                        get(move || Ok(page.settings()?.fit))
-                    },
-                    self.desktop.text_setter("wallpaper", "fit"),
-                    "",
-                ),
-            ],
-        )]
+        let (d1, d2, d3, d4, d5) = (
+            Rc::clone(&self.desktop),
+            Rc::clone(&self.desktop),
+            Rc::clone(&self.desktop),
+            Rc::clone(&self.desktop),
+            Rc::clone(&self.desktop),
+        );
+        vec![
+            Section::new(
+                "Wallpaper & Live Gallery",
+                vec![gallery(
+                    "Choose wallpaper",
+                    get(move || sg1.gallery_state()),
+                    set(move |value: String| sg2.set_image(&value)),
+                    "Select any 4K built-in wallpaper, static photo, looping video (MP4/WebM/MKV/GIF), or Wallpaper Engine / Lively package",
+                )],
+            ),
+            Section::new(
+                "Display",
+                vec![
+                    choice(
+                        "Show",
+                        always(|| options(&[("image", "Image or live wallpaper"), ("colour", "Solid colour")])),
+                        get(move || Ok(s1.settings()?.mode)),
+                        self.desktop.text_setter("wallpaper", "mode"),
+                        "Switch between wallpaper media and a pure static colour backdrop",
+                    ),
+                    choice(
+                        "Fit",
+                        always(|| options(&FITS)),
+                        get(move || Ok(s6.settings()?.fit)),
+                        self.desktop.text_setter("wallpaper", "fit"),
+                        "How static images and live videos scale to your display",
+                    ),
+                    text(
+                        "Custom path",
+                        get(move || Ok(s2.settings()?.image)),
+                        set(move |value: String| s3.set_image(&value)),
+                        "~/Pictures/Wallpapers/loop.mp4 (empty: match active theme)",
+                        "Direct file or Wallpaper Engine / Lively folder path",
+                    ),
+                    text(
+                        "Backdrop colour",
+                        get(move || Ok(s4.settings()?.colour)),
+                        set(move |value: String| s5.set_colour(&value)),
+                        "#0d0809",
+                        "Used in Solid colour mode and behind letterboxed wallpapers",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Live wallpaper playback",
+                vec![
+                    toggle(
+                        "Play live wallpaper",
+                        get(move || Ok(sl1.settings()?.live_playing)),
+                        set(move |on: bool| d1.set_config("wallpaper", "live_playing", &ConfigValue::Bool(on))),
+                        "Pause or resume animated video, GIF, Wallpaper Engine, and Lively wallpapers",
+                    ),
+                    toggle(
+                        "Mute live wallpaper audio",
+                        get(move || Ok(sl2.settings()?.live_muted)),
+                        set(move |on: bool| d2.set_config("wallpaper", "live_muted", &ConfigValue::Bool(on))),
+                        "Keep desktop videos silent by default",
+                    ),
+                    slider(
+                        "Live wallpaper volume",
+                        0.0,
+                        100.0,
+                        5.0,
+                        get(move || Ok((sl3.settings()?.live_volume * 100.0).round())),
+                        set(move |pct: f64| {
+                            d3.set_config(
+                                "wallpaper",
+                                "live_volume",
+                                &ConfigValue::Float((pct / 100.0).clamp(0.0, 1.0)),
+                            )
+                        }),
+                        " %",
+                        "Ambient volume when live wallpaper audio is unmuted",
+                    ),
+                    toggle(
+                        "Pause during games & fullscreen",
+                        get(move || Ok(sl4.settings()?.live_pause_fullscreen)),
+                        set(move |on: bool| {
+                            d4.set_config("wallpaper", "live_pause_fullscreen", &ConfigValue::Bool(on))
+                        }),
+                        "Freeze live wallpaper at 0% CPU/GPU whenever Game Mode or a fullscreen window is active",
+                    ),
+                    toggle(
+                        "Pause on battery power",
+                        get(move || Ok(sl5.settings()?.live_pause_battery)),
+                        set(move |on: bool| d5.set_config("wallpaper", "live_pause_battery", &ConfigValue::Bool(on))),
+                        "Automatically pause live video decoding while unplugged to maximize battery life",
+                    ),
+                ],
+            ),
+        ]
     }
 
     /// Advanced settings.
     #[must_use]
     pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
-        let (s1, s2, s3, s4, s5, s6) =
-            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        let (s1, s2, s3, s4, s5, s6, s7) = (
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+        );
         let (saving, minutes) = (Rc::clone(&self.desktop), Rc::clone(&self.desktop));
         vec![
             Section::new(
                 "Monitors",
                 vec![
                     items(
-                        "Per-monitor images",
+                        "Per-monitor wallpapers",
                         get(move || Ok(s1.settings()?.per_monitor)),
                         set(move |entries: Vec<String>| {
                             saving.set_config("wallpaper", "per_monitor", &ConfigValue::List(entries))
                         }),
                         None,
                         false,
-                        "",
+                        "Assign different static or live wallpapers to individual displays",
                     ),
                     text(
-                        "Add a monitor image",
+                        "Add a monitor wallpaper",
                         always(String::new),
                         set(move |entry: String| s2.add_monitor_image(&entry)),
-                        "HDMI-A-1=~/Pictures/wide.png",
-                        "",
+                        "DP-5=~/Pictures/Wallpapers/loop.mp4",
+                        "Format: OUTPUT=path (supports images, videos, GIFs, and live packages)",
                     ),
                 ],
             ),
@@ -264,20 +446,15 @@ impl Wallpaper {
                         "~/Pictures/Wallpapers",
                         "Empty turns the slideshow off",
                     ),
-                    slider(
+                    choice(
                         "Change every",
-                        1.0,
-                        240.0,
-                        1.0,
-                        #[allow(clippy::cast_precision_loss)] // minutes
-                        get(move || Ok(s5.settings()?.slideshow_minutes as f64)),
-                        set(move |value: f64| {
-                            #[allow(clippy::cast_possible_truncation)] // Python's int(): toward zero
-                            let whole = value.trunc() as i64;
+                        get(move || s7.slideshow_interval_options()),
+                        get(move || Ok(s5.settings()?.slideshow_minutes.to_string())),
+                        set(move |val: String| {
+                            let whole = val.parse::<i64>().map_err(|_| SettingError::new("invalid interval"))?;
                             minutes.set_config("wallpaper", "slideshow_minutes", &ConfigValue::Int(whole))
                         }),
-                        " min",
-                        "",
+                        "How often to advance to the next wallpaper in the slideshow folder",
                     ),
                 ],
             ),

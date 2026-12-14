@@ -151,10 +151,16 @@ pub fn catalogue(files: &[String], run: Run<'_>) -> Result<HashMap<String, Packa
     };
     let mut result = HashMap::new();
     for path in files {
+        let basename = path.rsplit('/').next().unwrap_or(path);
+        let mandatory_app = helper::is_mandatory_app_id(basename);
         let found = if path.contains(FLATPAK_EXPORT) {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            let app_id = name.strip_suffix(".desktop").unwrap_or(name);
-            PackageInfo { source: Source::Flatpak, package: Some(app_id.to_owned()), size_bytes: None, system: false }
+            let app_id = basename.strip_suffix(".desktop").unwrap_or(basename);
+            PackageInfo {
+                source: Source::Flatpak,
+                package: Some(app_id.to_owned()),
+                size_bytes: None,
+                system: mandatory_app,
+            }
         } else if let Some(package) = owners.get(path) {
             let fields = info.get(package);
             let size = fields.and_then(|f| f.get("Installed Size")).map_or("", String::as_str);
@@ -162,10 +168,10 @@ pub fn catalogue(files: &[String], run: Run<'_>) -> Result<HashMap<String, Packa
                 source: if foreign.contains(package) { Source::Foreign } else { Source::Repository },
                 package: Some(package.clone()),
                 size_bytes: parse_size(size),
-                system: helper::PROTECTED.contains(&package.as_str()),
+                system: mandatory_app || helper::is_protected_package(package),
             }
         } else {
-            PackageInfo { source: Source::Unknown, package: None, size_bytes: None, system: false }
+            PackageInfo { source: Source::Unknown, package: None, size_bytes: None, system: mandatory_app }
         };
         result.insert(path.clone(), found);
     }

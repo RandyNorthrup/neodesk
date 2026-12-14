@@ -316,6 +316,235 @@ pub fn is_supported_wallpaper_source(path: &Path) -> bool {
     resolve_media_source(path).is_some()
 }
 
+/// Human-friendly badge label for a live wallpaper format.
+#[must_use]
+pub const fn live_source_label(source: LiveSource) -> &'static str {
+    match source {
+        LiveSource::DirectVideo => "Live Video",
+        LiveSource::AnimatedImage => "Animated",
+        LiveSource::WallpaperEngine => "Wallpaper Engine",
+        LiveSource::LivelyWallpaper => "Lively Wallpaper",
+        LiveSource::HidamariFolder => "Live Package",
+    }
+}
+
+/// Whether the machine is currently running on battery power (any discharging battery and no online AC supply).
+#[must_use]
+pub fn is_on_battery() -> bool {
+    let Ok(entries) = fs::read_dir("/sys/class/power_supply") else { return false };
+    let mut saw_battery = false;
+    let mut discharging = false;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let kind = fs::read_to_string(dir.join("type")).unwrap_or_default();
+        if kind.trim().eq_ignore_ascii_case("Mains")
+            && fs::read_to_string(dir.join("online")).unwrap_or_default().trim() == "1"
+        {
+            return false;
+        }
+        if kind.trim().eq_ignore_ascii_case("Battery") {
+            saw_battery = true;
+            if fs::read_to_string(dir.join("status")).unwrap_or_default().trim().eq_ignore_ascii_case("Discharging") {
+                discharging = true;
+            }
+        }
+    }
+    saw_battery && discharging
+}
+
+/// Generate or reuse a cached PNG poster thumbnail for a video live wallpaper using `ffmpegthumbnailer`
+/// (with `ffmpeg` fallback) so Settings shows crisp visual previews for every live video.
+#[must_use]
+pub fn ensure_video_thumbnail(video: &Path, cache_dir: &Path) -> Option<PathBuf> {
+    if !video.is_file() {
+        return None;
+    }
+    let meta = fs::metadata(video).ok()?;
+    let mtime =
+        meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+    let mut hash: u64 = 14_695_981_039_346_656_037;
+    for b in video.as_os_str().as_encoded_bytes().iter().chain(&mtime.to_le_bytes()) {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    let dir = cache_dir.join("neodesk").join("wallpaper-thumbs");
+    let _ = fs::create_dir_all(&dir);
+    let out = dir.join(format!("{hash:016x}.png"));
+    if out.is_file() {
+        return Some(out);
+    }
+    let tmp = dir.join(format!("{hash:016x}.tmp.png"));
+    let ok = std::process::Command::new("ffmpegthumbnailer")
+        .args(["-i"])
+        .arg(video)
+        .args(["-o"])
+        .arg(&tmp)
+        .args(["-s", "320", "-q", "8"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success() && tmp.is_file());
+    if ok {
+        let _ = fs::rename(&tmp, &out);
+        return out.is_file().then_some(out);
+    }
+    let _ = fs::remove_file(&tmp);
+    let ok_ff = std::process::Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-ss", "00:00:01", "-i"])
+        .arg(video)
+        .args(["-vframes", "1", "-vf", "scale=320:-2"])
+        .arg(&tmp)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success() && tmp.is_file());
+    if ok_ff {
+        let _ = fs::rename(&tmp, &out);
+        return out.is_file().then_some(out);
+    }
+    let _ = fs::remove_file(&tmp);
+    None
+}
+
+/// One discovered wallpaper or live wallpaper ready for the Settings preview gallery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredWallpaper {
+    /// Stored config value (path string, or `""` for automatic theme match).
+    pub value: String,
+    /// Display title.
+    pub title: String,
+    /// Concise format badge/subtitle (e.g. `"4K Static"`, `"Live Video"`, `"Wallpaper Engine"`).
+    pub subtitle: String,
+    /// Path to a static image/poster thumbnail (if available).
+    pub preview_path: Option<PathBuf>,
+    /// Resolved playable media path for live previews.
+    pub media_path: Option<PathBuf>,
+    /// Whether this entry is an animated/video live wallpaper.
+    pub is_live: bool,
+}
+
+fn friendly_stem(path: &Path) -> String {
+    let raw = path.file_stem().or_else(|| path.file_name()).and_then(|s| s.to_str()).unwrap_or("Wallpaper");
+    let cleaned = raw.replace(['_', '-'], " ");
+    cleaned
+        .split_whitespace()
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Inspect one static or live wallpaper path into a [`DiscoveredWallpaper`] card with a preview thumbnail.
+#[must_use]
+pub fn describe_wallpaper(path: &Path, cache_dir: &Path) -> Option<DiscoveredWallpaper> {
+    let resolved = resolve_media_source(path)?;
+    match resolved {
+        ResolvedWallpaper::StaticImage(img) => Some(DiscoveredWallpaper {
+            value: path.display().to_string(),
+            title: friendly_stem(path),
+            subtitle: "Static Image".to_owned(),
+            preview_path: Some(img.clone()),
+            media_path: Some(img),
+            is_live: false,
+        }),
+        ResolvedWallpaper::LiveMedia { path: media, source, title, poster } => {
+            let preview = poster.or_else(|| {
+                if is_video(&media) { ensure_video_thumbnail(&media, cache_dir) } else { Some(media.clone()) }
+            });
+            Some(DiscoveredWallpaper {
+                value: path.display().to_string(),
+                title: title.unwrap_or_else(|| friendly_stem(path)),
+                subtitle: live_source_label(source).to_owned(),
+                preview_path: preview,
+                media_path: Some(media),
+                is_live: true,
+            })
+        }
+    }
+}
+
+const BUILTIN_GALLERY_THEMES: [(&str, &str); 5] = [
+    ("rose-gold", "Rose Gold"),
+    ("sand", "Sand"),
+    ("slate", "Slate"),
+    ("powder-blue", "Powder Blue"),
+    ("forest-green", "Forest Green"),
+];
+
+/// Scan built-in NeoDesk 4K wallpapers plus standard user static & live wallpaper directories
+/// (Pictures/Wallpapers, Videos/Wallpapers, Steam Wallpaper Engine, Lively, Hidamari).
+#[must_use]
+pub fn discover_wallpapers(home: &Path, cache_dir: &Path, active_theme: &str) -> Vec<DiscoveredWallpaper> {
+    let mut found = Vec::new();
+    let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+
+    // 1. Automatic active-theme card.
+    if let Some(themed) = neodesk_core::theme::builtin_wallpaper_path(active_theme) {
+        found.push(DiscoveredWallpaper {
+            value: String::new(),
+            title: "Match Active Theme".to_owned(),
+            subtitle: "4K · Auto-switches".to_owned(),
+            preview_path: Some(themed.clone()),
+            media_path: Some(themed),
+            is_live: false,
+        });
+    }
+
+    // 2. All 5 bespoke 4K NeoDesk Arc Burst Eclipse wallpapers.
+    for (key, label) in BUILTIN_GALLERY_THEMES {
+        if let Some(path) = neodesk_core::theme::builtin_wallpaper_path(key)
+            && seen.insert(path.clone())
+        {
+            found.push(DiscoveredWallpaper {
+                value: path.display().to_string(),
+                title: format!("{label} Eclipse"),
+                subtitle: "4K Built-in".to_owned(),
+                preview_path: Some(path.clone()),
+                media_path: Some(path),
+                is_live: false,
+            });
+        }
+    }
+
+    // 3. User static & live wallpaper directories + Wallpaper Engine / Lively / Hidamari libraries.
+    let roots = [
+        home.join("Pictures/Wallpapers"),
+        home.join("Videos/Wallpapers"),
+        home.join(".local/share/wallpapers"),
+        home.join(".local/share/Steam/steamapps/workshop/content/431960"),
+        home.join(".local/share/lively"),
+        home.join(".local/share/hidamari"),
+    ];
+    let mut user_items: Vec<DiscoveredWallpaper> = Vec::new();
+    for root in roots {
+        let Ok(entries) = fs::read_dir(&root) else { continue };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if user_items.len() >= 36 {
+                break;
+            }
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if let Some(item) = describe_wallpaper(&path, cache_dir) {
+                user_items.push(item);
+            }
+        }
+    }
+    // Live wallpapers surface first among user items so they are immediately easy to preview & select.
+    user_items.sort_by_key(|a| (!a.is_live, a.title.to_lowercase()));
+    found.extend(user_items);
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

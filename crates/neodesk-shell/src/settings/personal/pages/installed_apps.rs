@@ -118,15 +118,23 @@ impl InstalledAppsPage {
         })
     }
 
-    /// The page reading the real system: installed apps, pacman and Flatpak, the polkit helper.
+    /// The page reading the real system: user-installed optional apps only (mandatory NeoDesk OS
+    /// apps are excluded from the uninstaller), pacman/Flatpak metadata, and the polkit helper.
     #[must_use]
     pub fn real(overrides: Overrides) -> Rc<Self> {
-        Self::new(
+        let page = Self::new(
             overrides,
-            Rc::new(desktop_entries::user_applications),
+            Rc::new(|| {
+                desktop_entries::user_applications()
+                    .into_iter()
+                    .filter(|app| !neodesk_core::helper::is_mandatory_app_id(&app.id))
+                    .collect()
+            }),
             Rc::new(|files: &[String]| packages::catalogue(files, &packages::run)),
             Rc::new(|info: &PackageInfo| packages::uninstall(info, &neodesk_core::helper::run_status)),
-        )
+        );
+        "removable".clone_into(&mut page.state.borrow_mut().filter);
+        page
     }
 
     /// What installed each app (cached for [`CATALOGUE_TTL`]).
@@ -159,6 +167,9 @@ impl InstalledAppsPage {
         let meta = |app: &App| info.get(&app.filename).unwrap_or(&unknown).clone();
         let mut found = Vec::new();
         for app in (self.apps)() {
+            if neodesk_core::helper::is_mandatory_app_id(&app.id) {
+                continue;
+            }
             let text = lower(&format!("{} {} {}", app.name, app.id, app.keywords.join(" ")));
             let package = meta(&app);
             let modified = self.modified(&app.id)?; // read for every app, whatever the filter, as the reference did

@@ -185,6 +185,35 @@ fn tempfile_in(folder: &Path) -> io::Result<(PathBuf, fs::File)> {
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary file name"))
 }
 
+/// Standard personal user folders provisioned automatically for every NeoDesk account.
+pub const STANDARD_USER_DIRS: [&str; 9] =
+    ["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos", "Saved Games", "Public", "Templates"];
+
+/// Standard `$HOME/.config/user-dirs.dirs` written when a user does not yet have one.
+pub const DEFAULT_USER_DIRS_FILE: &str = "\
+XDG_DESKTOP_DIR=\"$HOME/Desktop\"
+XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"
+XDG_TEMPLATES_DIR=\"$HOME/Templates\"
+XDG_PUBLICSHARE_DIR=\"$HOME/Public\"
+XDG_DOCUMENTS_DIR=\"$HOME/Documents\"
+XDG_MUSIC_DIR=\"$HOME/Music\"
+XDG_PICTURES_DIR=\"$HOME/Pictures\"
+XDG_VIDEOS_DIR=\"$HOME/Videos\"
+";
+
+/// Ensure all standard NeoDesk user folders (`Desktop`, `Documents`, `Downloads`, `Music`,
+/// `Pictures`, `Videos`, `Saved Games`, `Public`, `Templates`) and `~/.config/user-dirs.dirs`
+/// exist under `home`. Non-destructive: existing directories and custom `user-dirs.dirs` stay untouched.
+pub fn ensure_standard_user_dirs(home: &Path) {
+    for dir in STANDARD_USER_DIRS {
+        let _ = fs::create_dir_all(home.join(dir));
+    }
+    let user_dirs = home.join(".config/user-dirs.dirs");
+    if !user_dirs.exists() {
+        let _ = write_atomic(&user_dirs, DEFAULT_USER_DIRS_FILE);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +284,24 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(leftovers, vec![0], "no temporary file is left behind");
+    }
+
+    #[test]
+    fn ensure_standard_user_dirs_creates_all_folders_and_xdg_config_without_clobbering() {
+        let scratch = tempfile::tempdir().unwrap_or_else(|e| unreachable!("{e}"));
+        ensure_standard_user_dirs(scratch.path());
+        for dir in STANDARD_USER_DIRS {
+            assert!(scratch.path().join(dir).is_dir(), "missing standard folder {dir}");
+        }
+        let cfg = scratch.path().join(".config/user-dirs.dirs");
+        assert!(cfg.is_file());
+        let text = fs::read_to_string(&cfg).unwrap_or_default();
+        assert!(text.contains("XDG_VIDEOS_DIR=\"$HOME/Videos\""));
+        assert!(text.contains("XDG_DOWNLOAD_DIR=\"$HOME/Downloads\""));
+
+        // Existing custom user-dirs.dirs must never be overwritten.
+        fs::write(&cfg, "XDG_DESKTOP_DIR=\"$HOME/Desk\"\n").unwrap_or_else(|e| unreachable!("{e}"));
+        ensure_standard_user_dirs(scratch.path());
+        assert_eq!(fs::read_to_string(&cfg).unwrap_or_default(), "XDG_DESKTOP_DIR=\"$HOME/Desk\"\n");
     }
 }

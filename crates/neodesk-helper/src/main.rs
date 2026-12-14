@@ -17,7 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use neodesk_core::helper::MANDATORY_SYSTEM_PACKAGES;
+use neodesk_core::helper::{MANDATORY_SYSTEM_PACKAGES, is_protected_package};
 use neodesk_core::theme::{literals, model};
 
 const EXIT_OK: u8 = 0;
@@ -404,7 +404,7 @@ fn remove_package(name: &str, env: &mut Environment<'_>) -> Result<i32, HelperEr
     if !valid_package_name(name) {
         return Err(HelperError::Refused(format!("'{name}' is not a valid package name")));
     }
-    if PROTECTED_PACKAGES.contains(&name) {
+    if PROTECTED_PACKAGES.contains(&name) || is_protected_package(name) {
         return Err(HelperError::Refused(format!(
             "{name} is protected: removing it would break the system or NeoDesk"
         )));

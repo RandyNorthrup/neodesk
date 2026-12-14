@@ -56,7 +56,7 @@ pub fn check_source(value: &str, home: &Path) -> Option<PathBuf> {
     wallpaper_live::is_supported_wallpaper_source(&path).then_some(path)
 }
 
-/// OUTPUT=path entries (unreadable ones are skipped: a removed file must not blank the screen).
+/// OUTPUT=path entries (accepts static images and live wallpapers; unreadable ones are skipped).
 #[must_use]
 pub fn per_monitor(entries: &[String], home: &Path) -> HashMap<String, PathBuf> {
     let mut found = HashMap::new();
@@ -64,7 +64,7 @@ pub fn per_monitor(entries: &[String], home: &Path) -> HashMap<String, PathBuf> 
         let (output, value) = entry.split_once('=').unwrap_or((entry, ""));
         if !output.is_empty()
             && !value.is_empty()
-            && let Some(path) = check_image(neodesk_core::pyrepr::strip(value), home)
+            && let Some(path) = check_source(neodesk_core::pyrepr::strip(value), home)
         {
             found.insert(neodesk_core::pyrepr::strip(output).to_owned(), path);
         }
@@ -251,22 +251,35 @@ impl Wallpaper {
         self.sync_live_playback();
     }
 
-    /// Pause or resume every active live wallpaper stream according to current Game Mode / occlusion state.
+    /// Pause, resume, and update audio settings on every active live wallpaper stream according to user settings,
+    /// Game Mode / fullscreen occlusion state, and battery power state.
     pub fn sync_live_playback(&self) {
-        let targets: Vec<(gtk::MediaFile, bool)> = {
+        let on_battery = {
+            let state = self.state.borrow();
+            state.settings.live_pause_battery && wallpaper_live::is_on_battery()
+        };
+        let targets: Vec<(gtk::MediaFile, bool, bool, f64)> = {
             let state = self.state.borrow();
             let sight = state.sight.as_ref();
+            let cfg = &state.settings;
             state
                 .surfaces
                 .iter()
                 .filter_map(|(name, surface)| {
                     let media = surface.live_media.clone()?;
-                    let paused = sight.is_some_and(|s| s.should_pause_wallpaper(name));
-                    Some((media, !paused))
+                    let occluded = cfg.live_pause_fullscreen && sight.is_some_and(|s| s.should_pause_wallpaper(name));
+                    let should_play = cfg.live_playing && !occluded && !on_battery;
+                    Some((media, should_play, cfg.live_muted, cfg.live_volume.clamp(0.0, 1.0)))
                 })
                 .collect()
         };
-        for (media, should_play) in targets {
+        for (media, should_play, muted, volume) in targets {
+            if media.is_muted() != muted {
+                media.set_muted(muted);
+            }
+            if (media.volume() - volume).abs() > 0.005 {
+                media.set_volume(volume);
+            }
             if media.is_playing() != should_play {
                 media.set_playing(should_play);
             }
@@ -277,6 +290,7 @@ impl Wallpaper {
     pub fn update(&self, settings: WallpaperConfig) {
         self.state.borrow_mut().settings = settings;
         self.sync();
+        self.sync_live_playback();
     }
 
     /// Follow an active desktop theme change (switches automatically unless a custom wallpaper is configured).
@@ -414,9 +428,17 @@ impl Wallpaper {
         if let Some(ResolvedWallpaper::LiveMedia { .. }) = resolved {
             let media = gtk::MediaFile::for_filename(&path);
             media.set_loop(true);
-            media.set_muted(true);
-            let paused = self.state.borrow().sight.as_ref().is_some_and(|s| s.should_pause_wallpaper(name));
-            media.set_playing(!paused);
+            let (muted, volume, should_play) = {
+                let state = self.state.borrow();
+                let cfg = &state.settings;
+                let occluded =
+                    cfg.live_pause_fullscreen && state.sight.as_ref().is_some_and(|s| s.should_pause_wallpaper(name));
+                let bat_paused = cfg.live_pause_battery && wallpaper_live::is_on_battery();
+                (cfg.live_muted, cfg.live_volume.clamp(0.0, 1.0), cfg.live_playing && !occluded && !bat_paused)
+            };
+            media.set_muted(muted);
+            media.set_volume(volume);
+            media.set_playing(should_play);
             picture.set_paintable(Some(&media));
             if let Some(surface) = self.state.borrow_mut().surfaces.get_mut(name) {
                 surface.live_media = Some(media);

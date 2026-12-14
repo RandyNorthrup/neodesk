@@ -134,6 +134,7 @@ impl Built {
                 Kind::Group { empty: c.empty.clone() }
             }
             Control::Arrangement(_) => Kind::Arrangement,
+            Control::Gallery(_) => Kind::Gallery,
         };
         if refreshed && reads(&control) {
             self.order.push(id);
@@ -225,11 +226,13 @@ impl Registry {
         self.built.borrow().get(page).and_then(|b| b.controls.get(&id).cloned())
     }
 
-    /// Build `page` (the Python `Page()`: its sections, then a first refresh).
+    /// Build (or rebuild after idle eviction) `page`: its sections, then a first refresh.
     fn build(&self, page: &str) {
-        if self.built.borrow().contains_key(page) {
-            return;
-        }
+        // Pages are evicted from the GTK stack after 60 s idle to reclaim RAM, then rebuilt on next open:
+        // always drop any prior built state and emit fresh `Effect::Page` + `Effect::Readings` so reopening
+        // Settings never stalls waiting on a page that already existed in `self.built`.
+        self.shown(page, false);
+        self.built.borrow_mut().remove(page);
         let Some(spec) = self.specs.iter().find(|s| s.id == page).cloned() else { return };
         let mut built = Built::new();
         let basic = built.sections((spec.basic)());
@@ -248,6 +251,14 @@ impl Registry {
             (Control::Text(c), Input::Text(text)) => (c.set)(text),
             (Control::Items(c), Input::List(items)) => (c.set)(items),
             (Control::Arrangement(c), Input::Move(name, x, y)) => (c.r#move)(name, x, y),
+            (Control::Arrangement(c), Input::Select(name)) => {
+                if let Some(select) = &c.select {
+                    select(name)
+                } else {
+                    Ok(())
+                }
+            }
+            (Control::Gallery(c), Input::Text(value)) => (c.set)(value),
             _ => Ok(()),
         }
     }
@@ -316,6 +327,7 @@ impl Registry {
             Control::Rows(c) => Value::Rows(self.rows(page, id, (c.rows)().map_err(failed)?)),
             Control::Info(c) => Value::Info((c.get)().map_err(failed)?),
             Control::Arrangement(c) => Value::Arrangement((c.screens)().map_err(failed)?),
+            Control::Gallery(c) => Value::Gallery((c.state)().map_err(failed)?),
             Control::Group(c) => {
                 let controls = (c.controls)().map_err(failed)?;
                 return Ok(self.group(page, id, controls, editing));
@@ -402,5 +414,70 @@ impl Registry {
             }
         }
         Value::Group { rebuilt, children: read, problem }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use futures_channel::mpsc;
+    use neodesk_core::paths::XdgDirs;
+
+    use super::{Desktop, Outbox, Registry};
+    use crate::settings::controls::{PageSpec, Section, build};
+    use crate::settings::view::{Command, Effect};
+
+    #[test]
+    fn evicted_page_rebuilds_and_emits_page_and_readings_again() {
+        let (tx, mut rx) = mpsc::unbounded();
+        let out = Outbox::new(tx);
+        let root = std::env::temp_dir().join("neodesk-settings-rebuild-test");
+        let dirs = XdgDirs {
+            home: root.clone(),
+            config_home: root.join("config"),
+            cache_home: root.join("cache"),
+            state_home: root.join("state"),
+            data_home: root.join("data"),
+            runtime_dir: None,
+        };
+        let desktop = Desktop::new(dirs, out.clone());
+        let spec = PageSpec {
+            id: "appearance".to_owned(),
+            title: "Appearance".to_owned(),
+            icon: "preferences-desktop-appearance-symbolic".to_owned(),
+            basic: Rc::new(|| {
+                vec![Section::new(
+                    "General",
+                    vec![build::toggle("Demo", Rc::new(|| Ok(true)), Rc::new(|_| Ok(())), "")],
+                )]
+            }),
+            advanced: Rc::new(Vec::new),
+        };
+        let registry = Registry::new(desktop, vec![spec], out);
+
+        // First open builds page + emits readings.
+        registry.handle(Command::Build("appearance".to_owned()));
+        let mut first = Vec::new();
+        while let Ok(eff) = rx.try_recv() {
+            first.push(eff);
+        }
+        assert!(first.iter().any(|e| matches!(e, Effect::Page(v) if v.id == "appearance")));
+        assert!(first.iter().any(|e| matches!(e, Effect::Readings { page, .. } if page == "appearance")));
+
+        // Simulate idle eviction followed by reopening Settings: rebuilding the same page MUST emit fresh Page + Readings.
+        registry.handle(Command::Build("appearance".to_owned()));
+        let mut second = Vec::new();
+        while let Ok(eff) = rx.try_recv() {
+            second.push(eff);
+        }
+        assert!(
+            second.iter().any(|e| matches!(e, Effect::Page(v) if v.id == "appearance")),
+            "rebuilding an evicted page must emit Effect::Page"
+        );
+        assert!(
+            second.iter().any(|e| matches!(e, Effect::Readings { page, .. } if page == "appearance")),
+            "rebuilding an evicted page must emit Effect::Readings"
+        );
     }
 }

@@ -123,6 +123,15 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "dosbox",
     "org.scummvm.scummvm",
     "scummvm",
+    "dosbox",
+    "desmume",
+    "desmume-glade",
+    "xenia",
+    "xenia_canary",
+    "io.mgba.mgba",
+    "org.ppsspp.ppsspp",
+    "org.dolphin_emu.dolphin-emu",
+    "org.libretro.retroarch",
     "net.pcsx2.pcsx2",
     "pcsx2",
     "net.rpcs3.rpcs3",
@@ -138,6 +147,16 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "mesen",
     "bsnes",
     "snes9x",
+    // Android / Waydroid container plumbing (user-installed Android apps appear natively via neodesk-android-*).
+    "waydroid",
+    "waydroid.app.install",
+    "waydroid.market",
+    // Printer & scanner web/service plumbing (managed natively inside Settings > Printers & scanners).
+    "cups",
+    "system-config-printer",
+    "hp-uiscan",
+    "hplip",
+    "xsane",
     // First-run onboarding & low-level system / hardware / dev / toolkit utilities.
     "org.neodesk.setup",
     "neodesk-setup",
@@ -181,10 +200,11 @@ const SYSTEM_UTILITY_IDS: &[&str] = &[
     "feh",
 ];
 
-/// Desktop entry ID prefixes (lowercase) reserved for Wine, JDK consoles, portals, and toolkit probes.
+/// Desktop entry ID prefixes (lowercase) reserved for Wine, Waydroid, JDK consoles, portals, and toolkit probes.
 const SYSTEM_UTILITY_PREFIXES: &[&str] = &[
     "wine-",
     "wine_",
+    "waydroid.",
     "jconsole-",
     "jshell-",
     "policytool",
@@ -212,7 +232,15 @@ pub fn is_system_utility(app: &App) -> bool {
     let exe = app.executable.to_ascii_lowercase();
     if matches!(
         exe.as_str(),
-        "winetricks" | "protontricks" | "wine" | "wine64" | "winecfg" | "neodesk-setup" | "lstopo" | "prismlauncher"
+        "winetricks"
+            | "protontricks"
+            | "wine"
+            | "wine64"
+            | "winecfg"
+            | "waydroid"
+            | "neodesk-setup"
+            | "lstopo"
+            | "prismlauncher"
     ) {
         return true;
     }

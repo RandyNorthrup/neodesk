@@ -326,15 +326,18 @@ impl BlueZ {
         let mut found = Vec::new();
         for (path, interfaces) in objects.iter() {
             let Some(props) = interfaces.get(DEVICE) else { continue };
-            let name = dbus::string(props, "Name");
-            if props.is_empty() || name.is_empty() {
+            let paired = dbus::boolean(props, "Paired");
+            let address = dbus::string(props, "Address");
+            let alias = dbus::string(props, "Alias");
+            let name = if alias.is_empty() { dbus::string(props, "Name") } else { alias };
+            if props.is_empty() || name.is_empty() || (!paired && name.replace('-', ":") == address) {
                 continue;
             }
             found.push(DeviceInfo {
                 path: path.clone(),
                 name,
                 icon: dbus::string(props, "Icon"),
-                paired: dbus::boolean(props, "Paired"),
+                paired,
                 connected: dbus::boolean(props, "Connected"),
                 rssi: props.get("RSSI").and_then(|v| dbus::value_integer(v)),
                 battery: interfaces.get(BATTERY).and_then(|b| dbus::integer(b, "Percentage")),
@@ -659,11 +662,7 @@ async fn pair(bluez: Rc<BlueZ>, bus: Connection, path: String, name: String, con
         return;
     }
     let trust = (DEVICE, "Trusted", Value::from(true));
-    let trust_bus = bus.clone();
-    let trust_path = path.clone();
-    dbus::spawn(async move {
-        let _ = dbus::call(&trust_bus, (BLUEZ, &trust_path, dbus::PROPERTIES, "Set"), &trust, CALL_TIMEOUT).await;
-    });
+    let _ = dbus::call(&bus, (BLUEZ, &path, dbus::PROPERTIES, "Set"), &trust, CALL_TIMEOUT).await;
     bluez.notify.say(&format!("Paired with {name}"));
     bluez.connect(&path, &name);
 }

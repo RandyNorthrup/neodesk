@@ -51,37 +51,125 @@ pub struct PageInfo {
     pub title: &'static str,
     /// Its icon.
     pub icon: &'static str,
+    /// Category header shown in the sidebar.
+    pub group: &'static str,
+    /// Search keywords matched by the sidebar search box.
+    pub keywords: &'static str,
 }
 
-const fn info(id: &'static str, title: &'static str, icon: &'static str) -> PageInfo {
-    PageInfo { id, title, icon }
+const fn info(
+    id: &'static str,
+    title: &'static str,
+    icon: &'static str,
+    group: &'static str,
+    keywords: &'static str,
+) -> PageInfo {
+    PageInfo { id, title, icon, group, keywords }
 }
 
-/// Every page, in sidebar order.
+/// Every page, organized intuitively by category in sidebar order.
 pub const PAGES: [PageInfo; 23] = [
-    info("appearance", "Appearance", "preferences-desktop-appearance-symbolic"),
-    info("dock", "Dock", "view-app-grid-symbolic"),
-    info("bar", "Bar", "focus-top-bar-symbolic"),
-    info("gaming", "Gaming & Consoles", "input-gaming-symbolic"),
-    info("network", "Network", "network-wireless-symbolic"),
-    info("bluetooth", "Bluetooth", "bluetooth-symbolic"),
-    info("sound", "Sound", "audio-volume-high-symbolic"),
-    info("display", "Display", "video-display-symbolic"),
-    info("power", "Power", "battery-good-symbolic"),
-    info("lock", "Lock & login", "system-lock-screen-symbolic"),
-    info("notifications", "Notifications", "preferences-system-notifications-symbolic"),
-    info("keyboard", "Keyboard & touchpad", "input-keyboard-symbolic"),
-    info("datetime", "Date & time", "preferences-system-time-symbolic"),
-    info("printers", "Printers & scanners", "printer-symbolic"),
-    info("users", "Users & accounts", "system-users-symbolic"),
-    info("accessibility", "Accessibility", "preferences-desktop-accessibility-symbolic"),
-    info("updates", "System updates", "software-update-available-symbolic"),
-    info("installed-apps", "Installed apps", "view-app-grid-symbolic"),
-    info("default-apps", "Default apps", "applications-system-symbolic"),
-    info("wallpaper", "Wallpaper", "preferences-desktop-wallpaper-symbolic"),
-    info("screenshots", "Screenshots", "camera-photo-symbolic"),
-    info("privacy", "Search & privacy", "system-search-symbolic"),
-    info("about", "About", "help-about-symbolic"),
+    info(
+        "appearance",
+        "Appearance",
+        "preferences-desktop-appearance-symbolic",
+        "Personalize",
+        "theme color font icons cursor animations glass blur",
+    ),
+    info(
+        "wallpaper",
+        "Wallpaper",
+        "preferences-desktop-wallpaper-symbolic",
+        "Personalize",
+        "background live video gif wallpaper engine lively slideshow lock",
+    ),
+    info("dock", "Dock", "view-app-grid-symbolic", "Personalize", "launcher pins icons auto hide size"),
+    info("bar", "Bar", "focus-top-bar-symbolic", "Personalize", "top bar panel clock workspaces status"),
+    info(
+        "display",
+        "Display",
+        "video-display-symbolic",
+        "Displays & Audio",
+        "monitor screen resolution refresh rate hz scale rotation mirror arrangement vrr night light brightness",
+    ),
+    info(
+        "sound",
+        "Sound",
+        "audio-volume-high-symbolic",
+        "Displays & Audio",
+        "audio volume speakers microphone headphones pipewire codec",
+    ),
+    info("network", "Network", "network-wireless-symbolic", "Connectivity", "wifi ethernet vpn hotspot proxy ip dns"),
+    info(
+        "bluetooth",
+        "Bluetooth",
+        "bluetooth-symbolic",
+        "Connectivity",
+        "wireless pair headphones controller mouse keyboard speaker",
+    ),
+    info(
+        "keyboard",
+        "Keyboard & touchpad",
+        "input-keyboard-symbolic",
+        "Hardware & Power",
+        "mouse pointer speed natural scroll tap typing layout shortcuts",
+    ),
+    info(
+        "power",
+        "Power",
+        "battery-good-symbolic",
+        "Hardware & Power",
+        "battery sleep lid performance balanced power saver suspend",
+    ),
+    info("printers", "Printers & scanners", "printer-symbolic", "Hardware & Power", "print cups scan"),
+    info(
+        "accessibility",
+        "Accessibility",
+        "preferences-desktop-accessibility-symbolic",
+        "Hardware & Power",
+        "contrast text zoom screen reader motion",
+    ),
+    info(
+        "gaming",
+        "Gaming & Consoles",
+        "input-gaming-symbolic",
+        "Apps & Gaming",
+        "game mode vrr screensaver oled roms emulators proton windows android",
+    ),
+    info(
+        "installed-apps",
+        "Installed apps",
+        "view-app-grid-symbolic",
+        "Apps & Gaming",
+        "uninstall remove packages flatpak modify",
+    ),
+    info(
+        "default-apps",
+        "Default apps",
+        "applications-system-symbolic",
+        "Apps & Gaming",
+        "browser terminal files editor mime",
+    ),
+    info("screenshots", "Screenshots", "camera-photo-symbolic", "Apps & Gaming", "capture record screen video folder"),
+    info(
+        "lock",
+        "Lock & login",
+        "system-lock-screen-symbolic",
+        "System",
+        "pin password touch id fingerprint greeter autolock",
+    ),
+    info(
+        "notifications",
+        "Notifications",
+        "preferences-system-notifications-symbolic",
+        "System",
+        "alerts do not disturb timeout mute",
+    ),
+    info("datetime", "Date & time", "preferences-system-time-symbolic", "System", "clock timezone ntp format calendar"),
+    info("users", "Users & accounts", "system-users-symbolic", "System", "account password fingerprint avatar admin"),
+    info("privacy", "Search & privacy", "system-search-symbolic", "System", "index folders history"),
+    info("updates", "System updates", "software-update-available-symbolic", "System", "pacman upgrade security"),
+    info("about", "About", "help-about-symbolic", "System", "version hardware cpu gpu os neodesk"),
 ];
 
 /// What several pages share on Settings' thread: the desktop, NeoDesk's Hyprland settings and the compositor.

@@ -325,10 +325,10 @@ impl SnapZones {
         self.inner.surface.set_animated(animated);
     }
 
-    /// Open or close the visual snap-zones overlay.
+    /// Open or close the visual snap-zones overlay (moving onto the active monitor/workspace if open elsewhere).
     #[must_use]
     pub fn toggle(&self) -> bool {
-        if self.inner.surface.is_open() {
+        if self.inner.surface.is_open() && !self.inner.surface.is_open_on_other_target() {
             self.inner.surface.close();
             false
         } else {

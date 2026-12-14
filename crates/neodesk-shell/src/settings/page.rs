@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 use super::arrangement_view::ArrangementView;
-use super::controls::fmt_g;
+use super::controls::{GalleryState, fmt_g};
 use super::view::{
     Command, ControlId, ControlView, Input, Kind, PageView, Reading, RowActionView, RowView, SectionView, Status, Value,
 };
@@ -37,22 +37,64 @@ pub type Send = Rc<dyn Fn(Command)>;
 
 /// What one control is on screen.
 enum Widget {
-    Toggle { switch: gtk::Switch, updating: Rc<Cell<bool>> },
-    Choice { menu: gtk::DropDown, values: Rc<RefCell<Vec<String>>>, updating: Rc<Cell<bool>> },
-    Slider { scale: gtk::Scale, updating: Rc<Cell<bool>> },
-    Text { entry: gtk::Entry },
-    Items { holder: gtk::Box, reorderable: bool },
-    Rows { holder: gtk::Box, empty: String },
-    Info { value: gtk::Label },
-    Meter { bar: gtk::LevelBar, level: super::controls::Level, timer: RefCell<Option<glib::SourceId>> },
-    Group { holder: gtk::Box, empty: String },
-    Arrangement { view: ArrangementView },
+    Toggle {
+        switch: gtk::Switch,
+        updating: Rc<Cell<bool>>,
+    },
+    Choice {
+        menu: gtk::DropDown,
+        values: Rc<RefCell<Vec<String>>>,
+        updating: Rc<Cell<bool>>,
+    },
+    Slider {
+        scale: gtk::Scale,
+        updating: Rc<Cell<bool>>,
+    },
+    Text {
+        entry: gtk::Entry,
+    },
+    Items {
+        holder: gtk::Box,
+        reorderable: bool,
+    },
+    Rows {
+        holder: gtk::Box,
+        empty: String,
+    },
+    Info {
+        value: gtk::Label,
+    },
+    Meter {
+        bar: gtk::LevelBar,
+        level: super::controls::Level,
+        timer: RefCell<Option<glib::SourceId>>,
+    },
+    Group {
+        holder: gtk::Box,
+        empty: String,
+    },
+    Arrangement {
+        view: ArrangementView,
+    },
+    Gallery {
+        hero_picture: gtk::Picture,
+        hero_live: RefCell<Option<(String, gtk::MediaFile)>>,
+        hero_title: gtk::Label,
+        hero_subtitle: gtk::Label,
+        hero_live_badge: gtk::Label,
+        hero_frame: gtk::Overlay,
+        hero_css: gtk::CssProvider,
+        grid: gtk::FlowBox,
+        last_items: RefCell<Vec<super::controls::GalleryItem>>,
+    },
     Button,
 }
 
 struct Inner {
     id: String,
     root: gtk::Box,
+    pinned: gtk::Box,
+    body: gtk::Box,
     message: gtk::Label,
     send: Send,
     widgets: RefCell<HashMap<ControlId, Widget>>,
@@ -89,13 +131,38 @@ impl Page {
     /// The page `id`'s (empty) root, filled when its layout arrives ([`Page::fill`]); building it is asked for.
     #[must_use]
     pub fn new(id: &str, send: Send) -> Self {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, ROW_SPACING);
+        let root =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).hexpand(true).vexpand(true).build();
+        let pinned = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(10)
+            .hexpand(true)
+            .visible(false)
+            .build();
+        pinned.add_css_class("settings-pinned-zone");
         let message = gtk::Label::builder().xalign(0.0).wrap(true).visible(false).build();
         message.add_css_class("settings-message");
+        pinned.append(&message);
+        let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).hexpand(true).build();
+        body.add_css_class("settings-scroll-body");
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&body)
+            .hexpand(true)
+            .vexpand(true)
+            .propagate_natural_width(false)
+            .propagate_natural_height(false)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        scroller.set_overflow(gtk::Overflow::Hidden);
+        scroller.add_css_class("settings-page-scroll");
+        root.append(&pinned);
+        root.append(&scroller);
         let page = Self {
             inner: Rc::new(Inner {
                 id: id.to_owned(),
                 root,
+                pinned,
+                body,
                 message,
                 send,
                 widgets: RefCell::new(HashMap::new()),
@@ -177,28 +244,46 @@ impl Page {
         self.inner.prepared.set(true);
     }
 
-    /// Build the widgets of `view` (the Python `Page.__init__`).
+    /// Build the widgets of `view` with clean pinned top surfaces (Display canvas, Wallpaper live hero,
+    /// Installed-apps search bar) separated from the independently scrolling grouped Section Cards below.
     pub fn fill(&self, view: &PageView) {
         if self.inner.built.replace(true) {
             return;
         }
-        let root = &self.inner.root;
-        let heading = gtk::Label::builder().label(view.title.as_str()).xalign(0.0).build();
-        heading.add_css_class("heading");
-        root.append(&heading);
-        root.append(&self.inner.message);
+        let mut has_pinned = false;
+        let body = &self.inner.body;
         for section in &view.basic {
-            root.append(&self.section(section));
+            if let Some(section_box) = self.build_section(section, &mut has_pinned) {
+                body.append(&section_box);
+            }
         }
         if !view.advanced.is_empty() {
-            let holder = gtk::Box::new(gtk::Orientation::Vertical, ROW_SPACING);
+            let holder = gtk::Box::new(gtk::Orientation::Vertical, 16);
+            holder.set_margin_top(10);
             for section in &view.advanced {
-                holder.append(&self.section(section));
+                if let Some(section_box) = self.build_section(section, &mut has_pinned) {
+                    holder.append(&section_box);
+                }
             }
             let expander = gtk::Expander::builder().label("Advanced").child(&holder).build();
+            expander.add_css_class("settings-advanced-card");
             a11y::name(&expander, &format!("Advanced {} settings", view.title), None);
-            root.append(&expander);
+            body.append(&expander);
         }
+        self.sync_pinned_visibility(has_pinned);
+    }
+
+    fn sync_pinned_visibility(&self, force_visible: bool) {
+        let mut any_visible = force_visible || self.inner.message.is_visible();
+        let mut child = self.inner.pinned.first_child();
+        while let Some(c) = child {
+            if c.is_visible() {
+                any_visible = true;
+                break;
+            }
+            child = c.next_sibling();
+        }
+        self.inner.pinned.set_visible(any_visible);
     }
 
     fn editing(&self) -> Vec<ControlId> {
@@ -228,22 +313,30 @@ impl Page {
         }
         (self.inner.send)(Command::Shown { page: self.inner.id.clone(), shown });
         for widget in self.inner.widgets.borrow().values() {
-            if let Widget::Meter { bar, level, timer } = widget {
-                if let Some(source) = timer.take() {
-                    source.remove();
+            match widget {
+                Widget::Meter { bar, level, timer } => {
+                    if let Some(source) = timer.take() {
+                        source.remove();
+                    }
+                    if shown {
+                        let (bar, level) = (bar.clone(), level.clone());
+                        timer.replace(Some(glib::timeout_add_local(
+                            std::time::Duration::from_millis(METER_INTERVAL_MS),
+                            move || {
+                                bar.set_value(level.get());
+                                glib::ControlFlow::Continue
+                            },
+                        )));
+                    } else {
+                        bar.set_value(0.0);
+                    }
                 }
-                if shown {
-                    let (bar, level) = (bar.clone(), level.clone());
-                    timer.replace(Some(glib::timeout_add_local(
-                        std::time::Duration::from_millis(METER_INTERVAL_MS),
-                        move || {
-                            bar.set_value(level.get());
-                            glib::ControlFlow::Continue
-                        },
-                    )));
-                } else {
-                    bar.set_value(0.0);
+                Widget::Gallery { hero_live, .. } => {
+                    if let Some((_, media)) = hero_live.borrow().as_ref() {
+                        media.set_playing(shown);
+                    }
                 }
+                _ => {}
             }
         }
     }
@@ -253,6 +346,7 @@ impl Page {
         let text = text.unwrap_or_default();
         self.inner.message.set_label(text);
         self.inner.message.set_visible(!text.is_empty());
+        self.sync_pinned_visibility(false);
     }
 
     /// Apply what the controls read (after showing or hiding `message`); the first problem is shown.
@@ -341,20 +435,97 @@ impl Page {
             (Widget::Rows { holder, empty }, Value::Rows(rows)) => self.fill_rows(holder, empty, &rows),
             (Widget::Info { value }, Value::Info(text)) => value.set_label(&text),
             (Widget::Arrangement { view }, Value::Arrangement(screens)) => view.refresh(screens),
+            (
+                Widget::Gallery {
+                    hero_picture,
+                    hero_live,
+                    hero_title,
+                    hero_subtitle,
+                    hero_live_badge,
+                    hero_frame,
+                    hero_css,
+                    grid,
+                    last_items,
+                    ..
+                },
+                Value::Gallery(state),
+            ) => self.fill_gallery(
+                id,
+                &state,
+                hero_picture,
+                hero_live,
+                hero_title,
+                hero_subtitle,
+                hero_live_badge,
+                hero_frame,
+                hero_css,
+                grid,
+                last_items,
+            ),
             _ => {}
         }
     }
 
-    fn section(&self, section: &SectionView) -> gtk::Box {
-        let holder = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    fn build_section(&self, section: &SectionView, has_pinned: &mut bool) -> Option<gtk::Box> {
+        let mut scrolling_rows: Vec<gtk::Box> = Vec::new();
+        for control in &section.controls {
+            match &control.kind {
+                Kind::Arrangement => {
+                    // Pin interactive Display arrangement canvas cleanly at the top so tweaking
+                    // resolution, refresh rate, scale, or orientation below keeps the live layout visible.
+                    let canvas = self.widget(control);
+                    let description = (!control.description.is_empty()).then_some(control.description.as_str());
+                    a11y::name(&canvas, &control.label, description);
+                    self.inner.pinned.append(&canvas);
+                    *has_pinned = true;
+                }
+                Kind::Gallery => {
+                    // Pin the Live Wallpaper Hero Preview & Browse toolbar at the top while the
+                    // thumbnail gallery scrolls smoothly with the rest of the Wallpaper sections below.
+                    let (pinned_hero, grid_widget) = self.gallery_parts(control.id);
+                    let description = (!control.description.is_empty()).then_some(control.description.as_str());
+                    a11y::name(&grid_widget, &control.label, description);
+                    self.inner.pinned.append(&pinned_hero);
+                    *has_pinned = true;
+                    let row = gtk::Box::new(gtk::Orientation::Vertical, 8);
+                    row.add_css_class("settings-row");
+                    row.add_css_class("settings-row-wide");
+                    row.append(&grid_widget);
+                    scrolling_rows.push(row);
+                }
+                Kind::Text { .. } if control.label.eq_ignore_ascii_case("Search apps") => {
+                    // Keep the Installed apps search bar pinned cleanly above the scrolling app list.
+                    let pinned_row = self.row(control);
+                    pinned_row.remove_css_class("settings-row");
+                    pinned_row.add_css_class("settings-pinned-row");
+                    self.inner.pinned.append(&pinned_row);
+                    *has_pinned = true;
+                }
+                _ => scrolling_rows.push(self.row(control)),
+            }
+        }
+        if scrolling_rows.is_empty() {
+            return None;
+        }
+        let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let title = gtk::Label::builder().label(section.title.to_uppercase().as_str()).xalign(0.0).build();
         title.add_css_class("accent-text");
         title.add_css_class("settings-section");
         holder.append(&title);
-        for control in &section.controls {
-            holder.append(&self.row(control));
+
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        card.add_css_class("settings-section-card");
+        card.set_overflow(gtk::Overflow::Hidden);
+        for (idx, row) in scrolling_rows.into_iter().enumerate() {
+            if idx > 0 {
+                let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+                sep.add_css_class("settings-row-sep");
+                card.append(&sep);
+            }
+            card.append(&row);
         }
-        holder
+        holder.append(&card);
+        Some(holder)
     }
 
     fn row(&self, control: &ControlView) -> gtk::Box {
@@ -364,16 +535,18 @@ impl Page {
         let compact = self.inner.compact.get();
         let stackable =
             matches!(control.kind, Kind::Text { .. } | Kind::Choice | Kind::Slider { .. } | Kind::Meter { .. });
-        if matches!(control.kind, Kind::Rows { .. }) || (stackable && compact) {
+        let full_width = matches!(control.kind, Kind::Rows { .. } | Kind::Arrangement | Kind::Gallery);
+        if full_width || (stackable && compact) {
             row.set_orientation(gtk::Orientation::Vertical);
-            if stackable {
-                row.set_spacing(6);
-            }
+            row.set_spacing(if full_width { 10 } else { 6 });
         }
         if stackable {
             self.inner.stackable_rows.borrow_mut().push(row.clone());
         }
         row.add_css_class("settings-row");
+        if full_width {
+            row.add_css_class("settings-row-wide");
+        }
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .hexpand(true)
@@ -412,6 +585,7 @@ impl Page {
         row
     }
 
+    #[allow(clippy::too_many_lines)]
     fn widget(&self, control: &ControlView) -> gtk::Widget {
         let id = control.id;
         let (widget, state): (gtk::Widget, Widget) = match &control.kind {
@@ -429,6 +603,7 @@ impl Page {
             Kind::Choice => {
                 let menu =
                     gtk::DropDown::builder().valign(gtk::Align::Center).hexpand(self.inner.compact.get()).build();
+                menu.add_css_class("settings-dropdown");
                 // A long option (a date format, a time zone) widened the whole sheet, and with it every page: the
                 // menu shows the chosen option ending in "…" when it does not fit, and its list shows every option
                 // whole.
@@ -484,12 +659,23 @@ impl Page {
                 (holder.clone().upcast(), Widget::Group { holder, empty: empty.clone() })
             }
             Kind::Arrangement => {
-                let page = self.clone();
-                let view = ArrangementView::new(Rc::new(move |name, x, y| page.set(id, Input::Move(name, x, y))));
+                let (page_move, page_select) = (self.clone(), self.clone());
+                let view = ArrangementView::new(
+                    Rc::new(move |name, x, y| page_move.set(id, Input::Move(name, x, y))),
+                    Rc::new(move |name| page_select.set(id, Input::Select(name))),
+                );
                 (view.area().clone().upcast(), Widget::Arrangement { view })
+            }
+            Kind::Gallery => {
+                let (pinned_hero, grid) = self.gallery_parts(id);
+                let holder = gtk::Box::new(gtk::Orientation::Vertical, 12);
+                holder.append(&pinned_hero);
+                holder.append(&grid);
+                return holder.upcast();
             }
             Kind::Action { destructive } => {
                 let button = gtk::Button::with_label(&control.label);
+                button.set_valign(gtk::Align::Center);
                 if *destructive {
                     button.add_css_class("settings-danger");
                 }
@@ -500,7 +686,15 @@ impl Page {
                 (button.upcast(), Widget::Button)
             }
             Kind::Info => {
-                let value = gtk::Label::builder().xalign(1.0).selectable(true).wrap(true).build();
+                let value = gtk::Label::builder()
+                    .xalign(1.0)
+                    .valign(gtk::Align::Center)
+                    .selectable(true)
+                    .wrap(true)
+                    .wrap_mode(gtk::pango::WrapMode::WordChar)
+                    .max_width_chars(44)
+                    .build();
+                value.add_css_class("settings-info-value");
                 (value.clone().upcast(), Widget::Info { value })
             }
         };
@@ -520,6 +714,294 @@ impl Page {
         entry.connect_activate(move |entry| page.set(id, Input::Text(entry.text().to_string())));
         self.inner.entries.borrow_mut().push((id, entry.clone()));
         (entry.clone().upcast(), Widget::Text { entry })
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn gallery_parts(&self, id: ControlId) -> (gtk::Widget, gtk::Widget) {
+        let pinned_holder = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        pinned_holder.set_hexpand(true);
+
+        // 1. Live / Static Hero Preview Banner (pinned above scrolling thumbnail gallery, clamped height
+        // so the gallery thumbnails remain immediately visible below the browse toolbar without scrolling)
+        let hero_clamp = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(false)
+            .propagate_natural_width(false)
+            .min_content_height(176)
+            .max_content_height(176)
+            .hexpand(true)
+            .vexpand(false)
+            .build();
+        let hero_frame = gtk::Overlay::new();
+        hero_frame.add_css_class("wallpaper-hero");
+        hero_frame.set_overflow(gtk::Overflow::Hidden);
+        hero_frame.set_size_request(-1, 176);
+        hero_frame.set_hexpand(true);
+        hero_frame.set_vexpand(false);
+
+        let hero_css = crate::ui::style::add_provider("", gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2);
+
+        let hero_picture = gtk::Picture::builder()
+            .can_shrink(true)
+            .hexpand(true)
+            .vexpand(false)
+            .height_request(176)
+            .content_fit(gtk::ContentFit::Cover)
+            .build();
+        hero_frame.set_child(Some(&hero_picture));
+        hero_clamp.set_child(Some(&hero_frame));
+
+        let hero_live_badge = gtk::Label::builder()
+            .label("● LIVE")
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(10)
+            .margin_end(10)
+            .visible(false)
+            .build();
+        hero_live_badge.add_css_class("wallpaper-live-badge");
+        hero_frame.add_overlay(&hero_live_badge);
+
+        let caption = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .halign(gtk::Align::Fill)
+            .valign(gtk::Align::End)
+            .build();
+        caption.add_css_class("wallpaper-hero-caption");
+        let hero_title = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        hero_title.add_css_class("wallpaper-hero-title");
+        let hero_subtitle = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        hero_subtitle.add_css_class("settings-detail");
+        caption.append(&hero_title);
+        caption.append(&hero_subtitle);
+        hero_frame.add_overlay(&caption);
+        pinned_holder.append(&hero_clamp);
+
+        // 2. Native File & Live Package Picker Action Row
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let browse_file = gtk::Button::with_label("Browse Image or Video…");
+        browse_file.add_css_class("wallpaper-browse-btn");
+        {
+            let page = self.clone();
+            browse_file.connect_clicked(move |btn| {
+                let dialog = gtk::FileDialog::builder().title("Choose Wallpaper or Live Video").build();
+                let filter = gtk::FileFilter::new();
+                filter.set_name(Some("Images & Live Wallpapers (PNG, JPG, WebP, GIF, MP4, WebM, MKV, MOV)"));
+                for pat in ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.mp4", "*.webm", "*.mkv", "*.mov", "*.m4v"]
+                {
+                    filter.add_pattern(pat);
+                }
+                let filters = gio::ListStore::new::<gtk::FileFilter>();
+                filters.append(&filter);
+                dialog.set_filters(Some(&filters));
+                let parent = btn.root().and_downcast::<gtk::Window>();
+                let page = page.clone();
+                dialog.open(parent.as_ref(), gio::Cancellable::NONE, move |res| {
+                    if let Ok(file) = res
+                        && let Some(path) = file.path()
+                    {
+                        page.set(id, Input::Text(path.display().to_string()));
+                    }
+                });
+            });
+        }
+        let browse_folder = gtk::Button::with_label("Browse Live Package Folder…");
+        browse_folder.add_css_class("wallpaper-browse-btn");
+        {
+            let page = self.clone();
+            browse_folder.connect_clicked(move |btn| {
+                let dialog =
+                    gtk::FileDialog::builder().title("Choose Wallpaper Engine / Lively / Hidamari Folder").build();
+                let parent = btn.root().and_downcast::<gtk::Window>();
+                let page = page.clone();
+                dialog.select_folder(parent.as_ref(), gio::Cancellable::NONE, move |res| {
+                    if let Ok(file) = res
+                        && let Some(path) = file.path()
+                    {
+                        page.set(id, Input::Text(path.display().to_string()));
+                    }
+                });
+            });
+        }
+        let reset_theme = gtk::Button::with_label("Match Active Theme");
+        reset_theme.add_css_class("wallpaper-browse-btn");
+        {
+            let page = self.clone();
+            reset_theme.connect_clicked(move |_| page.set(id, Input::Text(String::new())));
+        }
+        actions.append(&browse_file);
+        actions.append(&browse_folder);
+        actions.append(&reset_theme);
+        pinned_holder.append(&actions);
+
+        // 3. Visual Thumbnail Grid (Built-in 4K + User Static & Live Wallpapers)
+        let grid = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .homogeneous(true)
+            .min_children_per_line(2)
+            .max_children_per_line(3)
+            .column_spacing(10)
+            .row_spacing(10)
+            .hexpand(true)
+            .build();
+        grid.add_css_class("wallpaper-grid");
+
+        self.inner.widgets.borrow_mut().insert(
+            id,
+            Widget::Gallery {
+                hero_picture,
+                hero_live: RefCell::new(None),
+                hero_title,
+                hero_subtitle,
+                hero_live_badge,
+                hero_frame,
+                hero_css,
+                grid: grid.clone(),
+                last_items: RefCell::new(Vec::new()),
+            },
+        );
+        (pinned_holder.upcast(), grid.upcast())
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn fill_gallery(
+        &self,
+        id: ControlId,
+        state: &GalleryState,
+        hero_picture: &gtk::Picture,
+        hero_live: &RefCell<Option<(String, gtk::MediaFile)>>,
+        hero_title: &gtk::Label,
+        hero_subtitle: &gtk::Label,
+        hero_live_badge: &gtk::Label,
+        _hero_frame: &gtk::Overlay,
+        hero_css: &gtk::CssProvider,
+        grid: &gtk::FlowBox,
+        last_items: &RefCell<Vec<super::controls::GalleryItem>>,
+    ) {
+        hero_title.set_label(&state.active_title);
+        hero_subtitle.set_label(&state.active_subtitle);
+        hero_live_badge.set_visible(state.active_is_live && !state.is_colour_mode);
+
+        let fit = match state.fit.as_str() {
+            "fit" => gtk::ContentFit::Contain,
+            "centre" => gtk::ContentFit::ScaleDown,
+            "stretch" => gtk::ContentFit::Fill,
+            _ => gtk::ContentFit::Cover,
+        };
+        hero_picture.set_content_fit(fit);
+        hero_css.load_from_string(&format!(".wallpaper-hero {{ background: {}; }}", state.active_colour));
+
+        if state.is_colour_mode {
+            if let Some((_, old)) = hero_live.borrow_mut().take() {
+                old.set_playing(false);
+                old.clear();
+            }
+            hero_picture.set_paintable(None::<&gtk::gdk::Paintable>);
+        } else if state.active_is_live
+            && let Some(ref media_path) = state.active_media
+        {
+            let already = hero_live.borrow().as_ref().is_some_and(|(p, _)| p == media_path);
+            if !already {
+                if let Some((_, old)) = hero_live.borrow_mut().take() {
+                    old.set_playing(false);
+                    old.clear();
+                }
+                let media = gtk::MediaFile::for_filename(media_path);
+                media.set_loop(true);
+                media.set_muted(true);
+                media.set_playing(self.inner.shown.get());
+                hero_picture.set_paintable(Some(&media));
+                hero_live.replace(Some((media_path.clone(), media)));
+            }
+        } else {
+            if let Some((_, old)) = hero_live.borrow_mut().take() {
+                old.set_playing(false);
+                old.clear();
+            }
+            if let Some(ref preview_path) = state.active_preview {
+                load_thumbnail_async(hero_picture.clone(), preview_path.clone(), 680, 400);
+            } else {
+                hero_picture.set_paintable(None::<&gtk::gdk::Paintable>);
+            }
+        }
+
+        if *last_items.borrow() == state.items {
+            return;
+        }
+        (*last_items.borrow_mut()).clone_from(&state.items);
+        while let Some(child) = grid.first_child() {
+            grid.remove(&child);
+        }
+        for item in &state.items {
+            let card = gtk::Button::new();
+            card.add_css_class("wallpaper-card");
+            if item.selected {
+                card.add_css_class("wallpaper-card-selected");
+            }
+            let inner = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            let thumb_overlay = gtk::Overlay::new();
+            thumb_overlay.add_css_class("wallpaper-thumb-wrap");
+            thumb_overlay.set_overflow(gtk::Overflow::Hidden);
+            thumb_overlay.set_size_request(160, 100);
+
+            let pic = gtk::Picture::builder()
+                .can_shrink(true)
+                .hexpand(true)
+                .vexpand(true)
+                .content_fit(gtk::ContentFit::Cover)
+                .build();
+            thumb_overlay.set_child(Some(&pic));
+            if let Some(ref path) = item.preview_path {
+                load_thumbnail_async(pic, path.clone(), 320, 200);
+            }
+            if item.is_live {
+                let badge = gtk::Label::builder()
+                    .label("LIVE")
+                    .halign(gtk::Align::Start)
+                    .valign(gtk::Align::Start)
+                    .margin_top(6)
+                    .margin_start(6)
+                    .build();
+                badge.add_css_class("wallpaper-live-badge");
+                thumb_overlay.add_overlay(&badge);
+            }
+            if item.selected {
+                let check = gtk::Image::from_icon_name("object-select-symbolic");
+                check.set_halign(gtk::Align::End);
+                check.set_valign(gtk::Align::Start);
+                check.set_margin_top(6);
+                check.set_margin_end(6);
+                check.add_css_class("wallpaper-selected-check");
+                thumb_overlay.add_overlay(&check);
+            }
+            inner.append(&thumb_overlay);
+
+            let meta = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            let title_lbl = gtk::Label::builder()
+                .label(item.title.as_str())
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            title_lbl.add_css_class("wallpaper-card-title");
+            let sub_lbl = gtk::Label::builder()
+                .label(item.subtitle.as_str())
+                .xalign(0.0)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            sub_lbl.add_css_class("settings-detail");
+            meta.append(&title_lbl);
+            meta.append(&sub_lbl);
+            inner.append(&meta);
+
+            card.set_child(Some(&inner));
+            a11y::name(&card, &format!("{} ({})", item.title, item.subtitle), None);
+            let page = self.clone();
+            let value = item.value.clone();
+            card.connect_clicked(move |_| page.set(id, Input::Text(value.clone())));
+            grid.insert(&card, -1);
+        }
     }
 
     /// The user changed control `id` to `input` (the Python `_apply`: set, show its outcome, refresh).
@@ -701,6 +1183,22 @@ fn shortened_option() -> gtk::SignalListItemFactory {
         }
     });
     factory
+}
+
+/// Decode and downscale a wallpaper preview thumbnail off the UI thread so large 4K PNGs never stall Settings.
+fn load_thumbnail_async(picture: gtk::Picture, path: String, max_w: i32, max_h: i32) {
+    let task = gio::spawn_blocking(move || {
+        let pb = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, max_w, max_h, true).ok()?;
+        let fmt = if pb.has_alpha() { gtk::gdk::MemoryFormat::R8g8b8a8 } else { gtk::gdk::MemoryFormat::R8g8b8 };
+        let stride = usize::try_from(pb.rowstride()).ok()?;
+        let bytes = pb.read_pixel_bytes();
+        Some(gtk::gdk::MemoryTexture::new(pb.width(), pb.height(), fmt, &bytes, stride))
+    });
+    glib::spawn_future_local(async move {
+        if let Ok(Some(texture)) = task.await {
+            picture.set_paintable(Some(&texture));
+        }
+    });
 }
 
 /// `items` with the item at `index` swapped with its neighbour `step` away (unchanged at either end).

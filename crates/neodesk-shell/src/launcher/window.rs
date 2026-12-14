@@ -292,9 +292,10 @@ impl Launcher {
     }
 
     /// Open (with `query`) or close; returns whether it is now open.
+    /// If already open on another monitor or workspace, relocates this single instance onto the active one.
     #[must_use = "tells whether the launcher is now open"]
     pub fn toggle(&self, query: &str) -> bool {
-        if self.is_open() {
+        if self.is_open() && !self.inner.surface.is_open_on_other_target() {
             self.inner.surface.close();
             return false;
         }

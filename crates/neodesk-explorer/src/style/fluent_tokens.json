@@ -13382,10 +13382,10 @@
    "surface": "TabBar"
   },
   "tabbar-strip-margin": {
-   "dark": "10px 0 0 0",
+   "dark": "3px 0 0 0",
    "kind": "element",
-   "light": "10px 0 0 0",
-   "literal": "0,10,0,0",
+   "light": "3px 0 0 0",
+   "literal": "0,3,0,0",
    "property": "Margin",
    "selector": "name:HorizontalTabView",
    "surface": "TabBar"

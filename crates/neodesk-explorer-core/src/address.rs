@@ -216,6 +216,8 @@ mod tests {
             can_eject: false,
             icon_names: Vec::new(),
             device: None,
+            fstype: None,
+            block_size_bytes: None,
         }
     }
 

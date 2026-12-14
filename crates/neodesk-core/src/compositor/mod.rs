@@ -139,6 +139,15 @@ pub trait Backend {
     /// Not a window the compositor knows, or it refused.
     fn focus_window(&self, window: &Window) -> Result<(), CompositorError>;
 
+    /// Swap the currently active window directly with `window` (exchanging tiled cells on the same workspace,
+    /// or exchanging workspaces/slots across workspaces and monitors) and focus `window`.
+    ///
+    /// # Errors
+    /// Not a window the compositor knows, or it refused.
+    fn swap_window(&self, window: &Window) -> Result<(), CompositorError> {
+        self.focus_window(window)
+    }
+
     /// Minimise `window` onto [`MINIMISED_WORKSPACE`] (one already minimised stays so).
     ///
     /// # Errors

@@ -559,10 +559,12 @@ impl Dock {
         self.place_on_monitor();
     }
 
-    /// Show the dock on the configured output; empty, or that output not connected: the compositor chooses.
+    /// Show the dock on the configured output; empty, or that output not connected: anchor to the primary display
+    /// (falling back to built-in `eDP-*` or focused output so restarts/hotplug never strand the dock on a secondary screen).
     fn place_on_monitor(&self) {
-        let connector = self.inner.state.borrow().settings.monitor.clone();
-        let monitor = layer::monitor_named(&connector);
+        let configured = self.inner.state.borrow().settings.monitor.clone();
+        let target = if configured.is_empty() { layer::primary_connector().unwrap_or_default() } else { configured };
+        let monitor = layer::monitor_named(&target);
         for window in [&self.inner.window, &self.inner.catcher] {
             layer::set_monitor(window, monitor.as_ref());
         }

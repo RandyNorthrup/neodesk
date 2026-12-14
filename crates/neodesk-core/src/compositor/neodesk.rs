@@ -248,6 +248,11 @@ pub enum Request {
         /// Window handle (`Window::address`).
         address: String,
     },
+    /// Swap the currently active window directly with `address` (exchanging cells or workspaces/slots).
+    SwapWindow {
+        /// Target window handle (`Window::address`).
+        address: String,
+    },
     /// Minimise a window natively (sets `minimised = true` and hides it from layout).
     MinimiseWindow {
         /// Window handle (`Window::address`).
@@ -567,6 +572,10 @@ impl Backend for NeoDeskComp {
 
     fn focus_window(&self, window: &Window) -> Result<(), CompositorError> {
         self.expect_ok(&Request::FocusWindow { address: window.address.clone() })
+    }
+
+    fn swap_window(&self, window: &Window) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::SwapWindow { address: window.address.clone() })
     }
 
     fn minimise_window(&self, window: &Window) -> Result<(), CompositorError> {

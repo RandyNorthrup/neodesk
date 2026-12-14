@@ -21,6 +21,7 @@ commands:
   screenshot      take a screenshot or screen recording
   overview        open or close Workspace Overview
   emoji           open or close Emoji & Symbol Picker
+  shortcuts       open or close Keyboard Shortcuts & Help overlay (Super+H)
   colour-picker   open Screen Colour Picker (hex, rgb, hsl, history)
   clipboard       open or manage Clipboard History
   keyboard        toggle the Wayland On-Screen Keyboard
@@ -83,6 +84,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "overview" => "usage: neodesk overview [-h]\n\nOpen or close the full-screen Workspace Overview.",
         "emoji" => "usage: neodesk emoji [-h]\n\nOpen or close the searchable Emoji & Symbol Picker.",
+        "shortcuts" => {
+            "usage: neodesk shortcuts [-h] [toggle|open|close]\n\nOpen or close the Keyboard Shortcuts & Help overlay (Super+H or Super+F1)."
+        }
         "colour-picker" => {
             "usage: neodesk colour-picker [-h] [hex|rgb|hsl|history]\n\nPick a pixel colour from the screen with live magnified loupe."
         }

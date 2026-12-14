@@ -106,6 +106,7 @@ struct Inner {
     thumbs: RefCell<HashMap<String, gtk::Picture>>,
     generation: Cell<u64>,
     shown: Cell<bool>,
+    shown_target: RefCell<Option<layer::ActiveTarget>>,
     _css: gtk::CssProvider,
 }
 
@@ -189,6 +190,7 @@ impl WorkspaceOverview {
                 thumbs: RefCell::new(HashMap::new()),
                 generation: Cell::new(0),
                 shown: Cell::new(false),
+                shown_target: RefCell::new(None),
                 _css: css,
             }),
         };
@@ -196,10 +198,12 @@ impl WorkspaceOverview {
         overview
     }
 
-    /// Toggle visibility of the Workspace Overview, returning whether it is now open.
+    /// Toggle visibility of the Workspace Overview (relocating onto the active monitor/workspace if open elsewhere).
     #[must_use]
     pub fn toggle(&self) -> bool {
-        if self.inner.shown.get() {
+        if self.inner.shown.get()
+            && !layer::should_relocate(self.inner.shown_target.borrow().as_ref(), &layer::active_target())
+        {
             self.hide();
             false
         } else {
@@ -212,6 +216,7 @@ impl WorkspaceOverview {
     pub fn open(&self) {
         self.inner.search.set_text("");
         self.reload();
+        layer::place_on_active_target(&self.inner.window, &mut self.inner.shown_target.borrow_mut());
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
@@ -220,6 +225,7 @@ impl WorkspaceOverview {
 
     /// Hide the overview and free thumbnail references.
     pub fn hide(&self) {
+        *self.inner.shown_target.borrow_mut() = None;
         self.inner.shown.set(false);
         self.inner.window.set_visible(false);
         self.inner.thumbs.borrow_mut().clear();

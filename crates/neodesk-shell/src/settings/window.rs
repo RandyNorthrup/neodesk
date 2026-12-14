@@ -13,23 +13,229 @@ use super::{PAGES, PageInfo};
 use crate::ui::{a11y, overlay::Overlay, prompt};
 
 /// The sheet's size.
-pub const WIDTH_PX: i32 = 940;
+pub const WIDTH_PX: i32 = 1040;
 /// The sheet's height.
-pub const HEIGHT_PX: i32 = 640;
+pub const HEIGHT_PX: i32 = 680;
 /// The sidebar's width.
-pub const SIDEBAR_PX: i32 = 230;
-/// The sidebar, the page and the close button each stand apart.
-pub const COLUMN_GAP_PX: i32 = 20;
+pub const SIDEBAR_PX: i32 = 244;
+/// The sidebar and the content pane stand apart cleanly.
+pub const COLUMN_GAP_PX: i32 = 0;
 /// Settings' own styles, over the desktop's stylesheet.
 pub const CSS: &str = "
-.settings-sidebar row { border-radius: 10px; padding: 3px 10px; }
-.settings-sidebar row:selected { background: rgba(255, 255, 255, 0.14); }
-.settings-section { font-size: 8.5pt; font-weight: bold; letter-spacing: 1px; margin-top: 8px; }
-.settings-row { padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
-.settings-detail { font-size: 9pt; opacity: 0.75; }
-.settings-message { padding: 8px 12px; border-radius: 12px; background: rgba(232, 115, 124, 0.14); }
-.settings-danger { background: #e8737c; color: #1a0f12; }
+.settings-sheet-root { padding: 0; }
+.settings-sidebar-pane {
+  padding: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.16);
+}
+.settings-sidebar-header {
+  padding: 16px 14px 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.015);
+}
+.settings-sidebar-scroll {
+  padding: 0;
+  margin: 4px 0 12px 0;
+}
+.settings-sidebar-list { padding: 4px 10px 10px 12px; }
+.settings-page-scroll { margin-bottom: 10px; }
+.settings-sheet-root scrolledwindow > scrollbar.vertical {
+  margin: 6px 3px 8px 0;
+  background: transparent;
+}
+.settings-sheet-root scrolledwindow > scrollbar.vertical slider {
+  min-width: 5px;
+  min-height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.20);
+}
+.settings-sheet-root scrolledwindow > scrollbar.vertical slider:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+.settings-content-pane { padding: 0; }
+.settings-page-header {
+  min-height: 56px;
+  padding: 12px 18px 12px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.025);
+}
+.settings-page-title {
+  font-size: 14pt;
+  font-weight: 700;
+}
+.settings-header-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 7.5pt;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  opacity: 0.78;
+}
+.settings-pinned-zone {
+  padding: 14px 24px 14px 24px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.10);
+}
+.settings-scroll-body {
+  padding: 16px 24px 24px 24px;
+}
+.settings-search {
+  border-radius: 10px;
+  min-height: 32px;
+  padding: 2px 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.settings-search:focus-within {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.09);
+}
+.settings-sidebar { background: transparent; }
+.settings-sidebar row {
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin: 1px 0;
+  transition: background 120ms ease;
+}
+.settings-sidebar row:hover { background: rgba(255, 255, 255, 0.07); }
+.settings-sidebar row:selected {
+  background: rgba(255, 255, 255, 0.15);
+  font-weight: 600;
+}
+.settings-sidebar row:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.34);
+  outline-offset: -1px;
+}
+.settings-group-header {
+  font-size: 7.5pt;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  opacity: 0.52;
+  padding: 12px 10px 4px 10px;
+}
+.settings-header-close {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.settings-header-close:hover { background: rgba(255, 255, 255, 0.16); }
+.settings-section {
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 1.1px;
+  margin-left: 4px;
+  margin-bottom: 6px;
+}
+.settings-section-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.settings-row {
+  padding: 12px 16px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+.settings-row:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+.settings-row-wide { padding: 14px 16px; }
+.settings-row-sep {
+  min-height: 1px;
+  background: rgba(255, 255, 255, 0.07);
+  margin: 0 16px;
+}
+.settings-pinned-row {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.settings-advanced-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 10px 14px;
+}
+.settings-detail { font-size: 9pt; opacity: 0.72; }
+.settings-info-value { font-size: 9.5pt; opacity: 0.88; }
+.settings-dropdown > button {
+  min-width: 164px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.settings-dropdown > button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.settings-message {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(232, 115, 124, 0.15);
+  border: 1px solid rgba(232, 115, 124, 0.30);
+}
+.settings-danger { background: #e8737c; color: #1a0f12; font-weight: 600; }
 .settings-compact { padding: 14px; }
+.settings-arrangement-canvas { border-radius: 14px; }
+.wallpaper-hero {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.wallpaper-hero-caption {
+  padding: 22px 16px 12px 16px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.0));
+}
+.wallpaper-hero-title { font-size: 11.5pt; font-weight: 700; }
+.wallpaper-live-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 8pt;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  background: rgba(232, 115, 124, 0.88);
+  color: #140b0d;
+}
+.wallpaper-browse-btn {
+  border-radius: 9px;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.wallpaper-browse-btn:hover { background: rgba(255, 255, 255, 0.15); }
+.wallpaper-card {
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1.5px solid rgba(255, 255, 255, 0.09);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.wallpaper-card:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+.wallpaper-card-selected {
+  background: rgba(255, 255, 255, 0.11);
+  border: 2px solid rgba(232, 184, 174, 0.92);
+}
+.wallpaper-thumb-wrap {
+  border-radius: 8px;
+  background: #0d0809;
+}
+.wallpaper-card-title { font-size: 9.5pt; font-weight: 600; }
+.wallpaper-selected-check {
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(232, 184, 174, 0.95);
+  color: #140b0d;
+}
 ";
 
 /// What the window does with what Settings' thread saved or chose (the running surfaces follow).
@@ -46,6 +252,9 @@ const IDLE_RECLAIM_S: u64 = 60;
 struct Inner {
     surface: Overlay,
     list: gtk::ListBox,
+    header_icon: gtk::Image,
+    header_title: gtk::Label,
+    header_group: gtk::Label,
     compact_dropdown: gtk::DropDown,
     suppress_dropdown: Cell<bool>,
     stack: gtk::Stack,
@@ -150,61 +359,143 @@ pub fn unknown_page(page_id: &str) -> String {
 impl Settings {
     /// Build the overlay with the sidebar of [`PAGES`]; pages are built when first shown (or prepared).
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn new(send: page::Send, prompt: prompt::Prompt, hooks: Hooks) -> Self {
         let surface = Overlay::new("neodesk-settings", "Settings", true);
         let css = crate::ui::style::add_provider(CSS, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         let sheet = gtk::Box::new(gtk::Orientation::Horizontal, COLUMN_GAP_PX);
         sheet.add_css_class("neodesk-glass");
         sheet.add_css_class("neodesk-sheet");
+        sheet.add_css_class("settings-sheet-root");
+        sheet.set_overflow(gtk::Overflow::Hidden);
         sheet.set_size_request(WIDTH_PX, HEIGHT_PX);
         let sidebar =
-            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).width_request(SIDEBAR_PX).build();
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).width_request(SIDEBAR_PX).build();
+        sidebar.add_css_class("settings-sidebar-pane");
+        let sidebar_header = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        sidebar_header.add_css_class("settings-sidebar-header");
         let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
         title.add_css_class("heading");
-        sidebar.append(&title);
+        sidebar_header.append(&title);
+        let search = gtk::SearchEntry::builder().placeholder_text("Search settings…").build();
+        search.add_css_class("settings-search");
+        a11y::name(&search, "Search settings", None);
+        sidebar_header.append(&search);
+        sidebar.append(&sidebar_header);
         let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).build();
         list.add_css_class("settings-sidebar");
+        list.add_css_class("settings-sidebar-list");
         a11y::name(&list, "Settings pages", None);
         for info in PAGES {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            row.append(&gtk::Image::from_icon_name(info.icon));
+            let icon = gtk::Image::from_icon_name(info.icon);
+            icon.set_pixel_size(16);
+            row.append(&icon);
             row.append(&gtk::Label::builder().label(info.title).xalign(0.0).build());
             list.append(&row);
             if let Some(list_row) = list.last_child().and_downcast::<gtk::ListBoxRow>() {
                 a11y::name(&list_row, info.title, None);
             }
         }
-        let sidebar_scroll =
-            gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+        list.set_header_func(|row, before| {
+            let idx = usize::try_from(row.index()).ok();
+            let prev = before.and_then(|b| usize::try_from(b.index()).ok());
+            let show_header = match (idx.and_then(|i| PAGES.get(i)), prev.and_then(|i| PAGES.get(i))) {
+                (Some(cur), Some(p)) => cur.group != p.group,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if show_header && let Some(info) = idx.and_then(|i| PAGES.get(i)) {
+                let lbl = gtk::Label::builder().label(info.group.to_uppercase()).xalign(0.0).build();
+                lbl.add_css_class("settings-group-header");
+                row.set_header(Some(&lbl));
+            } else {
+                row.set_header(None::<&gtk::Widget>);
+            }
+        });
+        let search_filter = Rc::new(RefCell::new(String::new()));
+        {
+            let query_ref = Rc::clone(&search_filter);
+            list.set_filter_func(move |row| {
+                let q = query_ref.borrow();
+                if q.is_empty() {
+                    return true;
+                }
+                usize::try_from(row.index()).ok().and_then(|i| PAGES.get(i)).is_some_and(|info| {
+                    info.title.to_ascii_lowercase().contains(q.as_str())
+                        || info.group.to_ascii_lowercase().contains(q.as_str())
+                        || info.keywords.to_ascii_lowercase().contains(q.as_str())
+                })
+            });
+            let list_for_search = list.clone();
+            let query_ref = Rc::clone(&search_filter);
+            search.connect_search_changed(move |entry| {
+                *query_ref.borrow_mut() = entry.text().trim().to_ascii_lowercase();
+                list_for_search.invalidate_filter();
+                list_for_search.invalidate_headers();
+            });
+        }
+        let sidebar_scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .vexpand(true)
+            .propagate_natural_height(false)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        sidebar_scroll.set_overflow(gtk::Overflow::Hidden);
+        sidebar_scroll.add_css_class("settings-sidebar-scroll");
         list.set_adjustment(Some(&sidebar_scroll.vadjustment()));
         sidebar.append(&sidebar_scroll);
         let (compact_bar, compact_dropdown, compact_close) = build_compact_bar();
         sheet.append(&compact_bar);
         sheet.append(&sidebar);
-        // Each page as tall as itself: a stack is as tall as its tallest page by default, so a short page scrolled
-        // on into empty space.
+
+        // Right pane: pinned top page header bar (icon + title + category pill + [×] close) above the
+        // page stack; each Page manages its own pinned top surface and independently scrolling sections.
+        let content_pane =
+            gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(0).hexpand(true).vexpand(true).build();
+        content_pane.add_css_class("settings-content-pane");
+
+        let page_header =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).hexpand(true).build();
+        page_header.add_css_class("settings-page-header");
+        let header_icon = gtk::Image::from_icon_name(PAGES[0].icon);
+        header_icon.set_pixel_size(18);
+        let header_title = gtk::Label::builder().label(PAGES[0].title).xalign(0.0).build();
+        header_title.add_css_class("settings-page-title");
+        let header_group = gtk::Label::builder().label(PAGES[0].group).valign(gtk::Align::Center).build();
+        header_group.add_css_class("settings-header-pill");
+        let header_spacer = gtk::Box::builder().hexpand(true).build();
+        let close = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Center)
+            .build();
+        close.add_css_class("settings-header-close");
+        a11y::name(&close, "Close Settings", None);
+        page_header.append(&header_icon);
+        page_header.append(&header_title);
+        page_header.append(&header_group);
+        page_header.append(&header_spacer);
+        page_header.append(&close);
+        content_pane.append(&page_header);
+
         let stack = gtk::Stack::builder()
             .hexpand(true)
+            .vexpand(true)
             .hhomogeneous(false)
             .vhomogeneous(false)
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
-        let scroller = gtk::ScrolledWindow::builder()
-            .child(&stack)
-            .hexpand(true)
-            .vexpand(true)
-            .propagate_natural_width(false)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .build();
-        sheet.append(&scroller);
-        let close = gtk::Button::builder().icon_name("window-close-symbolic").valign(gtk::Align::Start).build();
-        a11y::name(&close, "Close Settings", None);
-        sheet.append(&close);
+        content_pane.append(&stack);
+        sheet.append(&content_pane);
         surface.set_child(&sheet);
         let settings = Self {
             inner: Rc::new(Inner {
                 surface: surface.clone(),
                 list,
+                header_icon,
+                header_title,
+                header_group,
                 compact_dropdown: compact_dropdown.clone(),
                 suppress_dropdown: Cell::new(false),
                 stack,
@@ -284,16 +575,21 @@ impl Settings {
     }
 
     /// The page with `page_id`, created on first use (its widgets follow once Settings' thread has built it).
-    fn page(&self, page_id: &str) -> Option<Page> {
+    /// Returns `(page, just_created)`.
+    fn page_entry(&self, page_id: &str) -> Option<(Page, bool)> {
         Self::info(page_id)?;
         if let Some(page) = self.inner.pages.borrow().get(page_id) {
-            return Some(page.clone());
+            return Some((page.clone(), false));
         }
         let page = Page::new(page_id, Rc::clone(&self.inner.send));
         page.set_compact(self.inner.compact.get());
         self.inner.stack.add_named(page.root(), Some(page_id));
         self.inner.pages.borrow_mut().insert(page_id.to_owned(), page.clone());
-        Some(page)
+        Some((page, true))
+    }
+
+    fn page(&self, page_id: &str) -> Option<Page> {
+        self.page_entry(page_id).map(|(p, _)| p)
     }
 
     /// Build the page an opening shows (the first, or the one shown last) in an idle moment, so the key that opens
@@ -346,9 +642,14 @@ impl Settings {
     /// Settings' thread builds and reads it while the desktop goes on; until its first reading is in, the page on
     /// show stays (or Settings stays closed), so no frame shows a page without its values.
     fn show_page_then(&self, page_id: &str, present: bool, on_shown: Option<OnShown>) {
-        let Some(shown) = self.page(page_id) else { return };
+        let Some((shown, just_created)) = self.page_entry(page_id) else { return };
         if !shown.is_ready() {
+            let already_waiting = self.inner.pending.borrow().as_ref().is_some_and(|p| p.page == page_id);
             self.inner.pending.replace(Some(Pending { page: page_id.to_owned(), present, on_shown }));
+            if !just_created && !already_waiting {
+                // Re-trigger build if an unready page was left behind after an interrupted close/eviction.
+                (self.inner.send)(Command::Build(page_id.to_owned()));
+            }
             return;
         }
         self.inner.pending.replace(None); // a later request goes before an earlier one still waiting
@@ -377,6 +678,11 @@ impl Settings {
             self.inner.stack.set_visible_child_name(page_id);
             self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
         }
+        if let Some((_, info)) = Self::info(page_id) {
+            self.inner.header_icon.set_icon_name(Some(info.icon));
+            self.inner.header_title.set_label(info.title);
+            self.inner.header_group.set_label(info.group);
+        }
         let index = Self::info(page_id).and_then(|(index, _)| i32::try_from(index).ok());
         if let Some(idx) = index.and_then(|i| u32::try_from(i).ok())
             && self.inner.compact_dropdown.selected() != idx
@@ -392,9 +698,11 @@ impl Settings {
             self.inner.list.select_row(Some(row));
         }
         shown.set_shown(self.is_open());
-        if hidden_focus && let Some(row) = row {
-            // The keyboard was in the page that went away; it stayed there, unseen, and typing changed a field
-            // nobody could see (fixed in both). It goes to the page's row in the sidebar.
+        if (hidden_focus || present)
+            && let Some(row) = row
+        {
+            // Focus the selected page row in the sidebar instead of auto-focusing the search entry on open,
+            // so stray keystrokes never filter the sidebar unexpectedly (click Search or press Ctrl+F to search).
             row.grab_focus();
         }
         if let Some(on_shown) = on_shown {
@@ -421,6 +729,7 @@ impl Settings {
         }
         self.inner.preparing.set(false);
         self.inner.shown_once.set(false);
+        self.inner.pending.replace(None);
         crate::memory::settle();
     }
 
@@ -443,7 +752,7 @@ impl Settings {
             return Err(unknown_page(page_id));
         }
         let (open, current) = self.asked();
-        if open && page_id.is_none_or(|p| p == current) {
+        if open && !self.inner.surface.is_open_on_other_target() && page_id.is_none_or(|p| p == current) {
             self.inner.surface.close();
             if let Some(pending) = self.inner.pending.borrow_mut().as_mut() {
                 // Closed before its page was read: it is the page Settings opens on next, as when the Python
@@ -486,6 +795,7 @@ impl Settings {
     fn closed(&self) {
         let current = self.current();
         self.inner.last_page.replace(current.clone());
+        self.inner.pending.replace(None);
         if let Some(page) = self.inner.pages.borrow().get(&current) {
             page.set_shown(false);
         }

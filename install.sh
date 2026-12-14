@@ -195,13 +195,24 @@ configure_silent_boot() {
 		else
 			echo 'GRUB_TIMEOUT_STYLE=hidden' | sudo tee -a /etc/default/grub >/dev/null
 		fi
-		sudo sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer 8250.nr_uarts=0 splash plymouth.enable=1 plymouth.use-simpledrm"|' /etc/default/grub
+		sudo sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer splash plymouth.enable=1 plymouth.use-simpledrm"|' /etc/default/grub
 		sudo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+	fi
+}
+
+configure_bluetooth() {
+	if [ -f /etc/bluetooth/main.conf ]; then
+		sudo sed -i \
+			-e 's|^#\?AutoEnable=.*|AutoEnable=true|' \
+			-e 's|^#\?FastConnectable\s*=.*|FastConnectable = true|' \
+			-e 's|^#\?Experimental\s*=.*|Experimental = true|' \
+			/etc/bluetooth/main.conf >/dev/null 2>&1 || true
 	fi
 }
 
 configure_services() {
 	echo "==> Enabling NeoDesk system and user services..."
+	configure_bluetooth
 	sudo modprobe ntsync >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true

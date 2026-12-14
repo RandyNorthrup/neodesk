@@ -36,6 +36,7 @@ struct Inner {
     close_on_focus_loss: Cell<bool>,
     animated: Cell<bool>,
     was_active: Cell<bool>,
+    shown_target: RefCell<Option<layer::ActiveTarget>>,
     _anim_provider: gtk::CssProvider,
 }
 
@@ -80,6 +81,7 @@ impl Overlay {
             close_on_focus_loss: Cell::new(true),
             animated: Cell::new(false),
             was_active: Cell::new(false),
+            shown_target: RefCell::new(None),
             _anim_provider: anim_provider,
         });
         let overlay = Self { inner };
@@ -197,9 +199,20 @@ impl Overlay {
         self.inner.window.is_visible()
     }
 
-    /// Show the overlay and take the keyboard.
+    /// Whether the overlay is open, but on a different monitor or workspace than the currently active one.
+    #[must_use]
+    pub fn is_open_on_other_target(&self) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        let now = layer::active_target();
+        layer::should_relocate(self.inner.shown_target.borrow().as_ref(), &now)
+    }
+
+    /// Show the overlay on the currently active monitor/workspace and take the keyboard.
     pub fn open(&self) {
         self.inner.was_active.set(false);
+        layer::place_on_active_target(&self.inner.window, &mut self.inner.shown_target.borrow_mut());
         if self.inner.animated.get() {
             self.inner.content.add_css_class("neodesk-enter");
             let content = self.inner.content.clone();
@@ -212,6 +225,7 @@ impl Overlay {
 
     /// Hide the overlay (it can be opened again).
     pub fn close(&self) {
+        *self.inner.shown_target.borrow_mut() = None;
         if !self.inner.window.is_visible() {
             return;
         }
@@ -221,9 +235,9 @@ impl Overlay {
         }
     }
 
-    /// Open when closed, close when open.
+    /// Open when closed (or move onto the active monitor/workspace if already open elsewhere); close when open here.
     pub fn toggle(&self) {
-        if self.is_open() {
+        if self.is_open() && !self.is_open_on_other_target() {
             self.close();
         } else {
             self.open();

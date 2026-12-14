@@ -1253,6 +1253,9 @@ fn personal_folder_mappings(kind: SourceKind, src_home: &Path) -> Vec<CopyMappin
         ("Music", "Music", "Music"),
         ("Videos", "Videos", "Videos"),
         ("Movies", "Videos", "Videos"),
+        ("Saved Games", "Saved Games", "Saved Games"),
+        ("Public", "Public", "Public"),
+        ("Templates", "Templates", "Templates"),
     ];
     for &(src_name, dst_name, label) in pairs {
         if let Some(p) = find_child_ci(src_home, src_name).filter(|p| p.is_dir()) {
@@ -1263,6 +1266,30 @@ fn personal_folder_mappings(kind: SourceKind, src_home: &Path) -> Vec<CopyMappin
                 skip_dirs: &[],
                 post_action: PostCopyAction::None,
             });
+        }
+    }
+    // Windows 10/11 OneDrive Known Folder Move frequently redirects Desktop, Documents, and Pictures
+    // under `Users/<name>/OneDrive/<Folder>` while leaving the top-level folders empty. Merge those
+    // cleanly into NeoDesk's exact standard home folders too.
+    if matches!(kind, SourceKind::WindowsOs | SourceKind::WindowsBackup)
+        && let Some(onedrive) = find_child_ci(src_home, "OneDrive").filter(|p| p.is_dir())
+    {
+        for &(sub, dst, label) in &[
+            ("Desktop", "Desktop", "OneDrive Desktop"),
+            ("Documents", "Documents", "OneDrive Documents"),
+            ("Pictures", "Pictures", "OneDrive Pictures"),
+            ("Music", "Music", "OneDrive Music"),
+            ("Videos", "Videos", "OneDrive Videos"),
+        ] {
+            if let Some(p) = find_child_ci(&onedrive, sub).filter(|p| p.is_dir()) {
+                out.push(CopyMapping {
+                    label,
+                    src: p,
+                    dst_rel: PathBuf::from(dst),
+                    skip_dirs: &[],
+                    post_action: PostCopyAction::None,
+                });
+            }
         }
     }
     // User-installed Fonts.
@@ -1417,7 +1444,6 @@ const WIN_APP_SETTINGS: &[ChainSpec] = &[
         ".local/share/neodesk/compat/firmware",
         PostCopyAction::SyncConsoleFirmware,
     ),
-    ("PC Game Saves", &["Saved Games"], "Documents/Imported Game Saves", PostCopyAction::None),
 ];
 
 const MAC_APP_SETTINGS: &[ChainSpec] = &[
@@ -1535,6 +1561,7 @@ fn app_setting_mappings(kind: SourceKind, src_home: &Path) -> Vec<CopyMapping> {
                 &mut out,
                 src_home,
                 &[
+                    ("NeoDesk Settings", ".config/neodesk"),
                     ("VS Code", ".config/Code/User"),
                     ("Cursor", ".config/Cursor/User"),
                     ("Thunderbird Mail", ".thunderbird"),
@@ -1597,6 +1624,11 @@ pub fn execute_migration(
                 (username.clone(), stage, true)
             }
         };
+
+        // Always provision all standard NeoDesk user directories & XDG user-dirs.dirs before restoring
+        // so Desktop, Documents, Downloads, Music, Pictures, Videos, Saved Games, Public, and Templates
+        // are present and properly mapped from minute one.
+        neodesk_core::paths::ensure_standard_user_dirs(&target_root);
 
         let mut mappings = Vec::new();
         if plan.categories.user_data {
@@ -1729,13 +1761,14 @@ fn copy_single_file(src: &Path, dst: &Path, outcome: &mut MigrationOutcome) {
         outcome.warnings.push(format!("Could not create {}: {err}", parent.display()));
         return;
     }
-    // Non-destructive: keep an existing identically sized file; rename conflicting user files cleanly.
+    // Non-destructive: keep an existing identically sized file; rename conflicting user files cleanly
+    // (`report (imported).pdf`) so existing files in the destination home are never clobbered.
     let final_dst = if dst.exists() {
         let same_len = fs::metadata(src).ok().map(|m| m.len()) == fs::metadata(dst).ok().map(|m| m.len());
         if same_len {
             return;
         }
-        dst.to_path_buf()
+        non_destructive_conflict_path(dst)
     } else {
         dst.to_path_buf()
     };
@@ -1745,6 +1778,45 @@ fn copy_single_file(src: &Path, dst: &Path, outcome: &mut MigrationOutcome) {
             outcome.bytes_copied = outcome.bytes_copied.saturating_add(bytes);
         }
         Err(err) => outcome.warnings.push(format!("Skipped {}: {err}", src.display())),
+    }
+}
+
+fn non_destructive_conflict_path(dst: &Path) -> PathBuf {
+    let parent = dst.parent().unwrap_or_else(|| Path::new("."));
+    let stem = dst.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = dst.extension().and_then(|s| s.to_str());
+    for n in 0..100_u32 {
+        let suffix = if n == 0 { " (imported)".to_owned() } else { format!(" (imported {})", n + 1) };
+        let name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem}{suffix}.{e}"),
+            _ => format!("{stem}{suffix}"),
+        };
+        let candidate = parent.join(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dst.to_path_buf()
+}
+
+fn enforce_gpg_permissions(root: &Path) {
+    let _ = fs::set_permissions(root, fs::Permissions::from_mode(0o700));
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.filter_map(Result::ok) {
+            let p = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&p) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o700));
+                stack.push(p);
+            } else if meta.is_file() {
+                let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o600));
+            }
+        }
     }
 }
 
@@ -1766,7 +1838,7 @@ fn apply_post_action(action: PostCopyAction, dst: &Path, outcome: &mut Migration
             }
         }
         PostCopyAction::GpgPermissions => {
-            let _ = fs::set_permissions(dst, fs::Permissions::from_mode(0o700));
+            enforce_gpg_permissions(dst);
         }
         PostCopyAction::FirefoxProfilesIni => {
             let ini = dst.join("profiles.ini");
@@ -2152,5 +2224,55 @@ mod tests {
         assert!(pfx.join("app/MyStudio.exe").is_file(), "executable copied");
         assert!(pfx.join("app/engine.dll").is_file(), "sibling DLL preserved");
         assert!(dirs.data_home.join("applications/neodesk-win-mystudio.desktop").is_file(), "desktop launcher created");
+    }
+
+    #[test]
+    fn migration_maps_saved_games_onedrive_and_all_standard_folders_to_exact_destinations() {
+        let src_tmp = tempfile::tempdir().expect("src");
+        let dst_tmp = tempfile::tempdir().expect("dst");
+        let dirs = test_dirs(dst_tmp.path());
+
+        let src = src_tmp.path();
+        fs::create_dir_all(src.join("Windows/System32")).expect("win");
+        let u = src.join("Users/taylor");
+        fs::create_dir_all(u.join("Saved Games/Hades")).expect("saves");
+        fs::write(u.join("Saved Games/Hades/Profile1.sav"), b"save-data").expect("sav");
+        fs::create_dir_all(u.join("OneDrive/Desktop")).expect("od desktop");
+        fs::write(u.join("OneDrive/Desktop/todo.txt"), b"from-onedrive").expect("todo");
+        fs::create_dir_all(u.join("OneDrive/Pictures")).expect("od pics");
+        fs::write(u.join("OneDrive/Pictures/photo.jpg"), b"jpg").expect("jpg");
+        fs::create_dir_all(u.join("AppData/Roaming/gnupg/private-keys-v1.d")).expect("gpg");
+        fs::write(u.join("AppData/Roaming/gnupg/private-keys-v1.d/key.key"), b"secret").expect("key");
+
+        // Pre-existing differently sized file must not be clobbered.
+        fs::create_dir_all(dirs.home.join("Desktop")).expect("dst desktop");
+        fs::write(dirs.home.join("Desktop/todo.txt"), b"local-existing").expect("existing");
+
+        let inspected = inspect_mounted_root(src);
+        let plan = MigrationPlan {
+            source: source_from_folder(src.to_path_buf()),
+            users: vec![UserTransferPlan {
+                source: inspected.users[0].clone(),
+                destination: UserDestination::CurrentUser { username: "taylor".to_owned(), home: dirs.home.clone() },
+            }],
+            inspected,
+            categories: TransferCategories::default(),
+        };
+        let _ = execute_migration(&plan, &dirs, false, |_| {});
+
+        for std_dir in neodesk_core::paths::STANDARD_USER_DIRS {
+            assert!(dirs.home.join(std_dir).is_dir(), "missing standard folder {std_dir}");
+        }
+        assert!(dirs.home.join(".config/user-dirs.dirs").is_file());
+        assert_eq!(fs::read(dirs.home.join("Saved Games/Hades/Profile1.sav")).expect("save"), b"save-data");
+        assert!(!dirs.home.join("Documents/Imported Game Saves").exists());
+        assert_eq!(fs::read(dirs.home.join("Pictures/photo.jpg")).expect("pic"), b"jpg");
+        assert_eq!(fs::read(dirs.home.join("Desktop/todo.txt")).expect("keep existing"), b"local-existing");
+        assert_eq!(fs::read(dirs.home.join("Desktop/todo (imported).txt")).expect("imported"), b"from-onedrive");
+        assert_eq!(
+            fs::metadata(dirs.home.join(".gnupg/private-keys-v1.d/key.key")).expect("gpg key").permissions().mode()
+                & 0o777,
+            0o600
+        );
     }
 }

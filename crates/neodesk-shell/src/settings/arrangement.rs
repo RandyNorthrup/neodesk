@@ -7,9 +7,9 @@ use super::controls::Screen;
 pub const ALIGN_PX: i64 = 64;
 /// Neighbouring screens share at least this much edge.
 pub const SHARED_PX: i64 = 100;
-/// The drawing's size.
+/// The drawing's default width (used when fitting into a fixed box in unit tests).
 pub const WIDTH_PX: i32 = 320;
-/// The drawing's height.
+/// The drawing's default height.
 pub const HEIGHT_PX: i32 = 180;
 /// The drawing leaves room around the screens to drag into.
 pub const ROOM: f64 = 1.4;
@@ -35,13 +35,16 @@ pub fn snap(moving: &Screen, x: i64, y: i64, others: &[Screen]) -> (i64, i64) {
     let mut candidates = Vec::with_capacity(others.len() * 4);
     for o in others {
         // Beside: the screens must share part of an edge, or the pointer cannot cross between them.
+        // Align magnetically to top, bottom, and vertical center (macOS/Windows style).
+        let center_y = o.y + (o.height - moving.height) / 2;
+        let center_x = o.x + (o.width - moving.width) / 2;
         let row = clamp(
-            align(y, &[o.y, o.y + o.height - moving.height]),
+            align(y, &[o.y, o.y + o.height - moving.height, center_y]),
             o.y - moving.height + SHARED_PX,
             o.y + o.height - SHARED_PX,
         );
         let column = clamp(
-            align(x, &[o.x, o.x + o.width - moving.width]),
+            align(x, &[o.x, o.x + o.width - moving.width, center_x]),
             o.x - moving.width + SHARED_PX,
             o.x + o.width - SHARED_PX,
         );
@@ -56,8 +59,7 @@ pub fn snap(moving: &Screen, x: i64, y: i64, others: &[Screen]) -> (i64, i64) {
         .iter()
         .copied()
         .filter(|(cx, cy)| {
-            let placed =
-                Screen { name: moving.name.clone(), x: *cx, y: *cy, width: moving.width, height: moving.height };
+            let placed = Screen::simple(moving.name.clone(), *cx, *cy, moving.width, moving.height);
             !others.iter().any(|o| overlaps(&placed, o))
         })
         .collect();
@@ -85,10 +87,10 @@ impl Fit {
     }
 }
 
-/// Scale and origin that show every screen with room around them.
+/// Scale and origin that show every screen centred inside a `view_w × view_h` canvas with room to drag.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // logical pixels, far below 2^52
-pub fn fit(screens: &[Screen]) -> Fit {
+pub fn fit_in(screens: &[Screen], view_w: f64, view_h: f64) -> Fit {
     let (Some(left), Some(top), Some(right), Some(bottom)) = (
         screens.iter().map(|s| s.x).min(),
         screens.iter().map(|s| s.y).min(),
@@ -97,15 +99,20 @@ pub fn fit(screens: &[Screen]) -> Fit {
     ) else {
         return Fit { scale: 1.0, left: 0.0, top: 0.0 };
     };
-    let (width, height) = ((right - left) as f64, (bottom - top) as f64);
-    let scale = (f64::from(WIDTH_PX) / (width * ROOM)).min(f64::from(HEIGHT_PX) / (height * ROOM));
-    // centred both ways, whichever side limits the scale
+    let (width, height) = (((right - left).max(1)) as f64, ((bottom - top).max(1)) as f64);
+    let view_w = view_w.max(64.0);
+    let view_h = view_h.max(64.0);
+    // Keep a single screen pleasantly sized (~55% of canvas height) rather than giant edge-to-edge.
+    let room = if screens.len() <= 1 { 1.75 } else { ROOM };
+    let scale = (view_w / (width * room)).min(view_h / (height * room));
     let (centre_x, centre_y) = (left as f64 + width / 2.0, top as f64 + height / 2.0);
-    Fit {
-        scale,
-        left: centre_x - f64::from(WIDTH_PX) / (2.0 * scale),
-        top: centre_y - f64::from(HEIGHT_PX) / (2.0 * scale),
-    }
+    Fit { scale, left: centre_x - view_w / (2.0 * scale), top: centre_y - view_h / (2.0 * scale) }
+}
+
+/// Scale and origin that show every screen with room around them.
+#[must_use]
+pub fn fit(screens: &[Screen]) -> Fit {
+    fit_in(screens, f64::from(WIDTH_PX), f64::from(HEIGHT_PX))
 }
 
 #[cfg(test)]
@@ -113,7 +120,7 @@ mod tests {
     use super::*;
 
     fn screen(name: &str, x: i64, y: i64, width: i64, height: i64) -> Screen {
-        Screen { name: name.to_owned(), x, y, width, height }
+        Screen::simple(name, x, y, width, height)
     }
 
     #[test]

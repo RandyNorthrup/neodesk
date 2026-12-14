@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use neodesk_core::helper::{self, HelperError, PROTECTED, StatusRunner};
+use neodesk_core::helper::{self, HelperError, StatusRunner, is_protected_package};
 use neodesk_core::process;
 
 /// System `pacman` binary.
@@ -937,7 +937,7 @@ pub fn parse_pacman_search(output: &str, installed_set: &HashSet<String>) -> Vec
                 version,
                 source: PackageSource::ArchRepo,
                 installed,
-                system: PROTECTED.contains(&pkg),
+                system: is_protected_package(pkg),
                 icon,
             });
             idx += 2;
@@ -1104,7 +1104,7 @@ impl RepoIndex {
                     version,
                     source,
                     installed,
-                    system: PROTECTED.contains(&app.package),
+                    system: is_protected_package(app.package),
                     icon: app.icon.to_owned(),
                 }
             })
@@ -1188,6 +1188,9 @@ impl RepoIndex {
             for line in out.lines() {
                 let Some((pkg, ver)) = line.split_once(' ') else { continue };
                 let pkg = pkg.trim();
+                if is_protected_package(pkg) {
+                    continue;
+                }
                 let curated = curated_by_pkg.get(pkg).copied();
                 let is_foreign = self.foreign.contains(pkg);
                 let repo = self
@@ -1203,7 +1206,7 @@ impl RepoIndex {
                     version: ver.trim().to_owned(),
                     source: if is_foreign { PackageSource::ArchForeign } else { PackageSource::ArchRepo },
                     installed: true,
-                    system: PROTECTED.contains(&pkg),
+                    system: false,
                     icon: curated.map_or("package-x-generic-symbolic", |c| c.icon).to_owned(),
                 });
             }
@@ -1550,7 +1553,7 @@ pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), St
 /// # Errors
 /// Protected system package, invalid package name/ID, cancelled authentication, or package manager error.
 pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
-    if entry.system || PROTECTED.contains(&entry.package.as_str()) {
+    if entry.system || is_protected_package(&entry.package) {
         return Err(format!("{} is protected and cannot be uninstalled", entry.title));
     }
     if entry.source == PackageSource::CompatStorefront {

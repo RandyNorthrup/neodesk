@@ -26,8 +26,8 @@ const DRIVE_CARD: (i32, i32) = (240, 72);
 const QUICK_CARD: (i32, i32) = (100, 72);
 const CARD_SPACING: u32 = 8;
 const FAVORITE_ICON: i32 = 24;
-/// `QuickAccessWidget.xaml`: `UniformGridLayout` with `ItemsStretch="Fill"` and `MaximumRowsOrColumns="6"`.
-const QUICK_PER_LINE: u32 = 6;
+/// Quick access cards per row (fits all 7 standard folders cleanly on one line).
+const QUICK_PER_LINE: u32 = 7;
 /// `DrivesWidget.xaml`: `ItemsStretch="None"`, as many in a line as fit (the layout's own maximum is unbounded).
 const DRIVES_PER_LINE: u32 = 64;
 
@@ -107,7 +107,7 @@ fn card(body: &gtk::Box, title: &str, detail: Option<&str>, size: (i32, i32)) ->
 }
 
 fn card_icon(icon: &gio::Icon) -> gtk::Image {
-    let image = gtk::Image::from_gicon(icon);
+    let image = gtk::Image::from_gicon(&crate::icons::largest(icon));
     image.set_pixel_size(CARD_ICON);
     image
 }
@@ -312,8 +312,20 @@ impl HomePage {
         for (index, drive) in services.drives.borrow().iter().enumerate() {
             let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
             names.push("drive-harddisk");
-            let usage = drive.root.as_ref().and_then(|r| drives::usage(&gio::File::for_uri(r)));
-            let metrics = usage.map(usage_metrics);
+            let usage = drives::drive_usage(drive);
+            let unmounted_fallback = if usage.is_none() {
+                drive.block_size_bytes.filter(|&b| b > 0).map(|bytes| {
+                    let cap = size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), crate::display::size_unit());
+                    let label = match drive.fstype.as_deref() {
+                        Some(fs) if !fs.is_empty() => format!("{cap} · {} (click to mount)", fs.to_ascii_uppercase()),
+                        _ => format!("{cap} (click to mount)"),
+                    };
+                    (0.0_f64, label, false)
+                })
+            } else {
+                None
+            };
+            let metrics = usage.map(usage_metrics).or(unmounted_fallback);
             let free = metrics.as_ref().map(|(_, label, _)| label.as_str());
             let bar = metrics.as_ref().map(|(share, _, nearly_full)| (*share, *nearly_full));
             let (button, level_bar, detail_lbl) = drive_card(&themed(&names), &drive.display_name(), free, bar);
@@ -364,7 +376,7 @@ fn favorite_line<H: Host>(uri: &str, host: &Rc<H>) -> gtk::Button {
     let file = gio::File::for_uri(uri);
     let name = file.basename().map_or_else(|| uri.to_owned(), |b| b.to_string_lossy().into_owned());
     let info = file.query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE).ok();
-    let icon = info.and_then(|i| i.icon()).unwrap_or_else(|| themed(&["text-x-generic"]));
+    let icon = crate::icons::largest(&info.and_then(|i| i.icon()).unwrap_or_else(|| themed(&["text-x-generic"])));
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     line.add_css_class("explorer-favorite");
     let image = gtk::Image::from_gicon(&icon);

@@ -272,6 +272,8 @@ mod tests {
             can_eject: true,
             icon_names: Vec::new(),
             device: device.map(PathBuf::from),
+            fstype: None,
+            block_size_bytes: None,
         }
     }
 

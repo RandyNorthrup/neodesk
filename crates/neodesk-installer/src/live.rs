@@ -817,12 +817,22 @@ fn seal_target_user_keyring(root: &Path, username: &str, password: &str) {
     }
 }
 
+fn provision_user_standard_folders(root: &Path, username: &str) {
+    let target_home = root.join("home").join(username);
+    neodesk_core::paths::ensure_standard_user_dirs(&target_home);
+    let owner = format!("{username}:{username}");
+    let chroot_home = format!("/home/{username}");
+    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chown", "-R", &owner, &chroot_home], None);
+}
+
 fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), String> {
+    neodesk_core::paths::ensure_standard_user_dirs(&root.join("etc/skel"));
     run_logged(
         "/usr/bin/arch-chroot",
         &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(true), "-c", account.full_name, account.username],
         None,
     )?;
+    provision_user_standard_folders(root, account.username);
     let chpasswd_input = format!("{}:{}\n", account.username, account.password);
     run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(chpasswd_input.as_bytes()))?;
     seal_target_user_keyring(root, account.username, account.password);
@@ -842,6 +852,7 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
             ],
             None,
         )?;
+        provision_user_standard_folders(root, &extra.username);
         let extra_pass = format!("{}:{}\n", extra.username, extra.password);
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chpasswd"], Some(extra_pass.as_bytes()))?;
         seal_target_user_keyring(root, &extra.username, &extra.password);
@@ -853,6 +864,7 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
             &[TARGET_MOUNT, "/usr/bin/useradd", "-m", "-G", user_groups(false), "-c", "Guest", GUEST_USERNAME],
             None,
         )?;
+        provision_user_standard_folders(root, GUEST_USERNAME);
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/passwd", "-d", GUEST_USERNAME], None)?;
         write_guest_cleanup_conf(root)?;
     }
@@ -989,8 +1001,31 @@ pub fn finalize_live_target(
     Ok(())
 }
 
+fn configure_target_bluetooth(root: &Path) {
+    let conf_path = root.join("etc/bluetooth/main.conf");
+    let Ok(existing) = fs::read_to_string(&conf_path) else {
+        return;
+    };
+    let mut out = String::with_capacity(existing.len() + 64);
+    for line in existing.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("#AutoEnable=") || trimmed.starts_with("AutoEnable=") {
+            out.push_str("AutoEnable=true\n");
+        } else if trimmed.starts_with("#FastConnectable") || trimmed.starts_with("FastConnectable") {
+            out.push_str("FastConnectable = true\n");
+        } else if trimmed.starts_with("#Experimental") || trimmed.starts_with("Experimental") {
+            out.push_str("Experimental = true\n");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    let _ = fs::write(&conf_path, out);
+}
+
 fn finalize_target_services_and_caches(root: &Path) -> Result<(), String> {
     install_target_pam_configs(root)?;
+    configure_target_bluetooth(root);
     let _ = run_logged(
         "/usr/bin/arch-chroot",
         &[

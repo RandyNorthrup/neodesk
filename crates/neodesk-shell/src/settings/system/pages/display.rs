@@ -13,7 +13,7 @@ use neodesk_core::pyvalue;
 use serde_json::Value;
 
 use crate::settings::context::OnAnswer;
-use crate::settings::controls::build::{arrangement, choice, slider, text, toggle};
+use crate::settings::controls::build::{choice, interactive_arrangement, slider, toggle};
 use crate::settings::controls::{
     Control, Get, Options, PageSpec, Res, Screen, Section, Set, SettingError, always, fmt_g, get, set,
 };
@@ -43,7 +43,7 @@ pub fn resolutions(monitor: &Monitor) -> Options {
         }
     }
     best.sort_by_key(|((w, h), _)| (-(w * h), -w));
-    best.into_iter().map(|((w, h), hz)| (dsp::mode_text(w, h, hz), format!("{w} x {h}"))).collect()
+    best.into_iter().map(|((w, h), hz)| (dsp::mode_text(w, h, hz), format!("{w} × {h}"))).collect()
 }
 
 /// The Resolution option matching the current size.
@@ -57,6 +57,12 @@ pub fn resolution(monitor: &Monitor) -> String {
         .unwrap_or_default()
 }
 
+/// Format a refresh rate cleanly (`60 Hz`, `144 Hz`, or `59.94 Hz` when fractional).
+#[must_use]
+fn format_hz(hz: f64) -> String {
+    if (hz - hz.round()).abs() < 0.05 { format!("{:.0} Hz", hz.round()) } else { format!("{hz:.2} Hz") }
+}
+
 /// Refresh rates offered at the current size.
 #[must_use]
 pub fn rates(monitor: &Monitor) -> Options {
@@ -68,7 +74,28 @@ pub fn rates(monitor: &Monitor) -> Options {
         }
     }
     found.sort_by(|a, b| b.total_cmp(a));
-    found.into_iter().map(|hz| (dsp::mode_text(width, height, hz), format!("{hz:.2} Hz"))).collect()
+    found.into_iter().map(|hz| (dsp::mode_text(width, height, hz), format_hz(hz))).collect()
+}
+
+/// 30-minute schedule dropdown options for Night Light start/end times (preserving any custom saved time).
+fn time_options(current: &str, hours: &[u8]) -> Options {
+    let mut opts: Options = Vec::with_capacity(hours.len() * 2 + 1);
+    for &h in hours {
+        for m in [0_u8, 30] {
+            let val = format!("{h:02}:{m:02}");
+            let label = match h {
+                0 => format!("12:{m:02} AM"),
+                1..=11 => format!("{h}:{m:02} AM"),
+                12 => format!("12:{m:02} PM"),
+                _ => format!("{}:{m:02} PM", h - 12),
+            };
+            opts.push((val, label));
+        }
+    }
+    if !current.is_empty() && !opts.iter().any(|(v, _)| v == current) {
+        opts.push((current.to_owned(), current.to_owned()));
+    }
+    opts
 }
 
 /// Shows a question; its answer goes to the callback (the desktop's prompt).
@@ -275,19 +302,40 @@ impl DisplayPage {
         Ok(options)
     }
 
-    /// Enabled screens in logical pixels.
+    /// Enabled screens in logical pixels with rich metadata for the macOS/Windows drag-and-drop canvas.
     ///
     /// # Errors
     /// The compositor did not answer.
+    #[allow(clippy::cast_possible_truncation)]
     pub fn arrangement(&self) -> Res<Vec<Screen>> {
-        Ok(self
-            .display
-            .monitors()?
+        let monitors = self.display.monitors()?;
+        let selected_name = self.state.borrow().selected.clone();
+        let active_name = monitors
+            .iter()
+            .find(|m| m.name == selected_name)
+            .or_else(|| monitors.first())
+            .map(|m| m.name.clone())
+            .unwrap_or_default();
+        Ok(monitors
             .into_iter()
             .filter(|m| m.enabled)
             .map(|m| {
                 let (width, height) = m.logical_size();
-                Screen { name: m.name, x: m.x, y: m.y, width, height }
+                Screen {
+                    selected: m.name == active_name,
+                    description: m.description,
+                    name: m.name,
+                    x: m.x,
+                    y: m.y,
+                    width,
+                    height,
+                    physical_width: m.mode.width,
+                    physical_height: m.mode.height,
+                    refresh_mhz: (m.mode.refresh_hz * 1000.0).round() as i64,
+                    scale_percent: (m.scale * 100.0).round() as i64,
+                    primary: m.primary,
+                    mirror_of: m.mirror_of,
+                }
             })
             .collect())
     }
@@ -301,18 +349,36 @@ impl DisplayPage {
         self.change(&field("position", Value::String(format!("{x}x{y}"))))
     }
 
-    /// Basic settings.
+    /// Basic settings: interactive drag-and-drop monitor positioning + all display dropdowns & rates.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let p = |page: &Rc<Self>| Rc::clone(page);
-        let (s1, s2, s3, s4, s5, s6, s7) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
-        let (s8, s9, s10, s11, s12, s13, s14) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
+        let (sa1, sa2, sa3) = (p(self), p(self), p(self));
+        let (s1, s2, s3, s4, s5, s6, s7, s8) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
+        let (s9, s10, s11, s12, s13, s14, s15, s16) =
+            (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
+        let (s17, s18, s19, s20, s21, s22, s23, s24, s25, s26) =
+            (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
         vec![
             Section::new(
-                "Screen",
+                "Arrangement",
+                vec![interactive_arrangement(
+                    "Display arrangement",
+                    get(move || sa1.arrangement()),
+                    Rc::new(move |name: String, x: i64, y: i64| sa2.place(&name, x, y)),
+                    set(move |name: String| {
+                        sa3.select(&name);
+                        Ok(())
+                    }),
+                    "Click any display to configure it, or drag monitors to match your desk",
+                )],
+            ),
+            Section::new(
+                "Display settings",
                 vec![
                     choice(
-                        "Screen",
+                        "Display",
                         get(move || {
                             Ok(s1.display.monitors()?.iter().map(|m| (m.name.clone(), described(m))).collect())
                         }),
@@ -321,155 +387,139 @@ impl DisplayPage {
                             s3.select(&name);
                             Ok(())
                         }),
-                        "Which screen the settings below change",
+                        "Choose which connected display the settings below apply to",
                     ),
                     choice(
                         "Resolution",
                         get(move || Ok(resolutions(&s4.screen()?))),
                         get(move || Ok(resolution(&s5.screen()?))),
                         set(move |mode: String| s6.change(&field("mode", Value::String(mode)))),
-                        "",
+                        "Display pixel resolution",
+                    ),
+                    choice(
+                        "Refresh rate",
+                        get(move || Ok(rates(&s15.screen()?))),
+                        get(move || {
+                            let mode = s16.screen()?.mode;
+                            Ok(dsp::mode_text(mode.width, mode.height, mode.refresh_hz))
+                        }),
+                        set(move |mode: String| s17.change(&field("mode", Value::String(mode)))),
+                        "Frames per second for the selected resolution",
                     ),
                     choice(
                         "Scale",
-                        always(|| SCALES.iter().map(|s| (fmt_g(*s), format!("{} %", fmt_g(s * PERCENT)))).collect()),
+                        always(|| SCALES.iter().map(|s| (fmt_g(*s), format!("{}%", fmt_g(s * PERCENT)))).collect()),
                         get(move || Ok(fmt_g(s7.screen()?.scale))),
                         set(move |scale: String| {
                             let scale = pyvalue::to_float(&Value::String(scale)).map_err(SettingError)?;
                             s8.change(&field("scale", dsp::float(scale)))
                         }),
-                        "",
+                        "Interface and text HiDPI scaling",
+                    ),
+                    choice(
+                        "Orientation",
+                        always(|| TRANSFORMS.iter().map(|(k, v)| (k.to_string(), (*v).to_owned())).collect()),
+                        get(move || Ok(s18.screen()?.transform.to_string())),
+                        set(move |value: String| {
+                            let transform = pyvalue::to_int(&Value::String(value)).map_err(SettingError)?;
+                            s19.change(&field("transform", Value::from(transform)))
+                        }),
+                        "Screen rotation",
+                    ),
+                    choice(
+                        "Display mode",
+                        get(move || s20.mirror_options()),
+                        get(move || Ok(s21.screen()?.mirror_of.unwrap_or_default())),
+                        set(move |name: String| s22.change(&field("mirror", Value::String(name)))),
+                        "Extend independently or mirror another screen",
                     ),
                     toggle(
                         "Primary display",
                         get(move || Ok(s13.screen()?.primary)),
                         set(move |on: bool| s14.set_primary(on)),
-                        "Show the lock screen and login screen on this screen",
+                        "Show the top bar menu, lock screen, and login screen on this display",
+                    ),
+                    toggle(
+                        "Variable refresh rate (VRR)",
+                        get(move || Ok(s23.screen()?.vrr)),
+                        set(move |on: bool| s24.change(&field("vrr", Value::from(i64::from(on))))),
+                        "Adaptive sync for tear-free games and video on VRR-capable displays",
+                    ),
+                    toggle(
+                        "Use this display",
+                        get(move || Ok(s25.screen()?.enabled)),
+                        set(move |on: bool| {
+                            s26.change(&if on { Fields::new() } else { field("disabled", Value::Bool(true)) })
+                        }),
+                        "Turn this output on or off",
                     ),
                     brightness(
                         #[allow(clippy::cast_precision_loss)] // a percentage
                         always(move || s9.display.brightness().filter(|b| *b != 0).map_or(PERCENT, |b| b as f64)),
                         set(move |percent: f64| s10.display.set_brightness(percent)),
-                        // under "the screen the settings below change": only for the screen whose light it is
                         get(move || Ok(s12.display.backlit_screen()? == Some(s12.screen()?.name))),
                     ),
                 ],
             ),
             Section::new(
                 "Night light",
-                vec![toggle(
-                    "Night light",
-                    always(move || s11.sunset.read().enabled),
-                    {
-                        let page = p(self);
-                        set(move |on: bool| page.night(|n| n.enabled = on))
-                    },
-                    "Warmer colours in the evening",
-                )],
-            ),
-        ]
-    }
-
-    /// Advanced settings.
-    #[must_use]
-    pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
-        let p = |page: &Rc<Self>| Rc::clone(page);
-        let (s1, s2, s3, s4, s5, s6, s7, s8) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
-        let (s9, s10, s11, s12, s13, s14, s15, s16) =
-            (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
-        let (s17, s18, s19) = (p(self), p(self), p(self));
-        vec![
-            Section::new(
-                "Screen",
                 vec![
-                    choice(
-                        "Refresh rate",
-                        get(move || Ok(rates(&s1.screen()?))),
-                        get(move || {
-                            let mode = s2.screen()?.mode;
-                            Ok(dsp::mode_text(mode.width, mode.height, mode.refresh_hz))
-                        }),
-                        set(move |mode: String| s3.change(&field("mode", Value::String(mode)))),
-                        "",
-                    ),
-                    arrangement(
-                        "Arrangement",
-                        get(move || s4.arrangement()),
-                        Rc::new(move |name: String, x: i64, y: i64| s5.place(&name, x, y)),
-                        "Drag the screens to match where they stand on your desk",
-                    ),
-                    choice(
-                        "Rotation",
-                        always(|| TRANSFORMS.iter().map(|(k, v)| (k.to_string(), (*v).to_owned())).collect()),
-                        get(move || Ok(s6.screen()?.transform.to_string())),
-                        set(move |value: String| {
-                            let transform = pyvalue::to_int(&Value::String(value)).map_err(SettingError)?;
-                            s7.change(&field("transform", Value::from(transform)))
-                        }),
-                        "",
-                    ),
-                    choice(
-                        "Mirror",
-                        get(move || s8.mirror_options()),
-                        get(move || Ok(s9.screen()?.mirror_of.unwrap_or_default())),
-                        set(move |name: String| s10.change(&field("mirror", Value::String(name)))),
-                        "",
-                    ),
                     toggle(
-                        "Variable refresh rate",
-                        get(move || Ok(s11.screen()?.vrr)),
-                        set(move |on: bool| s12.change(&field("vrr", Value::from(i64::from(on))))),
-                        "Smoother games and video on screens that support it",
-                    ),
-                    toggle(
-                        "Use this screen",
-                        get(move || Ok(s13.screen()?.enabled)),
-                        set(move |on: bool| {
-                            s14.change(&if on { Fields::new() } else { field("disabled", Value::Bool(true)) })
-                        }),
-                        "",
-                    ),
-                ],
-            ),
-            Section::new(
-                "Night light",
-                vec![
-                    text(
-                        "Starts at",
-                        always(move || s15.sunset.read().start),
-                        set(move |value: String| {
-                            s16.night(|n| neodesk_core::pyrepr::strip(&value).clone_into(&mut n.start))
-                        }),
-                        dsp::DEFAULT_START,
-                        "",
-                    ),
-                    text(
-                        "Ends at",
-                        always(move || s17.sunset.read().end),
-                        set(move |value: String| {
-                            s18.night(|n| neodesk_core::pyrepr::strip(&value).clone_into(&mut n.end))
-                        }),
-                        dsp::DEFAULT_END,
-                        "",
+                        "Night light",
+                        always(move || s11.sunset.read().enabled),
+                        {
+                            let page = p(self);
+                            set(move |on: bool| page.night(|n| n.enabled = on))
+                        },
+                        "Shift display colours warmer in the evening to reduce eye strain",
                     ),
                     slider(
                         "Colour temperature",
                         KELVIN_RANGE.0,
                         KELVIN_RANGE.1,
                         KELVIN_STEP,
-                        #[allow(clippy::cast_precision_loss)]
-                        always(move || s19.sunset.read().temperature as f64),
                         {
                             let page = p(self);
-                            #[allow(clippy::cast_possible_truncation)] // Python's int(): toward zero
+                            #[allow(clippy::cast_precision_loss)]
+                            always(move || page.sunset.read().temperature as f64)
+                        },
+                        {
+                            let page = p(self);
+                            #[allow(clippy::cast_possible_truncation)]
                             set(move |value: f64| page.night(|n| n.temperature = value.trunc() as i64))
                         },
                         " K",
-                        "Lower is warmer",
+                        "Lower values are warmer amber; higher values are neutral white",
                     ),
                 ],
             ),
         ]
+    }
+
+    /// Advanced settings: Night Light schedule dropdowns.
+    #[must_use]
+    pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
+        let p = |page: &Rc<Self>| Rc::clone(page);
+        let (s1, s2, s3, s4, s5, s6) = (p(self), p(self), p(self), p(self), p(self), p(self));
+        vec![Section::new(
+            "Night light schedule",
+            vec![
+                choice(
+                    "Starts at",
+                    always(move || time_options(&s1.sunset.read().start, &[16, 17, 18, 19, 20, 21, 22, 23])),
+                    always(move || s2.sunset.read().start),
+                    set(move |value: String| s3.night(|n| value.clone_into(&mut n.start))),
+                    "When warm evening colours turn on",
+                ),
+                choice(
+                    "Ends at",
+                    always(move || time_options(&s4.sunset.read().end, &[4, 5, 6, 7, 8, 9, 10, 11])),
+                    always(move || s5.sunset.read().end),
+                    set(move |value: String| s6.night(|n| value.clone_into(&mut n.end))),
+                    "When normal daytime colours return",
+                ),
+            ],
+        )]
     }
 
     /// The page.
@@ -690,13 +740,14 @@ mod tests {
         let menu = |items: &[(&str, &str)]| -> Options { options(items) };
         assert_eq!(
             resolutions(&monitors[0]),
-            menu(&[("2560x1600@120.00", "2560 x 1600"), ("1280x800@60.00", "1280 x 800")])
+            menu(&[("2560x1600@120.00", "2560 × 1600"), ("1280x800@60.00", "1280 × 800")])
         );
         assert_eq!(resolution(&monitors[0]), "2560x1600@120.00");
-        assert_eq!(rates(&monitors[0]), menu(&[("2560x1600@120.00", "120.00 Hz"), ("2560x1600@60.00", "60.00 Hz")]));
+        assert_eq!(rates(&monitors[0]), menu(&[("2560x1600@120.00", "120 Hz"), ("2560x1600@60.00", "60 Hz")]));
         assert_eq!(page.mirror_options().unwrap(), menu(&[("", "Off"), ("HDMI-A-1", "Copy HDMI-A-1 panel")]));
         let screens = page.arrangement().unwrap();
-        assert_eq!(screens[1], Screen { name: "HDMI-A-1".to_owned(), x: 1280, y: 0, width: 1280, height: 800 });
+        assert_eq!(screens[1].name, "HDMI-A-1");
+        assert_eq!((screens[1].x, screens[1].y, screens[1].width, screens[1].height), (1280, 0, 1280, 800));
         let context = glib::MainContext::new();
         context.with_thread_default(|| page.place("HDMI-A-1", -1280, 0).unwrap()).unwrap();
         let mut expected = dsp::fields_of(&monitors[1]);
@@ -710,14 +761,15 @@ mod tests {
     fn a_refused_change_asks_nothing() {
         let (page, applied, asker, _root) = page_with(vec![panel()], Duration::from_secs(REVERT_S));
         let controls: Vec<Control> = page.basic().into_iter().flat_map(|s| s.controls).collect();
-        let Control::Choice(scales) = &controls[2] else { panic!("Scale is a menu") };
-        let refused = SettingError::new("scale is one of 1, 1.25, 1.5, 1.75, 2, 2.5, 3");
+        let find = |label: &str| controls.iter().find(|c| c.label() == label).unwrap_or_else(|| panic!("no {label}"));
+        let Control::Choice(scales) = find("Scale") else { panic!("Scale is a menu") };
+        let refused = SettingError::new("scale is one of 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3");
         assert_eq!((scales.set)("1.1".to_owned()), Err(refused));
         assert_eq!((scales.set)("big".to_owned()), Err(SettingError::new("could not convert string to float: 'big'")));
         assert!(applied.borrow().is_empty() && asker.asked.borrow().is_empty());
-        let Control::Toggle(primary) = &controls[3] else { panic!("Primary display is a toggle") };
+        let Control::Toggle(primary) = find("Primary display") else { panic!("Primary display is a toggle") };
         assert_eq!((primary.get)(), Ok(true), "panel() is primary");
-        let Control::Slider(brightness) = &controls[4] else { panic!("Brightness is a slider") };
+        let Control::Slider(brightness) = find("Brightness") else { panic!("Brightness is a slider") };
         assert!(((brightness.get)().unwrap() - 100.0).abs() < f64::EPSILON, "no backlight: shown full");
         assert_eq!((brightness.set)(50.0), Err(SettingError::new("this light cannot be adjusted")));
     }
@@ -729,7 +781,11 @@ mod tests {
         let (page, _, _, root) = page_with(monitors, Duration::from_secs(REVERT_S));
         light(&root.path().join(LIGHTS).join("acpi_video0"));
         let controls: Vec<Control> = page.basic().into_iter().flat_map(|s| s.controls).collect();
-        let Control::Slider(brightness) = &controls[4] else { panic!("Brightness is a slider") };
+        let Control::Slider(brightness) =
+            controls.iter().find(|c| c.label() == "Brightness").expect("Brightness exists")
+        else {
+            panic!("Brightness is a slider");
+        };
         let shown = brightness.shown.clone().expect("Brightness shows for some screens only");
         assert_eq!(shown(), Ok(true), "the built-in screen is chosen first");
         page.select("DP-1");

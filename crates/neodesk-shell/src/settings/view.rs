@@ -10,7 +10,7 @@
 use neodesk_core::config::{AppearanceConfig, Config};
 use neodesk_core::theme::model::Theme;
 
-use super::controls::{Level, Screen};
+use super::controls::{GalleryState, Level, Screen};
 
 /// A control's number within its page (unique for the page's life, in the order controls were built).
 pub type ControlId = u64;
@@ -71,6 +71,8 @@ pub enum Kind {
     },
     /// Screens to drag.
     Arrangement,
+    /// Visual preview gallery (wallpapers & live wallpapers).
+    Gallery,
 }
 
 /// One control as the window builds it.
@@ -171,6 +173,8 @@ pub enum Value {
     },
     /// The screens.
     Arrangement(Vec<Screen>),
+    /// Visual preview gallery state.
+    Gallery(GalleryState),
     /// The control's row is not shown now (a control shown only for some screens); nothing else was read.
     Hidden,
 }
@@ -257,6 +261,8 @@ pub enum Input {
     List(Vec<String>),
     /// A screen dropped at (x, y).
     Move(String, i64, i64),
+    /// A screen clicked to select it.
+    Select(String),
 }
 
 /// A prompt's text field.

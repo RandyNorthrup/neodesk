@@ -9,7 +9,7 @@ BASIC
     · 'sand': Sand
   Choice 'Icons'
  Text
-  Text 'Interface font' — Font family and size, e.g. Inter 11 placeholder='Sans 11'
+  Choice 'Interface font' — System UI font family and size
   Choice 'Text size'
     · '0.9': Small
     · '1.0': Default

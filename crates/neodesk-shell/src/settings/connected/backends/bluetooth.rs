@@ -461,6 +461,15 @@ impl BluetoothService for Bluetooth {
     }
 
     fn set_powered(&self, on: bool) -> Res<()> {
+        if on {
+            // Unblock soft-blocked Bluetooth radios before asking BlueZ to power the adapter on.
+            let _ = std::process::Command::new("rfkill")
+                .args(["unblock", "bluetooth"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
         self.set(&self.require_adapter()?, ADAPTER, "Powered", &on.to_variant())
     }
 

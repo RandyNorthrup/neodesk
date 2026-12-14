@@ -1925,6 +1925,7 @@ impl NeoDeskComp {
     }
 
     /// Handle one typed IPC [`Request`] and return its [`Reply`].
+    #[allow(clippy::too_many_lines)] // top-level IPC request dispatch table
     pub fn handle_request(&mut self, request: Request) -> Reply {
         if !matches!(request, Request::Ping) && (!self.windows.is_empty() || !self.lock_surfaces.is_empty()) {
             self.prune_closed_windows();
@@ -1951,6 +1952,13 @@ impl NeoDeskComp {
             }
             Request::FocusWindow { address } => {
                 if self.focus_window_by_address(&address) {
+                    Reply::Ok
+                } else {
+                    Reply::Error { message: format!("unknown window '{address}'") }
+                }
+            }
+            Request::SwapWindow { address } => {
+                if self.swap_window_with_active(&address) {
                     Reply::Ok
                 } else {
                     Reply::Error { message: format!("unknown window '{address}'") }
@@ -2584,7 +2592,8 @@ impl NeoDeskComp {
         self.needs_redraw = true;
     }
 
-    /// Clamp `rect` to client `min_size` / `max_size` constraints and center constrained dialogs within `rect`.
+    /// Clamp `rect` to truly fixed-size client dialog bounds (`min_size == max_size`), letting every
+    /// resizable workspace application dynamically adapt to fill 100% of its available tiled cell.
     fn constrained_placement(
         rect: Rectangle<i32, Logical>,
         area: Rectangle<i32, Logical>,
@@ -2592,8 +2601,21 @@ impl NeoDeskComp {
         max_sz: Size<i32, Logical>,
         tiled_state: bool,
     ) -> (Point<i32, Logical>, Size<i32, Logical>, bool) {
-        let mut target_w = if max_sz.w > 0 { rect.size.w.min(max_sz.w) } else { rect.size.w };
-        let mut target_h = if max_sz.h > 0 { rect.size.h.min(max_sz.h) } else { rect.size.h };
+        let fixed_dialog = min_sz.w > 0 && min_sz.w == max_sz.w && min_sz.h > 0 && min_sz.h == max_sz.h;
+        let mut target_w = if fixed_dialog
+            || (max_sz.w > 0 && max_sz.w < rect.size.w && max_sz.w <= 640 && max_sz.h > 0 && max_sz.h <= 640)
+        {
+            rect.size.w.min(max_sz.w)
+        } else {
+            rect.size.w
+        };
+        let mut target_h = if fixed_dialog
+            || (max_sz.h > 0 && max_sz.h < rect.size.h && max_sz.w > 0 && max_sz.w <= 640 && max_sz.h <= 640)
+        {
+            rect.size.h.min(max_sz.h)
+        } else {
+            rect.size.h
+        };
         if min_sz.w > 0 && target_w < min_sz.w {
             target_w = min_sz.w.min(area.size.w.max(1));
         }
@@ -2601,9 +2623,7 @@ impl NeoDeskComp {
             target_h = min_sz.h.min(area.size.h.max(1));
         }
         let target_size = Size::from((target_w.max(1), target_h.max(1)));
-        let constrained = (max_sz.w > 0 && target_size.w < rect.size.w)
-            || (max_sz.h > 0 && target_size.h < rect.size.h)
-            || (min_sz.w > 0 && min_sz.w == max_sz.w && min_sz.h > 0 && min_sz.h == max_sz.h);
+        let constrained = fixed_dialog || target_size.w < rect.size.w || target_size.h < rect.size.h;
         let place_loc = if constrained && tiled_state {
             let cx = rect.loc.x + (rect.size.w - target_size.w) / 2;
             let cy = rect.loc.y + (rect.size.h - target_size.h) / 2;
@@ -2882,10 +2902,35 @@ impl NeoDeskComp {
             let source = self.windows.iter().find(|w| w.address == grab.address).map(|w| w.workspace.clone());
             let dropped_on =
                 self.output_at(self.pointer_location).and_then(|o| self.output_workspaces.get(&o.name()).cloned());
-            if let (Some(source), Some(target)) = (&source, &dropped_on)
-                && source != target
+            if let (Some(source), Some(target_ws)) = (&source, &dropped_on)
+                && source != target_ws
             {
-                self.move_window_to_workspace(&grab.address, target);
+                self.move_window_to_workspace(&grab.address, target_ws);
+                #[allow(clippy::cast_possible_truncation)]
+                let point =
+                    Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
+                let area = self.workspace_area(target_ws);
+                let drop = self
+                    .dwindle
+                    .get(target_ws)
+                    .and_then(Option::as_ref)
+                    .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &grab.address, point));
+                if let Some(action) = drop {
+                    let tree = self.dwindle.entry(target_ws.clone()).or_default();
+                    match action {
+                        crate::layout::DropTarget::Swap(t) => {
+                            if let Some(node) = tree.as_mut() {
+                                crate::layout::swap_leaves(node, &grab.address, &t);
+                            }
+                        }
+                        crate::layout::DropTarget::Split { target, side_by_side, first } => {
+                            crate::layout::split_beside(tree, &target, &grab.address, side_by_side, first);
+                        }
+                        crate::layout::DropTarget::Edge { side_by_side, first } => {
+                            crate::layout::place_at_edge(tree, &grab.address, side_by_side, first);
+                        }
+                    }
+                }
                 self.focus_window_by_address(&grab.address);
                 return;
             }
@@ -2893,16 +2938,26 @@ impl NeoDeskComp {
             #[allow(clippy::cast_possible_truncation)] // logical pointer position fits in i32
             let point = Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
             let area = self.workspace_area(&workspace);
-            let target = self
+            let drop = self
                 .dwindle
                 .get(&workspace)
                 .and_then(Option::as_ref)
-                .and_then(|tree| crate::layout::window_at(tree, area, self.gaps, point));
-            if let Some(target) = target
-                && target != grab.address
-                && let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut)
-            {
-                crate::layout::swap_leaves(tree, &grab.address, &target);
+                .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &grab.address, point));
+            if let Some(action) = drop {
+                let tree = self.dwindle.entry(workspace).or_default();
+                match action {
+                    crate::layout::DropTarget::Swap(target) => {
+                        if let Some(node) = tree.as_mut() {
+                            crate::layout::swap_leaves(node, &grab.address, &target);
+                        }
+                    }
+                    crate::layout::DropTarget::Split { target, side_by_side, first } => {
+                        crate::layout::split_beside(tree, &target, &grab.address, side_by_side, first);
+                    }
+                    crate::layout::DropTarget::Edge { side_by_side, first } => {
+                        crate::layout::place_at_edge(tree, &grab.address, side_by_side, first);
+                    }
+                }
             }
         }
         self.relayout_workspace();
@@ -2993,6 +3048,8 @@ impl NeoDeskComp {
                 }
             }
             Action::FocusDirection(dir) => self.focus_direction(*dir),
+            Action::SwapDirection(dir) => self.swap_direction(*dir),
+            Action::ResizeDirection(dir) => self.resize_direction(*dir),
             Action::LockSession => {
                 self.lock_status = SessionLockState::Locked;
                 self.clear_client_focus();
@@ -3031,12 +3088,54 @@ impl NeoDeskComp {
         self.needs_redraw = true;
     }
 
-    /// Cycle focus horizontally/vertically across visible windows on the active workspace.
+    /// Find an adjacent physical monitor in `dir` relative to the currently focused monitor.
+    fn adjacent_output_in_direction(&self, dir: Direction) -> Option<Output> {
+        let current = self.focused_output()?;
+        let cur_geo = self.space.output_geometry(&current)?;
+        let center_x = cur_geo.loc.x + cur_geo.size.w / 2;
+        let center_y = cur_geo.loc.y + cur_geo.size.h / 2;
+        let mut best: Option<(i32, i32, Output)> = None;
+        for out in &self.outputs {
+            if out == &current {
+                continue;
+            }
+            let Some(geo) = self.space.output_geometry(out) else { continue };
+            let other_x = geo.loc.x + geo.size.w / 2;
+            let other_y = geo.loc.y + geo.size.h / 2;
+            let (dist, perp) = match dir {
+                Direction::Right if other_x > center_x => (other_x - center_x, (other_y - center_y).abs()),
+                Direction::Left if other_x < center_x => (center_x - other_x, (other_y - center_y).abs()),
+                Direction::Down if other_y > center_y => (other_y - center_y, (other_x - center_x).abs()),
+                Direction::Up if other_y < center_y => (center_y - other_y, (other_x - center_x).abs()),
+                _ => continue,
+            };
+            if best.as_ref().is_none_or(|b| (dist, perp) < (b.0, b.1)) {
+                best = Some((dist, perp, out.clone()));
+            }
+        }
+        best.map(|(_, _, out)| out)
+    }
+
+    /// Move focus geometrically in `dir` across tiled windows on the active workspace, crossing seamlessly
+    /// onto an adjacent monitor when at the screen edge.
     fn focus_direction(&mut self, dir: Direction) {
+        let workspace = self.active_workspace.clone();
+        let area = self.workspace_area(&workspace);
+        if let Some(current) = self.focused_window_address()
+            && let Some(tree) = self.dwindle.get(&workspace).and_then(Option::as_ref)
+            && let Some(neighbor) = crate::layout::neighbor_in_direction(tree, area, self.gaps, &current, dir)
+        {
+            self.focus_window_by_address(&neighbor);
+            return;
+        }
+        if let Some(other_out) = self.adjacent_output_in_direction(dir) {
+            self.focus_output(&other_out.name());
+            return;
+        }
         let visible: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| m.is_visible() && m.workspace == self.active_workspace)
+            .filter(|m| m.is_visible() && m.workspace == workspace)
             .map(|m| m.address.clone())
             .collect();
         if visible.len() < 2 {
@@ -3049,6 +3148,131 @@ impl NeoDeskComp {
             Direction::Left | Direction::Up => (pos + visible.len() - 1) % visible.len(),
         };
         self.focus_window_by_address(&visible[next]);
+    }
+
+    /// Swap the currently active window with its geometric neighbour in `dir` (or swap with the active
+    /// window on an adjacent monitor — or move onto it if empty).
+    pub fn swap_direction(&mut self, dir: Direction) {
+        let Some(current) = self.focused_window_address() else {
+            return;
+        };
+        let workspace = self.active_workspace.clone();
+        let area = self.workspace_area(&workspace);
+        if let Some(neighbor) = self
+            .dwindle
+            .get(&workspace)
+            .and_then(Option::as_ref)
+            .and_then(|tree| crate::layout::neighbor_in_direction(tree, area, self.gaps, &current, dir))
+        {
+            if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
+                crate::layout::swap_leaves(tree, &current, &neighbor);
+            }
+            self.relayout_workspace();
+            self.focus_window_by_address(&current);
+            return;
+        }
+        if let Some(other_out) = self.adjacent_output_in_direction(dir)
+            && let Some(other_ws) = self.output_workspaces.get(&other_out.name()).cloned()
+            && other_ws != workspace
+        {
+            let other_active = self
+                .windows
+                .iter()
+                .filter(|m| m.is_visible() && !m.is_auxiliary_tiny() && m.workspace == other_ws)
+                .max_by_key(|m| m.focus_rank)
+                .map(|m| m.address.clone());
+            if let Some(other_addr) = other_active {
+                self.swap_window_with_active(&other_addr);
+                self.focus_window_by_address(&current);
+            } else {
+                self.move_window_to_workspace(&current, &other_ws);
+                self.focus_window_by_address(&current);
+            }
+        }
+    }
+
+    /// Adjust the currently active window's tiled split boundary smoothly in `dir` (`64` logical px step).
+    pub fn resize_direction(&mut self, dir: Direction) {
+        const STEP_PX: i32 = 64;
+        let Some(current) = self.focused_window_address() else {
+            return;
+        };
+        let workspace = self.active_workspace.clone();
+        let area = self.workspace_area(&workspace);
+        let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) else {
+            return;
+        };
+        let moved = match dir {
+            Direction::Right => {
+                crate::layout::resize_edge(tree, area, self.gaps, &current, true, false, STEP_PX)
+                    || crate::layout::resize_edge(tree, area, self.gaps, &current, true, true, STEP_PX)
+            }
+            Direction::Left => {
+                crate::layout::resize_edge(tree, area, self.gaps, &current, true, false, -STEP_PX)
+                    || crate::layout::resize_edge(tree, area, self.gaps, &current, true, true, -STEP_PX)
+            }
+            Direction::Down => {
+                crate::layout::resize_edge(tree, area, self.gaps, &current, false, false, STEP_PX)
+                    || crate::layout::resize_edge(tree, area, self.gaps, &current, false, true, STEP_PX)
+            }
+            Direction::Up => {
+                crate::layout::resize_edge(tree, area, self.gaps, &current, false, false, -STEP_PX)
+                    || crate::layout::resize_edge(tree, area, self.gaps, &current, false, true, -STEP_PX)
+            }
+        };
+        if moved {
+            self.relayout_workspace();
+        }
+    }
+
+    /// Swap the currently active window directly with `target_address` — exchanging cells in-place on the
+    /// same workspace, or exchanging workspaces and exact tree slots across workspaces/monitors.
+    pub fn swap_window_with_active(&mut self, target_address: &str) -> bool {
+        let Some(target_idx) = self.windows.iter().position(|w| w.address == target_address) else {
+            return false;
+        };
+        let Some(active_addr) = self.focused_window_address() else {
+            return self.focus_window_by_address(target_address);
+        };
+        if active_addr == target_address {
+            return true;
+        }
+        let Some(active_idx) = self.windows.iter().position(|w| w.address == active_addr) else {
+            return self.focus_window_by_address(target_address);
+        };
+        let ws_a = self.windows[active_idx].workspace.clone();
+        let ws_b = self.windows[target_idx].workspace.clone();
+        if ws_a == ws_b {
+            if let Some(tree) = self.dwindle.get_mut(&ws_a).and_then(Option::as_mut) {
+                crate::layout::swap_leaves(tree, &active_addr, target_address);
+            }
+        } else {
+            self.windows[active_idx].workspace.clone_from(&ws_b);
+            self.windows[target_idx].workspace.clone_from(&ws_a);
+            self.windows[target_idx].minimised = false;
+            if let Some(tree_a) = self.dwindle.get_mut(&ws_a).and_then(Option::as_mut) {
+                crate::layout::replace_leaf(tree_a, &active_addr, target_address);
+            }
+            if let Some(tree_b) = self.dwindle.get_mut(&ws_b).and_then(Option::as_mut) {
+                crate::layout::replace_leaf(tree_b, target_address, &active_addr);
+            }
+            // Keep space visibility aligned with whether each workspace is currently shown on an output.
+            let a_visible = self.output_workspaces.values().any(|w| w == &ws_b);
+            let b_visible = self.output_workspaces.values().any(|w| w == &ws_a);
+            if !a_visible {
+                self.space.unmap_elem(&self.windows[active_idx].window);
+            }
+            if b_visible {
+                let win_b = self.windows[target_idx].window.clone();
+                if self.space.element_location(&win_b).is_none() {
+                    self.space.map_element(win_b, Point::default(), true);
+                }
+            }
+            self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
+        }
+        self.relayout_workspace();
+        self.focus_window_by_address(target_address);
+        true
     }
 
     /// Spawn a child Wayland client with `WAYLAND_DISPLAY`, `NEODESK_COMP_SOCKET`, and `NEODESK_COMP_EVENTS_SOCKET`.

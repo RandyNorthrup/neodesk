@@ -20,9 +20,10 @@ use crate::settings::controls::{Res, SettingError, fmt_g};
 /// Seconds a monitor change waits to be kept.
 pub const REVERT_S: u64 = 15;
 /// The scales offered.
-pub const SCALES: [f64; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+pub const SCALES: [f64; 8] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0];
 /// The rotations offered (`wl_output` transforms).
-pub const TRANSFORMS: [(i64, &str); 4] = [(0, "Normal"), (1, "90°"), (2, "180°"), (3, "270°")];
+pub const TRANSFORMS: [(i64, &str); 4] =
+    [(0, "Landscape (Normal)"), (1, "Portrait (90°)"), (2, "Landscape (Flipped 180°)"), (3, "Portrait (270°)")];
 
 /// hl.monitor fields in the order they were set (Python's dict insertion order: the generated Lua keeps it).
 pub type Fields = Map<String, Value>;

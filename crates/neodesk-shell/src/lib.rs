@@ -8,6 +8,7 @@ pub mod colour_picker;
 pub mod config_watch;
 pub mod dock;
 pub mod emoji;
+pub mod help_overlay;
 pub mod idle;
 pub mod keyboard;
 pub mod latency;

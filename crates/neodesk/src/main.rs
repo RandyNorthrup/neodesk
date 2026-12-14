@@ -180,6 +180,7 @@ enum Native {
 }
 
 /// The command line as this command understands it, or None to hand it to the Python command.
+#[allow(clippy::too_many_lines)] // top-level CLI argument match table
 fn parse(args: &[String]) -> Option<Native> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -211,6 +212,10 @@ fn parse(args: &[String]) -> Option<Native> {
 
         ["overview"] => Native::Surface(Request::new("overview")),
         ["emoji"] => Native::Surface(Request::new("emoji")),
+        ["shortcuts"] => Native::Surface(Request::new("shortcuts").with("action", "toggle")),
+        ["shortcuts", action @ ("toggle" | "open" | "close")] => {
+            Native::Surface(Request::new("shortcuts").with("action", *action))
+        }
         ["colour-picker"] => Native::Surface(Request::new("colour-picker").with("action", "toggle")),
         ["colour-picker", "history"] => Native::Surface(Request::new("colour-picker").with("action", "history")),
         ["colour-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {

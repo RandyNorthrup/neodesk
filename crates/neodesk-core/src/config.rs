@@ -415,6 +415,14 @@ section! {
             "Folder to cycle through instead of one image (empty: off)";
         slideshow_minutes: i64 = 30, Kind::Int(Some((Limit::Int(1), Limit::Int(1440)))),
             "Minutes each slideshow image stays";
+        live_playing: bool = true, Kind::Bool, "Play live wallpapers (video, GIF, Wallpaper Engine, Lively)";
+        live_muted: bool = true, Kind::Bool, "Mute live wallpaper audio";
+        live_volume: f64 = 0.25, Kind::Float(Some((Limit::Float(0.0), Limit::Float(1.0)))),
+            "Live wallpaper audio volume";
+        live_pause_fullscreen: bool = true, Kind::Bool,
+            "Auto-pause live wallpapers during Game Mode or fullscreen apps";
+        live_pause_battery: bool = false, Kind::Bool,
+            "Auto-pause live wallpapers while running on battery power";
     }
 }
 

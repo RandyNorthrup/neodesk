@@ -98,6 +98,7 @@ struct Inner {
     empty_label: gtk::Label,
     entries: RefCell<Vec<ClipEntry>>,
     shown: Cell<bool>,
+    shown_target: RefCell<Option<layer::ActiveTarget>>,
     _css: gtk::CssProvider,
 }
 
@@ -183,6 +184,7 @@ impl ClipboardOverlay {
                 empty_label,
                 entries: RefCell::new(Vec::new()),
                 shown: Cell::new(false),
+                shown_target: RefCell::new(None),
                 _css: css,
             }),
         };
@@ -205,9 +207,11 @@ impl ClipboardOverlay {
         Ok(overlay)
     }
 
-    /// Toggle visibility of the clipboard overlay.
+    /// Toggle visibility of the clipboard overlay (relocating onto the active monitor/workspace if open elsewhere).
     pub fn toggle(&self) {
-        if self.inner.shown.get() {
+        if self.inner.shown.get()
+            && !layer::should_relocate(self.inner.shown_target.borrow().as_ref(), &layer::active_target())
+        {
             self.hide();
         } else {
             self.open();
@@ -218,6 +222,7 @@ impl ClipboardOverlay {
     pub fn open(&self) {
         self.inner.search.set_text("");
         self.refresh();
+        layer::place_on_active_target(&self.inner.window, &mut self.inner.shown_target.borrow_mut());
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
@@ -226,6 +231,7 @@ impl ClipboardOverlay {
 
     /// Hide the clipboard overlay.
     pub fn hide(&self) {
+        *self.inner.shown_target.borrow_mut() = None;
         self.inner.shown.set(false);
         self.inner.window.set_visible(false);
     }

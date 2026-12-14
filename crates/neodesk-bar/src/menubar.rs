@@ -120,6 +120,8 @@ pub struct MenuRegistry {
     focused_app_id: Option<String>,
     focused_window_id: Option<u32>,
     focused_pid: Option<u32>,
+    /// Output connector hosting the currently focused window (`eDP-1`, `DVI-I-1`, ...), if known.
+    focused_monitor: Option<String>,
     /// Strictly manual user toggle (changed ONLY by clicking open bar space or `Super+Alt+M`).
     manual_open: bool,
 }
@@ -175,19 +177,49 @@ impl MenuRegistry {
 
     /// Update the currently focused window / app ID (called on compositor focus events).
     pub fn set_focus(&mut self, app_id: Option<String>, window_id: Option<u32>) {
-        self.set_focus_with_pid(app_id, window_id, None);
+        self.set_focus_with_context(app_id, window_id, None, None);
     }
 
     /// Update the currently focused window metadata including its Unix PID.
     pub fn set_focus_with_pid(&mut self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {
+        self.set_focus_with_context(app_id, window_id, pid, None);
+    }
+
+    /// Update the currently focused window metadata including its Unix PID and output connector name.
+    pub fn set_focus_with_context(
+        &mut self,
+        app_id: Option<String>,
+        window_id: Option<u32>,
+        pid: Option<u32>,
+        monitor: Option<String>,
+    ) {
         self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());
         self.focused_window_id = window_id;
         self.focused_pid = pid.filter(|p| *p > 0);
+        self.focused_monitor = monitor.filter(|m| !m.is_empty());
     }
 
-    /// Resolve the active [`MenuTarget`] for the currently focused window (or sole registered app if none focused).
+    /// Monitor hosting the active window, if reported by the compositor.
+    #[must_use]
+    pub fn focused_monitor(&self) -> Option<&str> {
+        self.focused_monitor.as_deref()
+    }
+
+    /// Whether `connector` should show the menu indicator/tray for the currently active window.
+    #[must_use]
+    pub fn applies_to_monitor(&self, connector: &str) -> bool {
+        self.focused_monitor.as_deref().is_none_or(|m| m == connector)
+    }
+
+    /// Resolve the active [`MenuTarget`] strictly for the currently focused window.
+    ///
+    /// Never leaks a background workspace's menu onto an empty workspace or onto an active window
+    /// that does not export its own menu bar.
     #[must_use]
     pub fn active_target(&self) -> Option<&MenuTarget> {
+        if self.focused_app_id.is_none() && self.focused_window_id.is_none() && self.focused_pid.is_none() {
+            return None;
+        }
         if let Some(wid) = self.focused_window_id
             && let Some(t) = self.by_window.get(&wid)
         {
@@ -202,19 +234,6 @@ impl MenuRegistry {
             && let Some(t) = self.by_app_id.get(app_id)
         {
             return Some(t);
-        }
-        // Fallback when focused metadata lacks an X11 window ID (Wayland/XWayland): match if a wildcard "*"
-        // registration was provided or no focus info is available with a single active registration.
-        if let Some(t) = self.by_app_id.get("*") {
-            return Some(t);
-        }
-        if self.focused_app_id.is_none() && self.focused_window_id.is_none() && self.focused_pid.is_none() {
-            if self.by_app_id.len() == 1 {
-                return self.by_app_id.values().next();
-            }
-            if self.by_window.len() == 1 {
-                return self.by_window.values().next();
-            }
         }
         None
     }
@@ -633,7 +652,7 @@ impl TraySurface {
     }
 }
 
-type IndicatorHook = Box<dyn Fn(bool, bool)>;
+type IndicatorHook = Box<dyn Fn(bool, bool, Option<String>)>;
 
 struct ManagerInner {
     bus: Option<Connection>,
@@ -730,8 +749,9 @@ impl MenuBarManager {
         manager
     }
 
-    /// Register a callback fired whenever `(available, open)` changes so every monitor's bar updates its hairline.
-    pub fn on_state_changed(&self, callback: impl Fn(bool, bool) + 'static) {
+    /// Register a callback fired whenever `(available, open, focused_monitor)` changes so the active
+    /// monitor's bar updates its hairline indicator cleanly.
+    pub fn on_state_changed(&self, callback: impl Fn(bool, bool, Option<String>) + 'static) {
         self.0.on_state.replace(Some(Box::new(callback)));
     }
 
@@ -746,8 +766,9 @@ impl MenuBarManager {
         let entries = self.0.entries.borrow().clone();
         let target = self.0.last_target.borrow().clone();
         surface.populate(&entries, self.0.bus.as_ref(), target.as_ref());
-        let (_, open) = self.state();
-        surface.set_open(open, self.0.reduced_motion.get());
+        let (_, open, focused_monitor) = self.state_with_monitor();
+        let on_this_monitor = open && focused_monitor.as_deref().is_none_or(|m| m == connector);
+        surface.set_open(on_this_monitor, self.0.reduced_motion.get());
         self.0.surfaces.borrow_mut().insert(connector.to_owned(), surface);
     }
 
@@ -765,8 +786,19 @@ impl MenuBarManager {
 
     /// Update focused window metadata including its Unix PID.
     pub fn set_focus_with_pid(&self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {
+        self.set_focus_with_context(app_id, window_id, pid, None);
+    }
+
+    /// Update focused window metadata including its Unix PID and output connector name.
+    pub fn set_focus_with_context(
+        &self,
+        app_id: Option<String>,
+        window_id: Option<u32>,
+        pid: Option<u32>,
+        monitor: Option<String>,
+    ) {
         if let Ok(mut reg) = self.0.registry.lock() {
-            reg.set_focus_with_pid(app_id, window_id, pid);
+            reg.set_focus_with_context(app_id, window_id, pid, monitor);
         }
         self.sync_active_menu();
     }
@@ -775,6 +807,15 @@ impl MenuBarManager {
     #[must_use]
     pub fn state(&self) -> (bool, bool) {
         self.0.registry.lock().map_or((false, false), |r| (r.is_available(), r.is_shown()))
+    }
+
+    /// Current `(available, open, focused_monitor)` state.
+    #[must_use]
+    pub fn state_with_monitor(&self) -> (bool, bool, Option<String>) {
+        self.0
+            .registry
+            .lock()
+            .map_or((false, false, None), |r| (r.is_available(), r.is_shown(), r.focused_monitor().map(str::to_owned)))
     }
 
     /// Strictly manual toggle (called ONLY by clicking open space on the top bar or `Super+Alt+M`).
@@ -786,13 +827,14 @@ impl MenuBarManager {
     }
 
     fn apply_visibility(&self) {
-        let (available, open) = self.state();
+        let (available, open, focused_monitor) = self.state_with_monitor();
         let reduced = self.0.reduced_motion.get();
-        for surface in self.0.surfaces.borrow().values() {
-            surface.set_open(open, reduced);
+        for (connector, surface) in self.0.surfaces.borrow().iter() {
+            let show_here = open && focused_monitor.as_deref().is_none_or(|m| m == connector);
+            surface.set_open(show_here, reduced);
         }
         if let Some(cb) = self.0.on_state.borrow().as_ref() {
-            cb(available, open);
+            cb(available, open, focused_monitor);
         }
     }
 
@@ -929,6 +971,38 @@ mod tests {
 
         // Switching to a terminal without a menu hides availability cleanly.
         reg.set_focus_with_pid(Some("kitty".into()), None, Some(1001));
+        assert!(!reg.is_available());
+        assert!(!reg.is_shown());
+    }
+
+    #[test]
+    fn empty_workspace_and_non_menu_active_windows_never_borrow_another_windows_menu() {
+        let mut reg = MenuRegistry::default();
+        reg.register_app("org.neodesk.Edit", sample_target(":1.10"));
+        reg.register_app("*", sample_target(":1.99"));
+        reg.register_window(77, sample_target(":1.77"));
+
+        // Empty workspace / no focused window must never display a background app's menu.
+        reg.set_focus_with_context(None, None, None, None);
+        assert!(reg.active_target().is_none());
+        assert!(!reg.is_available());
+        assert!(!reg.toggle_manual());
+
+        // Active window without its own menu must never inherit wildcard or another app's menu.
+        reg.set_focus_with_context(Some("org.neodesk.Terminal".into()), None, Some(9930), Some("eDP-1".into()));
+        assert!(reg.active_target().is_none());
+        assert!(!reg.is_available());
+
+        // Active window WITH a menu binds strictly to its own target and its own monitor.
+        reg.set_focus_with_context(Some("org.neodesk.Edit".into()), None, Some(4040), Some("DVI-I-1".into()));
+        assert_eq!(reg.active_target().map(|t| t.service.as_str()), Some(":1.10"));
+        assert!(reg.toggle_manual());
+        assert!(reg.is_shown());
+        assert!(reg.applies_to_monitor("DVI-I-1"));
+        assert!(!reg.applies_to_monitor("eDP-1"));
+
+        // Switching to an empty workspace clears availability and hides the tray immediately.
+        reg.set_focus_with_context(None, None, None, None);
         assert!(!reg.is_available());
         assert!(!reg.is_shown());
     }

@@ -702,10 +702,10 @@ impl TaskManager {
         self.inner.surface.is_open()
     }
 
-    /// Toggle visibility (or jump to `tab` when already open on a different tab).
+    /// Toggle visibility (or jump to `tab` / move onto the active monitor & workspace when open elsewhere).
     #[must_use]
     pub fn toggle(&self, tab: Option<Tab>) -> bool {
-        if self.is_open() {
+        if self.is_open() && !self.inner.surface.is_open_on_other_target() {
             if let Some(wanted) = tab
                 && wanted != self.inner.active_tab.get()
             {

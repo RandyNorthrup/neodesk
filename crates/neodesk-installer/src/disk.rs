@@ -500,7 +500,7 @@ pub fn render_installed_limine_conf(root_uuid: &str, luks_uuid: Option<&str>, ha
     let root_arg = if luks_uuid.is_some() { String::new() } else { format!("root=UUID={root_uuid} ") };
     let nvidia_arg = if has_nvidia { " nvidia_drm.modeset=1 nvidia_drm.fbdev=1" } else { "" };
     let base_cmd = format!(
-        "{crypt_arg}{root_arg}rootflags=subvol=@ rw quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer 8250.nr_uarts=0 splash plymouth.enable=1 plymouth.use-simpledrm{nvidia_arg}"
+        "{crypt_arg}{root_arg}rootflags=subvol=@ rw quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer splash plymouth.enable=1 plymouth.use-simpledrm{nvidia_arg}"
     );
     format!(
         "timeout: 0\n\

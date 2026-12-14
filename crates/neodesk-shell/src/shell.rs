@@ -29,6 +29,7 @@ use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
 use crate::emoji::EmojiPicker;
+use crate::help_overlay::HelpOverlay;
 use crate::idle::IdleManager;
 use crate::keyboard::OnScreenKeyboard;
 use crate::latency::{self, Latency};
@@ -214,6 +215,8 @@ struct Surfaces {
     overview: OnceCell<WorkspaceOverview>,
     /// Native Emoji & Symbol Picker overlay (created lazily on first request).
     emoji: OnceCell<EmojiPicker>,
+    /// Native Keyboard Shortcuts & Help Overlay (`Super+/` / `Super+F1`, created lazily on first request).
+    help_overlay: OnceCell<HelpOverlay>,
     /// Native On-Screen Keyboard (`zwp_virtual_keyboard_v1`, created lazily on first request).
     keyboard: OnceCell<OnScreenKeyboard>,
     /// Visual frosted-glass Window Snap Zones overlay (`Super+Alt+S`, `neodesk snap`).
@@ -297,6 +300,7 @@ impl Shell {
     ///
     /// # Errors
     /// There is no display.
+    #[allow(clippy::too_many_lines)] // constructs resident desktop surfaces once
     pub fn new(dirs: &XdgDirs, display: &gtk::gdk::Display) -> Result<Self, NoDisplay> {
         let cfg = Self::load_config(dirs);
         // Settings' thread next, off the main loop: its agents answer NetworkManager and BlueZ from the start, as
@@ -396,6 +400,7 @@ impl Shell {
             task_manager: OnceCell::new(),
             overview: OnceCell::new(),
             emoji: OnceCell::new(),
+            help_overlay: OnceCell::new(),
             keyboard: OnceCell::new(),
             snap,
             outputs,
@@ -660,6 +665,19 @@ impl Surfaces {
         self.emoji.get_or_init(|| EmojiPicker::new(&self.dirs))
     }
 
+    fn shortcuts_overlay(self: &Rc<Self>) -> &HelpOverlay {
+        self.help_overlay.get_or_init(|| {
+            let weak = Rc::downgrade(self);
+            HelpOverlay::new(&self.dirs, move || {
+                if let Some(surfaces) = weak.upgrade()
+                    && let Some(settings) = surfaces.settings()
+                {
+                    let _ = settings.toggle(Some("keyboard"), Box::new(|| {}));
+                }
+            })
+        })
+    }
+
     fn keyboard(&self) -> &OnScreenKeyboard {
         self.keyboard.get_or_init(|| {
             let reduced_motion = self.applied.borrow().appearance.animations != "full";
@@ -729,6 +747,7 @@ impl Surfaces {
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
         handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
+        handlers.insert(self.help_overlay_handler().0, self.help_overlay_handler().1);
         handlers.insert(self.keyboard_handler().0, self.keyboard_handler().1);
         handlers.insert(self.snap_handler().0, self.snap_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
@@ -828,6 +847,36 @@ impl Surfaces {
             |s| s.emoji().window().clone(),
         );
         ("emoji".to_owned(), handler)
+    }
+
+    fn help_overlay_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "shortcuts",
+            move |args| {
+                let overlay = surfaces.shortcuts_overlay();
+                let open = match text_arg(args, "action").as_str() {
+                    "open" => {
+                        overlay.open();
+                        true
+                    }
+                    "close" => {
+                        overlay.close();
+                        false
+                    }
+                    "" | "toggle" => overlay.toggle(),
+                    other => {
+                        return Err(format!(
+                            "shortcuts: unknown action {} (toggle, open, close)",
+                            neodesk_core::pyrepr::string(other)
+                        ));
+                    }
+                };
+                Ok(json!({"open": open}))
+            },
+            |s| s.help_overlay.get().map_or_else(gtk::Window::new, |h| h.window().clone()),
+        );
+        ("shortcuts".to_owned(), handler)
     }
 
     fn keyboard_handler(self: &Rc<Self>) -> (String, Handler) {

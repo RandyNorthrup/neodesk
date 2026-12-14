@@ -1,19 +1,11 @@
 # NeoDesk OS - Silent Arc Burst Eclipse Plymouth Boot & Shutdown Animation (NeoDesk Rose Gold)
 # Matches the approved NeoDesk Rose Gold Arc Burst Eclipse wallpaper pixel-for-pixel (#000000 OLED black)
 # for a zero-flicker, zero-text power-on -> boot -> login -> desktop and shutdown/reboot transition.
+# Dynamically re-centers and re-scales whenever display geometry changes mid-boot (e.g. simpledrm ->
+# native KMS HiDPI modeset or external monitor hotplug).
 
 Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
 Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
-
-screen_w = Window.GetWidth();
-screen_h = Window.GetHeight();
-cx = screen_w / 2;
-cy = (screen_h / 2) - (screen_h * 0.03);
-
-# Responsive scaling across 720p, 1080p, 1600p Retina, and 4K displays.
-ui_scale = screen_h / 960.0;
-if (ui_scale < 0.75) ui_scale = 0.75;
-if (ui_scale > 2.0) ui_scale = 2.0;
 
 halo_raw = Image("halo.png");
 orb_raw = Image("orb.png");
@@ -23,48 +15,181 @@ fill_raw = Image("bar-fill.png");
 lock_raw = Image("lock-box.png");
 bullet_raw = Image("bullet.png");
 
-halo_img = halo_raw.Scale(halo_raw.GetWidth() * ui_scale, halo_raw.GetHeight() * ui_scale);
-orb_img = orb_raw.Scale(orb_raw.GetWidth() * ui_scale, orb_raw.GetHeight() * ui_scale);
-ring_img = ring_raw.Scale(ring_raw.GetWidth() * ui_scale, ring_raw.GetHeight() * ui_scale);
-track_img = track_raw.Scale(track_raw.GetWidth() * ui_scale, track_raw.GetHeight() * ui_scale);
-fill_img = fill_raw.Scale(fill_raw.GetWidth() * ui_scale, fill_raw.GetHeight() * ui_scale);
-lock_img = lock_raw.Scale(lock_raw.GetWidth() * ui_scale, lock_raw.GetHeight() * ui_scale);
-bullet_img = bullet_raw.Scale(bullet_raw.GetWidth() * ui_scale, bullet_raw.GetHeight() * ui_scale);
-
 mode = Plymouth.GetMode();
 is_closing = (mode == "shutdown" || mode == "reboot");
 
-halo_sprite = Sprite(halo_img);
-halo_sprite.SetX(cx - (halo_img.GetWidth() / 2));
-halo_sprite.SetY(cy - (halo_img.GetHeight() / 2));
+halo_sprite = Sprite();
 halo_sprite.SetZ(1);
-
-orb_sprite = Sprite(orb_img);
-orb_sprite.SetX(cx - (orb_img.GetWidth() / 2));
-orb_sprite.SetY(cy - (orb_img.GetHeight() / 2));
+orb_sprite = Sprite();
 orb_sprite.SetZ(2);
-
-ring_sprite = Sprite(ring_img);
-ring_sprite.SetX(cx - (ring_img.GetWidth() / 2));
-ring_sprite.SetY(cy - (ring_img.GetHeight() / 2));
+ring_sprite = Sprite();
 ring_sprite.SetZ(3);
-
-bar_w = track_img.GetWidth();
-bar_x = cx - (bar_w / 2);
-bar_y = cy + (orb_img.GetHeight() * 0.62);
-
-track_sprite = Sprite(track_img);
-track_sprite.SetX(bar_x);
-track_sprite.SetY(bar_y);
+track_sprite = Sprite();
 track_sprite.SetZ(4);
-
-fill_w = fill_img.GetWidth();
-fill_sprite = Sprite(fill_img);
-fill_sprite.SetX(bar_x);
-fill_sprite.SetY(bar_y);
+fill_sprite = Sprite();
 fill_sprite.SetZ(5);
+lock_sprite = Sprite();
+lock_sprite.SetZ(6);
+lock_sprite.SetOpacity(0);
+prompt_sprite = Sprite();
+prompt_sprite.SetZ(7);
+prompt_sprite.SetOpacity(0);
+
+max_bullets = 24;
+for (i = 0; i < max_bullets; i++) {
+    bullet_sprites[i] = Sprite();
+    bullet_sprites[i].SetZ(8);
+    bullet_sprites[i].SetOpacity(0);
+}
+
+last_wx = -1;
+last_wy = -1;
+last_ww = -1;
+last_wh = -1;
+
+cx = 0;
+cy = 0;
+ui_scale = 1.0;
+bar_w = 220;
+bar_x = 0;
+bar_y = 0;
+fill_w = 76;
+lock_img = lock_raw;
+bullet_img = bullet_raw;
 
 tick = 0;
+in_password_mode = 0;
+last_bullet_count = 0;
+
+fun scaled_dim(raw_v, s) {
+    v = Math.Int(raw_v * s + 0.5);
+    if (v < 1) v = 1;
+    return v;
+}
+
+fun layout_password(bullet_count) {
+    last_bullet_count = bullet_count;
+    lock_sprite.SetOpacity(1);
+
+    font_pt = Math.Int(12 * ui_scale + 0.5);
+    if (font_pt < 10) font_pt = 10;
+    if (font_pt > 26) font_pt = 26;
+    label = Image.Text("Enter Disk Password or Recovery Key", 0.878, 0.749, 0.722, 0.92, "Sans " + font_pt);
+    prompt_sprite.SetImage(label);
+    prompt_sprite.SetX(cx - (label.GetWidth() / 2));
+    prompt_sprite.SetY(bar_y + lock_img.GetHeight() + Math.Int(2 * ui_scale + 0.5));
+    prompt_sprite.SetOpacity(1);
+
+    shown = bullet_count;
+    if (shown > max_bullets) shown = max_bullets;
+    gap = bullet_img.GetWidth() + (5 * ui_scale);
+    total_w = shown * gap - (5 * ui_scale);
+    if (total_w < 0) total_w = 0;
+    start_x = cx - (total_w / 2);
+    lock_top = bar_y - Math.Int(12 * ui_scale + 0.5);
+    dot_y = lock_top + ((lock_img.GetHeight() - bullet_img.GetHeight()) / 2);
+
+    for (i = 0; i < max_bullets; i++) {
+        if (i < shown) {
+            bullet_sprites[i].SetX(start_x + i * gap);
+            bullet_sprites[i].SetY(dot_y);
+            bullet_sprites[i].SetOpacity(1);
+        } else {
+            bullet_sprites[i].SetOpacity(0);
+        }
+    }
+}
+
+fun bar_fill_x() {
+    if (is_closing) {
+        pos = 0.5 + 0.5 * Math.Cos(tick * 0.065);
+    } else {
+        pos = 0.5 - 0.5 * Math.Cos(tick * 0.055);
+    }
+    return bar_x + (bar_w - fill_w) * pos;
+}
+
+fun relayout_if_needed() {
+    ww = Window.GetWidth();
+    wh = Window.GetHeight();
+    if (ww <= 0 || wh <= 0) {
+        return;
+    }
+    wx = Window.GetX();
+    wy = Window.GetY();
+    if (wx == last_wx && wy == last_wy && ww == last_ww && wh == last_wh) {
+        return;
+    }
+
+    last_wx = wx;
+    last_wy = wy;
+    last_ww = ww;
+    last_wh = wh;
+
+    Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+    Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+    cx = wx + (ww / 2);
+    cy = wy + (wh / 2) - (wh * 0.03);
+
+    # Responsive scaling bounded by both height and width so simpledrm -> native KMS HiDPI
+    # modesets, ultrawide monitors, portrait displays, and dual-monitor hotplugs stay crisp,
+    # proportional, and dead-center without clipping or jumping.
+    scale_h = wh / 960.0;
+    scale_w = ww / 1440.0;
+    ui_scale = scale_h;
+    if (scale_w < ui_scale) ui_scale = scale_w;
+    if (ui_scale < 0.55) ui_scale = 0.55;
+    if (ui_scale > 2.5) ui_scale = 2.5;
+
+    halo_img = halo_raw.Scale(scaled_dim(halo_raw.GetWidth(), ui_scale), scaled_dim(halo_raw.GetHeight(), ui_scale));
+    orb_img = orb_raw.Scale(scaled_dim(orb_raw.GetWidth(), ui_scale), scaled_dim(orb_raw.GetHeight(), ui_scale));
+    ring_img = ring_raw.Scale(scaled_dim(ring_raw.GetWidth(), ui_scale), scaled_dim(ring_raw.GetHeight(), ui_scale));
+    track_img = track_raw.Scale(scaled_dim(track_raw.GetWidth(), ui_scale), scaled_dim(track_raw.GetHeight(), ui_scale));
+    fill_img = fill_raw.Scale(scaled_dim(fill_raw.GetWidth(), ui_scale), scaled_dim(fill_raw.GetHeight(), ui_scale));
+    lock_img = lock_raw.Scale(scaled_dim(lock_raw.GetWidth(), ui_scale), scaled_dim(lock_raw.GetHeight(), ui_scale));
+    bullet_img = bullet_raw.Scale(scaled_dim(bullet_raw.GetWidth(), ui_scale), scaled_dim(bullet_raw.GetHeight(), ui_scale));
+
+    halo_sprite.SetImage(halo_img);
+    halo_sprite.SetX(cx - (halo_img.GetWidth() / 2));
+    halo_sprite.SetY(cy - (halo_img.GetHeight() / 2));
+
+    orb_sprite.SetImage(orb_img);
+    orb_sprite.SetX(cx - (orb_img.GetWidth() / 2));
+    orb_sprite.SetY(cy - (orb_img.GetHeight() / 2));
+
+    ring_sprite.SetImage(ring_img);
+    ring_sprite.SetX(cx - (ring_img.GetWidth() / 2));
+    ring_sprite.SetY(cy - (ring_img.GetHeight() / 2));
+
+    bar_w = track_img.GetWidth();
+    bar_x = cx - (bar_w / 2);
+    bar_y = cy + (orb_img.GetHeight() * 0.62);
+
+    track_sprite.SetImage(track_img);
+    track_sprite.SetX(bar_x);
+    track_sprite.SetY(bar_y);
+
+    fill_w = fill_img.GetWidth();
+    fill_sprite.SetImage(fill_img);
+    fill_sprite.SetX(bar_fill_x());
+    fill_sprite.SetY(bar_y);
+
+    lock_sprite.SetImage(lock_img);
+    lock_sprite.SetX(cx - (lock_img.GetWidth() / 2));
+    lock_sprite.SetY(bar_y - Math.Int(12 * ui_scale + 0.5));
+
+    for (i = 0; i < max_bullets; i++) {
+        bullet_sprites[i].SetImage(bullet_img);
+    }
+
+    if (in_password_mode == 1) {
+        layout_password(last_bullet_count);
+    }
+}
+
+relayout_if_needed();
+
 if (is_closing) {
     # On shutdown/reboot appear immediately so fast NVMe power-off never flashes black.
     fade = 1.0;
@@ -81,9 +206,9 @@ if (is_closing) {
     track_sprite.SetOpacity(0.25);
     fill_sprite.SetOpacity(0.25);
 }
-in_password_mode = 0;
 
 fun refresh_callback() {
+    relayout_if_needed();
     tick++;
     if (fade < 1.0) {
         fade = fade + 0.08;
@@ -100,18 +225,17 @@ fun refresh_callback() {
     if (in_password_mode == 0) {
         track_sprite.SetOpacity(fade);
         fill_sprite.SetOpacity(fade);
-        if (is_closing) {
-            pos = 0.5 + 0.5 * Math.Cos(tick * 0.065);
-        } else {
-            pos = 0.5 - 0.5 * Math.Cos(tick * 0.055);
-        }
-        fill_sprite.SetX(bar_x + (bar_w - fill_w) * pos);
+        fill_sprite.SetX(bar_fill_x());
     } else {
         track_sprite.SetOpacity(0);
         fill_sprite.SetOpacity(0);
     }
 }
 Plymouth.SetRefreshFunction(refresh_callback);
+
+if (Plymouth.SetDisplayHotplugFunction) {
+    Plymouth.SetDisplayHotplugFunction(relayout_if_needed);
+}
 
 # Silence all kernel / systemd boot and shutdown text messages completely.
 fun silent_message_callback(text) {
@@ -129,50 +253,10 @@ fun quit_callback() {
 }
 Plymouth.SetQuitFunction(quit_callback);
 
-# Clean frosted-glass unlock prompt for LUKS2 encrypted disks (zero console text).
-lock_sprite = Sprite(lock_img);
-lock_sprite.SetX(cx - (lock_img.GetWidth() / 2));
-lock_sprite.SetY(bar_y - 12);
-lock_sprite.SetZ(6);
-lock_sprite.SetOpacity(0);
-
-prompt_sprite = Sprite();
-prompt_sprite.SetZ(7);
-prompt_sprite.SetOpacity(0);
-
-max_bullets = 24;
-for (i = 0; i < max_bullets; i++) {
-    bullet_sprites[i] = Sprite(bullet_img);
-    bullet_sprites[i].SetZ(8);
-    bullet_sprites[i].SetOpacity(0);
-}
-
 fun password_callback(prompt_text, bullet_count) {
     in_password_mode = 1;
-    lock_sprite.SetOpacity(1);
-
-    label = Image.Text("Enter Disk Password or Recovery Key", 0.878, 0.749, 0.722, 0.92, "Sans 12");
-    prompt_sprite.SetImage(label);
-    prompt_sprite.SetX(cx - (label.GetWidth() / 2));
-    prompt_sprite.SetY(bar_y + lock_img.GetHeight() + 2);
-    prompt_sprite.SetOpacity(1);
-
-    shown = bullet_count;
-    if (shown > max_bullets) shown = max_bullets;
-    gap = bullet_img.GetWidth() + (5 * ui_scale);
-    total_w = shown * gap - (5 * ui_scale);
-    start_x = cx - (total_w / 2);
-    dot_y = (bar_y - 12) + ((lock_img.GetHeight() - bullet_img.GetHeight()) / 2);
-
-    for (i = 0; i < max_bullets; i++) {
-        if (i < shown) {
-            bullet_sprites[i].SetX(start_x + i * gap);
-            bullet_sprites[i].SetY(dot_y);
-            bullet_sprites[i].SetOpacity(1);
-        } else {
-            bullet_sprites[i].SetOpacity(0);
-        }
-    }
+    relayout_if_needed();
+    layout_password(bullet_count);
 }
 Plymouth.SetDisplayPasswordFunction(password_callback);
 

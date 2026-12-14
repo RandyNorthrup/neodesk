@@ -1,0 +1,235 @@
+# NeoDesk OS — World-Class Universal Plug-and-Play Hardware & Edge-Device Udev Rules
+# Installed to /usr/lib/udev/rules.d/70-neodesk-hardware.rules
+#
+# Grants active local desktop session users (`TAG+="uaccess"`) zero-config non-root access across
+# every mainstream and edge device class:
+#  1. Gaming consoles, controllers, fightsticks, HOTAS, racing wheels, flash carts & Switch RCM
+#  2. Smart glasses, XR / AR spatial displays & VR headsets (IMU hidraw + USB control + ADB/MTP)
+#  3. Stream Deck, Loupedeck, GoXLR, broadcast mixers, MIDI, DJ & studio audio interfaces
+#  4. Security keys (FIDO2/WebAuthn/U2F), PIV/OpenPGP smartcards & hardware crypto wallets
+#  5. Microcontrollers, JTAG/SWD debug probes, USB-serial, logic analyzers & CAN bus adapters
+#  6. RF / SDR / NFC / RFID / hardware security research & hacking tools (Flipper, HackRF, RTL-SDR,
+#     Proxmark3, Chameleon, Ubertooth, Yard Stick One, GreatFET, Hak5, LimeSDR, BladeRF, USRP, Bus Pirate)
+#  7. Smart home & IoT coordinators (Zigbee, Z-Wave, Thread/Matter RCP, RS-485/Modbus/KNX)
+#  8. Drawing tablets, touchscreens, 3D mice, programmable QMK/VIA/VIAL/ZMK/Wooting keyboards & RGB HID
+#  9. Cameras, capture cards, depth/IR sensors, DDC/CI monitors & display colorimeters
+# 10. USB/Bluetooth/network edge devices (preventing ModemManager from hijacking serial/Zigbee/Flipper/SDR)
+
+# ============================================================================
+# 1. Gaming Consoles, Controllers, Wheels, HOTAS & Accessories
+# ============================================================================
+# Sony (DualShock 3/4, DualSense, DualSense Edge, PSVR, PlayStation Classic/Move)
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:*", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="054c", TAG+="uaccess"
+
+# Microsoft (Xbox 360, Xbox One, Xbox Series X|S, Adaptive Controller, Wireless Adapter)
+KERNEL=="hidraw*", ATTRS{idVendor}=="045e", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*045E:*", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", TAG+="uaccess"
+
+# Nintendo (Switch Pro, Joy-Con L/R, GameCube USB Adapter, N64/SNES/NES Online, Switch USB/MTP)
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:*", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="057e", TAG+="uaccess"
+# NVIDIA Tegra RCM (Nintendo Switch recovery / homebrew USB)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0955", ATTRS{idProduct}=="7321", TAG+="uaccess"
+
+# Valve (Steam Controller, Steam Deck, Index, Watchman Dongles)
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", TAG+="uaccess"
+
+# Third-party controllers, fightsticks, wheels & HOTAS:
+# 8BitDo, Logitech, HORI, PowerA, Razer, SteelSeries, Thrustmaster, Mayflash, GameSir, Flydigi,
+# Gulikit, Fanatec, Moza, VKB, Virpil, Panic Playdate
+KERNEL=="hidraw*", ATTRS{idVendor}=="2dc8", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*2DC8:*", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="046d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0f0d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="20d6", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1532", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1038", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="044f", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0079", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3537", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3285", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0eb7", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="346e", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="231d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3344", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1331", TAG+="uaccess"
+
+# Generic joysticks, gamepads, uinput & uhid (Steam Input, Wine/Proton, RetroArch, Dolphin, Ryujinx)
+SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="uaccess"
+KERNEL=="uinput", MODE="0660", GROUP="input", TAG+="uaccess"
+KERNEL=="uhid", MODE="0660", GROUP="input", TAG+="uaccess"
+
+# ============================================================================
+# 2. Smart Glasses, XR / AR Spatial Displays & VR Headsets (IMU + USB + ADB)
+# ============================================================================
+# XREAL / Nreal (Air, Air 2, Air 2 Pro, Air 2 Ultra, One, Light, Beam)
+KERNEL=="hidraw*", ATTRS{idVendor}=="3318", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3318", TAG+="uaccess"
+# Rokid (Air, Max, Max 2, Station)
+KERNEL=="hidraw*", ATTRS{idVendor}=="04d2", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04d2", TAG+="uaccess"
+# VITURE (One, One Lite, Pro, XR)
+KERNEL=="hidraw*", ATTRS{idVendor}=="35ca", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="35ca", TAG+="uaccess"
+# RayNeo / TCL Nxtwear Air / S / Air 2
+KERNEL=="hidraw*", ATTRS{idVendor}=="1bbb", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1bbb", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="33d2", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="33d2", TAG+="uaccess"
+# Bigscreen Beyond, Meta/Oculus Quest & Rift, HTC Vive, Pico XR
+KERNEL=="hidraw*", ATTRS{idVendor}=="35bd", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="35bd", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2833", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2833", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0bb4", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bb4", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2d40", TAG+="uaccess"
+
+# ============================================================================
+# 3. Stream Deck, Broadcast Mixers, Studio Audio, DJ & MIDI Hardware
+# ============================================================================
+# Elgato (Stream Deck Original/Mini/XL/MK.2/Pedal/Plus/Neo, Cam Link, HD60/4K, Wave)
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
+# Loupedeck & Razer Stream Controller
+KERNEL=="hidraw*", ATTRS{idVendor}=="2ec2", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2ec2", TAG+="uaccess"
+# TC-Helicon GoXLR & GoXLR Mini (goxlr-utility / native mixer control)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1220", ATTRS{idProduct}=="8fe0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1220", ATTRS{idProduct}=="8fe4", TAG+="uaccess"
+# Pro Audio / DJ / MIDI interfaces (Focusrite, Behringer, PreSonus, Native Instruments, Pioneer DJ,
+# MOTU, RME, Universal Audio, Rode, Shure, Akai, Novation, Arturia, Ableton)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1235", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1397", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="194f", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="17cc", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2b73", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="07fd", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2a39", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2b5a", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="19f7", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="14ed", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="09e8", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1c75", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2982", TAG+="uaccess"
+
+# ============================================================================
+# 4. Security Keys (FIDO2/WebAuthn/U2F), Smartcards & Hardware Wallets
+# ============================================================================
+# YubiKey, SoloKey, Nitrokey, Google Titan, Feitian, OnlyKey, TrustKey, Token2, Ledger, Trezor, Coldcard
+KERNEL=="hidraw*", ATTRS{idVendor}=="1050", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1050", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="20a0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="20a0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="a2ca", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1209", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="18d1", ATTRS{idProduct}=="5026", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="096e", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="60fc", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2c97", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2c97", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="534c", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="534c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="53c1", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="d13e", TAG+="uaccess"
+
+# ============================================================================
+# 5. Microcontrollers, Debug Probes, USB-Serial, Logic Analyzers & CAN Bus
+# ============================================================================
+# All USB-Serial & CDC-ACM ports (Arduino, ESP32, Pico, Zigbee, Flipper, consoles, network switches)
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", TAG+="uaccess"
+# FTDI, Silicon Labs CP210x, QinHeng CH340/CH341/WCH-Link, Prolific PL2303
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0403", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="10c4", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="067b", TAG+="uaccess"
+# Arduino, Espressif ESP32-S2/S3/C3/C6/H2, Raspberry Pi Pico/RP2040/RP2350, Adafruit, SparkFun, PJRC Teensy
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2341", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="239a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1b4f", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="16c0", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# STMicroelectronics (ST-Link / STM32 DFU / Flipper Zero), Segger J-Link, ARM CMSIS-DAP, Black Magic Probe,
+# Nordic Semiconductor, Microchip/Atmel, Texas Instruments, Saleae & Sigrok/fx2lafw logic analyzers, USB-CAN
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1366", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0d28", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1915", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="03eb", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0451", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="21a9", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0925", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="606f", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0c72", TAG+="uaccess"
+
+# ============================================================================
+# 6. Hacking, Security Research, RF / SDR & NFC / RFID Hardware
+# ============================================================================
+# RTL-SDR (RTL2832U / Blog V3/V4 / Nooelec)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2832", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", TAG+="uaccess"
+# Airspy, SDRplay, LimeSDR, BladeRF, Ettus USRP, PlutoSDR
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1df7", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2cf0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2500", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0456", ATTRS{idProduct}=="b673", TAG+="uaccess"
+# Proxmark3 (Iceman/RDV4), Chameleon Ultra/Tiny, Hak5 (Pineapple/Ducky/Bunny/Squirrel/OMG)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2d2d", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="6868", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2b3e", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# ChipWhisperer / NewAE, Crazyradio PA, ACS ACR122U / NFC readers
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2b3a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="072f", TAG+="uaccess"
+
+# ============================================================================
+# 7. Smart Home & IoT Coordinators (Zigbee, Z-Wave, Thread/Matter RCP)
+# ============================================================================
+# Dresden Elektronik ConBee II/III / RaspBee, Sigma Designs Z-Wave (Aeotec/Zooz),
+# Nabu Casa Home Assistant SkyConnect / Connect ZBT-1
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1cf1", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0658", ATTRS{idProduct}=="0200", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ENV{ID_MM_DEVICE_IGNORE}="1"
+
+# ============================================================================
+# 8. Drawing Tablets, Touch/HID, 3D Mice & Programmable Keyboards
+# ============================================================================
+# Wacom, Huion, XP-Pen, Gaomon, UGEE, 3Dconnexion SpaceMouse
+KERNEL=="hidraw*", ATTRS{idVendor}=="056a", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="256c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="28bd", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="256f", TAG+="uaccess"
+# Programmable QMK / VIA / VIAL / ZMK / Keychron / Wooting / Corsair / Glorious / NuPhy keyboards & mice
+KERNEL=="hidraw*", ATTRS{idVendor}=="3434", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="feed", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="31e3", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="320f", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="19f5", TAG+="uaccess"
+
+# ============================================================================
+# 9. Display Tech (DDC/CI, Colorimeters), Cameras, Capture & Media Devices
+# ============================================================================
+# DDC/CI external monitor brightness & input switching (ddcutil)
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", TAG+="uaccess"
+# Display colorimeters (X-Rite / Calibrite, Datacolor Spyder, ColorHug)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0765", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="085c", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="273f", TAG+="uaccess"
+# Depth/IR cameras (Intel RealSense) & HDMI/SDI capture (Blackmagic, AverMedia, Magewell)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b*", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1edb", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="07ca", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2935", TAG+="uaccess"
+# Standard V4L2 webcams, capture cards, media controllers, ALSA/MIDI sound
+SUBSYSTEM=="video4linux", TAG+="uaccess"
+SUBSYSTEM=="media", TAG+="uaccess"
+SUBSYSTEM=="sound", TAG+="uaccess"

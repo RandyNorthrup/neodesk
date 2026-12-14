@@ -12,7 +12,7 @@ use neodesk_core::pyrepr::{self, strip};
 use neodesk_core::theme::{apply, model, model::Theme};
 
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{choice, items, slider, text, toggle};
+use crate::settings::controls::build::{choice, items, slider, toggle};
 use crate::settings::controls::{
     Options, PageSpec, Res, Section, SettingError, always, fmt_g, get, options, round_to, set,
 };
@@ -48,6 +48,28 @@ pub const NOTHING: (&str, &str) = ("", "—");
 pub type Restyle = Rc<dyn Fn(Theme, AppearanceConfig)>;
 /// Themes the other programs: the new theme, and the theme whose colours their files have now.
 pub type ApplyTheme = Rc<dyn Fn(Theme, Theme)>;
+
+/// Popular installed UI fonts offered in the Appearance > Interface font dropdown.
+const UI_FONTS: [&str; 9] = [
+    "Adwaita Sans 11",
+    "Inter 11",
+    "Cantarell 11",
+    "Noto Sans 11",
+    "DejaVu Sans 11",
+    "Ubuntu 11",
+    "IBM Plex Sans 11",
+    "Roboto 11",
+    "Sans 11",
+];
+
+fn font_options(current: &str) -> Options {
+    let mut opts: Options = UI_FONTS.iter().map(|f| ((*f).to_owned(), (*f).to_owned())).collect();
+    let cur = strip(current);
+    if !cur.is_empty() && !opts.iter().any(|(v, _)| v == cur) {
+        opts.insert(0, (cur.to_owned(), cur.to_owned()));
+    }
+    opts
+}
 
 /// A program's label (the program itself when it has none).
 #[must_use]
@@ -381,12 +403,15 @@ impl Appearance {
             Section::new(
                 "Text",
                 vec![
-                    text(
+                    choice(
                         "Interface font",
+                        {
+                            let p = Rc::clone(self);
+                            get(move || Ok(font_options(&p.interface.get("font-name").unwrap_or_default())))
+                        },
                         page(|p| p.interface.get("font-name")),
                         setter(Self::set_font),
-                        "Sans 11",
-                        "Font family and size, e.g. Inter 11",
+                        "System UI font family and size",
                     ),
                     choice(
                         "Text size",

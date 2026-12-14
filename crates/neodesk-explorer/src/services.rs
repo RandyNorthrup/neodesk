@@ -596,8 +596,8 @@ fn sections_of(cfg: &config::ExplorerConfig) -> (Vec<&'static str>, Vec<&'static
     (pick(expanded), pick(shown))
 }
 
-/// Windows' Quick access defaults (FIRST-01): Desktop, Downloads, Documents, Pictures, Music and Videos, each the
-/// user's folder (`user-dirs.dirs`) or the home's folder of that name.
+/// NeoDesk Quick access defaults (FIRST-01): Desktop, Downloads, Documents, Pictures, Music, Videos, and Saved Games,
+/// each resolved from the user's XDG `user-dirs.dirs` or standard home directory.
 const DEFAULT_PINS: [(glib::UserDirectory, &str); 6] = [
     (glib::UserDirectory::Desktop, "Desktop"),
     (glib::UserDirectory::Downloads, "Downloads"),
@@ -607,15 +607,21 @@ const DEFAULT_PINS: [(glib::UserDirectory, &str); 6] = [
     (glib::UserDirectory::Videos, "Videos"),
 ];
 
-/// `pins`, with the default folders pinned on File Explorer's first run.
+/// Ensure standard user directories exist and pin them into File Explorer's Quick access / Pinned section.
 fn first_run(pins: Pins) -> Pins {
     let home = glib::home_dir();
-    let folders: Vec<PathBuf> = DEFAULT_PINS
+    neodesk_core::paths::ensure_standard_user_dirs(&home);
+    let mut folders: Vec<PathBuf> = DEFAULT_PINS
         .iter()
         .map(|(dir, name)| glib::user_special_dir(*dir).filter(|d| *d != home).unwrap_or_else(|| home.join(name)))
         .collect();
+    folders.push(home.join("Saved Games"));
     if let Err(err) = pins.pin_defaults_once(&folders) {
         glib::g_warning!("neodesk-explorer", "the default folders are not pinned: {err}");
+    }
+    // Upgrade existing installs whose first run happened before all standard folders (including Saved Games) existed.
+    if let Err(err) = pins.pin_defaults_for_version("first-run-done-v2", &folders) {
+        glib::g_warning!("neodesk-explorer", "standard folders upgrade pin failed: {err}");
     }
     pins
 }

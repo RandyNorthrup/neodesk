@@ -612,12 +612,12 @@ impl Sidebar {
                 let name = pin.label.clone().unwrap_or_else(|| {
                     file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
                 });
-                let icon = icons::of_folder(&pin.uri);
+                let icon = icons::largest(&icons::of_folder(&pin.uri));
                 let tooltip = Some(file.parse_name().to_string());
                 children.push(Child { entry: Entry::Pinned(pin.uri), icon, name, tooltip });
             }
             if services.pins.recycle_bin_pinned() {
-                let icon = themed(&["user-trash", "user-trash-full"]);
+                let icon = icons::largest(&themed(&["user-trash", "user-trash-full"]));
                 let name = strings::RECYCLE_BIN.to_owned();
                 children.push(Child { entry: Entry::RecycleBin, icon, name, tooltip: None });
             }
@@ -630,11 +630,13 @@ impl Sidebar {
                 .map(|uri| {
                     let file = gio::File::for_uri(&uri);
                     let name = file.basename().map_or_else(|| uri.clone(), |b| b.to_string_lossy().into_owned());
-                    let icon = file
-                        .query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
-                        .ok()
-                        .and_then(|i| i.icon())
-                        .unwrap_or_else(|| themed(&["text-x-generic"]));
+                    let icon = icons::largest(
+                        &file
+                            .query_info("standard::icon", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
+                            .ok()
+                            .and_then(|i| i.icon())
+                            .unwrap_or_else(|| themed(&["text-x-generic"])),
+                    );
                     let tooltip = Some(file.parse_name().to_string());
                     Child { entry: Entry::Favorite(uri), icon, name, tooltip }
                 })
@@ -652,7 +654,7 @@ impl Sidebar {
                     names.push("drive-harddisk");
                     Child {
                         entry: Entry::Drive(index),
-                        icon: themed(&names),
+                        icon: icons::largest(&themed(&names)),
                         name: drive.display_name(),
                         tooltip: None,
                     }

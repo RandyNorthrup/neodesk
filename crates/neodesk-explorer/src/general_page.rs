@@ -166,7 +166,7 @@ fn page_box() -> (gtk::ScrolledWindow, gtk::Box) {
 
 /// The icon in its 56 by 56 bordered box.
 fn icon_box(icon: &gio::Icon) -> gtk::Box {
-    let image = gtk::Image::from_gicon(icon);
+    let image = gtk::Image::from_gicon(&icons::largest(icon));
     image.set_pixel_size(ICON);
     image.set_halign(gtk::Align::Center);
     image.set_valign(gtk::Align::Center);
@@ -734,6 +734,8 @@ mod tests {
             can_eject: false,
             icon_names: Vec::new(),
             device: Some(PathBuf::from("/dev/sdb1")),
+            fstype: Some("ext4".to_owned()),
+            block_size_bytes: None,
         }
     }
 

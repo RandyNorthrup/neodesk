@@ -114,6 +114,7 @@ struct Inner {
     tone: Cell<SkinTone>,
     displayed: RefCell<Vec<DisplayedGlyph>>,
     shown: Cell<bool>,
+    shown_target: RefCell<Option<layer::ActiveTarget>>,
 }
 
 /// Resident Emoji & Symbol Picker layer-shell overlay.
@@ -207,16 +208,19 @@ impl EmojiPicker {
                 tone: Cell::new(SkinTone::Default),
                 displayed: RefCell::new(Vec::new()),
                 shown: Cell::new(false),
+                shown_target: RefCell::new(None),
             }),
         };
         picker.connect(&cat_buttons, &tone_buttons);
         picker
     }
 
-    /// Toggle visibility of the Emoji & Symbol Picker, returning the new open state.
+    /// Toggle visibility of the Emoji & Symbol Picker (relocating onto the active monitor/workspace if open elsewhere).
     #[must_use]
     pub fn toggle(&self) -> bool {
-        if self.inner.shown.get() {
+        if self.inner.shown.get()
+            && !layer::should_relocate(self.inner.shown_target.borrow().as_ref(), &layer::active_target())
+        {
             self.hide();
             false
         } else {
@@ -229,6 +233,7 @@ impl EmojiPicker {
     pub fn open(&self) {
         self.inner.search.set_text("");
         self.populate();
+        layer::place_on_active_target(&self.inner.window, &mut self.inner.shown_target.borrow_mut());
         self.inner.shown.set(true);
         self.inner.window.set_visible(true);
         self.inner.window.present();
@@ -237,6 +242,7 @@ impl EmojiPicker {
 
     /// Hide the picker.
     pub fn hide(&self) {
+        *self.inner.shown_target.borrow_mut() = None;
         self.inner.shown.set(false);
         self.inner.window.set_visible(false);
     }

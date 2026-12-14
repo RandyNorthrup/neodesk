@@ -1,23 +1,38 @@
 wallpaper — Wallpaper (preferences-desktop-wallpaper-symbolic)
 BASIC
- Desktop
-  Choice 'Show'
-    · 'image': An image
-    · 'colour': A colour
-  Text 'Image' placeholder='~/Pictures/wallpaper.png'
-  Text 'Colour' placeholder='#0d0809'
-  Choice 'Fit'
+ Wallpaper & Live Gallery
+  Gallery 'Choose wallpaper' — Select any 4K built-in wallpaper, static photo, looping video (MP4/WebM/MKV/GIF), or Wallpaper Engine / Lively package
+ Display
+  Choice 'Show' — Switch between wallpaper media and a pure static colour backdrop
+    · 'image': Image or live wallpaper
+    · 'colour': Solid colour
+  Choice 'Fit' — How static images and live videos scale to your display
     · 'fill': Fill the screen
     · 'fit': Fit inside
     · 'centre': Centre
     · 'stretch': Stretch
+  Text 'Custom path' — Direct file or Wallpaper Engine / Lively folder path placeholder='~/Pictures/Wallpapers/loop.mp4 (empty: match active theme)'
+  Text 'Backdrop colour' — Used in Solid colour mode and behind letterboxed wallpapers placeholder='#0d0809'
+ Live wallpaper playback
+  Toggle 'Play live wallpaper' — Pause or resume animated video, GIF, Wallpaper Engine, and Lively wallpapers
+  Toggle 'Mute live wallpaper audio' — Keep desktop videos silent by default
+  Slider 'Live wallpaper volume' — Ambient volume when live wallpaper audio is unmuted [0..100 step 5 %]
+  Toggle 'Pause during games & fullscreen' — Freeze live wallpaper at 0% CPU/GPU whenever Game Mode or a fullscreen window is active
+  Toggle 'Pause on battery power' — Automatically pause live video decoding while unplugged to maximize battery life
 ADVANCED
  Monitors
-  Items 'Per-monitor images' add='Add…' reorderable=False
-  Text 'Add a monitor image' placeholder='HDMI-A-1=~/Pictures/wide.png'
+  Items 'Per-monitor wallpapers' — Assign different static or live wallpapers to individual displays add='Add…' reorderable=False
+  Text 'Add a monitor wallpaper' — Format: OUTPUT=path (supports images, videos, GIFs, and live packages) placeholder='DP-5=~/Pictures/Wallpapers/loop.mp4'
  Slideshow
   Text 'Slideshow folder' — Empty turns the slideshow off placeholder='~/Pictures/Wallpapers'
-  Slider 'Change every' [1..240 step 1 min]
+  Choice 'Change every' — How often to advance to the next wallpaper in the slideshow folder
+    · '1': Every minute
+    · '5': Every 5 minutes
+    · '15': Every 15 minutes
+    · '30': Every 30 minutes
+    · '60': Every hour
+    · '360': Every 6 hours
+    · '1440': Once a day
  Lock and login
   Text 'Lock screen image' placeholder='~/Pictures/lock.png'
   Action 'Use the lock screen image at login' — Copies it into the login screen theme; asks for the administrator password destructive=False

@@ -25,12 +25,12 @@ use neodesk_core::compositor::neodesk::WireMode;
 use neodesk_core::shortcuts::Modifiers;
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
-use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use smithay::backend::drm::compositor::FrameFlags;
+use smithay::backend::allocator::{Format, Fourcc, Modifier};
+use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
-use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode};
+use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode};
 use smithay::backend::egl::context::ContextPriority;
 use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
@@ -44,6 +44,10 @@ use smithay::backend::renderer::{Color32F, ImportDma, Offscreen};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
 use smithay::backend::udev::{self, UdevBackend, UdevEvent};
+use smithay::desktop::utils::{
+    OutputPresentationFeedback, surface_presentation_feedback_flags_from_states,
+    take_presentation_feedback_surface_tree,
+};
 use smithay::desktop::{Window, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
@@ -53,9 +57,11 @@ use smithay::reexports::drm::control::connector::{self, Interface, State as Conn
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
 use smithay::reexports::input::{AccelProfile, Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::{Display, Resource};
-use smithay::utils::{DeviceFd, Physical, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Clock, DeviceFd, Monotonic, Physical, Rectangle, Scale, Size, Transform};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
 
@@ -626,6 +632,7 @@ fn find_drm_mode(modes: &[DrmMode], wanted: WireMode) -> Option<DrmMode> {
 /// Light `conn_handle` on `crtc_handle`, trying any saved mode from `monitors.json` first and then the connector's
 /// best modes (EDID preferred, largest, fastest). The output is advertised to clients only once a modeset succeeds.
 /// Returns whether one did.
+#[allow(clippy::too_many_lines)] // DRM connector mode selection, disabled-output registration, and CRTC bring-up
 fn light_connector(
     gpu: &mut GpuDevice,
     renderer: &mut DrmRenderer<'_>,
@@ -724,6 +731,9 @@ fn light_connector(
                         output,
                         drm_output,
                         waiting_vblank: false,
+                        vblank_submitted_at: None,
+                        vblank_timeouts: 0,
+                        pending_presentation: None,
                         pending_redraw: true,
                         failed_frames: 0,
                         vrr_desired: None,
@@ -871,6 +881,36 @@ pub fn connector_name(interface: Interface, interface_id: u32) -> String {
     format!("{}-{interface_id}", interface.as_str())
 }
 
+/// Disambiguate `base` across multiple DRM devices (for example, triple-output `DisplayLink` docks expose
+/// separate `evdi.0`/`evdi.1`/`evdi.2` cards that each report `DVI-I-1`), keeping `base` unchanged whenever
+/// no other GPU already claims it.
+#[must_use]
+pub fn disambiguate_connector_name<S: std::hash::BuildHasher>(
+    base: &str,
+    used_by_other_gpus: &HashSet<String, S>,
+) -> String {
+    if !used_by_other_gpus.contains(base) {
+        return base.to_owned();
+    }
+    if let Some((prefix, num_str)) = base.rsplit_once('-')
+        && let Ok(start) = num_str.parse::<u32>()
+    {
+        for n in (start.saturating_add(1))..128 {
+            let candidate = format!("{prefix}-{n}");
+            if !used_by_other_gpus.contains(&candidate) {
+                return candidate;
+            }
+        }
+    }
+    for n in 2..128u32 {
+        let candidate = format!("{base}-{n}");
+        if !used_by_other_gpus.contains(&candidate) {
+            return candidate;
+        }
+    }
+    base.to_owned()
+}
+
 /// Check if a key press corresponds to a bare-metal VT switch (`Ctrl+Alt+F1..F12` or `XF86Switch_VT_1..12`).
 #[must_use]
 pub fn parse_vt_switch_keysym(modifiers: Modifiers, keysym_name: &str) -> Option<i32> {
@@ -887,6 +927,82 @@ pub fn parse_vt_switch_keysym(modifiers: Modifiers, keysym_name: &str) -> Option
     None
 }
 
+/// Collect `wp_presentation` feedback callbacks from every surface belonging to `output` right before `queue_frame`.
+fn collect_output_presentation_feedback(
+    state: &NeoDeskComp,
+    output: &Output,
+    render_states: &smithay::backend::renderer::element::RenderElementStates,
+) -> OutputPresentationFeedback {
+    let mut feedback = OutputPresentationFeedback::new(output);
+    let (render_output, _, _) = state.render_target_for_output(output);
+    if render_output != *output {
+        return feedback;
+    }
+    let out_clone = output.clone();
+    if state.is_locked() {
+        if let Some(ls) = state.lock_surfaces.get(&output.name()) {
+            take_presentation_feedback_surface_tree(
+                ls.wl_surface(),
+                &mut feedback,
+                |_, _| Some(out_clone.clone()),
+                |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+            );
+        }
+        return feedback;
+    }
+    for window in state.space.elements() {
+        if state.window_belongs_to_output(window, output) {
+            window.take_presentation_feedback(
+                &mut feedback,
+                |_, _| Some(out_clone.clone()),
+                |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+            );
+        }
+    }
+    let layer_map = layer_map_for_output(output);
+    for layer in layer_map.layers() {
+        layer.take_presentation_feedback(
+            &mut feedback,
+            |_, _| Some(out_clone.clone()),
+            |surface, _| surface_presentation_feedback_flags_from_states(surface, render_states),
+        );
+    }
+    feedback
+}
+
+/// Deliver collected `wp_presentation` feedback when the kernel's `VBlank` page-flip event completes.
+fn deliver_presentation_feedback(
+    mut feedback: OutputPresentationFeedback,
+    output: &Output,
+    metadata: Option<DrmEventMetadata>,
+    vrr_active: bool,
+) {
+    let refresh = if vrr_active {
+        Refresh::Unknown
+    } else {
+        output
+            .current_mode()
+            .and_then(|m| u64::try_from(m.refresh).ok().filter(|&mhz| mhz > 0))
+            .map_or(Refresh::Unknown, |mhz| Refresh::fixed(std::time::Duration::from_nanos(1_000_000_000_000 / mhz)))
+    };
+    let (time, seq, flags) = match metadata {
+        Some(DrmEventMetadata { time: DrmEventTime::Monotonic(ts), sequence }) => (
+            smithay::utils::Time::<Monotonic>::from(ts),
+            u64::from(sequence),
+            wp_presentation_feedback::Kind::Vsync
+                | wp_presentation_feedback::Kind::HwClock
+                | wp_presentation_feedback::Kind::HwCompletion,
+        ),
+        Some(DrmEventMetadata { time: DrmEventTime::Realtime(_), sequence }) => (
+            Clock::<Monotonic>::new().now(),
+            u64::from(sequence),
+            wp_presentation_feedback::Kind::Vsync | wp_presentation_feedback::Kind::HwCompletion,
+        ),
+        None => (Clock::<Monotonic>::new().now(), 0, wp_presentation_feedback::Kind::Vsync),
+    };
+    feedback.presented(time, refresh, seq, flags);
+}
+
 /// Per-CRTC live scanout surface attached to a physical DRM connector and Smithay [`Output`].
 struct ActiveCrtc {
     connector: connector::Handle,
@@ -894,6 +1010,12 @@ struct ActiveCrtc {
     output: Output,
     drm_output: ManagedDrmOutput,
     waiting_vblank: bool,
+    /// Monotonic instant when the in-flight page flip was queued (watchdog for USB/DisplayLink/DP-MST stalls).
+    vblank_submitted_at: Option<std::time::Instant>,
+    /// Consecutive `VBlank` watchdog recoveries; resets the CRTC if an output repeatedly drops kernel `VBlanks`.
+    vblank_timeouts: u32,
+    /// `wp_presentation` feedback callbacks collected for the currently queued frame, delivered on real `VBlank`.
+    pending_presentation: Option<OutputPresentationFeedback>,
     /// Whether new client/compositor damage arrived for this CRTC while it was waiting for `VBlank`.
     pending_redraw: bool,
     /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
@@ -902,12 +1024,20 @@ struct ActiveCrtc {
     vrr_desired: Option<bool>,
 }
 
+/// Maximum time to wait for a kernel page-flip `VBlank` event before recovering a stalled USB/DisplayLink/MST CRTC.
+const VBLANK_WATCHDOG: std::time::Duration = std::time::Duration::from_millis(250);
+/// Consecutive `VBlank` watchdog timeouts after which a wedged CRTC is torn down and relit cleanly.
+const VBLANK_TIMEOUTS_BEFORE_RESET: u32 = 6;
 /// Consecutive refused frames after which an output is torn down and lit again from scratch.
 const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
 
 /// One physical DRM GPU card managed by the bare-metal backend.
 struct GpuDevice {
     render_node: DrmNode,
+    /// True for display-only secondary DRM drivers (`DisplayLink` `evdi`, USB `udl`, etc.) that read
+    /// scanout framebuffers linearly on the CPU over cross-GPU PRIME: forces linear-only formats,
+    /// software-composited cursor (`FrameFlags::empty()`), and explicit GPU fence sync before flip.
+    display_only: bool,
     output_manager: DrmOutMgr,
     crtcs: HashMap<crtc::Handle, ActiveCrtc>,
     /// Connectors where every mode failed: not retried until they disconnect (or the session reactivates).
@@ -922,6 +1052,9 @@ struct GpuDevice {
 struct DrmRuntime {
     session: LibSeatSession,
     gpu_manager: GpuManager<GbmMultiBackend>,
+    /// Primary hardware render GPU (`renderD*` + its `GbmDevice` + DMA-BUF formats) used as fallback
+    /// renderer for display-only secondary DRM nodes (`DisplayLink` `evdi`, USB `udl`, docks, eGPUs).
+    primary_render: Option<(DrmNode, GbmDevice<DrmDeviceFd>, Vec<Format>)>,
     devices: HashMap<u64, GpuDevice>,
     caches: RenderCaches,
     keyboards: Vec<InputDevice>,
@@ -952,6 +1085,7 @@ impl DrmRuntime {
             dev.led_update(leds);
         }
     }
+    #[allow(clippy::too_many_lines)] // DRM/GBM/EGL primary + cross-GPU PRIME secondary setup + VBlank handler
     fn open_gpu(runtime: &Rc<RefCell<Self>>, dev_id: u64, path: &Path, state: &mut NeoDeskComp) -> Result<(), String> {
         let mut rt = runtime.borrow_mut();
         if rt.devices.contains_key(&dev_id) {
@@ -967,38 +1101,83 @@ impl DrmRuntime {
             DrmDevice::new(device_fd.clone(), true).map_err(|err| format!("DrmDevice {}: {err}", path.display()))?;
         let gbm = GbmDevice::new(device_fd).map_err(|err| format!("GbmDevice {}: {err}", path.display()))?;
 
-        let render_node =
-            node.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok).unwrap_or(node);
-        rt.gpu_manager
-            .as_mut()
-            .add_node(render_node, gbm.clone())
-            .map_err(|err| format!("EGL add_node {}: {err}", path.display()))?;
+        let own_render_node = node.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok);
+        let own_egl_ok = own_render_node
+            .and_then(|rn| rt.gpu_manager.as_mut().add_node(rn, gbm.clone()).ok().map(|()| rn))
+            .or_else(|| {
+                // Only fall back to trying the primary node itself for EGL when no primary render GPU exists yet
+                // (e.g. simpledrm/llvmpipe environments). Secondary display-only cards like DisplayLink (`evdi`)
+                // or USB (`udl`) should skip llvmpipe and render on the hardware primary GPU via cross-GPU PRIME.
+                if rt.primary_render.is_none() {
+                    rt.gpu_manager.as_mut().add_node(node, gbm.clone()).ok().map(|()| node)
+                } else {
+                    None
+                }
+            });
 
-        let render_formats: Vec<_> = {
-            let renderer = rt
-                .gpu_manager
-                .single_renderer(&render_node)
-                .map_err(|err| format!("GPU renderer {}: {err}", path.display()))?;
-            let formats: Vec<_> = renderer.dmabuf_formats().into_iter().collect();
-            if state.dmabuf_global.is_none() && !formats.is_empty() {
-                let global = match DmabufFeedbackBuilder::new(render_node.dev_id(), formats.clone()).build() {
-                    Ok(feedback) => state
-                        .dmabuf_state
-                        .create_global_with_default_feedback::<NeoDeskComp>(&state.display_handle, &feedback),
-                    Err(_) => state.dmabuf_state.create_global::<NeoDeskComp>(&state.display_handle, formats.clone()),
-                };
-                state.dmabuf_global = Some(global);
+        let (render_node, display_only, allocator, exporter, render_formats) = if let Some(rn) = own_egl_ok {
+            let formats: Vec<_> = {
+                let renderer = rt
+                    .gpu_manager
+                    .single_renderer(&rn)
+                    .map_err(|err| format!("GPU renderer {}: {err}", path.display()))?;
+                let formats: Vec<_> = renderer.dmabuf_formats().into_iter().collect();
+                if state.dmabuf_global.is_none() && !formats.is_empty() {
+                    let global = match DmabufFeedbackBuilder::new(rn.dev_id(), formats.clone()).build() {
+                        Ok(feedback) => state
+                            .dmabuf_state
+                            .create_global_with_default_feedback::<NeoDeskComp>(&state.display_handle, &feedback),
+                        Err(_) => {
+                            state.dmabuf_state.create_global::<NeoDeskComp>(&state.display_handle, formats.clone())
+                        }
+                    };
+                    state.dmabuf_global = Some(global);
+                }
+                formats
+            };
+            if rt.primary_render.is_none() {
+                rt.primary_render = Some((rn, gbm.clone(), formats.clone()));
             }
-            formats
+            let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
+            let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(rn));
+            (rn, false, allocator, exporter, formats)
+        } else if let Some((primary_rn, primary_gbm, primary_formats)) = rt.primary_render.clone() {
+            // Display-only secondary DRM device (DisplayLink `evdi`, USB `udl`, docking station):
+            // render on the primary hardware GPU into strictly LINEAR DMA-BUFs (never tiled/CCS
+            // modifiers, which `evdi`'s CPU `vmap` reader would misinterpret as scanline noise) and
+            // PRIME-import into this DRM node.
+            log_drm(&format!(
+                "opened display-only DRM {} via primary GPU {primary_rn} (cross-GPU linear PRIME)",
+                path.display()
+            ));
+            let linear_formats: Vec<Format> = primary_formats
+                .into_iter()
+                .filter(|f| matches!(f.modifier, Modifier::Linear | Modifier::Invalid))
+                .collect();
+            let formats = if linear_formats.is_empty() {
+                SUPPORTED_FORMATS
+                    .into_iter()
+                    .flat_map(|code| {
+                        [Format { code, modifier: Modifier::Linear }, Format { code, modifier: Modifier::Invalid }]
+                    })
+                    .collect()
+            } else {
+                linear_formats
+            };
+            let allocator = GbmAllocator::new(primary_gbm, GbmBufferFlags::RENDERING | GbmBufferFlags::LINEAR);
+            let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
+            (primary_rn, true, allocator, exporter, formats)
+        } else {
+            return Err(format!("DRM {} has no render node and no primary GPU available", path.display()));
         };
 
-        let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
-        let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(render_node));
+        let cursor_gbm = if display_only { None } else { Some(gbm) };
         let output_manager =
-            DrmOutputManager::new(drm_device, allocator, exporter, Some(gbm), SUPPORTED_FORMATS, render_formats);
+            DrmOutputManager::new(drm_device, allocator, exporter, cursor_gbm, SUPPORTED_FORMATS, render_formats);
 
         let gpu = GpuDevice {
             render_node,
+            display_only,
             output_manager,
             crtcs: HashMap::new(),
             failed_connectors: HashSet::new(),
@@ -1011,25 +1190,35 @@ impl DrmRuntime {
 
         // Register real kernel VBlank page-flip completion handler for THIS GPU/CRTC on the main calloop.
         let rt_vblank = Rc::downgrade(runtime);
-        let _ = state.loop_handle.insert_source(notifier, move |event, _meta, comp| {
+        let _ = state.loop_handle.insert_source(notifier, move |event, meta, comp| {
             if let Some(rt_rc) = rt_vblank.upgrade() {
                 let mut rt = rt_rc.borrow_mut();
                 match event {
                     DrmEvent::VBlank(crtc_handle) => {
                         let mut finished_output: Option<Output> = None;
+                        let mut finished_feedback: Option<(OutputPresentationFeedback, bool)> = None;
                         let mut needs_next_frame = false;
                         if let Some(gpu) = rt.devices.get_mut(&dev_id)
                             && let Some(active) = gpu.crtcs.get_mut(&crtc_handle)
                         {
                             let _ = active.drm_output.frame_submitted();
                             active.waiting_vblank = false;
+                            active.vblank_submitted_at = None;
+                            active.vblank_timeouts = 0;
+                            let vrr = active.vrr_desired.unwrap_or(false);
+                            if let Some(fb) = active.pending_presentation.take() {
+                                finished_feedback = Some((fb, vrr));
+                            }
                             finished_output = Some(active.output.clone());
                             needs_next_frame = active.pending_redraw;
                         }
                         drop(rt);
                         if let Some(output) = finished_output {
+                            if let Some((feedback, vrr)) = finished_feedback {
+                                deliver_presentation_feedback(feedback, &output, *meta, vrr);
+                            }
                             // Deliver VSync-aligned frame callbacks right on page-flip completion so active
-                            // animations and scrolling stay locked to the panel's native refresh rate.
+                            // video playback, animations, and scrolling stay locked to this monitor's refresh.
                             Self::send_output_frames(comp, &output);
                         }
                         if needs_next_frame {
@@ -1041,6 +1230,10 @@ impl DrmRuntime {
                             for active in gpu.crtcs.values_mut() {
                                 let _ = active.drm_output.frame_submitted();
                                 active.waiting_vblank = false;
+                                active.vblank_submitted_at = None;
+                                if let Some(mut fb) = active.pending_presentation.take() {
+                                    fb.discarded();
+                                }
                                 active.pending_redraw = true;
                             }
                         }
@@ -1057,6 +1250,12 @@ impl DrmRuntime {
         if !self.active {
             return;
         }
+        let other_gpu_names: HashSet<String> = self
+            .devices
+            .iter()
+            .filter(|&(&id, _)| id != dev_id)
+            .flat_map(|(_, other)| other.crtcs.values().map(|a| a.connector_name.clone()))
+            .collect();
         let Some(gpu) = self.devices.get_mut(&dev_id) else {
             return;
         };
@@ -1073,19 +1272,24 @@ impl DrmRuntime {
             let Ok(info) = gpu.output_manager.device().get_connector(conn_handle, true) else {
                 continue;
             };
+            let existing_name =
+                gpu.crtcs.values().find(|active| active.connector == conn_handle).map(|a| a.connector_name.clone());
+            let resolved_name = existing_name.clone().unwrap_or_else(|| {
+                disambiguate_connector_name(&connector_name(info.interface(), info.interface_id()), &other_gpu_names)
+            });
             if info.state() != ConnectorState::Connected {
-                disconnected.insert(connector_name(info.interface(), info.interface_id()));
+                disconnected.insert(resolved_name);
                 continue;
             }
-            if gpu.crtcs.values().any(|active| active.connector == conn_handle) {
-                still_connected.insert(connector_name(info.interface(), info.interface_id()));
+            if existing_name.is_some() {
+                still_connected.insert(resolved_name);
                 continue; // already lit: never light the same connector on a second CRTC
             }
             let candidates = ordered_mode_candidates(&mode_summaries(info.modes()));
             if candidates.is_empty() {
                 continue;
             }
-            let early_name = connector_name(info.interface(), info.interface_id());
+            let early_name = resolved_name;
             still_connected.insert(early_name.clone());
             if state.disabled_outputs.contains_key(&early_name) {
                 continue; // turned off by the user: keep its CRTC dark until re-enabled
@@ -1203,6 +1407,11 @@ impl DrmRuntime {
                 Some(Ok(())) => {
                     if let Some(active) = gpu.crtcs.get_mut(&crtc_handle) {
                         active.waiting_vblank = false;
+                        active.vblank_submitted_at = None;
+                        active.vblank_timeouts = 0;
+                        if let Some(mut fb) = active.pending_presentation.take() {
+                            fb.discarded();
+                        }
                         active.pending_redraw = true;
                         active.failed_frames = 0;
                     }
@@ -1250,6 +1459,38 @@ impl DrmRuntime {
                 }
             }
             state.needs_redraw = false;
+        }
+        // Recover any CRTC whose kernel VBlank stalled (e.g. USB DisplayLink hiccup or DP-MST link reset)
+        // so an output can never freeze permanently.
+        let now = std::time::Instant::now();
+        let mut watchdog_resets: Vec<(u64, crtc::Handle)> = Vec::new();
+        for (&dev_id, gpu) in &mut self.devices {
+            for (&crtc_handle, active) in &mut gpu.crtcs {
+                if active.waiting_vblank
+                    && active.vblank_submitted_at.is_some_and(|t| now.saturating_duration_since(t) >= VBLANK_WATCHDOG)
+                {
+                    active.vblank_timeouts = active.vblank_timeouts.saturating_add(1);
+                    if active.vblank_timeouts == 1 || active.vblank_timeouts == VBLANK_TIMEOUTS_BEFORE_RESET {
+                        log_drm(&format!(
+                            "vblank watchdog recovered {} ({} consecutive timeout(s))",
+                            active.connector_name, active.vblank_timeouts
+                        ));
+                    }
+                    let _ = active.drm_output.frame_submitted();
+                    active.waiting_vblank = false;
+                    active.vblank_submitted_at = None;
+                    if let Some(mut fb) = active.pending_presentation.take() {
+                        fb.discarded();
+                    }
+                    active.pending_redraw = true;
+                    if active.vblank_timeouts >= VBLANK_TIMEOUTS_BEFORE_RESET {
+                        watchdog_resets.push((dev_id, crtc_handle));
+                    }
+                }
+            }
+        }
+        if !watchdog_resets.is_empty() {
+            self.reset_failed_outputs(&watchdog_resets, state);
         }
         let any_crtc_dirty =
             self.devices.values().any(|g| g.crtcs.values().any(|a| !a.waiting_vblank && a.pending_redraw));
@@ -1322,19 +1563,41 @@ impl DrmRuntime {
                 if vrr_ok {
                     state.game_mode.vrr_active = true;
                 }
-                let frame_flags = if state.game_mode.enabled || state.protocols.any_tearing_hint() {
+                let frame_flags = if gpu.display_only {
+                    // DisplayLink `evdi` / USB `udl`: composite everything (including the cursor and tiled
+                    // client DMA-BUFs) cleanly in GLES into the linear primary framebuffer so `evdi`'s
+                    // cursor plane (`stride = 4 * width`) and direct tiled scanout can never cause
+                    // artifacts, ghosting, or digital noise.
+                    FrameFlags::empty()
+                } else if state.game_mode.enabled || state.protocols.any_tearing_hint() {
                     FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
                 } else {
                     FrameFlags::DEFAULT
                 };
                 match active.drm_output.render_frame(&mut renderer, &elements, clear, frame_flags) {
-                    Ok(res) if !res.is_empty => match active.drm_output.queue_frame(()) {
-                        Ok(()) => {
-                            active.waiting_vblank = true;
-                            active.failed_frames = 0;
+                    Ok(res) if !res.is_empty => {
+                        if (gpu.display_only || res.needs_sync())
+                            && let PrimaryPlaneElement::Swapchain(ref element) = res.primary_element
+                        {
+                            let _ = element.sync.wait();
                         }
-                        Err(err) => note_failed_frame(active, &mut gpu_resets, *crtc_handle, "queue_frame", &err),
-                    },
+                        let feedback = collect_output_presentation_feedback(state, &active.output, &res.states);
+                        match active.drm_output.queue_frame(()) {
+                            Ok(()) => {
+                                if let Some(mut old_fb) = active.pending_presentation.replace(feedback) {
+                                    old_fb.discarded();
+                                }
+                                active.waiting_vblank = true;
+                                active.vblank_submitted_at = Some(std::time::Instant::now());
+                                active.failed_frames = 0;
+                            }
+                            Err(err) => {
+                                let mut fb = feedback;
+                                fb.discarded();
+                                note_failed_frame(active, &mut gpu_resets, *crtc_handle, "queue_frame", &err);
+                            }
+                        }
+                    }
                     Ok(_) => active.failed_frames = 0,
                     Err(err) => note_failed_frame(active, &mut gpu_resets, *crtc_handle, "render_frame", &err),
                 }
@@ -1348,7 +1611,13 @@ impl DrmRuntime {
                         clear,
                     );
                 }
-                Self::send_output_frames(state, &active.output);
+                // Only send frame callbacks immediately when no page-flip VBlank is in flight (e.g. damage was
+                // empty so no flip was queued). When a flip IS queued, real hardware VBlank delivers the
+                // callback so video playback and animations stay strictly locked to the monitor's refresh rate
+                // with zero double-firing or dropped frames.
+                if !active.waiting_vblank {
+                    Self::send_output_frames(state, &active.output);
+                }
             }
             resets.extend(gpu_resets.into_iter().map(|crtc| (*dev_id, crtc)));
         }
@@ -1367,16 +1636,24 @@ impl DrmRuntime {
         self.reset_failed_outputs(&resets, state);
     }
 
-    /// Notify mapped windows, layer surfaces, and lock surfaces on `output` that a frame completed.
+    /// Notify mapped windows, layer surfaces, and lock surfaces belonging to `output` that a frame completed.
     ///
-    /// Uses `Duration::ZERO` throttling because hardware DRM `VBlank` already paces scanout to the panel's exact
-    /// refresh rate; passing a synthetic `16.67 ms` throttle dropped callbacks whenever `VBlank` jittered early
-    /// (halving smoothness to 30 fps on 60 Hz panels and stuttering high-refresh monitors).
+    /// Strictly scoped to `output` so multi-monitor setups (`eDP-1` + `DVI-I-1`, or mixed 60 Hz / 144 Hz panels)
+    /// never cross-fire out-of-phase `VBlank` callbacks into windows on other monitors. Mirrors do not duplicate
+    /// callbacks already driven by their primary output. Uses `Duration::ZERO` throttling because hardware DRM
+    /// `VBlank` already paces scanout to the panel's exact refresh rate.
     fn send_output_frames(state: &NeoDeskComp, output: &Output) {
+        let (render_output, _, _) = state.render_target_for_output(output);
+        if render_output != *output {
+            // Mirrored output: its source primary output owns frame pacing for the mirrored windows/layers.
+            return;
+        }
         let time = state.start_time.elapsed();
         let no_throttle = Some(std::time::Duration::ZERO);
         for window in state.space.elements() {
-            window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
+            if state.window_belongs_to_output(window, output) {
+                window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
+            }
         }
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
@@ -1391,7 +1668,9 @@ impl DrmRuntime {
                 |_, _| Some(output.clone()),
             );
         }
-        if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status {
+        if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status
+            && state.space.output_geometry(output).is_some_and(|geo| geo.to_f64().contains(state.pointer_location))
+        {
             smithay::desktop::utils::send_frames_surface_tree(cursor_surf, output, time, no_throttle, |_, _| {
                 Some(output.clone())
             });
@@ -1441,6 +1720,11 @@ impl DrmRuntime {
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
                 active.waiting_vblank = false;
+                active.vblank_submitted_at = None;
+                active.vblank_timeouts = 0;
+                if let Some(mut fb) = active.pending_presentation.take() {
+                    fb.discarded();
+                }
             }
         }
         let device_ids: Vec<u64> = self.devices.keys().copied().collect();
@@ -1546,7 +1830,9 @@ fn register_drm_sources(
         .handle()
         .insert_source(udev_backend, move |event, (), comp| match event {
             UdevEvent::Added { device_id, path } => {
-                let _ = DrmRuntime::open_gpu(&rt_udev, device_id, &path, comp);
+                if let Err(err) = DrmRuntime::open_gpu(&rt_udev, device_id, &path, comp) {
+                    log_drm(&format!("hotplugged DRM {} failed: {err}", path.display()));
+                }
             }
             UdevEvent::Changed { device_id } => {
                 rt_udev.borrow_mut().scan_connectors(device_id, comp);
@@ -1772,6 +2058,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     let runtime = Rc::new(RefCell::new(DrmRuntime {
         session: session.clone(),
         gpu_manager,
+        primary_render: None,
         devices: HashMap::new(),
         caches: RenderCaches {
             cursor: CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size),
@@ -1786,14 +2073,23 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         active: session.is_active(),
     }));
 
-    // Open primary boot GPU first so its render node owns the default DmabufGlobal.
+    // Open primary boot GPU first (then any render-capable hardware GPUs, then display-only DRM nodes such as
+    // DisplayLink `evdi` or USB `udl`) so the hardware GPU always owns `primary_render` and the default DmabufGlobal.
     if let Some(primary) = &primary_gpu
         && let Some((dev_id, path)) = initial_gpus.iter().find(|(_, p)| p == primary)
         && let Err(err) = DrmRuntime::open_gpu(&runtime, *dev_id, path, &mut state)
     {
         log_drm(&format!("primary GPU {} failed: {err}", path.display()));
     }
-    for (dev_id, path) in &initial_gpus {
+    let mut ordered_gpus = initial_gpus;
+    ordered_gpus.sort_by_key(|(_, path)| {
+        let has_render = DrmNode::from_path(path)
+            .ok()
+            .and_then(|n| n.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok))
+            .is_some();
+        u8::from(!has_render)
+    });
+    for (dev_id, path) in &ordered_gpus {
         if let Err(err) = DrmRuntime::open_gpu(&runtime, *dev_id, path, &mut state) {
             log_drm(&format!("GPU {} failed: {err}", path.display()));
         }
@@ -1937,6 +2233,16 @@ mod tests {
         assert_eq!(connector_name(Interface::EmbeddedDisplayPort, 1), "eDP-1");
         assert_eq!(connector_name(Interface::HDMIA, 1), "HDMI-A-1");
         assert_eq!(connector_name(Interface::DisplayPort, 2), "DP-2");
+    }
+
+    #[test]
+    fn disambiguates_duplicate_connector_names_across_multi_gpu_cards() {
+        let empty = HashSet::new();
+        assert_eq!(disambiguate_connector_name("DVI-I-1", &empty), "DVI-I-1");
+        let one: HashSet<String> = ["DVI-I-1".to_owned()].into_iter().collect();
+        assert_eq!(disambiguate_connector_name("DVI-I-1", &one), "DVI-I-2");
+        let two: HashSet<String> = ["DVI-I-1".to_owned(), "DVI-I-2".to_owned()].into_iter().collect();
+        assert_eq!(disambiguate_connector_name("DVI-I-1", &two), "DVI-I-3");
     }
 
     #[test]

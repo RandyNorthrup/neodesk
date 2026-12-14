@@ -1,0 +1,12 @@
+# NeoDesk OS standard user directories (/etc/xdg/user-dirs.defaults)
+# Paired with /etc/skel/ and neodesk_core::paths::ensure_standard_user_dirs()
+# so every new user account gets Desktop, Documents, Downloads, Music, Pictures,
+# Videos, Saved Games, Public, and Templates out of the box.
+DESKTOP=Desktop
+DOWNLOAD=Downloads
+TEMPLATES=Templates
+PUBLICSHARE=Public
+DOCUMENTS=Documents
+MUSIC=Music
+PICTURES=Pictures
+VIDEOS=Videos

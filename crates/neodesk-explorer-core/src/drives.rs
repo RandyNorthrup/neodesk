@@ -87,6 +87,11 @@ pub struct DriveInfo {
     pub icon_names: Vec<String>,
     /// The block device its filesystem is on (`/dev/sdb1`), when it is one (a phone or a share is not).
     pub device: Option<PathBuf>,
+    /// Filesystem type detected from the mount table or udev (`ext4`, `ntfs3`, `exfat`, `apfs`, `btrfs`, ...).
+    pub fstype: Option<String>,
+    /// Raw partition/device size in bytes from sysfs (`/sys/dev/block/<maj>:<min>/size * 512`), used to show
+    /// capacity bars even before an external or secondary OS volume is mounted.
+    pub block_size_bytes: Option<u64>,
 }
 
 impl DriveInfo {
@@ -111,24 +116,92 @@ pub struct Usage {
     pub nearly_full: bool,
 }
 
-/// How full the filesystem holding `root` is (None when it does not say).
+/// How full the local filesystem mounted at `path` is via POSIX `statvfs(2)` — works across every kernel
+/// and FUSE filesystem (`ext4`, `btrfs`, `xfs`, `f2fs`, `ntfs3`, `ntfs-3g`, `exfat`, `vfat`, `apfs`, `hfsplus`,
+/// `udf`, `zfs`, `sshfs`, `cifs`, `nfs`).
 #[must_use]
-pub fn usage(root: &gio::File) -> Option<Usage> {
-    let info = root.query_filesystem_info(FILESYSTEM_ATTRIBUTES, gio::Cancellable::NONE).ok()?;
-    let total = info.attribute_uint64("filesystem::size");
+pub fn statvfs_usage(path: &Path) -> Option<Usage> {
+    let stat = rustix::fs::statvfs(path).ok()?;
+    let unit = if stat.f_frsize > 0 { stat.f_frsize } else { stat.f_bsize };
+    let total = stat.f_blocks.saturating_mul(unit);
     if total == 0 {
         return None;
     }
-    let free = info.attribute_uint64("filesystem::free").min(total);
+    let free = stat.f_bavail.saturating_mul(unit).min(total);
     #[allow(clippy::cast_precision_loss)] // a ratio
-    let used = (total - free) as f64 / total as f64;
+    let used = total.saturating_sub(free) as f64 / total as f64;
     Some(Usage { total, free, nearly_full: used > NEARLY_FULL })
 }
 
-/// One line of the mount table: device numbers and mount point.
+/// How full the filesystem holding `root` is (None when it does not say).
+///
+/// Queries GIO first (handling network shares `smb://`, `sftp://`, `mtp://`, `afc://` as well as local mounts),
+/// accepts either `filesystem::free` or `filesystem::size - filesystem::used`, and falls back to POSIX
+/// `statvfs(2)` for any local mount whose GIO backend omits capacity attributes.
+#[must_use]
+pub fn usage(root: &gio::File) -> Option<Usage> {
+    if let Ok(info) = root.query_filesystem_info(FILESYSTEM_ATTRIBUTES, gio::Cancellable::NONE) {
+        let total = info.attribute_uint64("filesystem::size");
+        if total > 0 {
+            let free = if info.has_attribute("filesystem::free") {
+                info.attribute_uint64("filesystem::free").min(total)
+            } else if info.has_attribute("filesystem::used") {
+                total.saturating_sub(info.attribute_uint64("filesystem::used"))
+            } else {
+                0
+            };
+            #[allow(clippy::cast_precision_loss)] // a ratio
+            let used = total.saturating_sub(free) as f64 / total as f64;
+            return Some(Usage { total, free, nearly_full: used > NEARLY_FULL });
+        }
+    }
+    root.path().as_deref().and_then(statvfs_usage)
+}
+
+/// Best available live capacity for `drive` across every mounted filesystem type.
+#[must_use]
+pub fn drive_usage(drive: &DriveInfo) -> Option<Usage> {
+    drive
+        .root
+        .as_deref()
+        .and_then(|uri| usage(&gio::File::for_uri(uri)))
+        .or_else(|| drive.mount_point.as_deref().and_then(statvfs_usage))
+}
+
+/// Read the raw size in bytes of block device `device` (`/dev/nvme0n1p2`) from sysfs (`size` sectors × 512).
+#[must_use]
+pub fn block_device_size_bytes(device: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(device).ok()?;
+    if meta.rdev() == 0 {
+        return None;
+    }
+    let (maj, min) = split(meta.rdev());
+    let text = std::fs::read_to_string(format!("{SYS_BLOCK}/{maj}:{min}/size")).ok()?;
+    let sectors: u64 = text.trim().parse().ok()?;
+    (sectors > 0).then(|| sectors.saturating_mul(512))
+}
+
+/// Read the udev-probed filesystem type (`ID_FS_TYPE`) for block device `device` without spawning `blkid`.
+#[must_use]
+pub fn block_device_fstype(device: &Path) -> Option<String> {
+    let meta = std::fs::metadata(device).ok()?;
+    if meta.rdev() == 0 {
+        return None;
+    }
+    let (maj, min) = split(meta.rdev());
+    let text = std::fs::read_to_string(format!("/run/udev/data/b{maj}:{min}")).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("E:ID_FS_TYPE="))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// One line of the mount table: device numbers, mount point, and filesystem type.
 struct Mounted {
     device: (u64, u64),
     point: PathBuf,
+    fstype: String,
 }
 
 fn unescape(field: &str) -> String {
@@ -138,12 +211,14 @@ fn unescape(field: &str) -> String {
 fn mount_table(text: &str) -> Vec<Mounted> {
     text.lines()
         .filter_map(|line| {
-            let (before, _) = line.split_once(" - ")?;
+            let (before, after) = line.split_once(" - ")?;
             let fields: Vec<&str> = before.split(' ').collect();
             let (major, minor) = fields.get(2)?.split_once(':')?;
+            let fstype = after.split(' ').next().unwrap_or_default().to_owned();
             Some(Mounted {
                 device: (major.parse().ok()?, minor.parse().ok()?),
                 point: PathBuf::from(unescape(fields.get(4)?)),
+                fstype,
             })
         })
         .collect()
@@ -423,6 +498,7 @@ fn system_id(uuid: Option<&str>, root_uri: &str) -> Option<DriveId> {
 /// Every drive present now, in Files' order (C: first, then by letter), each given its letter (the book is
 /// updated; save it after).
 #[must_use]
+#[allow(clippy::too_many_lines)] // enumerates root, GIO mounts, and unmounted volumes with fstype/block-size metadata
 pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<DriveInfo> {
     let uuid_at = mount_uuids();
     let table = mounted();
@@ -430,6 +506,15 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
     let mut found: Vec<DriveInfo> = Vec::new();
     let root = gio::File::for_path("/");
     let root_device = device_at(&table, Path::new("/"));
+    let root_dev_path = root_device.and_then(|d| tree.device_path(d));
+    let root_fstype = table
+        .iter()
+        .rev()
+        .find(|m| m.point == Path::new("/"))
+        .map(|m| m.fstype.clone())
+        .filter(|s| !s.is_empty())
+        .or_else(|| root_dev_path.as_deref().and_then(block_device_fstype));
+    let root_block_size = root_dev_path.as_deref().and_then(block_device_size_bytes);
     found.push(DriveInfo {
         id: system_id(uuid_at.get(Path::new("/")).map(String::as_str), &root.uri()),
         letter: None,
@@ -440,7 +525,9 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
         kind: DriveKind::Fixed,
         can_eject: false,
         icon_names: vec!["drive-harddisk".to_owned()],
-        device: root_device.and_then(|d| tree.device_path(d)),
+        device: root_dev_path,
+        fstype: root_fstype,
+        block_size_bytes: root_block_size,
     });
     let mut seen_roots: Vec<PathBuf> = vec![PathBuf::from("/")];
     for mount in monitor.mounts() {
@@ -467,6 +554,18 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             .and_then(|v| v.identifier(UNIX_DEVICE))
             .map(|d| PathBuf::from(d.as_str()))
             .or_else(|| path.as_deref().and_then(|p| device_at(&table, p)).and_then(|d| tree.device_path(d)));
+        let fstype = path
+            .as_deref()
+            .and_then(|p| table.iter().rev().find(|m| m.point == p).map(|m| m.fstype.clone()))
+            .filter(|s| !s.is_empty())
+            .or_else(|| device.as_deref().and_then(block_device_fstype))
+            .or_else(|| {
+                root.query_filesystem_info("filesystem::type", gio::Cancellable::NONE)
+                    .ok()
+                    .and_then(|i| i.attribute_string("filesystem::type"))
+                    .map(|s| s.to_string())
+            });
+        let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
         found.push(DriveInfo {
             id,
             letter: None,
@@ -477,6 +576,8 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             can_eject: mount.can_eject() || mount.can_unmount(),
             icon_names: crate::item::icon_names(Some(&mount.icon())),
             device,
+            fstype,
+            block_size_bytes,
         });
     }
     for volume in monitor.volumes() {
@@ -484,6 +585,9 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             continue; // listed with its mount
         }
         let id = volume.identifier("uuid").and_then(|u| DriveId::filesystem(&u));
+        let device = volume.identifier(UNIX_DEVICE).map(|d| PathBuf::from(d.as_str()));
+        let fstype = device.as_deref().and_then(block_device_fstype);
+        let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
         found.push(DriveInfo {
             id,
             letter: None,
@@ -493,7 +597,9 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             mount_point: None,
             can_eject: volume.can_eject(),
             icon_names: crate::item::icon_names(Some(&volume.icon())),
-            device: volume.identifier(UNIX_DEVICE).map(|d| PathBuf::from(d.as_str())),
+            device,
+            fstype,
+            block_size_bytes,
         });
     }
     let present: Vec<Drive> =
@@ -662,8 +768,11 @@ mod tests {
             can_eject: true,
             icon_names: Vec::new(),
             device: None,
+            fstype: Some("exfat".to_owned()),
+            block_size_bytes: Some(32_000_000_000),
         };
         assert_eq!(drive.display_name(), "USB DISK (E:)");
         assert_eq!(DriveInfo { letter: None, ..drive }.display_name(), "USB DISK");
+        assert!(statvfs_usage(Path::new("/")).is_some_and(|u| u.total > 0 && u.free <= u.total));
     }
 }

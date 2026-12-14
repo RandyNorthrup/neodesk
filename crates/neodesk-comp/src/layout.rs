@@ -10,6 +10,7 @@
 //! `2 * gaps_in`, kept `gaps_out` from the screen edges, and the window content sits `border_size` inside its
 //! cell so the border is drawn in the cell.
 
+use neodesk_core::shortcuts::Direction;
 use smithay::utils::{Logical, Point, Rectangle};
 
 /// Default gap between a window cell and its neighbours, per side (`[compositor] gaps_in`).
@@ -233,6 +234,208 @@ pub fn window_at(
             point.x >= r.loc.x && point.x < r.loc.x + r.size.w && point.y >= r.loc.y && point.y < r.loc.y + r.size.h
         })
         .map(|(address, _)| address)
+}
+
+/// Replace leaf `old` in-place with `new` (preserving the exact split ratio & tree position).
+pub fn replace_leaf(tree: &mut Node, old: &str, new: &str) {
+    match tree {
+        Node::Leaf(address) => {
+            if address == old {
+                new.clone_into(address);
+            }
+        }
+        Node::Split { first, second, .. } => {
+            replace_leaf(first, old, new);
+            replace_leaf(second, old, new);
+        }
+    }
+}
+
+/// Find the closest tiled geometric neighbour of `address` in `dir` (`Left`/`Right`/`Up`/`Down`).
+#[must_use]
+pub fn neighbor_in_direction(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    address: &str,
+    dir: Direction,
+) -> Option<String> {
+    let mut cells = Vec::new();
+    tree.cells(tiling_area(work_area, gaps), &mut cells);
+    let (_, cur) = cells.iter().find(|(a, _)| a == address)?.clone();
+    let center_x = cur.loc.x + cur.size.w / 2;
+    let center_y = cur.loc.y + cur.size.h / 2;
+
+    let mut best: Option<(i32, i32, i32, i32, String)> = None;
+    for (other_addr, rect) in &cells {
+        if other_addr == address {
+            continue;
+        }
+        let other_x = rect.loc.x + rect.size.w / 2;
+        let other_y = rect.loc.y + rect.size.h / 2;
+        let (primary_dist, overlap, perp_dist) = match dir {
+            Direction::Right => {
+                if rect.loc.x < cur.loc.x + cur.size.w - 4 {
+                    continue;
+                }
+                let gap = (rect.loc.x - (cur.loc.x + cur.size.w)).max(0);
+                let ov = (cur.loc.y + cur.size.h).min(rect.loc.y + rect.size.h) - cur.loc.y.max(rect.loc.y);
+                (gap, ov, (other_y - center_y).abs())
+            }
+            Direction::Left => {
+                if rect.loc.x + rect.size.w > cur.loc.x + 4 {
+                    continue;
+                }
+                let gap = (cur.loc.x - (rect.loc.x + rect.size.w)).max(0);
+                let ov = (cur.loc.y + cur.size.h).min(rect.loc.y + rect.size.h) - cur.loc.y.max(rect.loc.y);
+                (gap, ov, (other_y - center_y).abs())
+            }
+            Direction::Down => {
+                if rect.loc.y < cur.loc.y + cur.size.h - 4 {
+                    continue;
+                }
+                let gap = (rect.loc.y - (cur.loc.y + cur.size.h)).max(0);
+                let ov = (cur.loc.x + cur.size.w).min(rect.loc.x + rect.size.w) - cur.loc.x.max(rect.loc.x);
+                (gap, ov, (other_x - center_x).abs())
+            }
+            Direction::Up => {
+                if rect.loc.y + rect.size.h > cur.loc.y + 4 {
+                    continue;
+                }
+                let gap = (cur.loc.y - (rect.loc.y + rect.size.h)).max(0);
+                let ov = (cur.loc.x + cur.size.w).min(rect.loc.x + rect.size.w) - cur.loc.x.max(rect.loc.x);
+                (gap, ov, (other_x - center_x).abs())
+            }
+        };
+        if overlap <= 0 {
+            continue;
+        }
+        let candidate = (primary_dist, (perp_dist + 8) / 16, rect.loc.y, rect.loc.x, other_addr.clone());
+        if best.as_ref().is_none_or(|b| (candidate.0, candidate.1, candidate.2, candidate.3) < (b.0, b.1, b.2, b.3)) {
+            best = Some(candidate);
+        }
+    }
+    best.map(|(_, _, _, _, addr)| addr)
+}
+
+fn insert_beside(node: &mut Node, target: &str, moving: &str, side_by_side: bool, first: bool) -> bool {
+    match node {
+        Node::Leaf(addr) if addr == target => {
+            let existing = std::mem::replace(node, Node::Leaf(String::new()));
+            let incoming = Node::Leaf(moving.to_owned());
+            let (f, s) =
+                if first { (Box::new(incoming), Box::new(existing)) } else { (Box::new(existing), Box::new(incoming)) };
+            *node = Node::Split { side_by_side, ratio: SPLIT_RATIO, first: f, second: s };
+            true
+        }
+        Node::Leaf(_) => false,
+        Node::Split { first: f, second: s, .. } => {
+            insert_beside(f, target, moving, side_by_side, first)
+                || insert_beside(s, target, moving, side_by_side, first)
+        }
+    }
+}
+
+/// Remove `moving` from `tree` and snap it directly beside/above/below `target` inside `target`'s cell.
+pub fn split_beside(tree: &mut Option<Node>, target: &str, moving: &str, side_by_side: bool, first: bool) {
+    if target == moving {
+        return;
+    }
+    let Some(stripped) = tree.take().and_then(|t| t.without(moving)) else {
+        *tree = Some(Node::Leaf(moving.to_owned()));
+        return;
+    };
+    let mut updated = stripped;
+    if !insert_beside(&mut updated, target, moving, side_by_side, first) {
+        let incoming = Node::Leaf(moving.to_owned());
+        let (f, s) =
+            if first { (Box::new(incoming), Box::new(updated)) } else { (Box::new(updated), Box::new(incoming)) };
+        updated = Node::Split { side_by_side, ratio: SPLIT_RATIO, first: f, second: s };
+    }
+    *tree = Some(updated);
+}
+
+/// Smart drop classification when dragging a window onto a workspace grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DropTarget {
+    /// Swap cells with `target` (pointer dropped in the central body of `target`).
+    Swap(String),
+    /// Snap beside/above/below `target` inside its cell (pointer dropped near an inner edge of `target`).
+    Split {
+        /// Window whose cell is split.
+        target: String,
+        /// `true` for left/right split, `false` for top/bottom split.
+        side_by_side: bool,
+        /// `true` for left/top half, `false` for right/bottom half.
+        first: bool,
+    },
+    /// Snap to an outer screen edge (full half of the workspace; remaining windows share the other half).
+    Edge {
+        /// `true` for left/right half, `false` for top/bottom half.
+        side_by_side: bool,
+        /// `true` for left/top edge, `false` for right/bottom edge.
+        first: bool,
+    },
+}
+
+/// Classify a drag-drop point on `work_area` into smart edge-snap, cell-split, or cell-swap.
+#[must_use]
+pub fn classify_drop(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    moving: &str,
+    point: Point<i32, Logical>,
+) -> Option<DropTarget> {
+    let area = tiling_area(work_area, gaps);
+    // 1. Outer workspace edge snap zones (outer 10% band, clamped 36..120 logical px).
+    let edge_x = (area.size.w / 10).clamp(36, 120);
+    let edge_y = (area.size.h / 10).clamp(36, 100);
+    let rel_x = point.x - area.loc.x;
+    let rel_y = point.y - area.loc.y;
+    if rel_x >= 0 && rel_x <= area.size.w && rel_y >= 0 && rel_y <= area.size.h {
+        if rel_x <= edge_x {
+            return Some(DropTarget::Edge { side_by_side: true, first: true });
+        }
+        if area.size.w - rel_x <= edge_x {
+            return Some(DropTarget::Edge { side_by_side: true, first: false });
+        }
+        if rel_y <= edge_y {
+            return Some(DropTarget::Edge { side_by_side: false, first: true });
+        }
+        if area.size.h - rel_y <= edge_y {
+            return Some(DropTarget::Edge { side_by_side: false, first: false });
+        }
+    }
+
+    // 2. Target window cell: outer 22% splits beside it; center 56% swaps cleanly with it.
+    let mut cells = Vec::new();
+    tree.cells(area, &mut cells);
+    let (target, cell) = cells.into_iter().find(|(_, r)| {
+        point.x >= r.loc.x && point.x < r.loc.x + r.size.w && point.y >= r.loc.y && point.y < r.loc.y + r.size.h
+    })?;
+    if target == moving {
+        return None;
+    }
+    let dx_left = point.x - cell.loc.x;
+    let dx_right = (cell.loc.x + cell.size.w) - point.x;
+    let dy_top = point.y - cell.loc.y;
+    let dy_bottom = (cell.loc.y + cell.size.h) - point.y;
+    let margin_x = (cell.size.w * 22 / 100).max(24);
+    let margin_y = (cell.size.h * 22 / 100).max(24);
+    if dx_left < margin_x {
+        return Some(DropTarget::Split { target, side_by_side: true, first: true });
+    }
+    if dx_right < margin_x {
+        return Some(DropTarget::Split { target, side_by_side: true, first: false });
+    }
+    if dy_top < margin_y {
+        return Some(DropTarget::Split { target, side_by_side: false, first: true });
+    }
+    if dy_bottom < margin_y {
+        return Some(DropTarget::Split { target, side_by_side: false, first: false });
+    }
+    Some(DropTarget::Swap(target))
 }
 
 /// Move `address` to one edge of the tree: it takes that edge's half and the remaining windows keep their
@@ -460,5 +663,33 @@ mod tests {
         assert_eq!(after[0].1.size.w, before[0].1.size.w + 100);
         assert_eq!(after[1].1.size.w, before[1].1.size.w - 100);
         assert!(!resize_edge(tree.as_mut().unwrap(), area(), Gaps::default(), "missing", true, false, 10));
+    }
+
+    #[test]
+    fn geometric_neighbor_and_smart_drop_classification_work() {
+        let mut tree = None;
+        let windows = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        reconcile(&mut tree, &windows[..2], Some("a"), area(), Gaps::default());
+        reconcile(&mut tree, &windows, Some("b"), area(), Gaps::default());
+        let t = tree.as_ref().unwrap();
+        assert_eq!(neighbor_in_direction(t, area(), Gaps::default(), "a", Direction::Right).as_deref(), Some("b"));
+        assert_eq!(neighbor_in_direction(t, area(), Gaps::default(), "b", Direction::Down).as_deref(), Some("c"));
+        assert_eq!(neighbor_in_direction(t, area(), Gaps::default(), "c", Direction::Left).as_deref(), Some("a"));
+        assert_eq!(neighbor_in_direction(t, area(), Gaps::default(), "a", Direction::Left), None);
+
+        // Outer left edge snaps full half; center of `b` swaps with `b`.
+        assert_eq!(
+            classify_drop(t, area(), Gaps::default(), "c", Point::from((20, 400))),
+            Some(DropTarget::Edge { side_by_side: true, first: true })
+        );
+        assert_eq!(
+            classify_drop(t, area(), Gaps::default(), "a", Point::from((960, 220))),
+            Some(DropTarget::Swap("b".to_owned()))
+        );
+        split_beside(&mut tree, "a", "c", false, true);
+        let after = reconcile(&mut tree, &windows, Some("c"), area(), Gaps::default());
+        let c_rect = after.iter().find(|(id, _)| id == "c").unwrap().1;
+        let a_rect = after.iter().find(|(id, _)| id == "a").unwrap().1;
+        assert!(c_rect.loc.y < a_rect.loc.y && c_rect.loc.x == a_rect.loc.x);
     }
 }

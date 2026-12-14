@@ -182,7 +182,21 @@ impl Pins {
     /// # Errors
     /// The bookmarks or the mark cannot be written.
     pub fn pin_defaults_once(&self, folders: &[PathBuf]) -> io::Result<bool> {
-        if self.first_run_done.exists() {
+        self.pin_defaults_with_marker(&self.first_run_done, folders)
+    }
+
+    /// Pin any missing standard user folders once per `marker_name` (used when upgrading an existing user home
+    /// that did not yet have `Desktop`, `Documents`, `Music`, `Videos`, or `Saved Games` on its original first run).
+    ///
+    /// # Errors
+    /// The bookmarks or the marker file cannot be written.
+    pub fn pin_defaults_for_version(&self, marker_name: &str, folders: &[PathBuf]) -> io::Result<bool> {
+        let marker = self.first_run_done.with_file_name(marker_name);
+        self.pin_defaults_with_marker(&marker, folders)
+    }
+
+    fn pin_defaults_with_marker(&self, marker: &Path, folders: &[PathBuf]) -> io::Result<bool> {
+        if marker.exists() {
             return Ok(false);
         }
         for folder in folders.iter().filter(|f| f.is_dir()) {
@@ -191,7 +205,7 @@ impl Pins {
                 self.pin(&uri)?;
             }
         }
-        write_lines(&self.first_run_done, &[])?;
+        write_lines(marker, &[])?;
         Ok(true)
     }
 

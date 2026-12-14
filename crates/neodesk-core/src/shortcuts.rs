@@ -132,6 +132,12 @@ fn normalize_key_name(raw: &str) -> Result<String, ShortcutError> {
     if trimmed.is_empty() {
         return Err(ShortcutError::InvalidKey("key name cannot be empty".to_owned()));
     }
+    if trimmed == "/" {
+        return Ok("slash".to_owned());
+    }
+    if trimmed == "?" {
+        return Ok("question".to_owned());
+    }
     if !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')) {
         return Err(ShortcutError::InvalidKey(format!("invalid key name '{trimmed}'")));
     }
@@ -142,6 +148,8 @@ fn normalize_key_name(raw: &str) -> Result<String, ShortcutError> {
         "return" | "enter" => "Return".to_owned(),
         "escape" | "esc" => "Escape".to_owned(),
         "tab" => "Tab".to_owned(),
+        "slash" => "slash".to_owned(),
+        "question" => "question".to_owned(),
         "print" | "printscreen" => "Print".to_owned(),
         "left" => "Left".to_owned(),
         "right" => "Right".to_owned(),
@@ -168,6 +176,10 @@ pub enum Action {
     MoveToWorkspace(String),
     /// Move focus in a cardinal direction (`left`, `right`, `up`, `down`).
     FocusDirection(Direction),
+    /// Swap the currently active window with its neighbour in a cardinal direction (or adjacent monitor).
+    SwapDirection(Direction),
+    /// Adjust the currently active window's tiled split edge in a cardinal direction.
+    ResizeDirection(Direction),
     /// Lock the graphical session immediately.
     LockSession,
     /// Quit the compositor session cleanly.
@@ -218,6 +230,14 @@ impl Action {
                 ["focus", "right"] => Ok(Self::FocusDirection(Direction::Right)),
                 ["focus", "up"] => Ok(Self::FocusDirection(Direction::Up)),
                 ["focus", "down"] => Ok(Self::FocusDirection(Direction::Down)),
+                ["swap", "left"] => Ok(Self::SwapDirection(Direction::Left)),
+                ["swap", "right"] => Ok(Self::SwapDirection(Direction::Right)),
+                ["swap", "up"] => Ok(Self::SwapDirection(Direction::Up)),
+                ["swap", "down"] => Ok(Self::SwapDirection(Direction::Down)),
+                ["resize", "left"] => Ok(Self::ResizeDirection(Direction::Left)),
+                ["resize", "right"] => Ok(Self::ResizeDirection(Direction::Right)),
+                ["resize", "up"] => Ok(Self::ResizeDirection(Direction::Up)),
+                ["resize", "down"] => Ok(Self::ResizeDirection(Direction::Down)),
                 ["lock-session"] => Ok(Self::LockSession),
                 ["exit-session"] => Ok(Self::ExitSession),
                 ["scratchpad", app_id, prog, rest @ ..] => {
@@ -248,6 +268,14 @@ impl Action {
             Self::FocusDirection(Direction::Right) => "@focus right".to_owned(),
             Self::FocusDirection(Direction::Up) => "@focus up".to_owned(),
             Self::FocusDirection(Direction::Down) => "@focus down".to_owned(),
+            Self::SwapDirection(Direction::Left) => "@swap left".to_owned(),
+            Self::SwapDirection(Direction::Right) => "@swap right".to_owned(),
+            Self::SwapDirection(Direction::Up) => "@swap up".to_owned(),
+            Self::SwapDirection(Direction::Down) => "@swap down".to_owned(),
+            Self::ResizeDirection(Direction::Left) => "@resize left".to_owned(),
+            Self::ResizeDirection(Direction::Right) => "@resize right".to_owned(),
+            Self::ResizeDirection(Direction::Up) => "@resize up".to_owned(),
+            Self::ResizeDirection(Direction::Down) => "@resize down".to_owned(),
             Self::LockSession => "@lock-session".to_owned(),
             Self::ExitSession => "@exit-session".to_owned(),
             Self::Scratchpad { app_id, command } => format!("@scratchpad {app_id} {}", command.join(" ")),
@@ -326,6 +354,8 @@ impl ShortcutSet {
         };
         push("dock-toggle", "Toggle Dock", "Super+Super_L", true, "neodesk dock toggle");
         push("launcher", "Open Launcher", "Super+space", false, "neodesk launcher");
+        push("help-overlay", "Keyboard Shortcuts Help", "Super+h", false, "neodesk shortcuts");
+        push("help-overlay-f1", "Keyboard Shortcuts Help (F1)", "Super+F1", false, "neodesk shortcuts");
         push("terminal", "Open Terminal", "Super+Return", false, "neodesk terminal");
         push("terminal-q", "Open Terminal", "Super+q", false, "neodesk terminal");
         push("explorer", "Open File Explorer", "Super+e", false, "neodesk explorer");
@@ -360,6 +390,9 @@ impl ShortcutSet {
         push("media-play", "Play / Pause", "XF86AudioPlay", false, "neodesk osd media-play-pause");
         push("media-pause", "Pause Media", "XF86AudioPause", false, "neodesk osd media-play-pause");
         push("media-next", "Next Track", "XF86AudioNext", false, "neodesk osd media-next");
+        push("alt-tab", "Switch Windows", "Alt+Tab", false, "neodesk switcher");
+        push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "neodesk switcher");
+        push("super-tab", "Window Overview", "Super+Tab", false, "neodesk switcher");
         push("switcher-key", "Window Switcher", "XF86LaunchA", false, "neodesk switcher");
         push("launcher-key", "App Launcher Key", "XF86LaunchB", false, "neodesk launcher");
         push("power-menu", "Power Menu", "XF86PowerOff", false, "neodesk power-menu");
@@ -367,6 +400,14 @@ impl ShortcutSet {
         push("focus-right", "Focus Right Window", "Super+Right", false, "@focus right");
         push("focus-up", "Focus Upper Window", "Super+Up", false, "@focus up");
         push("focus-down", "Focus Lower Window", "Super+Down", false, "@focus down");
+        push("swap-left", "Swap Active Window Left", "Super+Shift+Left", false, "@swap left");
+        push("swap-right", "Swap Active Window Right", "Super+Shift+Right", false, "@swap right");
+        push("swap-up", "Swap Active Window Up", "Super+Shift+Up", false, "@swap up");
+        push("swap-down", "Swap Active Window Down", "Super+Shift+Down", false, "@swap down");
+        push("resize-left", "Resize Active Window Left", "Super+Ctrl+Left", false, "@resize left");
+        push("resize-right", "Resize Active Window Right", "Super+Ctrl+Right", false, "@resize right");
+        push("resize-up", "Resize Active Window Up", "Super+Ctrl+Up", false, "@resize up");
+        push("resize-down", "Resize Active Window Down", "Super+Ctrl+Down", false, "@resize down");
         for ws in 1..=9 {
             push(
                 &format!("workspace-{ws}"),
@@ -542,6 +583,7 @@ mod tests {
         let d = ShortcutSet::defaults();
         let action = |m: Modifiers, key: &str| d.match_input(m, key, false).map(|s| s.action.to_spec());
         assert_eq!(action(Modifiers::SUPER, "q").as_deref(), Some("neodesk terminal"));
+        assert_eq!(action(Modifiers::SUPER, "h").as_deref(), Some("neodesk shortcuts"));
         assert_eq!(action(Modifiers::SUPER, "Return").as_deref(), Some("neodesk terminal"));
         assert_eq!(action(Modifiers::SUPER, "f").as_deref(), Some("neodesk explorer"));
         assert_eq!(action(Modifiers::SUPER, "c").as_deref(), Some("@close-focused"));

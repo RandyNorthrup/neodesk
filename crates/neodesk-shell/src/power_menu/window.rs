@@ -102,6 +102,7 @@ struct Inner {
     renderer: RefCell<Option<Rc<Renderer>>>,
     pointer: Cell<(i32, i32)>,
     was_active: Cell<bool>,
+    shown_target: RefCell<Option<layer::ActiveTarget>>,
 }
 
 /// Owns the power menu's layer surface; [`PowerMenu::toggle`] opens or closes it.
@@ -138,6 +139,7 @@ impl PowerMenu {
                 renderer: RefCell::new(None),
                 pointer: Cell::new((0, 0)),
                 was_active: Cell::new(false),
+                shown_target: RefCell::new(None),
             }),
         };
         menu.connect();
@@ -209,10 +211,11 @@ impl PowerMenu {
         self.inner.window.is_visible()
     }
 
-    /// Open a fresh menu, or close the open one without choosing; returns whether it is now open.
+    /// Open a fresh menu (or relocate onto the active monitor/workspace if open elsewhere), or close if open here.
     #[must_use]
     pub fn toggle(&self) -> bool {
-        if self.is_open() {
+        if self.is_open() && !layer::should_relocate(self.inner.shown_target.borrow().as_ref(), &layer::active_target())
+        {
             self.close();
             return false;
         }
@@ -220,6 +223,7 @@ impl PowerMenu {
         self.inner.pointer.set((0, 0));
         self.inner.was_active.set(false);
         let window = &self.inner.window;
+        layer::place_on_active_target(window, &mut self.inner.shown_target.borrow_mut());
         let scale = window.surface().map_or_else(|| guess_scale(&WidgetExt::display(window)), |s| s.scale());
         if !self.use_scale(scale) {
             return false;
@@ -233,6 +237,7 @@ impl PowerMenu {
 
     /// Hide the menu.
     pub fn close(&self) {
+        *self.inner.shown_target.borrow_mut() = None;
         self.inner.window.set_visible(false);
     }
 

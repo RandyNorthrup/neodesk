@@ -75,3 +75,103 @@ pub fn monitor_named(connector: &str) -> Option<gtk::gdk::Monitor> {
         .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
         .find(|m| m.connector().as_deref() == Some(connector))
 }
+
+/// Query the compositor's primary monitor connector name (falling back to built-in `eDP-*`, focused, or first enabled),
+/// so persistent surfaces like the Dock always anchor deterministically to the primary display when `[dock].monitor` is empty.
+#[must_use]
+pub fn primary_connector() -> Option<String> {
+    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply, Request};
+
+    let comp = NeoDeskComp::from_env()?;
+    let Ok(Reply::Monitors { monitors }) = comp.send(&Request::Monitors) else {
+        return None;
+    };
+    let enabled: Vec<_> = monitors.into_iter().filter(|m| m.enabled).collect();
+    enabled
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| enabled.iter().find(|m| m.name.starts_with("eDP")))
+        .or_else(|| enabled.iter().find(|m| m.focused))
+        .or_else(|| enabled.first())
+        .map(|m| m.name.clone())
+}
+
+/// Snapshot of the compositor's currently focused monitor and active workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveTarget {
+    /// Focused monitor connector name (e.g. `"eDP-1"`, `"DVI-I-1"`), if known.
+    pub monitor: Option<String>,
+    /// Active workspace name (e.g. `"1"`), if known.
+    pub workspace: Option<String>,
+}
+
+/// Query the currently focused monitor connector and active workspace from `neodesk-comp`.
+///
+/// Uses non-blocking local IPC (~60 µs) and gracefully returns [`ActiveTarget::default()`] when
+/// running headless or outside `neodesk-comp`.
+#[must_use]
+pub fn active_target() -> ActiveTarget {
+    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply, Request};
+
+    let Some(comp) = NeoDeskComp::from_env() else {
+        return ActiveTarget::default();
+    };
+    let monitor = match comp.send(&Request::Monitors) {
+        Ok(Reply::Monitors { monitors }) => monitors.into_iter().find(|m| m.focused).map(|m| m.name),
+        _ => None,
+    };
+    let workspace = match comp.send(&Request::Ping) {
+        Ok(Reply::Pong { active_workspace, .. }) if !active_workspace.is_empty() => Some(active_workspace),
+        _ => None,
+    };
+    ActiveTarget { monitor, workspace }
+}
+
+/// Returns `true` when an already-visible overlay was opened on a different monitor or workspace than `now`,
+/// meaning invoking it again should relocate and focus the single resident instance onto `now` instead of closing it.
+#[must_use]
+pub fn should_relocate(shown_on: Option<&ActiveTarget>, now: &ActiveTarget) -> bool {
+    let Some(prev) = shown_on else {
+        return false;
+    };
+    (now.monitor.is_some() && prev.monitor != now.monitor)
+        || (now.workspace.is_some() && prev.workspace != now.workspace)
+}
+
+/// Place a layer-shell overlay `window` on the currently active monitor and workspace.
+///
+/// If `window` is already visible on a different monitor or workspace, it is briefly hidden before re-binding
+/// `set_monitor` so `gtk4-layer-shell` re-anchors the single resident instance cleanly onto the active `wl_output`
+/// without spawning a second window.
+pub fn place_on_active_target(window: &gtk::Window, previous: &mut Option<ActiveTarget>) -> ActiveTarget {
+    let target = active_target();
+    if window.is_visible() && should_relocate(previous.as_ref(), &target) {
+        window.set_visible(false);
+    }
+    if let Some(ref connector) = target.monitor
+        && let Some(mon) = monitor_named(connector)
+    {
+        set_monitor(window, Some(&mon));
+    }
+    *previous = Some(target.clone());
+    target
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ActiveTarget, should_relocate};
+
+    #[test]
+    fn relocate_triggers_when_monitor_or_workspace_differs() {
+        let edp_ws1 = ActiveTarget { monitor: Some("eDP-1".into()), workspace: Some("1".into()) };
+        let edp_ws2 = ActiveTarget { monitor: Some("eDP-1".into()), workspace: Some("2".into()) };
+        let dvi_ws1 = ActiveTarget { monitor: Some("DVI-I-1".into()), workspace: Some("1".into()) };
+        let unknown = ActiveTarget::default();
+
+        assert!(!should_relocate(None, &edp_ws1));
+        assert!(!should_relocate(Some(&edp_ws1), &edp_ws1));
+        assert!(should_relocate(Some(&edp_ws1), &edp_ws2));
+        assert!(should_relocate(Some(&edp_ws1), &dvi_ws1));
+        assert!(!should_relocate(Some(&edp_ws1), &unknown));
+    }
+}

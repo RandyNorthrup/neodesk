@@ -1,42 +1,49 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <!-- SPDX-License-Identifier: MIT -->
-  <!-- Original Windows 11 Fluent-style icon for NeoDesk App Store -->
+  <!-- Original Windows 11 Fluent-style icon for NeoDesk App Store (NeoDesk Prism & Orbital Emblem) -->
   <defs>
-    <linearGradient id="bag" x1="0" y1="0" x2="0.4" y2="1">
+    <linearGradient id="bag" x1="0" y1="0" x2="0.35" y2="1">
       <stop offset="0%" stop-color="#4CC2FF"/>
-      <stop offset="48%" stop-color="#0F7CE0"/>
+      <stop offset="46%" stop-color="#0F7CE0"/>
       <stop offset="100%" stop-color="#004C9A"/>
     </linearGradient>
     <linearGradient id="handle" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#76D6FF"/>
+      <stop offset="0%" stop-color="#84DDFF"/>
       <stop offset="100%" stop-color="#1084E8"/>
     </linearGradient>
-    <linearGradient id="tile1" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FF785A"/>
-      <stop offset="100%" stop-color="#E64A2E"/>
+    <linearGradient id="orbRing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF9A6C"/>
+      <stop offset="50%" stop-color="#FFD85E"/>
+      <stop offset="100%" stop-color="#5CF0C2"/>
     </linearGradient>
-    <linearGradient id="tile2" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#9BE54A"/>
-      <stop offset="100%" stop-color="#5DB81F"/>
+    <linearGradient id="gemTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#D7F4FF"/>
+      <stop offset="100%" stop-color="#7EE0FF"/>
     </linearGradient>
-    <linearGradient id="tile3" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#60CDFF"/>
-      <stop offset="100%" stop-color="#1A94E6"/>
+    <linearGradient id="gemBot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7EE8FA"/>
+      <stop offset="100%" stop-color="#C882FF"/>
     </linearGradient>
-    <linearGradient id="tile4" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFD84D"/>
-      <stop offset="100%" stop-color="#F2A900"/>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFE680"/>
+      <stop offset="100%" stop-color="#FF785A"/>
     </linearGradient>
   </defs>
-  <!-- Sleek Windows 11 Store bag handle -->
+  <!-- Sleek Fluent shopping bag handle -->
   <path d="M22,20 V14.5 C22,10.5 25,8 29,8 H35 C39,8 42,10.5 42,14.5 V20" fill="none" stroke="url(#handle)" stroke-width="4.2" stroke-linecap="round"/>
   <!-- Luminous Fluent Azure bag body -->
   <path d="M12,18 H52 C54.8,18 57,20.2 57,23 V46 C57,52.2 52,57 45.8,57 H18.2 C12,57 7,52.2 7,46 V23 C7,20.2 9.2,18 12,18 Z" fill="url(#bag)"/>
   <!-- Top specular bevel -->
-  <rect x="8" y="18.6" width="48" height="1.2" rx="0.6" fill="#C4EEFF" fill-opacity="0.65"/>
-  <!-- Crisp 2x2 Fluent Windows 11 app grid tiles -->
-  <rect x="20" y="27.5" width="10.5" height="10.5" rx="2.6" fill="url(#tile1)"/>
-  <rect x="33.5" y="27.5" width="10.5" height="10.5" rx="2.6" fill="url(#tile2)"/>
-  <rect x="20" y="41" width="10.5" height="10.5" rx="2.6" fill="url(#tile3)"/>
-  <rect x="33.5" y="41" width="10.5" height="10.5" rx="2.6" fill="url(#tile4)"/>
+  <rect x="8" y="18.6" width="48" height="1.2" rx="0.6" fill="#C4EEFF" fill-opacity="0.7"/>
+  <!-- Soft luminous inner glass badge -->
+  <circle cx="32" cy="38.5" r="13.5" fill="#003570" fill-opacity="0.28"/>
+  <!-- NeoDesk colorful Fluent orbital crescent arc -->
+  <path d="M21.2,43.2 A12.6,12.6 0 1,1 42.8,33.8" fill="none" stroke="url(#orbRing)" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M42.8,33.8 A12.6,12.6 0 0,1 26.2,49.6" fill="none" stroke="#62E8FF" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Center faceted NeoDesk app-download prism -->
+  <polygon points="32,28.8 40,38.5 32,48.2 24,38.5" fill="url(#gemBot)"/>
+  <polygon points="32,28.8 40,38.5 32,39.2 24,38.5" fill="url(#gemTop)"/>
+  <!-- Subtle upward/accent Fluent star spark -->
+  <circle cx="43.5" cy="30.5" r="2.6" fill="url(#spark)"/>
 </svg>

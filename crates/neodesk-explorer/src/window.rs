@@ -733,7 +733,7 @@ impl Window {
                 if let Some(index) = self.index_of(tab) {
                     let tabs = self.tabs.borrow();
                     tabs[index].button.set_title(&tab.title());
-                    tabs[index].button.icon.set_from_gicon(&self.place_icon(&tab.place()));
+                    tabs[index].button.icon.set_from_gicon(&icons::largest(&self.place_icon(&tab.place())));
                     if tab.place() == Place::Home {
                         tabs[index].home.refresh_drive_usage();
                     }
@@ -1020,7 +1020,11 @@ impl Window {
         for pin in self.services.pins.folders().unwrap_or_default() {
             let file = gio::File::for_uri(&pin.uri);
             let name = pin.label.clone().or_else(|| file.basename().map(|b| b.to_string_lossy().into_owned()));
-            quick.append_item(&go(&name.unwrap_or_else(|| pin.uri.clone()), &pin.uri, &icons::of_folder(&pin.uri)));
+            quick.append_item(&go(
+                &name.unwrap_or_else(|| pin.uri.clone()),
+                &pin.uri,
+                &icons::largest(&icons::of_folder(&pin.uri)),
+            ));
         }
         let drives = gio::Menu::new();
         for drive in self.services.drives.borrow().iter() {

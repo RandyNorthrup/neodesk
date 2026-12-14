@@ -50,7 +50,7 @@ pub const PROTECTED: [&str; 20] = [
 ///
 /// Installed automatically by `packaging/arch/PKGBUILD` (`depends`) and enforced during first-run setup
 /// (`neodesk-setup` -> `neodesk-helper install-system-components`).
-pub const MANDATORY_SYSTEM_PACKAGES: [&str; 52] = [
+pub const MANDATORY_SYSTEM_PACKAGES: [&str; 53] = [
     "xorg-xwayland",
     "wine",
     "wine-mono",
@@ -70,6 +70,7 @@ pub const MANDATORY_SYSTEM_PACKAGES: [&str; 52] = [
     "wl-clipboard",
     "networkmanager",
     "bluez",
+    "bluez-utils",
     "gnome-keyring",
     "pipewire-pulse",
     "power-profiles-daemon",
@@ -104,6 +105,147 @@ pub const MANDATORY_SYSTEM_PACKAGES: [&str; 52] = [
     "libretro-kronos",
     "libretro-scummvm",
 ];
+
+/// Additional core NeoDesk OS runtime, desktop, and boot packages that must never appear in the
+/// app uninstaller or be removed by `neodesk-helper remove-package`.
+const CORE_OS_PACKAGES: &[&str] = &[
+    "neodesk-live",
+    "win11-icon-theme-neodesk",
+    "win11-icon-theme",
+    "seatd",
+    "pipewire",
+    "pipewire-alsa",
+    "pipewire-audio",
+    "wireplumber",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-gtk",
+    "xdg-user-dirs",
+    "qt6-wayland",
+    "innoextract",
+    "ffmpegthumbnailer",
+    "dosfstools",
+    "exfatprogs",
+    "ttf-dejavu",
+    "noto-fonts-emoji",
+    "mesa",
+    "libdrm",
+    "libinput",
+    "libxkbcommon",
+    "gtk4-layer-shell",
+    "libwireplumber",
+    "libnm",
+    "libsecret",
+    "pam",
+    "sqlite",
+    "libsoup3",
+    "libseccomp",
+    "libretro-mesen",
+    "libretro-bsnes",
+    "libretro-mame",
+    "umu-launcher",
+    "grub",
+    "limine",
+    "efibootmgr",
+    "mkinitcpio",
+    "btrfs-progs",
+    "waydroid",
+    "intel-ucode",
+    "amd-ucode",
+    "intel-media-driver",
+    "brightnessctl",
+    "gvfs",
+    "iwd",
+    "iw",
+    "bluez-tools",
+    "dolphin-emu",
+    "dosbox",
+    "mgba-qt",
+    "ppsspp",
+    "mame",
+    "scummvm",
+    "cups",
+    "cups-browsed",
+    "avahi",
+    "nss-mdns",
+    "sane",
+    "sane-airscan",
+    "gvfs-mtp",
+    "gvfs-gphoto2",
+    "gvfs-afc",
+    "gvfs-smb",
+    "gvfs-dnssd",
+    "usbmuxd",
+    "libimobiledevice",
+    "ifuse",
+    "android-udev",
+    "android-tools",
+    "udisks2",
+    "bolt",
+    "fwupd",
+    "usb_modeswitch",
+    "modemmanager",
+    "libmbim",
+    "libqmi",
+    "pipewire-jack",
+    "libwacom",
+    "v4l-utils",
+    "libgphoto2",
+    "gphoto2",
+    "ddcutil",
+    "i2c-tools",
+    "dkms",
+    "evdi-dkms",
+    "displaylink",
+    "sof-firmware",
+    "alsa-ucm-conf",
+    "pcsclite",
+    "ccid",
+    "libfido2",
+    "bluez-obex",
+    "libfreeaptx",
+    "libldac",
+    "ethtool",
+    "wireless-regdb",
+    "wireguard-tools",
+    "dfu-util",
+    "rtl-sdr",
+    "usbutils",
+    "pciutils",
+];
+
+/// Whether `package` is a protected OS or mandatory NeoDesk system package that must never be
+/// uninstalled or listed inside the app uninstaller.
+#[must_use]
+pub fn is_protected_package(package: &str) -> bool {
+    PROTECTED.contains(&package)
+        || MANDATORY_SYSTEM_PACKAGES.contains(&package)
+        || CORE_OS_PACKAGES.contains(&package)
+        || package.starts_with("linux-")
+        || package.starts_with("libretro-")
+        || package.starts_with("lib32-")
+        || package.starts_with("vulkan-")
+}
+
+/// Whether a desktop application ID (e.g. `"org.neodesk.Terminal.desktop"` or
+/// `"neodesk-settings.desktop"`) belongs to a mandatory built-in NeoDesk OS app that must never be
+/// included in the app uninstaller.
+///
+/// User-installed Windows (`neodesk-win-*.desktop`) and Android (`neodesk-android-*.desktop`) apps
+/// remain removable and return `false`.
+#[must_use]
+pub fn is_mandatory_app_id(app_id: &str) -> bool {
+    let lower = app_id.trim().to_ascii_lowercase();
+    let stem = lower.strip_suffix(".desktop").unwrap_or(&lower);
+    if stem.starts_with("neodesk-win-") || stem.starts_with("neodesk-android-") {
+        return false;
+    }
+    stem.starts_with("org.neodesk.")
+        || stem == "neodesk"
+        || stem.starts_with("neodesk-")
+        || stem == "waydroid"
+        || stem.starts_with("waydroid.")
+        || matches!(stem, "cups" | "system-config-printer" | "avahi-discover" | "bssh" | "bvnc")
+}
 
 /// pkexec's own failures, by exit status.
 #[must_use]
@@ -263,5 +405,27 @@ mod tests {
         };
         ask(&["remove-package", "calc"], "w", &record).unwrap();
         assert_eq!(*asked.borrow(), [PKEXEC, HELPER, "remove-package", "calc"]);
+    }
+
+    #[test]
+    fn mandatory_packages_and_builtin_neodesk_apps_are_protected() {
+        for pkg in ["neodesk", "neodesk-live", "wine", "retroarch", "bluez", "bluez-utils", "plymouth", "waydroid"] {
+            assert!(is_protected_package(pkg), "expected {pkg} to be protected");
+        }
+        assert!(!is_protected_package("firefox"));
+        assert!(!is_protected_package("gimp"));
+
+        for id in [
+            "org.neodesk.Terminal.desktop",
+            "org.neodesk.FileExplorer.desktop",
+            "org.neodesk.AppStore.desktop",
+            "org.neodesk.Games.desktop",
+            "neodesk-settings.desktop",
+        ] {
+            assert!(is_mandatory_app_id(id), "expected {id} to be mandatory");
+        }
+        assert!(!is_mandatory_app_id("neodesk-win-midiview.desktop"));
+        assert!(!is_mandatory_app_id("neodesk-android-calculator.desktop"));
+        assert!(!is_mandatory_app_id("firefox.desktop"));
     }
 }

@@ -409,6 +409,7 @@ fn every_monitor_shows_the_same_wallpaper() {
             per_monitor: strings(&s["per_monitor"]),
             slideshow_folder: text(&s["slideshow_folder"]).to_owned(),
             slideshow_minutes: s["slideshow_minutes"].as_i64().unwrap(),
+            ..WallpaperConfig::default()
         };
         let found = wallpaper::background(&settings, text(&case["output"]), home.path(), f(&case["now"]));
         let image = found.image.map(|p| p.strip_prefix(home.path()).unwrap().to_string_lossy().into_owned());

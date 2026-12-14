@@ -324,22 +324,61 @@ pub struct Group {
     pub description: String,
 }
 
-/// One screen in an Arrangement, in logical pixels.
+/// One screen in an Arrangement, in logical pixels plus rich display metadata for the macOS/Windows canvas.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
-    /// Its output name.
+    /// Its output name (e.g. `"eDP-1"`).
     pub name: String,
-    /// Left edge.
+    /// Human-friendly display description (e.g. `"APP Color LCD"`).
+    pub description: String,
+    /// Left edge in logical pixels.
     pub x: i64,
-    /// Top edge.
+    /// Top edge in logical pixels.
     pub y: i64,
-    /// Width.
+    /// Logical width.
     pub width: i64,
-    /// Height.
+    /// Logical height.
     pub height: i64,
+    /// Physical panel mode width (0 when unspecified).
+    pub physical_width: i64,
+    /// Physical panel mode height (0 when unspecified).
+    pub physical_height: i64,
+    /// Refresh rate in millihertz (e.g. `60000` for `60.00 Hz`).
+    pub refresh_mhz: i64,
+    /// Scale percentage (e.g. `200` for `2.0x`).
+    pub scale_percent: i64,
+    /// Primary (main) display.
+    pub primary: bool,
+    /// Currently selected display in Settings.
+    pub selected: bool,
+    /// Output being mirrored, if any.
+    pub mirror_of: Option<String>,
 }
 
-/// Screens to drag into place; `move` gets the new top-left corner of the screen that was dropped.
+impl Screen {
+    /// Minimal logical-geometry screen (used in layout math & unit tests).
+    #[must_use]
+    pub fn simple(name: impl Into<String>, x: i64, y: i64, width: i64, height: i64) -> Self {
+        Self {
+            name: name.into(),
+            description: String::new(),
+            x,
+            y,
+            width,
+            height,
+            physical_width: width,
+            physical_height: height,
+            refresh_mhz: 60_000,
+            scale_percent: 100,
+            primary: false,
+            selected: false,
+            mirror_of: None,
+        }
+    }
+}
+
+/// Screens to drag into place; `move` gets the new top-left corner of the screen that was dropped,
+/// and `select` (when set) runs when the user clicks a display on the canvas.
 #[derive(Clone)]
 pub struct Arrangement {
     /// Its label.
@@ -348,6 +387,61 @@ pub struct Arrangement {
     pub screens: Get<Vec<Screen>>,
     /// Places a screen.
     pub r#move: Rc<dyn Fn(String, i64, i64) -> Res<()>>,
+    /// Selects a screen on click (optional).
+    pub select: Option<Set<String>>,
+    /// The line under the label.
+    pub description: String,
+}
+
+/// One card in a visual preview gallery (static wallpapers, live video/GIF/Wallpaper Engine/Lively packages).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalleryItem {
+    /// Value sent to the setter when clicked (path or `""` for automatic theme match).
+    pub value: String,
+    /// Card title.
+    pub title: String,
+    /// Format/status subtitle.
+    pub subtitle: String,
+    /// Static image/poster file path for the card thumbnail.
+    pub preview_path: Option<String>,
+    /// Whether this item is a live/animated wallpaper.
+    pub is_live: bool,
+    /// Whether this item is currently active.
+    pub selected: bool,
+}
+
+/// Full visual state of a Wallpaper & Live Wallpaper gallery control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GalleryState {
+    /// Active wallpaper title shown on the hero preview card.
+    pub active_title: String,
+    /// Active wallpaper metadata subtitle.
+    pub active_subtitle: String,
+    /// Static poster/image path for the hero preview.
+    pub active_preview: Option<String>,
+    /// Playable media path for live hero preview playback.
+    pub active_media: Option<String>,
+    /// Whether the active wallpaper is live/animated.
+    pub active_is_live: bool,
+    /// Solid backdrop colour (`#rrggbb`).
+    pub active_colour: String,
+    /// Whether solid-colour mode is active.
+    pub is_colour_mode: bool,
+    /// Active fit mode (`fill`, `fit`, `centre`, `stretch`).
+    pub fit: String,
+    /// Selectable preview cards.
+    pub items: Vec<GalleryItem>,
+}
+
+/// A visual wallpaper / live-wallpaper preview gallery with hero live preview and file/folder pickers.
+#[derive(Clone)]
+pub struct Gallery {
+    /// Its label.
+    pub label: String,
+    /// Current gallery items & active hero preview state.
+    pub state: Get<GalleryState>,
+    /// Applies a selected or browsed wallpaper value.
+    pub set: Set<String>,
     /// The line under the label.
     pub description: String,
 }
@@ -377,6 +471,8 @@ pub enum Control {
     Group(Group),
     /// Screens to drag.
     Arrangement(Arrangement),
+    /// Visual preview gallery (wallpapers & live wallpapers).
+    Gallery(Gallery),
 }
 
 impl Control {
@@ -395,6 +491,7 @@ impl Control {
             Self::Meter(c) => &c.label,
             Self::Group(c) => &c.label,
             Self::Arrangement(c) => &c.label,
+            Self::Gallery(c) => &c.label,
         }
     }
 
@@ -412,6 +509,7 @@ impl Control {
             Self::Meter(c) => &c.description,
             Self::Group(c) => &c.description,
             Self::Arrangement(c) => &c.description,
+            Self::Gallery(c) => &c.description,
             Self::Info(_) => "",
         }
     }
@@ -431,6 +529,7 @@ impl Control {
             Self::Meter(_) => "Meter",
             Self::Group(_) => "Group",
             Self::Arrangement(_) => "Arrangement",
+            Self::Gallery(_) => "Gallery",
         }
     }
 }
@@ -438,8 +537,8 @@ impl Control {
 /// Builders with Python's keyword defaults, so pages read as the Python pages did.
 pub mod build {
     use super::{
-        Action, Arrangement, Choice, Control, Describe, Get, Group, Info, Items, Options, Res, Row, Rows, Screen, Set,
-        Slider, Text, Toggle,
+        Action, Arrangement, Choice, Control, Describe, Gallery, GalleryState, Get, Group, Info, Items, Options, Res,
+        Row, Rows, Screen, Set, Slider, Text, Toggle,
     };
     use std::rc::Rc;
 
@@ -556,8 +655,31 @@ pub mod build {
             label: label.to_owned(),
             screens,
             r#move,
+            select: None,
             description: description.to_owned(),
         })
+    }
+
+    /// Interactive display arrangement canvas with click-to-select and drag-to-place.
+    pub fn interactive_arrangement(
+        label: &str,
+        screens: Get<Vec<Screen>>,
+        r#move: Rc<dyn Fn(String, i64, i64) -> Res<()>>,
+        select: Set<String>,
+        description: &str,
+    ) -> Control {
+        Control::Arrangement(Arrangement {
+            label: label.to_owned(),
+            screens,
+            r#move,
+            select: Some(select),
+            description: description.to_owned(),
+        })
+    }
+
+    /// Visual wallpaper & live-wallpaper preview gallery.
+    pub fn gallery(label: &str, state: Get<GalleryState>, set: Set<String>, description: &str) -> Control {
+        Control::Gallery(Gallery { label: label.to_owned(), state, set, description: description.to_owned() })
     }
 
     /// Python's default `empty` for Rows and Group.

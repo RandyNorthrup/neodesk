@@ -1,38 +1,71 @@
 display — Display (video-display-symbolic)
 BASIC
- Screen
-  Choice 'Screen' — Which screen the settings below change
+ Arrangement
+  Arrangement 'Display arrangement' — Click any display to configure it, or drag monitors to match your desk
+ Display settings
+  Choice 'Display' — Choose which connected display the settings below apply to
     · 'eDP-1': Built-in panel
-  Choice 'Resolution'
-    · '2560x1600@60.00': 2560 x 1600
-    · '1280x800@60.00': 1280 x 800
-  Choice 'Scale'
-    · '1': 100 %
-    · '1.25': 125 %
-    · '1.5': 150 %
-    · '1.75': 175 %
-    · '2': 200 %
-    · '2.5': 250 %
-    · '3': 300 %
-  Toggle 'Primary display' — Show the lock screen and login screen on this screen
+  Choice 'Resolution' — Display pixel resolution
+    · '2560x1600@60.00': 2560 × 1600
+    · '1280x800@60.00': 1280 × 800
+  Choice 'Refresh rate' — Frames per second for the selected resolution
+    · '2560x1600@60.00': 60 Hz
+  Choice 'Scale' — Interface and text HiDPI scaling
+    · '1': 100%
+    · '1.25': 125%
+    · '1.5': 150%
+    · '1.75': 175%
+    · '2': 200%
+    · '2.25': 225%
+    · '2.5': 250%
+    · '3': 300%
+  Choice 'Orientation' — Screen rotation
+    · '0': Landscape (Normal)
+    · '1': Portrait (90°)
+    · '2': Landscape (Flipped 180°)
+    · '3': Portrait (270°)
+  Choice 'Display mode' — Extend independently or mirror another screen
+    · '': Off
+  Toggle 'Primary display' — Show the top bar menu, lock screen, and login screen on this display
+  Toggle 'Variable refresh rate (VRR)' — Adaptive sync for tear-free games and video on VRR-capable displays
+  Toggle 'Use this display' — Turn this output on or off
   Slider 'Brightness' [1..100 step 1 %]
  Night light
-  Toggle 'Night light' — Warmer colours in the evening
+  Toggle 'Night light' — Shift display colours warmer in the evening to reduce eye strain
+  Slider 'Colour temperature' — Lower values are warmer amber; higher values are neutral white [1500..6500 step 100 K]
 ADVANCED
- Screen
-  Choice 'Refresh rate'
-    · '2560x1600@60.00': 60.00 Hz
-  Arrangement 'Arrangement' — Drag the screens to match where they stand on your desk
-  Choice 'Rotation'
-    · '0': Normal
-    · '1': 90°
-    · '2': 180°
-    · '3': 270°
-  Choice 'Mirror'
-    · '': Off
-  Toggle 'Variable refresh rate' — Smoother games and video on screens that support it
-  Toggle 'Use this screen'
- Night light
-  Text 'Starts at' placeholder='20:00'
-  Text 'Ends at' placeholder='07:00'
-  Slider 'Colour temperature' — Lower is warmer [1500..6500 step 100 K]
+ Night light schedule
+  Choice 'Starts at' — When warm evening colours turn on
+    · '16:00': 4:00 PM
+    · '16:30': 4:30 PM
+    · '17:00': 5:00 PM
+    · '17:30': 5:30 PM
+    · '18:00': 6:00 PM
+    · '18:30': 6:30 PM
+    · '19:00': 7:00 PM
+    · '19:30': 7:30 PM
+    · '20:00': 8:00 PM
+    · '20:30': 8:30 PM
+    · '21:00': 9:00 PM
+    · '21:30': 9:30 PM
+    · '22:00': 10:00 PM
+    · '22:30': 10:30 PM
+    · '23:00': 11:00 PM
+    · '23:30': 11:30 PM
+  Choice 'Ends at' — When normal daytime colours return
+    · '04:00': 4:00 AM
+    · '04:30': 4:30 AM
+    · '05:00': 5:00 AM
+    · '05:30': 5:30 AM
+    · '06:00': 6:00 AM
+    · '06:30': 6:30 AM
+    · '07:00': 7:00 AM
+    · '07:30': 7:30 AM
+    · '08:00': 8:00 AM
+    · '08:30': 8:30 AM
+    · '09:00': 9:00 AM
+    · '09:30': 9:30 AM
+    · '10:00': 10:00 AM
+    · '10:30': 10:30 AM
+    · '11:00': 11:00 AM
+    · '11:30': 11:30 AM

@@ -269,10 +269,11 @@ impl Bars {
         crate::theming::install(display, "bar-privacy", privacy::CSS, crate::theming::ABOVE_APPLICATION);
         crate::theming::install(display, "bar-menubar", menubar::CSS, crate::theming::ABOVE_APPLICATION);
         let weak_mb = Rc::downgrade(&bars.0);
-        bars.0.menubar.on_state_changed(move |available, open| {
+        bars.0.menubar.on_state_changed(move |available, open, focused_monitor| {
             if let Some(inner) = weak_mb.upgrade() {
-                for bar in inner.bars.borrow().values() {
-                    bar.set_menubar_indicator(available, open);
+                for (name, bar) in inner.bars.borrow().iter() {
+                    let on_this_monitor = focused_monitor.as_deref().is_none_or(|m| m == name);
+                    bar.set_menubar_indicator(available && on_this_monitor, open && on_this_monitor);
                 }
             }
         });
@@ -304,6 +305,7 @@ impl Bars {
                 match event {
                     CompEvent::WorkspaceChanged { workspace } => {
                         let bars = Bars(inner);
+                        bars.sync_menubar_focus_from_comp();
                         bars.refresh_workspaces_hint(Some(workspace.as_str()));
                         bars.refresh();
                     }
@@ -314,11 +316,18 @@ impl Bars {
                     }
                     CompEvent::WindowClosed { .. } => {
                         let bars = Bars(inner);
+                        bars.sync_menubar_focus_from_comp();
                         bars.refresh_workspaces();
                         bars.refresh();
                     }
                     CompEvent::ActiveWindowChanged { wm_class, pid, .. } => {
-                        inner.menubar.set_focus_with_pid(wm_class.clone(), None, *pid);
+                        let monitor = inner
+                            .neodesk_comp
+                            .as_ref()
+                            .and_then(|c| c.active_window().ok().flatten())
+                            .map(|w| w.monitor)
+                            .filter(|m| !m.is_empty());
+                        inner.menubar.set_focus_with_context(wm_class.clone(), None, *pid, monitor);
                         let bars = Bars(inner);
                         bars.refresh_workspaces();
                         bars.refresh();
@@ -326,10 +335,7 @@ impl Bars {
                     CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } | CompEvent::EscapePressed => {}
                 }
             }));
-            if let Ok(Some(win)) = comp.active_window() {
-                let app_id = (!win.wm_class.is_empty()).then_some(win.wm_class);
-                self.0.menubar.set_focus_with_pid(app_id, None, win.pid);
-            }
+            self.sync_menubar_focus_from_comp();
         } else if let Some(hyprland) = &self.0.hyprland {
             let weak = Rc::downgrade(&self.0);
             hyprland.watch(
@@ -538,7 +544,7 @@ impl Bars {
             }
         }
         let Some(wiring) = self.0.wiring.borrow().clone() else { return };
-        let (menu_avail, menu_open) = self.0.menubar.state();
+        let (menu_avail, menu_open, focused_monitor) = self.0.menubar.state_with_monitor();
         for name in order {
             if self.0.bars.borrow().contains_key(&name) {
                 continue;
@@ -546,7 +552,8 @@ impl Bars {
             let Some(monitor) = present.get(&name) else { continue };
             let bar = Bar::new(monitor, &name, &wiring);
             bar.update(&self.0.state.borrow());
-            bar.set_menubar_indicator(menu_avail, menu_open);
+            let on_this_monitor = focused_monitor.as_deref().is_none_or(|m| m == name);
+            bar.set_menubar_indicator(menu_avail && on_this_monitor, menu_open && on_this_monitor);
             if let Some(right) = bar.tray().parent().and_downcast::<gtk4::Box>() {
                 self.0.privacy.attach(&right);
                 self.0.recording.attach(&right); // first on the right, as macOS shows it
@@ -558,6 +565,21 @@ impl Bars {
         }
         if topology_changed {
             self.refresh();
+        }
+    }
+
+    fn sync_menubar_focus_from_comp(&self) {
+        let Some(comp) = &self.0.neodesk_comp else { return };
+        match comp.active_window() {
+            Ok(Some(win)) => {
+                let app_id = (!win.wm_class.is_empty()).then_some(win.wm_class);
+                let monitor = (!win.monitor.is_empty()).then_some(win.monitor);
+                self.0.menubar.set_focus_with_context(app_id, None, win.pid, monitor);
+            }
+            Ok(None) => {
+                self.0.menubar.set_focus_with_context(None, None, None, None);
+            }
+            Err(_) => {}
         }
     }
 

@@ -21,13 +21,13 @@ fn cases() -> Value {
 
 fn screen(value: &Value) -> Screen {
     let parts = value.as_array().unwrap();
-    Screen {
-        name: parts[0].as_str().unwrap().to_owned(),
-        x: parts[1].as_i64().unwrap(),
-        y: parts[2].as_i64().unwrap(),
-        width: parts[3].as_i64().unwrap(),
-        height: parts[4].as_i64().unwrap(),
-    }
+    Screen::simple(
+        parts[0].as_str().unwrap().to_owned(),
+        parts[1].as_i64().unwrap(),
+        parts[2].as_i64().unwrap(),
+        parts[3].as_i64().unwrap(),
+        parts[4].as_i64().unwrap(),
+    )
 }
 
 fn screens(value: &Value) -> Vec<Screen> {

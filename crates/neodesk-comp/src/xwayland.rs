@@ -177,7 +177,51 @@ impl XwmHandler for NeoDeskComp {
         // NeoDesk uses multi-monitor workspace parking instead of hidden minimised windows.
     }
 
-    fn resize_request(&mut self, _xwm: XwmId, _window: X11Surface, _button: u32, _resize_edge: ResizeEdge) {}
+    fn resize_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32, resize_edge: ResizeEdge) {
+        if let Some(addr) = self
+            .windows
+            .iter()
+            .find(|m| m.window.x11_surface().is_some_and(|x| x == &window))
+            .map(|m| m.address.clone())
+        {
+            let mode = match resize_edge {
+                ResizeEdge::Top => {
+                    crate::state::GrabMode::Resize { top: true, bottom: false, left: false, right: false }
+                }
+                ResizeEdge::Bottom => {
+                    crate::state::GrabMode::Resize { top: false, bottom: true, left: false, right: false }
+                }
+                ResizeEdge::Left => {
+                    crate::state::GrabMode::Resize { top: false, bottom: false, left: true, right: false }
+                }
+                ResizeEdge::Right => {
+                    crate::state::GrabMode::Resize { top: false, bottom: false, left: false, right: true }
+                }
+                ResizeEdge::TopLeft => {
+                    crate::state::GrabMode::Resize { top: true, bottom: false, left: true, right: false }
+                }
+                ResizeEdge::TopRight => {
+                    crate::state::GrabMode::Resize { top: true, bottom: false, left: false, right: true }
+                }
+                ResizeEdge::BottomLeft => {
+                    crate::state::GrabMode::Resize { top: false, bottom: true, left: true, right: false }
+                }
+                ResizeEdge::BottomRight => {
+                    crate::state::GrabMode::Resize { top: false, bottom: true, left: false, right: true }
+                }
+            };
+            self.begin_window_grab(&addr, mode);
+        }
+    }
 
-    fn move_request(&mut self, _xwm: XwmId, _window: X11Surface, _button: u32) {}
+    fn move_request(&mut self, _xwm: XwmId, window: X11Surface, _button: u32) {
+        if let Some(addr) = self
+            .windows
+            .iter()
+            .find(|m| m.window.x11_surface().is_some_and(|x| x == &window))
+            .map(|m| m.address.clone())
+        {
+            self.begin_window_grab(&addr, crate::state::GrabMode::Move);
+        }
+    }
 }

@@ -164,6 +164,13 @@ impl Backend for SessionBackend {
         }
     }
 
+    fn swap_window(&self, window: &Window) -> Result<(), CompositorError> {
+        match self {
+            Self::NeoDesk(c) => c.swap_window(window),
+            Self::Hyprland(h) => h.swap_window(window),
+        }
+    }
+
     fn minimise_window(&self, window: &Window) -> Result<(), CompositorError> {
         match self {
             Self::NeoDesk(c) => c.minimise_window(window),
@@ -267,6 +274,7 @@ struct State {
     preview_seconds: Option<f64>,
     problem: Option<String>,
     chosen: Option<Window>,
+    swap_chosen: bool,
     columns: i64,
     geometry: Option<Geometry>,
     textures: HashMap<String, gtk::gdk::Texture>,
@@ -480,6 +488,16 @@ impl Switcher {
             Self::with(&weak, |switcher| handled = switcher.key(keyval, state));
             if handled { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
+        let weak_rel = Rc::downgrade(inner);
+        keys.connect_key_released(move |_, keyval, _code, _state| {
+            if matches!(keyval, gtk::gdk::Key::Alt_L | gtk::gdk::Key::Alt_R) {
+                Self::with(&weak_rel, |switcher| {
+                    if switcher.is_open() && switcher.inner.search.text().is_empty() {
+                        switcher.activate();
+                    }
+                });
+            }
+        });
         inner.window.add_controller(keys);
     }
 
@@ -501,7 +519,7 @@ impl Switcher {
     /// of one that is showing.
     #[must_use]
     pub fn toggle(&self, view: Option<View>, preview_seconds: Option<f64>) -> bool {
-        if self.is_open() {
+        if self.is_open() && !self.inner.overlay.is_open_on_other_target() {
             self.inner.overlay.close();
             if preview_seconds.is_none() {
                 return false;
@@ -583,26 +601,41 @@ impl Switcher {
 
     /// Close; focus `chosen` once the switcher is gone.
     pub fn close(&self, chosen: Option<Window>) {
+        self.close_with_action(chosen, false);
+    }
+
+    fn close_with_action(&self, chosen: Option<Window>, swap: bool) {
         if !self.is_open() {
             return; // a click that lands after it closed chooses nothing
         }
-        self.inner.state.borrow_mut().chosen = chosen;
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.chosen = chosen;
+            state.swap_chosen = swap;
+        }
         self.inner.overlay.close();
     }
 
     fn closed(&self) {
-        let chosen = {
+        let (chosen, swap) = {
             let mut state = self.inner.state.borrow_mut();
             state.generation += 1;
             if let Some(timer) = state.preview_timer.take() {
                 timer.remove();
             }
-            state.chosen.take()
+            let swap = state.swap_chosen;
+            state.swap_chosen = false;
+            (state.chosen.take(), swap)
         };
-        if let Some(window) = chosen
-            && let Err(err) = self.inner.compositor.focus_window(&window)
-        {
-            glib::g_warning!("neodesk-shell", "could not switch to the window {}: {err}", window.address);
+        if let Some(window) = chosen {
+            let result = if swap {
+                self.inner.compositor.swap_window(&window)
+            } else {
+                self.inner.compositor.focus_window(&window)
+            };
+            if let Err(err) = result {
+                glib::g_warning!("neodesk-shell", "could not switch to the window {}: {err}", window.address);
+            }
         }
     }
 
@@ -1339,7 +1372,17 @@ impl Switcher {
                 let back = state.contains(gtk::gdk::ModifierType::SHIFT_MASK) || keyval == Key::ISO_Left_Tab;
                 self.move_selection(if back { -1 } else { 1 }, 0);
             }
-            Key::Return | Key::KP_Enter => self.activate(),
+            Key::Return | Key::KP_Enter => {
+                if state.contains(gtk::gdk::ModifierType::SHIFT_MASK) {
+                    let chosen = {
+                        let s = self.inner.state.borrow();
+                        s.selected.and_then(|i| s.entries.get(i)).map(|e| e.window.clone())
+                    };
+                    self.close_with_action(chosen, true);
+                } else {
+                    self.activate();
+                }
+            }
             _ => return false,
         }
         true

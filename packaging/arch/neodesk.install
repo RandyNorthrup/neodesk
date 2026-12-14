@@ -26,6 +26,13 @@ post_install() {
 	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 		gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 	fi
+	if [ -f /etc/bluetooth/main.conf ]; then
+		sed -i \
+			-e 's|^#\?AutoEnable=.*|AutoEnable=true|' \
+			-e 's|^#\?FastConnectable[[:space:]]*=.*|FastConnectable = true|' \
+			-e 's|^#\?Experimental[[:space:]]*=.*|Experimental = true|' \
+			/etc/bluetooth/main.conf >/dev/null 2>&1 || true
+	fi
 	if [ -f /usr/share/neodesk/os/plymouthd.conf ] && [ ! -f /etc/plymouth/plymouthd.conf ]; then
 		install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf >/dev/null 2>&1 || true
 	fi
