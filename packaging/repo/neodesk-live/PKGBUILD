@@ -1,0 +1,34 @@
+# Maintainer: Randy Northrup
+pkgname=neodesk-live
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="NeoDesk live installer & desktop runtime (lean image for the <2 GiB Direct Online ISO)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/RandyNorthrup/neodesk"
+license=('MIT')
+# Core GTK 4 / Smithay Wayland / Plymouth / greetd / installer runtime only.
+# When installing from the Direct Online ISO, neodesk-installer downloads the remaining
+# gaming, Windows compatibility, console emulator, and media packages online and upgrades
+# this package to full `neodesk` automatically.
+depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
+         'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
+         'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'noto-fonts-emoji'
+         'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
+         'xorg-xwayland' 'xdg-utils' 'greetd' 'plymouth'
+         'wl-clipboard' 'networkmanager' 'bluez' 'gnome-keyring' 'pipewire-pulse'
+         'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap'
+         'dosfstools' 'ntfs-3g' 'cryptsetup' 'flatpak')
+provides=("neodesk=$pkgver")
+conflicts=('neodesk')
+install=neodesk.install
+backup=('etc/pam.d/neodesk-lock' 'etc/neodesk/greeter.toml'
+        'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
+source=("neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst")
+noextract=("neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst")
+sha256sums=('SKIP')
+
+package() {
+	bsdtar -xf "$srcdir/neodesk-$pkgver-$pkgrel-$CARCH.pkg.tar.zst" \
+		--exclude='.PKGINFO' --exclude='.MTREE' --exclude='.BUILDINFO' --exclude='.INSTALL' \
+		-C "$pkgdir"
+}

@@ -49,7 +49,11 @@ prepare() {
 
 build() {
 	cd "$pkgname-$pkgver" || exit 1
-	CARGO_TARGET_DIR=target cargo build --frozen --release --workspace
+	local target_dir="${NEODESK_CARGO_TARGET_DIR:-target}"
+	CARGO_TARGET_DIR="$target_dir" cargo build --frozen --release --workspace
+	if [ "$target_dir" != "target" ]; then
+		ln -sfn "$target_dir" target
+	fi
 }
 
 package() {

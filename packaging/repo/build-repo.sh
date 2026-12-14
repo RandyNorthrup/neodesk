@@ -29,6 +29,12 @@ git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/ne
 	CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
 )
 
+echo "==> Building neodesk-live ($version) lean online-ISO package..."
+mkdir -p "$work/neodesk-live"
+cp "$root/packaging/repo/neodesk-live/PKGBUILD" "$root/packaging/arch/neodesk.install" "$work/neodesk-live/"
+cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$work/neodesk-live/"
+(cd "$work/neodesk-live" && makepkg --nodeps --noconfirm)
+
 echo "==> Building win11-icon-theme-neodesk Arch package..."
 mkdir -p "$work/win11-icons"
 cp "$root/packaging/win11-icons/PKGBUILD" "$work/win11-icons/"
@@ -56,6 +62,7 @@ echo "==> Building ost-bin ($ost_ver) Arch package from upstream RandyNorthrup/o
 
 mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
+cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
 

@@ -29,10 +29,57 @@ pub const LIVE_ISO_MARKER: &str = "/run/archiso/bootmnt";
 /// Marker file placed inside the `< 2.0 GiB` Direct Online ISO so target installs automatically
 /// download the remaining full-OS packages (dual kernel, `[multilib]` gaming stack, emulators).
 pub const ONLINE_ISO_MARKER: &str = "/etc/neodesk-online-iso";
+/// Directory inside the `< 2.0 GiB` Direct Online ISO holding the full `neodesk` Arch package
+/// so target installs cleanly upgrade `neodesk-live` -> `neodesk` without needing an external repo.
+pub const ONLINE_OFFLINE_PKG_DIR: &str = "usr/share/neodesk/offline-pkg";
 /// Full-OS packages intentionally omitted from the `< 2.0 GiB` Direct Online Live ISO so the live
 /// download stays fast and under GitHub's 2.0 GiB asset limit, then installed automatically onto
-/// the target disk during online installation.
+/// the target disk during online installation (yielding the exact same OS as the Full Offline ISO).
 pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
+    // Full `neodesk` desktop/media/gaming/console runtime dependencies omitted from `neodesk-live`
+    "cabextract",
+    "7zip",
+    "unzip",
+    "innoextract",
+    "scx-scheds",
+    "gamemode",
+    "gamescope",
+    "mangohud",
+    "cage",
+    "qt6-wayland",
+    "wf-recorder",
+    "ffmpeg",
+    "ffmpegthumbnailer",
+    "gst-plugins-good",
+    "gst-plugins-bad",
+    "gst-libav",
+    "papirus-icon-theme",
+    "retroarch",
+    "libretro-core-info",
+    "libretro-shaders-slang",
+    "libretro-mesen",
+    "libretro-nestopia",
+    "libretro-bsnes",
+    "libretro-snes9x",
+    "libretro-mgba",
+    "libretro-gambatte",
+    "libretro-mupen64plus-next",
+    "libretro-genesis-plus-gx",
+    "libretro-picodrive",
+    "libretro-beetle-psx-hw",
+    "libretro-beetle-pce-fast",
+    "libretro-melonds",
+    "libretro-flycast",
+    "libretro-ppsspp",
+    "libretro-dolphin",
+    "libretro-kronos",
+    "libretro-mame",
+    "libretro-scummvm",
+    "wine",
+    "wine-mono",
+    "wine-gecko",
+    "winetricks",
+    // Full-ISO dual-kernel, multilib gaming, and standalone emulator suite
     "linux-lts",
     "pipewire-jack",
     "zram-generator",
@@ -782,6 +829,21 @@ pub fn finalize_live_target(
         argv.extend(pkgs);
         let _ = run_logged("/usr/bin/pacman", &argv, None);
     }
+    if is_online_iso {
+        let pkg_dir = root.join(ONLINE_OFFLINE_PKG_DIR);
+        if let Ok(entries) = fs::read_dir(&pkg_dir)
+            && let Some(full_pkg) = entries
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".pkg.tar.zst")))
+            && let Some(pkg_str) = full_pkg.to_str()
+        {
+            let _ =
+                run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-Rdd", "--noconfirm", "neodesk-live"], None);
+            let _ = run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-U", "--noconfirm", pkg_str], None);
+        }
+        let _ = fs::remove_dir_all(&pkg_dir);
+    }
 
     emit(0.95, "Installing silent unified UEFI + Legacy BIOS bootloader (Limine)…");
     let limine_conf = render_installed_limine_conf(&mounted.root_uuid, mounted.luks_uuid.as_deref(), has_nvidia);
@@ -913,6 +975,9 @@ mod tests {
 
         let online = target_install_packages(&[GpuVendor::Intel], true, &["firefox", "steam"]);
         assert!(online.contains(&"linux-lts"));
+        assert!(online.contains(&"wine"));
+        assert!(online.contains(&"retroarch"));
+        assert!(online.contains(&"scx-scheds"));
         assert!(online.contains(&"steam"));
         assert!(online.contains(&"umu-launcher"));
         assert!(online.contains(&"dolphin-emu"));

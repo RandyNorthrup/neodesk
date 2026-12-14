@@ -65,8 +65,10 @@ sed -i "s|file:///var/cache/neodesk-repo|file://$repo_dir|g" "$profile/pacman.co
 if [ "$flavor" = "online" ]; then
 	cp "$here/packages.online.x86_64" "$profile/packages.x86_64"
 	: >"$profile/airootfs/etc/neodesk-online-iso"
+	mkdir -p "$profile/airootfs/usr/share/neodesk/offline-pkg"
+	cp "$repo_dir"/neodesk-[0-9]*.pkg.tar.zst "$profile/airootfs/usr/share/neodesk/offline-pkg/"
 	sed -i 's/^iso_name=.*/iso_name="neodesk-os-online"/' "$profile/profiledef.sh"
-	sed -i "s/'-Xcompression-level' '15'/'-Xcompression-level' '19'/" "$profile/profiledef.sh"
+	sed -i 's/^COMPRESSION_OPTIONS=.*/COMPRESSION_OPTIONS=(-15)/' "$profile/airootfs/etc/mkinitcpio.conf.d/archiso.conf"
 	iso_glob="neodesk-os-online-*.iso"
 else
 	iso_glob="neodesk-os-[0-9]*.iso"

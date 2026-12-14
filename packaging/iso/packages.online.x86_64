@@ -27,5 +27,5 @@ mesa
 vulkan-icd-loader
 vulkan-radeon
 vulkan-intel
-neodesk
+neodesk-live
 win11-icon-theme-neodesk
