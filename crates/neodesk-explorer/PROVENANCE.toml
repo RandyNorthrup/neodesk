@@ -87,6 +87,10 @@ path = "crates/neodesk-explorer/src/dialogs.rs"
 licence = "MIT"
 
 [[file]]
+path = "crates/neodesk-explorer/src/disk_tools.rs"
+licence = "MIT"
+
+[[file]]
 path = "crates/neodesk-explorer/src/display.rs"
 licence = "MIT"
 

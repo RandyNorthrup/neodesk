@@ -239,9 +239,17 @@ impl Explorer {
             return Ok(());
         }
         let mut places = Vec::new();
+        let mut images = Vec::new();
         let mut missing = Vec::new();
         for target in targets {
             let file = file_of(target);
+            if let Some(path) = file.path()
+                && path.is_file()
+                && neodesk_core::drives::is_mountable_disk_image(&path)
+            {
+                images.push(path);
+                continue;
+            }
             match target_of(&file) {
                 Target::Folder(place) => places.push((place, Vec::new())),
                 Target::Item(place, uri) => places.push((place, vec![uri])),
@@ -250,25 +258,35 @@ impl Explorer {
         }
         // OpenTabInExistingInstance (WIN-03): each is a new tab of the last window, brought forward
         let existing = self.services.open_in_existing().then(|| self.windows.borrow().last().cloned()).flatten();
-        if let Some(window) = existing.filter(|_| !places.is_empty()) {
+        if let Some(window) = existing.filter(|_| !places.is_empty() || !images.is_empty()) {
             for (place, select) in places {
                 window.show_place(place, select);
+            }
+            for img in images {
+                window.mount_and_open_image(img);
             }
             window.restore();
             return self.tell_missing(&missing, Some(&window));
         }
         let mut places = places.into_iter();
-        let window = places.next().map(|(place, select)| {
+        let window = if let Some((place, select)) = places.next() {
             let window = self.open_window(Vec::new(), started);
             // the first place replaces Home in the new window's tab; each further one is a tab of its own
             if let Some(tab) = window.tab() {
                 tab.navigate_selecting(place, select);
             }
-            window
-        });
+            Some(window)
+        } else if !images.is_empty() {
+            Some(self.open_window(Vec::new(), started))
+        } else {
+            None
+        };
         if let Some(window) = &window {
             for (place, select) in places {
                 window.show_place(place, select);
+            }
+            for img in images {
+                window.mount_and_open_image(img);
             }
         }
         self.tell_missing(&missing, window.as_ref())

@@ -296,6 +296,74 @@ pub fn is_hidden_partition(
     false
 }
 
+/// File extensions NeoDesk File Explorer can natively mount as virtual drives via `UDisks2` loop devices.
+pub const MOUNTABLE_IMAGE_EXTENSIONS: &[&str] = &["iso", "img", "udf", "dmg", "raw", "vhd", "vhdx"];
+
+/// File extensions NeoDesk can flash/clone directly onto a target disk or partition.
+pub const WRITABLE_IMAGE_EXTENSIONS: &[&str] = &["iso", "img", "raw", "udf", "dmg"];
+
+/// Return `true` if `path` has a mountable disk-image extension (`.iso`, `.img`, `.udf`, `.dmg`, `.raw`, `.vhd`, `.vhdx`).
+#[must_use]
+pub fn is_mountable_disk_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| MOUNTABLE_IMAGE_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+}
+
+/// Return `true` if `path` has a raw/optical disk-image extension suitable for 1-click writing to a disk.
+#[must_use]
+pub fn is_writable_disk_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| WRITABLE_IMAGE_EXTENSIONS.iter().any(|e| ext.eq_ignore_ascii_case(e)))
+}
+
+/// Return `true` if `device` names a Linux loop block device (`/dev/loop0`, `/dev/loop0p1`, ...).
+#[must_use]
+pub fn is_loop_device(device: &Path) -> bool {
+    device.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+        name.strip_prefix("loop").is_some_and(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()))
+    })
+}
+
+/// Strip any partition suffix from a loop device path (`/dev/loop3p1` → `/dev/loop3`, `/dev/loop3` → `/dev/loop3`).
+#[must_use]
+pub fn base_loop_device(device: &Path) -> Option<PathBuf> {
+    let name = device.file_name()?.to_str()?;
+    let rest = name.strip_prefix("loop")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(format!("/dev/loop{digits}")))
+}
+
+/// If `image_path` is already attached to a `/dev/loopN` device in sysfs, return that base loop device path.
+#[must_use]
+pub fn find_loop_backing_image(image_path: &Path) -> Option<PathBuf> {
+    let target = std::fs::canonicalize(image_path).unwrap_or_else(|_| image_path.to_path_buf());
+    for entry in std::fs::read_dir("/sys/block").into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if !name_str.starts_with("loop") {
+            continue;
+        }
+        let Ok(backing) = std::fs::read_to_string(entry.path().join("loop/backing_file")) else {
+            continue;
+        };
+        let backing_trimmed = backing.trim();
+        if backing_trimmed.is_empty() {
+            continue;
+        }
+        let backing_path = PathBuf::from(backing_trimmed);
+        let backing_canon = std::fs::canonicalize(&backing_path).unwrap_or(backing_path);
+        if backing_canon == target {
+            return Some(PathBuf::from(format!("/dev/{name_str}")));
+        }
+    }
+    None
+}
+
 /// Fast non-recursive top-level scan (bounded to 128 entries) to classify newly plugged removable media for `AutoPlay`.
 #[must_use]
 pub fn classify_removable_media(mount_point: &Path) -> MediaCategory {
@@ -372,7 +440,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        MediaCategory, classify_removable_media, is_hidden_partition, resolve_drive_path_with_map, sync_drive_links_at,
+        MediaCategory, base_loop_device, classify_removable_media, is_hidden_partition, is_loop_device,
+        is_mountable_disk_image, is_writable_disk_image, resolve_drive_path_with_map, sync_drive_links_at,
     };
 
     #[test]
@@ -482,5 +551,29 @@ mod tests {
         let plain = tempfile::tempdir().expect("plain");
         std::fs::write(plain.path().join("notes.txt"), b"hello").unwrap();
         assert_eq!(classify_removable_media(plain.path()), MediaCategory::Files);
+    }
+
+    #[test]
+    fn recognizes_disk_images_and_loop_devices() {
+        assert!(is_mountable_disk_image(Path::new("/tmp/ProPlus2019Retail.img")));
+        assert!(is_mountable_disk_image(Path::new("/tmp/neodesk.ISO")));
+        assert!(is_mountable_disk_image(Path::new("/tmp/backup.udf")));
+        assert!(is_mountable_disk_image(Path::new("/tmp/app.dmg")));
+        assert!(is_mountable_disk_image(Path::new("/tmp/disk.vhdx")));
+        assert!(!is_mountable_disk_image(Path::new("/tmp/archive.zip")));
+        assert!(!is_mountable_disk_image(Path::new("/tmp/setup.exe")));
+
+        assert!(is_writable_disk_image(Path::new("/tmp/neodesk.iso")));
+        assert!(is_writable_disk_image(Path::new("/tmp/drive.IMG")));
+        assert!(!is_writable_disk_image(Path::new("/tmp/virtual.vhdx")));
+
+        assert!(is_loop_device(Path::new("/dev/loop0")));
+        assert!(is_loop_device(Path::new("/dev/loop12p1")));
+        assert!(!is_loop_device(Path::new("/dev/loop-control")));
+        assert!(!is_loop_device(Path::new("/dev/sda1")));
+
+        assert_eq!(base_loop_device(Path::new("/dev/loop0")), Some(PathBuf::from("/dev/loop0")));
+        assert_eq!(base_loop_device(Path::new("/dev/loop14p2")), Some(PathBuf::from("/dev/loop14")));
+        assert_eq!(base_loop_device(Path::new("/dev/nvme0n1p1")), None);
     }
 }

@@ -692,7 +692,22 @@ fn eject_drive(
     notifications: NotificationDaemon,
     weak: Weak<Inner>,
 ) {
+    let loop_dev = gio_mount
+        .as_ref()
+        .and_then(MountExt::volume)
+        .and_then(|v| v.identifier(UNIX_DEVICE))
+        .map(|s| PathBuf::from(s.as_str()))
+        .and_then(|d| neodesk_core::drives::base_loop_device(&d));
+
     let finish = move |ok: Result<(), String>| {
+        if ok.is_ok()
+            && let Some(ref loop_path) = loop_dev
+        {
+            let _ = Command::new("/usr/bin/udisksctl")
+                .args(["loop-delete", "--no-user-interaction", "-b"])
+                .arg(loop_path)
+                .status();
+        }
         if let Some(inner) = weak.upgrade() {
             DriveManager { inner }.sync_drives();
         }
@@ -756,6 +771,9 @@ fn eject_drive(
 }
 
 fn is_removable_mount(mount: &gio::Mount, dev_path: Option<&Path>) -> bool {
+    if dev_path.is_some_and(neodesk_core::drives::is_loop_device) {
+        return false; // Mounted disk images open directly in File Explorer instead of popping an AutoPlay toast.
+    }
     let uri = mount.root().uri();
     if uri.starts_with("mtp://") || uri.starts_with("gphoto2://") || uri.starts_with("afc://") {
         return true;

@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 neodesk-core = { path = "../neodesk-core" }
 neodesk-pam = { path = "../neodesk-pam" }
+rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

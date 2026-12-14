@@ -6,6 +6,7 @@
 //! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
+mod disk_ops;
 mod keyring_ops;
 mod migrate_ops;
 
@@ -874,6 +875,18 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["migrate-finalize-home", username, staging_dir] => {
             migrate_ops::migrate_finalize_home(username, staging_dir, env)?;
+            Ok(EXIT_OK)
+        }
+        ["image-write", source_image, target_dev] => {
+            disk_ops::image_write(source_image, target_dev, env)?;
+            Ok(EXIT_OK)
+        }
+        ["image-create", source_dev, output_image] => {
+            disk_ops::image_create(source_dev, output_image, env)?;
+            Ok(EXIT_OK)
+        }
+        ["disk-clone", source_dev, target_dev] => {
+            disk_ops::disk_clone(source_dev, target_dev, env)?;
             Ok(EXIT_OK)
         }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),

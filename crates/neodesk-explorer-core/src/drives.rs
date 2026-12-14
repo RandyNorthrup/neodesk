@@ -566,15 +566,20 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
                     .map(|s| s.to_string())
             });
         let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
+        let is_loop = device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);
+        let mut icon_names = crate::item::icon_names(Some(&mount.icon()));
+        if is_loop && (icon_names.is_empty() || icon_names.iter().all(|n| n.contains("harddisk"))) {
+            icon_names.insert(0, "media-optical".to_owned());
+        }
         found.push(DriveInfo {
             id,
             letter: None,
             label: mount.name().to_string(),
-            kind: kind_of(drive.as_ref(), Some(&root)),
+            kind: if is_loop { DriveKind::Removable } else { kind_of(drive.as_ref(), Some(&root)) },
             root: Some(root.uri().to_string()),
             mount_point: path,
-            can_eject: mount.can_eject() || mount.can_unmount(),
-            icon_names: crate::item::icon_names(Some(&mount.icon())),
+            can_eject: is_loop || mount.can_eject() || mount.can_unmount(),
+            icon_names,
             device,
             fstype,
             block_size_bytes,
@@ -627,6 +632,93 @@ pub fn drive_of<'a>(drives: &'a [DriveInfo], path: &Path) -> Option<&'a DriveInf
         .iter()
         .filter(|d| d.mount_point.as_ref().is_some_and(|m| path.starts_with(m)))
         .max_by_key(|d| d.mount_point.as_ref().map_or(0, |m| m.components().count()))
+}
+
+/// A non-system writable block device suitable as a target for **Write Image to Disk** or **Clone Drive**.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetDisk {
+    /// Device path (`/dev/sda`, `/dev/mmcblk0`, ...).
+    pub device: PathBuf,
+    /// Human-readable model/vendor label (`SanDisk Ultra`, `USB Drive`, `Virtual Disk`).
+    pub model: String,
+    /// Raw disk capacity in bytes.
+    pub size_bytes: u64,
+    /// Whether the kernel marks the disk as removable.
+    pub removable: bool,
+}
+
+/// Resolve the whole-disk device for a partition (e.g. `/dev/sda1` → `/dev/sda`, `/dev/nvme0n1p2` → `/dev/nvme0n1`).
+#[must_use]
+pub fn whole_disk_of(device: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(device).ok()?;
+    let tree = BlockTree::system();
+    let node = tree.node(split(meta.rdev()))?;
+    let whole_node = if node.join(PARTITION).is_file() { node.parent()?.to_path_buf() } else { node };
+    let uevent = std::fs::read_to_string(whole_node.join(UEVENT)).ok()?;
+    let devname = uevent.lines().find_map(|l| l.strip_prefix(DEVNAME))?;
+    Some(Path::new(DEV).join(devname))
+}
+
+/// Enumerate all attached, writable, non-system whole disks suitable for flashing an image or cloning a drive.
+///
+/// The running OS system disk (hosting `/`, `/boot`, `/home`, or swap) is strictly excluded.
+#[must_use]
+pub fn list_target_disks(home: &Path) -> Vec<TargetDisk> {
+    let mut targets = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/sys/block") else {
+        return targets;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if name_str.starts_with("ram")
+            || name_str.starts_with("zram")
+            || name_str.starts_with("dm-")
+            || name_str.starts_with("sr")
+        {
+            continue;
+        }
+        let sys_dir = entry.path();
+        if std::fs::read_to_string(sys_dir.join("ro")).is_ok_and(|s| s.trim() == "1") {
+            continue;
+        }
+        let size_bytes = std::fs::read_to_string(sys_dir.join("size"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map_or(0, |sectors| sectors.saturating_mul(512));
+        if size_bytes == 0 {
+            continue;
+        }
+        let dev_path = Path::new(DEV).join(name_str);
+        if !dev_path.exists() {
+            continue;
+        }
+        // Skip unattached loop slots (size == 0 already filtered, also skip read-only image loops).
+        if matches!(on_system_disk(&dev_path, home), Ok(true) | Err(_)) {
+            continue;
+        }
+        let removable = std::fs::read_to_string(sys_dir.join("removable")).is_ok_and(|s| s.trim() == "1");
+        let vendor = std::fs::read_to_string(sys_dir.join("device/vendor"))
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default();
+        let model_raw =
+            std::fs::read_to_string(sys_dir.join("device/model")).ok().map(|s| s.trim().to_owned()).unwrap_or_default();
+        let combined =
+            [vendor.as_str(), model_raw.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        let model = if !combined.is_empty() {
+            combined
+        } else if name_str.starts_with("loop") {
+            format!("Virtual Disk ({name_str})")
+        } else if removable {
+            format!("Removable Disk ({name_str})")
+        } else {
+            format!("Disk ({name_str})")
+        };
+        targets.push(TargetDisk { device: dev_path, model, size_bytes, removable });
+    }
+    targets.sort_by(|a, b| b.removable.cmp(&a.removable).then_with(|| a.device.cmp(&b.device)));
+    targets
 }
 
 #[cfg(test)]

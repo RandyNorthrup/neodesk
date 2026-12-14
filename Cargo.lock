@@ -1985,6 +1985,7 @@ version = "0.2.0"
 dependencies = [
  "neodesk-core",
  "neodesk-pam",
+ "rustix 1.1.6",
  "tempfile",
 ]
 

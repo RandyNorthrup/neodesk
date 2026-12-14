@@ -17,6 +17,7 @@ mod chrome;
 mod cleanup_dialog;
 mod clock;
 mod dialogs;
+mod disk_tools;
 mod display;
 mod dnd;
 mod fonts;

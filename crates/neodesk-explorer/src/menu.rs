@@ -39,7 +39,7 @@ pub type Keys = fn(&str, Option<&glib::Variant>) -> Option<String>;
 fn icon_of(action: &str) -> Option<String> {
     let key = match action.strip_prefix("win.")?.split("::").next()? {
         "cut" => "Cut",
-        "copy" | "entry-copy" => "Copy",
+        "copy" | "entry-copy" | "write-image" | "entry-create-image" | "entry-clone-drive" => "Copy",
         "paste" | "paste-to-selection" => "Paste",
         "copy-path" => "CopyAsPath",
         "rename" => "Rename",
@@ -47,7 +47,7 @@ fn icon_of(action: &str) -> Option<String> {
         "restore" | "restore-all" => "RestoreDeleted",
         "properties" | "entry-properties" | "entry-drive-properties" => "Properties",
         "open" => "OpenFile",
-        "quick-look" => "Open",
+        "quick-look" | "mount-image" => "Open",
         "choose-app" => "OpenWith",
         "open-new-tab" | "entry-new-tab" => "OpenInTab",
         "open-new-window" | "entry-new-window" => "OpenInWindow",

@@ -17,11 +17,15 @@ polkit.addRule(function(action, subject) {
     if (!subject.local || !subject.active) {
         return;
     }
-    // Allow active local users to automount both removable and internal non-hidden filesystems
-    // and cleanly eject/power-off removable media without nagging password dialogs.
+    // Allow active local users to automount both removable and internal non-hidden filesystems,
+    // mount disk images (loop-setup) straight into File Explorer, and cleanly eject/detach them
+    // without nagging password dialogs.
     if (subject.isInGroup("wheel") || subject.isInGroup("storage")) {
         if (action.id === "org.freedesktop.udisks2.filesystem-mount"
             || action.id === "org.freedesktop.udisks2.filesystem-mount-system"
+            || action.id === "org.freedesktop.udisks2.filesystem-unmount-others"
+            || action.id === "org.freedesktop.udisks2.loop-setup"
+            || action.id === "org.freedesktop.udisks2.loop-delete-others"
             || action.id === "org.freedesktop.udisks2.eject-media"
             || action.id === "org.freedesktop.udisks2.eject-media-system"
             || action.id === "org.freedesktop.udisks2.power-off-drive"

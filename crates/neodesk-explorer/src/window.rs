@@ -1264,10 +1264,18 @@ impl Window {
         }
     }
 
-    /// Open a file (OPS-18, `OpenItemAction` → `NavigationHelpers.OpenPath`): a program runs (in its folder), a
-    /// launcher starts its app, anything else opens with its default app.
+    /// Open a file (OPS-18, `OpenItemAction` → `NavigationHelpers.OpenPath`): disk images mount straight into File
+    /// Explorer as virtual drives, programs run in their folder, launchers start their app, and everything else opens
+    /// with its default app.
     fn open_file(&self, uri: &str) {
         let file = gio::File::for_uri(uri);
+        if let Some(path) = file.path()
+            && path.is_file()
+            && neodesk_core::drives::is_mountable_disk_image(&path)
+        {
+            self.mount_and_open_image(path);
+            return;
+        }
         let result = match (file.path(), program_kind(&file)) {
             (Some(path), Some(Program::Launcher)) => {
                 launching::launch_app(&path.to_string_lossy(), &mut launching::spawn_here, &[])
@@ -1941,6 +1949,8 @@ impl Window {
         self.add_action("compress-tar-zst", |w| w.compress_selection(ArchiveFormat::TarZst));
         self.add_action("extract-archive", |w| w.extract_selection());
         self.add_action("inspect-archive", |w| w.inspect_archive_selection());
+        self.add_action("mount-image", |w| w.mount_selected_image());
+        self.add_action("write-image", |w| w.write_selected_image());
         self.add_toggle("toggle-split", false, |w, on| w.set_split_open(on, None));
         self.add_action("open-in-split", |w| {
             let folder = w
@@ -2733,6 +2743,16 @@ fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items
         tools.append(Some("Open in split pane"), Some("win.open-in-split"));
         has_tools = true;
     }
+    if local_paths.len() == 1 && local_paths[0].is_file() {
+        if neodesk_core::drives::is_mountable_disk_image(&local_paths[0]) {
+            tools.append(Some("Mount"), Some("win.mount-image"));
+            has_tools = true;
+        }
+        if neodesk_core::drives::is_writable_disk_image(&local_paths[0]) {
+            tools.append(Some("Write / Clone Image to Disk…"), Some("win.write-image"));
+            has_tools = true;
+        }
+    }
     if local_paths.len() == 1 && archive::is_archive(&local_paths[0]) {
         tools.append(Some("Inspect Archive Contents"), Some("win.inspect-archive"));
         tools.append(Some("Extract Here"), Some("win.extract-archive"));
@@ -3111,8 +3131,9 @@ impl sidebar::Host for Window {
                         open.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
                     }
                 }
-                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01); the widget's Eject has no icon
-                if drive.kind == DriveKind::Removable && drive.can_eject {
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01); mounted disk images (loop) are also ejectable
+                let is_loop = drive.device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);
+                if (drive.kind == DriveKind::Removable || is_loop) && drive.can_eject {
                     let eject = target(strings::EJECT, "win.entry-eject", &at);
                     eject.set_attribute_value(menu::ICON, Some(&menu::NO_ICON.to_variant()));
                     open.append_item(&eject);
@@ -3121,6 +3142,10 @@ impl sidebar::Host for Window {
                 let tools = gio::Menu::new();
                 if let Some(root) = &drive.root {
                     tools.append_item(&target(strings::OPEN_IN_TERMINAL, "win.entry-terminal", root));
+                }
+                if drive.device.is_some() {
+                    tools.append_item(&target("Create Drive Image…", "win.entry-create-image", &at));
+                    tools.append_item(&target("Clone Drive to Another Disk…", "win.entry-clone-drive", &at));
                 }
                 // OpenStorageSenseFromHomeAction and FormatDriveFromHomeAction, as Properties offers them
                 if general_page::cleanup_offered(&drive) {
@@ -3192,9 +3217,20 @@ impl sidebar::Host for Window {
                 if let Some(root) = drive.root.as_ref().filter(|r| !self.services.pins.is_pinned(r).unwrap_or(true)) {
                     menu.append_item(&target(strings::PIN_TO_SIDEBAR, "win.entry-pin", root));
                 }
-                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing
-                if drive.kind == DriveKind::Removable && drive.can_eject {
+                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01); mounted disk images (loop) are also ejectable
+                let is_loop = drive.device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);
+                if (drive.kind == DriveKind::Removable || is_loop) && drive.can_eject {
                     menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
+                }
+                if drive.device.is_some() {
+                    let imaging = gio::Menu::new();
+                    imaging.append_item(&target("Create Drive Image…", "win.entry-create-image", &index.to_string()));
+                    imaging.append_item(&target(
+                        "Clone Drive to Another Disk…",
+                        "win.entry-clone-drive",
+                        &index.to_string(),
+                    ));
+                    menu.append_section(None, &imaging);
                 }
                 if let Some(root) = &drive.root {
                     let terminal = gio::Menu::new();
@@ -3283,36 +3319,114 @@ impl Window {
                 crate::format_dialog::show(w.window.upcast_ref(), &w.services, &drive);
             }
         });
+        self.add_with_text("entry-create-image", |w, index| {
+            if let Some(drive) = w.drive_at(&index) {
+                crate::disk_tools::show_create_image(w.window.upcast_ref(), &w.services, &drive);
+            }
+        });
+        self.add_with_text("entry-clone-drive", |w, index| {
+            if let Some(drive) = w.drive_at(&index) {
+                crate::disk_tools::show_clone_drive(w.window.upcast_ref(), &w.services, &drive);
+            }
+        });
         self.add_with_text("entry-drive-properties", |w, index| {
             if let Some(drive) = w.drive_at(&index) {
                 properties::show_drive(w.window.upcast_ref(), &w.services, &drive);
             }
         });
-        self.add_with_text("entry-eject", |w, index| {
-            let Some(root) = w.drive_at(&index).and_then(|d| d.root) else { return };
-            let Ok(mount) = gio::File::for_uri(&root).find_enclosing_mount(gio::Cancellable::NONE) else { return };
-            let weak = Rc::downgrade(w);
-            let finish = move |result: Result<(), glib::Error>| {
-                if let (Some(window), Err(err)) = (weak.upgrade(), result) {
-                    dialogs::tell(window.window.upcast_ref(), strings::EJECT, err.message());
+        self.add_with_text("entry-eject", |w, index| w.eject_drive_at(&index));
+    }
+
+    fn eject_drive_at(self: &Rc<Self>, index: &str) {
+        let Some(drive) = self.drive_at(index) else { return };
+        if let Some(dev) = drive.device.clone().filter(|d| neodesk_core::drives::is_loop_device(d)) {
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move {
+                let res = crate::udisks::eject_loop_device(dev).await;
+                let Some(window) = weak.upgrade() else { return };
+                window.services.refresh_drives();
+                window.services.notify(Change::Drives);
+                if let Err(why) = res {
+                    dialogs::tell(window.window.upcast_ref(), strings::EJECT, &why);
                 }
-            };
-            if mount.can_eject() {
-                mount.eject_with_operation(
-                    gio::MountUnmountFlags::NONE,
-                    None::<&gio::MountOperation>,
-                    gio::Cancellable::NONE,
-                    finish,
-                );
-            } else {
-                mount.unmount_with_operation(
-                    gio::MountUnmountFlags::NONE,
-                    None::<&gio::MountOperation>,
-                    gio::Cancellable::NONE,
-                    finish,
-                );
+            });
+            return;
+        }
+        let Some(root) = drive.root else { return };
+        let Ok(mount) = gio::File::for_uri(&root).find_enclosing_mount(gio::Cancellable::NONE) else { return };
+        let weak = Rc::downgrade(self);
+        let finish = move |result: Result<(), glib::Error>| {
+            if let (Some(window), Err(err)) = (weak.upgrade(), result) {
+                dialogs::tell(window.window.upcast_ref(), strings::EJECT, err.message());
+            }
+        };
+        if mount.can_eject() {
+            mount.eject_with_operation(
+                gio::MountUnmountFlags::NONE,
+                None::<&gio::MountOperation>,
+                gio::Cancellable::NONE,
+                finish,
+            );
+        } else {
+            mount.unmount_with_operation(
+                gio::MountUnmountFlags::NONE,
+                None::<&gio::MountOperation>,
+                gio::Cancellable::NONE,
+                finish,
+            );
+        }
+    }
+
+    /// Mount a disk image (`.iso`, `.img`, `.udf`, `.dmg`, `.raw`) and navigate File Explorer straight into it.
+    pub(crate) fn mount_and_open_image(&self, image_path: std::path::PathBuf) {
+        let weak = self.me.borrow().clone();
+        glib::spawn_future_local(async move {
+            match crate::udisks::mount_disk_image(image_path).await {
+                Ok(mount_point) => {
+                    let Some(window) = weak.upgrade() else { return };
+                    window.services.refresh_drives();
+                    window.services.notify(Change::Drives);
+                    let place = Place::path(&mount_point);
+                    if let Some(tab) = window.active_tab() {
+                        tab.navigate(place);
+                    } else {
+                        window.add_tab(place, true);
+                    }
+                    window.restore();
+                }
+                Err(why) => {
+                    if let Some(window) = weak.upgrade() {
+                        dialogs::tell(window.window.upcast_ref(), "Mount Disk Image", &why);
+                    }
+                }
             }
         });
+    }
+
+    fn mount_selected_image(&self) {
+        let Some(tab) = self.active_tab() else { return };
+        let Some(path) = tab
+            .selected()
+            .into_iter()
+            .find_map(|item| Location::from_uri(&item.uri).path())
+            .filter(|p| p.is_file() && neodesk_core::drives::is_mountable_disk_image(p))
+        else {
+            return;
+        };
+        self.mount_and_open_image(path);
+    }
+
+    fn write_selected_image(&self) {
+        let Some(tab) = self.active_tab() else { return };
+        let Some(path) = tab
+            .selected()
+            .into_iter()
+            .find_map(|item| Location::from_uri(&item.uri).path())
+            .filter(|p| p.is_file() && neodesk_core::drives::is_writable_disk_image(p))
+        else {
+            return;
+        };
+        crate::disk_tools::show_write_image(self.window.upcast_ref(), &self.services, path);
     }
 }
 
