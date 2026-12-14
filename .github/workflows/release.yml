@@ -54,10 +54,11 @@ jobs:
           fetch-depth: 0
       - name: Prepare the container
         run: |
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
           # Ensure every mandatory runtime dependency declared in PKGBUILD is installed before unprivileged makepkg.
-          deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]}")"
+          deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]}")"
           # shellcheck disable=SC2086
-          pacman -S --noconfirm --needed $deps
+          pacman -Sy --noconfirm --needed $deps
           packaging/ci-prepare.sh
       # Resolve tag (git tag on tag push, or explicit/derived tag on manual workflow_dispatch) and verify alignment.
       - name: Verify tag, Cargo.toml version and CHANGELOG heading agree

@@ -709,7 +709,7 @@ pub fn discover_installed_shortcuts(prefix_path: &Path) -> Vec<DiscoveredShortcu
             .description
             .filter(|d| !d.trim().is_empty() && !is_noise_shortcut_or_exe(&d.to_ascii_lowercase()))
             .unwrap_or_else(|| stem.to_owned());
-        let args = parsed.arguments.map(|a| a.split_whitespace().map(str::to_owned).collect()).unwrap_or_default();
+        let args = parsed.arguments.map_or_default(|a| a.split_whitespace().map(str::to_owned).collect());
         let working_dir = parsed
             .working_dir
             .as_deref()

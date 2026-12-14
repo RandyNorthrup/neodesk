@@ -263,8 +263,7 @@ pub fn parse_ge_proton_releases_json(raw: &str) -> Result<Vec<AvailableRelease>,
             let published_at = item
                 .get("published_at")
                 .and_then(serde_json::Value::as_str)
-                .map(|s| s.chars().take(10).collect())
-                .unwrap_or_default();
+                .map_or_default(|s| s.chars().take(10).collect());
             releases.push(AvailableRelease { tag: tag.to_owned(), tar_url: url, sha512_url, published_at });
         }
     }

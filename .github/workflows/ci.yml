@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, m0-foundation]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -153,7 +153,7 @@ jobs:
   coverage:
     needs: tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     container:
       image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
       options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --device /dev/fuse
@@ -161,7 +161,7 @@ jobs:
       - name: Install system dependencies
         run: |
           # shellcheck disable=SC2086 # the list is words, one package each
-          pacman -Syu --noconfirm --needed $PACKAGES
+          pacman -Syu --noconfirm --needed $PACKAGES cargo-llvm-cov llvm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -247,7 +247,7 @@ jobs:
       options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     steps:
       - name: Install Rust cross-check dependencies
-        run: pacman -Syu --noconfirm --needed git rust pkgconf glib2 libseccomp
+        run: pacman -Syu --noconfirm --needed git rust rust-aarch64-gnu pkgconf glib2 libseccomp
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -255,5 +255,4 @@ jobs:
         env:
           PKG_CONFIG_ALLOW_CROSS: "1"
         run: |
-          rustup target add aarch64-unknown-linux-gnu || true
           cargo check --locked --target aarch64-unknown-linux-gnu -p neodesk-core -p neodesk-compat-core -p neodesk-pam -p neodesk-explorer-core

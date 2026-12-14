@@ -3,161 +3,59 @@
     "format": {
       "name": "format",
       "claim": "ruff format --check rejects unformatted code",
-      "path": "src/neodesk/paths.py",
+      "path": "tests/shards.py",
       "command": [
         "/usr/bin/just",
         "format-check"
       ],
-      "expected": "would be reformatted\\s+--> src/neodesk/paths\\.py",
+      "expected": "would be reformatted\\s+--> tests/shards\\.py",
       "baseline_exit": 0,
-      "mutated_sha256": "cb50ddfb09884a34f4c821880994aa922824144cff793f09e242a38453202ab6",
+      "mutated_sha256": "7f381313ea5c41160ed7bde5f4f808f699501cf9f607d8237063f37a339d39c3",
       "mutated_exit": 1,
-      "observed": "would be reformatted\n  --> src/neodesk/paths.py",
+      "observed": "would be reformatted\n  --> tests/shards.py",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 0.1
+      "seconds": 0.1,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "lint": {
       "name": "lint",
       "claim": "ruff rejects an unused import",
-      "path": "src/neodesk/paths.py",
+      "path": "tests/shards.py",
       "command": [
         "/usr/bin/just",
         "lint"
       ],
-      "expected": "F401 .*json",
+      "expected": "F401 .*os",
       "baseline_exit": 0,
-      "mutated_sha256": "4ba7962e5429d83cd1f1a1ea6382557ee71b4e9a0dbf3e1c43c372bbf63bfc21",
+      "mutated_sha256": "3fb7da2ef66423ee5746967711092fd05a6b7b263cdff2ae9ff81cf0efdb1aac",
       "mutated_exit": 1,
-      "observed": "F401 [*] `json",
+      "observed": "F401 [*] `os",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 0.9
+      "seconds": 3.0,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "typecheck": {
       "name": "typecheck",
       "claim": "mypy rejects a wrong return type",
-      "path": "src/neodesk/paths.py",
+      "path": "tests/shards.py",
       "command": [
         "/usr/bin/just",
         "typecheck"
       ],
-      "expected": "Incompatible return value type \\(got \"str\",\\s+expected \"Path\"\\)",
+      "expected": "Incompatible return value type \\(got\\s+\"tuple\\[str, int\\]\",\\s+expected \"tuple\\[int, int\\]\"\\)",
       "baseline_exit": 0,
-      "mutated_sha256": "4d09c2c5c948c8bf25a7cc0338ec0fb3b2fafd23bc64eb25b95f166ff6259050",
+      "mutated_sha256": "9181958051334c84487b55eeca2ac12f6296d2733d6951c159e21e759beff30c",
       "mutated_exit": 1,
-      "observed": "Incompatible return value type (got \"str\",\nexpected \"Path\")",
+      "observed": "Incompatible return value type (got\n\"tuple[str, int]\", expected \"tuple[int, int]\")",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 16.1
-    },
-    "test-config-default": {
-      "name": "test-config-default",
-      "claim": "AC-CONFIG-1: the documented default theme is asserted",
-      "path": "src/neodesk/config.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_config.py"
-      ],
-      "expected": "assert 'theme = \\\"rose-gold\\\"' in",
-      "baseline_exit": 0,
-      "mutated_sha256": "39a17e9a3f7e821b58ec9f6f920fd06ca55aee2913fb3a97a7e10e7b75cafda9",
-      "mutated_exit": 1,
-      "observed": "assert 'theme = \"rose-gold\"' in",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.2
-    },
-    "test-config-line": {
-      "name": "test-config-line",
-      "claim": "AC-CONFIG-2: errors name the line of the offending key",
-      "path": "src/neodesk/config.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_config.py"
-      ],
-      "expected": "Regex pattern did not match",
-      "baseline_exit": 0,
-      "mutated_sha256": "36299f4063729ec04a656fae5ad6a00cdb438cc083b8cf3fa456164bb1dff5c9",
-      "mutated_exit": 1,
-      "observed": "Regex pattern did not match",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.1
-    },
-    "test-xdg-relative": {
-      "name": "test-xdg-relative",
-      "claim": "AC-CONFIG-3: relative XDG values are ignored",
-      "path": "src/neodesk/paths.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_paths.py"
-      ],
-      "expected": "test_absolute_overrides_are_used_and_relative_ones_ignored",
-      "baseline_exit": 0,
-      "mutated_sha256": "3b82ad94db1a0dd9b8b379feb2699b7c94e8e1738874b3e9c691da59ac4a40c8",
-      "mutated_exit": 1,
-      "observed": "test_absolute_overrides_are_used_and_relative_ones_ignored",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.9
-    },
-    "test-socket-mode": {
-      "name": "test-socket-mode",
-      "claim": "AC-SEC-2: sockets are created 0600",
-      "path": "src/neodesk/ipc.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_ipc.py"
-      ],
-      "expected": "test_listening_socket_is_private_and_removed",
-      "baseline_exit": 0,
-      "mutated_sha256": "869ecbf566f4704b13840bca93ccabdd3bf4b8800364368cf289fef9a00fc434",
-      "mutated_exit": 1,
-      "observed": "test_listening_socket_is_private_and_removed",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.6
-    },
-    "test-protocol-version": {
-      "name": "test-protocol-version",
-      "claim": "Requests with an unknown protocol version are rejected",
-      "path": "src/neodesk/ipc.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_ipc.py"
-      ],
-      "expected": "DID NOT RAISE",
-      "baseline_exit": 0,
-      "mutated_sha256": "619a07514e3f4b69ebc9e8e78e7773b0c279794aa783920b1ca9bb6f305710e6",
-      "mutated_exit": 1,
-      "observed": "DID NOT RAISE",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.6
+      "seconds": 15.8,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "test-warm-dispatch": {
       "name": "test-warm-dispatch",
@@ -181,87 +79,29 @@
       "seconds": 340.5,
       "source_revision": "3a61f5ff700381f54cace5fcbcb9d1536556edaa"
     },
-    "coverage-floor": {
-      "name": "coverage-floor",
-      "claim": "the coverage floor rejects untested code",
-      "path": "src/neodesk/paths.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "--cov=neodesk.paths",
-        "tests/unit/test_paths.py"
-      ],
-      "expected": "FAIL Required test coverage of \\d+(\\.\\d+)?% not reached",
-      "baseline_exit": 0,
-      "mutated_sha256": "0694bde5905298dd5b1e963ce522668eda439b94ea1bec60ab9390bfd7c12d2e",
-      "mutated_exit": 1,
-      "observed": "FAIL Required test coverage of 93.0% not reached",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 2.8,
-      "source_revision": "6e6743651c7fd56ea94e2774ec0291657fe24160+uncommitted"
-    },
     "vulture": {
       "name": "vulture",
       "claim": "vulture rejects an unused function",
-      "path": "src/neodesk/paths.py",
+      "path": "tests/shards.py",
       "command": [
         "/usr/bin/just",
         "deadcode"
       ],
       "expected": "unused function '_never_called'",
       "baseline_exit": 0,
-      "mutated_sha256": "55d5877b2593e3a7791dd2c84b213f17aa5af522ada82757d37c784742e699e6",
+      "mutated_sha256": "7ffa01723d47ab0026c08f7a80cc02e507005d59f34e2fa55bfd82a4b6ac586d",
       "mutated_exit": 3,
       "observed": "unused function '_never_called'",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 1.9
-    },
-    "deptry": {
-      "name": "deptry",
-      "claim": "deptry rejects an undeclared dependency",
-      "path": "src/neodesk/paths.py",
-      "command": [
-        "/usr/bin/just",
-        "deadcode"
-      ],
-      "expected": "DEP00[134] 'yaml'",
-      "baseline_exit": 0,
-      "mutated_sha256": "bc7a987db85e3dee6814cacf4531495efed3142dc0d137fcbb8b71158f694988",
-      "mutated_exit": 1,
-      "observed": "DEP003 'yaml'",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 2.4
-    },
-    "bandit": {
-      "name": "bandit",
-      "claim": "bandit rejects a shell command",
-      "path": "src/neodesk/paths.py",
-      "command": [
-        "/usr/bin/just",
-        "security-audit"
-      ],
-      "expected": "B602",
-      "baseline_exit": 0,
-      "mutated_sha256": "de12f0ab94368409647fc218e92f1f4eb70f3ba6cd670c17a8afdcc77eb4bcfd",
-      "mutated_exit": 1,
-      "observed": "B602",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 18.6
+      "seconds": 6.4,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "semgrep": {
       "name": "semgrep",
       "claim": "the project semgrep rules reject eval",
-      "path": "src/neodesk/paths.py",
+      "path": "tests/shards.py",
       "command": [
         "uvx",
         "--from",
@@ -273,22 +113,23 @@
         "--metrics=off",
         "--config",
         "semgrep/rules.yml",
-        "src"
+        "tests/shards.py"
       ],
       "expected": "no-eval-exec",
       "baseline_exit": 0,
-      "mutated_sha256": "b6b5c64ecc6a27568d656f77c245ee9d78b6c9520b548ce7f4621b505abd5c1c",
+      "mutated_sha256": "3882516a48b9c223372be75102671df7c82144e5700a5bcf310a189efa119289",
       "mutated_exit": 1,
       "observed": "no-eval-exec",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 14.4
+      "seconds": 7.3,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "gitleaks": {
       "name": "gitleaks",
       "claim": "gitleaks rejects a committed AWS key",
-      "path": "src/neodesk/paths.py",
+      "path": "tests/shards.py",
       "command": [
         "gitleaks",
         "git",
@@ -298,13 +139,14 @@
       ],
       "expected": "leaks found: [1-9]",
       "baseline_exit": 0,
-      "mutated_sha256": "f774e8078322ccce1c5a4e8109935c2a2108bfee26619c547d36dc21f3b2edc0",
+      "mutated_sha256": "074ceddbd03a3daab44d7f59935bc41993f8570620fd1aacadb4301d900927e0",
       "mutated_exit": 1,
       "observed": "leaks found: 1",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 3.0
+      "seconds": 66.3,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "pip-audit": {
       "name": "pip-audit",
@@ -317,13 +159,14 @@
       ],
       "expected": "jinja2\\s+2\\.11\\.2\\s+\\S+",
       "baseline_exit": 0,
-      "mutated_sha256": "8bc61568be92f01b264350aab9f82c756a37fbb1472f539d2bdb135cd6185200",
+      "mutated_sha256": "ee9d472bdcc2283e1258188de2ff809bea60dc04271a5c93d794e926a1d1dc40",
       "mutated_exit": 1,
       "observed": "jinja2 2.11.2  PYSEC-2021-66",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 5.3
+      "seconds": 5.0,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "osv-scanner": {
       "name": "osv-scanner",
@@ -338,13 +181,14 @@
       ],
       "expected": "jinja2\\s*\\|\\s*2\\.11\\.2",
       "baseline_exit": 0,
-      "mutated_sha256": "8bc61568be92f01b264350aab9f82c756a37fbb1472f539d2bdb135cd6185200",
+      "mutated_sha256": "ee9d472bdcc2283e1258188de2ff809bea60dc04271a5c93d794e926a1d1dc40",
       "mutated_exit": 1,
       "observed": "jinja2  | 2.11.2",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.3
+      "seconds": 2.9,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "shellcheck": {
       "name": "shellcheck",
@@ -356,14 +200,14 @@
       ],
       "expected": "SC2164",
       "baseline_exit": 0,
-      "mutated_sha256": "47845e06f5b1ede378c8884904e224d374a95fe983f8efcc30dd76d5a9693232",
+      "mutated_sha256": "a92a494a8c2733564e835eb9333943a610af00ea22b734404456223b14e9a035",
       "mutated_exit": 1,
       "observed": "SC2164",
       "restored_exit": 0,
       "restored_identical": true,
       "ok": true,
-      "seconds": 2.8,
-      "source_revision": "c26c5b6571a709d736c86023b1f8f4992fcc8009"
+      "seconds": 2.5,
+      "source_revision": "6e210d958c3046b8a8737eb70072208896f7783f+uncommitted"
     },
     "actionlint": {
       "name": "actionlint",
@@ -401,313 +245,6 @@
       "restored_identical": true,
       "ok": true,
       "seconds": 0.4
-    },
-    "test-theme-golden": {
-      "name": "test-theme-golden",
-      "claim": "AC-THEME-1: renderer output is pinned by golden files",
-      "path": "src/neodesk/theme/render/kitty.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_theme_render.py"
-      ],
-      "expected": "test_output_matches_golden\\[\\w+-gold-kitty-theme\\.conf\\]|test_output_matches_golden\\[rose-gold-kitty",
-      "baseline_exit": 0,
-      "mutated_sha256": "afd182916fb9129790bfbf8f3f5a5b7d347865000c800b8d0c89776ba90dbbe1",
-      "mutated_exit": 1,
-      "observed": "test_output_matches_golden[rose-gold-kitty-theme.conf]",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.3
-    },
-    "test-theme-contrast": {
-      "name": "test-theme-contrast",
-      "claim": "AC-THEME-4: glass opacity keeps text at AA over a white wallpaper",
-      "path": "src/neodesk/theme/render/neodesk_css.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_theme_contrast.py"
-      ],
-      "expected": "assert \\{\\('glass', 'white'\\): [\\d.]+\\} == \\{\\}",
-      "baseline_exit": 0,
-      "mutated_sha256": "97547e2ed7e19ad8e12108aea3300083713b37e707300a38737afb441ca1cbe0",
-      "mutated_exit": 1,
-      "observed": "assert {('glass', 'white'): 3.34} == {}",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.0
-    },
-    "test-theme-restore": {
-      "name": "test-theme-restore",
-      "claim": "AC-THEME-3: restore puts originals back byte for byte",
-      "path": "src/neodesk/theme/apply.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/integration/test_theme_apply.py"
-      ],
-      "expected": "test_restore_returns_byte_identical_originals",
-      "baseline_exit": 0,
-      "mutated_sha256": "b4e8b574106273f6f02f2cc4c4dfb2deca45005b36bdce810251684d840b8bc2",
-      "mutated_exit": 1,
-      "observed": "test_restore_returns_byte_identical_originals",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.3
-    },
-    "test-theme-argb": {
-      "name": "test-theme-argb",
-      "claim": "QML #aarrggbb colours keep their alpha when adopted",
-      "path": "src/neodesk/theme/literals.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_theme_literals.py"
-      ],
-      "expected": "assert 'c: \\\"#\\{\\{accent\\}\\}\\\"' == 'c: \\\"#73\\{\\{accent\\}\\}\\\"'",
-      "baseline_exit": 0,
-      "mutated_sha256": "ee91da5bb609b0b5903f5cd54f39ef873b8e3d4d4de2ae0082fed72a1119ae81",
-      "mutated_exit": 1,
-      "observed": "assert 'c: \"#{{accent}}\"' == 'c: \"#73{{accent}}\"'",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.0
-    },
-    "test-helper-validation": {
-      "name": "test-helper-validation",
-      "claim": "AC-SEC-1: the root helper refuses names that are not package names",
-      "path": "src/neodesk/helper/main.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_helper.py"
-      ],
-      "expected": "test_remove_package_runs_pacman_only_for_valid_installed_unprotected_names",
-      "baseline_exit": 0,
-      "mutated_sha256": "77bfbb5fe1a7415d5e7c6a0eb0c49539983723fa6f60656dc79499936e970402",
-      "mutated_exit": 1,
-      "observed": "test_remove_package_runs_pacman_only_for_valid_installed_unprotected_names",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 10.4
-    },
-    "test-helper-image-magic": {
-      "name": "test-helper-image-magic",
-      "claim": "AC-SEC-1: the login background must really be a PNG or JPEG",
-      "path": "src/neodesk/helper/main.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_helper.py",
-        "-k",
-        "sddm_background"
-      ],
-      "expected": "test_sddm_background_refuses_anything_but_a_small_png_or_jpeg\\[fake\\.png",
-      "baseline_exit": 0,
-      "mutated_sha256": "5248b80f79b46f5833352c898e668d8676049d5b14d5ab311e96e048eb53fbf4",
-      "mutated_exit": 1,
-      "observed": "test_sddm_background_refuses_anything_but_a_small_png_or_jpeg[fake.png",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.7
-    },
-    "test-helper-logind-keys": {
-      "name": "test-helper-logind-keys",
-      "claim": "AC-SEC-1: the helper writes only the allowed logind keys",
-      "path": "src/neodesk/helper/main.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_helper.py",
-        "-k",
-        "refused"
-      ],
-      "expected": "test_system_settings_outside_the_allowed_values_are_refused\\[args0\\]",
-      "baseline_exit": 0,
-      "mutated_sha256": "0c4601ca9a5f60a9ce04193acaf9c6082091ae335e7b7b80b103636870c7474b",
-      "mutated_exit": 1,
-      "observed": "test_system_settings_outside_the_allowed_values_are_refused[args0]",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 5.0
-    },
-    "test-helper-time-servers": {
-      "name": "test-helper-time-servers",
-      "claim": "AC-SEC-1: the helper accepts only host names as time servers",
-      "path": "src/neodesk/helper/main.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_helper.py",
-        "-k",
-        "time_servers"
-      ],
-      "expected": "test_time_servers",
-      "baseline_exit": 0,
-      "mutated_sha256": "66513922f166f1bd48898ee7b5cad4f0e86289cba18d34142fd36e7fc4c84d98",
-      "mutated_exit": 1,
-      "observed": "test_time_servers",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.5
-    },
-    "test-migrate-rollback-identical": {
-      "name": "test-migrate-rollback-identical",
-      "claim": "AC-MIG-1: rollback restores every file byte-identical",
-      "path": "src/neodesk/migrate.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/integration/test_migrate.py",
-        "-k",
-        "identical"
-      ],
-      "expected": "test_migrate_then_roll_back_byte_identical",
-      "baseline_exit": 0,
-      "mutated_sha256": "f80b1327f22aa38995f7e558524515bbae4ede21127b7b402672f70c8b561316",
-      "mutated_exit": 1,
-      "observed": "test_migrate_then_roll_back_byte_identical",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 7.2
-    },
-    "test-migrate-keeps-osd": {
-      "name": "test-migrate-keeps-osd",
-      "claim": "AC-MIG-1: the migration leaves the key OSD running (NeoDesk replaces it in v0.2.0)",
-      "path": "src/neodesk/migrate.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_migrate.py",
-        "-k",
-        "identical"
-      ],
-      "expected": "test_migrate_then_roll_back_byte_identical",
-      "baseline_exit": 0,
-      "mutated_sha256": "fbd7cac8b1341b8c03d7a30dd6412022879834aee41599b0e57f52b9d32fe22b",
-      "mutated_exit": 1,
-      "observed": "test_migrate_then_roll_back_byte_identical",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.8,
-      "source_revision": "e17f4795974c1835617f13927cf299ced6379172+uncommitted"
-    },
-    "test-suppressions-listed": {
-      "name": "test-suppressions-listed",
-      "claim": "AGENTS.md: a new suppression must be listed with its reason in PLAN.md",
-      "path": "src/neodesk/paths.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_suppressions.py"
-      ],
-      "expected": "test_every_suppressed_rule_has_a_reason",
-      "baseline_exit": 0,
-      "mutated_sha256": "a2295175d37a8a879996e2d544264d70c8e5d4c2ae2de5a1bf614cb427f13063",
-      "mutated_exit": 1,
-      "observed": "test_every_suppressed_rule_has_a_reason",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 6.7
-    },
-    "theme-runner": {
-      "name": "theme-runner",
-      "claim": "the CLI theme test rejects a theme engine that runs the real desktop tools instead of the test's",
-      "path": "src/neodesk/theme/apply.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_cli.py"
-      ],
-      "expected": "test tried to run the real|assert .*makoctl",
-      "baseline_exit": 0,
-      "mutated_sha256": "c867ba7573a47ad6391b29e1450807cb296b383656cc7a449f7c1b2471895c17",
-      "mutated_exit": 1,
-      "observed": "assert ran == [[\"makoctl",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.8,
-      "source_revision": "f5cb06d5e708629725228ceac6de3044db738af7"
-    },
-    "spawn-zombies": {
-      "name": "spawn-zombies",
-      "claim": "the launching test rejects starting programs without collecting them when they end (zombie processes)",
-      "path": "src/neodesk/launching.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_launching.py"
-      ],
-      "expected": "FAILED .*test_spawn_wraps_in_a_user_scope_and_leaves_no_zombie",
-      "baseline_exit": 0,
-      "mutated_sha256": "a4ec87a55bc4e98d58ec55adc87e36f57b01915e17e382f0474321b5543232d0",
-      "mutated_exit": 1,
-      "observed": "FAILED tests/unit/test_launching.py::test_spawn_wraps_in_a_user_scope_and_leaves_no_zombie",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 10.2
-    },
-    "rollback-keeps-later-changes": {
-      "name": "rollback-keeps-later-changes",
-      "claim": "the migration test rejects a rollback that puts back the whole file instead of the migration's own lines",
-      "path": "src/neodesk/migrate.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_migrate.py"
-      ],
-      "expected": "FAILED .*test_line_changes_find_their_way_back",
-      "baseline_exit": 0,
-      "mutated_sha256": "dcf4ac9e4537cb087efeb327351fdc033c5b8bcb41fb085fb342f9b88da2c3b0",
-      "mutated_exit": 1,
-      "observed": "FAILED tests/unit/test_migrate.py::test_line_changes_find_their_way_back",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.9,
-      "source_revision": "8c559f69e150721d9558dcd0c95ce176a892c623+uncommitted"
     },
     "native-index-moved-in": {
       "name": "native-index-moved-in",
@@ -2427,54 +1964,6 @@
       "seconds": 6.7,
       "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
     },
-    "explorer-switch-rollback-removes-its-service": {
-      "name": "explorer-switch-rollback-removes-its-service",
-      "claim": "the explorer switch's rollback removes the FileManager1 activation file it created (byte for byte back)",
-      "path": "src/neodesk/migrate.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_migrate_explorer.py",
-        "-k",
-        "byte_for_byte"
-      ],
-      "expected": "FAILED .*test_run_takes_over_and_rollback_gives_back_every_file_byte_for_byte",
-      "baseline_exit": 0,
-      "mutated_sha256": "d08b06c8bda100f983b623636dcb87c1b7b06a8be0d4016f12a3e4ebad393f97",
-      "mutated_exit": 1,
-      "observed": "FAILED tests/unit/test_migrate_explorer.py::test_run_takes_over_and_rollback_gives_back_every_file_byte_for_byte",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.5,
-      "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
-    },
-    "explorer-switch-takes-every-thunar-key": {
-      "name": "explorer-switch-takes-every-thunar-key",
-      "claim": "every key that ran Thunar, by any path or capitalisation, runs File Explorer after the switch",
-      "path": "src/neodesk/migrate.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_migrate_explorer.py",
-        "-k",
-        "keys_that_ran_thunar"
-      ],
-      "expected": "FAILED .*test_the_keys_that_ran_thunar_run_file_explorer_and_super_e_is_bound",
-      "baseline_exit": 0,
-      "mutated_sha256": "0610360ea3f4711acab26b6d8c4825fa3205d35c8d610fa3c0399ed84a3a4229",
-      "mutated_exit": 1,
-      "observed": "FAILED tests/unit/test_migrate_explorer.py::test_the_keys_that_ran_thunar_run_file_explorer_and_super_e_is_bound",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.5,
-      "source_revision": "14f6a2abca1e9fdb12b5cc0b1cc3a604658df871+uncommitted"
-    },
     "files-style-thickness-order": {
       "name": "files-style-thickness-order",
       "claim": "the style generator's tests reject a Thickness left in XAML's left,top,right,bottom order",
@@ -2853,28 +2342,6 @@
       "seconds": 101.1,
       "source_revision": "f40cf048be64ee5a667c04801c734333ba108b48+uncommitted"
     },
-    "screenshot-sound-default-none": {
-      "name": "screenshot-sound-default-none",
-      "claim": "a recording takes no sound until the toolbar chooses one",
-      "path": "src/neodesk/config.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_config.py"
-      ],
-      "expected": "assert 'system' == 'none'",
-      "baseline_exit": 0,
-      "mutated_sha256": "e6dd1524f47ec29fefb1efb45939b6f27b39b8694c4042207fa4595d65656410",
-      "mutated_exit": 1,
-      "observed": "assert 'system' == 'none'",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 4.6,
-      "source_revision": "f40cf048be64ee5a667c04801c734333ba108b48+uncommitted"
-    },
     "screenshot-nothing-without-a-key": {
       "name": "screenshot-nothing-without-a-key",
       "claim": "nothing is captured without the owner's key (not even ahead of the first key)",
@@ -3161,30 +2628,6 @@
       "seconds": 237.9,
       "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
     },
-    "glass-blur-read-as-minimum-python": {
-      "name": "glass-blur-read-as-minimum-python",
-      "claim": "the reference reads glass_blur below the minimum as the minimum, with the native command's warning",
-      "path": "src/neodesk/config.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/integration/test_native_cli.py",
-        "-k",
-        "blur"
-      ],
-      "expected": "FAILED tests/integration/test_native_cli\\.py::test_a_blur_below_the_minimum",
-      "baseline_exit": 0,
-      "mutated_sha256": "64775d716d9c49533a5793fda753ac438e274d358821de94fa40d8cabb6b69ea",
-      "mutated_exit": 1,
-      "observed": "FAILED tests/integration/test_native_cli.py::test_a_blur_below_the_minimum",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 55.8,
-      "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
-    },
     "brightness-only-its-screen": {
       "name": "brightness-only-its-screen",
       "claim": "Display's Brightness row is not shown under an external screen (it read as the Acer's, lit the laptop)",
@@ -3208,30 +2651,6 @@
       "ok": true,
       "seconds": 81.2,
       "source_revision": "9cd6a043eab6f45fe01a284064971976ab64af93"
-    },
-    "checks-take-the-accent": {
-      "name": "checks-take-the-accent",
-      "claim": "a checked check box or radio on NeoDesk's glass takes the theme accent (GTK's gradient covered it in blue)",
-      "path": "src/neodesk/theme/render/neodesk_css.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/ui/test_check_colours.py",
-        "-k",
-        "rose"
-      ],
-      "expected": "a checked check is \\(\\d+, \\d+, \\d+\\), the rose-gold accent is \\(183, 110, 121\\)",
-      "baseline_exit": 0,
-      "mutated_sha256": "fa8a1049270d4524e40722a1d4a0429191a91e1c8f43be2157952ccb5ad90ccc",
-      "mutated_exit": 1,
-      "observed": "a checked check is (24, 95, 180), the rose-gold accent is (183, 110, 121)",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 9.2,
-      "source_revision": "d94aa904be5f6e37fadd0e63121d93a91210d924"
     },
     "checks-take-the-accent-native": {
       "name": "checks-take-the-accent-native",
@@ -6085,30 +5504,6 @@
       "seconds": 61.9,
       "source_revision": "9c69c7260255672ba25d70350f82e1e9c2a537b4"
     },
-    "helper-wifi-monitor-validation": {
-      "name": "helper-wifi-monitor-validation",
-      "claim": "neodesk-helper wifi-monitor refuses invalid interface names and non-wireless interfaces",
-      "path": "src/neodesk/helper/main.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_helper.py",
-        "-k",
-        "wifi_monitor"
-      ],
-      "expected": "FAILED tests/unit/test_helper\\.py::test_wifi_monitor_refuses_invalid_or_non_wireless_requests",
-      "baseline_exit": 0,
-      "mutated_sha256": "f7fac9f7e8ddcb03ea847b2161c4281d6958322d79468afd3f7c49579c71f195",
-      "mutated_exit": 1,
-      "observed": "FAILED tests/unit/test_helper.py::test_wifi_monitor_refuses_invalid_or_non_wireless_requests",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.5,
-      "source_revision": "e878d50765119954b3736a6e6c2ab88e3ce829b4+uncommitted"
-    },
     "bar-sound-mute-snap": {
       "name": "bar-sound-mute-snap",
       "claim": "muting an output or microphone snaps the bar flyout slider to 0 while keeping the prior restore level",
@@ -6372,30 +5767,6 @@
       "ok": true,
       "seconds": 4.2,
       "source_revision": "ea1e428cdfe7310c4bf9be7aa8c7241eabbb81cb+uncommitted"
-    },
-    "helper-service-validation": {
-      "name": "helper-service-validation",
-      "claim": "neodesk-helper service refuses stopping protected system services such as dbus and polkit",
-      "path": "src/neodesk/helper/main.py",
-      "command": [
-        ".venv/bin/pytest",
-        "-p",
-        "no:cacheprovider",
-        "-q",
-        "tests/unit/test_helper.py",
-        "-k",
-        "service"
-      ],
-      "expected": "test_service_refuses_invalid_actions_units_or_protected_stops",
-      "baseline_exit": 0,
-      "mutated_sha256": "86f2cc0416a392ba4bddb4d7ad1c2f2681a9391bb99dd63a833f527cc7323810",
-      "mutated_exit": 1,
-      "observed": "test_service_refuses_invalid_actions_units_or_protected_stops",
-      "restored_exit": 0,
-      "restored_identical": true,
-      "ok": true,
-      "seconds": 3.0,
-      "source_revision": "8ebf23aa6b8a5521c2d167efd4d2f7e3d77017d0+uncommitted"
     },
     "task-manager-pid-guard": {
       "name": "task-manager-pid-guard",

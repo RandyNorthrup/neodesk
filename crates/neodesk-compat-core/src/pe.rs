@@ -1110,10 +1110,9 @@ pub fn synthesize_runtime_plan(pe: Option<&PeInfo>, recipe: Option<&AppRecipe>, 
     let umu_id = recipe.and_then(|r| r.umu_id).map(str::to_owned);
 
     let mut verbs: BTreeSet<String> =
-        recipe.map(|r| r.runtime_verbs.iter().map(|v| (*v).to_owned()).collect()).unwrap_or_default();
-    let mut dll_overrides: BTreeMap<String, String> = recipe
-        .map(|r| r.dll_overrides.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect())
-        .unwrap_or_default();
+        recipe.map_or_default(|r| r.runtime_verbs.iter().map(|v| (*v).to_owned()).collect());
+    let mut dll_overrides: BTreeMap<String, String> =
+        recipe.map_or_default(|r| r.dll_overrides.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect());
     let extra_args = Vec::new();
     let mut is_game = matches!(engine, WindowsEngine::GeProton);
 

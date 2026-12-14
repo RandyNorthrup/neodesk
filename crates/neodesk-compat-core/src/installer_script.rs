@@ -422,8 +422,7 @@ pub fn parse_catalog_search_json(raw: &str) -> Vec<CatalogGame> {
         let platforms = item
             .get("platforms")
             .and_then(Value::as_array)
-            .map(|arr| arr.iter().filter_map(|p| non_empty_str(p.get("name"))).collect())
-            .unwrap_or_default();
+            .map_or_default(|arr| arr.iter().filter_map(|p| non_empty_str(p.get("name"))).collect());
         out.push(CatalogGame {
             name,
             slug,
@@ -572,7 +571,7 @@ fn parse_script_game(node: Option<&Value>) -> ScriptGameConfig {
         return ScriptGameConfig { arch: "win64".to_owned(), ..ScriptGameConfig::default() };
     };
     let exe = non_empty_str(obj.get("exe")).or_else(|| non_empty_str(obj.get("main_file"))).unwrap_or_default();
-    let args = non_empty_str(obj.get("args")).map(|s| split_args(&s)).unwrap_or_default();
+    let args = non_empty_str(obj.get("args")).map_or_default(|s| split_args(&s));
     let working_dir = non_empty_str(obj.get("working_dir"));
     let arch = non_empty_str(obj.get("arch")).unwrap_or_else(|| "win64".to_owned());
     let gogid = obj.get("gogid").and_then(|v| match v {
@@ -683,15 +682,12 @@ fn parse_script_steps(node: Option<&Value>) -> Vec<ScriptStep> {
                 }
                 "set_regedit" => {
                     if let (Some(path), Some(key)) = (non_empty_str(task.get("path")), non_empty_str(task.get("key"))) {
-                        let value = task
-                            .get("value")
-                            .map(|v| match v {
-                                Value::String(s) => s.clone(),
-                                Value::Number(n) => n.to_string(),
-                                Value::Bool(b) => b.to_string(),
-                                _ => String::new(),
-                            })
-                            .unwrap_or_default();
+                        let value = task.get("value").map_or_default(|v| match v {
+                            Value::String(s) => s.clone(),
+                            Value::Number(n) => n.to_string(),
+                            Value::Bool(b) => b.to_string(),
+                            _ => String::new(),
+                        });
                         steps.push(ScriptStep::SetRegedit {
                             path,
                             key,
@@ -747,21 +743,18 @@ fn parse_script_steps(node: Option<&Value>) -> Vec<ScriptStep> {
             if let (Some(file), Some(section), Some(key)) =
                 (non_empty_str(wc.get("file")), non_empty_str(wc.get("section")), non_empty_str(wc.get("key")))
             {
-                let value = wc
-                    .get("value")
-                    .map(|v| match v {
-                        Value::String(s) => s.clone(),
-                        Value::Number(n) => n.to_string(),
-                        Value::Bool(b) => b.to_string(),
-                        _ => String::new(),
-                    })
-                    .unwrap_or_default();
+                let value = wc.get("value").map_or_default(|v| match v {
+                    Value::String(s) => s.clone(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => String::new(),
+                });
                 steps.push(ScriptStep::WriteConfig { file, section, key, value });
             }
         } else if let Some(ex) = map.get("execute").and_then(Value::as_object)
             && let Some(file) = non_empty_str(ex.get("file"))
         {
-            let args = non_empty_str(ex.get("args")).map(|s| split_args(&s)).unwrap_or_default();
+            let args = non_empty_str(ex.get("args")).map_or_default(|s| split_args(&s));
             steps.push(ScriptStep::Execute { file, args, working_dir: non_empty_str(ex.get("working_dir")) });
         }
     }

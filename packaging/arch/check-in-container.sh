@@ -18,8 +18,10 @@ git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/ne
 docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash -euo pipefail -c '
 	trap "chown -R $HOST_IDS /build" EXIT
 	cd /build
+	# Enable [multilib] so x86_64 wine/gaming runtime dependencies resolve in clean Arch containers.
+	printf "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n" >>/etc/pacman.conf
 	# shellcheck disable=SC1091
-	deps=$(source PKGBUILD && echo "${depends[*]} ${makedepends[*]}")
+	deps=$(source PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]} ${makedepends[*]}")
 	# shellcheck disable=SC2086
 	# Full upgrade inside the disposable container: Arch does not support partial upgrades.
 	pacman -Syu --noconfirm --needed namcap $deps >/dev/null

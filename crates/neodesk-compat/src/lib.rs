@@ -215,11 +215,8 @@ pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Resu
     };
 
     let (executable, working_dir, args) = if let Some(target) = &inspection.link_target {
-        let link_args = inspection
-            .link_args
-            .as_deref()
-            .map(|a| a.split_whitespace().map(str::to_owned).collect())
-            .unwrap_or_default();
+        let link_args =
+            inspection.link_args.as_deref().map_or_default(|a| a.split_whitespace().map(str::to_owned).collect());
         (target.clone(), inspection.source_path.parent().map(Path::to_path_buf), link_args)
     } else {
         (

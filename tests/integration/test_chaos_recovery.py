@@ -35,10 +35,34 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "reports" / "chaos-recovery.json"
 
 
-def _bin(name: str) -> str:
+_REQUIRED_BINS = ("neodesk", "neodesk-comp", "neodesk-shell", "neodesk-bar", "neodesk-indexer")
+
+
+def _find_bin(name: str) -> str | None:
     for candidate in (ROOT / "target" / "release" / name, ROOT / "target" / "debug" / name, Path("/usr/bin") / name):
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
+    return None
+
+
+def _ensure_binaries() -> None:
+    missing = [name for name in _REQUIRED_BINS if _find_bin(name) is None]
+    if not missing:
+        return
+    cargo = shutil.which("cargo") or "cargo"
+    argv = [cargo, "build", "--locked", "--bins"]
+    for pkg in missing:
+        argv.extend(["-p", pkg])
+    subprocess.run(argv, cwd=ROOT, check=True, capture_output=True, timeout=1800)  # noqa: S603
+
+
+def _bin(name: str) -> str:
+    found = _find_bin(name)
+    if found is None:
+        _ensure_binaries()
+        found = _find_bin(name)
+    if found is not None:
+        return found
     raise FileNotFoundError(name)
 
 
@@ -101,6 +125,7 @@ class _IsolatedSession:
         self.comp_proc: subprocess.Popen[bytes] | None = None
         self.wayland = "wayland-chaos"
         self.comp_sock = self.rt / "neodesk-comp.sock"
+        self.events_sock = self.rt / "neodesk-comp-events.sock"
         self.env = os.environ.copy()
         self.env.update(
             {
@@ -112,9 +137,13 @@ class _IsolatedSession:
                 "XDG_CACHE_HOME": str(self.cache),
                 "WAYLAND_DISPLAY": self.wayland,
                 "NEODESK_COMP_SOCKET": str(self.comp_sock),
+                "NEODESK_COMP_EVENTS_SOCKET": str(self.events_sock),
             }
         )
         self.env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+        if not Path("/dev/dri/renderD128").exists():
+            self.env.setdefault("GSK_RENDERER", "cairo")
+            self.env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
 
     def start_dbus(self) -> None:
         dbus_bin = shutil.which("dbus-daemon") or "/usr/bin/dbus-daemon"
@@ -146,7 +175,16 @@ class _IsolatedSession:
 
     def start_comp(self) -> None:
         self.comp_proc = subprocess.Popen(  # noqa: S603 - fixed local neodesk-comp binary
-            [_bin("neodesk-comp"), "--headless", "--socket", self.wayland],
+            [
+                _bin("neodesk-comp"),
+                "--headless",
+                "--socket",
+                self.wayland,
+                "--ipc-socket",
+                str(self.comp_sock),
+                "--events-socket",
+                str(self.events_sock),
+            ],
             env=self.env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -175,8 +213,12 @@ class _IsolatedSession:
         self._tmp.cleanup()
 
     def __enter__(self) -> Self:
-        self.start_dbus()
-        self.start_comp()
+        try:
+            self.start_dbus()
+            self.start_comp()
+        except Exception:
+            self.close()
+            raise
         return self
 
     def __exit__(self, *_exc: object) -> None:

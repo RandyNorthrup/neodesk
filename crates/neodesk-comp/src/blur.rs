@@ -95,7 +95,7 @@ pub fn blur_rects(surface: &WlSurface) -> Vec<Rectangle<i32, Logical>> {
     with_states(surface, |states| {
         let Some(data) = states.data_map.get::<BlurRegionData>() else { return Vec::new() };
         let Ok(state) = data.lock() else { return Vec::new() };
-        state.current.as_ref().map(region_rects).unwrap_or_default()
+        state.current.as_ref().map_or_default(region_rects)
     })
 }
 
