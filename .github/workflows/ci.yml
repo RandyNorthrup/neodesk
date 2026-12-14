@@ -159,7 +159,7 @@ jobs:
       - name: Prepare the container
         run: packaging/ci-prepare.sh
       - name: Native Rust line coverage floor
-        shell: runuser -u tester -- env HOME=/home/tester bash -euo pipefail {0}
+        shell: runuser -u tester -- env HOME=/home/tester LLVM_COV=/usr/bin/llvm-cov LLVM_PROFDATA=/usr/bin/llvm-profdata bash -euo pipefail {0}
         run: just coverage-rust
 
   red:

@@ -329,7 +329,7 @@ DRILLS = [
         "        Native::Indexer(words) => return beside(INDEXER, words),",
         "        Native::Indexer(_) => return hand_over(args),",
         _pytest("tests/integration/test_indexer_service.py", "-k", "missing and native"),
-        r"neodesk: indexer serve/search runs through the native neodesk-indexer binary",
+        r"neodesk: unrecognized command or arguments: indexer serve",
     ),
     Drill(
         "index-low-priority",
@@ -441,7 +441,7 @@ DRILLS = [
         "        Native::Warm => return beside(SHELL, &[]),",
         "        Native::Warm => return hand_over(args),",
         _pytest("tests/integration/test_warm.py", "-k", "native_desktop"),
-        r"neodesk: the resident host runs through the native neodesk-shell binary",
+        r"neodesk: unrecognized command or arguments: warm",
     ),
     Drill(
         "shell-removes-its-socket",
@@ -3542,7 +3542,7 @@ DRILLS = [
         "    BUILTIN_RECIPES.iter().find(|r| r.match_tokens.iter().any(|tok| lower.contains(tok)))",
         "    let _ = lower;\n    None",
         (CARGO, "test", "-p", "neodesk-compat-core", "--locked", "--lib", "recipes::tests"),
-        r"auto_detects_ableton_davinci_quickbooks_office_and_photoshop",
+        r"auto_detects_ableton_davinci_quickbooks_office_photoshop_and_launchers",
     ),
 ]
 

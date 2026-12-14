@@ -127,6 +127,15 @@ mutants-explorer:
 
 # Native Rust line coverage across the core logic crates (enforces >=65% floor, writes reports/rust-coverage.json).
 coverage-rust: _tmpdir
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p reports
+    if [ -z "${LLVM_COV:-}" ] && llvm_cov="$(command -v llvm-cov 2>/dev/null)"; then
+        export LLVM_COV="$llvm_cov"
+    fi
+    if [ -z "${LLVM_PROFDATA:-}" ] && llvm_profdata="$(command -v llvm-profdata 2>/dev/null)"; then
+        export LLVM_PROFDATA="$llvm_profdata"
+    fi
     CARGO_BUILD_JOBS=1 cargo llvm-cov clean --workspace
     CARGO_BUILD_JOBS=1 cargo build --locked --target-dir target/llvm-cov-target -p neodesk-explorer-core --example sandbox_probe
     CARGO_BUILD_JOBS=1 {{scope}} cargo llvm-cov --no-clean --locked --fail-under-lines 65 -p neodesk-core -p neodesk-explorer-core -p neodesk-compat-core --summary-only --json --output-path reports/rust-coverage.json
