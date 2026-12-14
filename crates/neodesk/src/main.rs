@@ -30,7 +30,7 @@ use neodesk_core::theme::{apply as theme_apply, model as theme_model};
 use neodesk_core::{config, launching, pyrepr};
 use serde_json::Value;
 
-const VERSION: &str = "0.1.0"; // as the Python package reports it
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXIT_OK: u8 = 0;
 const EXIT_FAILED: u8 = 1;
 const EXIT_USAGE: u8 = 2;

@@ -1,6 +1,6 @@
 [project]
 name = "neodesk"
-version = "0.1.0"
+version = "0.2.0"
 description = "NeoDesk OS: native Rust desktop; this project file only carries the Python test and benchmark tooling"
 readme = "README.md"
 license = "MIT"
