@@ -27,6 +27,7 @@ commands:
   keyboard        toggle the Wayland On-Screen Keyboard
   notifications   inspect or control native desktop notifications
   media           list or safely eject removable media drives
+  drives          list OS drive letters, resolve D:\\ paths, sync automount, or test AutoPlay
   snap            open Window Snap Zones or snap active window to a zone
   explorer        open File Explorer windows
   view            open Image & PDF Preview Viewer (--markup opens inline editor)
@@ -98,6 +99,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "notifications" => {
             "usage: neodesk notifications [-h] [state|dnd-on|dnd-off|dnd-toggle|dismiss-all|clear|restore]\n\nInspect or control NeoDesk's native notification daemon."
+        }
+        "drives" => {
+            "usage: neodesk drives [-h] [list | path <X:\\...> | sync | autoplay [LETTER]]\n\nList mounted OS drive letters, resolve Windows-style drive paths, sync automounting, or trigger removable-media AutoPlay."
         }
         "media" => {
             "usage: neodesk media [-h] [list|eject TARGET]\n\nList mounted removable drives or safely unmount and power off TARGET."

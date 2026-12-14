@@ -6,6 +6,7 @@ pub mod compositor;
 pub mod config;
 pub mod config_watch;
 pub mod desktop_entries;
+pub mod drives;
 pub mod helper;
 pub mod ipc;
 pub mod launching;

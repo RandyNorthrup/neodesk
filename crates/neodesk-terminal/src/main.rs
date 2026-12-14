@@ -24,7 +24,11 @@ fn parse_args(args: &[String]) -> (Option<PathBuf>, Option<Vec<String>>) {
         match args[i].as_str() {
             "--cwd" | "--working-directory" => {
                 if let Some(dir) = args.get(i + 1) {
-                    cwd = Some(PathBuf::from(dir));
+                    let resolved = neodesk_core::paths::resolve().map_or_else(
+                        |_| PathBuf::from(dir),
+                        |dirs| neodesk_core::drives::resolve_path_or_original(dir, &dirs),
+                    );
+                    cwd = Some(resolved);
                     i += 2;
                     continue;
                 }

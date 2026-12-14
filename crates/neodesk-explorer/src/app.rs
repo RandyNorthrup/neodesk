@@ -67,8 +67,13 @@ enum Target {
     Missing(Option<Place>),
 }
 
-/// The file a path or URI names.
+/// The file a path, Windows drive path (`D:\Projects`), or URI names.
 fn file_of(target: &str) -> gio::File {
+    if let Ok(dirs) = neodesk_core::paths::resolve()
+        && let Some(resolved) = neodesk_core::drives::resolve_drive_path(target, &dirs)
+    {
+        return gio::File::for_path(resolved);
+    }
     if !target.starts_with('/') && glib::uri_parse_scheme(target).is_some() {
         gio::File::for_uri(target)
     } else {

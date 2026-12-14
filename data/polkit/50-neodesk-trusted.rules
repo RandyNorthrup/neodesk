@@ -14,7 +14,22 @@
  * administrator authentication (`auth_admin_keep`).
  */
 polkit.addRule(function(action, subject) {
-    if (action.id !== "org.neodesk.helper" || !subject.local || !subject.active) {
+    if (!subject.local || !subject.active) {
+        return;
+    }
+    // Allow active local users to automount both removable and internal non-hidden filesystems
+    // and cleanly eject/power-off removable media without nagging password dialogs.
+    if (subject.isInGroup("wheel") || subject.isInGroup("storage")) {
+        if (action.id === "org.freedesktop.udisks2.filesystem-mount"
+            || action.id === "org.freedesktop.udisks2.filesystem-mount-system"
+            || action.id === "org.freedesktop.udisks2.eject-media"
+            || action.id === "org.freedesktop.udisks2.eject-media-system"
+            || action.id === "org.freedesktop.udisks2.power-off-drive"
+            || action.id === "org.freedesktop.udisks2.power-off-drive-system") {
+            return polkit.Result.YES;
+        }
+    }
+    if (action.id !== "org.neodesk.helper") {
         return;
     }
     var cmd = action.lookup("command_line") || "";

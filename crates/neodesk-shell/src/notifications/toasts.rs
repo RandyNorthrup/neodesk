@@ -82,6 +82,14 @@ window.neodesk-notifications .notif-close:hover {
   background: rgba(224, 191, 184, 0.16);
   color: #ffffff;
 }
+window.neodesk-notifications .notif-actions {
+  margin-top: 8px;
+}
+window.neodesk-notifications .notif-actions > flowboxchild {
+  padding: 0;
+  background: transparent;
+  border: none;
+}
 window.neodesk-notifications .notif-action {
   background: rgba(224, 191, 184, 0.14);
   border: 1px solid rgba(224, 191, 184, 0.28);
@@ -260,19 +268,23 @@ impl ToastStack {
 
         let buttons: Vec<_> = note.button_actions().collect();
         if !buttons.is_empty() {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .spacing(ACTIONS_SPACING)
+            let flow = gtk::FlowBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .homogeneous(false)
+                .row_spacing(ACTIONS_SPACING as u32)
+                .column_spacing(ACTIONS_SPACING as u32)
+                .max_children_per_line(3)
                 .margin_top(ACTIONS_MARGIN_TOP)
+                .css_classes(["notif-actions"])
                 .build();
             for action in buttons {
                 let button = gtk::Button::builder().label(&action.label).css_classes(["notif-action"]).build();
                 let key = action.key.clone();
                 let on_action = Rc::clone(&self.callbacks.on_action);
                 button.connect_clicked(move |_| on_action(id, key.clone()));
-                row.append(&button);
+                flow.append(&button);
             }
-            content.append(&row);
+            content.append(&flow);
         }
 
         card.append(&content);
@@ -369,6 +381,24 @@ fn build_icon(note: &Notification) -> Option<gtk::Image> {
                 return Some(image);
             }
             continue;
+        }
+        if !trimmed.ends_with("-symbolic")
+            && let Some(display) = gtk::gdk::Display::default()
+        {
+            let theme = gtk::IconTheme::for_display(&display);
+            if theme.has_icon(trimmed) {
+                let paintable = theme.lookup_icon(
+                    trimmed,
+                    &[],
+                    64,
+                    1,
+                    gtk::TextDirection::None,
+                    gtk::IconLookupFlags::FORCE_REGULAR,
+                );
+                let image = gtk::Image::from_paintable(Some(&paintable));
+                image.set_pixel_size(ICON_SIZE_PX);
+                return Some(image);
+            }
         }
         let image = gtk::Image::from_icon_name(trimmed);
         image.set_pixel_size(ICON_SIZE_PX);

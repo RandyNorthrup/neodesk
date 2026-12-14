@@ -612,6 +612,11 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
         }
     }
     found[1..].sort_by_key(|d| (d.letter.is_none(), d.letter));
+    if let Ok(dirs) = paths::resolve() {
+        let links: Vec<(char, PathBuf)> =
+            found.iter().filter_map(|d| Some((d.letter?, d.mount_point.clone()?))).collect();
+        let _ = neodesk_core::drives::sync_drive_links(&dirs, &links);
+    }
     found
 }
 

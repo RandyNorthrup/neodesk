@@ -254,6 +254,8 @@ struct State {
     ghost_radius: Option<i32>,
     was_active: bool,
     sheet_radius: i32,
+    forced_monitor: Option<String>,
+    placed_monitor: Option<String>,
 }
 
 struct Inner {
@@ -373,6 +375,8 @@ impl Dock {
                 ghost_radius: None,
                 was_active: false,
                 sheet_radius: 24,
+                forced_monitor: None,
+                placed_monitor: None,
             }),
             sight: RefCell::new(None),
             provider,
@@ -559,14 +563,50 @@ impl Dock {
         self.place_on_monitor();
     }
 
-    /// Show the dock on the configured output; empty, or that output not connected: anchor to the primary display
-    /// (falling back to built-in `eDP-*` or focused output so restarts/hotplug never strand the dock on a secondary screen).
+    /// Pin this dock instance to an explicit output connector (used for multi-monitor docks), or `None` to follow config.
+    pub fn set_forced_monitor(&self, connector: Option<String>) {
+        if self.inner.state.borrow().forced_monitor == connector {
+            return;
+        }
+        self.inner.state.borrow_mut().forced_monitor = connector;
+        self.place_on_monitor();
+    }
+
+    /// Hide and dismiss a secondary dock instance cleanly when its display is disabled or unplugged.
+    pub fn hide_permanently(&self) {
+        self.dismiss_sheet();
+        self.inner.catcher.set_visible(false);
+        self.inner.window.set_visible(false);
+    }
+
+    /// Show the dock on its assigned output (`forced_monitor`, or `[dock].monitor` / primary display when unset).
+    /// When the target output changes while the surface is already mapped, briefly unmap and re-present so
+    /// `gtk4-layer-shell` cleanly moves the layer surface onto the new output live.
     fn place_on_monitor(&self) {
-        let configured = self.inner.state.borrow().settings.monitor.clone();
-        let target = if configured.is_empty() { layer::primary_connector().unwrap_or_default() } else { configured };
+        let (forced, configured, previous) = {
+            let s = self.inner.state.borrow();
+            (s.forced_monitor.clone(), s.settings.monitor.clone(), s.placed_monitor.clone())
+        };
+        let target = if let Some(conn) = forced {
+            conn
+        } else if !configured.is_empty() && !configured.eq_ignore_ascii_case("all") && configured != "*" {
+            configured
+        } else {
+            layer::primary_connector().unwrap_or_default()
+        };
         let monitor = layer::monitor_named(&target);
+        let changed = previous.as_deref() != Some(target.as_str());
+        let was_visible = self.inner.window.is_visible();
+        if changed && was_visible {
+            self.inner.catcher.set_visible(false);
+            self.inner.window.set_visible(false);
+        }
         for window in [&self.inner.window, &self.inner.catcher] {
             layer::set_monitor(window, monitor.as_ref());
+        }
+        self.inner.state.borrow_mut().placed_monitor = Some(target);
+        if changed && was_visible {
+            self.inner.window.present();
         }
     }
 

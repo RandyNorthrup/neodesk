@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod colour_picker;
 pub mod config_watch;
 pub mod dock;
+pub mod drives;
 pub mod emoji;
 pub mod help_overlay;
 pub mod idle;

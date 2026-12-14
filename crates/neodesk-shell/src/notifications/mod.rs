@@ -13,8 +13,8 @@ use gio::prelude::*;
 use neodesk_core::config::NotificationsConfig;
 use neodesk_services::notifications::{
     self, CAPABILITIES, CLOSE_CALL, CLOSE_DISMISSED, CLOSE_EXPIRED, FDO_BUS, FDO_INTERFACE, FDO_PATH, FDO_XML,
-    NEODESK_BUS, NEODESK_INTERFACE, NEODESK_PATH, NEODESK_XML, NotificationStore, SERVER_NAME, SERVER_VENDOR,
-    SERVER_VERSION, SPEC_VERSION, StateSnapshot,
+    IncomingNotification, NEODESK_BUS, NEODESK_INTERFACE, NEODESK_PATH, NEODESK_XML, NotificationStore, SERVER_NAME,
+    SERVER_VENDOR, SERVER_VERSION, SPEC_VERSION, StateSnapshot,
 };
 use serde_json::{Value, json};
 
@@ -26,12 +26,16 @@ fn now_unix_s() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
 }
 
+/// Direct in-process callback invoked when the user clicks an action button on a local OS toast.
+pub type LocalActionCallback = Rc<dyn Fn(&str)>;
+
 struct Inner {
     bus: gio::DBusConnection,
     store: RefCell<NotificationStore>,
     stack: ToastStack,
     timers: RefCell<HashMap<u32, glib::SourceId>>,
     hovered: RefCell<HashMap<u32, bool>>,
+    local_actions: RefCell<HashMap<u32, LocalActionCallback>>,
     _fdo_reg: gio::RegistrationId,
     _neodesk_reg: gio::RegistrationId,
     fdo_owner: RefCell<Option<gio::OwnerId>>,
@@ -152,6 +156,7 @@ impl NotificationDaemon {
             stack,
             timers: RefCell::new(HashMap::new()),
             hovered: RefCell::new(HashMap::new()),
+            local_actions: RefCell::new(HashMap::new()),
             _fdo_reg: fdo_reg,
             _neodesk_reg: neodesk_reg,
             fdo_owner: RefCell::new(Some(fdo_owner)),
@@ -176,6 +181,24 @@ impl NotificationDaemon {
     #[must_use]
     pub fn snapshot(&self) -> StateSnapshot {
         self.inner.store.borrow().snapshot()
+    }
+
+    /// Post an internal NeoDesk OS interactive toast (e.g. removable-media `AutoPlay`) directly without a D-Bus hop.
+    pub fn post_local(&self, incoming: IncomingNotification, on_action: Option<LocalActionCallback>) {
+        let outcome = self.inner.store.borrow_mut().notify(incoming, now_unix_s());
+        self.cancel_timer(outcome.id);
+        if let Some(cb) = on_action {
+            self.inner.local_actions.borrow_mut().insert(outcome.id, cb);
+        } else {
+            self.inner.local_actions.borrow_mut().remove(&outcome.id);
+        }
+        if outcome.show_toast {
+            self.render();
+            if outcome.timeout_ms > 0 {
+                self.arm_timer(outcome.id, outcome.timeout_ms);
+            }
+        }
+        self.emit_changed();
     }
 
     /// Handle a `notifications` warm-socket IPC request (`state`, `dnd-on`, `dnd-off`, `dnd-toggle`, `dismiss-all`,
@@ -339,6 +362,7 @@ impl NotificationDaemon {
         for id in &ids {
             self.cancel_timer(*id);
             self.inner.hovered.borrow_mut().remove(id);
+            self.inner.local_actions.borrow_mut().remove(id);
             self.emit_closed(*id, CLOSE_DISMISSED);
         }
         self.render();
@@ -363,16 +387,21 @@ impl NotificationDaemon {
 
     fn invoke_action(&self, id: u32, key: &str) {
         let resident = self.inner.store.borrow().active_by_id(id).is_some_and(|n| n.resident);
+        let local_cb = self.inner.local_actions.borrow().get(&id).cloned();
         let _ =
             self.inner.bus.emit_signal(None, FDO_PATH, FDO_INTERFACE, "ActionInvoked", Some(&(id, key).to_variant()));
         if !resident {
             self.close_active_with_reason(id, CLOSE_DISMISSED);
+        }
+        if let Some(cb) = local_cb {
+            cb(key);
         }
     }
 
     fn close_active_with_reason(&self, id: u32, reason: u32) {
         self.cancel_timer(id);
         self.inner.hovered.borrow_mut().remove(&id);
+        self.inner.local_actions.borrow_mut().remove(&id);
         if self.inner.store.borrow_mut().close_active(id).is_some() {
             self.render();
             self.emit_closed(id, reason);

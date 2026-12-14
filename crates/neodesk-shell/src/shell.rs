@@ -28,6 +28,7 @@ use crate::colour_picker::ColourPicker;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
+use crate::drives::DriveManager;
 use crate::emoji::EmojiPicker;
 use crate::help_overlay::HelpOverlay;
 use crate::idle::IdleManager;
@@ -186,8 +187,10 @@ struct Surfaces {
     notifications: Option<NotificationDaemon>,
     /// Native Polkit authentication agent (None without system bus).
     _polkit: Option<PolkitAgent>,
-    /// Native `UDisks2` removable-media auto-mounter & safe-eject manager (None without system bus).
+    /// Native `UDisks2` removable-media CLI/eject manager (None without system bus).
     media: Option<MediaManager>,
+    /// Resident OS-wide drive automounter, persistent drive-letter sync & Windows `AutoPlay` toast manager.
+    drives: DriveManager,
     /// Native session idle manager (`ext-idle-notify-v1` + `systemd-logind`).
     _idle: IdleManager,
     /// Native Wayland Night Light manager (`wlr-gamma-control-unstable-v1`).
@@ -201,6 +204,12 @@ struct Surfaces {
     /// Native Screen Colour Picker overlay (reuses `screenshots`' `wlr-screencopy` client).
     colour_picker: ColourPicker,
     dock: Dock,
+    /// Synchronized secondary Dock instances for multi-monitor placement (`H77`), keyed by output connector.
+    extra_docks: RefCell<HashMap<String, Dock>>,
+    /// Display handle & live theme/sight references used when spawning/updating multi-monitor docks.
+    display: gtk::gdk::Display,
+    theme: RefCell<model::Theme>,
+    sight: neodesk_services::compositor::sight::Sight,
     apps: Apps,
     applied: RefCell<Config>,
     /// The prompt Settings' agents and its keep-or-revert question ask with.
@@ -323,6 +332,7 @@ impl Shell {
         let polkit = Self::polkit();
         crate::trace::startup("polkit agent started");
         let media = MediaManager::start();
+        let drives = DriveManager::start(dirs, notifications.clone());
         let power_menu = PowerMenu::new(display, power_actions::run);
         crate::trace::startup("power menu made");
         let switcher = Switcher::new(display, Box::new(switcher_window::compositor()), dirs.state_dir(), apps.clone());
@@ -347,7 +357,7 @@ impl Shell {
         let dock_cell: Rc<RefCell<Option<Dock>>> = Rc::default();
         let sheet = Self::all_apps(dirs, &dock_cell, &apps);
         let dock = Dock::new(
-            theme,
+            theme.clone(),
             cfg.dock.clone(),
             cfg.appearance.animations != "full",
             dock_env(dirs, &dock_cell, &apps),
@@ -384,6 +394,7 @@ impl Shell {
             notifications,
             _polkit: polkit,
             media,
+            drives,
             _idle: idle,
             _night_light: NightLightManager::start(dirs),
             power_menu,
@@ -392,6 +403,10 @@ impl Shell {
             clipboard,
             colour_picker,
             dock,
+            extra_docks: RefCell::new(HashMap::new()),
+            display: display.clone(),
+            theme: RefCell::new(theme),
+            sight,
             apps,
             applied: RefCell::new(cfg.clone()),
             prompt: Prompt::new(),
@@ -416,6 +431,27 @@ impl Shell {
         dock_cell: Rc<RefCell<Option<Dock>>>,
     ) -> Self {
         surfaces.wire_launcher_actions();
+        surfaces.sync_docks();
+        {
+            let weak = Rc::downgrade(&surfaces);
+            surfaces.display.monitors().connect_items_changed(move |monitors, pos, _removed, added| {
+                if let Some(s) = weak.upgrade() {
+                    for i in pos..pos + added {
+                        if let Some(m) = monitors.item(i).and_downcast::<gtk::gdk::Monitor>()
+                            && m.connector().is_none()
+                        {
+                            let w2 = Rc::downgrade(&s);
+                            m.connect_connector_notify(move |_| {
+                                if let Some(s2) = w2.upgrade() {
+                                    s2.sync_docks();
+                                }
+                            });
+                        }
+                    }
+                    s.sync_docks();
+                }
+            });
+        }
         surfaces.settings_later();
         let follow = Self::follow_config(dirs, &surfaces);
         if surfaces.settings_thread.is_none() {
@@ -553,12 +589,71 @@ impl Surfaces {
     fn restyle(&self, theme: model::Theme, look: Option<config::AppearanceConfig>) {
         if let Some(look) = &look {
             self.dock.set_sheet_radius(look.corner_radius);
+            for extra in self.extra_docks.borrow().values() {
+                extra.set_sheet_radius(look.corner_radius);
+            }
         }
         self.wallpaper.set_theme(theme.key.clone());
         self.screensaver.set_theme(&theme.key);
         self.stylesheet.borrow_mut().set(theme.clone(), look);
         neodesk_services::theming::use_theme(theme.clone());
+        self.theme.replace(theme.clone());
+        for extra in self.extra_docks.borrow().values() {
+            extra.orb().set_theme(theme.clone());
+        }
         self.dock.orb().set_theme(theme);
+    }
+
+    /// Synchronize primary + secondary Dock instances across all displays selected in `[dock].monitors`.
+    fn sync_docks(&self) {
+        let monitors = self.display.monitors();
+        let connected: Vec<String> = (0..monitors.n_items())
+            .filter_map(|i| monitors.item(i).and_downcast::<gtk::gdk::Monitor>())
+            .filter_map(|m| m.connector().map(|c| c.to_string()))
+            .collect();
+        if connected.is_empty() {
+            return;
+        }
+        let primary = crate::ui::layer::primary_connector();
+        let cfg = self.applied.borrow().clone();
+        let targets = cfg.dock.target_monitors(&connected, primary.as_deref());
+        let Some(first) = targets.first() else {
+            return;
+        };
+        self.dock.set_forced_monitor(Some(first.clone()));
+
+        let wanted_extras: Vec<String> = targets.iter().skip(1).cloned().collect();
+        let mut extras = self.extra_docks.borrow_mut();
+        extras.retain(|conn, dock| {
+            if wanted_extras.iter().any(|w| w == conn) {
+                true
+            } else {
+                dock.hide_permanently();
+                false
+            }
+        });
+        let installed = self.apps.current().installed.clone();
+        let pins = resolve_pins(&cfg.dock, &installed, &self.dirs);
+        let theme = self.theme.borrow().clone();
+        let reduced = cfg.appearance.animations != "full";
+        for conn in wanted_extras {
+            if extras.contains_key(&conn) {
+                continue;
+            }
+            let cell: Rc<RefCell<Option<Dock>>> = Rc::default();
+            let sheet = Shell::all_apps(&self.dirs, &cell, &self.apps);
+            let extra =
+                Dock::new(theme.clone(), cfg.dock.clone(), reduced, dock_env(&self.dirs, &cell, &self.apps), sheet);
+            extra.set_sheet_radius(cfg.appearance.corner_radius);
+            extra.set_forced_monitor(Some(conn.clone()));
+            cell.replace(Some(extra.clone()));
+            extra.set_pins(&pins);
+            extra.follow_installed_apps(&self.apps);
+            follow_dock_windows(&extra, None);
+            extra.follow_sight(self.sight.clone());
+            extra.show();
+            extras.insert(conn, extra);
+        }
     }
 
     /// The config file changed (by hand, or another process): apply what differs.
@@ -579,10 +674,18 @@ impl Surfaces {
     fn config_changed(&self, changed: &Config) {
         let previous = self.applied.replace(changed.clone());
         if changed.dock != previous.dock {
-            self.dock.apply_settings(changed.dock.clone(), &self.apps.current().installed);
+            let installed = &self.apps.current().installed;
+            self.dock.apply_settings(changed.dock.clone(), installed);
+            for extra in self.extra_docks.borrow().values() {
+                extra.apply_settings(changed.dock.clone(), installed);
+            }
+            self.sync_docks();
         }
         let full_anim = changed.appearance.animations == "full";
         self.dock.set_reduced_motion(!full_anim); // All applications reads it on opening
+        for extra in self.extra_docks.borrow().values() {
+            extra.set_reduced_motion(!full_anim);
+        }
         if let Some(keyboard) = self.keyboard.get() {
             keyboard.set_reduced_motion(!full_anim);
         }
@@ -753,6 +856,7 @@ impl Surfaces {
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.media_handler());
+        handlers.insert(self.drives_handler().0, self.drives_handler().1);
         handlers.extend(self.clipboard_handler());
         handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
@@ -779,11 +883,20 @@ impl Surfaces {
             "all-apps".to_owned(),
             self.timed(
                 "all-apps",
-                move |_| Ok(json!({"open": surfaces.dock.toggle_sheet()})),
-                |s| s.dock.window().clone(),
+                move |_| Ok(json!({"open": surfaces.dock_for_active_monitor().toggle_sheet()})),
+                |s| s.dock_for_active_monitor().window().clone(),
             ),
         );
         handlers
+    }
+
+    fn dock_for_active_monitor(&self) -> Dock {
+        if let Some(active) = crate::ui::layer::active_target().monitor
+            && let Some(extra) = self.extra_docks.borrow().get(&active)
+        {
+            return extra.clone();
+        }
+        self.dock.clone()
     }
 
     fn dock_handler(self: &Rc<Self>) -> (String, Handler) {
@@ -791,19 +904,26 @@ impl Surfaces {
         let handler = self.timed(
             "dock",
             move |args| {
+                let target = surfaces.dock_for_active_monitor();
                 match args.get("action") {
-                    Some(Value::String(action)) if action == "wake" => surfaces.dock.wake(),
-                    Some(Value::String(action)) if action == "toggle" => drop(surfaces.dock.toggle()),
+                    Some(Value::String(action)) if action == "wake" => target.wake(),
+                    Some(Value::String(action)) if action == "toggle" => drop(target.toggle()),
                     other => {
                         let shown = other.map_or_else(|| "None".to_owned(), pyvalue::repr);
                         return Err(format!("dock: unknown action {shown} (wake, toggle)"));
                     }
                 }
-                Ok(json!({"open": surfaces.dock.is_open()}))
+                Ok(json!({"open": target.is_open()}))
             },
             |s| s.dock.window().clone(),
         );
         ("dock".to_owned(), handler)
+    }
+
+    fn drives_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| surfaces.drives.handle_request(args));
+        ("drives".to_owned(), handler)
     }
 
     fn task_manager_handler(self: &Rc<Self>) -> (String, Handler) {

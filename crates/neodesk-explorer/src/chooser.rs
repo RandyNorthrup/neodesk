@@ -308,7 +308,20 @@ impl ChooserWindow {
         self.path_entry.connect_activate(move |entry| {
             if let Some(this) = weak.upgrade() {
                 let raw = entry.text();
-                let target = PathBuf::from(raw.trim());
+                let trimmed = raw.trim();
+                let target = if let Ok(dirs) = neodesk_core::paths::resolve() {
+                    if let Some(resolved) = neodesk_core::drives::resolve_drive_path(trimmed, &dirs) {
+                        resolved
+                    } else if trimmed == "~" {
+                        dirs.home
+                    } else if let Some(rest) = trimmed.strip_prefix("~/") {
+                        dirs.home.join(rest)
+                    } else {
+                        PathBuf::from(trimmed)
+                    }
+                } else {
+                    PathBuf::from(trimmed)
+                };
                 if target.is_dir() {
                     this.tab.navigate(Place::path(&target));
                 }

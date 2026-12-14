@@ -13,7 +13,7 @@ use neodesk_core::desktop_entries::App;
 use crate::dock::layout::MAX_PINS;
 use crate::dock::pins::Roles;
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{choice, items, slider, toggle};
+use crate::settings::controls::build::{choice, group, items, slider, toggle};
 use crate::settings::controls::{Control, Options, PageSpec, Res, Section, SettingError, always, get, options, set};
 use crate::settings::personal::pages::appearance::NOTHING;
 use crate::shell::apply_wake_key;
@@ -133,7 +133,7 @@ impl DockPage {
         self.desktop.set_config("dock", "wake_key", &ConfigValue::Str(key.to_owned()))
     }
 
-    /// Outputs the dock can be on.
+    /// Outputs the dock can be on (legacy single-monitor choice kept for tests/compatibility).
     #[must_use]
     pub fn monitors(&self) -> Options {
         let mut names = options(&[ANY_MONITOR]);
@@ -146,6 +146,100 @@ impl DockPage {
             );
         }
         names
+    }
+
+    fn enabled_monitors(&self) -> Vec<neodesk_core::compositor::Monitor> {
+        self.compositor.monitors().unwrap_or_default().into_iter().filter(|m| m.enabled).collect()
+    }
+
+    /// Whether the dock is configured to show on all connected displays (`monitors = ["all"]`).
+    ///
+    /// # Errors
+    /// The config file cannot be read.
+    pub fn show_on_all_displays(&self) -> Res<bool> {
+        let dock = self.dock()?;
+        Ok(dock.monitors.iter().any(|m| m.eq_ignore_ascii_case("all") || m == "*")
+            || (dock.monitors.is_empty() && (dock.monitor.eq_ignore_ascii_case("all") || dock.monitor == "*")))
+    }
+
+    /// Turn "Show on all displays" on or off (turning it off falls back cleanly to the primary display).
+    ///
+    /// # Errors
+    /// The config file cannot be saved.
+    pub fn set_show_on_all_displays(&self, on: bool) -> Res<()> {
+        if on {
+            self.desktop.set_config("dock", "monitor", &ConfigValue::Str(String::new()))?;
+            self.desktop.set_config("dock", "monitors", &ConfigValue::List(vec!["all".to_owned()]))
+        } else {
+            let mons = self.enabled_monitors();
+            let primary = mons
+                .iter()
+                .find(|m| m.primary)
+                .or_else(|| mons.iter().find(|m| m.name.starts_with("eDP")))
+                .or_else(|| mons.first())
+                .map(|m| vec![m.name.clone()])
+                .unwrap_or_default();
+            self.desktop.set_config("dock", "monitor", &ConfigValue::Str(String::new()))?;
+            self.desktop.set_config("dock", "monitors", &ConfigValue::List(primary))
+        }
+    }
+
+    /// Toggle whether `connector` displays a Dock (supporting any combination of connected displays).
+    ///
+    /// # Errors
+    /// Refuses turning off the very last active display, or fails if config cannot be saved.
+    pub fn set_display_enabled(&self, connector: &str, enabled: bool) -> Res<()> {
+        let mons = self.enabled_monitors();
+        let connected: Vec<String> = mons.iter().map(|m| m.name.clone()).collect();
+        let primary = mons.iter().find(|m| m.primary).map(|m| m.name.as_str());
+        let mut active = self.dock()?.target_monitors(&connected, primary);
+        if enabled {
+            if !active.iter().any(|c| c == connector) {
+                active.push(connector.to_owned());
+            }
+        } else {
+            active.retain(|c| c != connector);
+            if active.is_empty() {
+                return Err(SettingError::new("Keep the dock enabled on at least one display"));
+            }
+        }
+        self.desktop.set_config("dock", "monitor", &ConfigValue::Str(String::new()))?;
+        self.desktop.set_config("dock", "monitors", &ConfigValue::List(active))
+    }
+
+    /// Build per-display toggle controls for all currently connected monitors.
+    ///
+    /// # Errors
+    /// The config file cannot be read.
+    pub fn display_controls(self: &Rc<Self>) -> Res<Vec<Control>> {
+        let mons = self.enabled_monitors();
+        if mons.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connected: Vec<String> = mons.iter().map(|m| m.name.clone()).collect();
+        let primary = mons.iter().find(|m| m.primary).map(|m| m.name.clone());
+        Ok(mons
+            .into_iter()
+            .map(|m| {
+                let conn = m.name.clone();
+                let desc = if m.description.is_empty() { m.name.clone() } else { m.description.clone() };
+                let label = if m.primary { format!("{desc} ({conn} · Primary)") } else { format!("{desc} ({conn})") };
+                let page_r = Rc::clone(self);
+                let conn_r = conn.clone();
+                let connected_r = connected.clone();
+                let primary_r = primary.clone();
+                let page_w = Rc::clone(self);
+                toggle(
+                    &label,
+                    get(move || {
+                        let targets = page_r.dock()?.target_monitors(&connected_r, primary_r.as_deref());
+                        Ok(targets.iter().any(|c| c == &conn_r))
+                    }),
+                    set(move |on: bool| page_w.set_display_enabled(&conn, on)),
+                    "Show the dock on this display",
+                )
+            })
+            .collect())
     }
 
     fn reader<T: 'static>(self: &Rc<Self>, f: fn(DockConfig) -> T) -> crate::settings::controls::Get<T> {
@@ -184,9 +278,34 @@ impl DockPage {
     /// Basic settings.
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
-        let (pins, describing, choices, adding, waking) =
-            (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
+        let (pins, describing, choices, adding, waking, all_r, all_w, disp_g) = (
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+            Rc::clone(self),
+        );
         vec![
+            Section::new(
+                "Displays",
+                vec![
+                    toggle(
+                        "Show dock on all displays",
+                        get(move || all_r.show_on_all_displays()),
+                        set(move |on: bool| all_w.set_show_on_all_displays(on)),
+                        "Automatically display the dock on every connected monitor",
+                    ),
+                    group(
+                        "Displays",
+                        get(move || disp_g.display_controls()),
+                        "No connected displays detected",
+                        "Choose any combination of screens to show the dock on",
+                    ),
+                ],
+            ),
             Section::new(
                 "Pinned apps",
                 vec![

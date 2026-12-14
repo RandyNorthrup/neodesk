@@ -399,6 +399,57 @@ section! {
             "Burst animation speed (2 = twice as fast)";
         monitor: String = String::new(), Kind::Str(None),
             "Output that shows the dock, e.g. eDP-1 (empty: the compositor chooses)";
+        monitors: Vec<String> = Vec::new(), Kind::List(None),
+            "Displays showing the dock (empty: primary; [\"all\"]: every display; or connector names)";
+    }
+}
+
+impl DockConfig {
+    /// Resolve which connected outputs should display a Dock instance (never empty if at least one display is connected).
+    ///
+    /// Supports:
+    /// - `monitors = ["all"]` or `["*"]` (or legacy `monitor = "all"`) -> every connected display
+    /// - `monitors = ["eDP-1", "DVI-I-1"]` -> any arbitrary subset of connected displays
+    /// - legacy `monitor = "DVI-I-1"` (when `monitors` is empty) -> that display
+    /// - empty -> primary display (falling back to built-in `eDP-*` or first connected display)
+    #[must_use]
+    pub fn target_monitors(&self, connected: &[String], primary: Option<&str>) -> Vec<String> {
+        let mut unique: Vec<String> = Vec::new();
+        for c in connected {
+            if !c.is_empty() && !unique.contains(c) {
+                unique.push(c.clone());
+            }
+        }
+        if unique.is_empty() {
+            return Vec::new();
+        }
+        let fallback_primary = || -> String {
+            if let Some(p) = primary
+                && unique.iter().any(|c| c == p)
+            {
+                return p.to_owned();
+            }
+            unique.iter().find(|c| c.starts_with("eDP")).cloned().unwrap_or_else(|| unique[0].clone())
+        };
+        let all_requested = self.monitors.iter().any(|m| m.eq_ignore_ascii_case("all") || m == "*")
+            || (self.monitors.is_empty() && (self.monitor.eq_ignore_ascii_case("all") || self.monitor == "*"));
+        if all_requested {
+            return unique;
+        }
+        if !self.monitors.is_empty() {
+            let mut chosen = Vec::new();
+            for want in &self.monitors {
+                if unique.iter().any(|c| c == want) && !chosen.contains(want) {
+                    chosen.push(want.clone());
+                }
+            }
+            if !chosen.is_empty() {
+                return chosen;
+            }
+        } else if !self.monitor.is_empty() && unique.iter().any(|c| c == &self.monitor) {
+            return vec![self.monitor.clone()];
+        }
+        vec![fallback_primary()]
     }
 }
 
@@ -1034,5 +1085,46 @@ fn load_reading(path: &Path, strict: bool) -> Result<Parsed, ConfigError> {
             Ok(Parsed { config, warnings: Vec::new() })
         }
         Err(err) => error(format!("{}: cannot read config: {}", path.display(), strerror(&err))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vec_s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn dock_target_monitors_primary_all_subsets_and_fallback() {
+        let connected = vec_s(&["HDMI-A-1", "eDP-1", "DVI-I-1"]);
+
+        // Default empty config targets explicit primary (or eDP-* fallback).
+        let cfg = DockConfig::default();
+        assert_eq!(cfg.target_monitors(&connected, Some("HDMI-A-1")), vec_s(&["HDMI-A-1"]));
+        assert_eq!(cfg.target_monitors(&connected, None), vec_s(&["eDP-1"]));
+
+        // "all" or "*" places dock on every connected display.
+        let all_cfg = DockConfig { monitors: vec_s(&["all"]), ..DockConfig::default() };
+        assert_eq!(all_cfg.target_monitors(&connected, Some("eDP-1")), connected);
+        let star_cfg = DockConfig { monitors: vec_s(&["*"]), ..DockConfig::default() };
+        assert_eq!(star_cfg.target_monitors(&connected, Some("eDP-1")), connected);
+
+        // Arbitrary combination of displays preserves requested order & deduplicates.
+        let combo_cfg =
+            DockConfig { monitors: vec_s(&["DVI-I-1", "eDP-1", "DVI-I-1", "DP-9"]), ..DockConfig::default() };
+        assert_eq!(combo_cfg.target_monitors(&connected, Some("eDP-1")), vec_s(&["DVI-I-1", "eDP-1"]));
+
+        // Disconnected subset safely falls back to primary so the dock is never lost.
+        let stale_cfg = DockConfig { monitors: vec_s(&["DP-9"]), ..DockConfig::default() };
+        assert_eq!(stale_cfg.target_monitors(&connected, Some("eDP-1")), vec_s(&["eDP-1"]));
+
+        // Legacy single `monitor` field still works when `monitors` is empty.
+        let legacy_cfg = DockConfig { monitor: "DVI-I-1".to_owned(), ..DockConfig::default() };
+        assert_eq!(legacy_cfg.target_monitors(&connected, Some("eDP-1")), vec_s(&["DVI-I-1"]));
+
+        // No connected outputs -> empty list.
+        assert_eq!(cfg.target_monitors(&[], None), Vec::<String>::new());
     }
 }

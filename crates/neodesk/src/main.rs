@@ -146,6 +146,8 @@ enum Native {
     Bar,
     /// `bar menubar [toggle|show|hide|state]`: control the slide-out App Menu Bar Tray over D-Bus.
     BarMenuBar(String),
+    /// `media` / `drives`: OS-wide drive letters, automount sync, and removable-media `AutoPlay`.
+    Drives(Vec<String>),
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
@@ -209,6 +211,7 @@ fn parse(args: &[String]) -> Option<Native> {
         ["media", "eject", target] if !target.starts_with('-') => {
             Native::Surface(Request::new("media").with("action", "eject").with("target", *target))
         }
+        ["drives", rest @ ..] => Native::Drives(rest.iter().map(|w| (*w).to_owned()).collect()),
 
         ["overview"] => Native::Surface(Request::new("overview")),
         ["emoji"] => Native::Surface(Request::new("emoji")),
@@ -722,6 +725,58 @@ fn migrate_command(dirs: &XdgDirs, mode: MigrateMode, rollback: bool) -> u8 {
     }
 }
 
+fn resolve_drive_args(args: &[String]) -> Vec<String> {
+    let Ok(dirs) = paths::resolve() else {
+        return args.to_vec();
+    };
+    args.iter()
+        .map(|arg| {
+            if arg.starts_with('-') {
+                arg.clone()
+            } else {
+                neodesk_core::drives::resolve_drive_path(arg, &dirs)
+                    .map_or_else(|| arg.clone(), |p| p.to_string_lossy().into_owned())
+            }
+        })
+        .collect()
+}
+
+fn drives_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        [] | ["list"] => {
+            // Prefer rich live info from neodesk-warm if running, falling back directly to neodesk-core.
+            let map = neodesk_core::drives::active_drive_map(dirs);
+            if map.is_empty() {
+                say("No drives mounted.");
+            } else {
+                for (letter, path) in map {
+                    say(&format!("{letter}:  {}", path.display()));
+                }
+            }
+            EXIT_OK
+        }
+        ["path", target] => {
+            if let Some(resolved) = neodesk_core::drives::resolve_drive_path(target, dirs) {
+                say(&resolved.display().to_string());
+                EXIT_OK
+            } else {
+                complain(&format!("drive path '{target}' is not currently mounted"));
+                EXIT_FAILED
+            }
+        }
+        ["sync"] => surface(dirs, Request::new("drives").with("action", "sync")),
+        ["autoplay"] => surface(dirs, Request::new("drives").with("action", "autoplay")),
+        ["autoplay", letter] if !letter.starts_with('-') => {
+            surface(dirs, Request::new("drives").with("action", "autoplay").with("letter", *letter))
+        }
+        _ => {
+            complain("usage: neodesk drives [list | path <X:\\...> | sync | autoplay [LETTER]]");
+            EXIT_USAGE
+        }
+    }
+}
+
 fn bar_menubar_command(action: &str) -> u8 {
     let method = match action {
         "toggle" => "Toggle",
@@ -857,14 +912,14 @@ fn run(args: &[String]) -> u8 {
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
         Native::BarMenuBar(action) => return bar_menubar_command(action),
-        Native::View(files) => return beside(VIEW, files),
+        Native::View(files) => return beside(VIEW, &resolve_drive_args(files)),
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
         Native::Setup(rest) => return beside(SETUP, rest),
         Native::Store => return beside(STORE, &[]),
         Native::Camera(extra) => return beside(CAMERA, extra),
-        Native::Play(files) => return beside(PLAYER, files),
-        Native::Edit(files) => return beside(EDIT, files),
+        Native::Play(files) => return beside(PLAYER, &resolve_drive_args(files)),
+        Native::Edit(files) => return beside(EDIT, &resolve_drive_args(files)),
         Native::Terminal(rest) => return beside(TERMINAL, rest),
         Native::Comp(rest) => return beside(COMP, rest),
         Native::Compat(rest) => {
@@ -903,7 +958,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Terminal(_)
         | Native::Comp(_)
         | Native::Compat(_) => EXIT_OK,
-        Native::Explorer(paths) => explorer(&dirs, &paths),
+        Native::Explorer(paths) => explorer(&dirs, &resolve_drive_args(&paths)),
+        Native::Drives(rest) => drives_command(&dirs, &rest),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),

@@ -1,5 +1,8 @@
 dock — Dock (view-app-grid-symbolic)
 BASIC
+ Displays
+  Toggle 'Show dock on all displays' — Automatically display the dock on every connected monitor
+  Group 'Displays' — Choose any combination of screens to show the dock on empty='No connected displays detected'
  Pinned apps
   Items 'Pinned apps, left to right' add='Add…' reorderable=True
   Choice 'Pin an app'
