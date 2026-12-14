@@ -49,7 +49,7 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk view FILE...` | Open one or more images or PDFs in NeoDesk Image Viewer |
 | `neodesk play FILE...` | Open video or audio in NeoDesk Media Player |
 | `neodesk camera` | Open NeoDesk Camera |
-| `neodesk edit [FILE...]` | Open NeoDesk Edit (tabbed text & code editor with native DBusMenu) |
+| `neodesk edit [FILE...]` | Open Text Editor (tabbed text & code editor with native DBusMenu) |
 | `neodesk terminal` | Open NeoDesk Terminal (frosted-glass native Wayland terminal with live theme-synced watermark) |
 | `neodesk notes` | Open NeoDesk Notes |
 | `neodesk calculator` | Open NeoDesk Calculator |
