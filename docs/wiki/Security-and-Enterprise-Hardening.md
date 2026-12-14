@@ -30,7 +30,7 @@ NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** pos
 |---|---|
 | **Thumbnail Generation** | Runs external thumbnailers exclusively inside **`bubblewrap` + `libseccomp`** (no network, read-only input, isolated filesystem). |
 | **Privileged System Writes** | All root-level operations go through `/usr/lib/neodesk/neodesk-helper` gated by **Polkit** (`org.neodesk.helper.policy`) with strict argument validation — never raw shell interpolation. |
-| **Lock & Login Authentication (`neodesk-lock`, `neodesk-greeter`, `pam_neodesk_pin.so`)** | Isolated native Wayland **`ext-session-lock-v1`** lock screen and silent `neodesk-comp --greeter --quiet` login screen backed by Linux **PAM**, `faillock` rate-limiting, optional **`fprintd`** Touch ID, and optional **Login & Lock PIN** (`4-digit`, `6-digit`, or `alphanumeric` with letters) hashed with pure-Rust FIPS 180-4 SHA-256 + RFC 2898 PBKDF2-HMAC-SHA256 (`600,000` rounds, 5-attempt lockout, stdin-only secret transfer, `0640` hash storage). |
+| **Lock & Login Authentication (`neodesk-lock`, `neodesk-greeter`, `pam_neodesk_pin.so`)** | Isolated native Wayland **`ext-session-lock-v1`** lock screen and silent `neodesk-comp --greeter --quiet` login screen backed by Linux **PAM**, `faillock` rate-limiting, optional **`fprintd`** Touch ID, optional **Login & Lock PIN** (`4-digit`, `6-digit`, or `alphanumeric` with letters) hashed with pure-Rust FIPS 180-4 SHA-256 + RFC 2898 PBKDF2-HMAC-SHA256 (`600,000` rounds, 5-attempt lockout, stdin-only secret transfer, `0640` hash storage), and `systemd-creds` sealed automatic login keyring unlock for Touch ID & PIN logins. |
 | **Encrypted Drive Restore (`neodesk-helper migrate-*`)** | BitLocker (`cryptsetup --type bitlk --readonly`), FileVault 2, and LUKS/LUKS2 recovery keys or passphrases are piped strictly over **stdin** (never argv or logs), source drives are always mounted strictly **read-only (`ro,nosuid,nodev`)**, symlinks are skipped to prevent symlink-escape reads, and restored `.ssh` / `.gnupg` folders receive strict `0700` / `0600` permissions automatically. |
 | **Archive Safety** | Native `.zip` and `.tar.zst` helpers in `neodesk-explorer-core` reject zip-slip path traversal (`..` and absolute target paths). |
 | **Private IPC & Data** | Unix sockets (`neodesk-warm.sock`, `neodesk-indexer.sock`, `neodesk-explorer.sock`) live in `$XDG_RUNTIME_DIR` with **`0600`** permissions. Clipboard history (`clipboard.db`) and Notes SQLite stores are created **`0600`**. |
@@ -49,9 +49,9 @@ NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** pos
 ## Automated Security Gates (CI)
 
 Every pull request runs:
-- **Rust:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (914 Rust tests)
-- **Static & Supply Chain:** `bandit`, `semgrep`, `gitleaks`, `osv-scanner`, `pip-audit`, `actionlint`, `zizmor`, `shellcheck`, `ruff` (`ALL`), `mypy --strict`, `vulture`, `deptry`
-- **Red Drills:** Automated defect-injection suite proving every acceptance gate fails when its invariant is broken
-- **Isolated Testing:** Every test and drill runs in a private PID namespace (`packaging/test-scope.sh`) with private `HOME`, `XDG_RUNTIME_DIR`, headless Sway, and private D-Bus so tests can never touch the host desktop session.
+- **Rust:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, full workspace `cargo test` (1,150+ Rust tests)
+- **Static & Supply Chain:** `bandit`, `semgrep`, `gitleaks`, `osv-scanner`, `pip-audit`, `actionlint`, `zizmor`, `shellcheck`, `ruff` (`ALL`), `mypy --strict`, `vulture`, `deptry`, `cargo-deny`
+- **Red Drills:** Automated defect-injection suite (361/361 green) proving every acceptance gate fails when its invariant is broken
+- **Isolated Testing:** Every test and drill runs in a private PID namespace (`packaging/test-scope.sh`) with private `HOME`, `XDG_RUNTIME_DIR`, headless `neodesk-comp`, and private D-Bus so tests can never touch the host desktop session.
 
 To report a security vulnerability, see [SECURITY.md](https://github.com/RandyNorthrup/neodesk/blob/main/SECURITY.md).

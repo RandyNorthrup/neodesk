@@ -280,7 +280,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     let display: Display<NeoDeskComp> = Display::new().map_err(|err| format!("Wayland display init failed: {err}"))?;
     let display_handle = display.handle();
 
-    let (wayland_socket_name, mut display) = bind_wayland(config, display, &event_loop)?;
+    let (wayland_socket_name, display) = bind_wayland(config, display, &event_loop)?;
     let (control_path, events_path) = socket_paths(config, BackendKind::Headless)?;
     ipc::register_sockets(&event_loop.handle(), &control_path, &events_path)
         .map_err(|err| format!("IPC socket init failed: {err}"))?;
@@ -321,16 +321,24 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     }
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
-    // Wake calloop immediately whenever any Wayland client sends protocol messages (0.00% idle CPU);
-    // do not mark `needs_redraw` for pure roundtrip/sync pings (`commit` sets `needs_redraw` when needed).
+    // Dispatch and flush Wayland client messages directly inside the calloop wakeup callback
+    // (0.00% idle CPU, minimal syscall overhead per roundtrip; `commit` sets `needs_redraw` on damage).
+    let display = std::rc::Rc::new(std::cell::RefCell::new(display));
     let display_fd = display
+        .borrow_mut()
         .backend()
         .poll_fd()
         .try_clone_to_owned()
         .map_err(|err| format!("could not clone display poll fd: {err}"))?;
+    let disp_cb = std::rc::Rc::clone(&display);
     event_loop
         .handle()
-        .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), |_, _, _| Ok(PostAction::Continue))
+        .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), move |_, _, state| {
+            let mut disp = disp_cb.borrow_mut();
+            let _ = disp.dispatch_clients(state);
+            let _ = disp.flush_clients();
+            Ok(PostAction::Continue)
+        })
         .map_err(|err| format!("failed registering display fd: {err}"))?;
 
     let mut greeter_child = if config.greeter {
@@ -349,16 +357,21 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     let mut last_frame =
         std::time::Instant::now().checked_sub(crate::FRAME_INTERVAL).unwrap_or_else(std::time::Instant::now);
 
+    // Flush initial globals before entering epoll.
+    let _ = display.borrow_mut().flush_clients();
+
     while !state.should_quit {
         if greeter_child_exited(&mut greeter_child) {
             state.should_quit = true;
             break;
         }
-        let _ = display.dispatch_clients(&mut state);
-        let _ = display.flush_clients();
-        state.space.refresh();
-        state.popups.cleanup();
-        state.prune_closed_windows();
+        let mut need_flush = false;
+        if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
+            state.space.refresh();
+            state.popups.cleanup();
+            state.prune_closed_windows();
+            need_flush = true;
+        }
         let mut frame_wait: Option<Duration> = None;
         if state.needs_redraw {
             let elapsed = last_frame.elapsed();
@@ -366,6 +379,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
                 send_headless_frames(&state);
+                need_flush = true;
             } else {
                 frame_wait = Some(crate::FRAME_INTERVAL.saturating_sub(elapsed));
             }
@@ -377,6 +391,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                     crate::capture_render::fail_pending_captures(&mut state, "no capture renderer on headless backend");
                 }
             }
+            need_flush = true;
         }
         if !state.protocols.pending_screencopies.is_empty() {
             match ensure_software_renderer(&mut capture_renderer) {
@@ -390,9 +405,11 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                     );
                 }
             }
+            need_flush = true;
         }
-        // Flush ready/failed events emitted by captures, screencopies, and frame callbacks before sleeping.
-        let _ = display.flush_clients();
+        if need_flush {
+            let _ = display.borrow_mut().flush_clients();
+        }
         let timeout = match (frame_wait, greeter_child.is_some()) {
             (Some(w), true) => Some(w.min(crate::FRAME_INTERVAL)),
             (Some(w), false) => Some(w),

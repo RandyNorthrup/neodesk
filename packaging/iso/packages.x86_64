@@ -46,6 +46,7 @@ lib32-libpulse
 lib32-pipewire
 steam
 umu-launcher
+qt6-wayland
 innoextract
 wine-mono
 wine-gecko

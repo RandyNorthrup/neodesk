@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --install-script FILE.yml|json | --search-games QUERY | --runners | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -131,7 +131,17 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
+        ["--launchers" | "launchers"] => {
+            let list = neodesk_compat::hub::launcher_statuses_json(&dirs);
+            if let Ok(json) = serde_json::to_string_pretty(&list) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
         ["--install-script" | "install-script", file] => window::OpenMode::RunScript(PathBuf::from(file)),
+        ["--install-storefront" | "install-storefront", slug] => {
+            window::OpenMode::InstallStorefront((*slug).to_owned())
+        }
         ["--firmware" | "firmware"] => {
             let rows: Vec<serde_json::Value> = rom::firmware_capable_systems()
                 .into_iter()

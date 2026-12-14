@@ -145,7 +145,7 @@ configure_multilib_and_32bit() {
 	fi
 	sudo pacman -S --noconfirm --needed \
 		lib32-vulkan-icd-loader lib32-mesa lib32-gnutls lib32-libpulse lib32-pipewire \
-		umu-launcher innoextract dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
+		umu-launcher innoextract qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
 }
 
 configure_silent_boot() {

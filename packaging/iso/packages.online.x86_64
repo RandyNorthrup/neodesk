@@ -1,0 +1,31 @@
+# NeoDesk OS Direct Online Installer Live ISO package manifest (< 2.0 GiB for direct GitHub Releases).
+# Boots identically (zero GRUB, silent Sand Arc Burst Eclipse Plymouth -> frosted-glass Sand GUI installer).
+# neodesk-installer installs the complete full OS (linux-zen + linux-lts, GPU drivers, full multilib
+# gaming stack, console systems, and selected optional software categories) online during installation.
+base
+linux-zen
+linux-firmware
+amd-ucode
+intel-ucode
+mkinitcpio-archiso
+syslinux
+limine
+plymouth
+btrfs-progs
+dosfstools
+e2fsprogs
+ntfs-3g
+parted
+cryptsetup
+squashfs-tools
+arch-install-scripts
+util-linux
+sudo
+openssh
+openssl
+mesa
+vulkan-icd-loader
+vulkan-radeon
+vulkan-intel
+neodesk
+win11-icon-theme-neodesk

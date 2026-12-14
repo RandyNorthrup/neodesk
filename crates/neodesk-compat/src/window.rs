@@ -202,6 +202,8 @@ pub enum OpenMode {
     LaunchInstalled(String),
     /// Execute a local `.yml` / `.yaml` / `.json` game installer script (`--install-script <FILE>`).
     RunScript(PathBuf),
+    /// Install a built-in 1-click PC Storefront invoked from App Store (`--install-storefront <SLUG>`).
+    InstallStorefront(String),
 }
 
 /// Dispatch the appropriate native window or Slide-Down Option Menu for `mode`.
@@ -222,6 +224,15 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
             let parent = gtk::ApplicationWindow::builder().application(app).build();
             crate::hub::open_script_file_install(app, &parent, &dirs, &path, None);
             parent.close();
+        }
+        OpenMode::InstallStorefront(slug) => {
+            if let Some(script) = neodesk_compat_core::installer_script::builtin_script_by_slug(&slug) {
+                let parent = gtk::ApplicationWindow::builder().application(app).build();
+                crate::hub::start_script_install_flow(app, &parent, &dirs, script, None);
+                parent.close();
+            } else {
+                show_error_window(app, "Unknown Storefront", &format!("No built-in installer exists for '{slug}'."));
+            }
         }
     }
 }

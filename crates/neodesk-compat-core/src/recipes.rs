@@ -686,6 +686,16 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
         recipe_id: Some("game-launchers"),
     },
     GameLauncherSpec {
+        id: "amazon-games",
+        name: "Amazon Games",
+        category: LauncherCategory::Storefront,
+        tagline: "Official Prime Gaming and Amazon Games desktop client with isolated library",
+        native_binary: None,
+        flatpak_id: None,
+        official_url: "https://gaming.amazon.com",
+        recipe_id: Some("game-launchers"),
+    },
+    GameLauncherSpec {
         id: "star-citizen",
         name: "Star Citizen (RSI Launcher)",
         category: LauncherCategory::Storefront,
@@ -726,6 +736,16 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
         recipe_id: Some("game-launchers"),
     },
     // ── Community & Modding Hubs ───────────────────────────────────────────────
+    GameLauncherSpec {
+        id: "heroic",
+        name: "Heroic Games Launcher",
+        category: LauncherCategory::CommunityHub,
+        tagline: "Open-source native Linux client for Epic Games, GOG, and Amazon Games libraries",
+        native_binary: Some("heroic"),
+        flatpak_id: Some("com.heroicgameslauncher.hgl"),
+        official_url: "https://heroicgameslauncher.com",
+        recipe_id: None,
+    },
     GameLauncherSpec {
         id: "prismlauncher",
         name: "Minecraft Java & Modpacks (Prism)",
@@ -805,6 +825,16 @@ pub const GAME_LAUNCHERS: &[GameLauncherSpec] = &[
         native_binary: Some("mgba-qt"),
         flatpak_id: Some("io.mgba.mGBA"),
         official_url: "https://mgba.io",
+        recipe_id: None,
+    },
+    GameLauncherSpec {
+        id: "ryujinx",
+        name: "Ryujinx (Nintendo Switch)",
+        category: LauncherCategory::ConsoleSystem,
+        tagline: "Vulkan-accelerated Nintendo Switch system runtime with HD upscaling",
+        native_binary: Some("Ryujinx"),
+        flatpak_id: Some("app.ryujinx.Ryujinx"),
+        official_url: "https://ryujinx.app",
         recipe_id: None,
     },
 ];

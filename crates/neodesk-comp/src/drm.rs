@@ -1484,7 +1484,7 @@ fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: 
 /// Register libseat, udev hotplug, libinput, and Wayland display poll sources on `event_loop`.
 fn register_drm_sources(
     event_loop: &EventLoop<'static, NeoDeskComp>,
-    display: &mut Display<NeoDeskComp>,
+    display: &Rc<RefCell<Display<NeoDeskComp>>>,
     sources: DrmSources,
     runtime: &Rc<RefCell<DrmRuntime>>,
 ) -> Result<(), String> {
@@ -1570,14 +1570,18 @@ fn register_drm_sources(
     }
 
     let display_fd = display
+        .borrow_mut()
         .backend()
         .poll_fd()
         .try_clone_to_owned()
         .map_err(|err| format!("could not clone display poll fd: {err}"))?;
+    let disp_cb = Rc::clone(display);
     event_loop
         .handle()
-        .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), |_, _, comp| {
-            comp.needs_redraw = true;
+        .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), move |_, _, comp| {
+            let mut disp = disp_cb.borrow_mut();
+            let _ = disp.dispatch_clients(comp);
+            let _ = disp.flush_clients();
             Ok(PostAction::Continue)
         })
         .map_err(|err| format!("failed registering display fd: {err}"))?;
@@ -1711,7 +1715,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     libinput_ctx.udev_assign_seat(&seat_name).map_err(|()| format!("libinput failed to assign seat '{seat_name}'"))?;
     let libinput_backend = LibinputInputBackend::new(libinput_ctx.clone());
 
-    let (wayland_socket_name, mut display) = bind_wayland(config, display, &event_loop)?;
+    let (wayland_socket_name, display) = bind_wayland(config, display, &event_loop)?;
     let (control_path, events_path) = socket_paths(config, crate::BackendKind::Drm)?;
     ipc::register_sockets(&event_loop.handle(), &control_path, &events_path)
         .map_err(|err| format!("IPC socket init failed: {err}"))?;
@@ -1762,9 +1766,10 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         return Err("no usable DRM/KMS GPU could be opened".to_owned());
     }
 
+    let display = Rc::new(RefCell::new(display));
     register_drm_sources(
         &event_loop,
-        &mut display,
+        &display,
         DrmSources { session, session_notifier, udev_backend, libinput_ctx, libinput_backend },
         &runtime,
     )?;
@@ -1776,30 +1781,42 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
     let mut greeter_child = start_drm_session_clients(config, &mut state, &control_path, &events_path);
 
     let mut exported_x11_display: Option<String> = None;
+    let _ = display.borrow_mut().flush_clients();
     while !state.should_quit {
         if greeter_child_exited(&mut greeter_child) {
             state.should_quit = true;
             break;
         }
-        let _ = display.dispatch_clients(&mut state);
-        let _ = display.flush_clients();
         if !config.greeter && state.xwayland_display != exported_x11_display {
             exported_x11_display.clone_from(&state.xwayland_display);
             if let Some(disp) = &exported_x11_display {
                 export_env_pairs(&[("DISPLAY", disp.clone())]);
             }
         }
-        state.space.refresh();
-        state.popups.cleanup();
-        state.prune_closed_windows();
+        if !state.windows.is_empty() || !state.lock_surfaces.is_empty() {
+            state.space.refresh();
+            state.popups.cleanup();
+            state.prune_closed_windows();
+        }
         {
             let mut rt = runtime.borrow_mut();
             rt.apply_monitor_changes(&mut state);
             rt.render_all(&mut state);
         }
         // Flush frame callbacks and surface events emitted during render_all before sleeping in epoll.
-        let _ = display.flush_clients();
-        let _ = event_loop.dispatch(Some(crate::FRAME_INTERVAL), &mut state);
+        let _ = display.borrow_mut().flush_clients();
+        // True event-driven epoll sleep when idle (0 unnecessary 60 Hz wakeups); poll only while a
+        // frame, capture, screencopy, or greeter child lifecycle needs timely ticks.
+        let idle_timeout = if greeter_child.is_some()
+            || state.needs_redraw
+            || !state.protocols.pending_captures.is_empty()
+            || !state.protocols.pending_screencopies.is_empty()
+        {
+            Some(crate::FRAME_INTERVAL)
+        } else {
+            None
+        };
+        let _ = event_loop.dispatch(idle_timeout, &mut state);
     }
 
     stop_greeter_child(&mut greeter_child);

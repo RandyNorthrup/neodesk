@@ -35,8 +35,8 @@ Every built-in theme ships with its own bespoke 4K (3840×2160) **Arc Burst Ecli
       <sub><strong>Sand</strong> — Centered frosted-glass OS Installer</sub>
     </td>
     <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-slate-settings.png" alt="Slate Theme — Settings" width="100%"><br>
-      <sub><strong>Slate</strong> — Settings Appearance</sub>
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-slate-settings.png" alt="Slate Theme — Settings Gaming & Consoles" width="100%"><br>
+      <sub><strong>Slate</strong> — Settings → Gaming &amp; Consoles</sub>
     </td>
   </tr>
   <tr>
@@ -51,8 +51,8 @@ Every built-in theme ships with its own bespoke 4K (3840×2160) **Arc Burst Ecli
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="Sand Theme — Installed Apps & Game Library" width="100%"><br>
-      <sub><strong>Sand</strong> — Installed Apps &amp; Game Library</sub>
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="Sand Theme — NeoDesk Games Hub" width="100%"><br>
+      <sub><strong>Sand</strong> — Built-in NeoDesk Games Hub</sub>
     </td>
     <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/settings-appearance.png" alt="Rose Gold Theme — Settings" width="100%"><br>
@@ -79,10 +79,11 @@ Run `neodesk theme apply [NAME]` to theme external desktop surfaces and re-sync 
 
 - **GTK 3 & GTK 4** (`NeoDesk` + `NeoDesk-Glass` themes)
 - **Installed Apps (`neodesk-compat`)** — automatically re-synced via `Win32Palette::from_theme` on every `neodesk theme apply` and silently synced on launch
-- **Icons** (`NeoDesk` accent-tinted folder icon theme + Win11 icon theme)
-- **Compositor** window borders & active glow (`neodesk-comp` / Hyprland)
-- **Kitty** / **NeoDesk Terminal** (`neodesk-theme.conf`)
-- **Waybar, mako, hyprlock, hyprtoolkit, SDDM** (opt-in via `themed_surfaces` in `config.toml`)
+- **Icons** (`NeoDesk` 15 bespoke Windows 11 Fluent scalable app SVGs + 21 Console ROM MIME SVGs + Win11 icon theme)
+- **Boot & Shutdown Splash** (5 theme-matched **Arc Burst Eclipse** Plymouth themes synced automatically via `neodesk-helper plymouth-theme <theme>`)
+- **Compositor** window borders & active glow (`neodesk-comp`)
+- **NeoDesk Terminal** (live theme-synced Arc Burst Eclipse wallpaper watermark + palette via `gio::FileMonitor`)
+- **Optional third-party surfaces** (Waybar, mako, hyprlock, hyprtoolkit, SDDM — opt-in via `themed_surfaces` in `config.toml`)
 
 Inspect or restore original files anytime:
 

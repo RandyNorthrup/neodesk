@@ -44,15 +44,16 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk explorer [PATH...]` | Open File Explorer window(s) or tabs |
 | `neodesk settings [PAGE]` | Open Settings (optionally jumping to any of the 23 page slugs, including `gaming`) |
 | `neodesk task-manager [TAB]` | Open Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
-| `neodesk compat [--caps\|--recipes\|--systems\|--firmware\|--inspect FILE\|--configure FILE\|--thumbnail FILE OUT]` | Open Seamless Apps, Gaming Hub & Consoles, inspect Windows/ROM binaries, or query console systems & firmware vault |
+| `neodesk games` | Open NeoDesk Games Hub (unified PC & 43-system Console ROM library, community game scripts, runners & firmware) |
+| `neodesk compat [--launchers\|--runners\|--search-games Q\|--install-script F\|--install-storefront SLUG\|--caps\|--recipes\|--systems\|--firmware\|--inspect FILE\|--configure FILE\|--thumbnail FILE OUT]` | Run Windows apps/ROMs, execute scripts, inspect PE/ROM binaries, or query launchers, runners, console systems & firmware vault |
 | `neodesk view FILE...` | Open one or more images or PDFs in NeoDesk Image Viewer |
 | `neodesk play FILE...` | Open video or audio in NeoDesk Media Player |
 | `neodesk camera` | Open NeoDesk Camera |
 | `neodesk edit [FILE...]` | Open NeoDesk Edit (tabbed text & code editor with native DBusMenu) |
-| `neodesk terminal` | Open NeoDesk Terminal (frosted-glass native Wayland terminal) |
+| `neodesk terminal` | Open NeoDesk Terminal (frosted-glass native Wayland terminal with live theme-synced watermark) |
 | `neodesk notes` | Open NeoDesk Notes |
 | `neodesk calculator` | Open NeoDesk Calculator |
-| `neodesk store` | Open NeoDesk App Store |
+| `neodesk store [--category gaming\|...]` | Open NeoDesk App Store (optionally jumping directly to Gaming or another category) |
 | `neodesk setup [--restore\|--check-components\|--install-components]` | Open the 7-step First-Run Setup Wizard, jump straight to Windows/Mac/Time Machine Data Transfer (`--restore`), or verify mandatory components |
 | `neodesk-installer [--demo]` | Launch the centered Sand frosted-glass NeoDesk OS bare-metal installer |
 | `neodesk comp [--auto\|--headless\|--nested\|--greeter\|--quiet]` | Run NeoDesk's standalone pure-Rust Wayland compositor (`neodesk-comp`) |

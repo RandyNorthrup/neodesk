@@ -26,9 +26,10 @@ use neodesk_compat_core::games::{
     GameModeCapabilities, GameStore, InstalledGame, load_game_scan_folders, save_game_scan_folders,
 };
 use neodesk_compat_core::installer_script::{
-    CatalogGame, InstallScript, ScriptFileSource, builtin_storefront_scripts, parse_script_file, split_args,
+    CatalogGame, InstallScript, ScriptFileSource, builtin_script_by_slug, parse_script_file, split_args,
 };
 use neodesk_compat_core::prefix::{AppManifest, GraphicsDriver, WindowsEngine, load_manifest, prefix_dir};
+use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec};
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 
@@ -351,7 +352,7 @@ fn build_add_game_menu_button(ctx: &HubCtx) -> gtk::MenuButton {
         btn
     };
 
-    let b_catalog = add_item("Browse Game & Storefront Installers");
+    let b_catalog = add_item("Browse Community Game Scripts");
     {
         let c = ctx.clone();
         let pop = popover.clone();
@@ -472,7 +473,7 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
                 "No Console ROMs indexed yet. Double-click any ROM in File Explorer or click '+ Add Game → Add Game / ROM Scan Folder…'."
             }
             _ => {
-                "No games found in this view yet. Click '+ Add Game' to install from community scripts, 1-click PC storefronts (Battle.net, Epic, EA, Ubisoft, GOG, Rockstar), local Windows/Linux games, or Console ROM folders."
+                "No games found in this view yet. Add local games or ROM folders with '+ Add Game', search community game scripts, or install PC storefronts and launchers from App Store → Gaming."
             }
         };
         empty.append(
@@ -483,14 +484,22 @@ fn build_games_library_pane(ctx: &HubCtx, sec: HubSection, query: &str) -> gtk::
                 .css_classes(["compat-subtitle"])
                 .build(),
         );
+        let cta_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
         let install_cta = gtk::Button::builder()
-            .label("Browse Game & Storefront Installers")
+            .label("Browse Community Game Scripts")
             .halign(gtk::Align::Start)
             .css_classes(["compat-primary"])
             .build();
         let c = ctx.clone();
         install_cta.connect_clicked(move |_| c.select(HubSection::InstallScripts));
-        empty.append(&install_cta);
+        let store_cta = gtk::Button::builder().label("Get Launchers in App Store").halign(gtk::Align::Start).build();
+        store_cta.connect_clicked(|_| {
+            let argv = vec!["neodesk-store".to_owned(), "--category".to_owned(), "gaming".to_owned()];
+            let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+        });
+        cta_row.append(&install_cta);
+        cta_row.append(&store_cta);
+        empty.append(&cta_row);
         list.append(&empty);
     } else {
         for game in games {
@@ -788,53 +797,101 @@ fn build_install_scripts_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         });
     }
 
-    // Native Storefronts & Built-in 1-Click Install Scripts
-    root.append(
+    // Single source of truth: installing PC storefronts & native game launchers lives in App Store → Gaming.
+    let store_card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(12)
+        .margin_top(6)
+        .css_classes(["hub-game-card"])
+        .build();
+    let store_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    store_col.append(
         &gtk::Label::builder()
-            .label("1-CLICK NATIVE PC STOREFRONT INSTALLERS (BUILT INTO NEODESK)")
+            .label("Need Steam, Heroic, Battle.net, Epic, EA, GOG, or Console Apps?")
             .halign(gtk::Align::Start)
-            .css_classes(["compat-section-heading"])
             .build(),
     );
-    let installed_ids: Vec<String> = list_installed_apps(&ctx.dirs).into_iter().map(|m| m.app_id).collect();
-    for script in builtin_storefront_scripts() {
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(12)
-            .css_classes(["hub-game-card"])
-            .build();
-        let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-        col.append(&gtk::Label::builder().label(&script.name).halign(gtk::Align::Start).build());
-        col.append(
-            &gtk::Label::builder()
-                .label(&script.description)
-                .wrap(true)
-                .halign(gtk::Align::Start)
-                .css_classes(["compat-subtitle"])
-                .build(),
-        );
-        card.append(&col);
-
-        let slug = script.game_slug.clone();
-        let already = installed_ids.iter().any(|id| id == &slug);
-        let btn = gtk::Button::builder()
-            .label(if already { "Launch" } else { "Install" })
-            .valign(gtk::Align::Center)
-            .css_classes(["compat-primary"])
-            .build();
-        let c = ctx.clone();
-        btn.connect_clicked(move |_| {
-            if already {
-                window::open_mode(&c.app, c.dirs.clone(), OpenMode::LaunchInstalled(slug.clone()));
-            } else {
-                start_script_install_flow(&c.app, &c.window, &c.dirs, script.clone(), Some(c.clone()));
-            }
-        });
-        card.append(&btn);
-        root.append(&card);
-    }
+    store_col.append(
+        &gtk::Label::builder()
+            .label("Install and uninstall all PC storefronts and native game launchers in one place via App Store → Gaming.")
+            .wrap(true)
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    store_card.append(&store_col);
+    let open_store_btn = gtk::Button::builder()
+        .label("Open App Store")
+        .valign(gtk::Align::Center)
+        .css_classes(["compat-primary"])
+        .build();
+    open_store_btn.connect_clicked(|_| {
+        let argv = vec!["neodesk-store".to_owned(), "--category".to_owned(), "gaming".to_owned()];
+        let _ = launching::spawn::<std::hash::RandomState>(&argv, None);
+    });
+    store_card.append(&open_store_btn);
+    root.append(&store_card);
 
     gtk::ScrolledWindow::builder().child(&root).vexpand(true).build()
+}
+
+/// Detect how `spec` is currently installed on this system (`"native"`, `"flatpak"`, `"script"`, or `None`).
+#[must_use]
+pub fn detect_launcher_install(
+    spec: &GameLauncherSpec,
+    installed_flatpaks: &[String],
+    installed_script_ids: &[String],
+) -> Option<&'static str> {
+    if spec.native_binary.is_some_and(crate::provision::binary_in_path) {
+        return Some("native");
+    }
+    if spec.flatpak_id.is_some_and(|id| installed_flatpaks.iter().any(|f| f == id)) {
+        return Some("flatpak");
+    }
+    if installed_script_ids.iter().any(|id| id == spec.id) {
+        return Some("script");
+    }
+    None
+}
+
+/// Return live JSON status for all supported PC & Console launchers in [`GAME_LAUNCHERS`].
+#[must_use]
+pub fn launcher_statuses_json(dirs: &XdgDirs) -> Vec<serde_json::Value> {
+    let flatpaks = list_installed_flatpak_ids();
+    let script_ids: Vec<String> = list_installed_apps(dirs).into_iter().map(|m| m.app_id).collect();
+    GAME_LAUNCHERS
+        .iter()
+        .map(|spec| {
+            let installed_via = detect_launcher_install(spec, &flatpaks, &script_ids);
+            let script = builtin_script_by_slug(spec.id);
+            serde_json::json!({
+                "id": spec.id,
+                "name": spec.name,
+                "category": spec.category,
+                "installed": installed_via.is_some(),
+                "installed_via": installed_via,
+                "native_binary": spec.native_binary,
+                "flatpak_id": spec.flatpak_id,
+                "has_builtin_script": script.is_some(),
+                "official_url": spec.official_url,
+            })
+        })
+        .collect()
+}
+
+fn list_installed_flatpak_ids() -> Vec<String> {
+    let Ok(out) = std::process::Command::new("flatpak")
+        .args(["list", "--app", "--columns=application"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect()
 }
 
 fn build_catalog_result_card(ctx: &HubCtx, game: &CatalogGame) -> gtk::Box {
@@ -918,7 +975,7 @@ pub(crate) fn open_script_file_install(
 }
 
 /// Run a script install flow, prompting for any `LocalPrompt` (`N/A:...`) files first.
-fn start_script_install_flow(
+pub(crate) fn start_script_install_flow(
     app: &gtk::Application,
     parent: &gtk::ApplicationWindow,
     dirs: &XdgDirs,

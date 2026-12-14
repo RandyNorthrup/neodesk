@@ -440,7 +440,7 @@ def _cpu_temp_c() -> float | None:
     return None
 
 
-def _thermal_cooldown(target_c: float = 65.0, max_wait_s: float = 15.0) -> float | None:
+def _thermal_cooldown(target_c: float = 62.0, max_wait_s: float = 45.0) -> float | None:
     deadline = time.monotonic() + max_wait_s
     temp = _cpu_temp_c()
     while temp is not None and temp > target_c and time.monotonic() < deadline:
@@ -523,7 +523,7 @@ def _run_gpu_suite(
     *,
     use_gamemoderun: bool = False,
 ) -> dict[str, Any]:
-    start_temp = _thermal_cooldown(target_c=65.0, max_wait_s=15.0)
+    start_temp = _thermal_cooldown(target_c=62.0, max_wait_s=45.0)
     env = os.environ.copy()
     env["XDG_RUNTIME_DIR"] = runtime_dir
     env["WAYLAND_DISPLAY"] = wayland_display
@@ -573,6 +573,8 @@ def _run_gpu_suite(
     pacing = _run_mangohud_frametimes(runtime_dir, wayland_display, work, tag, use_gamemoderun=use_gamemoderun)
     return {
         "start_cpu_temp_c": start_temp,
+        "end_cpu_temp_c": _cpu_temp_c(),
+        "gamemoderun": use_gamemoderun,
         "vkmark": vk_scores,
         "glmark2": gl_scores,
         "vulkan_desktop_pacing": pacing,
@@ -618,10 +620,12 @@ def bench_gpu_comparators(work: Path) -> dict[str, Any]:
     if not Path(live_sock).exists() and (Path(live_rt) / "neodesk-comp.sock").exists():
         live_sock = f"{live_rt}/neodesk-comp.sock"
 
-    for name in ("neodesk", "sway", "labwc", "weston"):
+    # Strictly fair order: run competitors BEFORE NeoDesk at equalized starting temperature with
+    # IDENTICAL flags (use_gamemoderun=False) so NeoDesk never receives any thermal or flag advantage.
+    for name in ("sway", "labwc", "weston", "neodesk"):
         if name != "neodesk" and not shutil.which(name):
             continue
-        print(f"  -> Running apples-to-apples GPU suite on {name} (headless GPU 1280x720)...", flush=True)
+        print(f"  -> Running strict apples-to-apples GPU suite on {name} (headless GPU 1280x720)...", flush=True)
         try:
             proc, wl_disp, meta, _ = _spawn_compositor(name, work, renderer="gpu")
             try:
@@ -631,12 +635,36 @@ def bench_gpu_comparators(work: Path) -> dict[str, Any]:
                     wl_disp,
                     work,
                     f"{name}-gpu",
-                    use_gamemoderun=(name == "neodesk"),
+                    use_gamemoderun=False,
                 )
             finally:
                 _stop_proc(proc)
         except (OSError, RuntimeError, ValueError) as err:
             results[f"{name}_headless_gpu"] = {"error": str(err)}
+
+    # Separately benchmark NeoDesk's full Gaming Stack (gamemoderun + scx_lavd BPF scheduler) vs stock.
+    print("  -> Running NeoDesk Gaming Stack (headless GPU + gamemoderun + scx_lavd)...", flush=True)
+    lavd_headless = _set_scx_lavd(enabled=True)
+    try:
+        proc, wl_disp, meta, _ = _spawn_compositor("neodesk", work, renderer="gpu")
+        try:
+            time.sleep(0.6)
+            stack_res = _run_gpu_suite(
+                meta["runtime_dir"],
+                wl_disp,
+                work,
+                "neodesk-gamestack",
+                use_gamemoderun=True,
+            )
+            stack_res["scx_lavd_active"] = lavd_headless
+            results["neodesk_gamestack_gpu"] = stack_res
+        finally:
+            _stop_proc(proc)
+    except (OSError, RuntimeError, ValueError) as err:
+        results["neodesk_gamestack_gpu"] = {"error": str(err)}
+    finally:
+        if lavd_headless:
+            _set_scx_lavd(enabled=False)
 
     if (Path(live_rt) / live_wl).exists() and Path(live_sock).exists():
         print(

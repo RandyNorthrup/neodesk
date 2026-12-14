@@ -9,7 +9,7 @@
 //!   JSON event stream for `neodesk-shell` and `neodesk-bar`.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -23,6 +23,7 @@ use crate::state::NeoDeskComp;
 
 const SOCKET_MODE: u32 = 0o600;
 const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(2);
+const STACK_REQ_BUF: usize = 4096;
 
 /// Return `true` if a live listener is actively accepting connections on `path`.
 #[must_use]
@@ -84,17 +85,24 @@ pub fn register_sockets(
     let control = bind_private_socket(control_path)?;
     loop_handle
         .insert_source(Generic::new(control, Interest::READ, Mode::Level), move |_, listener, state| {
+            let mut reply_buf = Vec::with_capacity(256);
             while let Ok((mut stream, _)) = listener.accept() {
-                // Drain any pending event subscribers right before each control request so a client
-                // connecting to the events socket immediately before sending a command never misses it.
-                accept_pending_subscribers(&events_for_control, state);
-                let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(CLIENT_IO_TIMEOUT));
-                let _ = stream.set_write_timeout(Some(CLIENT_IO_TIMEOUT));
-                let reply = handle_stream(&mut stream, state);
-                if let Ok(mut encoded) = serde_json::to_string(&reply) {
-                    encoded.push('\n');
-                    let _ = stream.write_all(encoded.as_bytes());
+                let request = read_request(&mut stream);
+                let reply = match request {
+                    Ok(Request::Ping) => state.handle_request(Request::Ping),
+                    Ok(req) => {
+                        // Drain pending event subscribers right before mutating/query commands so a
+                        // client connecting to the events socket just before a command never misses it.
+                        accept_pending_subscribers(&events_for_control, state);
+                        state.handle_request(req)
+                    }
+                    Err(message) => Reply::Error { message },
+                };
+                reply_buf.clear();
+                if serde_json::to_writer(&mut reply_buf, &reply).is_ok() {
+                    reply_buf.push(b'\n');
+                    let _ = stream.write_all(&reply_buf);
                 }
             }
             Ok(PostAction::Continue)
@@ -104,17 +112,46 @@ pub fn register_sockets(
     Ok(())
 }
 
-fn handle_stream(stream: &mut UnixStream, state: &mut NeoDeskComp) -> Reply {
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    match reader.read_line(&mut line) {
-        Ok(0) => Reply::Error { message: "empty request".to_owned() },
-        Ok(_) => match serde_json::from_str::<Request>(&line) {
-            Ok(request) => state.handle_request(request),
-            Err(err) => Reply::Error { message: format!("invalid request JSON: {err}") },
-        },
-        Err(err) => Reply::Error { message: format!("failed reading request: {err}") },
+fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
+    let mut stack = [0_u8; STACK_REQ_BUF];
+    let mut filled = 0_usize;
+    loop {
+        match stream.read(&mut stack[filled..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                let prev = filled;
+                filled += n;
+                if stack[prev..filled].contains(&b'\n') {
+                    break;
+                }
+                if filled == stack.len() {
+                    let mut heap = stack.to_vec();
+                    let mut extra = [0_u8; 4096];
+                    loop {
+                        match stream.read(&mut extra) {
+                            Ok(0) => break,
+                            Ok(m) => {
+                                heap.extend_from_slice(&extra[..m]);
+                                if extra[..m].contains(&b'\n') || heap.len() > 256 * 1024 {
+                                    break;
+                                }
+                            }
+                            Err(err) => return Err(format!("failed reading request: {err}")),
+                        }
+                    }
+                    let slice = heap.split(|&b| b == b'\n').next().unwrap_or(&heap);
+                    return serde_json::from_slice::<Request>(slice)
+                        .map_err(|err| format!("invalid request JSON: {err}"));
+                }
+            }
+            Err(err) => return Err(format!("failed reading request: {err}")),
+        }
     }
+    if filled == 0 {
+        return Err("empty request".to_owned());
+    }
+    let slice = stack[..filled].split(|&b| b == b'\n').next().unwrap_or(&stack[..filled]);
+    serde_json::from_slice::<Request>(slice).map_err(|err| format!("invalid request JSON: {err}"))
 }
 
 #[cfg(test)]

@@ -2152,6 +2152,7 @@ dependencies = [
  "gio",
  "glib",
  "gtk4",
+ "neodesk-compat-core",
  "neodesk-core",
  "pango",
  "serde_json",

@@ -1906,7 +1906,9 @@ impl NeoDeskComp {
 
     /// Handle one typed IPC [`Request`] and return its [`Reply`].
     pub fn handle_request(&mut self, request: Request) -> Reply {
-        self.prune_closed_windows();
+        if !matches!(request, Request::Ping) && (!self.windows.is_empty() || !self.lock_surfaces.is_empty()) {
+            self.prune_closed_windows();
+        }
         match request {
             Request::Ping => Reply::Pong {
                 compositor: COMPOSITOR_NAME.to_owned(),

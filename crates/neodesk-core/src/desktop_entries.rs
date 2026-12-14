@@ -210,7 +210,7 @@ pub fn is_system_utility(app: &App) -> bool {
     let exe = app.executable.to_ascii_lowercase();
     if matches!(
         exe.as_str(),
-        "winetricks" | "protontricks" | "wine" | "wine64" | "winecfg" | "neodesk-compat" | "neodesk-setup" | "lstopo"
+        "winetricks" | "protontricks" | "wine" | "wine64" | "winecfg" | "neodesk-setup" | "lstopo"
     ) {
         return true;
     }
@@ -432,6 +432,16 @@ mod tests {
             fake_app("google-chrome.desktop", "google-chrome-stable", "/usr/share/applications/google-chrome.desktop"),
             fake_app("vscode.desktop", "code", "/home/u/.local/share/applications/vscode.desktop"),
             fake_app("org.neodesk.Camera.desktop", "neodesk", "/usr/share/applications/org.neodesk.Camera.desktop"),
+            fake_app(
+                "org.neodesk.Games.desktop",
+                "neodesk-compat",
+                "/usr/share/applications/org.neodesk.Games.desktop",
+            ),
+            fake_app(
+                "neodesk-win-battle-net.desktop",
+                "neodesk-compat",
+                "/home/u/.local/share/applications/neodesk-win-battle-net.desktop",
+            ),
             fake_app(
                 "org.neodesk.FileExplorer.desktop",
                 "neodesk",

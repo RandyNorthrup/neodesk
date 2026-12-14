@@ -8,6 +8,7 @@
 //! Hard-guarded by [`verify_live_iso_environment`] so non-demo writes are refused immediately
 //! unless running as `root` inside an actual NeoDesk OS live ISO (`/run/archiso/bootmnt`).
 
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,31 @@ use crate::hardware::{GpuVendor, detect_gpus_in, gpu_driver_packages};
 
 /// Marker directory present only when booted from a NeoDesk OS / Arch live ISO.
 pub const LIVE_ISO_MARKER: &str = "/run/archiso/bootmnt";
+/// Marker file placed inside the `< 2.0 GiB` Direct Online ISO so target installs automatically
+/// download the remaining full-OS packages (dual kernel, `[multilib]` gaming stack, emulators).
+pub const ONLINE_ISO_MARKER: &str = "/etc/neodesk-online-iso";
+/// Full-OS packages intentionally omitted from the `< 2.0 GiB` Direct Online Live ISO so the live
+/// download stays fast and under GitHub's 2.0 GiB asset limit, then installed automatically onto
+/// the target disk during online installation.
+pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
+    "linux-lts",
+    "pipewire-jack",
+    "zram-generator",
+    "lib32-mesa",
+    "lib32-vulkan-icd-loader",
+    "lib32-gnutls",
+    "lib32-libpulse",
+    "lib32-pipewire",
+    "steam",
+    "umu-launcher",
+    "dolphin-emu",
+    "ppsspp",
+    "mgba-qt",
+    "desmume",
+    "mame",
+    "scummvm",
+    "dosbox",
+];
 /// Offline prebuilt root image packed onto the NeoDesk OS ISO.
 pub const OFFLINE_ROOT_IMAGE: &str = "/run/archiso/bootmnt/arch/x86_64/airootfs.sfs";
 /// Hidden technical installer log (never displayed to the user unless an error occurs).
@@ -532,7 +558,7 @@ pub struct AccountSpec<'a> {
 /// # Errors
 /// Returns a human-readable error on filesystem I/O failure.
 pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
-    for live_only in ["etc/mkinitcpio.conf.d/archiso.conf", "etc/sudoers.d/10-neodesk-live"] {
+    for live_only in ["etc/mkinitcpio.conf.d/archiso.conf", "etc/sudoers.d/10-neodesk-live", "etc/neodesk-online-iso"] {
         let p = root.join(live_only);
         if p.exists() {
             fs::remove_file(&p).map_err(|err| format!("remove live artifact {}: {err}", p.display()))?;
@@ -665,6 +691,23 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
     Ok(())
 }
 
+/// Resolve the deduplicated list of Arch packages to install into the target OS root
+/// (hardware GPU drivers, online-ISO full-OS completion packages when booted from the
+/// `< 2.0 GiB` Direct Online ISO, plus user-selected optional software bundles).
+#[must_use]
+pub fn target_install_packages<'a>(
+    gpus: &[GpuVendor],
+    is_online_iso: bool,
+    extra_packages: &[&'a str],
+) -> Vec<&'a str> {
+    let mut pkgs: BTreeSet<&'a str> = gpu_driver_packages(gpus).into_iter().collect();
+    if is_online_iso {
+        pkgs.extend(ONLINE_COMPLETION_PACKAGES.iter().copied());
+    }
+    pkgs.extend(extra_packages.iter().copied());
+    pkgs.into_iter().collect()
+}
+
 /// Finalize account, CNSA 2.0 `0600` Desktop Recovery Key, `[multilib]` + GPU drivers + parallel
 /// optional app bundles, unified Limine UEFI+Legacy BIOS bootloader, and cleanly unmount `/mnt`.
 ///
@@ -729,13 +772,13 @@ pub fn finalize_live_target(
         run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chown", &owner, &rel_path], None)?;
     }
 
+    let is_online_iso = Path::new(ONLINE_ISO_MARKER).exists();
     let gpus = detect_gpus_in(Path::new("/sys/bus/pci/devices"));
     let has_nvidia = gpus.contains(&GpuVendor::Nvidia);
-    let mut pkgs = gpu_driver_packages(&gpus);
-    pkgs.extend_from_slice(extra_packages);
+    let pkgs = target_install_packages(&gpus, is_online_iso, extra_packages);
     if !pkgs.is_empty() {
         emit(0.90, &format!("Installing {} hardware & optional packages in parallel…", pkgs.len()));
-        let mut argv = vec!["--root", TARGET_MOUNT, "-S", "--noconfirm", "--needed", "--"];
+        let mut argv = vec!["--root", TARGET_MOUNT, "-Sy", "--noconfirm", "--needed", "--"];
         argv.extend(pkgs);
         let _ = run_logged("/usr/bin/pacman", &argv, None);
     }
@@ -811,6 +854,7 @@ mod tests {
         fs::create_dir_all(root.join("usr/share/neodesk")).expect("mkdir");
         fs::write(root.join("etc/mkinitcpio.conf.d/archiso.conf"), "HOOKS=(archiso)\n").expect("write");
         fs::write(root.join("etc/sudoers.d/10-neodesk-live"), "live ALL=(ALL) NOPASSWD: ALL\n").expect("write");
+        fs::write(root.join("etc/neodesk-online-iso"), "").expect("write");
         fs::write(root.join("etc/greetd/config.toml"), "command = \"neodesk-installer\"\n").expect("write");
         fs::write(root.join("usr/share/neodesk/greetd.toml"), "command = \"cage -s -- neodesk-greeter\"\n")
             .expect("write");
@@ -818,6 +862,7 @@ mod tests {
         cleanup_live_artifacts_for_target(root).expect("cleanup");
         assert!(!root.join("etc/mkinitcpio.conf.d/archiso.conf").exists());
         assert!(!root.join("etc/sudoers.d/10-neodesk-live").exists());
+        assert!(!root.join("etc/neodesk-online-iso").exists());
         assert!(fs::read_to_string(root.join("etc/greetd/config.toml")).expect("greetd").contains("neodesk-greeter"));
         let pam = fs::read_to_string(root.join("etc/pam.d/greetd")).expect("pam greetd");
         assert!(pam.contains("pam_gnome_keyring.so"));
@@ -856,5 +901,22 @@ mod tests {
         assert_eq!(ext4_steps[1][0], "/usr/bin/resize2fs");
 
         assert!(filesystem_shrink_steps("/dev/nvme0n1p4", "xfs", 100 * 1024 * 1024 * 1024).is_err());
+    }
+
+    #[test]
+    fn online_iso_completion_packages_are_added_only_for_online_iso() {
+        let offline = target_install_packages(&[GpuVendor::Intel], false, &["firefox"]);
+        assert!(offline.contains(&"vulkan-intel"));
+        assert!(offline.contains(&"firefox"));
+        assert!(!offline.contains(&"steam"));
+        assert!(!offline.contains(&"linux-lts"));
+
+        let online = target_install_packages(&[GpuVendor::Intel], true, &["firefox", "steam"]);
+        assert!(online.contains(&"linux-lts"));
+        assert!(online.contains(&"steam"));
+        assert!(online.contains(&"umu-launcher"));
+        assert!(online.contains(&"dolphin-emu"));
+        assert!(online.contains(&"firefox"));
+        assert_eq!(online.iter().filter(|&&p| p == "steam").count(), 1);
     }
 }

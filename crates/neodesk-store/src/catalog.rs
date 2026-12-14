@@ -118,6 +118,8 @@ pub enum PackageSource {
     Flatpak,
     /// Official direct-from-vendor HTTPS release (SHA-256 / SHA-512 verified, user-space).
     VendorDirect,
+    /// Built-in 1-click PC game storefront installer managed via `neodesk-compat`.
+    CompatStorefront,
 }
 
 impl PackageSource {
@@ -129,6 +131,7 @@ impl PackageSource {
             Self::ArchForeign => "Local / AUR",
             Self::Flatpak => "Flathub",
             Self::VendorDirect => "Official Vendor",
+            Self::CompatStorefront => "1-Click Storefront",
         }
     }
 }
@@ -188,6 +191,38 @@ pub const FLATHUB_APPS: &[FlathubApp] = &[
         app_id: "com.usebottles.bottles",
         title: "Bottles",
         summary: "Sandboxed prefix manager for running Windows apps and games effortlessly",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    FlathubApp {
+        app_id: "net.pcsx2.PCSX2",
+        title: "PCSX2",
+        summary: "Vulkan-accelerated PlayStation 2 emulator with 4K upscaling and widescreen patches",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    FlathubApp {
+        app_id: "net.rpcs3.RPCS3",
+        title: "RPCS3",
+        summary: "High-performance Vulkan PlayStation 3 system runtime and library",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    FlathubApp {
+        app_id: "info.cemu.Cemu",
+        title: "Cemu",
+        summary: "Vulkan-accelerated Wii U runtime with 4K graphic packs and motion controls",
+        category: Category::Gaming,
+        featured: false,
+        icon: "applications-games-symbolic",
+    },
+    FlathubApp {
+        app_id: "app.ryujinx.Ryujinx",
+        title: "Ryujinx",
+        summary: "Vulkan-accelerated Nintendo Switch system runtime with HD upscaling",
         category: Category::Gaming,
         featured: false,
         icon: "applications-games-symbolic",
@@ -1115,6 +1150,31 @@ impl RepoIndex {
             }
         }
 
+        // Built-in 1-click PC game storefronts (all launchers live in App Store → Gaming; no Games Hub duplication).
+        if category == Category::Gaming {
+            let dirs = neodesk_core::paths::resolve().ok();
+            for script in neodesk_compat_core::installer_script::builtin_storefront_scripts() {
+                let installed = dirs.as_ref().is_some_and(|d| {
+                    neodesk_compat_core::prefix::load_manifest(&neodesk_compat_core::prefix::prefix_dir(
+                        d,
+                        &script.game_slug,
+                    ))
+                    .is_ok()
+                });
+                entries.push(AppEntry {
+                    package: script.game_slug,
+                    title: script.name,
+                    summary: script.description,
+                    repo: "neodesk-games".to_owned(),
+                    version: script.version,
+                    source: PackageSource::CompatStorefront,
+                    installed,
+                    system: false,
+                    icon: "applications-games-symbolic".to_owned(),
+                });
+            }
+        }
+
         entries
     }
 
@@ -1187,12 +1247,36 @@ impl RepoIndex {
                 }
             }
         }
+        // Include installed 1-click PC Storefronts managed via neodesk-compat.
+        if let Ok(dirs) = neodesk_core::paths::resolve() {
+            for script in neodesk_compat_core::installer_script::builtin_storefront_scripts() {
+                if neodesk_compat_core::prefix::load_manifest(&neodesk_compat_core::prefix::prefix_dir(
+                    &dirs,
+                    &script.game_slug,
+                ))
+                .is_ok()
+                {
+                    entries.push(AppEntry {
+                        package: script.game_slug,
+                        title: script.name,
+                        summary: script.description,
+                        repo: "neodesk-games".to_owned(),
+                        version: script.version,
+                        source: PackageSource::CompatStorefront,
+                        installed: true,
+                        system: false,
+                        icon: "applications-games-symbolic".to_owned(),
+                    });
+                }
+            }
+        }
         // Curated desktop apps and official vendor tools first, then alphabetical.
         entries.sort_by_key(|e| {
             (
                 !curated_by_pkg.contains_key(e.package.as_str())
                     && !flathub_by_id.contains_key(e.package.as_str())
-                    && e.source != PackageSource::VendorDirect,
+                    && e.source != PackageSource::VendorDirect
+                    && e.source != PackageSource::CompatStorefront,
                 e.title.to_lowercase(),
             )
         });
@@ -1264,6 +1348,32 @@ pub fn search_packages(query: &str, index: &RepoIndex) -> Vec<AppEntry> {
         }
     }
 
+    // Include matching 1-click PC Storefronts (Battle.net, Epic, EA, Ubisoft, GOG, Rockstar, Amazon, Star Citizen, HoYoPlay, Wargaming, itch.io).
+    let compat_dirs = neodesk_core::paths::resolve().ok();
+    for script in neodesk_compat_core::installer_script::builtin_storefront_scripts() {
+        let hay = format!("{} {} {}", script.game_slug, script.name, script.description).to_lowercase();
+        if hay.contains(&needle) && seen_pkgs.insert(script.game_slug.clone()) {
+            let installed = compat_dirs.as_ref().is_some_and(|d| {
+                neodesk_compat_core::prefix::load_manifest(&neodesk_compat_core::prefix::prefix_dir(
+                    d,
+                    &script.game_slug,
+                ))
+                .is_ok()
+            });
+            results.push(AppEntry {
+                package: script.game_slug,
+                title: script.name,
+                summary: script.description,
+                repo: "neodesk-games".to_owned(),
+                version: script.version,
+                source: PackageSource::CompatStorefront,
+                installed,
+                system: false,
+                icon: "applications-games-symbolic".to_owned(),
+            });
+        }
+    }
+
     let curated_set: HashSet<&str> = CURATED_APPS
         .iter()
         .map(|c| c.package)
@@ -1295,6 +1405,18 @@ pub fn load_detail(entry: &AppEntry) -> PackageDetail {
         depends_on: Vec::new(),
         desktop_id: None,
     };
+    if entry.source == PackageSource::CompatStorefront {
+        if let Some(launcher) =
+            neodesk_compat_core::recipes::GAME_LAUNCHERS.iter().find(|l| l.id == entry.package.as_str())
+        {
+            launcher.official_url.clone_into(&mut detail.url);
+        }
+        "Official Publisher Client (Isolated)".clone_into(&mut detail.licenses);
+        if entry.installed {
+            detail.desktop_id = Some(format!("neodesk-win-{}.desktop", entry.package));
+        }
+        return detail;
+    }
     if entry.source == PackageSource::VendorDirect {
         if let Some(app) = vendor::find_vendor_app(&entry.package) {
             app.url.clone_into(&mut detail.url);
@@ -1382,6 +1504,14 @@ pub fn check_updates() -> Vec<PendingUpdate> {
 /// # Errors
 /// Invalid package name/ID, administrator cancelled authentication, or package manager error.
 pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
+    if entry.source == PackageSource::CompatStorefront {
+        if neodesk_compat_core::installer_script::builtin_script_by_slug(&entry.package).is_none() {
+            return Err(format!("'{}' is not a recognized storefront installer", entry.package));
+        }
+        let argv = vec!["neodesk-compat".to_owned(), "--install-storefront".to_owned(), entry.package.clone()];
+        let (code, out) = run(&argv)?;
+        return if code == 0 { Ok(()) } else { Err(format!("{} could not be installed: {}", entry.title, out.trim())) };
+    }
     if entry.source == PackageSource::VendorDirect {
         return vendor::install_vendor_app(&entry.package);
     }
@@ -1422,6 +1552,18 @@ pub fn install_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), St
 pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), String> {
     if entry.system || PROTECTED.contains(&entry.package.as_str()) {
         return Err(format!("{} is protected and cannot be uninstalled", entry.title));
+    }
+    if entry.source == PackageSource::CompatStorefront {
+        if neodesk_compat_core::installer_script::builtin_script_by_slug(&entry.package).is_none() {
+            return Err(format!("'{}' is not a recognized storefront", entry.package));
+        }
+        let argv = vec!["neodesk-compat".to_owned(), "--uninstall".to_owned(), entry.package.clone()];
+        let (code, out) = run(&argv)?;
+        return if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("{} could not be uninstalled: {}", entry.title, out.trim()))
+        };
     }
     if entry.source == PackageSource::VendorDirect {
         return vendor::uninstall_vendor_app(&entry.package);

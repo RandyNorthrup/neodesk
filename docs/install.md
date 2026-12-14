@@ -18,7 +18,7 @@ cd neodesk
 ./install.sh
 ```
 
-`install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all 19 mandatory Arch packages (native app runtime, `scx-scheds`, `gamescope`, `mangohud`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), registers ROM/Windows MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
+`install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), installs all 5 theme-matched Arc Burst Eclipse Plymouth themes and 15 bespoke Fluent app icons, registers ROM/Windows MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
 
 ## Option 2: Bootable NeoDesk OS ISO (Silent UEFI + Legacy BIOS)
 

@@ -6,7 +6,7 @@ Every core desktop interaction in NeoDesk is hosted by the resident `neodesk-she
 
 ## Arc Burst Dock & All Applications
 
-Tap `Super` (or approach the bottom edge with the pointer) to wake the frosted-glass **Arc Burst Orb**, which expands into a smooth curved arc of pinned and running applications with macOS-style hover magnification, running badges, and minimized-window previews.
+Tap `Super` (or approach the bottom edge with the pointer) to wake the frosted-glass **Arc Burst Orb**, which expands into a smooth curved arc of pinned and running applications with macOS-style hover magnification, running badges, and instant focus/workspace switching.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/dock-arc-burst.png" alt="NeoDesk Arc Burst Dock" width="90%">
@@ -64,6 +64,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super + A` | `neodesk apps` | Toggle All Applications |
 | `Super + Tab` | `neodesk overview` | Toggle Workspace Overview |
 | `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher |
+| `Super + C` | `neodesk-comp` close | Close focused window cleanly (repeating within 6 s safely escalates hung single-window apps to `SIGTERM` / `SIGKILL`) |
 | `Super + E` | `neodesk explorer` | Open File Explorer |
 | `Super + Z` | `neodesk snap` | Open Window Snap Zones |
 | `Super + 1–9` | `neodesk-comp` workspace | Swap workspace with another monitor or park current workspace in background |

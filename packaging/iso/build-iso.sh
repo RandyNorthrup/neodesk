@@ -3,13 +3,19 @@
 # zero kernel text, Sand Plymouth animation, and direct boot into neodesk-installer.
 #
 # Requires: archiso, xorriso, squashfs-tools (official Arch [extra]).
-# Usage: sudo packaging/iso/build-iso.sh [OUTPUT_DIR]
+# Usage: sudo [NEODESK_ISO_FLAVOR=full|online] packaging/iso/build-iso.sh [OUTPUT_DIR]
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 out_dir="${1:-$root/dist/iso}"
 repo_dir="${NEODESK_REPO_DIR:-/var/cache/neodesk-repo}"
+flavor="${NEODESK_ISO_FLAVOR:-full}"
+
+if [[ "$flavor" != "full" && "$flavor" != "online" ]]; then
+	echo "build-iso: unsupported NEODESK_ISO_FLAVOR='$flavor' (expected 'full' or 'online')" >&2
+	exit 1
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
 	echo "build-iso: run as root (mkarchiso requires root to assemble airootfs)" >&2
@@ -56,15 +62,42 @@ ln -sf /usr/share/zoneinfo/UTC "$profile/airootfs/etc/localtime"
 # Point pacman.conf at the caller's repo_dir when overridden via NEODESK_REPO_DIR.
 sed -i "s|file:///var/cache/neodesk-repo|file://$repo_dir|g" "$profile/pacman.conf"
 
+if [ "$flavor" = "online" ]; then
+	cp "$here/packages.online.x86_64" "$profile/packages.x86_64"
+	: >"$profile/airootfs/etc/neodesk-online-iso"
+	sed -i 's/^iso_name=.*/iso_name="neodesk-os-online"/' "$profile/profiledef.sh"
+	sed -i "s/'-Xcompression-level' '15'/'-Xcompression-level' '19'/" "$profile/profiledef.sh"
+	iso_glob="neodesk-os-online-*.iso"
+else
+	iso_glob="neodesk-os-[0-9]*.iso"
+fi
+
 mkdir -p "$out_dir"
 mkarchiso -v -w "$work/archiso-work" -o "$out_dir" "$profile"
 
-isos=("$out_dir"/neodesk-os-*.iso)
-iso_path="${isos[0]}"
-if [ ! -f "$iso_path" ]; then
-	echo "build-iso: mkarchiso did not produce neodesk-os-*.iso in $out_dir" >&2
+shopt -s nullglob
+# shellcheck disable=SC2206
+isos=("$out_dir"/$iso_glob)
+shopt -u nullglob
+iso_path="${isos[0]:-}"
+if [ -z "$iso_path" ] || [ ! -f "$iso_path" ]; then
+	echo "build-iso: mkarchiso did not produce $iso_glob in $out_dir" >&2
 	exit 1
 fi
 
-(cd "$out_dir" && sha512sum "$(basename "$iso_path")" >SHA512SUMS)
-echo "NeoDesk OS ISO ready: $iso_path"
+if [ "$flavor" = "online" ]; then
+	iso_bytes="$(stat -c%s "$iso_path")"
+	if [ "$iso_bytes" -ge 2147483648 ]; then
+		echo "build-iso: online ISO exceeds GitHub Releases 2.0 GiB asset limit ($iso_bytes bytes)" >&2
+		exit 1
+	fi
+fi
+
+(
+	cd "$out_dir"
+	shopt -s nullglob
+	all_isos=(neodesk-os-*.iso)
+	shopt -u nullglob
+	sha512sum "${all_isos[@]}" >SHA512SUMS
+)
+echo "NeoDesk OS ($flavor) ISO ready: $iso_path ($(du -h "$iso_path" | cut -f1))"

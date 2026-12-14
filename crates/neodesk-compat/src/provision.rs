@@ -83,7 +83,7 @@ pub fn managed_shaders_dir(dirs: &XdgDirs) -> PathBuf {
     dirs.data_home.join(paths::APP_NAME).join("compat/shaders")
 }
 
-fn binary_in_path(name: &str) -> bool {
+pub(crate) fn binary_in_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
 }
 

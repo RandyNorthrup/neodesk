@@ -11,33 +11,51 @@ Double-click any Windows installer/portable `.exe`/`.msi` **or** any console ROM
 - **1-Click Native-Feel Windows Apps:** Pure-Rust static PE32/PE32+/MSI/CLR/`VS_VERSION_INFO`/import/installer/anti-cheat inspection (`neodesk-compat-core`) automatically identifies apps, synthesizes a zero-config runtime plan, runs portable executables in-place so sibling DLLs work immediately, registers newly installed Start Menu `.lnk` shortcuts + real embedded `.exe` icons automatically, syncs HiDPI + ClearType + your active NeoDesk glass theme palette, and exposes app actions right in NeoDesk's existing **Top Bar Slide-Out Menu Bar Tray** (`Super+Alt+M`).
 - **Native 1-Click Console ROM Execution (43 Systems):** Run NES, SNES, N64, GameCube, Wii, Wii U, Switch, GB/GBC/GBA, NDS/3DS, PS1/PS2/PS3/PSP/Vita, Master System, Game Gear, Genesis/Mega Drive, 32X, Sega CD, Saturn, Dreamcast, Atari 2600/5200/7800/Lynx/Jaguar, PC Engine/CD, Neo Geo/Pocket, WonderSwan, 3DO, Xbox/360, Arcade, C64, Amiga, DOS, and ScummVM titles natively via bounded cartridge/disc header disambiguation. Every ROM file shows its own crisp **scalable console MIME SVG icon** in File Explorer and across the OS, and exposes live settings (**Save/Load State, Fast Forward, Rewind, Pause, Reset, Screenshot, Fullscreen, Video/Shader controls**) right in NeoDesk's **Top Bar Slide-Out Menu Bar Tray**.
 - **Optional Console Firmware Setup:** Systems that require console BIOS/firmware (e.g. PS1, PS2, Saturn, Dreamcast, GBA, Sega CD, NDS, Switch) are clearly documented as optional setup items inside **Settings → Gaming & Consoles** and the **Consoles & Firmware** tab of `neodesk-compat`, with plain-English legal instructions for dumping from your own hardware and 1-click import into NeoDesk's unified firmware vault.
-- **Built-In NeoDesk Games Hub, Scripted Installer Engine & Runner Manager (`neodesk games`):** Replaces external third-party game managers like Lutris directly inside NeoDesk OS — combining unified multi-drive **Steam**, **Epic Games**, **GOG**, **Amazon Games**, native Linux, standalone Windows, and 43-system Console ROM discovery with a native YAML/JSON scripted game installer engine (`--install-script`), live community catalog search (`--search-games`), 1-click PC storefront scripts (Battle.net, Epic Games Store, EA App, Ubisoft Connect, GOG Galaxy, Rockstar), a built-in GE-Proton/Steam Proton/Wine 11/DXVK/VKD3D-Proton/`umu-run` Runner Manager, full per-game Gamescope/MangoHud/DLL-override/env tuning, 34 automatic app recipes, and 1-click Game Mode (`/dev/ntsync` + `scx_lavd`).
+- **Built-In NeoDesk Games Hub, Scripted Game Installer Engine & Runner Manager (`neodesk games`):** Replaces external third-party game managers directly inside NeoDesk OS with a clean separation from App Store — install PC storefronts and native game launchers in one place via **App Store → Gaming**, then organize, configure, and launch your entire **Steam**, **Epic Games**, **GOG**, **Amazon Games**, native Linux, standalone Windows, and **43-system Console ROM** library in **NeoDesk Games**. Includes a pure-Rust YAML/JSON scripted game installer engine (`--install-script`), live community game catalog search (`--search-games`), a built-in GE-Proton/Steam Proton/Wine 11/DXVK/VKD3D-Proton/`umu-run` Runner Manager (`--runners`), full per-game Gamescope/MangoHud/DLL-override/env tuning, 34 automatic app recipes, and 1-click Game Mode (`/dev/ntsync` + `scx_lavd`).
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="NeoDesk Installed Apps, Gaming Hub & Consoles in Sand Theme" width="88%">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-sand-compat.png" alt="NeoDesk Games Hub in Sand Theme" width="88%">
 </p>
 
 ---
 
 ## App Store (`neodesk store`)
 
-An Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, authentic full-color OEM icons, rich developer descriptions, horizontal **Graphic Preview** galleries, **Ratings & Reviews**, universal slide-down App Menu integration, zero-idle-CPU event dispatch, and one-click installs across **Arch Official Repos** (`core`/`extra`/`multilib`/`[neodesk]`, including dynamic **OST**), **Flathub** (`flatpak --user`, automatic remote bootstrap — Brave, Slack, Zoom, Heroic Games Launcher, Bottles, Postman, PyCharm), and **Official Vendor Direct** (SHA-256 / SHA-512 verified HTTPS manifests for **Claude Code**, **Antigravity CLI**, **Cursor**, and **Visual Studio Code** — zero pinned versions).
+An Apple App Store-inspired native frosted-glass storefront with **Editorial Today** showcase cards, authentic full-color OEM & Fluent icons, rich developer descriptions, horizontal **Graphic Preview** galleries, **Ratings & Reviews**, universal slide-down App Menu integration, and **one single place** to install and uninstall every app and game launcher across four verified sources:
+- **Arch Official Repos** (`core`/`extra`/`multilib`/`[neodesk]`, including **Steam**, **Prism Launcher**, **RetroArch**, **Dolphin**, **PPSSPP**, **mGBA**, **MangoHud**, **GOverlay**, and **OST**)
+- **Flathub** (`flatpak --user`, automatic remote bootstrap — **Heroic Games Launcher**, **PCSX2**, **RPCS3**, **Cemu**, **Ryujinx**, Brave, Slack, Zoom, Bottles, Postman, PyCharm)
+- **11 Built-In 1-Click PC Storefronts** (**Battle.net**, **Epic Games Store**, **EA App**, **Ubisoft Connect**, **GOG Galaxy**, **Rockstar Games Launcher**, **Amazon Games**, **Star Citizen RSI Launcher**, **HoYoPlay**, **Wargaming.net Game Center**, and native Linux **itch.io**) — installed cleanly via `neodesk-compat --install-storefront <slug>` directly from **App Store → Gaming** (`neodesk-store --category gaming`)
+- **Official Vendor Direct** (SHA-256 / SHA-512 verified HTTPS manifests for **Claude Code**, **Antigravity CLI**, **Cursor**, and **Visual Studio Code** — zero pinned versions)
+
+| App Store — Featured Showcase | App Store — Unified Gaming & Storefronts |
+|---|---|
+| ![NeoDesk App Store](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store.png) | ![NeoDesk App Store Gaming](https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store-gaming.png) |
+
+---
+
+## NeoDesk Terminal (`neodesk terminal`)
+
+A pure-Rust native GTK 4 Wayland terminal built to be your daily driver (replacing external Kitty):
+- **Ultra-Slim 26 px Top Strip:** Discreet macOS/Kitty-style window handle with inline multi-tab pills (inheriting CWD) and compact `+ / □ / ×` controls verified cleanly at `1×` and `2×` Retina scales.
+- **Live Theme-Synced Arc Burst Eclipse Watermark:** Displays your active theme's centered Arc Burst Eclipse wallpaper behind translucent terminal text and switches automatically via `gio::FileMonitor` whenever you change themes.
+- **Full VT100/VT220/xterm-256color/TrueColor & Modern TUI Support:** `DECSTBM` scroll regions, `tab_stops`/`CHT`/`CBT`, `IRM` insert mode, `DECOM` origin mode, `DECRQM`, SGR mouse forwarding, bracketed atomic paste (`Ctrl+Shift+V` / `Super+V` with escape-injection sanitization), clean `Ctrl+Click` URL opening on release, inline `Ctrl+Shift+F` search, 10,000-line scrollback, and drag-and-drop shell-quoted file paths.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/app-store.png" alt="NeoDesk App Store" width="88%">
+  <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/terminal.png" alt="NeoDesk Terminal with Live Theme-Synced Arc Burst Eclipse Watermark" width="88%">
 </p>
 
 ---
 
 ## Task Manager (`neodesk task-manager`, `Ctrl+Shift+Esc`)
 
-A 6-tab Windows 11-inspired native system monitor:
+A **7-tab** Windows 11-inspired native system monitor:
 - **Processes** — live CPU, memory, and disk usage with terminate/kill controls
 - **Performance** — real-time CPU (per-core), Memory, Disk, Network, and GPU telemetry graphs
 - **Startup Apps** — toggle XDG autostart entries
 - **Users** — active logged-in sessions
 - **Details** — full PID/PPID/state/cmdline table
 - **Services** — inspect and control systemd services
+- **Health & Security** — live CNSA 2.0 TLS/SSH, LUKS2, firewall, kernel sync, and systemd service health checks
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/task-manager.png" alt="NeoDesk Task Manager" width="88%">

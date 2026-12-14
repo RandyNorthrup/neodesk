@@ -1055,6 +1055,206 @@ pub fn builtin_storefront_scripts() -> Vec<InstallScript> {
                 },
             ],
         },
+        InstallScript {
+            name: "Amazon Games".to_owned(),
+            game_slug: "amazon-games".to_owned(),
+            slug: "neodesk-amazon-games".to_owned(),
+            version: "NeoDesk Native (GE-Proton + DXVK)".to_owned(),
+            runner: "wine".to_owned(),
+            description: "Official Amazon Games / Prime Gaming PC client with isolated library".to_owned(),
+            notes: "Games claimed via Prime Gaming install cleanly inside the isolated library.".to_owned(),
+            cover_url: None,
+            files: vec![ScriptFile {
+                id: "setup".to_owned(),
+                source: ScriptFileSource::Url {
+                    url: "https://download.amazongames.com/AmazonGamesSetup.exe".to_owned(),
+                    filename: "AmazonGamesSetup.exe".to_owned(),
+                },
+            }],
+            game: ScriptGameConfig {
+                exe: "drive_c/users/steamuser/AppData/Local/Amazon Games/App/Amazon Games.exe".to_owned(),
+                args: Vec::new(),
+                working_dir: Some("drive_c/users/steamuser/AppData/Local/Amazon Games/App".to_owned()),
+                arch: "win64".to_owned(),
+                gogid: None,
+            },
+            wine: ScriptWineConfig::default(),
+            system: ScriptSystemConfig { gamemode: true, ..ScriptSystemConfig::default() },
+            steps: vec![
+                ScriptStep::CreatePrefix {
+                    arch: "win64".to_owned(),
+                    description: Some("Preparing isolated Amazon Games runtime…".to_owned()),
+                },
+                ScriptStep::WineExec {
+                    executable: "setup".to_owned(),
+                    args: None,
+                    working_dir: None,
+                    description: Some("Running official Amazon Games installer…".to_owned()),
+                    blocking: true,
+                },
+            ],
+        },
+        InstallScript {
+            name: "Star Citizen (RSI Launcher)".to_owned(),
+            game_slug: "star-citizen".to_owned(),
+            slug: "neodesk-star-citizen".to_owned(),
+            version: "NeoDesk Native (GE-Proton + DXVK/VKD3D)".to_owned(),
+            runner: "wine".to_owned(),
+            description: "Roberts Space Industries Launcher pre-tuned with high vm.max_map_count and Game Mode"
+                .to_owned(),
+            notes: "NeoDesk ships vm.max_map_count=2147483642 and scx_lavd out of the box for Star Citizen."
+                .to_owned(),
+            cover_url: None,
+            files: vec![ScriptFile {
+                id: "setup".to_owned(),
+                source: ScriptFileSource::Url {
+                    url: "https://install.robertsspaceindustries.com/rel/2/RSI%20Launcher-Setup-2.19.2.exe".to_owned(),
+                    filename: "RSI-Launcher-Setup.exe".to_owned(),
+                },
+            }],
+            game: ScriptGameConfig {
+                exe: "drive_c/Program Files/Roberts Space Industries/RSI Launcher/RSI Launcher.exe".to_owned(),
+                args: Vec::new(),
+                working_dir: Some("drive_c/Program Files/Roberts Space Industries/RSI Launcher".to_owned()),
+                arch: "win64".to_owned(),
+                gogid: None,
+            },
+            wine: ScriptWineConfig::default(),
+            system: ScriptSystemConfig { gamemode: true, ..ScriptSystemConfig::default() },
+            steps: vec![
+                ScriptStep::CreatePrefix {
+                    arch: "win64".to_owned(),
+                    description: Some("Preparing isolated Star Citizen runtime…".to_owned()),
+                },
+                ScriptStep::WineExec {
+                    executable: "setup".to_owned(),
+                    args: Some("/S".to_owned()),
+                    working_dir: None,
+                    description: Some("Installing official RSI Launcher…".to_owned()),
+                    blocking: true,
+                },
+            ],
+        },
+        InstallScript {
+            name: "HoYoPlay (HoYoverse)".to_owned(),
+            game_slug: "hoyoplay".to_owned(),
+            slug: "neodesk-hoyoplay".to_owned(),
+            version: "NeoDesk Native (GE-Proton + DXVK)".to_owned(),
+            runner: "wine".to_owned(),
+            description: "HoYoverse unified launcher for Genshin Impact, Honkai: Star Rail, and Zenless Zone Zero"
+                .to_owned(),
+            notes: "Pre-provisions Visual C++ 2019 and CoreFonts automatically; updates itself on first launch."
+                .to_owned(),
+            cover_url: None,
+            files: vec![ScriptFile {
+                id: "setup".to_owned(),
+                source: ScriptFileSource::Url {
+                    url: "https://download-porter.hoyoverse.com/download-porter/2025/02/21/VYTpXlbWo8_1.4.5.222_1_0_hyp_hoyoverse_prod_202502081529_XFGRLkBk.exe"
+                        .to_owned(),
+                    filename: "HoYoPlay-Setup.exe".to_owned(),
+                },
+            }],
+            game: ScriptGameConfig {
+                exe: "drive_c/Program Files/HoYoPlay/launcher.exe".to_owned(),
+                args: Vec::new(),
+                working_dir: Some("drive_c/Program Files/HoYoPlay".to_owned()),
+                arch: "win64".to_owned(),
+                gogid: None,
+            },
+            wine: ScriptWineConfig::default(),
+            system: ScriptSystemConfig { gamemode: true, ..ScriptSystemConfig::default() },
+            steps: vec![
+                ScriptStep::CreatePrefix {
+                    arch: "win64".to_owned(),
+                    description: Some("Preparing isolated HoYoPlay runtime…".to_owned()),
+                },
+                ScriptStep::Winetricks {
+                    app: "vcrun2019 corefonts".to_owned(),
+                    description: Some("Installing Visual C++ and font runtimes…".to_owned()),
+                },
+                ScriptStep::WineExec {
+                    executable: "setup".to_owned(),
+                    args: None,
+                    working_dir: None,
+                    description: Some("Running official HoYoPlay installer…".to_owned()),
+                    blocking: true,
+                },
+            ],
+        },
+        InstallScript {
+            name: "Wargaming.net Game Center".to_owned(),
+            game_slug: "wargaming-center".to_owned(),
+            slug: "neodesk-wargaming-center".to_owned(),
+            version: "NeoDesk Native (GE-Proton + DXVK)".to_owned(),
+            runner: "wine".to_owned(),
+            description: "Wargaming.net Game Center for World of Tanks and World of Warships".to_owned(),
+            notes: "Select the official Wargaming Game Center .exe from wargaming.net/en/wgc to install cleanly."
+                .to_owned(),
+            cover_url: None,
+            files: vec![ScriptFile {
+                id: "setup".to_owned(),
+                source: ScriptFileSource::LocalPrompt {
+                    prompt: "Select the Wargaming Game Center installer (.exe from wargaming.net/en/wgc)".to_owned(),
+                },
+            }],
+            game: ScriptGameConfig {
+                exe: "drive_c/ProgramData/Wargaming.net/GameCenter/wgc.exe".to_owned(),
+                args: Vec::new(),
+                working_dir: Some("drive_c/ProgramData/Wargaming.net/GameCenter".to_owned()),
+                arch: "win64".to_owned(),
+                gogid: None,
+            },
+            wine: ScriptWineConfig::default(),
+            system: ScriptSystemConfig { gamemode: true, ..ScriptSystemConfig::default() },
+            steps: vec![
+                ScriptStep::CreatePrefix {
+                    arch: "win64".to_owned(),
+                    description: Some("Preparing isolated Wargaming.net runtime…".to_owned()),
+                },
+                ScriptStep::WineExec {
+                    executable: "setup".to_owned(),
+                    args: None,
+                    working_dir: None,
+                    description: Some("Running Wargaming.net Game Center installer…".to_owned()),
+                    blocking: true,
+                },
+            ],
+        },
+        InstallScript {
+            name: "itch.io (Native Linux)".to_owned(),
+            game_slug: "itch-io".to_owned(),
+            slug: "neodesk-itch-io".to_owned(),
+            version: "Official Native Linux Client".to_owned(),
+            runner: "linux".to_owned(),
+            description: "Official itch.io indie games desktop client installed natively for Linux".to_owned(),
+            notes: "Downloads the official Linux itch-setup launcher directly from broth.itch.zone.".to_owned(),
+            cover_url: None,
+            files: vec![ScriptFile {
+                id: "setup_zip".to_owned(),
+                source: ScriptFileSource::Url {
+                    url: "https://broth.itch.zone/itch-setup/linux-amd64/LATEST/archive/default".to_owned(),
+                    filename: "itch-setup.zip".to_owned(),
+                },
+            }],
+            game: ScriptGameConfig {
+                exe: "$GAMEDIR/itch-setup".to_owned(),
+                args: Vec::new(),
+                working_dir: Some("$GAMEDIR".to_owned()),
+                arch: "linux".to_owned(),
+                gogid: None,
+            },
+            wine: ScriptWineConfig::default(),
+            system: ScriptSystemConfig { gamemode: false, ..ScriptSystemConfig::default() },
+            steps: vec![
+                ScriptStep::Extract {
+                    file: "setup_zip".to_owned(),
+                    dst: "$GAMEDIR".to_owned(),
+                    format: Some("zip".to_owned()),
+                    description: Some("Extracting official itch.io Linux client…".to_owned()),
+                },
+                ScriptStep::ChmodX { file: "$GAMEDIR/itch-setup".to_owned() },
+            ],
+        },
     ]
 }
 
@@ -1454,12 +1654,21 @@ installer:
     #[test]
     fn builtin_storefront_scripts_cover_major_pc_clients() {
         let all = builtin_storefront_scripts();
-        assert!(all.len() >= 6);
-        assert!(builtin_script_by_slug("battle-net").is_some());
-        assert!(builtin_script_by_slug("epic-games-store").is_some());
-        assert!(builtin_script_by_slug("ea-app").is_some());
-        assert!(builtin_script_by_slug("ubisoft-connect").is_some());
-        assert!(builtin_script_by_slug("gog-galaxy").is_some());
-        assert!(builtin_script_by_slug("rockstar-launcher").is_some());
+        assert_eq!(all.len(), 11);
+        for slug in [
+            "battle-net",
+            "epic-games-store",
+            "ea-app",
+            "ubisoft-connect",
+            "gog-galaxy",
+            "rockstar-launcher",
+            "amazon-games",
+            "star-citizen",
+            "hoyoplay",
+            "wargaming-center",
+            "itch-io",
+        ] {
+            assert!(builtin_script_by_slug(slug).is_some(), "missing built-in storefront script '{slug}'");
+        }
     }
 }

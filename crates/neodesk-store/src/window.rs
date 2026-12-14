@@ -348,8 +348,8 @@ pub struct StoreWindow {
 }
 
 impl StoreWindow {
-    /// Create and present the **App Store** window.
-    pub fn open(app: &gtk::Application) {
+    /// Create and present the **App Store** window on the specified initial category.
+    pub fn open_with_category(app: &gtk::Application, initial: Category) {
         let (tx, rx) = mpsc::channel::<WorkerEvent>();
         let window = gtk::ApplicationWindow::builder()
             .application(app)
@@ -386,7 +386,7 @@ impl StoreWindow {
             index: RefCell::new(RepoIndex::default()),
             installed_apps: RefCell::new(Vec::new()),
             updates: RefCell::new(Vec::new()),
-            category: Cell::new(Category::Featured),
+            category: Cell::new(initial),
             search_query: RefCell::new(String::new()),
             search_seq: Cell::new(0),
             search_timer: RefCell::new(None),
@@ -420,8 +420,8 @@ impl StoreWindow {
         store.wire_signals();
         store.wire_app_menu();
         store.wire_responsive_layout();
-        store.highlight_nav(Category::Featured);
-        store.render_curated(Category::Featured);
+        store.highlight_nav(initial);
+        store.render_curated(initial);
         store.refresh_all();
 
         let keep = Rc::clone(&store);
