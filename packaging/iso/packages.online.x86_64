@@ -11,6 +11,7 @@ mkinitcpio-archiso
 syslinux
 limine
 plymouth
+cage
 btrfs-progs
 dosfstools
 e2fsprogs
