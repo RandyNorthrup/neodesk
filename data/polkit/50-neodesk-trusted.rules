@@ -41,7 +41,7 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
     if (subject.isInGroup("wheel")) {
-        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand))$/.test(cmd)) {
+        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services))$/.test(cmd)) {
             return polkit.Result.YES;
         }
     }

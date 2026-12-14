@@ -121,6 +121,10 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         pages::printers::PrintersPage::new(Rc::new(CupsBackend)).spec(),
         pages::users::UsersPage::new(Rc::new(SystemUsersBackend::default())).spec(),
         pages::accessibility::AccessibilityPage::new(Rc::new(RealAccessibility::new(Rc::clone(desktop)))).spec(),
+        pages::maintenance::MaintenancePage::new(Rc::new(pages::maintenance::RealMaintenanceBackend::new(
+            desktop.dirs.clone(),
+        )))
+        .spec(),
         pages::updates::UpdatesPage::new(Rc::new(ArchUpdatesBackend)).spec(),
     ]
 }

@@ -679,6 +679,11 @@ pub fn for_drive(parent: &gtk::Window, services: &Rc<Services>, drive: &DriveInf
             }
         });
     }
+    if drive.device.is_some() {
+        action_card(&page, "Optimize, scan & repair drive", move || {
+            let _ = std::process::Command::new("neodesk").args(["settings", "maintenance"]).spawn();
+        });
+    }
     if format_offered(services, drive) {
         let (drive, shared) = (drive.clone(), Rc::downgrade(services));
         action_card(&page, strings::FORMAT_DRIVE, move || {

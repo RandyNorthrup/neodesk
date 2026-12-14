@@ -5,6 +5,7 @@ pub mod datetime;
 pub mod display;
 pub mod keyboard;
 pub mod lock;
+pub mod maintenance;
 pub mod notifications;
 pub mod power;
 pub mod printers;

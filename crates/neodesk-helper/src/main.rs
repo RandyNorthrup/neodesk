@@ -8,6 +8,7 @@
 
 mod disk_ops;
 mod keyring_ops;
+mod maint_ops;
 mod migrate_ops;
 
 use std::collections::BTreeMap;
@@ -887,6 +888,26 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["disk-clone", source_dev, target_dev] => {
             disk_ops::disk_clone(source_dev, target_dev, env)?;
+            Ok(EXIT_OK)
+        }
+        ["disk-cleanup-system"] => {
+            maint_ops::disk_cleanup_system(env);
+            Ok(EXIT_OK)
+        }
+        ["disk-optimize", device] => {
+            maint_ops::disk_optimize(device, env)?;
+            Ok(EXIT_OK)
+        }
+        ["disk-check", device] => {
+            maint_ops::disk_check(device, env)?;
+            Ok(EXIT_OK)
+        }
+        ["disk-repair", device] => {
+            maint_ops::disk_repair(device, env)?;
+            Ok(EXIT_OK)
+        }
+        ["os-autofix", check_id] => {
+            maint_ops::os_autofix(check_id, env)?;
             Ok(EXIT_OK)
         }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),

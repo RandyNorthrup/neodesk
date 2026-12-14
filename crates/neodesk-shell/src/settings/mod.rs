@@ -68,7 +68,7 @@ const fn info(
 }
 
 /// Every page, organized intuitively by category in sidebar order.
-pub const PAGES: [PageInfo; 23] = [
+pub const PAGES: [PageInfo; 24] = [
     info(
         "appearance",
         "Appearance",
@@ -168,6 +168,13 @@ pub const PAGES: [PageInfo; 23] = [
     info("datetime", "Date & time", "preferences-system-time-symbolic", "System", "clock timezone ntp format calendar"),
     info("users", "Users & accounts", "system-users-symbolic", "System", "account password fingerprint avatar admin"),
     info("privacy", "Search & privacy", "system-search-symbolic", "System", "index folders history"),
+    info(
+        "maintenance",
+        "Storage & Diagnostics",
+        "drive-harddisk-symbolic",
+        "System",
+        "disk cleanup trim defrag optimize smart scan repair fsck troubleshoot diagnose fix self heal",
+    ),
     info("updates", "System updates", "software-update-available-symbolic", "System", "pacman upgrade security"),
     info("about", "About", "help-about-symbolic", "System", "version hardware cpu gpu os neodesk"),
 ];

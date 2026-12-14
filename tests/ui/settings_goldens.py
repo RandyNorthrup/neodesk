@@ -43,6 +43,7 @@ PAGES = (
     ("printers", "Printers & scanners"),
     ("users", "Users & accounts"),
     ("accessibility", "Accessibility"),
+    ("maintenance", "Storage & Diagnostics"),
     ("updates", "System updates"),
     ("installed-apps", "Installed apps"),
     ("default-apps", "Default apps"),
@@ -125,7 +126,7 @@ def scenes() -> list[Scene]:
     found = []
     for page, title in PAGES:
         found.append(Scene(page, _open(page, title)))
-        if page not in {"about", "screenshots", "printers", "users", "accessibility", "updates"}:
+        if page not in {"about", "screenshots", "printers", "users", "accessibility", "maintenance", "updates"}:
             found.append(Scene(f"{page}-advanced", _advanced(title)))
     return found
 
