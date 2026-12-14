@@ -606,9 +606,7 @@ def _set_scx_lavd(*, enabled: bool) -> bool:
     return False
 
 
-def bench_gpu_comparators(work: Path) -> dict[str, Any]:
-    """Run identical 1280x720 Vulkan + OpenGL + MangoHud frametime benchmarks across sessions."""
-    results: dict[str, Any] = {}
+def _resolve_live_session() -> tuple[str, str, str]:
     uid_rt = f"/run/user/{os.getuid()}"
     live_rt = os.environ.get("XDG_RUNTIME_DIR", uid_rt)
     if not (Path(live_rt) / "neodesk-comp.sock").exists() and (Path(uid_rt) / "neodesk-comp.sock").exists():
@@ -619,6 +617,39 @@ def bench_gpu_comparators(work: Path) -> dict[str, Any]:
     live_sock = os.environ.get("NEODESK_COMP_SOCKET", f"{live_rt}/neodesk-comp.sock")
     if not Path(live_sock).exists() and (Path(live_rt) / "neodesk-comp.sock").exists():
         live_sock = f"{live_rt}/neodesk-comp.sock"
+    return live_rt, live_wl, live_sock
+
+
+def _bench_headless_gpu_session(
+    name: str,
+    work: Path,
+    tag: str,
+    *,
+    use_gamemoderun: bool,
+    enable_lavd: bool = False,
+) -> dict[str, Any]:
+    lavd_active = _set_scx_lavd(enabled=True) if enable_lavd else False
+    try:
+        proc, wl_disp, meta, _ = _spawn_compositor(name, work, renderer="gpu")
+        try:
+            time.sleep(0.6)
+            res = _run_gpu_suite(meta["runtime_dir"], wl_disp, work, tag, use_gamemoderun=use_gamemoderun)
+            if enable_lavd:
+                res["scx_lavd_active"] = lavd_active
+            return res
+        finally:
+            _stop_proc(proc)
+    except (OSError, RuntimeError, ValueError) as err:
+        return {"error": str(err)}
+    finally:
+        if lavd_active:
+            _set_scx_lavd(enabled=False)
+
+
+def bench_gpu_comparators(work: Path) -> dict[str, Any]:
+    """Run identical 1280x720 Vulkan + OpenGL + MangoHud frametime benchmarks across sessions."""
+    results: dict[str, Any] = {}
+    live_rt, live_wl, live_sock = _resolve_live_session()
 
     # Strictly fair order: run competitors BEFORE NeoDesk at equalized starting temperature with
     # IDENTICAL flags (use_gamemoderun=False) so NeoDesk never receives any thermal or flag advantage.
@@ -626,45 +657,22 @@ def bench_gpu_comparators(work: Path) -> dict[str, Any]:
         if name != "neodesk" and not shutil.which(name):
             continue
         print(f"  -> Running strict apples-to-apples GPU suite on {name} (headless GPU 1280x720)...", flush=True)
-        try:
-            proc, wl_disp, meta, _ = _spawn_compositor(name, work, renderer="gpu")
-            try:
-                time.sleep(0.6)
-                results[f"{name}_headless_gpu"] = _run_gpu_suite(
-                    meta["runtime_dir"],
-                    wl_disp,
-                    work,
-                    f"{name}-gpu",
-                    use_gamemoderun=False,
-                )
-            finally:
-                _stop_proc(proc)
-        except (OSError, RuntimeError, ValueError) as err:
-            results[f"{name}_headless_gpu"] = {"error": str(err)}
+        results[f"{name}_headless_gpu"] = _bench_headless_gpu_session(
+            name,
+            work,
+            f"{name}-gpu",
+            use_gamemoderun=False,
+        )
 
     # Separately benchmark NeoDesk's full Gaming Stack (gamemoderun + scx_lavd BPF scheduler) vs stock.
     print("  -> Running NeoDesk Gaming Stack (headless GPU + gamemoderun + scx_lavd)...", flush=True)
-    lavd_headless = _set_scx_lavd(enabled=True)
-    try:
-        proc, wl_disp, meta, _ = _spawn_compositor("neodesk", work, renderer="gpu")
-        try:
-            time.sleep(0.6)
-            stack_res = _run_gpu_suite(
-                meta["runtime_dir"],
-                wl_disp,
-                work,
-                "neodesk-gamestack",
-                use_gamemoderun=True,
-            )
-            stack_res["scx_lavd_active"] = lavd_headless
-            results["neodesk_gamestack_gpu"] = stack_res
-        finally:
-            _stop_proc(proc)
-    except (OSError, RuntimeError, ValueError) as err:
-        results["neodesk_gamestack_gpu"] = {"error": str(err)}
-    finally:
-        if lavd_headless:
-            _set_scx_lavd(enabled=False)
+    results["neodesk_gamestack_gpu"] = _bench_headless_gpu_session(
+        "neodesk",
+        work,
+        "neodesk-gamestack",
+        use_gamemoderun=True,
+        enable_lavd=True,
+    )
 
     if (Path(live_rt) / live_wl).exists() and Path(live_sock).exists():
         print(

@@ -4,7 +4,32 @@ NeoDesk is a **pure native Rust + GTK 4** frosted-glass desktop environment and 
 
 ---
 
-## Option 1: Single-Command Turnkey Install (Recommended)
+## Option 1: Download a Bootable NeoDesk OS ISO (Silent UEFI + Legacy BIOS)
+
+Both ISOs are QEMU-verified to boot silently (zero GRUB, zero kernel/VT text flash) through the animated **Arc Burst Eclipse** Sand Plymouth splash straight into the frosted-glass **Sand `neodesk-installer` GUI**, and produce the exact same complete NeoDesk OS installation:
+
+| Edition | Size | Best For | Direct Download |
+|---|---:|---|---|
+| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (installs remaining gaming/console stack online) | [`neodesk-os-online-0.1.0-x86_64.iso`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.1.0/neodesk-os-online-0.1.0-x86_64.iso) |
+| **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [`neodesk-os-0.1.0-x86_64.iso`](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.1.0/neodesk-os-0.1.0-x86_64.iso) *(Cloudflare R2)* |
+
+Verify your download against [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.1.0/SHA512SUMS):
+
+```sh
+sha512sum -c --ignore-missing SHA512SUMS
+```
+
+Or build your own signed repository and either ISO locally:
+
+```sh
+just repo
+just iso-online   # <2.0 GiB Direct Online Live ISO
+just iso          # 4.2 GiB Full Offline Live ISO
+```
+
+Try the centered Sand frosted-glass installer safely without modifying disks via `neodesk-installer --demo`.
+
+## Option 2: Single-Command Turnkey Install on Existing Arch Linux
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
@@ -19,17 +44,6 @@ cd neodesk
 ```
 
 `install.sh` automatically compiles and installs all 20 native binaries (`CARGO_BUILD_JOBS=1` on low-RAM machines), installs all core Arch runtime & gaming packages (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `qt6-wayland`, `plymouth`, `greetd`, networking, Bluetooth, audio, biometrics, sandboxing, screen recording), installs all 5 theme-matched Arc Burst Eclipse Plymouth themes and 15 bespoke Fluent app icons, registers ROM/Windows MIME icons & thumbnailers, configures silent `greetd` + `neodesk-comp --greeter --quiet`, and launches **First-Run Setup & Cross-OS Data Restore (`neodesk setup`)** automatically on your first login.
-
-## Option 2: Bootable NeoDesk OS ISO (Silent UEFI + Legacy BIOS)
-
-Build a signed local repository and bootable silent ISO with zero GRUB or VT text flash:
-
-```sh
-just repo
-just iso
-```
-
-Try the centered Sand frosted-glass installer safely without modifying disks via `neodesk-installer --demo`.
 
 ---
 

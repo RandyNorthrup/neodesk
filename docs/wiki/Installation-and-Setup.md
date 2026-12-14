@@ -10,6 +10,19 @@ NeoDesk is available **both** as a **bootable standalone Arch-based OS ISO (NeoD
 
 ## Option 1: Bootable NeoDesk OS ISO (UEFI & Legacy BIOS)
 
+Download a QEMU-verified NeoDesk OS ISO directly (both editions install the exact same complete NeoDesk OS):
+
+| Edition | Size | Best For | Direct Download |
+|---|---:|---|---|
+| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (completes full gaming/console stack online during install) | [**`neodesk-os-online-0.1.0-x86_64.iso`**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.1.0/neodesk-os-online-0.1.0-x86_64.iso) |
+| **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (all kernels, GPU drivers, Steam, Wine & emulators preloaded) | [**`neodesk-os-0.1.0-x86_64.iso`**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.1.0/neodesk-os-0.1.0-x86_64.iso) *(Cloudflare R2)* |
+
+Verify your download with [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.1.0/SHA512SUMS):
+
+```sh
+sha512sum -c --ignore-missing SHA512SUMS
+```
+
 Boot the ISO from your BIOS/UEFI boot menu for a **QEMU-verified (UEFI OVMF & Legacy SeaBIOS) completely silent, zero-GRUB, zero-VT-text** boot directly into the animated **Arc Burst Eclipse** Sand Plymouth splash (`plymouth quit --retain-splash` with `plymouth-quit-wait` greetd coordination), silent `neodesk-comp --greeter --quiet` login screen, and seamless desktop handoff — no boot menus, no kernel scroll, no terminal flashes before or after signing in:
 
 1. **Step 1 · Storage:** Pick any disk or partition (live USB automatically excluded; destructive confirmation shown for existing data) — or expand **Advanced: Resize or Move Partition** to non-destructively shrink or shift an existing NTFS, ext2/3/4, or Btrfs partition with a live visual split bar, 4 GB safety headroom, and crash-safe `sfdisk --move-data` backup log. Optionally toggle **CNSA 2.0 LUKS2 AES-256-XTS** disk encryption with an automatic **256-bit Recovery Key** saved `0600` to `~/Desktop/NeoDesk-Recovery-Key.txt`.
@@ -17,11 +30,12 @@ Boot the ISO from your BIOS/UEFI boot menu for a **QEMU-verified (UEFI OVMF & Le
 3. **Step 3 · Accounts:** Create your primary administrator, optionally add additional standard/administrator users (`+ Add User`), and toggle the optional sandboxed passwordless **Guest Account**.
 4. **Showcase, Silent Reboot & First-Run Onboarding + Data Restore:** Browse the interactive NeoDesk OS visual showcase while final packages finish, then reboot silently straight into `neodesk-greeter` (password, Touch ID, or optional 4/6/alphanumeric PIN). On your first login, **NeoDesk First-Run Setup (`neodesk-setup`)** launches automatically so you can pick your theme/wallpaper and optionally restore users, files, browser profiles, app settings, and apps from any **Windows drive, Mac drive, Time Machine backup, or BitLocker/FileVault/LUKS encrypted drive**.
 
-Build your own signed repository and bootable ISO locally:
+Build your own signed repository and either bootable ISO locally:
 
 ```sh
 just repo
-just iso
+just iso-online   # <2.0 GiB Direct Online Live ISO
+just iso          # 4.2 GiB Full Offline Live ISO
 ```
 
 Try the installer safely on your desktop without touching any disk:

@@ -158,17 +158,17 @@ configure_silent_boot() {
 			local dname
 			dname=$(basename "$(readlink -f "$drv")")
 			case "$dname" in
-				i915|xe|amdgpu|radeon|nouveau|virtio_gpu)
-					case " $kms_mods " in
-						*" $dname "*) ;;
-						*) kms_mods="${kms_mods:+$kms_mods }$dname" ;;
-					esac
-					;;
+			i915 | xe | amdgpu | radeon | nouveau | virtio_gpu)
+				case " $kms_mods " in
+				*" $dname "*) ;;
+				*) kms_mods="${kms_mods:+$kms_mods }$dname" ;;
+				esac
+				;;
 			esac
 		done
 		if [ -n "$kms_mods" ]; then
-			printf '# NeoDesk OS early KMS preload for instant graphical Plymouth splash\nMODULES+=(%s)\n' "$kms_mods" \
-				| sudo tee /etc/mkinitcpio.conf.d/98-neodesk-kms.conf >/dev/null
+			printf '# NeoDesk OS early KMS preload for instant graphical Plymouth splash\nMODULES+=(%s)\n' "$kms_mods" |
+				sudo tee /etc/mkinitcpio.conf.d/98-neodesk-kms.conf >/dev/null
 		fi
 		sudo install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf
 		sudo plymouth-set-default-theme -R neodesk-sand >/dev/null 2>&1 || true

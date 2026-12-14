@@ -22,9 +22,13 @@ install:
 repo:
     packaging/repo/build-repo.sh
 
-# Build a bootable UEFI + Legacy BIOS NeoDesk OS ISO (requires root & built [neodesk] repo).
+# Build the full offline bootable UEFI + Legacy BIOS NeoDesk OS ISO (requires root & built [neodesk] repo).
 iso:
     sudo packaging/iso/build-iso.sh
+
+# Build the <2.0 GiB Direct Online Live ISO (requires root & built [neodesk] repo).
+iso-online:
+    sudo NEODESK_ISO_FLAVOR=online packaging/iso/build-iso.sh
 
 # Run the OS-wide performance benchmark suite against release binaries and enforce budgets.
 bench-os: _tmpdir

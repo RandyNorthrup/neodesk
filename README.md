@@ -25,7 +25,7 @@
 <p align="center">
   <a href="#showcase">Showcase</a> ·
   <a href="#highlights">Highlights</a> ·
-  <a href="#install">Install</a> ·
+  <a href="#install">Download ISO &amp; Install</a> ·
   <a href="#shortcuts--commands">Shortcuts &amp; CLI</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="docs/wiki/Home.md">Wiki</a> ·
@@ -187,9 +187,22 @@ NeoDesk runs natively on its own standalone pure-Rust Wayland compositor (**`neo
 ---
 
 <a id="install"></a>
-## Turnkey One-Command Install &amp; Bootable OS ISOs
+## Download NeoDesk OS ISOs &amp; One-Command Install
 
-NeoDesk installs as a **complete, turn-key Arch Linux desktop system** in a single command — all 20 native Rust + GTK 4 binaries, Wayland compositor (`neodesk-comp`) + `XWayland`, silent login greeter (`greetd` + `neodesk-comp --greeter --quiet`), 5 theme-matched Plymouth boot/shutdown animations, Windows app &amp; Game Mode subsystem (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `ntsync`, `qt6-wayland`, `binfmt_misc`), Win11 + NeoDesk Fluent icons, hardware daemons, and resident services are installed and enabled automatically:
+### Option 1: Bootable NeoDesk OS ISO (Silent UEFI + Legacy BIOS)
+
+Both ISOs are QEMU-verified to boot silently (zero GRUB, zero VT text flash) through the animated **Arc Burst Eclipse** Sand Plymouth splash straight into the frosted-glass **Sand `neodesk-installer` GUI**, and install the exact same complete NeoDesk OS:
+
+| Edition | Size | Best For | Direct Download |
+|---|---:|---|---|
+| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (completes full gaming/console stack online during install) | [**`neodesk-os-online-0.1.0-x86_64.iso`**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.1.0/neodesk-os-online-0.1.0-x86_64.iso) |
+| **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (dual kernels, NVIDIA/AMD/Intel drivers, Steam, Wine &amp; emulators preloaded) | [**`neodesk-os-0.1.0-x86_64.iso`**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.1.0/neodesk-os-0.1.0-x86_64.iso) *(Cloudflare R2)* |
+
+Verify your ISO with [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.1.0/SHA512SUMS) (`sha512sum -c --ignore-missing SHA512SUMS`) and flash to USB with `dd`, Rufus, Ventoy, or balenaEtcher.
+
+### Option 2: Turnkey One-Command Install on Existing Arch Linux
+
+NeoDesk also installs as a **complete, turn-key Arch Linux desktop system** in a single command — all 20 native Rust + GTK 4 binaries, Wayland compositor (`neodesk-comp`) + `XWayland`, silent login greeter (`greetd` + `neodesk-comp --greeter --quiet`), 5 theme-matched Plymouth boot/shutdown animations, Windows app &amp; Game Mode subsystem (`wine`, `umu-launcher`, `innoextract`, `scx-scheds`, `gamescope`, `mangohud`, `ntsync`, `qt6-wayland`, `binfmt_misc`), Win11 + NeoDesk Fluent icons, hardware daemons, and resident services are installed and enabled automatically:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/install.sh | bash
@@ -264,7 +277,8 @@ just quality        # Format, lint, strict types, unit/integration/UI tests, sec
 just test-red       # Defect-injection red drills across acceptance criteria
 just package        # Build & verify the Arch package in a clean container
 just repo           # Build the signed [neodesk] Pacman repository (SHA-512 + ML-DSA-87)
-just iso            # Build a bootable silent UEFI + Legacy BIOS NeoDesk OS ISO
+just iso-online     # Build the <2.0 GiB Direct Online Live ISO (UEFI + Legacy BIOS)
+just iso            # Build the Full Offline NeoDesk OS ISO (UEFI + Legacy BIOS)
 ```
 
 All tests run inside an isolated PID namespace (`packaging/test-scope.sh`) with a private `HOME`, private headless `neodesk-comp` compositor, and private D-Bus so tests never touch your active desktop session. Contributor &amp; agent rules live in [AGENTS.md](AGENTS.md).
