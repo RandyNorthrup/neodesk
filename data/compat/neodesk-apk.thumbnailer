@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=neodesk-compat
+Exec=neodesk-compat --thumbnail-apk %i %o %s
+MimeType=application/vnd.android.package-archive;application/x-xapk;application/x-apkm;application/x-apks;

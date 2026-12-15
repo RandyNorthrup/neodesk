@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.android.package-archive">
+    <comment>Application Package</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.apk"/>
+  </mime-type>
+  <mime-type type="application/x-xapk">
+    <comment>Application Split Package</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.xapk"/>
+  </mime-type>
+  <mime-type type="application/x-apkm">
+    <comment>Application Split Package</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.apkm"/>
+  </mime-type>
+  <mime-type type="application/x-apks">
+    <comment>Application Split Package</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.apks"/>
+  </mime-type>
+</mime-info>

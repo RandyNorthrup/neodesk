@@ -17,6 +17,7 @@
 //!   community catalog compatible) plus verified built-in 1-click PC storefront scripts.
 //! - [`recipes`]: Zero-VM, zero-Windows-license Automatic App Optimization Profiles & PC Game Storefronts.
 
+pub mod android;
 pub mod games;
 pub mod installer_script;
 pub mod lnk;

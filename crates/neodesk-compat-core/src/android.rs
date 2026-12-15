@@ -1,0 +1,871 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Pure-Rust Android package (`.apk`, `.xapk`, `.apkm`, `.apks`) inspector, Binary XML (`AXML`) manifest parser,
+//! icon extractor, CPU ARM-translator selector, and zero-Android-branding `.desktop` launcher generator (`H46`).
+//!
+//! Zero external `aapt` dependency and zero `unsafe` code: reads ZIP central directories directly in pure Rust,
+//! decodes Android Binary XML (`RES_XML_TYPE = 0x0003`) string pools (UTF-8 and UTF-16LE) and attributes, extracts
+//! highest-resolution icons for File Explorer thumbnails and launchers, and selects `libhoudini` (Intel) or
+//! `libndk` (AMD) automatically.
+
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+const ZIP_EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
+const ZIP_CD_SIG: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
+const ZIP_LFH_SIG: [u8; 4] = [0x50, 0x4b, 0x03, 0x04];
+
+const RES_STRING_POOL_TYPE: u16 = 0x0001;
+const RES_XML_TYPE: u16 = 0x0003;
+const RES_XML_RESOURCE_MAP_TYPE: u16 = 0x0180;
+const RES_XML_START_ELEMENT_TYPE: u16 = 0x0102;
+const STRING_POOL_UTF8_FLAG: u32 = 1 << 8;
+const TYPE_STRING: u8 = 0x03;
+const TYPE_INT_DEC: u8 = 0x10;
+const TYPE_INT_HEX: u8 = 0x11;
+
+// Standard Android framework attribute resource IDs (`android.R.attr`).
+const ATTR_LABEL: u32 = 0x0101_0001;
+const ATTR_ICON: u32 = 0x0101_0002;
+const ATTR_MIN_SDK: u32 = 0x0101_020c;
+const ATTR_VERSION_CODE: u32 = 0x0101_021b;
+const ATTR_VERSION_NAME: u32 = 0x0101_021c;
+const ATTR_TARGET_SDK: u32 = 0x0101_0270;
+
+/// Supported Android installer package formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AndroidPackageKind {
+    /// Standard single APK archive.
+    Apk,
+    /// `APKPure` split bundle (`manifest.json` + multiple `.apk` splits + optional `Android/obb/`).
+    Xapk,
+    /// `APKMirror` split bundle (`info.json` + `base.apk` + config splits).
+    Apkm,
+    /// `SAI` / `bundletool` split APK archive (`base.apk` + config splits).
+    Apks,
+}
+
+impl AndroidPackageKind {
+    /// Detect package kind from file extension (case-insensitive).
+    #[must_use]
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?;
+        if ext.eq_ignore_ascii_case("apk") {
+            Some(Self::Apk)
+        } else if ext.eq_ignore_ascii_case("xapk") {
+            Some(Self::Xapk)
+        } else if ext.eq_ignore_ascii_case("apkm") {
+            Some(Self::Apkm)
+        } else if ext.eq_ignore_ascii_case("apks") {
+            Some(Self::Apks)
+        } else {
+            None
+        }
+    }
+}
+
+/// Native library ABI architectures found inside an Android package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AndroidAbi {
+    /// 64-bit ARM (`arm64-v8a`).
+    Arm64V8a,
+    /// 32-bit ARM (`armeabi-v7a` / `armeabi`).
+    ArmeabiV7a,
+    /// 64-bit x86 (`x86_64`).
+    X86_64,
+    /// 32-bit x86 (`x86`).
+    X86,
+}
+
+/// Optimal ARM-to-x86 binary translation backend for the host CPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArmTranslator {
+    /// Intel CPUs — official Intel Houdini binary translator.
+    Libhoudini,
+    /// AMD CPUs — Google `libndk_translation` (smooth performance on Ryzen/EPYC).
+    Libndk,
+    /// Native ARM64 host — zero binary translation required.
+    NativeArm,
+}
+
+impl ArmTranslator {
+    /// Subcommand argument passed to `neodesk-helper android-install-arm`.
+    #[must_use]
+    pub const fn helper_arg(self) -> Option<&'static str> {
+        match self {
+            Self::Libhoudini => Some("libhoudini"),
+            Self::Libndk => Some("libndk"),
+            Self::NativeArm => None,
+        }
+    }
+}
+
+/// Metadata extracted from an `.apk`, `.xapk`, `.apkm`, or `.apks` package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AndroidPackageInfo {
+    /// Source archive path.
+    pub path: PathBuf,
+    /// Package format (`.apk`, `.xapk`, `.apkm`, `.apks`).
+    pub kind: AndroidPackageKind,
+    /// Android package ID (e.g. `org.videolan.vlc`).
+    pub package_name: String,
+    /// Human-readable application display name.
+    pub app_name: String,
+    /// Version string if present (e.g. `3.5.4`).
+    pub version_name: Option<String>,
+    /// Numeric version code if present.
+    pub version_code: Option<u64>,
+    /// Minimum Android API level.
+    pub min_sdk: Option<u32>,
+    /// Target Android API level.
+    pub target_sdk: Option<u32>,
+    /// Native ABI architectures bundled inside `lib/`.
+    pub abis: Vec<AndroidAbi>,
+    /// True when the package ships ARM native code with no `x86/x86_64` native code.
+    pub needs_arm_translation: bool,
+    /// Inner `.apk` entries for split bundles (`.xapk`, `.apkm`, `.apks`).
+    pub split_apks: Vec<String>,
+    /// Bundled OBB expansion file entries (`Android/obb/...`).
+    pub obb_files: Vec<String>,
+    /// Best PNG/WebP icon entry inside this archive (if directly available).
+    pub icon_entry: Option<String>,
+}
+
+/// Parsed fields from an Android Binary XML (`AndroidManifest.xml`) file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AxmlManifest {
+    /// `manifest/@package`.
+    pub package_name: Option<String>,
+    /// `manifest/@android:versionName`.
+    pub version_name: Option<String>,
+    /// `manifest/@android:versionCode`.
+    pub version_code: Option<u64>,
+    /// `uses-sdk/@android:minSdkVersion`.
+    pub min_sdk: Option<u32>,
+    /// `uses-sdk/@android:targetSdkVersion`.
+    pub target_sdk: Option<u32>,
+    /// `application/@android:label` when stored inline as a string (not an `@string/...` resource reference).
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct ZipEntry {
+    name: String,
+    compression_method: u16,
+    compressed_size: u64,
+    local_header_offset: u64,
+}
+
+/// Return `true` if `path` has a supported Android package extension (`.apk`, `.xapk`, `.apkm`, `.apks`).
+#[must_use]
+pub fn is_android_package(path: &Path) -> bool {
+    AndroidPackageKind::from_path(path).is_some()
+}
+
+/// Validate an Android package ID (`com.example.app`) strictly for safe filesystem & CLI use.
+#[must_use]
+pub fn is_valid_package_name(pkg: &str) -> bool {
+    if pkg.is_empty() || pkg.len() > 200 || !pkg.contains('.') {
+        return false;
+    }
+    pkg.split('.').all(|seg| {
+        !seg.is_empty()
+            && seg.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+}
+
+/// Detect the ideal ARM translator from CPU architecture and `/proc/cpuinfo` vendor text.
+#[must_use]
+pub fn detect_arm_translator_from_cpuinfo(arch: &str, cpuinfo: &str) -> ArmTranslator {
+    if arch == "aarch64" || arch == "arm" {
+        return ArmTranslator::NativeArm;
+    }
+    for line in cpuinfo.lines() {
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("vendor_id")
+        {
+            let vendor = v.trim();
+            if vendor.eq_ignore_ascii_case("AuthenticAMD") {
+                return ArmTranslator::Libndk;
+            }
+            if vendor.eq_ignore_ascii_case("GenuineIntel") {
+                return ArmTranslator::Libhoudini;
+            }
+        }
+    }
+    ArmTranslator::Libndk
+}
+
+/// Detect the ideal ARM translator for the current live machine.
+#[must_use]
+pub fn detect_host_arm_translator() -> ArmTranslator {
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    detect_arm_translator_from_cpuinfo(std::env::consts::ARCH, &cpuinfo)
+}
+
+fn read_u16_le(bytes: &[u8], off: usize) -> Option<u16> {
+    let slice = bytes.get(off..off + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_le(bytes: &[u8], off: usize) -> Option<u32> {
+    let slice = bytes.get(off..off + 4)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn list_zip_entries(path: &Path) -> io::Result<Vec<ZipEntry>> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if len < 22 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "file too small to be a ZIP archive"));
+    }
+    let tail_len = len.min(65_557);
+    let tail_start = len - tail_len;
+    file.seek(SeekFrom::Start(tail_start))?;
+    let mut tail = vec![0_u8; usize::try_from(tail_len).unwrap_or(65_557)];
+    file.read_exact(&mut tail)?;
+
+    let eocd_rel = (0..=tail.len().saturating_sub(22))
+        .rev()
+        .find(|&i| tail.get(i..i + 4) == Some(&ZIP_EOCD_SIG))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing ZIP end-of-central-directory"))?;
+
+    let cd_size = u64::from(read_u32_le(&tail, eocd_rel + 12).unwrap_or(0));
+    let cd_offset = u64::from(read_u32_le(&tail, eocd_rel + 16).unwrap_or(0));
+    if cd_offset.saturating_add(cd_size) > len || cd_size > 32 * 1024 * 1024 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid ZIP central directory bounds"));
+    }
+
+    file.seek(SeekFrom::Start(cd_offset))?;
+    let mut cd = vec![0_u8; usize::try_from(cd_size).unwrap_or(0)];
+    file.read_exact(&mut cd)?;
+
+    let mut entries = Vec::new();
+    let mut pos = 0_usize;
+    while pos + 46 <= cd.len() {
+        if cd.get(pos..pos + 4) != Some(&ZIP_CD_SIG) {
+            break;
+        }
+        let method = read_u16_le(&cd, pos + 10).unwrap_or(0);
+        let comp_size = u64::from(read_u32_le(&cd, pos + 20).unwrap_or(0));
+        let name_len = usize::from(read_u16_le(&cd, pos + 28).unwrap_or(0));
+        let extra_len = usize::from(read_u16_le(&cd, pos + 30).unwrap_or(0));
+        let comment_len = usize::from(read_u16_le(&cd, pos + 32).unwrap_or(0));
+        let local_off = u64::from(read_u32_le(&cd, pos + 42).unwrap_or(0));
+        let name_start = pos + 46;
+        let Some(name_bytes) = cd.get(name_start..name_start + name_len) else { break };
+        let name = String::from_utf8_lossy(name_bytes).into_owned();
+        entries.push(ZipEntry {
+            name,
+            compression_method: method,
+            compressed_size: comp_size,
+            local_header_offset: local_off,
+        });
+        pos = name_start + name_len + extra_len + comment_len;
+    }
+    Ok(entries)
+}
+
+fn read_zip_entry_bytes(archive: &Path, entry: &ZipEntry, max_bytes: usize) -> Option<Vec<u8>> {
+    // Fast pure-Rust direct read for Stored (method 0) entries.
+    if entry.compression_method == 0
+        && entry.compressed_size <= max_bytes as u64
+        && let Ok(mut file) = File::open(archive)
+        && file.seek(SeekFrom::Start(entry.local_header_offset)).is_ok()
+    {
+        let mut lfh = [0_u8; 30];
+        if file.read_exact(&mut lfh).is_ok() && lfh[0..4] == ZIP_LFH_SIG {
+            let name_len = u64::from(u16::from_le_bytes([lfh[26], lfh[27]]));
+            let extra_len = u64::from(u16::from_le_bytes([lfh[28], lfh[29]]));
+            let data_off = entry.local_header_offset + 30 + name_len + extra_len;
+            if file.seek(SeekFrom::Start(data_off)).is_ok() {
+                let mut buf = vec![0_u8; usize::try_from(entry.compressed_size).ok()?];
+                if file.read_exact(&mut buf).is_ok() {
+                    return Some(buf);
+                }
+            }
+        }
+    }
+    // Deflate/other compression: extract cleanly via system libarchive `bsdtar` (zero shell, sandbox-safe).
+    let out = Command::new("/usr/bin/bsdtar").args(["-xOf"]).arg(archive).arg("--").arg(&entry.name).output().ok()?;
+    if out.status.success() && !out.stdout.is_empty() && out.stdout.len() <= max_bytes {
+        Some(out.stdout)
+    } else {
+        None
+    }
+}
+
+/// Parse an Android Binary XML (`AXML`, `AndroidManifest.xml`) byte buffer in pure Rust.
+#[must_use]
+#[allow(clippy::too_many_lines)] // binary chunk walker for string pool, resource map, and start elements
+pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
+    let mut manifest = AxmlManifest::default();
+    if bytes.len() < 8 || read_u16_le(bytes, 0) != Some(RES_XML_TYPE) {
+        return manifest;
+    }
+    let header_size = usize::from(read_u16_le(bytes, 2).unwrap_or(8));
+    let mut pos = header_size;
+    let mut strings: Vec<String> = Vec::new();
+    let mut res_ids: Vec<u32> = Vec::new();
+
+    while pos + 8 <= bytes.len() {
+        let chunk_type = read_u16_le(bytes, pos).unwrap_or(0);
+        let chunk_header_size = usize::from(read_u16_le(bytes, pos + 2).unwrap_or(0));
+        let chunk_size = usize::try_from(read_u32_le(bytes, pos + 4).unwrap_or(0)).unwrap_or(0);
+        if chunk_size < 8 || pos.saturating_add(chunk_size) > bytes.len() {
+            break;
+        }
+        let chunk = &bytes[pos..pos + chunk_size];
+
+        match chunk_type {
+            RES_STRING_POOL_TYPE => {
+                strings = parse_string_pool(chunk);
+            }
+            RES_XML_RESOURCE_MAP_TYPE => {
+                let mut off = chunk_header_size;
+                while off + 4 <= chunk.len() {
+                    if let Some(id) = read_u32_le(chunk, off) {
+                        res_ids.push(id);
+                    }
+                    off += 4;
+                }
+            }
+            RES_XML_START_ELEMENT_TYPE if chunk.len() >= 36 => {
+                // Header (16 bytes) + ext: ns(4), name(4), attrStart(2), attrSize(2), attrCount(2), ...
+                let elem_name_idx = usize::try_from(read_u32_le(chunk, 20).unwrap_or(u32::MAX)).unwrap_or(usize::MAX);
+                let attr_start = usize::from(read_u16_le(chunk, 24).unwrap_or(20));
+                let attr_size = usize::from(read_u16_le(chunk, 26).unwrap_or(20));
+                let attr_count = usize::from(read_u16_le(chunk, 28).unwrap_or(0));
+                let elem_name = strings.get(elem_name_idx).map(String::as_str).unwrap_or_default();
+                let base = 16 + attr_start;
+
+                for i in 0..attr_count {
+                    let aoff = base + i * attr_size;
+                    if aoff + 20 > chunk.len() {
+                        break;
+                    }
+                    let name_idx =
+                        usize::try_from(read_u32_le(chunk, aoff + 4).unwrap_or(u32::MAX)).unwrap_or(usize::MAX);
+                    let raw_val_idx = read_u32_le(chunk, aoff + 8).unwrap_or(u32::MAX);
+                    let val_type = chunk[aoff + 15];
+                    let val_data = read_u32_le(chunk, aoff + 16).unwrap_or(0);
+
+                    let attr_name = strings.get(name_idx).map(String::as_str).unwrap_or_default();
+                    let attr_res_id = res_ids.get(name_idx).copied().unwrap_or(0);
+                    let str_val = || -> Option<String> {
+                        if raw_val_idx != u32::MAX
+                            && let Some(s) = strings.get(usize::try_from(raw_val_idx).ok()?)
+                        {
+                            return Some(s.clone());
+                        }
+                        if val_type == TYPE_STRING {
+                            return strings.get(usize::try_from(val_data).ok()?).cloned();
+                        }
+                        None
+                    };
+                    let int_val =
+                        || -> Option<u32> { matches!(val_type, TYPE_INT_DEC | TYPE_INT_HEX).then_some(val_data) };
+
+                    match elem_name {
+                        "manifest" => {
+                            if attr_name == "package" {
+                                manifest.package_name = str_val();
+                            } else if attr_res_id == ATTR_VERSION_NAME || attr_name == "versionName" {
+                                manifest.version_name = str_val();
+                            } else if attr_res_id == ATTR_VERSION_CODE || attr_name == "versionCode" {
+                                manifest.version_code = int_val().map(u64::from);
+                            }
+                        }
+                        "uses-sdk" => {
+                            if attr_res_id == ATTR_MIN_SDK || attr_name == "minSdkVersion" {
+                                manifest.min_sdk = int_val();
+                            } else if attr_res_id == ATTR_TARGET_SDK || attr_name == "targetSdkVersion" {
+                                manifest.target_sdk = int_val();
+                            }
+                        }
+                        "application" => {
+                            if (attr_res_id == ATTR_LABEL || attr_name == "label")
+                                && let Some(lbl) = str_val()
+                                && !lbl.trim().is_empty()
+                            {
+                                manifest.label = Some(lbl);
+                            }
+                            let _ = ATTR_ICON; // icon resolved directly from highest-res mipmap/drawable PNGs
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        pos = pos.saturating_add(chunk_size);
+    }
+
+    manifest
+}
+
+fn parse_string_pool(chunk: &[u8]) -> Vec<String> {
+    if chunk.len() < 28 {
+        return Vec::new();
+    }
+    let string_count = usize::try_from(read_u32_le(chunk, 8).unwrap_or(0)).unwrap_or(0);
+    let flags = read_u32_le(chunk, 16).unwrap_or(0);
+    let strings_start = usize::try_from(read_u32_le(chunk, 20).unwrap_or(0)).unwrap_or(0);
+    let is_utf8 = (flags & STRING_POOL_UTF8_FLAG) != 0;
+
+    let mut out = Vec::with_capacity(string_count.min(4096));
+    for i in 0..string_count {
+        let off_pos = 28 + i * 4;
+        let Some(rel) = read_u32_le(chunk, off_pos) else { break };
+        let start = strings_start.saturating_add(usize::try_from(rel).unwrap_or(usize::MAX));
+        if start >= chunk.len() {
+            out.push(String::new());
+            continue;
+        }
+        let s = if is_utf8 { decode_axml_utf8(chunk, start) } else { decode_axml_utf16(chunk, start) };
+        out.push(s.unwrap_or_default());
+    }
+    out
+}
+
+fn decode_axml_utf8(chunk: &[u8], mut pos: usize) -> Option<String> {
+    // UTF-16 length (1 or 2 bytes) followed by UTF-8 byte length (1 or 2 bytes).
+    let b0 = *chunk.get(pos)?;
+    pos += if (b0 & 0x80) != 0 { 2 } else { 1 };
+    let l0 = *chunk.get(pos)?;
+    let byte_len = if (l0 & 0x80) != 0 {
+        let l1 = *chunk.get(pos + 1)?;
+        pos += 2;
+        ((usize::from(l0 & 0x7f)) << 8) | usize::from(l1)
+    } else {
+        pos += 1;
+        usize::from(l0)
+    };
+    let slice = chunk.get(pos..pos + byte_len)?;
+    Some(String::from_utf8_lossy(slice).into_owned())
+}
+
+fn decode_axml_utf16(chunk: &[u8], mut pos: usize) -> Option<String> {
+    let first = read_u16_le(chunk, pos)?;
+    let char_len = if (first & 0x8000) != 0 {
+        let second = read_u16_le(chunk, pos + 2)?;
+        pos += 4;
+        ((usize::from(first & 0x7fff)) << 16) | usize::from(second)
+    } else {
+        pos += 2;
+        usize::from(first)
+    };
+    let mut units = Vec::with_capacity(char_len.min(1024));
+    for _ in 0..char_len {
+        units.push(read_u16_le(chunk, pos)?);
+        pos += 2;
+    }
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn scan_abis_from_names<'a>(names: impl IntoIterator<Item = &'a str>, set: &mut BTreeSet<AndroidAbi>) {
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        if lower.starts_with("lib/arm64-v8a/") || lower.contains("arm64_v8a") || lower.contains("arm64-v8a") {
+            set.insert(AndroidAbi::Arm64V8a);
+        } else if lower.starts_with("lib/armeabi-v7a/")
+            || lower.starts_with("lib/armeabi/")
+            || lower.contains("armeabi_v7a")
+            || lower.contains("armeabi-v7a")
+        {
+            set.insert(AndroidAbi::ArmeabiV7a);
+        } else if lower.starts_with("lib/x86_64/") || lower.contains("x86_64") {
+            set.insert(AndroidAbi::X86_64);
+        } else if lower.starts_with("lib/x86/") || lower.contains("config.x86.apk") {
+            set.insert(AndroidAbi::X86);
+        }
+    }
+}
+
+fn score_icon_entry(name: &str) -> Option<u32> {
+    let lower = name.to_ascii_lowercase();
+    if lower == "icon.png" {
+        return Some(1000);
+    }
+    let ext_is_png = Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    let ext_is_webp = Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("webp"));
+    if !(ext_is_png || ext_is_webp) {
+        return None;
+    }
+    if lower.contains("_background")
+        || lower.contains("_foreground")
+        || lower.contains("_monochrome")
+        || lower.contains(".9.png")
+    {
+        return None;
+    }
+    let is_launcher = lower.contains("ic_launcher") || lower.contains("app_icon") || lower.contains("launcher_icon");
+    if !is_launcher {
+        return None;
+    }
+    let mut score = if lower.contains("ic_launcher_round") { 520 } else { 500 };
+    if lower.contains("xxxhdpi") {
+        score += 400;
+    } else if lower.contains("xxhdpi") {
+        score += 320;
+    } else if lower.contains("xhdpi") {
+        score += 240;
+    } else if lower.contains("hdpi") {
+        score += 160;
+    } else if lower.contains("mdpi") {
+        score += 80;
+    }
+    if ext_is_png {
+        score += 20;
+    }
+    Some(score)
+}
+
+fn pick_best_icon_entry(entries: &[ZipEntry]) -> Option<String> {
+    entries
+        .iter()
+        .filter_map(|e| score_icon_entry(&e.name).map(|s| (s, &e.name)))
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, n)| n.clone())
+}
+
+fn humanize_app_name(package_name: &str, path: &Path) -> String {
+    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+        let cleaned = stem
+            .replace(['_', '.', '-'], " ")
+            .split_whitespace()
+            .take_while(|w| {
+                !w.starts_with(|c: char| c.is_ascii_digit())
+                    && !matches!(
+                        w.to_ascii_lowercase().as_str(),
+                        "arm64" | "v8a" | "armeabi" | "v7a" | "universal" | "x86" | "x86_64" | "release"
+                    )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        if cleaned.len() >= 2 {
+            return cleaned;
+        }
+    }
+    package_name.rsplit('.').next().map_or_else(
+        || "Android App".to_owned(),
+        |s| {
+            let mut chars = s.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                None => "Android App".to_owned(),
+            }
+        },
+    )
+}
+
+/// Inspect an `.apk`, `.xapk`, `.apkm`, or `.apks` file in pure Rust without requiring external `aapt`.
+///
+/// # Errors
+/// Returns an error if the file is not a valid Android package archive.
+pub fn inspect_package(path: &Path) -> Result<AndroidPackageInfo, String> {
+    let kind = AndroidPackageKind::from_path(path)
+        .ok_or_else(|| format!("{} is not a supported .apk/.xapk/.apkm/.apks package", path.display()))?;
+    let entries = list_zip_entries(path).map_err(|err| format!("Cannot read {}: {err}", path.display()))?;
+
+    let mut abis = BTreeSet::new();
+    scan_abis_from_names(entries.iter().map(|e| e.name.as_str()), &mut abis);
+
+    let mut split_apks: Vec<String> =
+        entries.iter().map(|e| e.name.clone()).filter(|n| n.to_ascii_lowercase().ends_with(".apk")).collect();
+    split_apks.sort();
+
+    let mut obb_files: Vec<String> =
+        entries.iter().map(|e| e.name.clone()).filter(|n| n.to_ascii_lowercase().ends_with(".obb")).collect();
+    obb_files.sort();
+
+    let mut package_name = None;
+    let mut app_name = None;
+    let mut version_name = None;
+    let mut version_code = None;
+    let mut min_sdk = None;
+    let mut target_sdk = None;
+    let icon_entry = pick_best_icon_entry(&entries);
+
+    // 1. Standard APK: parse AndroidManifest.xml directly via pure-Rust AXML parser.
+    if let Some(manifest_entry) = entries.iter().find(|e| e.name == "AndroidManifest.xml")
+        && let Some(raw) = read_zip_entry_bytes(path, manifest_entry, 4 * 1024 * 1024)
+    {
+        let axml = parse_axml(&raw);
+        package_name = axml.package_name;
+        app_name = axml.label;
+        version_name = axml.version_name;
+        version_code = axml.version_code;
+        min_sdk = axml.min_sdk;
+        target_sdk = axml.target_sdk;
+    }
+
+    // 2. XAPK (`manifest.json`) or APKM (`info.json`): parse bundle JSON metadata cleanly.
+    for json_name in ["manifest.json", "info.json"] {
+        if let Some(entry) = entries.iter().find(|e| e.name.eq_ignore_ascii_case(json_name))
+            && let Some(raw) = read_zip_entry_bytes(path, entry, 2 * 1024 * 1024)
+            && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&raw)
+        {
+            if package_name.is_none() {
+                package_name = val
+                    .get("package_name")
+                    .or_else(|| val.get("pname"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+            }
+            if app_name.is_none() {
+                app_name = val
+                    .get("name")
+                    .or_else(|| val.get("app_name"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+            }
+            if version_name.is_none() {
+                version_name = val
+                    .get("version_name")
+                    .or_else(|| val.get("release_version"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+            }
+            if version_code.is_none() {
+                version_code = val
+                    .get("version_code")
+                    .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok())));
+            }
+            if min_sdk.is_none() {
+                min_sdk = val.get("min_sdk_version").and_then(|v| {
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<u32>().ok()))
+                });
+            }
+            if target_sdk.is_none() {
+                target_sdk = val.get("target_sdk_version").and_then(|v| {
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<u32>().ok()))
+                });
+            }
+        }
+    }
+
+    let pkg = package_name.unwrap_or_else(|| {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("app");
+        let clean: String = stem.chars().filter(char::is_ascii_alphanumeric).collect();
+        format!("local.neodesk.{}", clean.to_ascii_lowercase())
+    });
+    let final_name = app_name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| humanize_app_name(&pkg, path));
+    let abi_vec: Vec<AndroidAbi> = abis.into_iter().collect();
+    let has_arm = abi_vec.iter().any(|a| matches!(a, AndroidAbi::Arm64V8a | AndroidAbi::ArmeabiV7a));
+    let has_x86 = abi_vec.iter().any(|a| matches!(a, AndroidAbi::X86_64 | AndroidAbi::X86));
+
+    Ok(AndroidPackageInfo {
+        path: path.to_path_buf(),
+        kind,
+        package_name: pkg,
+        app_name: final_name,
+        version_name,
+        version_code,
+        min_sdk,
+        target_sdk,
+        abis: abi_vec,
+        needs_arm_translation: has_arm && !has_x86,
+        split_apks,
+        obb_files,
+        icon_entry,
+    })
+}
+
+/// Extract the highest-resolution app icon from an `.apk`/`.xapk`/`.apkm`/`.apks` into `out_path`.
+///
+/// # Errors
+/// Returns an error if no raster icon is present inside the archive.
+pub fn extract_package_icon(package_path: &Path, out_path: &Path) -> Result<(), String> {
+    let entries =
+        list_zip_entries(package_path).map_err(|err| format!("Cannot read {}: {err}", package_path.display()))?;
+    if let Some(icon_name) = pick_best_icon_entry(&entries)
+        && let Some(entry) = entries.iter().find(|e| e.name == icon_name)
+        && let Some(bytes) = read_zip_entry_bytes(package_path, entry, 8 * 1024 * 1024)
+    {
+        if let Some(parent) = out_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::write(out_path, bytes).map_err(|err| format!("Cannot write icon {}: {err}", out_path.display()))?;
+        return Ok(());
+    }
+    Err(format!("No raster app icon found in {}", package_path.display()))
+}
+
+/// Render a 100% native NeoDesk `.desktop` launcher for an installed Android app with ZERO Waydroid/Android branding.
+#[must_use]
+pub fn render_native_desktop_entry(app_name: &str, package_name: &str, icon_path: Option<&Path>) -> String {
+    let safe_name = app_name.replace(['\r', '\n'], " ").trim().to_owned();
+    let icon = icon_path.map_or_else(|| "application-x-executable".to_owned(), |p| p.to_string_lossy().into_owned());
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={safe_name}\n\
+         Comment={safe_name}\n\
+         Exec=neodesk-compat --launch-android {package_name}\n\
+         Icon={icon}\n\
+         Terminal=false\n\
+         Categories=Application;\n\
+         StartupWMClass=waydroid.{package_name}\n\
+         X-NeoDesk-Compat-Platform=android\n\
+         X-NeoDesk-Compat-Package={package_name}\n"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a minimal valid UTF-8 AXML binary blob containing `<manifest package=... versionName=... versionCode=...>`
+    /// and `<uses-sdk minSdkVersion=... targetSdkVersion=...>`, `<application label=...>`.
+    fn synthetic_axml() -> Vec<u8> {
+        let strings = [
+            "package",
+            "versionName",
+            "versionCode",
+            "minSdkVersion",
+            "targetSdkVersion",
+            "label",
+            "manifest",
+            "uses-sdk",
+            "application",
+            "com.neodesk.demo",
+            "2.4.1",
+            "Demo App",
+        ];
+        // Build UTF-8 string pool chunk.
+        let mut pool_data = Vec::new();
+        let mut offsets = Vec::new();
+        for s in strings {
+            offsets.push(u32::try_from(pool_data.len()).unwrap());
+            let b = s.as_bytes();
+            pool_data.push(u8::try_from(b.len()).unwrap());
+            pool_data.push(u8::try_from(b.len()).unwrap());
+            pool_data.extend_from_slice(b);
+            pool_data.push(0);
+        }
+        while !pool_data.len().is_multiple_of(4) {
+            pool_data.push(0);
+        }
+        let strings_start = 28 + offsets.len() * 4;
+        let pool_size = strings_start + pool_data.len();
+        let mut pool = Vec::new();
+        pool.extend_from_slice(&RES_STRING_POOL_TYPE.to_le_bytes());
+        pool.extend_from_slice(&28_u16.to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(pool_size).unwrap().to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(strings.len()).unwrap().to_le_bytes());
+        pool.extend_from_slice(&0_u32.to_le_bytes()); // styleCount
+        pool.extend_from_slice(&STRING_POOL_UTF8_FLAG.to_le_bytes());
+        pool.extend_from_slice(&u32::try_from(strings_start).unwrap().to_le_bytes());
+        pool.extend_from_slice(&0_u32.to_le_bytes()); // stylesStart
+        for o in offsets {
+            pool.extend_from_slice(&o.to_le_bytes());
+        }
+        pool.extend_from_slice(&pool_data);
+
+        // Resource map chunk matching indices 0..6.
+        let res_ids = [0_u32, ATTR_VERSION_NAME, ATTR_VERSION_CODE, ATTR_MIN_SDK, ATTR_TARGET_SDK, ATTR_LABEL];
+        let mut rmap = Vec::new();
+        rmap.extend_from_slice(&RES_XML_RESOURCE_MAP_TYPE.to_le_bytes());
+        rmap.extend_from_slice(&8_u16.to_le_bytes());
+        rmap.extend_from_slice(&u32::try_from(8 + res_ids.len() * 4).unwrap().to_le_bytes());
+        for id in res_ids {
+            rmap.extend_from_slice(&id.to_le_bytes());
+        }
+
+        let make_start_elem = |name_idx: u32, attrs: &[(u32, u32, u8, u32)]| -> Vec<u8> {
+            let chunk_size = 36 + attrs.len() * 20;
+            let mut c = Vec::new();
+            c.extend_from_slice(&RES_XML_START_ELEMENT_TYPE.to_le_bytes());
+            c.extend_from_slice(&16_u16.to_le_bytes());
+            c.extend_from_slice(&u32::try_from(chunk_size).unwrap().to_le_bytes());
+            c.extend_from_slice(&1_u32.to_le_bytes()); // line
+            c.extend_from_slice(&u32::MAX.to_le_bytes()); // comment
+            c.extend_from_slice(&u32::MAX.to_le_bytes()); // ns
+            c.extend_from_slice(&name_idx.to_le_bytes());
+            c.extend_from_slice(&20_u16.to_le_bytes()); // attrStart
+            c.extend_from_slice(&20_u16.to_le_bytes()); // attrSize
+            c.extend_from_slice(&u16::try_from(attrs.len()).unwrap().to_le_bytes());
+            c.extend_from_slice(&0_u16.to_le_bytes());
+            c.extend_from_slice(&0_u16.to_le_bytes());
+            c.extend_from_slice(&0_u16.to_le_bytes());
+            for &(aname, raw, vtype, vdata) in attrs {
+                c.extend_from_slice(&u32::MAX.to_le_bytes());
+                c.extend_from_slice(&aname.to_le_bytes());
+                c.extend_from_slice(&raw.to_le_bytes());
+                c.extend_from_slice(&8_u16.to_le_bytes());
+                c.push(0);
+                c.push(vtype);
+                c.extend_from_slice(&vdata.to_le_bytes());
+            }
+            c
+        };
+
+        let e1 =
+            make_start_elem(6, &[(0, 9, TYPE_STRING, 9), (1, 10, TYPE_STRING, 10), (2, u32::MAX, TYPE_INT_DEC, 42)]);
+        let e2 = make_start_elem(7, &[(3, u32::MAX, TYPE_INT_DEC, 26), (4, u32::MAX, TYPE_INT_DEC, 34)]);
+        let e3 = make_start_elem(8, &[(5, 11, TYPE_STRING, 11)]);
+
+        let total_size = 8 + pool.len() + rmap.len() + e1.len() + e2.len() + e3.len();
+        let mut out = Vec::with_capacity(total_size);
+        out.extend_from_slice(&RES_XML_TYPE.to_le_bytes());
+        out.extend_from_slice(&8_u16.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(total_size).unwrap().to_le_bytes());
+        out.extend_from_slice(&pool);
+        out.extend_from_slice(&rmap);
+        out.extend_from_slice(&e1);
+        out.extend_from_slice(&e2);
+        out.extend_from_slice(&e3);
+        out
+    }
+
+    #[test]
+    fn parses_axml_manifest_fields_cleanly() {
+        let parsed = parse_axml(&synthetic_axml());
+        assert_eq!(parsed.package_name.as_deref(), Some("com.neodesk.demo"));
+        assert_eq!(parsed.version_name.as_deref(), Some("2.4.1"));
+        assert_eq!(parsed.version_code, Some(42));
+        assert_eq!(parsed.min_sdk, Some(26));
+        assert_eq!(parsed.target_sdk, Some(34));
+        assert_eq!(parsed.label.as_deref(), Some("Demo App"));
+    }
+
+    #[test]
+    fn selects_correct_arm_translator_per_cpu_vendor() {
+        assert_eq!(
+            detect_arm_translator_from_cpuinfo("x86_64", "vendor_id\t: GenuineIntel\n"),
+            ArmTranslator::Libhoudini
+        );
+        assert_eq!(detect_arm_translator_from_cpuinfo("x86_64", "vendor_id\t: AuthenticAMD\n"), ArmTranslator::Libndk);
+        assert_eq!(detect_arm_translator_from_cpuinfo("aarch64", ""), ArmTranslator::NativeArm);
+    }
+
+    #[test]
+    fn validates_package_names_and_renders_zero_waydroid_branding_desktop_entry() {
+        assert!(is_valid_package_name("org.videolan.vlc"));
+        assert!(is_valid_package_name("com.supercell.clashroyale"));
+        assert!(!is_valid_package_name("../evil"));
+        assert!(!is_valid_package_name("singleword"));
+        assert!(!is_valid_package_name("com.bad;rm"));
+
+        let desktop = render_native_desktop_entry("Spotify", "com.spotify.music", Some(Path::new("/tmp/spotify.png")));
+        assert!(desktop.contains("Name=Spotify"));
+        assert!(desktop.contains("Exec=neodesk-compat --launch-android com.spotify.music"));
+        assert!(!desktop.contains("Waydroid"));
+        assert!(!desktop.contains("Android"));
+    }
+}

@@ -6,6 +6,7 @@
 //! Accepts a fixed set of actions and validates every argument before acting; no shell is ever used.
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
+mod android_ops;
 mod disk_ops;
 mod keyring_ops;
 mod maint_ops;
@@ -908,6 +909,26 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["os-autofix", check_id] => {
             maint_ops::os_autofix(check_id, env)?;
+            Ok(EXIT_OK)
+        }
+        ["android-init"] => {
+            android_ops::android_init(env)?;
+            Ok(EXIT_OK)
+        }
+        ["android-start"] => {
+            android_ops::android_start(env)?;
+            Ok(EXIT_OK)
+        }
+        ["android-install-arm", translator] => {
+            android_ops::android_install_arm(translator, env)?;
+            Ok(EXIT_OK)
+        }
+        ["android-install-splits", staging_dir] => {
+            android_ops::android_install_splits(staging_dir, env)?;
+            Ok(EXIT_OK)
+        }
+        ["android-fit-window", package_name, width, height] => {
+            android_ops::android_fit_window(package_name, width, height, env)?;
             Ok(EXIT_OK)
         }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),

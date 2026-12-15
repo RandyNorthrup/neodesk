@@ -264,6 +264,12 @@ fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         return;
     }
 
+    // 1b. Native Mobile/Android package (.apk/.xapk/.apkm/.apks) -> invisible 1-click install & launch!
+    if let Some(android_info) = info.android {
+        install_android_with_progress(app, dirs, android_info);
+        return;
+    }
+
     // 2. Honest advisory if a kernel-blocked anti-cheat is detected (e.g. Riot Vanguard)
     if let Some(ref ac) = info.anti_cheat
         && !ac.supported
@@ -283,6 +289,46 @@ fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         Ok(manifest) => launch_windows_with_progress(app, dirs, manifest),
         Err(err) => show_error_window(app, &format!("Could Not Start {}", info.suggested_name), &err),
     }
+}
+
+fn install_android_with_progress(
+    app: &gtk::Application,
+    dirs: XdgDirs,
+    pkg: neodesk_compat_core::android::AndroidPackageInfo,
+) {
+    let heading = format!("Installing {}", pkg.app_name);
+    let (window, status_label) = build_preparing_window(app, &heading, "Preparing native application…");
+    window.present();
+
+    let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent<String>>();
+    let source = pkg.path.clone();
+    std::thread::spawn(move || {
+        let res = crate::android::install_android_package(&dirs, &source, &|msg| {
+            let _ = tx.send(LaunchEvent::Progress(msg.to_owned()));
+        })
+        .map(|info| info.app_name);
+        let _ = tx.send(LaunchEvent::Done(res));
+    });
+
+    let app_clone = app.clone();
+    let app_name = pkg.app_name;
+    glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LaunchEvent::Progress(msg) => status_label.set_label(&msg),
+                LaunchEvent::Done(Ok(_)) => {
+                    window.close();
+                    return glib::ControlFlow::Break;
+                }
+                LaunchEvent::Done(Err(err)) => {
+                    window.close();
+                    show_error_window(&app_clone, &format!("Could Not Install {app_name}"), &err);
+                    return glib::ControlFlow::Break;
+                }
+            }
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 enum LaunchEvent<T> {

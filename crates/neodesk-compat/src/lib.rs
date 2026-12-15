@@ -9,6 +9,7 @@
 //! Slide-Out Menu Bar Tray (`org.neodesk.Bar.MenuBar` / `com.canonical.dbusmenu`), and [`window`]
 //! renders the full Apps, Games, Launchers, and Optional Console Firmware Hub.
 
+pub mod android;
 pub mod barmenu;
 pub mod hub;
 pub mod provision;

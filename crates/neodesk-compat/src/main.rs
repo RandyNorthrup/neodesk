@@ -100,6 +100,25 @@ fn main() -> ExitCode {
                 }
             }
         }
+        ["--thumbnail-apk" | "thumbnail-apk", input, output] => {
+            match neodesk_compat::android::extract_apk_thumbnail(Path::new(input), Path::new(output), None) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--thumbnail-apk" | "thumbnail-apk", input, output, size] => {
+            let max_size = size.parse::<i32>().ok().filter(|&s| s > 0);
+            match neodesk_compat::android::extract_apk_thumbnail(Path::new(input), Path::new(output), max_size) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         _ => {}
     }
 
@@ -178,6 +197,32 @@ fn main() -> ExitCode {
             }
         }
         ["--launch-headless", app_id] => match launch_installed_app(&dirs, app_id) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--launch-android", pkg] => match neodesk_compat::android::launch_android_app(pkg) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--install-android", file] => {
+            match neodesk_compat::android::install_android_package(&dirs, Path::new(file), &|msg| write_stdout(msg)) {
+                Ok(info) => {
+                    write_stdout(&format!("Installed and launched {} ({})", info.app_name, info.package_name));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--uninstall-android", pkg] => match neodesk_compat::android::uninstall_android_app(&dirs, pkg) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {
                 write_stderr(&format!("neodesk-compat: {err}"));

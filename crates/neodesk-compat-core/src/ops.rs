@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use neodesk_core::paths::{self, XdgDirs};
 
+use crate::android::{self, AndroidPackageInfo};
 use crate::games::{
     GameModeCapabilities, GameStore, InstalledGame, load_game_scan_folders, parse_heroic_installed_json,
     scan_all_steam_libraries, scan_bottles_dir, scan_lutris_games_dir, scan_prism_instances_dir, scan_rom_directory,
@@ -63,6 +64,8 @@ pub struct FileInspection {
     pub anti_cheat: Option<AntiCheatAdvisory>,
     /// Populated when the inspected file is a native Console ROM / disc image.
     pub rom: Option<RomInspection>,
+    /// Populated when the inspected file is a mobile/Android package (`.apk`, `.xapk`, `.apkm`, `.apks`).
+    pub android: Option<AndroidPackageInfo>,
 }
 
 /// Inspect a local Windows file (`.exe`, `.dll`, `.msi`, `.lnk`) or Console ROM safely without executing it.
@@ -108,6 +111,38 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             runtime_plan,
             anti_cheat: None,
             rom: None,
+            android: None,
+        });
+    }
+
+    // 1b. Android package (.apk / .xapk / .apkm / .apks)
+    if android::is_android_package(path) {
+        let pkg = android::inspect_package(path)?;
+        let suggested_name = pkg.app_name.clone();
+        let suggested_id = sanitize_app_id(&pkg.package_name);
+        return Ok(FileInspection {
+            source_path: path.to_path_buf(),
+            suggested_name,
+            suggested_id,
+            arch: None,
+            subsystem: Some(Subsystem::Gui),
+            icon: None,
+            link_target: None,
+            link_args: None,
+            link_working_dir: None,
+            recipe: None,
+            version: VersionInfo {
+                product_name: Some(pkg.app_name.clone()),
+                file_version: pkg.version_name.clone(),
+                ..VersionInfo::default()
+            },
+            binary_kind: None,
+            imported_dlls: Vec::new(),
+            is_dotnet: false,
+            runtime_plan: None,
+            anti_cheat: None,
+            rom: None,
+            android: Some(pkg),
         });
     }
 
@@ -139,6 +174,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             runtime_plan,
             anti_cheat,
             rom: None,
+            android: None,
         });
     }
 
@@ -180,6 +216,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             runtime_plan,
             anti_cheat: None,
             rom: None,
+            android: None,
         });
     }
 
@@ -205,6 +242,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             runtime_plan,
             anti_cheat: None,
             rom: None,
+            android: None,
         });
     }
 
@@ -228,6 +266,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             runtime_plan: None,
             anti_cheat: None,
             rom: Some(rom_info),
+            android: None,
         });
     }
 
@@ -432,6 +471,7 @@ pub fn inspection_to_json(info: &FileInspection) -> serde_json::Value {
         "runtime_plan": info.runtime_plan,
         "anti_cheat": info.anti_cheat,
         "rom": info.rom,
+        "android": info.android,
         "recipe": info.recipe,
     })
 }
