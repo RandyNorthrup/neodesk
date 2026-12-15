@@ -21,6 +21,7 @@ pub mod android;
 pub mod games;
 pub mod installer_script;
 pub mod lnk;
+pub mod office_c2r;
 pub mod ops;
 pub mod pe;
 pub mod prefix;

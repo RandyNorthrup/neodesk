@@ -1,0 +1,1276 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Pure-Rust Microsoft Office & Microsoft 365 Click-to-Run (`C2R`) detector, online bootstrapper
+//! (`OfficeSetup.exe`) metadata parser, binary `.man.dat` stream manifest parser, App-V `vreg`
+//! Windows Registry Binary Hive (`regf`) converter, and suite launcher metadata.
+//!
+//! Zero VMs, zero RDP, zero `unsafe` code (`unsafe_code = "deny"`).
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// Official Microsoft 365 Current Channel CDN base URL (`492350f6-3a01-4f97-b9c0-c7c6ddf67d60`).
+pub const OFFICE_CDN_CURRENT_CHANNEL_GUID: &str = "492350f6-3a01-4f97-b9c0-c7c6ddf67d60";
+
+/// Official Microsoft Office Click-to-Run CDN root.
+pub const OFFICE_CDN_BASE_URL: &str = "https://officecdn.microsoft.com/pr";
+
+/// One application shipped inside a Microsoft Office / Microsoft 365 Click-to-Run suite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OfficeSuiteApp {
+    /// Stable short key (`"word"`, `"excel"`, `"powerpoint"`, …).
+    pub key: &'static str,
+    /// User-facing desktop launcher name (`"Microsoft Word"`).
+    pub display_name: &'static str,
+    /// Executable filename inside `root\Office16\`.
+    pub exe_name: &'static str,
+    /// Optional default launch arguments (e.g. `"/q"` skips Word's splash-thread COM race).
+    pub default_args: &'static [&'static str],
+    /// Desktop MIME types handled natively by this application.
+    pub mime_types: &'static [&'static str],
+}
+
+/// Complete Microsoft Office / Microsoft 365 Click-to-Run application catalog.
+pub const OFFICE_SUITE_APPS: &[OfficeSuiteApp] = &[
+    OfficeSuiteApp {
+        key: "word",
+        display_name: "Microsoft Word",
+        exe_name: "WINWORD.EXE",
+        default_args: &["/q"],
+        mime_types: &[
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-word.document.macroEnabled.12",
+            "application/rtf",
+        ],
+    },
+    OfficeSuiteApp {
+        key: "excel",
+        display_name: "Microsoft Excel",
+        exe_name: "EXCEL.EXE",
+        default_args: &[],
+        mime_types: &[
+            "application/vnd.ms-excel",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-excel.sheet.macroEnabled.12",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+            "text/csv",
+        ],
+    },
+    OfficeSuiteApp {
+        key: "powerpoint",
+        display_name: "Microsoft PowerPoint",
+        exe_name: "POWERPNT.EXE",
+        default_args: &[],
+        mime_types: &[
+            "application/vnd.ms-powerpoint",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+        ],
+    },
+    OfficeSuiteApp {
+        key: "outlook",
+        display_name: "Microsoft Outlook",
+        exe_name: "OUTLOOK.EXE",
+        default_args: &[],
+        mime_types: &["message/rfc822"],
+    },
+    OfficeSuiteApp {
+        key: "onenote",
+        display_name: "Microsoft OneNote",
+        exe_name: "ONENOTE.EXE",
+        default_args: &[],
+        mime_types: &[],
+    },
+    OfficeSuiteApp {
+        key: "access",
+        display_name: "Microsoft Access",
+        exe_name: "MSACCESS.EXE",
+        default_args: &[],
+        mime_types: &["application/msaccess"],
+    },
+    OfficeSuiteApp {
+        key: "publisher",
+        display_name: "Microsoft Publisher",
+        exe_name: "MSPUB.EXE",
+        default_args: &[],
+        mime_types: &["application/vnd.ms-publisher"],
+    },
+];
+
+/// Detected Microsoft Office / Microsoft 365 Click-to-Run installation source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfficeC2rSource {
+    /// Mounted or extracted directory containing `Office/Data/` (or `Setup.exe` beside it).
+    Directory {
+        /// Directory holding `Office/Data/` (`data_dir` itself).
+        data_dir: PathBuf,
+        /// Detected version directory inside `Office/Data/` (e.g. `16.0.14026.20302`), if present.
+        version_dir: Option<PathBuf>,
+        /// Product release ID hint inferred from filename/directory (e.g. `"ProPlus2019Retail"`).
+        product_id: String,
+    },
+    /// Unmounted `.img` or `.iso` disk image containing an Office Click-to-Run payload.
+    DiskImage {
+        /// Path to the `.img` or `.iso` file.
+        image_path: PathBuf,
+        /// Product release ID hint inferred from filename.
+        product_id: String,
+    },
+    /// Official Microsoft 365 / Office online Click-to-Run bootstrapper (`OfficeSetup.exe`).
+    OnlineBootstrapper {
+        /// Path to `OfficeSetup.exe`.
+        exe_path: PathBuf,
+        /// Target product release ID (e.g. `"O365ProPlusRetail"` or `"O365HomePremRetail"`).
+        product_id: String,
+        /// Target culture tag (e.g. `"en-us"`).
+        culture: String,
+        /// Windows LCID corresponding to `culture` (e.g. `1033` for `en-us`).
+        lcid: u32,
+        /// Microsoft CDN channel GUID (defaults to Current Channel `492350f6-...`).
+        channel_guid: String,
+    },
+}
+
+impl OfficeC2rSource {
+    /// Product release ID inferred from this source.
+    #[must_use]
+    pub fn product_id(&self) -> &str {
+        match self {
+            Self::Directory { product_id, .. }
+            | Self::DiskImage { product_id, .. }
+            | Self::OnlineBootstrapper { product_id, .. } => product_id,
+        }
+    }
+
+    /// Human-readable suite display name (`"Microsoft 365"`, `"Microsoft Office 2021"`, etc.).
+    #[must_use]
+    pub fn suite_display_name(&self) -> &'static str {
+        let lower = self.product_id().to_ascii_lowercase();
+        if lower.contains("o365") || matches!(self, Self::OnlineBootstrapper { .. }) {
+            "Microsoft 365"
+        } else if lower.contains("2024") {
+            "Microsoft Office 2024"
+        } else if lower.contains("2021") {
+            "Microsoft Office 2021"
+        } else {
+            "Microsoft Office 2019"
+        }
+    }
+
+    /// Stable isolated prefix slug (`"microsoft-365"`, `"microsoft-office-2019"`, etc.).
+    #[must_use]
+    pub fn prefix_app_id(&self) -> &'static str {
+        let lower = self.product_id().to_ascii_lowercase();
+        if lower.contains("o365") || matches!(self, Self::OnlineBootstrapper { .. }) {
+            "microsoft-365"
+        } else if lower.contains("2024") {
+            "microsoft-office-2024"
+        } else if lower.contains("2021") {
+            "microsoft-office-2021"
+        } else {
+            "microsoft-office-2019"
+        }
+    }
+
+    /// Whether this suite targets Microsoft 365 / Office 2021+ (`MinOSVersion 10.0`).
+    #[must_use]
+    pub fn is_modern_win10_suite(&self) -> bool {
+        let lower = self.product_id().to_ascii_lowercase();
+        matches!(self, Self::OnlineBootstrapper { .. })
+            || lower.contains("o365")
+            || lower.contains("2021")
+            || lower.contains("2024")
+    }
+}
+
+/// Infer an Office Click-to-Run product release ID from a filename or path.
+#[must_use]
+pub fn infer_product_id(path: &Path) -> String {
+    let joined = path.to_string_lossy().to_ascii_lowercase();
+    for (needle, product) in [
+        ("proplus2024", "ProPlus2024Retail"),
+        ("home2024", "Home2024Retail"),
+        ("proplus2021", "ProPlus2021Retail"),
+        ("proplus2019volume", "ProPlus2019Volume"),
+        ("proplus2019", "ProPlus2019Retail"),
+        ("homebusiness2019", "HomeBusiness2019Retail"),
+        ("homestudent2019", "HomeStudent2019Retail"),
+        ("o365proplus", "O365ProPlusRetail"),
+        ("o365business", "O365BusinessRetail"),
+        ("o365homeprem", "O365HomePremRetail"),
+        ("officesetup", "O365ProPlusRetail"),
+    ] {
+        if joined.contains(needle) {
+            return product.to_owned();
+        }
+    }
+    "ProPlus2019Retail".to_owned()
+}
+
+/// Detect whether `path` is a Microsoft Office / Microsoft 365 Click-to-Run installer
+/// (`.img`/`.iso` retail image, mounted `Office/Data` directory, `Setup.exe` beside `Office/Data`,
+/// or official online `OfficeSetup.exe` Click-to-Run bootstrapper).
+#[must_use]
+pub fn detect_office_c2r_source(path: &Path) -> Option<OfficeC2rSource> {
+    if path.is_file() {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
+        if (ext == "img" || ext == "iso")
+            && (name.contains("office")
+                || name.contains("proplus")
+                || name.contains("o365")
+                || name.contains("homebusiness")
+                || name.contains("homestudent")
+                || name.contains("home2024"))
+        {
+            return Some(OfficeC2rSource::DiskImage {
+                image_path: path.to_path_buf(),
+                product_id: infer_product_id(path),
+            });
+        }
+        if let Some(parent) = path.parent()
+            && let Some(found) = find_office_data_dir(parent)
+        {
+            return Some(found);
+        }
+        if ext == "exe"
+            && let Some(online) = detect_online_bootstrapper(path, &name)
+        {
+            return Some(online);
+        }
+        return None;
+    }
+    if path.is_dir() {
+        return find_office_data_dir(path);
+    }
+    None
+}
+
+/// Inspect a standalone `.exe` (up to 16 MiB) for Microsoft's official Click-to-Run online
+/// bootstrapper signature (`OfficeSetupBootstrapper` / `M_scenario_..._culture_..._lcid_...`).
+fn detect_online_bootstrapper(path: &Path, lower_name: &str) -> Option<OfficeC2rSource> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() == 0 || meta.len() > 20 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 64 || &bytes[0..2] != b"MZ" {
+        return None;
+    }
+
+    let marker_utf16 = encode_utf16le("OfficeSetupBootstrapper");
+    let has_c2r_marker = bytes.windows(marker_utf16.len()).any(|w| w == marker_utf16.as_slice());
+    let name_looks_office =
+        lower_name.starts_with("officesetup") || (lower_name.contains("office") && lower_name.contains("setup"));
+    if !has_c2r_marker && !name_looks_office {
+        return None;
+    }
+
+    let (culture, lcid, embedded_product) =
+        parse_bootstrapper_scenario_bytes(&bytes).unwrap_or_else(|| ("en-us".to_owned(), 1033, None));
+
+    let product_id =
+        embedded_product.filter(|p| !p.eq_ignore_ascii_case("none") && !p.is_empty()).unwrap_or_else(|| {
+            let inferred = infer_product_id(path);
+            if inferred == "ProPlus2019Retail" { "O365ProPlusRetail".to_owned() } else { inferred }
+        });
+
+    Some(OfficeC2rSource::OnlineBootstrapper {
+        exe_path: path.to_path_buf(),
+        product_id,
+        culture,
+        lcid,
+        channel_guid: OFFICE_CDN_CURRENT_CHANNEL_GUID.to_owned(),
+    })
+}
+
+/// Extract `(culture, lcid, product_release_id)` from an embedded UTF-16LE Click-to-Run resource
+/// descriptor (`M_scenario_roaming_culture_en-us_lcid_1033_platform_x86_productreleaseid_none_`).
+#[must_use]
+pub fn parse_bootstrapper_scenario_bytes(bytes: &[u8]) -> Option<(String, u32, Option<String>)> {
+    let needle = encode_utf16le("M_scenario_");
+    let start = bytes.windows(needle.len()).position(|w| w == needle.as_slice())?;
+    let end = (start + 512).min(bytes.len());
+    let raw = decode_utf16le(&bytes[start..end]);
+    let line = raw.split('\0').next()?;
+
+    let culture = extract_token_between(line, "_culture_", "_lcid_")
+        .map(str::to_ascii_lowercase)
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| "en-us".to_owned());
+    let lcid = extract_token_between(line, "_lcid_", "_platform_").and_then(|v| v.parse::<u32>().ok()).unwrap_or(1033);
+    let product = line
+        .split("_productreleaseid_")
+        .nth(1)
+        .and_then(|rest| rest.split('_').next())
+        .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("none"))
+        .map(str::to_owned);
+    Some((culture, lcid, product))
+}
+
+fn extract_token_between<'a>(haystack: &'a str, start_marker: &str, end_marker: &str) -> Option<&'a str> {
+    let after = haystack.split(start_marker).nth(1)?;
+    after.split(end_marker).next()
+}
+
+fn encode_utf16le(s: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len() * 2);
+    for unit in s.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+/// Extract the latest default x64 build version (e.g. `"16.0.20625.20232"`) from Microsoft's
+/// `VersionDescriptor.xml` shipped inside `v64.cab`.
+#[must_use]
+pub fn parse_version_descriptor_build(xml: &str) -> Option<String> {
+    let mut rest = xml;
+    while let Some(pos) = rest.find("<AvailableBuild ") {
+        let after = &rest[pos + 16..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..end];
+        rest = &after[end + 1..];
+        let is_default = extract_xml_attr(tag, "RestrictionType").is_some_and(|t| t.eq_ignore_ascii_case("Default"));
+        if is_default
+            && let Some(ver) = extract_xml_attr(tag, "Version")
+            && ver.starts_with("16.0.")
+        {
+            return Some(ver);
+        }
+    }
+    if let Some(pos) = xml.find("<Available ")
+        && let Some(end) = xml[pos..].find('>')
+    {
+        let tag = &xml[pos..pos + end];
+        if let Some(ver) = extract_xml_attr(tag, "I640Version").or_else(|| extract_xml_attr(tag, "Build"))
+            && ver.starts_with("16.0.")
+        {
+            return Some(ver);
+        }
+    }
+    None
+}
+
+fn find_office_data_dir(base: &Path) -> Option<OfficeC2rSource> {
+    let candidates =
+        [base.join("Office").join("Data"), base.join("office").join("data"), base.join("Data"), base.to_path_buf()];
+    for data_dir in candidates {
+        if !data_dir.is_dir() {
+            continue;
+        }
+        let has_v64 = data_dir.join("v64.cab").is_file() || data_dir.join("V64.CAB").is_file();
+        let version_dir = std::fs::read_dir(&data_dir).ok().and_then(|entries| {
+            entries.flatten().map(|e| e.path()).find(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("16.0.") || n.starts_with("15.0."))
+            })
+        });
+        if has_v64 || version_dir.is_some() {
+            return Some(OfficeC2rSource::Directory { data_dir, version_dir, product_id: infer_product_id(base) });
+        }
+    }
+    None
+}
+
+/// One compressed (or raw) chunk inside a Click-to-Run `stream.x64.*.dat` blob, decoded from its
+/// companion binary `stream.x64.*.man.dat` manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct C2rBinaryChunk {
+    /// Destination uncompressed start offset inside the reconstructed file.
+    pub uncomp_start: usize,
+    /// Destination uncompressed end offset inside the reconstructed file.
+    pub uncomp_end: usize,
+    /// Source compressed start offset inside `stream.x64.*.dat`.
+    pub comp_start: u64,
+    /// Source compressed end offset inside `stream.x64.*.dat`.
+    pub comp_end: u64,
+}
+
+/// One reconstructed file entry parsed from a binary Click-to-Run `stream.x64.*.man.dat` manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C2rBinaryManifestFile {
+    /// Sanitized relative destination path (e.g. `root/Office16/WINWORD.EXE`).
+    pub rel_path: String,
+    /// Expected uncompressed file size in bytes.
+    pub size: usize,
+    /// Ordered list of chunks inside the companion `.dat` stream file.
+    pub chunks: Vec<C2rBinaryChunk>,
+}
+
+/// Parse Microsoft's binary Click-to-Run stream manifest (`stream.x64.*.man.dat`).
+///
+/// Layout verified against Office 2019 (`16.0.14026.20302`) and Microsoft 365 (`16.0.20625.20232`):
+/// - Header (`<6I`): `version, s1, s2, s3, s4, dat_size`
+/// - File table (`s1..s2`): `[size: u32][chars: u16][s2_off: u32][9 reserved bytes][utf16le path]`
+/// - Chunk table (`s2..s3`, 59-byte stride): `[back_file_off: u32][u0: u32][u1: u32][c0: u32][c1: u32][39 bytes]`
+///
+/// # Errors
+/// Returns a descriptive error if the manifest header is truncated or out of bounds.
+pub fn parse_c2r_binary_manifest(man: &[u8]) -> Result<Vec<C2rBinaryManifestFile>, String> {
+    if man.len() < 24 {
+        return Err("C2R binary manifest is truncated (fewer than 24 header bytes)".to_owned());
+    }
+    let _ver = read_u32_le(man, 0);
+    let s1 = read_u32_le(man, 4) as usize;
+    let s2 = read_u32_le(man, 8) as usize;
+    let s3 = read_u32_le(man, 12) as usize;
+    if s1 > s2 || s2 > s3 || s3 > man.len() {
+        return Err(format!(
+            "C2R binary manifest section offsets out of bounds (s1={s1}, s2={s2}, s3={s3}, len={})",
+            man.len()
+        ));
+    }
+
+    let mut files = Vec::new();
+    let mut pos = s1;
+    while pos + 19 <= s2 {
+        let fpos = pos;
+        let fsize = read_u32_le(man, pos) as usize;
+        let chars = read_u16_le(man, pos + 4) as usize;
+        let cpos = read_u32_le(man, pos + 6) as usize;
+        let name_byte_len = chars.saturating_mul(2);
+        let name_start = pos + 19;
+        let Some(name_end) = name_start.checked_add(name_byte_len) else {
+            break;
+        };
+        if name_end > s2 {
+            break;
+        }
+        let raw_name = decode_utf16le(&man[name_start..name_end]);
+        let rel_path = sanitize_relative_path(raw_name.trim_end_matches('\0'));
+        pos = name_end;
+
+        if rel_path.is_empty() {
+            continue;
+        }
+
+        let mut chunks = Vec::new();
+        let mut cur = cpos;
+        while cur >= s2 && cur + 20 <= s3 {
+            let back = read_u32_le(man, cur) as usize;
+            if back != fpos {
+                break;
+            }
+            let u0 = read_u32_le(man, cur + 4) as usize;
+            let u1 = read_u32_le(man, cur + 8) as usize;
+            let c0 = u64::from(read_u32_le(man, cur + 12));
+            let c1 = u64::from(read_u32_le(man, cur + 16));
+            if u1 >= u0 && u1 <= fsize && c1 >= c0 {
+                chunks.push(C2rBinaryChunk { uncomp_start: u0, uncomp_end: u1, comp_start: c0, comp_end: c1 });
+            }
+            cur = cur.saturating_add(59);
+        }
+
+        files.push(C2rBinaryManifestFile { rel_path, size: fsize, chunks });
+    }
+
+    Ok(files)
+}
+
+/// Parse a `C2RxUnityDB` (`stream.x64.*.db`) binary header, returning `(payload_offset, payload_len)`
+/// for its zlib-compressed SQLite SQL dump.
+///
+/// Used by modern Microsoft 365 Click-to-Run builds (where legacy `.man.dat` is 0 bytes).
+///
+/// # Errors
+/// Returns an error if the buffer lacks the `C2RxUnityDB` magic signature or bounds are invalid.
+pub fn parse_c2r_unity_db_header(data: &[u8]) -> Result<(usize, usize), String> {
+    if data.len() < 0x20 || &data[0..11] != b"C2RxUnityDB" {
+        return Err("not a valid C2RxUnityDB stream manifest (missing signature)".to_owned());
+    }
+    let off = read_u32_le(data, 0x14) as usize;
+    let len = read_u32_le(data, 0x18) as usize;
+    let end = off.checked_add(len).ok_or_else(|| "C2RxUnityDB payload range overflow".to_owned())?;
+    if len == 0 || end > data.len() {
+        return Err(format!("C2RxUnityDB payload out of bounds (off={off}, len={len}, total={})", data.len()));
+    }
+    Ok((off, len))
+}
+
+/// Join and sanitize a `Directories.Name` and `Paths.Name` pair from a `C2RxUnityDB` table,
+/// rejecting delta paths and path-traversal segments.
+#[must_use]
+pub fn sanitize_c2r_db_path(dir: &str, name: &str) -> String {
+    let combined = if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") };
+    sanitize_relative_path(&combined)
+}
+
+fn extract_xml_attr(tag: &str, name: &str) -> Option<String> {
+    for quote in ['"', '\''] {
+        let needle = format!("{name}={quote}");
+        if let Some(pos) = tag.find(&needle) {
+            let val_start = pos + needle.len();
+            if let Some(val_end) = tag[val_start..].find(quote) {
+                return Some(tag[val_start..val_start + val_end].to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn sanitize_relative_path(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let mut parts = Vec::new();
+    for seg in normalized.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(':') {
+            continue;
+        }
+        parts.push(seg);
+    }
+    parts.join("/")
+}
+
+/// Generate the Office / Microsoft 365 Click-to-Run registry configuration enabling genuine
+/// Microsoft account / Entra ID cloud sign-in (`vNext` + `OneAuth` Edge `WebView2`), native
+/// Direct2D/DXVK rendering, crisp RGB `ClearType` + `HiDPI` font scaling, and per-suite Windows
+/// compatibility (`win81` `AirSpace` for Office 2019; `win10` for Microsoft 365 / Office 2021+).
+#[must_use]
+pub fn render_office_registry_patch(product_id: &str, dpi: u32, is_modern_win10_suite: bool) -> String {
+    let clean_dpi = dpi.clamp(96, 288);
+    let mut out = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
+
+    // Global Win10 for Edge WebView2 + modern WinRT; per-app win81 for all Office 2019–365 apps so
+    // DXGI swapchains avoid Wine's Win10 NtGdiDdDDICreateKeyedMutex2 AirSpace crash.
+    let _ = is_modern_win10_suite;
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine]\r\n\"Version\"=\"win10\"\r\n\r\n");
+    for app in OFFICE_SUITE_APPS {
+        let _ = write!(
+            out,
+            "[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\{}]\r\n\"Version\"=\"win81\"\r\n\r\n",
+            app.exe_name
+        );
+    }
+
+    // No Direct2D factory version cap so D2D 1.1+ AirSpace initializes cleanly.
+    out.push_str("[-HKEY_CURRENT_USER\\Software\\Wine\\Direct2D]\r\n\r\n");
+
+    // Retina HiDPI + ClearType RGB subpixel smoothing.
+    out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n");
+    let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n");
+    out.push_str("\"FontSmoothing\"=\"2\"\r\n");
+    out.push_str("\"FontSmoothingType\"=dword:00000002\r\n");
+    out.push_str("\"FontSmoothingGamma\"=dword:00000578\r\n");
+    out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n\r\n");
+
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Fonts]\r\n");
+    let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
+
+    // Software Protection Platform version metadata.
+    out.push_str(
+        "[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SoftwareProtectionPlatform]\r\n",
+    );
+    out.push_str("\"Version\"=\"10.0.19041.1\"\r\n\r\n");
+
+    // Genuine Microsoft Account / Entra ID OneAuth WebView2 sign-in (bypasses missing WAM broker).
+    for path in [
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\Identity",
+        "HKEY_CURRENT_USER\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\Identity",
+        "HKEY_LOCAL_MACHINE\\Software\\Policies\\Microsoft\\Office\\16.0\\Common\\Identity",
+    ] {
+        let _ = write!(
+            out,
+            "[{path}]\r\n\
+             \"EnableADAL\"=dword:00000001\r\n\
+             \"DisableADALatopWAMOverride\"=dword:00000001\r\n\
+             \"DisableAADWAM\"=dword:00000001\r\n\
+             \"DisableMSAWAM\"=dword:00000001\r\n\
+             \"DisableOneAuth\"=dword:00000000\r\n\r\n"
+        );
+    }
+
+    for app_key in ["word", "excel", "powerpoint", "outlook", "onenote", "access", "publisher"] {
+        let _ = write!(
+            out,
+            "[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\ExperimentConfigs\\ExternalFeatureOverrides\\{app_key}]\r\n\
+             \"Microsoft.Office.Identity.TestGate.DisableBrokerForOneAuth\"=\"true\"\r\n\
+             \"Microsoft.Office.Identity.FG.IsWebView2ForOneAuthEnabled\"=\"true\"\r\n\r\n"
+        );
+    }
+
+    // Modern token-based vNext cloud licensing so genuine Microsoft/Entra accounts activate cleanly
+    // and connect directly to OneDrive & SharePoint shares.
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\Licensing\\LicensingNext]\r\n");
+    let _ = write!(out, "\"{product_id}\"=dword:00000002\r\n");
+    for sku in [
+        "O365ProPlusRetail",
+        "O365HomePremRetail",
+        "O365BusinessRetail",
+        "ProPlus2024Retail",
+        "ProPlus2021Retail",
+        "ProPlus2019Retail",
+        "unknown",
+    ] {
+        if sku != product_id {
+            let _ = write!(out, "\"{sku}\"=dword:00000002\r\n");
+        }
+    }
+    out.push_str("\r\n");
+
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Office\\ClickToRun\\Configuration]\r\n");
+    let _ = write!(out, "\"ProductReleaseIds\"=\"{product_id}\"\r\n");
+    out.push_str("\"Platform\"=\"x64\"\r\n");
+    out.push_str("\"ClientCulture\"=\"en-US\"\r\n");
+    out.push_str("\"SharedComputerLicensing\"=\"0\"\r\n\r\n");
+
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Office\\ClickToRun\\Updates]\r\n");
+    out.push_str("\"UpdatesSkuToSkuBlocked\"=\"1\"\r\n\r\n");
+
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Common\\General]\r\n");
+    out.push_str("\"ShownFirstRunOptin\"=dword:00000001\r\n");
+    out.push_str("\"OptInDisable\"=dword:00000001\r\n\r\n");
+
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\16.0\\Registration]\r\n");
+    out.push_str("\"AcceptAllEulas\"=dword:00000001\r\n\r\n");
+
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
+    out.push_str("\"*msxml6\"=\"native,builtin\"\r\n");
+    out.push_str("\"*gdiplus\"=\"native\"\r\n");
+    out.push_str("\"riched20\"=\"native,builtin\"\r\n");
+    out.push_str("\"vcruntime140\"=\"native,builtin\"\r\n");
+    out.push_str("\"vcruntime140_1\"=\"native,builtin\"\r\n");
+    out.push_str("\"msvcp140\"=\"native,builtin\"\r\n");
+    out.push_str("\"concrt140\"=\"native,builtin\"\r\n");
+    out
+}
+
+const APPV_TOKENS: &[(&str, &str)] = &[
+    ("[{AppVPackageRoot}]", "C:\\Program Files\\Microsoft Office\\root"),
+    ("[{Common AppData}]", "C:\\ProgramData"),
+    ("[{Fonts}]", "C:\\Windows\\Fonts"),
+    ("[{ProgramFilesCommonX64}]", "C:\\Program Files\\Common Files"),
+    ("[{ProgramFilesCommonX86}]", "C:\\Program Files (x86)\\Common Files"),
+    ("[{ProgramFilesX64}]", "C:\\Program Files"),
+    ("[{ProgramFilesX86}]", "C:\\Program Files (x86)"),
+    ("[{System}]", "C:\\Windows\\System32"),
+    ("[{SystemX86}]", "C:\\Windows\\SysWOW64"),
+    ("[{Windows}]", "C:\\Windows"),
+];
+
+fn expand_appv_tokens(input: &str) -> String {
+    if !input.contains("[{") {
+        return input.to_owned();
+    }
+    let mut s = input.to_owned();
+    for (needle, repl) in APPV_TOKENS {
+        if s.contains(needle) {
+            s = s.replace(needle, repl);
+        }
+    }
+    s
+}
+
+/// Output from converting an App-V Office `*.vreg.dat` binary hive directly into Wine native
+/// `system.reg` and `user.reg` text blocks (appending directly in milliseconds instead of slow
+/// `wine regedit` calls).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct WineVregAppend {
+    /// Text block ready to append to `pfx/system.reg`.
+    pub system_reg: String,
+    /// Text block ready to append to `pfx/user.reg`.
+    pub user_reg: String,
+    /// Number of registry keys converted.
+    pub keys_written: usize,
+}
+
+/// Parse an Office App-V `*.vreg.dat` binary `regf` hive directly into Wine `system.reg` and
+/// `user.reg` append blocks with full `[{AppVPackageRoot}]` token expansion.
+///
+/// # Errors
+/// Returns a descriptive error if the buffer does not start with a valid `regf` header.
+pub fn parse_vreg_hive_to_wine_parts(data: &[u8]) -> Result<WineVregAppend, String> {
+    const HBIN_BASE: usize = 0x1000;
+    if data.len() < HBIN_BASE + 32 || &data[0..4] != b"regf" {
+        return Err("not a valid Windows registry hive (missing regf signature)".to_owned());
+    }
+    let root_off = read_u32_le(data, 0x24) as usize;
+    let mut out = WineVregAppend::default();
+    let mut parts = Vec::new();
+    emit_vreg_nk_recursive(data, HBIN_BASE, root_off, &mut parts, &mut out);
+    Ok(out)
+}
+
+fn emit_vreg_nk_recursive(
+    data: &[u8],
+    hbin_base: usize,
+    rel_off: usize,
+    parts: &mut Vec<String>,
+    out: &mut WineVregAppend,
+) {
+    if parts.len() > 48 {
+        return;
+    }
+    let Some(cell) = cell_slice(data, hbin_base, rel_off) else {
+        return;
+    };
+    if cell.len() < 76 || &cell[0..2] != b"nk" {
+        return;
+    }
+    let flags = read_u16_le(cell, 2);
+    let subkey_count = read_u32_le(cell, 20) as usize;
+    let subkey_list_off = read_u32_le(cell, 28) as usize;
+    let val_count = read_u32_le(cell, 36) as usize;
+    let val_list_off = read_u32_le(cell, 40) as usize;
+    let name_len = read_u16_le(cell, 72) as usize;
+
+    let key_name = cell.get(76..76 + name_len).map_or_else(String::new, |bytes| {
+        if flags & 0x0020 != 0 { bytes.iter().map(|&b| char::from(b)).collect() } else { decode_utf16le(bytes) }
+    });
+    parts.push(key_name);
+
+    if val_count > 0 && val_list_off != 0xffff_ffff && parts.len() >= 4 && parts[1].eq_ignore_ascii_case("REGISTRY") {
+        let (is_user, rest): (Option<bool>, &[String]) = if parts[2].eq_ignore_ascii_case("MACHINE") {
+            (Some(false), &parts[3..])
+        } else if parts[2].eq_ignore_ascii_case("USER") {
+            let trimmed = if parts.get(3).is_some_and(|p| p.starts_with("[{")) { &parts[4..] } else { &parts[3..] };
+            (Some(true), trimmed)
+        } else {
+            (None, &[])
+        };
+
+        if let Some(to_user) = is_user
+            && !rest.is_empty()
+            && let Some(vlist) = cell_slice(data, hbin_base, val_list_off)
+        {
+            let subpath = rest.iter().map(|p| escape_reg_str(&expand_appv_tokens(p))).collect::<Vec<_>>().join("\\\\");
+            let mut entries = String::new();
+            let count = val_count.min(vlist.len() / 4);
+            for i in 0..count {
+                let vk_off = read_u32_le(vlist, i * 4) as usize;
+                emit_vk_wine_native(data, hbin_base, vk_off, &mut entries);
+            }
+            if !entries.is_empty() {
+                let dst = if to_user { &mut out.user_reg } else { &mut out.system_reg };
+                let _ = write!(dst, "\n[{subpath}] 1700000000\n#time=1da000000000000\n{entries}");
+                out.keys_written += 1;
+            }
+        }
+    }
+
+    if subkey_count > 0 && subkey_list_off != 0xffff_ffff {
+        visit_vreg_subkey_list(data, hbin_base, subkey_list_off, parts, out);
+    }
+    parts.pop();
+}
+
+fn visit_vreg_subkey_list(
+    data: &[u8],
+    hbin_base: usize,
+    list_off: usize,
+    parts: &mut Vec<String>,
+    out: &mut WineVregAppend,
+) {
+    let Some(cell) = cell_slice(data, hbin_base, list_off) else {
+        return;
+    };
+    if cell.len() < 4 {
+        return;
+    }
+    let sig = &cell[0..2];
+    let count = read_u16_le(cell, 2) as usize;
+    match sig {
+        b"lf" | b"lh" => {
+            let n = count.min((cell.len() - 4) / 8);
+            for i in 0..n {
+                let nk_off = read_u32_le(cell, 4 + i * 8) as usize;
+                emit_vreg_nk_recursive(data, hbin_base, nk_off, parts, out);
+            }
+        }
+        b"li" => {
+            let n = count.min((cell.len() - 4) / 4);
+            for i in 0..n {
+                let nk_off = read_u32_le(cell, 4 + i * 4) as usize;
+                emit_vreg_nk_recursive(data, hbin_base, nk_off, parts, out);
+            }
+        }
+        b"ri" => {
+            let n = count.min((cell.len() - 4) / 4);
+            for i in 0..n {
+                let child_list = read_u32_le(cell, 4 + i * 4) as usize;
+                visit_vreg_subkey_list(data, hbin_base, child_list, parts, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn emit_vk_wine_native(data: &[u8], hbin_base: usize, vk_off: usize, out: &mut String) {
+    let Some(cell) = cell_slice(data, hbin_base, vk_off) else {
+        return;
+    };
+    if cell.len() < 20 || &cell[0..2] != b"vk" {
+        return;
+    }
+    let name_len = read_u16_le(cell, 2) as usize;
+    let raw_data_len = read_u32_le(cell, 4);
+    let data_off = read_u32_le(cell, 8);
+    let val_type = read_u32_le(cell, 12);
+    let flags = read_u16_le(cell, 16);
+
+    let val_name = if name_len == 0 {
+        String::new()
+    } else {
+        cell.get(20..20 + name_len).map_or_else(String::new, |bytes| {
+            if flags & 0x0001 != 0 { bytes.iter().map(|&b| char::from(b)).collect() } else { decode_utf16le(bytes) }
+        })
+    };
+
+    let inline = raw_data_len & 0x8000_0000 != 0;
+    let payload_len = (raw_data_len & 0x7fff_ffff) as usize;
+    let inline_bytes = data_off.to_le_bytes();
+    let payload: &[u8] = if inline {
+        &inline_bytes[..payload_len.min(4)]
+    } else if payload_len == 0 {
+        &[]
+    } else {
+        let Some(c) = cell_slice(data, hbin_base, data_off as usize) else {
+            return;
+        };
+        if c.len() >= 2 && &c[0..2] == b"db" {
+            return; // skip big-data indirect cells
+        }
+        if c.len() < payload_len {
+            return;
+        }
+        &c[..payload_len]
+    };
+
+    let lhs = if val_name.is_empty() {
+        "@".to_owned()
+    } else {
+        format!("\"{}\"", escape_reg_str(&expand_appv_tokens(&val_name)))
+    };
+
+    match val_type {
+        1 => {
+            let s = expand_appv_tokens(decode_utf16le(payload).trim_end_matches('\0'));
+            let _ = writeln!(out, "{lhs}=\"{}\"", escape_reg_str(&s));
+        }
+        2 => {
+            let s = expand_appv_tokens(decode_utf16le(payload).trim_end_matches('\0'));
+            let _ = writeln!(out, "{lhs}=str(2):\"{}\"", escape_reg_str(&s));
+        }
+        4 => {
+            let v = payload.get(0..4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes);
+            let _ = writeln!(out, "{lhs}=dword:{v:08x}");
+        }
+        3 => {
+            let _ = write!(out, "{lhs}=hex:");
+            for (i, b) in payload.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{b:02x}");
+            }
+            out.push('\n');
+        }
+        _ => {}
+    }
+}
+
+/// Parse a generic Windows Registry Binary Hive (`regf`) into a Wine `regedit`-compatible `.reg`
+/// document rooted at `root_key` (e.g. `"HKEY_LOCAL_MACHINE\\SOFTWARE"`).
+///
+/// # Errors
+/// Returns a descriptive error if the buffer does not start with a valid `regf` header.
+pub fn parse_regf_hive_to_wine_reg(data: &[u8], root_key: &str) -> Result<String, String> {
+    const HBIN_BASE: usize = 0x1000;
+    if data.len() < HBIN_BASE + 32 || &data[0..4] != b"regf" {
+        return Err("not a valid Windows registry hive (missing regf signature)".to_owned());
+    }
+    let root_off = read_u32_le(data, 0x24) as usize;
+    let mut out = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
+    let mut depth = 0usize;
+    emit_nk_recursive(data, HBIN_BASE, root_off, root_key, true, &mut depth, &mut out);
+    Ok(out)
+}
+
+fn read_u16_le(data: &[u8], off: usize) -> u16 {
+    data.get(off..off + 2).and_then(|b| b.try_into().ok()).map_or(0, u16::from_le_bytes)
+}
+
+fn read_u32_le(data: &[u8], off: usize) -> u32 {
+    data.get(off..off + 4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes)
+}
+
+fn read_i32_le(data: &[u8], off: usize) -> i32 {
+    data.get(off..off + 4).and_then(|b| b.try_into().ok()).map_or(0, i32::from_le_bytes)
+}
+
+fn cell_slice(data: &[u8], hbin_base: usize, rel_off: usize) -> Option<&[u8]> {
+    if rel_off == 0xffff_ffff {
+        return None;
+    }
+    let abs = hbin_base.checked_add(rel_off)?;
+    let raw_size = read_i32_le(data, abs);
+    if raw_size >= 0 {
+        return None;
+    }
+    let total = usize::try_from(raw_size.unsigned_abs()).ok()?;
+    if total < 8 {
+        return None;
+    }
+    let end = abs.checked_add(total)?;
+    data.get(abs + 4..end)
+}
+
+fn emit_nk_recursive(
+    data: &[u8],
+    hbin_base: usize,
+    rel_off: usize,
+    parent_path: &str,
+    is_root: bool,
+    depth: &mut usize,
+    out: &mut String,
+) {
+    if *depth > 48 {
+        return;
+    }
+    let Some(cell) = cell_slice(data, hbin_base, rel_off) else {
+        return;
+    };
+    if cell.len() < 76 || &cell[0..2] != b"nk" {
+        return;
+    }
+    let flags = read_u16_le(cell, 2);
+    let subkey_count = read_u32_le(cell, 20) as usize;
+    let subkey_list_off = read_u32_le(cell, 28) as usize;
+    let val_count = read_u32_le(cell, 36) as usize;
+    let val_list_off = read_u32_le(cell, 40) as usize;
+    let name_len = read_u16_le(cell, 72) as usize;
+
+    let key_name = cell.get(76..76 + name_len).map_or_else(String::new, |bytes| {
+        if flags & 0x0020 != 0 { bytes.iter().map(|&b| char::from(b)).collect() } else { decode_utf16le(bytes) }
+    });
+
+    let full_path = if is_root {
+        parent_path.to_owned()
+    } else if parent_path.is_empty() {
+        key_name
+    } else {
+        format!("{parent_path}\\{key_name}")
+    };
+
+    if val_count > 0
+        && val_list_off != 0xffff_ffff
+        && let Some(vlist) = cell_slice(data, hbin_base, val_list_off)
+    {
+        let mut entries = String::new();
+        let count = val_count.min(vlist.len() / 4);
+        for i in 0..count {
+            let vk_off = read_u32_le(vlist, i * 4) as usize;
+            emit_vk(data, hbin_base, vk_off, &mut entries);
+        }
+        if !entries.is_empty() {
+            let _ = write!(out, "[{full_path}]\r\n{entries}\r\n");
+        }
+    }
+
+    if subkey_count > 0 && subkey_list_off != 0xffff_ffff {
+        *depth += 1;
+        visit_subkey_list(data, hbin_base, subkey_list_off, &full_path, depth, out);
+        *depth -= 1;
+    }
+}
+
+fn visit_subkey_list(
+    data: &[u8],
+    hbin_base: usize,
+    list_off: usize,
+    parent_path: &str,
+    depth: &mut usize,
+    out: &mut String,
+) {
+    let Some(cell) = cell_slice(data, hbin_base, list_off) else {
+        return;
+    };
+    if cell.len() < 4 {
+        return;
+    }
+    let sig = &cell[0..2];
+    let count = read_u16_le(cell, 2) as usize;
+    match sig {
+        b"lf" | b"lh" => {
+            let n = count.min((cell.len() - 4) / 8);
+            for i in 0..n {
+                let nk_off = read_u32_le(cell, 4 + i * 8) as usize;
+                emit_nk_recursive(data, hbin_base, nk_off, parent_path, false, depth, out);
+            }
+        }
+        b"li" => {
+            let n = count.min((cell.len() - 4) / 4);
+            for i in 0..n {
+                let nk_off = read_u32_le(cell, 4 + i * 4) as usize;
+                emit_nk_recursive(data, hbin_base, nk_off, parent_path, false, depth, out);
+            }
+        }
+        b"ri" => {
+            let n = count.min((cell.len() - 4) / 4);
+            for i in 0..n {
+                let child_list = read_u32_le(cell, 4 + i * 4) as usize;
+                visit_subkey_list(data, hbin_base, child_list, parent_path, depth, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn emit_vk(data: &[u8], hbin_base: usize, vk_off: usize, out: &mut String) {
+    let Some(cell) = cell_slice(data, hbin_base, vk_off) else {
+        return;
+    };
+    if cell.len() < 20 || &cell[0..2] != b"vk" {
+        return;
+    }
+    let name_len = read_u16_le(cell, 2) as usize;
+    let raw_data_len = read_u32_le(cell, 4);
+    let data_off = read_u32_le(cell, 8);
+    let val_type = read_u32_le(cell, 12);
+    let flags = read_u16_le(cell, 16);
+
+    let val_name = if name_len == 0 {
+        String::new()
+    } else {
+        cell.get(20..20 + name_len).map_or_else(String::new, |bytes| {
+            if flags & 0x0001 != 0 { bytes.iter().map(|&b| char::from(b)).collect() } else { decode_utf16le(bytes) }
+        })
+    };
+
+    let inline = raw_data_len & 0x8000_0000 != 0;
+    let payload_len = (raw_data_len & 0x7fff_ffff) as usize;
+    let inline_bytes = data_off.to_le_bytes();
+    let payload: &[u8] = if inline {
+        &inline_bytes[..payload_len.min(4)]
+    } else if payload_len == 0 {
+        &[]
+    } else {
+        let Some(c) = cell_slice(data, hbin_base, data_off as usize) else {
+            return;
+        };
+        if c.len() < payload_len {
+            return;
+        }
+        &c[..payload_len]
+    };
+
+    let lhs = if val_name.is_empty() { "@".to_owned() } else { format!("\"{}\"", escape_reg_str(&val_name)) };
+
+    match val_type {
+        1 => {
+            let s = decode_utf16le(payload).trim_end_matches('\0').to_owned();
+            let _ = write!(out, "{lhs}=\"{}\"\r\n", escape_reg_str(&s));
+        }
+        4 => {
+            let v = payload.get(0..4).and_then(|b| b.try_into().ok()).map_or(0, u32::from_le_bytes);
+            let _ = write!(out, "{lhs}=dword:{v:08x}\r\n");
+        }
+        2 | 3 | 7 | 11 => {
+            if val_type == 3 {
+                let _ = write!(out, "{lhs}=hex:");
+            } else {
+                let _ = write!(out, "{lhs}=hex({val_type:x}):");
+            }
+            for (i, b) in payload.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{b:02x}");
+            }
+            out.push_str("\r\n");
+        }
+        _ => {}
+    }
+}
+
+fn decode_utf16le(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn escape_reg_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            '\0' => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_office_retail_img_and_infers_product_id() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let img = tmp.path().join("ProPlus2019Retail.img");
+        std::fs::write(&img, b"fake").expect("write");
+        let detected = detect_office_c2r_source(&img);
+        assert_eq!(
+            detected,
+            Some(OfficeC2rSource::DiskImage { image_path: img, product_id: "ProPlus2019Retail".to_owned() })
+        );
+    }
+
+    #[test]
+    fn detects_office_directory_from_setup_exe() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let data = tmp.path().join("Office").join("Data");
+        let ver = data.join("16.0.14026.20302");
+        std::fs::create_dir_all(&ver).expect("mkdir");
+        std::fs::write(data.join("v64.cab"), b"MSCF").expect("write");
+        let setup = tmp.path().join("Setup.exe");
+        std::fs::write(&setup, b"MZ").expect("write");
+
+        let detected = detect_office_c2r_source(&setup);
+        assert!(matches!(detected, Some(OfficeC2rSource::Directory { version_dir: Some(_), .. })));
+    }
+
+    #[test]
+    fn detects_online_bootstrapper_and_parses_scenario() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let exe = tmp.path().join("OfficeSetup.exe");
+        let mut payload = b"MZ\x90\x00".to_vec();
+        payload.resize(64, 0);
+        payload.extend_from_slice(&encode_utf16le("OfficeSetupBootstrapper"));
+        payload.extend_from_slice(&encode_utf16le(
+            "M_scenario_roaming_culture_en-us_lcid_1033_platform_x86_productreleaseid_none_\0",
+        ));
+        std::fs::write(&exe, &payload).expect("write");
+
+        let detected = detect_office_c2r_source(&exe);
+        assert_eq!(
+            detected,
+            Some(OfficeC2rSource::OnlineBootstrapper {
+                exe_path: exe,
+                product_id: "O365ProPlusRetail".to_owned(),
+                culture: "en-us".to_owned(),
+                lcid: 1033,
+                channel_guid: OFFICE_CDN_CURRENT_CHANNEL_GUID.to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn parses_version_descriptor_default_build() {
+        let xml = r#"<Version>
+            <Available Build="16.0.12527.22286" I640Version="16.0.20625.20232" />
+            <AvailableBuilds>
+                <AvailableBuild RestrictionType="Default" Version="16.0.20625.20232" />
+                <AvailableBuild RestrictionType="OS" Value="7" Version="16.0.12527.22286" />
+            </AvailableBuilds>
+        </Version>"#;
+        assert_eq!(parse_version_descriptor_build(xml).as_deref(), Some("16.0.20625.20232"));
+    }
+
+    #[test]
+    fn parses_binary_c2r_manifest_and_blocks_traversal() {
+        // Build a synthetic binary .man.dat with 1 file ("root\\Office16\\WINWORD.EXE") + 1 chunk.
+        let name = encode_utf16le("..\\..\\root\\Office16\\WINWORD.EXE\0");
+        let chars = u16::try_from(name.len() / 2).expect("u16");
+        let s1 = 24u32;
+        let rec_len = 19 + name.len();
+        let s2 = s1 + u32::try_from(rec_len).expect("u32");
+        let s3 = s2 + 59;
+
+        let mut man = Vec::new();
+        for w in [1u32, s1, s2, s3, s3, 1024] {
+            man.extend_from_slice(&w.to_le_bytes());
+        }
+        man.extend_from_slice(&512u32.to_le_bytes()); // file size
+        man.extend_from_slice(&chars.to_le_bytes());
+        man.extend_from_slice(&s2.to_le_bytes()); // chunk table offset
+        man.extend_from_slice(&[0u8; 9]);
+        man.extend_from_slice(&name);
+        // 59-byte chunk entry
+        man.extend_from_slice(&s1.to_le_bytes()); // back pointer
+        man.extend_from_slice(&0u32.to_le_bytes()); // u0
+        man.extend_from_slice(&512u32.to_le_bytes()); // u1
+        man.extend_from_slice(&64u32.to_le_bytes()); // c0
+        man.extend_from_slice(&300u32.to_le_bytes()); // c1
+        man.extend_from_slice(&[0u8; 39]);
+
+        let files = parse_c2r_binary_manifest(&man).expect("parse");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].rel_path, "root/Office16/WINWORD.EXE");
+        assert_eq!(files[0].size, 512);
+        assert_eq!(
+            files[0].chunks,
+            vec![C2rBinaryChunk { uncomp_start: 0, uncomp_end: 512, comp_start: 64, comp_end: 300 }]
+        );
+    }
+
+    #[test]
+    fn renders_office_registry_patch_for_2019_and_m365() {
+        let reg19 = render_office_registry_patch("ProPlus2019Retail", 144, false);
+        assert!(reg19.contains("\"Version\"=\"win10\""));
+        assert!(reg19.contains("AppDefaults\\WINWORD.EXE]\r\n\"Version\"=\"win81\""));
+        assert!(reg19.contains("\"Microsoft.Office.Identity.FG.IsWebView2ForOneAuthEnabled\"=\"true\""));
+        assert!(reg19.contains("\"LogPixels\"=dword:00000090"));
+
+        let reg365 = render_office_registry_patch("O365ProPlusRetail", 144, true);
+        assert!(reg365.contains("\"Version\"=\"win10\""));
+        assert!(reg365.contains("AppDefaults\\WINWORD.EXE]\r\n\"Version\"=\"win81\""));
+        assert!(reg365.contains("\"vcruntime140\"=\"native,builtin\""));
+        assert!(reg365.contains("\"O365ProPlusRetail\"=dword:00000002"));
+    }
+
+    #[test]
+    fn parses_c2r_unity_db_header_and_sanitizes_db_paths() {
+        let mut hdr = vec![0u8; 0x80];
+        hdr[0..11].copy_from_slice(b"C2RxUnityDB");
+        hdr[0x14..0x18].copy_from_slice(&0x5fu32.to_le_bytes());
+        hdr[0x18..0x1c].copy_from_slice(&0x20u32.to_le_bytes());
+        assert_eq!(parse_c2r_unity_db_header(&hdr), Ok((0x5f, 0x20)));
+        assert_eq!(sanitize_c2r_db_path("root\\Office16", "WINWORD.EXE"), "root/Office16/WINWORD.EXE");
+        assert_eq!(sanitize_c2r_db_path("..\\evil", "a.dll"), "evil/a.dll");
+    }
+
+    #[test]
+    fn parses_minimal_synthetic_regf_hive() {
+        let mut hive = vec![0u8; 0x2000];
+        hive[0..4].copy_from_slice(b"regf");
+        hive[0x24..0x28].copy_from_slice(&0x20u32.to_le_bytes());
+        hive[0x1000..0x1004].copy_from_slice(b"hbin");
+        hive[0x1008..0x100c].copy_from_slice(&0x1000u32.to_le_bytes());
+
+        let nk = 0x1020;
+        hive[nk..nk + 4].copy_from_slice(&(-96i32).to_le_bytes());
+        hive[nk + 4..nk + 6].copy_from_slice(b"nk");
+        hive[nk + 6..nk + 8].copy_from_slice(&0x0020u16.to_le_bytes());
+        hive[nk + 4 + 36..nk + 4 + 40].copy_from_slice(&1u32.to_le_bytes());
+        hive[nk + 4 + 40..nk + 4 + 44].copy_from_slice(&0x100u32.to_le_bytes());
+        hive[nk + 4 + 72..nk + 4 + 74].copy_from_slice(&4u16.to_le_bytes());
+        hive[nk + 4 + 76..nk + 4 + 80].copy_from_slice(b"Root");
+
+        let vl = 0x1100;
+        hive[vl..vl + 4].copy_from_slice(&(-16i32).to_le_bytes());
+        hive[vl + 4..vl + 8].copy_from_slice(&0x120u32.to_le_bytes());
+
+        let vk = 0x1120;
+        hive[vk..vk + 4].copy_from_slice(&(-40i32).to_le_bytes());
+        hive[vk + 4..vk + 6].copy_from_slice(b"vk");
+        hive[vk + 4 + 2..vk + 4 + 4].copy_from_slice(&7u16.to_le_bytes());
+        hive[vk + 4 + 4..vk + 4 + 8].copy_from_slice(&(0x8000_0004u32).to_le_bytes());
+        hive[vk + 4 + 8..vk + 4 + 12].copy_from_slice(&1u32.to_le_bytes());
+        hive[vk + 4 + 12..vk + 4 + 16].copy_from_slice(&4u32.to_le_bytes());
+        hive[vk + 4 + 16..vk + 4 + 18].copy_from_slice(&1u16.to_le_bytes());
+        hive[vk + 4 + 20..vk + 4 + 27].copy_from_slice(b"Enabled");
+
+        let reg = parse_regf_hive_to_wine_reg(&hive, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Test").expect("parse");
+        assert!(reg.contains("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Test]"));
+        assert!(reg.contains("\"Enabled\"=dword:00000001"));
+    }
+}

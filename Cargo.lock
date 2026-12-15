@@ -1875,6 +1875,7 @@ dependencies = [
  "neodesk-core",
  "neodesk-services",
  "nix",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "wayland-client",

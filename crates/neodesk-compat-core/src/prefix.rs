@@ -535,6 +535,7 @@ impl Win32Palette {
 /// `winemenubuilder`, silencing crash popups, enabling `ClearType` font smoothing, setting DPI,
 /// and syncing NeoDesk's active theme palette.
 #[must_use]
+#[allow(clippy::too_many_lines)] // full universal OS-wide Windows registry configuration (DPI, fonts, shims, HID, palette)
 pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
     let drv = match driver {
         GraphicsDriver::Wayland => "wayland",
@@ -545,7 +546,27 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\r\n");
     let _ = write!(out, "\"Graphics\"=\"{drv}\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
-    out.push_str("\"winemenubuilder.exe\"=\"\"\r\n\r\n");
+    out.push_str("\"winemenubuilder.exe\"=\"\"\r\n");
+    out.push_str("\"ole32\"=\"native,builtin\"\r\n");
+    out.push_str("\"ole32_wine\"=\"native\"\r\n");
+    out.push_str("\"sppc\"=\"native,builtin\"\r\n");
+    out.push_str("\"appxdeploymentclient\"=\"\"\r\n");
+    out.push_str("\"hvsimanagementapi\"=\"\"\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\r\n");
+    out.push_str("\"Version\"=\"win7\"\r\n\r\n");
+    // Ensure Microsoft Edge WebView2 renders via windowed software compositing on all apps
+    // (Adobe Creative Cloud 2026, Microsoft 365, Teams, QuickBooks, iCloud) rather than hanging on
+    // unimplemented DirectComposition / sandboxed GPU child processes.
+    for wv_key in [
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+    ] {
+        let _ = write!(
+            out,
+            "[{wv_key}]\r\n\
+             \"*\"=\"--no-sandbox --disable-gpu --disable-gpu-compositing --disable-direct-composition\"\r\n\r\n"
+        );
+    }
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\r\n");
     out.push_str("\"ShowCrashDialog\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n");
@@ -555,8 +576,84 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     out.push_str("\"FontSmoothing\"=\"2\"\r\n");
     out.push_str("\"FontSmoothingType\"=dword:00000002\r\n");
     out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Fonts]\r\n");
+    let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
     out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
+    // Universal NeoDesk Windows compatibility runtime (Direct2D 1.1+ effects, DirectWrite Selawik/
+    // Carlito/Caladea font substitution, WinRT ProtectionPolicyManager/Web.Http/Language/Json, UIA).
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows]\r\n");
+    out.push_str("\"AppInit_DLLs\"=\"neodesk_compat_shim.dll\"\r\n");
+    out.push_str("\"LoadAppInit_DLLs\"=dword:00000001\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\r\n");
+    out.push_str("\"Selawik (TrueType)\"=\"selawk.ttf\"\r\n");
+    out.push_str("\"Selawik Bold (TrueType)\"=\"selawkb.ttf\"\r\n");
+    out.push_str("\"Selawik Light (TrueType)\"=\"selawkl.ttf\"\r\n");
+    out.push_str("\"Selawik Semibold (TrueType)\"=\"selawksb.ttf\"\r\n");
+    out.push_str("\"Selawik Semilight (TrueType)\"=\"selawksl.ttf\"\r\n");
+    out.push_str("\"Carlito (TrueType)\"=\"Carlito-Regular.ttf\"\r\n");
+    out.push_str("\"Carlito Bold (TrueType)\"=\"Carlito-Bold.ttf\"\r\n");
+    out.push_str("\"Carlito Italic (TrueType)\"=\"Carlito-Italic.ttf\"\r\n");
+    out.push_str("\"Carlito Bold Italic (TrueType)\"=\"Carlito-BoldItalic.ttf\"\r\n");
+    out.push_str("\"Caladea (TrueType)\"=\"Caladea-Regular.ttf\"\r\n");
+    out.push_str("\"Caladea Bold (TrueType)\"=\"Caladea-Bold.ttf\"\r\n");
+    out.push_str("\"Caladea Italic (TrueType)\"=\"Caladea-Italic.ttf\"\r\n");
+    out.push_str("\"Caladea Bold Italic (TrueType)\"=\"Caladea-BoldItalic.ttf\"\r\n\r\n");
+    for section in [
+        "HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements",
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
+    ] {
+        let _ = write!(
+            out,
+            "[{section}]\r\n\
+             \"Segoe UI\"=\"Selawik\"\r\n\
+             \"Segoe UI Light\"=\"Selawik Light\"\r\n\
+             \"Segoe UI Semilight\"=\"Selawik Semilight\"\r\n\
+             \"Segoe UI Semibold\"=\"Selawik Semibold\"\r\n\
+             \"Calibri\"=\"Carlito\"\r\n\
+             \"Calibri Light\"=\"Carlito\"\r\n\
+             \"Cambria\"=\"Caladea\"\r\n\
+             \"Arial\"=\"Liberation Sans\"\r\n\
+             \"Times New Roman\"=\"Liberation Serif\"\r\n\
+             \"Courier New\"=\"Liberation Mono\"\r\n\
+             \"Tahoma\"=\"Selawik\"\r\n\
+             \"MS Shell Dlg\"=\"Selawik\"\r\n\
+             \"MS Shell Dlg 2\"=\"Selawik\"\r\n\r\n"
+        );
+    }
+    for hive in ["HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE"] {
+        let _ = write!(
+            out,
+            "[{hive}\\Software\\Classes\\CLSID\\{{6E29FABF-9977-42D1-8D0E-CA7E61AD87E6}}]\r\n\
+             @=\"NeoDesk UIAutomationRegistrar\"\r\n\r\n\
+             [{hive}\\Software\\Classes\\CLSID\\{{6E29FABF-9977-42D1-8D0E-CA7E61AD87E6}}\\InprocServer32]\r\n\
+             @=\"C:\\\\windows\\\\system32\\\\neodesk_uia.dll\"\r\n\
+             \"ThreadingModel\"=\"Both\"\r\n\r\n\
+             [{hive}\\Software\\Classes\\CLSID\\{{937C1A34-151D-4610-9CA6-A8CC9BDB5D83}}]\r\n\
+             @=\"NeoDesk InkDisp\"\r\n\r\n\
+             [{hive}\\Software\\Classes\\CLSID\\{{937C1A34-151D-4610-9CA6-A8CC9BDB5D83}}\\InprocServer32]\r\n\
+             @=\"C:\\\\windows\\\\system32\\\\neodesk_uia.dll\"\r\n\
+             \"ThreadingModel\"=\"Both\"\r\n\r\n"
+        );
+    }
+    for cls in [
+        "Windows.Web.Http.Filters.HttpBaseProtocolFilter",
+        "Windows.Web.Http.HttpClient",
+        "Windows.Web.Http.HttpMethod",
+        "Windows.Web.Http.HttpRequestMessage",
+    ] {
+        let _ = write!(
+            out,
+            "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\{cls}]\r\n\
+             \"DllPath\"=\"C:\\\\windows\\\\system32\\\\neodesk_compat_shim.dll\"\r\n\r\n"
+        );
+    }
+    // Full USB HID / controller / MIDI hardware passthrough for Windows apps (Akai MPK Mini,
+    // Stream Decks, studio interfaces, joysticks, security keys, and mobile USB bridges).
+    out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\winebus]\r\n");
+    out.push_str("\"Enable SDL\"=dword:00000001\r\n");
+    out.push_str("\"DisableHidraw\"=dword:00000000\r\n");
+    out.push_str("\"Map Controllers\"=dword:00000001\r\n\r\n");
     if let Some(p) = palette {
         // Keep Win32 client interiors high-contrast light (matching Windows 11 Win32 dialogs) so
         // CommandLinks, Qt/MFC buttons, and installers that hardcode dark text never become

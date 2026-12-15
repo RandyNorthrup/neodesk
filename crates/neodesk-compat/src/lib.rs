@@ -12,6 +12,7 @@
 pub mod android;
 pub mod barmenu;
 pub mod hub;
+pub mod office_c2r;
 pub mod provision;
 pub mod runners;
 pub mod script_runner;
@@ -283,8 +284,61 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
     env
 }
 
-fn unix_to_wine_path(path: &str) -> String {
+/// Translate an absolute Unix path into a Wine `Z:\...` path.
+#[must_use]
+pub fn unix_to_wine_path(path: &str) -> String {
     if path.starts_with('/') { format!("Z:{}", path.replace('/', "\\")) } else { path.to_owned() }
+}
+
+/// If `exe_path` already lives inside a NeoDesk-managed Windows prefix (`.../prefixes/<app_id>/pfx/...`),
+/// load that prefix's manifest and adapt it to launch `exe_path` directly inside the same prefix
+/// (preserving all installed DLLs, shims, registry keys, `WebView2`, and overrides).
+#[must_use]
+pub fn resolve_enclosing_prefix_manifest(
+    dirs: &XdgDirs,
+    exe_path: &Path,
+    extra_args: &[String],
+) -> Option<AppManifest> {
+    let prefixes_root = neodesk_compat_core::prefix::prefixes_root(dirs);
+    let rel = exe_path.strip_prefix(&prefixes_root).ok()?;
+    let app_id = rel.components().next()?.as_os_str().to_str()?;
+    let pfx = prefix_dir(dirs, app_id);
+    let mut manifest = load_manifest(&pfx).ok()?;
+    manifest.executable = exe_path.to_string_lossy().into_owned();
+    manifest.working_dir = exe_path.parent().map(Path::to_path_buf);
+    if let Some(stem) = exe_path.file_stem().and_then(|s| s.to_str()) {
+        stem.clone_into(&mut manifest.name);
+    }
+    manifest.args =
+        extra_args.iter().map(|a| if Path::new(a).is_file() { unix_to_wine_path(a) } else { a.clone() }).collect();
+    Some(manifest)
+}
+
+/// Load `app_id`'s prefix manifest adapted to run `exe_path` inside that prefix (for multi-app
+/// suites like Microsoft Office / Adobe Creative Cloud where Word/Excel/PowerPoint share a prefix).
+///
+/// # Errors
+/// Returns an error if the prefix manifest cannot be loaded.
+pub fn manifest_for_exe_in_prefix(
+    dirs: &XdgDirs,
+    app_id: &str,
+    exe_path: &Path,
+    extra_args: &[String],
+) -> Result<AppManifest, String> {
+    let pfx = prefix_dir(dirs, app_id);
+    let mut manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
+    manifest.executable = exe_path.to_string_lossy().into_owned();
+    manifest.working_dir = exe_path.parent().map(Path::to_path_buf);
+    if let Ok(pe_info) = pe::inspect_path(exe_path)
+        && let Some(best) = pe_info.version.best_display_name()
+    {
+        best.clone_into(&mut manifest.name);
+    } else if let Some(stem) = exe_path.file_stem().and_then(|s| s.to_str()) {
+        stem.clone_into(&mut manifest.name);
+    }
+    manifest.args =
+        extra_args.iter().map(|a| if Path::new(a).is_file() { unix_to_wine_path(a) } else { a.clone() }).collect();
+    Ok(manifest)
 }
 
 pub(crate) fn run_wineserver_wait<S: std::hash::BuildHasher>(env: &HashMap<String, String, S>) {
@@ -748,6 +802,10 @@ pub(crate) fn sync_registry_if_needed(
         // Force registry re-application after a fresh or upgraded prefix boot.
         let _ = fs::remove_file(pfx.join(".reg-applied"));
     }
+
+    // Stage NeoDesk OS universal compatibility shims (Direct2D 1.1+ effects, DirectWrite Selawik/
+    // Carlito/Caladea typography, WinRT statics, ole32/sppc/UIA) and fonts into EVERY Windows prefix.
+    provision::stage_universal_shims_and_fonts(pfx);
 
     let reg = pfx.join("neodesk.reg");
     let stamp = pfx.join(".reg-applied");

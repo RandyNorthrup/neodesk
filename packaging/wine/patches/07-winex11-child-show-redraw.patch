@@ -1,0 +1,455 @@
+diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
+index 1f91040..86ba7ea 100644
+--- a/dlls/winex11.drv/bitblt.c
++++ b/dlls/winex11.drv/bitblt.c
+@@ -845,6 +845,7 @@ BOOL X11DRV_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+                        physDevDst->dc_rect.left + dst->visrect.left,
+                        physDevDst->dc_rect.top + dst->visrect.top );
+             physDevDst->exposures++;
++            XFlush( gdi_display );
+             return TRUE;
+         }
+         if (physDevSrc->depth == 1)
+@@ -1294,6 +1295,7 @@ DWORD X11DRV_PutImage( PHYSDEV dev, HRGN clip, BITMAPINFO *info,
+ 
+         if (restore_region) restore_clipping_region( physdev );
+         add_device_bounds( physdev, &dst->visrect );
++        XFlush( gdi_display );
+         image->data = NULL;
+     }
+ 
+@@ -1589,6 +1591,8 @@ struct x11drv_window_surface
+     GC                    gc;
+     struct x11drv_image  *image;
+     BOOL                  byteswap;
++    XRectangle           *clip_rects;
++    UINT                  clip_count;
+ };
+ 
+ static struct x11drv_window_surface *get_x11_surface( struct window_surface *surface )
+@@ -1776,12 +1780,56 @@ static void x11drv_surface_set_clip( struct window_surface *window_surface, cons
+ 
+     TRACE( "surface %p, rects %p, count %u\n", surface, rects, count );
+ 
++    free( surface->clip_rects );
++    surface->clip_rects = NULL;
++    surface->clip_count = 0;
++
+     if (!count)
+         XSetClipMask( gdi_display, surface->gc, None );
+     else if ((xrects = xrectangles_from_rects( rects, count )))
+     {
+         XSetClipRectangles( gdi_display, surface->gc, 0, 0, xrects, count, YXBanded );
+-        free( xrects );
++        surface->clip_rects = xrects;
++        surface->clip_count = count;
++    }
++}
++
++static void subtract_cross_process_children( HWND parent, DWORD self_pid, UINT dpi, const RECT *top_rect,
++                                             Region rgn, BOOL *modified, int depth )
++{
++    HWND child;
++
++    if (depth > 12) return;
++    for (child = NtUserGetWindowRelative( parent, GW_CHILD ); child;
++         child = NtUserGetWindowRelative( child, GW_HWNDNEXT ))
++    {
++        DWORD child_pid = 0;
++        if (!NtUserIsWindowVisible( child )) continue;
++        if (NtUserGetWindowLongW( child, GWL_EXSTYLE ) & WS_EX_TRANSPARENT) continue;
++        NtUserGetWindowThread( child, &child_pid );
++        if (child_pid && child_pid != self_pid)
++        {
++            RECT crc;
++            if (NtUserGetWindowRect( child, &crc, dpi ) && crc.right > crc.left && crc.bottom > crc.top)
++            {
++                XRectangle xr;
++                Region child_rgn = XCreateRegion();
++                xr.x = crc.left - top_rect->left;
++                xr.y = crc.top - top_rect->top;
++                xr.width = crc.right - crc.left;
++                xr.height = crc.bottom - crc.top;
++                TRACE( "clipping cross-process child %p (pid %x vs %x, depth %d) rect %d,%d %ux%u\n",
++                       child, (unsigned)child_pid, (unsigned)self_pid, depth, xr.x, xr.y, xr.width, xr.height );
++                XUnionRectWithRegion( &xr, child_rgn, child_rgn );
++                XSubtractRegion( rgn, child_rgn, rgn );
++                XDestroyRegion( child_rgn );
++                *modified = TRUE;
++            }
++        }
++        else
++        {
++            subtract_cross_process_children( child, self_pid, dpi, top_rect, rgn, modified, depth + 1 );
++        }
+     }
+ }
+ 
+@@ -1797,6 +1845,8 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
+     XImage *ximage = surface->image->ximage;
+     const unsigned char *src = color_bits;
+     unsigned char *dst = (unsigned char *)ximage->data;
++    Region child_clip = NULL;
++    BOOL skip_blit = FALSE;
+ 
+     if (alpha_bits == -1)
+     {
+@@ -1848,10 +1898,83 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
+ #endif /* HAVE_LIBXSHAPE */
+     }
+ 
+-    if (!put_shm_image( ximage, &surface->image->shminfo, surface->window, surface->gc, rect, dirty ))
+-        XPutImage( gdi_display, surface->window, surface->gc, ximage, dirty->left,
+-                   dirty->top, rect->left + dirty->left, rect->top + dirty->top,
+-                   dirty->right - dirty->left, dirty->bottom - dirty->top );
++    /* Never overwrite visible cross-process child windows (e.g. Edge WebView2 / Chromium) that draw
++     * directly to the shared X11 window rather than into this process's private backing surface. */
++    if (window_surface->hwnd && NtUserGetWindowRelative( window_surface->hwnd, GW_CHILD ))
++    {
++        UINT dpi = NtUserGetDpiForWindow( window_surface->hwnd );
++        struct x11drv_win_data *wdata = get_win_data( window_surface->hwnd );
++        RECT top_rect;
++        BOOL have_rect = FALSE;
++        if (wdata)
++        {
++            top_rect = wdata->rects.visible;
++            release_win_data( wdata );
++            have_rect = TRUE;
++        }
++        else if (NtUserGetWindowRect( window_surface->hwnd, &top_rect, dpi ))
++        {
++            have_rect = TRUE;
++        }
++        if (have_rect)
++        {
++            XRectangle dirty_xr;
++            Region rgn = XCreateRegion();
++            BOOL modified = FALSE;
++            dirty_xr.x = rect->left + dirty->left;
++            dirty_xr.y = rect->top + dirty->top;
++            dirty_xr.width = dirty->right - dirty->left;
++            dirty_xr.height = dirty->bottom - dirty->top;
++            XUnionRectWithRegion( &dirty_xr, rgn, rgn );
++            subtract_cross_process_children( window_surface->hwnd, GetCurrentProcessId(), dpi, &top_rect,
++                                             rgn, &modified, 0 );
++            if (modified)
++            {
++                if (surface->clip_count)
++                {
++                    Region orig = XCreateRegion();
++                    UINT i;
++                    for (i = 0; i < surface->clip_count; i++)
++                        XUnionRectWithRegion( &surface->clip_rects[i], orig, orig );
++                    XIntersectRegion( rgn, orig, rgn );
++                    XDestroyRegion( orig );
++                }
++                if (XEmptyRegion( rgn ))
++                {
++                    skip_blit = TRUE;
++                    XDestroyRegion( rgn );
++                }
++                else
++                {
++                    child_clip = rgn;
++                    XSetRegion( gdi_display, surface->gc, child_clip );
++                }
++            }
++            else
++            {
++                XDestroyRegion( rgn );
++            }
++            TRACE( "flush hwnd %p rect %d,%d %ux%u modified=%d skip=%d\n",
++                   window_surface->hwnd, dirty_xr.x, dirty_xr.y, dirty_xr.width, dirty_xr.height, modified, skip_blit );
++        }
++    }
++
++    if (!skip_blit)
++    {
++        if (!put_shm_image( ximage, &surface->image->shminfo, surface->window, surface->gc, rect, dirty ))
++            XPutImage( gdi_display, surface->window, surface->gc, ximage, dirty->left,
++                       dirty->top, rect->left + dirty->left, rect->top + dirty->top,
++                       dirty->right - dirty->left, dirty->bottom - dirty->top );
++    }
++
++    if (child_clip)
++    {
++        if (surface->clip_count)
++            XSetClipRectangles( gdi_display, surface->gc, 0, 0, surface->clip_rects, surface->clip_count, YXBanded );
++        else
++            XSetClipMask( gdi_display, surface->gc, None );
++        XDestroyRegion( child_clip );
++    }
+ 
+     XFlush( gdi_display );
+ 
+@@ -1866,6 +1989,7 @@ static void x11drv_surface_destroy( struct window_surface *window_surface )
+     struct x11drv_window_surface *surface = get_x11_surface( window_surface );
+ 
+     TRACE( "freeing %p\n", surface );
++    free( surface->clip_rects );
+     if (surface->gc) XFreeGC( gdi_display, surface->gc );
+     if (surface->image) x11drv_image_destroy( surface->image );
+ }
+@@ -1998,5 +2122,7 @@ BOOL X11DRV_CreateWindowSurface( HWND hwnd, BOOL layered, const RECT *surface_re
+ 
+ done:
+     release_win_data( data );
++    if (hwnd && NtUserIsWindowVisible( hwnd ))
++        x11drv_redraw_cross_process_children( hwnd );
+     return TRUE;
+ }
+diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
+index 884814b..93c7599 100644
+--- a/dlls/winex11.drv/event.c
++++ b/dlls/winex11.drv/event.c
+@@ -498,7 +498,7 @@ static void set_focus( Display *display, HWND focus, Time time )
+ 
+     TRACE( "setting foreground window to %p\n", focus );
+ 
+-    if (!is_net_supported( x11drv_atom(_NET_ACTIVE_WINDOW) ))
++    if (!is_net_supported( x11drv_atom(_NET_ACTIVE_WINDOW) ) || get_net_active_window( display ) == None)
+     {
+         NtUserSetForegroundWindowInternal( focus );
+ 
+@@ -726,7 +726,12 @@ static BOOL X11DRV_FocusIn( HWND hwnd, XEvent *xev )
+ 
+     xim_set_focus( hwnd, TRUE );
+ 
+-    if (use_take_focus) return TRUE;
++    if (use_take_focus)
++    {
++        if (can_activate_window(hwnd) && NtUserGetForegroundWindow() != hwnd)
++            NtUserSetForegroundWindowInternal( hwnd );
++        return TRUE;
++    }
+ 
+     if (!can_activate_window(hwnd))
+     {
+@@ -879,6 +884,16 @@ static BOOL X11DRV_Expose( HWND hwnd, XEvent *xev )
+     release_win_data( data );
+ 
+     NtUserExposeWindowSurface( hwnd, flags, &rect );
++    if (event->window != root_window)
++    {
++        HWND child;
++        for (child = NtUserGetWindowRelative( hwnd, GW_CHILD ); child;
++             child = NtUserGetWindowRelative( child, GW_HWNDNEXT ))
++        {
++            if (NtUserIsWindowVisible( child ))
++                NtUserRedrawWindow( child, NULL, 0, RDW_INVALIDATE | RDW_ALLCHILDREN );
++        }
++    }
+     return TRUE;
+ }
+ 
+diff --git a/dlls/winex11.drv/keyboard.c b/dlls/winex11.drv/keyboard.c
+index 77907de..fcdb57f 100644
+--- a/dlls/winex11.drv/keyboard.c
++++ b/dlls/winex11.drv/keyboard.c
+@@ -1318,7 +1318,7 @@ static void X11DRV_send_keyboard_input( HWND hwnd, WORD vkey, WORD scan, UINT fl
+     input.ki.time        = time;
+     input.ki.dwExtraInfo = 0;
+ 
+-    NtUserSendHardwareInput( hwnd, 0, &input, 0 );
++    NtUserSendHardwareInput( NtUserGetForegroundWindow() ? 0 : hwnd, 0, &input, 0 );
+ }
+ 
+ 
+diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
+index cb79ed5..a377516 100644
+--- a/dlls/winex11.drv/mouse.c
++++ b/dlls/winex11.drv/mouse.c
+@@ -1581,8 +1581,26 @@ BOOL X11DRV_ButtonPress( HWND hwnd, XEvent *xev )
+ 
+     if ((data = get_win_data( hwnd )))
+     {
++        Window whole = data->whole_window;
++        Display *dpy = data->display;
+         window_set_user_time( data, event->time, FALSE );
+         release_win_data( data );
++        if (whole)
++        {
++            Window focused = None;
++            int revert = RevertToNone;
++            XGetInputFocus( dpy, &focused, &revert );
++            if (focused != whole)
++            {
++                XSetInputFocus( dpy, whole, RevertToParent, event->time );
++                XFlush( dpy );
++            }
++            if (NtUserGetForegroundWindow() != hwnd &&
++                !(NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_NOACTIVATE))
++            {
++                NtUserSetForegroundWindowInternal( hwnd );
++            }
++        }
+     }
+ 
+     pt = map_event_coords( hwnd, event->window, event->root, root, pt );
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+index d7df0a8..01e1067 100644
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1994,6 +1994,11 @@ void net_active_window_notify( unsigned long serial, Window value, Time time )
+     const char *expected, *received;
+     HWND current_hwnd, pending_hwnd;
+ 
++    /* Per EWMH, _NET_ACTIVE_WINDOW must be a client window or None, never the root window.
++     * Some XWayland WMs (e.g. Smithay 0.7) write screen.root on root FocusIn/FocusOut; ignore it
++     * so Wine does not spuriously deactivate its foreground window to the desktop. */
++    if (value == DefaultRootWindow( data->display )) return;
++
+     current_hwnd = hwnd_from_window( data->display, value );
+     pending_hwnd = hwnd_from_window( data->display, *pending );
+ 
+@@ -2021,6 +2026,7 @@ Window get_net_active_window( Display *display )
+         XFree( value );
+     }
+ 
++    if (window == DefaultRootWindow( display )) window = None;
+     return window;
+ }
+ 
+@@ -3259,6 +3265,71 @@ static BOOL get_desired_wm_state( DWORD style, const struct window_rects *rects
+ }
+ 
+ 
++static void notify_cross_process_descendants( HWND parent, DWORD self_pid, int depth )
++{
++    HWND child;
++
++    if (depth > 8) return;
++    for (child = NtUserGetWindowRelative( parent, GW_CHILD ); child;
++         child = NtUserGetWindowRelative( child, GW_HWNDNEXT ))
++    {
++        DWORD child_pid = 0;
++        if (!NtUserIsWindowVisible( child )) continue;
++        NtUserGetWindowThread( child, &child_pid );
++        if (child_pid && child_pid != self_pid)
++        {
++            NtUserRedrawWindow( child, NULL, 0, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN );
++            continue;
++        }
++        notify_cross_process_descendants( child, self_pid, depth + 1 );
++    }
++}
++
++void x11drv_redraw_cross_process_children( HWND hwnd )
++{
++    notify_cross_process_descendants( hwnd, GetCurrentProcessId(), 0 );
++}
++
++static void invalidate_visible_children( HWND parent, HWND skip )
++{
++    HWND child;
++    DWORD self_pid = GetCurrentProcessId();
++    for (child = NtUserGetWindowRelative( parent, GW_CHILD ); child;
++         child = NtUserGetWindowRelative( child, GW_HWNDNEXT ))
++    {
++        if (child == skip || !NtUserIsWindowVisible( child )) continue;
++        NtUserRedrawWindow( child, NULL, 0, RDW_INVALIDATE | RDW_ALLCHILDREN );
++        notify_cross_process_descendants( child, self_pid, 0 );
++    }
++}
++
++static void expose_child_root_window( HWND hwnd, UINT swp_flags )
++{
++    HWND root;
++
++    if (swp_flags & SWP_HIDEWINDOW)
++    {
++        root = NtUserGetAncestor( hwnd, GA_ROOT );
++        if (root && root != hwnd) invalidate_visible_children( root, hwnd );
++        return;
++    }
++
++    if ((swp_flags & SWP_SHOWWINDOW) ||
++        ((!(swp_flags & SWP_NOSIZE) || !(swp_flags & SWP_NOZORDER)) && NtUserIsWindowVisible( hwnd )))
++    {
++        HWND parent = NtUserGetAncestor( hwnd, GA_PARENT );
++        DWORD self_pid = GetCurrentProcessId(), parent_pid = 0;
++        NtUserRedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_ALLCHILDREN );
++        if (parent && parent != hwnd && parent != NtUserGetDesktopWindow())
++        {
++            NtUserGetWindowThread( parent, &parent_pid );
++            if (parent_pid == self_pid && NtUserIsWindowVisible( parent ))
++                NtUserRedrawWindow( parent, NULL, 0, RDW_INVALIDATE | RDW_ALLCHILDREN );
++        }
++        notify_cross_process_descendants( hwnd, self_pid, 0 );
++    }
++}
++
+ /***********************************************************************
+  *		WindowPosChanged   (X11DRV.@)
+  */
+@@ -3272,7 +3343,11 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+ 
+     if ((is_managed = is_window_managed( hwnd, swp_flags, fullscreen ))) make_owner_managed( hwnd );
+ 
+-    if (!(data = get_win_data( hwnd ))) return;
++    if (!(data = get_win_data( hwnd )))
++    {
++        expose_child_root_window( hwnd, swp_flags );
++        return;
++    }
+     if (is_managed) window_set_managed( data, TRUE );
+ 
+     old_rects = data->rects;
+@@ -3305,6 +3380,7 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     if (!data->whole_window)
+     {
+         release_win_data( data );
++        expose_child_root_window( hwnd, swp_flags );
+         return;
+     }
+ 
+@@ -3341,6 +3417,9 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+     XFlush( data->display );  /* make sure changes are done before we start painting again */
+     release_win_data( data );
+ 
++    if (new_style & WS_VISIBLE)
++        notify_cross_process_descendants( hwnd, GetCurrentProcessId(), 0 );
++
+     if (was_fullscreen) NtUserClipCursor( NULL );
+ }
+ 
+diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
+index 22462df..ad2b5aa 100644
+--- a/dlls/winex11.drv/x11drv.h
++++ b/dlls/winex11.drv/x11drv.h
+@@ -735,6 +735,7 @@ extern void set_net_active_window( HWND hwnd, HWND previous );
+ extern Window get_net_active_window( Display *display );
+ extern void net_active_window_notify( unsigned long serial, Window window, Time time );
+ extern void net_active_window_init( struct x11drv_thread_data *data );
++extern void x11drv_redraw_cross_process_children( HWND hwnd );
+ extern void net_supported_init( struct x11drv_thread_data *data );
+ extern BOOL is_net_supported( Atom atom );
+ 
+diff --git a/dlls/winex11.drv/xrender.c b/dlls/winex11.drv/xrender.c
+index dd3f596..dbe766f 100644
+--- a/dlls/winex11.drv/xrender.c
++++ b/dlls/winex11.drv/xrender.c
+@@ -1777,6 +1777,7 @@ static BOOL xrenderdrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+     else xrender_stretch_blit( physdev_src, physdev_dst, 0, src, dst );
+ 
+     add_device_bounds( physdev_dst->x11dev, &dst->visrect );
++    XFlush( gdi_display );
+     return TRUE;
+ 
+ x11drv_fallback:
+@@ -1855,6 +1856,7 @@ static DWORD xrenderdrv_PutImage( PHYSDEV dev, HRGN clip, BITMAPINFO *info,
+ 
+         pXRenderFreePicture( gdi_display, src_pict );
+         XFreePixmap( gdi_display, src_pixmap );
++        XFlush( gdi_display );
+     }
+     return ret;
+ 
+@@ -2020,6 +2022,7 @@ static BOOL xrenderdrv_AlphaBlend( PHYSDEV dst_dev, struct bitblt_coords *dst,
+ 
+     pthread_mutex_unlock( &xrender_mutex );
+     add_device_bounds( physdev_dst->x11dev, &dst->visrect );
++    XFlush( gdi_display );
+     return TRUE;
+ }
+ 

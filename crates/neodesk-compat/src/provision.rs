@@ -549,6 +549,139 @@ fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progr
     let _ = fs::write(&stamp, b"ok\n");
 }
 
+const WEBVIEW2_X64_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
+
+/// Stage NeoDesk OS universal Windows compatibility shims (`ole32.dll`, `ole32_wine.dll`,
+/// `neodesk_compat_shim.dll`, `sppc.dll`, `neodesk_uia.dll`) and metric-compatible UI/document
+/// fonts (`Selawik`, `Carlito`, `Caladea`, `Liberation`) into `pfx`.
+///
+/// Idempotent and fast: only copies files when missing or size differs, giving every Windows app
+/// on NeoDesk OS (Office, Adobe Creative Cloud, WPF, `WinUI`, Electron, games) native Direct2D 1.1+
+/// effects, DirectWrite Selawik/Carlito typography, `WinRT` statics, and UIA support automatically.
+pub fn stage_universal_shims_and_fonts(pfx: &Path) {
+    let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
+    let sys32 = wine_root.join("drive_c/windows/system32");
+    let fonts_dst = wine_root.join("drive_c/windows/Fonts");
+
+    let shim_dir = Path::new("/usr/share/neodesk/compat/shims");
+    if shim_dir.is_dir() && fs::create_dir_all(&sys32).is_ok() {
+        for dll in ["ole32.dll", "ole32_wine.dll", "neodesk_compat_shim.dll", "sppc.dll", "neodesk_uia.dll"] {
+            let src = shim_dir.join(dll);
+            let dst = sys32.join(dll);
+            if src.is_file() && needs_copy(&src, &dst) {
+                let _ = fs::remove_file(&dst);
+                let _ = fs::copy(&src, &dst);
+            }
+        }
+    }
+
+    if fs::create_dir_all(&fonts_dst).is_ok() {
+        for font_dir in [
+            Path::new("/usr/share/fonts/neodesk-selawik"),
+            Path::new("/usr/share/neodesk/explorer/fonts"),
+            Path::new("/usr/share/fonts/carlito"),
+            Path::new("/usr/share/fonts/caladea"),
+            Path::new("/usr/share/fonts/crosextra"),
+            Path::new("/usr/share/fonts/liberation"),
+        ] {
+            let Ok(entries) = fs::read_dir(font_dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf"))
+                    && let Some(name) = path.file_name()
+                {
+                    let dst = fonts_dst.join(name);
+                    if needs_copy(&path, &dst) {
+                        let _ = fs::copy(&path, &dst);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn needs_copy(src: &Path, dst: &Path) -> bool {
+    let Ok(s_meta) = fs::metadata(src) else {
+        return false;
+    };
+    let Ok(d_meta) = fs::symlink_metadata(dst) else {
+        return true;
+    };
+    if d_meta.file_type().is_symlink() {
+        return true;
+    }
+    s_meta.len() != d_meta.len()
+}
+
+fn install_webview2_if_needed<S: std::hash::BuildHasher>(
+    dirs: &XdgDirs,
+    pfx: &Path,
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) {
+    let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
+    let wv_app = wine_root.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application");
+    if wv_app.is_dir()
+        && fs::read_dir(&wv_app)
+            .is_ok_and(|mut it| it.any(|e| e.is_ok_and(|e| e.path().join("msedgewebview2.exe").is_file())))
+    {
+        return;
+    }
+    progress("Installing Microsoft Edge WebView2 Runtime…");
+    let dest = runners_dir(dirs).join("webview2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe");
+    if !dest.is_file() && curl_download(WEBVIEW2_X64_URL, &dest).is_err() {
+        return;
+    }
+    // Edge WebView2 standalone installer needs an active display session (X11 or Wayland) to run
+    // its silent self-extractor cleanly; inherit env (not DISPLAY="") with winemenubuilder disabled.
+    let mut wv_env: HashMap<String, String> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    if !wv_env.contains_key("DISPLAY") && Path::new("/tmp/.X11-unix/X0").exists() {
+        wv_env.insert("DISPLAY".to_owned(), ":0".to_owned());
+    }
+    let _ = Command::new("wine")
+        .arg(&dest)
+        .args(["/silent", "/install"])
+        .env_clear()
+        .envs(&wv_env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let headless = crate::headless_wine_env(env);
+    for svc in ["edgeupdate", "edgeupdatem"] {
+        let _ = Command::new("wine")
+            .args([
+                "reg",
+                "add",
+                &format!("HKLM\\System\\CurrentControlSet\\Services\\{svc}"),
+                "/v",
+                "Start",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "4",
+                "/f",
+            ])
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    // Shut down any lingering MicrosoftEdgeUpdate.exe /c background service left by the installer.
+    let _ = Command::new("wineserver")
+        .arg("-k")
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
     dirs: &XdgDirs,
     pfx: &Path,
@@ -605,6 +738,8 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
             install_dotnet_desktop_if_needed(dirs, pfx, major, progress);
         } else if verb.eq_ignore_ascii_case("vcrun2022") {
             install_vcrun2022_if_needed(dirs, pfx, env, progress);
+        } else if verb.eq_ignore_ascii_case("webview2") {
+            install_webview2_if_needed(dirs, pfx, env, progress);
         }
     }
 
@@ -619,6 +754,7 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
                 || v.eq_ignore_ascii_case("vkd3d")
                 || v.eq_ignore_ascii_case("vkd3d-proton")
                 || v.eq_ignore_ascii_case("vcrun2022")
+                || v.eq_ignore_ascii_case("webview2")
                 || parse_dotnet_desktop_major(v).is_some()
                 || (local_mono_covers_dotnet48 && v.eq_ignore_ascii_case("dotnet48"))
                 || (has_system_fonts && v.eq_ignore_ascii_case("corefonts")))

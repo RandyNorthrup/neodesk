@@ -1,0 +1,65 @@
+diff --git a/server/window.c b/server/window.c
+index 3cd82b0..1d00907 100644
+--- a/server/window.c
++++ b/server/window.c
+@@ -1227,6 +1227,48 @@ static struct region *clip_children( struct window *parent, struct window *last,
+ }
+ 
+ 
++/* clip visible cross-process descendant windows (e.g. Edge WebView2 / Chromium) out of a parent
++ * process's GDI DC even when the parent omits WS_CLIPCHILDREN, so async WM_ERASEBKGND / PatBlt
++ * in the host process cannot overwrite already-rendered cross-process child pixels. */
++static struct region *clip_cross_process_children( struct window *parent, struct process *owner_process,
++                                                   struct region *region, int offset_x, int offset_y, int depth )
++{
++    struct window *ptr;
++    struct region *tmp;
++
++    if (!owner_process || depth > 8 || is_region_empty( region )) return region;
++    if (!(tmp = create_empty_region())) return NULL;
++
++    LIST_FOR_EACH_ENTRY( ptr, &parent->children, struct window, entry )
++    {
++        if (!(ptr->style & WS_VISIBLE)) continue;
++        if (ptr->ex_style & WS_EX_TRANSPARENT) continue;
++        if (ptr->thread && ptr->thread->process != owner_process)
++        {
++            set_region_rect( tmp, &ptr->visible_rect );
++            if (ptr->win_region && !intersect_window_region( tmp, ptr ))
++            {
++                free_region( tmp );
++                return NULL;
++            }
++            offset_region( tmp, offset_x, offset_y );
++            if (!(region = subtract_region( region, region, tmp ))) break;
++            if (is_region_empty( region )) break;
++        }
++        else
++        {
++            if (!(region = clip_cross_process_children( ptr, owner_process, region,
++                                                        offset_x + ptr->client_rect.left,
++                                                        offset_y + ptr->client_rect.top, depth + 1 )))
++                break;
++            if (is_region_empty( region )) break;
++        }
++    }
++    free_region( tmp );
++    return region;
++}
++
++
+ /* set the region to the client rect clipped by the window rect, in parent-relative coordinates */
+ static void set_region_client_rect( struct region *region, struct window *win )
+ {
+@@ -1299,6 +1341,11 @@ static struct region *get_visible_region( struct window *win, unsigned int flags
+     {
+         if (!clip_children( win, NULL, region, win->client_rect.left, win->client_rect.top )) goto error;
+     }
++    else if (win->thread)
++    {
++        if (!clip_cross_process_children( win, win->thread->process, region,
++                                          win->client_rect.left, win->client_rect.top, 0 )) goto error;
++    }
+ 
+     /* clip siblings of ancestors */
+ 

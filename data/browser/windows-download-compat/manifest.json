@@ -1,0 +1,85 @@
+{
+  "manifest_version": 3,
+  "name": "NeoDesk Windows Software Compatibility",
+  "short_name": "NeoDesk WinCompat",
+  "version": "1.0.0",
+  "description": "Presents Windows platform headers and browser metadata on Windows-gated software portals (Adobe, Microsoft, Autodesk, etc.) so native Windows installers download directly on NeoDesk OS.",
+  "permissions": [
+    "declarativeNetRequest",
+    "declarativeNetRequestWithHostAccess",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.adobe.com/*",
+    "*://adobe.com/*",
+    "*://*.adobe.io/*",
+    "*://*.adobelogin.com/*",
+    "*://*.microsoft.com/*",
+    "*://microsoft.com/*",
+    "*://*.office.com/*",
+    "*://office.com/*",
+    "*://*.office365.com/*",
+    "*://*.autodesk.com/*",
+    "*://*.affinity.serif.com/*",
+    "*://*.corel.com/*",
+    "*://*.coreldraw.com/*",
+    "*://*.intuit.com/*",
+    "*://*.native-instruments.com/*",
+    "*://*.steinberg.net/*",
+    "*://*.magix.com/*",
+    "*://*.daybreakgames.com/*",
+    "*://*.mtgo.com/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "win_compat_static",
+        "enabled": true,
+        "path": "rules_static.json"
+      }
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.adobe.com/*",
+        "*://adobe.com/*",
+        "*://*.adobe.io/*",
+        "*://*.adobelogin.com/*",
+        "*://*.microsoft.com/*",
+        "*://microsoft.com/*",
+        "*://*.office.com/*",
+        "*://office.com/*",
+        "*://*.office365.com/*",
+        "*://*.autodesk.com/*",
+        "*://*.affinity.serif.com/*",
+        "*://*.corel.com/*",
+        "*://*.coreldraw.com/*",
+        "*://*.intuit.com/*",
+        "*://*.native-instruments.com/*",
+        "*://*.steinberg.net/*",
+        "*://*.magix.com/*",
+        "*://*.daybreakgames.com/*",
+        "*://*.mtgo.com/*"
+      ],
+      "js": ["content_main.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "NeoDesk Windows Download Compatibility",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "128": "icon128.png"
+  }
+}

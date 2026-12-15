@@ -3592,3 +3592,105 @@ fn exclusive_zone_relocate_syncs_atomically_on_resized_commit_and_layer_redraw_s
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn child_dialogs_float_centered_above_parent_without_splitting_tiles() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-child-float";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut proto = ProtoClient::default();
+    queue.roundtrip(&mut proto)?;
+    let comp = proto.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let wm_base = proto.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let shm = proto.shm.as_ref().ok_or("missing wl_shm")?.clone();
+
+    let make_buf =
+        |w: i32,
+         h: i32|
+         -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+            let f = tempfile::NamedTempFile::new()?;
+            let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+            f.as_file().set_len(u64::try_from(len)?)?;
+            let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), len, &qh, ());
+            let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+            Ok((f, pool, buf))
+        };
+
+    // 1. Map parent top-level window -> fills entire tiled workspace, floating == false.
+    let p_surf = comp.create_surface(&qh, ());
+    let p_xdg = wm_base.get_xdg_surface(&p_surf, &qh, ());
+    let p_top = p_xdg.get_toplevel(&qh, ());
+    p_top.set_title("ParentApp".to_owned());
+    p_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    let (pw, ph) = proto.last_configure_size;
+    let (_pf, _pp, p_buf) = make_buf(pw, ph)?;
+    p_xdg.set_window_geometry(0, 0, pw, ph);
+    p_surf.attach(Some(&p_buf), 0, 0);
+    p_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let before = client.wire_windows()?;
+    assert_eq!(before.len(), 1);
+    assert!(!before[0].floating, "top-level parent must remain tiled");
+    let parent_rect = (before[0].x, before[0].y, before[0].width, before[0].height);
+    let parent_addr = before[0].address.clone();
+
+    // 2. Map child dialog with xdg_toplevel::set_parent(Some(&p_top)) at natural size 480x300.
+    let c_surf = comp.create_surface(&qh, ());
+    let c_xdg = wm_base.get_xdg_surface(&c_surf, &qh, ());
+    let c_top = c_xdg.get_toplevel(&qh, ());
+    c_top.set_title("ChildDialog".to_owned());
+    c_top.set_parent(Some(&p_top));
+    c_surf.commit();
+    queue.roundtrip(&mut proto)?;
+    let (_cf, _cp, c_buf) = make_buf(480, 300)?;
+    c_xdg.set_window_geometry(0, 0, 480, 300);
+    c_surf.attach(Some(&c_buf), 0, 0);
+    c_surf.commit();
+    queue.roundtrip(&mut proto)?;
+
+    let after = client.wire_windows()?;
+    assert_eq!(after.len(), 2);
+    let parent_now = after.iter().find(|w| w.title == "ParentApp").ok_or("missing parent")?;
+    let child_now = after.iter().find(|w| w.title == "ChildDialog").ok_or("missing child")?;
+
+    assert!(!parent_now.floating, "parent remains tiled");
+    assert_eq!(
+        (parent_now.x, parent_now.y, parent_now.width, parent_now.height),
+        parent_rect,
+        "floating child dialog must NEVER split or shrink its tiled parent"
+    );
+    assert!(child_now.floating, "child dialog must report floating=true");
+    assert_eq!((child_now.width, child_now.height), (480, 300), "child dialog keeps its natural size");
+    let expected_left = parent_rect.0 + (parent_rect.2 - 480) / 2;
+    let expected_top = parent_rect.1 + (parent_rect.3 - 300) / 2;
+    assert_eq!((child_now.x, child_now.y), (expected_left, expected_top), "child dialog centers over its parent");
+
+    // 3. Moving parent to workspace 2 automatically carries its floating child dialog to workspace 2.
+    let parent_win =
+        client.windows()?.into_iter().find(|w| w.address == parent_addr).ok_or("missing parent core Window")?;
+    client.move_window_to_workspace(&parent_win, "2")?;
+    queue.roundtrip(&mut proto)?;
+    let moved = client.wire_windows()?;
+    let p_moved = moved.iter().find(|w| w.title == "ParentApp").ok_or("missing moved parent")?;
+    let c_moved = moved.iter().find(|w| w.title == "ChildDialog").ok_or("missing moved child")?;
+    assert_eq!(p_moved.workspace, "2");
+    assert_eq!(c_moved.workspace, "2", "floating child must follow its parent across workspaces");
+
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

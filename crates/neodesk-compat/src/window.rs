@@ -200,6 +200,17 @@ pub enum OpenMode {
     Configure(PathBuf),
     /// Launch an already-installed Windows/Linux game or app with the Slide-Down Option Menu (`--launch <APP_ID>`).
     LaunchInstalled(String),
+    /// Launch a specific executable inside an existing installed prefix (`--launch-in <APP_ID> <EXE> [ARGS...]`).
+    LaunchInPrefix {
+        /// Installed prefix slug (e.g. `"microsoft-office-2019"` or `"microsoft-365"`).
+        app_id: String,
+        /// Executable inside the prefix (e.g. `EXCEL.EXE`, `POWERPNT.EXE`).
+        executable: PathBuf,
+        /// Optional command-line arguments / document paths.
+        args: Vec<String>,
+    },
+    /// Install Microsoft Office / Microsoft 365 Click-to-Run natively (`--install-office <PATH>`).
+    InstallOffice(PathBuf),
     /// Execute a local `.yml` / `.yaml` / `.json` game installer script (`--install-script <FILE>`).
     RunScript(PathBuf),
     /// Install a built-in 1-click PC Storefront invoked from App Store (`--install-storefront <SLUG>`).
@@ -219,6 +230,13 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
                 Err(err) => show_error_window(app, "Could Not Start Application", &err.to_string()),
             }
         }
+        OpenMode::LaunchInPrefix { app_id, executable, args } => {
+            match crate::manifest_for_exe_in_prefix(&dirs, &app_id, &executable, &args) {
+                Ok(manifest) => launch_windows_with_progress(app, dirs, manifest),
+                Err(err) => show_error_window(app, "Could Not Start Application", &err),
+            }
+        }
+        OpenMode::InstallOffice(path) => install_office_with_progress(app, dirs, path),
         OpenMode::NativeOpen(path) => handle_native_open(app, dirs, &path),
         OpenMode::RunScript(path) => {
             let parent = gtk::ApplicationWindow::builder().application(app).build();
@@ -246,6 +264,18 @@ pub fn open_window(app: &gtk::Application, dirs: XdgDirs, target_file: Option<Pa
 }
 
 fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
+    // 0. Microsoft Office / Microsoft 365 Click-to-Run (.img/.iso, Office/Data, OfficeSetup.exe)
+    if neodesk_compat_core::office_c2r::detect_office_c2r_source(path).is_some() {
+        install_office_with_progress(app, dirs, path.to_path_buf());
+        return;
+    }
+
+    // 0b. Executable already inside an installed prefix -> launch inside its enclosing prefix!
+    if let Some(manifest) = crate::resolve_enclosing_prefix_manifest(&dirs, path, &[]) {
+        launch_windows_with_progress(app, dirs, manifest);
+        return;
+    }
+
     let info = match inspect_file(path) {
         Ok(i) => i,
         Err(err) => {
@@ -289,6 +319,44 @@ fn handle_native_open(app: &gtk::Application, dirs: XdgDirs, path: &Path) {
         Ok(manifest) => launch_windows_with_progress(app, dirs, manifest),
         Err(err) => show_error_window(app, &format!("Could Not Start {}", info.suggested_name), &err),
     }
+}
+
+fn install_office_with_progress(app: &gtk::Application, dirs: XdgDirs, source_path: PathBuf) {
+    let suite_label = neodesk_compat_core::office_c2r::detect_office_c2r_source(&source_path)
+        .map_or("Microsoft Office", |s| s.suite_display_name())
+        .to_owned();
+    let heading = format!("Installing {suite_label}");
+    let (window, status_label) = build_preparing_window(app, &heading, "Preparing installation…");
+    window.present();
+
+    let (tx, rx) = std::sync::mpsc::channel::<LaunchEvent<neodesk_compat_core::prefix::AppManifest>>();
+    let dirs_bg = dirs.clone();
+    std::thread::spawn(move || {
+        let res = crate::office_c2r::install_office_c2r_with_progress(&dirs_bg, &source_path, &mut |msg| {
+            let _ = tx.send(LaunchEvent::Progress(msg.to_owned()));
+        });
+        let _ = tx.send(LaunchEvent::Done(res));
+    });
+
+    let app_clone = app.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                LaunchEvent::Progress(msg) => status_label.set_label(&msg),
+                LaunchEvent::Done(Ok(manifest)) => {
+                    window.close();
+                    launch_windows_with_progress(&app_clone, dirs.clone(), manifest);
+                    return glib::ControlFlow::Break;
+                }
+                LaunchEvent::Done(Err(err)) => {
+                    window.close();
+                    show_error_window(&app_clone, &format!("Could Not Install {suite_label}"), &err);
+                    return glib::ControlFlow::Break;
+                }
+            }
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 fn install_android_with_progress(

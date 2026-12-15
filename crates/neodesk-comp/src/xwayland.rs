@@ -62,6 +62,27 @@ impl XWaylandShellHandler for NeoDeskComp {
     fn xwayland_shell_state(&mut self) -> &mut smithay::wayland::xwayland_shell::XWaylandShellState {
         &mut self.xwayland_shell_state
     }
+
+    fn surface_associated(
+        &mut self,
+        _xwm: XwmId,
+        _wl_surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+        surface: X11Surface,
+    ) {
+        // Re-apply keyboard focus once XWayland associates a `wl_surface` with the currently
+        // focused X11 window so `wl_keyboard::enter` is delivered alongside `WM_TAKE_FOCUS`.
+        if let Some(keyboard) = self.seat.get_keyboard()
+            && keyboard.current_focus() == Some(crate::handlers::KeyboardFocusTarget::X11(surface.clone()))
+        {
+            let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+            keyboard.set_focus(self, None, serial);
+            keyboard.set_focus(
+                self,
+                Some(crate::handlers::KeyboardFocusTarget::X11(surface)),
+                smithay::utils::SERIAL_COUNTER.next_serial(),
+            );
+        }
+    }
 }
 
 impl XwmHandler for NeoDeskComp {
@@ -222,6 +243,28 @@ impl XwmHandler for NeoDeskComp {
             .map(|m| m.address.clone())
         {
             self.begin_window_grab(&addr, crate::state::GrabMode::Move);
+        }
+    }
+
+    fn property_notify(
+        &mut self,
+        _xwm: XwmId,
+        surface: X11Surface,
+        property: smithay::xwayland::xwm::WmWindowProperty,
+    ) {
+        if matches!(
+            property,
+            smithay::xwayland::xwm::WmWindowProperty::TransientFor
+                | smithay::xwayland::xwm::WmWindowProperty::WindowType
+        ) {
+            let win = self
+                .windows
+                .iter()
+                .find(|m| m.window.x11_surface().is_some_and(|x| x == &surface))
+                .map(|m| m.window.clone());
+            if let Some(window) = win {
+                self.sync_child_parent_relationship(&window);
+            }
         }
     }
 }

@@ -1,0 +1,63 @@
+[
+  {
+    "id": 1,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        {
+          "header": "User-Agent",
+          "operation": "set",
+          "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+        },
+        {
+          "header": "Sec-CH-UA-Platform",
+          "operation": "set",
+          "value": "\"Windows\""
+        },
+        {
+          "header": "Sec-CH-UA-Platform-Version",
+          "operation": "set",
+          "value": "\"15.0.0\""
+        },
+        {
+          "header": "Sec-CH-UA-Arch",
+          "operation": "set",
+          "value": "\"x86\""
+        },
+        {
+          "header": "Sec-CH-UA-Bitness",
+          "operation": "set",
+          "value": "\"64\""
+        }
+      ]
+    },
+    "condition": {
+      "requestDomains": [
+        "adobe.com",
+        "adobe.io",
+        "adobelogin.com",
+        "microsoft.com",
+        "office.com",
+        "office365.com",
+        "autodesk.com",
+        "affinity.serif.com",
+        "corel.com",
+        "coreldraw.com",
+        "intuit.com",
+        "native-instruments.com",
+        "steinberg.net",
+        "magix.com",
+        "daybreakgames.com",
+        "mtgo.com"
+      ],
+      "resourceTypes": [
+        "main_frame",
+        "sub_frame",
+        "xmlhttprequest",
+        "script",
+        "other"
+      ]
+    }
+  }
+]

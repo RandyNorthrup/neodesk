@@ -3,12 +3,16 @@
 
 //! Smithay Wayland protocol handler implementations for [`NeoDeskComp`].
 
+use std::borrow::Cow;
+
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::input::KeyState;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
     LayerSurface as DesktopLayerSurface, PopupKind, Window, WindowSurfaceType, layer_map_for_output,
 };
+use smithay::input::keyboard::{KeyboardTarget, KeysymHandle, ModifiersState};
 use smithay::input::pointer::PointerHandle;
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
@@ -18,7 +22,7 @@ use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
 use smithay::reexports::wayland_server::protocol::wl_seat::WlSeat;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Resource};
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
+use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface, with_states,
@@ -33,6 +37,7 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
+use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
     ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
@@ -152,7 +157,11 @@ impl CompositorHandler for NeoDeskComp {
         let mut layers_changed = false;
         let mut exclusive_layer: Option<WlSurface> = None;
         let mut release_layer_focus = false;
-        let focused_id = self.seat.get_keyboard().and_then(|k| k.current_focus()).map(|s| s.id());
+        let focused_id = self
+            .seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus())
+            .and_then(|target| target.wl_surface().map(|s| s.id()));
         for output in &self.outputs {
             let mut map = layer_map_for_output(output);
             if let Some(layer) = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).cloned() {
@@ -205,7 +214,11 @@ impl CompositorHandler for NeoDeskComp {
             if let Some(layer_surface) = exclusive_layer
                 && let Some(keyboard) = self.seat.get_keyboard()
             {
-                keyboard.set_focus(self, Some(layer_surface), SERIAL_COUNTER.next_serial());
+                keyboard.set_focus(
+                    self,
+                    Some(KeyboardFocusTarget::Wayland(layer_surface)),
+                    SERIAL_COUNTER.next_serial(),
+                );
             } else if release_layer_focus {
                 self.focus_top_on_active_workspace();
             }
@@ -245,6 +258,14 @@ impl XdgShellHandler for NeoDeskComp {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.remove_window_by_toplevel(&surface);
         self.prune_closed_windows();
+    }
+
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        let win =
+            self.windows.iter().find(|m| m.window.toplevel().is_some_and(|t| t == &surface)).map(|m| m.window.clone());
+        if let Some(window) = win {
+            self.sync_child_parent_relationship(&window);
+        }
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
@@ -424,7 +445,7 @@ impl WlrLayerShellHandler for NeoDeskComp {
             .seat
             .get_keyboard()
             .and_then(|k| k.current_focus())
-            .is_some_and(|focused| focused.id() == destroyed_id);
+            .is_some_and(|focused| focused.wl_surface().is_some_and(|s| s.id() == destroyed_id));
         if had_focus && !self.is_locked() {
             self.focus_top_on_active_workspace();
         }
@@ -489,8 +510,89 @@ impl SessionLockHandler for NeoDeskComp {
     }
 }
 
+/// Seat keyboard focus target supporting both native Wayland surfaces and `XWayland` X11 windows.
+///
+/// Using [`smithay::xwayland::X11Surface`] directly as a [`KeyboardTarget`] ensures Smithay issues
+/// X11 `XSetInputFocus` and `WM_TAKE_FOCUS` whenever an X11 window receives keyboard focus, in
+/// addition to standard Wayland `wl_keyboard` events.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeyboardFocusTarget {
+    /// Native Wayland toplevel, `wlr-layer-shell` overlay, or session-lock surface.
+    Wayland(WlSurface),
+    /// Rootless `XWayland` X11 window.
+    X11(smithay::xwayland::X11Surface),
+}
+
+impl From<WlSurface> for KeyboardFocusTarget {
+    fn from(surface: WlSurface) -> Self {
+        Self::Wayland(surface)
+    }
+}
+
+impl From<smithay::xwayland::X11Surface> for KeyboardFocusTarget {
+    fn from(surface: smithay::xwayland::X11Surface) -> Self {
+        Self::X11(surface)
+    }
+}
+
+impl IsAlive for KeyboardFocusTarget {
+    fn alive(&self) -> bool {
+        match self {
+            Self::Wayland(surface) => surface.alive(),
+            Self::X11(surface) => surface.alive(),
+        }
+    }
+}
+
+impl WaylandFocus for KeyboardFocusTarget {
+    fn wl_surface(&self) -> Option<Cow<'_, WlSurface>> {
+        match self {
+            Self::Wayland(surface) => Some(Cow::Borrowed(surface)),
+            Self::X11(surface) => surface.wl_surface().map(Cow::Owned),
+        }
+    }
+}
+
+impl KeyboardTarget<NeoDeskComp> for KeyboardFocusTarget {
+    fn enter(&self, seat: &Seat<NeoDeskComp>, data: &mut NeoDeskComp, keys: Vec<KeysymHandle<'_>>, serial: Serial) {
+        match self {
+            Self::Wayland(surface) => KeyboardTarget::enter(surface, seat, data, keys, serial),
+            Self::X11(surface) => KeyboardTarget::enter(surface, seat, data, keys, serial),
+        }
+    }
+
+    fn leave(&self, seat: &Seat<NeoDeskComp>, data: &mut NeoDeskComp, serial: Serial) {
+        match self {
+            Self::Wayland(surface) => KeyboardTarget::leave(surface, seat, data, serial),
+            Self::X11(surface) => KeyboardTarget::leave(surface, seat, data, serial),
+        }
+    }
+
+    fn key(
+        &self,
+        seat: &Seat<NeoDeskComp>,
+        data: &mut NeoDeskComp,
+        key: KeysymHandle<'_>,
+        state: KeyState,
+        serial: Serial,
+        time: u32,
+    ) {
+        match self {
+            Self::Wayland(surface) => KeyboardTarget::key(surface, seat, data, key, state, serial, time),
+            Self::X11(surface) => KeyboardTarget::key(surface, seat, data, key, state, serial, time),
+        }
+    }
+
+    fn modifiers(&self, seat: &Seat<NeoDeskComp>, data: &mut NeoDeskComp, modifiers: ModifiersState, serial: Serial) {
+        match self {
+            Self::Wayland(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
+            Self::X11(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
+        }
+    }
+}
+
 impl SeatHandler for NeoDeskComp {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = KeyboardFocusTarget;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -498,11 +600,12 @@ impl SeatHandler for NeoDeskComp {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&KeyboardFocusTarget>) {
+        let focused_wl = focused.and_then(|target| target.wl_surface().map(Cow::into_owned));
         let ti = seat.text_input();
         ti.leave();
-        ti.set_focus(focused.cloned());
-        if focused.is_some() {
+        ti.set_focus(focused_wl.clone());
+        if focused_wl.is_some() {
             ti.enter();
         }
         self.sync_touch_osk();
@@ -668,7 +771,7 @@ pub fn focus_at(state: &mut NeoDeskComp, pos: Point<f64, Logical>) {
             if interactivity != KeyboardInteractivity::None
                 && let Some(keyboard) = state.seat.get_keyboard()
             {
-                keyboard.set_focus(state, Some(surface), SERIAL_COUNTER.next_serial());
+                keyboard.set_focus(state, Some(KeyboardFocusTarget::Wayland(surface)), SERIAL_COUNTER.next_serial());
             }
             return;
         }

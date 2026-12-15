@@ -170,18 +170,46 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
     },
     AppRecipe {
         id: "adobe-creative",
-        display_name: "Adobe Photoshop / Lightroom",
-        tier: SupportTier::Supported,
-        match_tokens: &["photoshop", "lightroom", "creativecloud", "adobe"],
+        display_name: "Adobe Creative Cloud",
+        tier: SupportTier::Verified,
+        match_tokens: &[
+            "photoshop",
+            "illustrator",
+            "premiere",
+            "acrobat",
+            "aftereffects",
+            "after effects",
+            "indesign",
+            "lightroom",
+            "audition",
+            "mediaencoder",
+            "media encoder",
+            "animate",
+            "bridge",
+            "incopy",
+            "dreamweaver",
+            "fresco",
+            "dimension",
+            "character animator",
+            "creativecloud",
+            "creative cloud",
+            "adobe",
+        ],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::X11,
         windows_version: "win10",
-        runtime_verbs: &["vcrun2022", "dxvk", "atmlib", "corefonts", "gdiplus"],
-        dll_overrides: &[("d3d11", "native,builtin"), ("dxgi", "native,builtin"), ("gdiplus", "native,builtin")],
+        runtime_verbs: &["webview2", "vcrun2022", "dxvk", "msxml6", "gdiplus", "atmlib", "corefonts"],
+        dll_overrides: &[
+            ("dcomp", ""),
+            ("d3d11", "native,builtin"),
+            ("dxgi", "native,builtin"),
+            ("gdiplus", "native,builtin"),
+            ("msxml6", "native,builtin"),
+        ],
         umu_id: None,
         realtime_audio: false,
-        notes: "Automatically tuned with hardware-accelerated graphics for offline creative builds. Affinity Photo, Darktable, and DaVinci Resolve are also ready for full creative workflows.",
-        native_alternative: Some("Affinity Photo, Darktable, or DaVinci Resolve"),
+        notes: "Automatically configured with NeoDesk's native Adobe Creative Cloud runtime, Edge WebView2 sign-in support, hardware-accelerated graphics, and full desktop integration.",
+        native_alternative: None,
     },
     AppRecipe {
         id: "blender-native",
@@ -888,7 +916,7 @@ mod tests {
         assert_eq!(office.tier, SupportTier::Supported);
 
         let ps = match_recipe("Photoshop_Set-up.exe").expect("photoshop recipe");
-        assert_eq!(ps.tier, SupportTier::Supported);
+        assert_eq!(ps.tier, SupportTier::Verified);
 
         assert_eq!(match_recipe("Battle.net-Setup.exe").expect("bnet").id, "battle-net");
         assert_eq!(match_recipe("Rockstar-Games-Launcher.exe").expect("rockstar").id, "rockstar-launcher");

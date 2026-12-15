@@ -168,6 +168,8 @@ pub struct ManagedWindow {
     /// Last observed `(min_size, max_size)` Wayland `xdg_toplevel` constraints so dynamic resizes
     /// (e.g. a Win32 dialog expanding an "Advanced Options" section) trigger immediate re-tiling.
     pub last_size_bounds: (Size<i32, Logical>, Size<i32, Logical>),
+    /// Last observed natural geometry of a floating child/dialog window so it re-centers cleanly once mapped.
+    pub last_floating_size: Size<i32, Logical>,
     /// Whether this window was last treated as an auxiliary tiny (`<= 4x4`) helper surface excluded from tiling.
     pub auxiliary_tiny: bool,
     /// Surface buffer mapping lifecycle (handles Wayland null-buffer unmap/remap cleanly).
@@ -265,6 +267,53 @@ impl ManagedWindow {
         geo.w > 0 && geo.h > 0 && (geo.w <= 4 || geo.h <= 4)
     }
 
+    /// True when this window has fixed size constraints (`min_size == max_size > 0`), characteristic
+    /// of modal/owned Win32 & toolkit dialogs.
+    #[must_use]
+    pub fn is_fixed_size(&self) -> bool {
+        if self.window.toplevel().is_some() {
+            let (min_sz, max_sz) = self.toplevel_size_bounds();
+            return min_sz.w > 0 && min_sz.w == max_sz.w && min_sz.h > 0 && min_sz.h == max_sz.h;
+        }
+        if let Some(x11) = self.window.x11_surface() {
+            return x11.size_hints().is_some_and(|hints| match (hints.min_size, hints.max_size) {
+                (Some((min_w, min_h)), Some((max_w, max_h))) => {
+                    min_w > 0 && min_w == max_w && min_h > 0 && min_h == max_h
+                }
+                _ => false,
+            });
+        }
+        false
+    }
+
+    /// True when this window is explicitly declared as a child, transient, modal dialog, splash, or popup
+    /// window (`xdg_toplevel::set_parent`, X11 `WM_TRANSIENT_FOR`, or X11 dialog/utility/splash/popup type).
+    #[must_use]
+    pub fn is_floating_child(&self) -> bool {
+        if let Some(toplevel) = self.window.toplevel() {
+            return toplevel.parent().is_some();
+        }
+        if let Some(x11) = self.window.x11_surface() {
+            if x11.is_transient_for().is_some() {
+                return true;
+            }
+            return matches!(
+                x11.window_type(),
+                Some(
+                    smithay::xwayland::xwm::WmWindowType::Dialog
+                        | smithay::xwayland::xwm::WmWindowType::Utility
+                        | smithay::xwayland::xwm::WmWindowType::Splash
+                        | smithay::xwayland::xwm::WmWindowType::Menu
+                        | smithay::xwayland::xwm::WmWindowType::PopupMenu
+                        | smithay::xwayland::xwm::WmWindowType::DropdownMenu
+                        | smithay::xwayland::xwm::WmWindowType::Tooltip
+                        | smithay::xwayland::xwm::WmWindowType::Notification
+                )
+            );
+        }
+        false
+    }
+
     /// Export as NeoDesk's wire window representation.
     #[must_use]
     pub fn to_wire(&self, pid: Option<u32>, monitor: String, frame: Option<Rectangle<i32, Logical>>) -> WireWindow {
@@ -284,7 +333,7 @@ impl ManagedWindow {
             y,
             width,
             height,
-            floating: false,
+            floating: self.is_floating_child(),
             fullscreen: self.fullscreen,
         }
     }
@@ -1753,7 +1802,7 @@ impl NeoDeskComp {
         self.next_window_id = self.next_window_id.saturating_add(1);
         let rank = self.bump_focus_rank();
         let address = format!("0x{id:x}");
-        let workspace = self.active_workspace.clone();
+        let workspace = self.parent_workspace_for_window(&window).unwrap_or_else(|| self.active_workspace.clone());
         let mut managed = ManagedWindow {
             id,
             address: address.clone(),
@@ -1767,6 +1816,7 @@ impl NeoDeskComp {
             foreign_handle: None,
             last_frame: None,
             last_size_bounds: (Size::default(), Size::default()),
+            last_floating_size: Size::default(),
             auxiliary_tiny: false,
             mapping: if window.x11_surface().is_some() {
                 SurfaceMappingState::Mapped
@@ -2185,7 +2235,9 @@ impl NeoDeskComp {
         let pid = self.client_pid_for(m);
         let frame = self.space.element_geometry(&m.window).or(m.last_frame);
         let monitor = self.monitor_of_workspace(&m.workspace);
-        m.to_wire(pid, monitor, frame)
+        let mut wire = m.to_wire(pid, monitor, frame);
+        wire.floating = self.window_is_floating_child(m);
+        wire
     }
 
     /// Record where every window on screen is, before any of them leaves it.
@@ -2344,10 +2396,20 @@ impl NeoDeskComp {
                 let _ = xwm.raise_window(x11);
             }
         }
-        if let Some(keyboard) = self.seat.get_keyboard()
-            && let Some(surface) = window.wl_surface()
-        {
-            keyboard.set_focus(self, Some(surface.into_owned()), SERIAL_COUNTER.next_serial());
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            if let Some(x11) = window.x11_surface() {
+                keyboard.set_focus(
+                    self,
+                    Some(crate::handlers::KeyboardFocusTarget::X11(x11.clone())),
+                    SERIAL_COUNTER.next_serial(),
+                );
+            } else if let Some(surface) = window.wl_surface() {
+                keyboard.set_focus(
+                    self,
+                    Some(crate::handlers::KeyboardFocusTarget::Wayland(surface.into_owned())),
+                    SERIAL_COUNTER.next_serial(),
+                );
+            }
         }
     }
 
@@ -2500,6 +2562,85 @@ impl NeoDeskComp {
         self.needs_redraw = true;
     }
 
+    /// Whether `managed` should float as a child/transient/dialog window rather than claim a tiled grid slot.
+    ///
+    /// Covers explicit protocol parents (`xdg_toplevel::set_parent`, X11 `WM_TRANSIENT_FOR`, X11 dialog/popup
+    /// window types) AND fixed-size secondary dialogs spawned by an already-mapped parent window of the same
+    /// process (e.g. Win32 `WS_POPUP` owned dialogs on `winewayland.drv`, which omit `xdg_toplevel::set_parent`).
+    #[must_use]
+    pub fn window_is_floating_child(&self, managed: &ManagedWindow) -> bool {
+        if managed.is_floating_child() {
+            return true;
+        }
+        managed.is_fixed_size() && self.same_pid_parent_address(managed).is_some()
+    }
+
+    /// Find an earlier non-fixed, non-floating tiled window belonging to the same process (PID) on the same
+    /// workspace — used to recognize owned Win32/toolkit fixed-size dialogs whose backend omits `set_parent`.
+    #[must_use]
+    fn same_pid_parent_address(&self, managed: &ManagedWindow) -> Option<String> {
+        let pid = self.client_pid_for(managed)?;
+        self.windows
+            .iter()
+            .find(|other| {
+                other.id < managed.id
+                    && other.address != managed.address
+                    && other.is_visible()
+                    && !other.is_auxiliary_tiny()
+                    && !other.is_floating_child()
+                    && !other.is_fixed_size()
+                    && other.workspace == managed.workspace
+                    && self.client_pid_for(other) == Some(pid)
+            })
+            .map(|other| other.address.clone())
+    }
+
+    /// Address of the managed parent window of `window`, if it is a Wayland `xdg_toplevel` with `set_parent`,
+    /// an X11 window with `WM_TRANSIENT_FOR`, or a fixed-size owned dialog of a same-PID parent window.
+    #[must_use]
+    pub fn parent_address_for_window(&self, window: &Window) -> Option<String> {
+        if let Some(parent_surface) = window.toplevel().and_then(smithay::wayland::shell::xdg::ToplevelSurface::parent)
+        {
+            return self
+                .windows
+                .iter()
+                .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == parent_surface.id()))
+                .map(|m| m.address.clone());
+        }
+        if let Some(parent_x11) = window.x11_surface().and_then(smithay::xwayland::X11Surface::is_transient_for) {
+            return self
+                .windows
+                .iter()
+                .find(|m| m.window.x11_surface().is_some_and(|x| x.window_id() == parent_x11))
+                .map(|m| m.address.clone());
+        }
+        if let Some(managed) = self.windows.iter().find(|m| m.window == *window)
+            && managed.is_fixed_size()
+        {
+            return self.same_pid_parent_address(managed);
+        }
+        None
+    }
+
+    /// Workspace of the managed parent window of `window`, if any.
+    #[must_use]
+    pub fn parent_workspace_for_window(&self, window: &Window) -> Option<String> {
+        let parent_addr = self.parent_address_for_window(window)?;
+        self.windows.iter().find(|m| m.address == parent_addr).map(|m| m.workspace.clone())
+    }
+
+    /// Synchronize a child window's workspace to match its parent after `set_parent` / `WM_TRANSIENT_FOR` changes.
+    pub fn sync_child_parent_relationship(&mut self, window: &Window) {
+        let Some(parent_ws) = self.parent_workspace_for_window(window) else {
+            self.relayout_workspace();
+            return;
+        };
+        if let Some(child) = self.windows.iter_mut().find(|m| m.window == *window) {
+            child.workspace = parent_ws;
+        }
+        self.sync_space();
+    }
+
     /// Move a window silently onto `workspace` without switching active focus to that workspace.
     pub fn move_window_to_workspace(&mut self, address: &str, workspace: &str) -> bool {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
@@ -2508,6 +2649,18 @@ impl NeoDeskComp {
         self.remember_frames();
         workspace.clone_into(&mut self.windows[idx].workspace);
         self.windows[idx].minimised = false;
+        let child_addrs: Vec<String> = self
+            .windows
+            .iter()
+            .filter(|m| self.parent_address_for_window(&m.window).as_deref() == Some(address))
+            .map(|m| m.address.clone())
+            .collect();
+        for child_addr in child_addrs {
+            if let Some(child) = self.windows.iter_mut().find(|w| w.address == child_addr) {
+                workspace.clone_into(&mut child.workspace);
+                child.minimised = false;
+            }
+        }
         self.sync_space();
         self.focus_top_on_active_workspace();
         self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
@@ -2561,7 +2714,11 @@ impl NeoDeskComp {
                 continue;
             };
             let geo = window.geometry();
-            let is_tiled = self.windows.iter().find(|m| m.window == *window).is_some_and(|m| !m.fullscreen);
+            let is_tiled = self
+                .windows
+                .iter()
+                .find(|m| m.window == *window)
+                .is_some_and(|m| !m.fullscreen && !self.window_is_floating_child(m));
             if is_tiled && geo.size.w > 0 && geo.size.h > 0 && !Rectangle::new(win_loc, geo.size).to_f64().contains(pos)
             {
                 continue;
@@ -2636,13 +2793,20 @@ impl NeoDeskComp {
         (place_loc, target_size, constrained)
     }
 
-    /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`.
-    #[allow(clippy::too_many_lines)] // handles fullscreen, tiled Wayland/X11, and atomic configure->commit sync
+    /// Tile `workspace`'s non-minimised windows inside `area`; a fullscreen window covers `output_rect`,
+    /// while child/transient/dialog windows float centered above their parent without splitting the grid.
+    #[allow(clippy::too_many_lines)] // handles fullscreen, floating children, tiled Wayland/X11, and atomic configure->commit sync
     fn tile_workspace(&mut self, workspace: &str, area: Rectangle<i32, Logical>, output_rect: Rectangle<i32, Logical>) {
         let tiled: Vec<String> = self
             .windows
             .iter()
-            .filter(|m| m.is_visible() && !m.fullscreen && !m.is_auxiliary_tiny() && m.workspace == workspace)
+            .filter(|m| {
+                m.is_visible()
+                    && !m.fullscreen
+                    && !m.is_auxiliary_tiny()
+                    && !self.window_is_floating_child(m)
+                    && m.workspace == workspace
+            })
             .map(|m| m.address.clone())
             .collect();
         let focused = self
@@ -2654,7 +2818,89 @@ impl NeoDeskComp {
         let tree = self.dwindle.entry(workspace.to_owned()).or_default();
         let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
+        let mut floating_children: Vec<(u64, Window)> = Vec::new();
         for managed in self.windows.iter().filter(|m| m.is_visible() && m.workspace == workspace) {
+            if !managed.fullscreen && !managed.is_auxiliary_tiny() && self.window_is_floating_child(managed) {
+                let anchor = self
+                    .parent_address_for_window(&managed.window)
+                    .and_then(|parent_addr| {
+                        cells.iter().find(|(a, _)| *a == parent_addr).map(|(_, r)| *r).or_else(|| {
+                            self.windows.iter().find(|p| p.address == parent_addr).and_then(|p| {
+                                let loc = self.space.element_location(&p.window)?;
+                                let sz = p.window.geometry().size;
+                                (sz.w > 0 && sz.h > 0).then_some(Rectangle::new(loc, sz))
+                            })
+                        })
+                    })
+                    .unwrap_or(area);
+                if let Some(toplevel) = managed.window.toplevel() {
+                    let (min_sz, max_sz) = managed.toplevel_size_bounds();
+                    let initial_done = with_states(toplevel.wl_surface(), |states| {
+                        states
+                            .data_map
+                            .get::<XdgToplevelSurfaceData>()
+                            .and_then(|d| d.lock().ok())
+                            .is_some_and(|d| d.initial_configure_sent)
+                    });
+                    let geo_sz = managed.window.geometry().size;
+                    let nat_w = if geo_sz.w > 0 {
+                        geo_sz.w
+                    } else if min_sz.w > 0 {
+                        min_sz.w
+                    } else {
+                        max_sz.w
+                    };
+                    let nat_h = if geo_sz.h > 0 {
+                        geo_sz.h
+                    } else if min_sz.h > 0 {
+                        min_sz.h
+                    } else {
+                        max_sz.h
+                    };
+                    let clamped_w = nat_w.min(area.size.w.max(1));
+                    let clamped_h = nat_h.min(area.size.h.max(1));
+                    let needs_clamp =
+                        (nat_w > area.size.w && area.size.w > 0) || (nat_h > area.size.h && area.size.h > 0);
+                    let place_loc = if clamped_w > 0 && clamped_h > 0 {
+                        let cx = anchor.loc.x + (anchor.size.w - clamped_w) / 2;
+                        let cy = anchor.loc.y + (anchor.size.h - clamped_h) / 2;
+                        let max_x = (area.loc.x + area.size.w - clamped_w).max(area.loc.x);
+                        let max_y = (area.loc.y + area.size.h - clamped_h).max(area.loc.y);
+                        Point::from((cx.clamp(area.loc.x, max_x), cy.clamp(area.loc.y, max_y)))
+                    } else {
+                        Point::from((anchor.loc.x + anchor.size.w / 4, anchor.loc.y + anchor.size.h / 4))
+                    };
+                    let send_explicit = (needs_clamp || managed.is_fixed_size()) && clamped_w > 0 && clamped_h > 0;
+                    toplevel.with_pending_state(|state| {
+                        state.size = send_explicit.then(|| Size::from((clamped_w.max(1), clamped_h.max(1))));
+                        state.bounds = Some(area.size);
+                        for edge in TILED_STATES {
+                            state.states.unset(edge);
+                        }
+                    });
+                    if initial_done {
+                        toplevel.send_pending_configure();
+                    }
+                    self.space.map_element(managed.window.clone(), place_loc, false);
+                } else if let Some(x11) = managed.window.x11_surface() {
+                    let cur = x11.geometry().size;
+                    let w = if cur.w > 0 { cur.w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
+                    let h = if cur.h > 0 { cur.h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
+                    let cx = anchor.loc.x + (anchor.size.w - w) / 2;
+                    let cy = anchor.loc.y + (anchor.size.h - h) / 2;
+                    let max_x = (area.loc.x + area.size.w - w).max(area.loc.x);
+                    let max_y = (area.loc.y + area.size.h - h).max(area.loc.y);
+                    let target_rect = Rectangle::new(
+                        Point::from((cx.clamp(area.loc.x, max_x), cy.clamp(area.loc.y, max_y))),
+                        (w, h).into(),
+                    );
+                    self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                    let _ = x11.configure(target_rect);
+                }
+                pending_updates.push((managed.address.clone(), None));
+                floating_children.push((managed.focus_rank, managed.window.clone()));
+                continue;
+            }
             let placed = if managed.fullscreen {
                 Some((output_rect, false))
             } else {
@@ -2757,6 +3003,15 @@ impl NeoDeskComp {
                 self.space.map_element(managed.window.clone(), target_rect.loc, false);
                 pending_updates.push((managed.address.clone(), None));
                 let _ = x11.configure(target_rect);
+            }
+        }
+        floating_children.sort_by_key(|(rank, _)| *rank);
+        for (_, child_win) in floating_children {
+            self.space.raise_element(&child_win, false);
+            if let Some(x11) = child_win.x11_surface()
+                && let Some(xwm) = &mut self.xwm
+            {
+                let _ = xwm.raise_window(x11);
             }
         }
         for (addr, pending) in pending_updates {
@@ -3309,7 +3564,11 @@ impl NeoDeskComp {
         if self.is_locked()
             && let Some(keyboard) = self.seat.get_keyboard()
         {
-            keyboard.set_focus(self, Some(surface.clone()), SERIAL_COUNTER.next_serial());
+            keyboard.set_focus(
+                self,
+                Some(crate::handlers::KeyboardFocusTarget::Wayland(surface.clone())),
+                SERIAL_COUNTER.next_serial(),
+            );
         }
     }
 
@@ -3335,6 +3594,13 @@ impl NeoDeskComp {
                 if tiny != managed.auxiliary_tiny {
                     managed.auxiliary_tiny = tiny;
                     needs_relayout = true;
+                }
+                if managed.is_floating_child() {
+                    let geo_sz = managed.window.geometry().size;
+                    if geo_sz != managed.last_floating_size && geo_sz.w > 0 && geo_sz.h > 0 {
+                        managed.last_floating_size = geo_sz;
+                        needs_relayout = true;
+                    }
                 }
                 if let Some(handle) = &managed.foreign_handle {
                     handle.send_title(&title);

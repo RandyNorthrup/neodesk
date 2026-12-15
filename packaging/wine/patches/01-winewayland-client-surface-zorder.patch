@@ -1,0 +1,223 @@
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index 9b6bcb5..2f8d67a 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -769,6 +769,64 @@ static void wayland_surface_reconfigure_size(struct wayland_surface *surface,
+         wp_viewport_set_destination(surface->wp_viewport, -1, -1);
+ }
+ 
++static void wayland_surface_collect_clients(struct wayland_surface *surface, HWND parent,
++                                            struct wayland_client_surface *current,
++                                            struct wayland_client_surface **clients,
++                                            UINT *count, UINT max, UINT depth)
++{
++    HWND child;
++
++    if (depth > 32) return;
++    for (child = NtUserGetWindowRelative(parent, GW_CHILD); child && *count < max;
++         child = NtUserGetWindowRelative(child, GW_HWNDNEXT))
++    {
++        struct wayland_win_data *data;
++        struct wayland_client_surface *client;
++
++        if (!(NtUserGetWindowLongW(child, GWL_STYLE) & WS_VISIBLE)) continue;
++        wayland_surface_collect_clients(surface, child, current, clients, count, max, depth + 1);
++        if (!(data = wayland_win_data_get_nolock(child))) continue;
++        client = data->client_surface;
++        if (client && client->wl_subsurface &&
++            (client == current || client->toplevel == surface->hwnd))
++        {
++            clients[(*count)++] = client;
++        }
++    }
++}
++
++/* Restack all child DXGI/Vulkan subsurfaces above surface->wl_surface in exact Win32 z-order
++ * (clients[] is collected top-to-bottom, so iterating backwards places bottommost first above
++ * surface->wl_surface and topmost last above the previous sibling). */
++static BOOL wayland_surface_restack_clients(struct wayland_surface *surface,
++                                            struct wayland_client_surface *current, BOOL force)
++{
++    struct wayland_client_surface *clients[ARRAY_SIZE(surface->client_order)];
++    struct wl_surface *below = surface->wl_surface;
++    UINT count = 0;
++
++    wayland_surface_collect_clients(surface, surface->hwnd, current, clients, &count, ARRAY_SIZE(clients), 0);
++    if (!force && count == surface->client_order_count &&
++        (!count || !memcmp(clients, surface->client_order, count * sizeof(*clients))))
++        return FALSE;
++
++    for (int i = (int)count - 1; i >= 0; i--)
++    {
++        wl_subsurface_place_above(clients[i]->wl_subsurface, below);
++        below = clients[i]->wl_surface;
++    }
++    if (count) memcpy(surface->client_order, clients, count * sizeof(*clients));
++    surface->client_order_count = count;
++    TRACE("hwnd=%p restacked %u client subsurfaces\n", surface->hwnd, count);
++    return TRUE;
++}
++
++void wayland_surface_restack_clients_if_changed(struct wayland_surface *surface)
++{
++    if (wayland_surface_restack_clients(surface, NULL, FALSE))
++        wl_surface_commit(surface->wl_surface);
++}
++
+ /**********************************************************************
+  *          wayland_surface_reconfigure_client
+  *
+@@ -789,6 +847,7 @@ static void wayland_surface_reconfigure_client(struct wayland_surface *surface,
+     {
+         wl_subsurface_set_position(client->wl_subsurface, rect.left, rect.top);
+         wl_subsurface_place_above(client->wl_subsurface, surface->wl_surface);
++        wayland_surface_restack_clients(surface, client, TRUE);
+     }
+ 
+     if (rect.left != rect.right && rect.top != rect.bottom)
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index 1cb525b..19ee058 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -308,6 +308,8 @@ struct wayland_surface
+     struct wayland_window_config window;
+     int content_width, content_height;
+     HCURSOR hcursor;
++    struct wayland_client_surface *client_order[128];
++    UINT client_order_count;
+ };
+ 
+ /**********************************************************************
+@@ -348,6 +350,7 @@ POINT map_point_to_surface(struct wayland_surface *surface, POINT point);
+ RECT map_rect_from_surface(struct wayland_surface *surface, RECT rect);
+ POINT map_point_from_surface(struct wayland_surface *surface, POINT point);
+ void wayland_client_surface_attach(struct wayland_client_surface *client, HWND toplevel, const RECT *rect);
++void wayland_surface_restack_clients_if_changed(struct wayland_surface *surface);
+ void wayland_surface_ensure_contents(struct wayland_surface *surface);
+ void wayland_surface_set_title(struct wayland_surface *surface, LPCWSTR title);
+ void wayland_surface_assign_icon(struct wayland_surface *surface);
+@@ -395,6 +398,7 @@ struct wayland_win_data
+ };
+ 
+ struct wayland_win_data *wayland_win_data_get(HWND hwnd);
++struct wayland_win_data *wayland_win_data_get_nolock(HWND hwnd);
+ void wayland_win_data_release(struct wayland_win_data *data);
+ 
+ struct wayland_client_surface *get_client_surface(HWND hwnd);
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 270fdfb..debf888 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -104,6 +104,12 @@ static void wayland_win_data_destroy(struct wayland_win_data *data)
+     free(data);
+ }
+ 
++struct wayland_win_data *wayland_win_data_get_nolock(HWND hwnd)
++{
++    struct rb_entry *entry = rb_get(&win_data_rb, hwnd);
++    return entry ? RB_ENTRY_VALUE(entry, struct wayland_win_data, entry) : NULL;
++}
++
+ /***********************************************************************
+  *           wayland_win_data_get
+  *
+@@ -172,6 +178,38 @@ static void reapply_cursor_clipping(void)
+     NtUserSetThreadDpiAwarenessContext(context);
+ }
+ 
++/* Suppress detached Win32 fake-shadow border strips (e.g. Microsoft Office's
++ * MSO_BORDEREFFECT_WINDOW_CLASS) which rely on global Windows desktop coordinates
++ * and otherwise float detached from their owning window under Wayland. */
++static BOOL is_detached_border_shadow_window(HWND hwnd)
++{
++    static const WCHAR border_class[] = {
++        'M','S','O','_','B','O','R','D','E','R','E','F','F','E','C','T','_',
++        'W','I','N','D','O','W','_','C','L','A','S','S',0
++    };
++    WCHAR buf[64];
++    UNICODE_STRING name = { 0, sizeof(buf), buf };
++
++    if (!NtUserGetClassName(hwnd, FALSE, &name)) return FALSE;
++    return name.Length == 29 * sizeof(WCHAR) && !wcsnicmp(buf, border_class, 29);
++}
++
++static struct xdg_toplevel *wayland_toplevel_owner_for_hwnd(HWND hwnd)
++{
++    HWND owner = NtUserGetWindowRelative(hwnd, GW_OWNER);
++    struct wayland_win_data *owner_data;
++    struct wayland_surface *owner_surface;
++
++    if (!owner || owner == hwnd) return NULL;
++    owner = NtUserGetAncestor(owner, GA_ROOT);
++    if (!owner || owner == hwnd) return NULL;
++    if (!(owner_data = wayland_win_data_get_nolock(owner))) return NULL;
++    owner_surface = owner_data->wayland_surface;
++    if (owner_surface && wayland_surface_is_toplevel(owner_surface))
++        return owner_surface->xdg_toplevel;
++    return NULL;
++}
++
+ static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *data, struct wayland_surface *owner_surface)
+ {
+     struct wayland_surface *surface;
+@@ -183,7 +221,8 @@ static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *dat
+     TRACE("hwnd=%p\n", data->hwnd);
+ 
+     visible = ((NtUserGetWindowLongW(data->hwnd, GWL_STYLE) & WS_VISIBLE) == WS_VISIBLE) &&
+-               (!(exstyle & WS_EX_LAYERED) || data->layered_attribs_set);
++               (!(exstyle & WS_EX_LAYERED) || data->layered_attribs_set) &&
++               !is_detached_border_shadow_window(data->hwnd);
+ 
+     if (!visible) role = WAYLAND_SURFACE_ROLE_NONE;
+     else if (owner_surface) role = WAYLAND_SURFACE_ROLE_SUBSURFACE;
+@@ -220,6 +259,12 @@ static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *dat
+         break;
+     case WAYLAND_SURFACE_ROLE_TOPLEVEL:
+         wayland_surface_make_toplevel(surface);
++        if (wayland_surface_is_toplevel(surface))
++        {
++            struct xdg_toplevel *parent_toplevel = wayland_toplevel_owner_for_hwnd(data->hwnd);
++            if (parent_toplevel)
++                xdg_toplevel_set_parent(surface->xdg_toplevel, parent_toplevel);
++        }
+         break;
+     case WAYLAND_SURFACE_ROLE_SUBSURFACE:
+         wayland_surface_make_subsurface(surface, owner_surface);
+@@ -251,8 +296,21 @@ static void wayland_surface_update_state_toplevel(struct wayland_surface *surfac
+      * window state to determine and update the Wayland state. */
+     if (!processing_config)
+     {
+-        xdg_toplevel_set_min_size(surface->xdg_toplevel, 0, 0);
+-        xdg_toplevel_set_max_size(surface->xdg_toplevel, 0, 0);
++        if (!surface->window.resizeable &&
++            surface->window.rect.right > surface->window.rect.left &&
++            surface->window.rect.bottom > surface->window.rect.top)
++        {
++            RECT sr = map_rect_to_surface(surface, surface->window.rect);
++            int w = sr.right - sr.left;
++            int h = sr.bottom - sr.top;
++            xdg_toplevel_set_min_size(surface->xdg_toplevel, w, h);
++            xdg_toplevel_set_max_size(surface->xdg_toplevel, w, h);
++        }
++        else
++        {
++            xdg_toplevel_set_min_size(surface->xdg_toplevel, 0, 0);
++            xdg_toplevel_set_max_size(surface->xdg_toplevel, 0, 0);
++        }
+ 
+          /* First do all state unsettings, before setting new state. Some
+           * Wayland compositors misbehave if the order is reversed. */
+@@ -462,6 +520,13 @@ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+             wayland_surface_destroy(data->wayland_surface);
+             data->wayland_surface = NULL;
+         }
++        if (!(swp_flags & SWP_NOZORDER))
++        {
++            HWND root = NtUserGetAncestor(hwnd, GA_ROOT);
++            struct wayland_win_data *root_data = (root && root != hwnd) ? wayland_win_data_get_nolock(root) : NULL;
++            if (root_data && root_data->wayland_surface)
++                wayland_surface_restack_clients_if_changed(root_data->wayland_surface);
++        }
+     }
+     else if (wayland_win_data_create_wayland_surface(data, owner_surface))
+     {

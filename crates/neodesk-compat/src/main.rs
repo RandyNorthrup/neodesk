@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM] | [--configure FILE | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -228,6 +228,25 @@ fn main() -> ExitCode {
                 write_stderr(&format!("neodesk-compat: {err}"));
                 return ExitCode::FAILURE;
             }
+        },
+        ["--install-office" | "install-office", path] => {
+            match neodesk_compat::office_c2r::install_office_c2r_with_progress(&dirs, Path::new(path), &mut |msg| {
+                write_stdout(msg);
+            }) {
+                Ok(manifest) => {
+                    write_stdout(&format!("Installed {} ({})", manifest.name, manifest.app_id));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--launch-in", app_id, exe, rest @ ..] => window::OpenMode::LaunchInPrefix {
+            app_id: (*app_id).to_owned(),
+            executable: PathBuf::from(exe),
+            args: rest.iter().map(|s| (*s).to_owned()).collect(),
         },
         ["--launch" | "launch", app_id] => window::OpenMode::LaunchInstalled((*app_id).to_owned()),
         ["--uninstall" | "uninstall", app_id] => match uninstall_installed_app(&dirs, app_id) {

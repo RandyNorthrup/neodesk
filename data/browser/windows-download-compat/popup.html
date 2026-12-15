@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>NeoDesk Windows Compatibility</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 16px;
+      width: 280px;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #14171f;
+      color: #eef2f8;
+    }
+    h1 {
+      font-size: 14px;
+      margin: 0 0 6px 0;
+      font-weight: 600;
+    }
+    p {
+      font-size: 12px;
+      color: #a6b0c3;
+      margin: 0 0 14px 0;
+      line-height: 1.45;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .status {
+      font-size: 12px;
+      font-weight: 600;
+    }
+    button {
+      border: 0;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #3b82f6;
+      color: #ffffff;
+    }
+    button.off {
+      background: #374151;
+    }
+  </style>
+</head>
+<body>
+  <h1>Windows Download Compatibility</h1>
+  <p>Presents Windows platform metadata on Adobe, Microsoft, Autodesk, and other Windows software portals so installers download natively on NeoDesk OS.</p>
+  <div class="row">
+    <span id="status" class="status">Active</span>
+    <button id="toggle" type="button">Disable</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

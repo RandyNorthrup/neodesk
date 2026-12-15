@@ -16,6 +16,7 @@ neodesk-compat-core = { path = "../neodesk-compat-core" }
 neodesk-core = { path = "../neodesk-core" }
 neodesk-services = { path = "../neodesk-services" }
 nix = { workspace = true, features = ["signal", "feature", "fs"] }
+rusqlite.workspace = true
 serde_json.workspace = true
 wayland-client.workspace = true
 wayland-protocols-misc.workspace = true
