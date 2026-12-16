@@ -40,6 +40,14 @@ mkdir -p "$work/win11-icons"
 cp "$root/packaging/win11-icons/PKGBUILD" "$work/win11-icons/"
 (cd "$work/win11-icons" && makepkg --syncdeps --noconfirm)
 
+echo "==> Building neodesk-keyring Arch package..."
+mkdir -p "$work/neodesk-keyring"
+cp "$root/packaging/repo/neodesk-keyring/PKGBUILD" \
+	"$root/packaging/repo/neodesk-keyring/neodesk-keyring.install" \
+	"$root/packaging/repo/neodesk-keyring/neodesk-mirrorlist" \
+	"$work/neodesk-keyring/"
+(cd "$work/neodesk-keyring" && makepkg --nodeps --noconfirm)
+
 if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
 	echo "==> Building wine-neodesk Arch package (Neutron Wine 11.10-256 + NeoDesk patches + clean-room mspatcha)..."
 	mkdir -p "$work/wine-neodesk"
@@ -76,6 +84,7 @@ mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
+cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/wine-neodesk" ]; then
 	cp "$work"/wine-neodesk/wine-neodesk-*.pkg.tar.zst "$out_dir/"
@@ -89,11 +98,20 @@ fi
 (
 	cd "$out_dir"
 	repo-add "${repo_args[@]}" neodesk.db.tar.zst ./*.pkg.tar.zst
+	# Replace symlinks with real copies so object storage (Cloudflare R2 / S3) serves neodesk.db & neodesk.files directly.
+	for sym in neodesk.db neodesk.db.sig neodesk.files neodesk.files.sig; do
+		if [ -L "$sym" ]; then
+			target="$(readlink -f "$sym")"
+			rm -f "$sym"
+			cp "$target" "$sym"
+		fi
+	done
 	sha512sum ./*.pkg.tar.zst neodesk.db.tar.zst >SHA512SUMS
 	# Optional NIST FIPS 204 ML-DSA-87 post-quantum detached signature (OpenSSL 3.5+/3.6+).
 	if [ -n "${NEODESK_MLDSA_KEY:-}" ] && [ -f "$NEODESK_MLDSA_KEY" ]; then
 		openssl pkeyutl -sign -inkey "$NEODESK_MLDSA_KEY" -rawin -in SHA512SUMS -out SHA512SUMS.mldsa87.sig
 	fi
+	python3 "$here/generate-channel-json.py" "$out_dir" "${NEODESK_CHANNEL:-stable}" "x86_64" >"$out_dir/channel.json"
 )
 
 echo "Signed [neodesk] repository ready at $out_dir"

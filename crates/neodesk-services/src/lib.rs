@@ -30,3 +30,4 @@ pub mod security;
 pub mod theming;
 pub mod timers;
 pub mod udisks;
+pub mod updates;

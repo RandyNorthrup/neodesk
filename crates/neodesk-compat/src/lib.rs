@@ -366,9 +366,18 @@ fn detect_rusticl_enable() -> Option<String> {
     rusticl_enable_for_hardware(&gpus, &icd_files)
 }
 
-fn is_premiere_manifest(manifest: &AppManifest) -> bool {
+fn is_adobe_dva_manifest(manifest: &AppManifest) -> bool {
+    const DVA_APPS: [&str; 5] = ["premiere", "audition", "media encoder", "after effects", "character animator"];
     let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
-    haystacks.iter().any(|s| s.to_ascii_lowercase().contains("premiere"))
+    haystacks.iter().any(|s| {
+        let lower = s.to_ascii_lowercase();
+        DVA_APPS.iter().any(|needle| lower.contains(needle))
+    })
+}
+
+fn is_creative_cloud_desktop_manifest(manifest: &AppManifest) -> bool {
+    let exe = manifest.executable.to_ascii_lowercase();
+    exe.ends_with("creative cloud.exe") || exe.contains("\\adobe creative cloud\\acc\\creative cloud.exe")
 }
 
 pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
@@ -397,8 +406,13 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         // the OS instead of retaining multi-GiB brk heaps on 8 GiB systems.
         env.entry("MALLOC_MMAP_THRESHOLD_".to_owned()).or_insert_with(|| "131072".to_owned());
     }
-    if is_premiere_manifest(manifest) {
+    if is_adobe_dva_manifest(manifest) {
         env.entry("NEUTRON_DISABLE_BTW".to_owned()).or_insert_with(|| "1".to_owned());
+    }
+    if is_creative_cloud_desktop_manifest(manifest) && env.get("DISPLAY").is_some_and(|d| !d.is_empty()) {
+        // Creative Cloud Desktop's CEF 116 shell renders cleanly over 2x XWayland; keep Wayland
+        // free for native 2x Retina Creative Cloud creative apps.
+        env.remove("WAYLAND_DISPLAY");
     }
     env
 }
@@ -1259,8 +1273,23 @@ mod tests {
             executable: "C:\\Program Files\\Adobe\\Adobe Premiere Pro 2027\\Adobe Premiere Pro.exe".to_owned(),
             ..AppManifest::default()
         };
-        assert!(is_premiere_manifest(&ppro));
+        assert!(is_adobe_dva_manifest(&ppro));
         let env = build_windows_env(&ppro, Path::new("/tmp/ppro-test"));
         assert_eq!(env.get("NEUTRON_DISABLE_BTW").map(String::as_str), Some("1"));
+
+        let ame = AppManifest {
+            app_id: "adobe-creative-cloud".to_owned(),
+            name: "Adobe Media Encoder 2027".to_owned(),
+            executable: "C:\\Program Files\\Adobe\\Adobe Media Encoder 2027\\Adobe Media Encoder.exe".to_owned(),
+            ..AppManifest::default()
+        };
+        assert!(is_adobe_dva_manifest(&ame));
+        let ccd = AppManifest {
+            app_id: "adobe-creative-cloud".to_owned(),
+            name: "Adobe Creative Cloud".to_owned(),
+            executable: "C:\\Program Files\\Adobe\\Adobe Creative Cloud\\ACC\\Creative Cloud.exe".to_owned(),
+            ..AppManifest::default()
+        };
+        assert!(is_creative_cloud_desktop_manifest(&ccd));
     }
 }

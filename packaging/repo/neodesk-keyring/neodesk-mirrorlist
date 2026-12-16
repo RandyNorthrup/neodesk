@@ -1,0 +1,4 @@
+# NeoDesk OS Signed Binary Repository Mirrorlist (Cloudflare Workers + R2, $0 egress).
+# Managed automatically by NeoDesk OS Settings -> System Updates.
+# Default endpoint points at the official Cloudflare Workers edge URL (no custom domain required).
+Server = https://neodesk-updates.objectipy.workers.dev/stable/$arch

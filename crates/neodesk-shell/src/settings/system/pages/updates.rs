@@ -1,9 +1,14 @@
-//! Settings → System updates: NeoDesk OS release updater + Arch Linux system package upgrades.
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Settings → System updates: unified 1-click NeoDesk OS, security, system, app, and firmware updater.
 
 use std::rc::Rc;
 
-use crate::settings::controls::build::{action, info, rows};
-use crate::settings::controls::{PageSpec, Res, Row, Section, get};
+use neodesk_services::updates::UpdateChannel;
+
+use crate::settings::controls::build::{action, choice, info, rows};
+use crate::settings::controls::{PageSpec, Res, Row, Section, SettingError, get, set};
 use crate::settings::system::backends::updates::UpdatesBackend;
 
 /// System updates page bound to an [`UpdatesBackend`].
@@ -18,41 +23,65 @@ impl UpdatesPage {
         Rc::new(Self { backend })
     }
 
-    /// NeoDesk OS release channel status (`"Up to date (NeoDesk v0.1.0)"` or `"NeoDesk v0.2.0 available"`).
+    /// Plain-English headline summarizing all pending NeoDesk OS, security, system, app, and firmware updates.
     ///
     /// # Errors
-    /// Release check failed unexpectedly.
-    pub fn neodesk_status_text(&self) -> Res<String> {
-        Ok(self.backend.neodesk_release_status()?.summary)
-    }
-
-    /// Status summary string (`"Your system is up to date"` or `"N updates available"`).
-    ///
-    /// # Errors
-    /// Package query failed.
+    /// Update provider check failed unexpectedly.
     pub fn status_text(&self) -> Res<String> {
-        let count = self.backend.pending_updates()?.len();
-        Ok(match count {
-            0 => "Your system is up to date".to_owned(),
-            1 => "1 update available".to_owned(),
-            n => format!("{n} updates available"),
-        })
+        Ok(self.backend.summary()?.headline())
     }
 
-    /// Rows listing each upgradable Arch package.
+    /// Active update channel wire ID (`"stable"` or `"testing"`).
     ///
     /// # Errors
-    /// Package query failed.
+    /// Update provider check failed unexpectedly.
+    pub fn channel_value(&self) -> Res<String> {
+        Ok(self.backend.summary()?.repo.channel.as_str().to_owned())
+    }
+
+    /// Update channel status line shown in Advanced diagnostics.
+    ///
+    /// # Errors
+    /// Update provider check failed unexpectedly.
+    pub fn channel_health_text(&self) -> Res<String> {
+        let sum = self.backend.summary()?;
+        if sum.repo.configured {
+            Ok(format!("Connected ({} channel — Cloudflare global CDN)", sum.repo.channel.label()))
+        } else {
+            Ok("Ready — will activate automatically on your next 1-click update".to_owned())
+        }
+    }
+
+    /// Reboot status shown when a kernel upgrade was installed since boot.
+    ///
+    /// # Errors
+    /// Update provider check failed unexpectedly.
+    pub fn kernel_status_text(&self) -> Res<String> {
+        let sum = self.backend.summary()?;
+        if sum.reboot_required {
+            Ok(format!("Restart recommended (running {}, newer kernel installed)", sum.running_kernel))
+        } else if sum.running_kernel.is_empty() {
+            Ok("Up to date".to_owned())
+        } else {
+            Ok(format!("Running latest installed kernel ({})", sum.running_kernel))
+        }
+    }
+
+    /// Categorized rows listing every pending update across NeoDesk OS, security, system, apps, and firmware.
+    ///
+    /// # Errors
+    /// Update provider check failed unexpectedly.
     pub fn update_rows(&self) -> Res<Vec<Row>> {
-        let updates = self.backend.pending_updates()?;
-        Ok(updates
+        let summary = self.backend.summary()?;
+        Ok(summary
+            .items
             .into_iter()
             .map(|u| {
                 Row::new(
-                    &u.package,
-                    &format!("{} → {}", u.current, u.next),
+                    &u.name,
+                    &format!("{} · {} → {}", u.category.badge(), u.current, u.next),
                     Vec::new(),
-                    "software-update-available-symbolic",
+                    u.category.icon(),
                 )
             })
             .collect())
@@ -62,87 +91,125 @@ impl UpdatesPage {
     #[must_use]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
         let page = Rc::clone(self);
-        PageSpec::basic_only("updates", "System updates", "software-update-available-symbolic", move || {
-            let p_neo = Rc::clone(&page);
-            let b_neo = Rc::clone(&page.backend);
-            let p_status = Rc::clone(&page);
-            let b_sys = Rc::clone(&page.backend);
-            let b_term = Rc::clone(&page.backend);
-            let p_list = Rc::clone(&page);
-            vec![
-                Section::new(
-                    "NeoDesk OS release",
+        let page_adv = Rc::clone(self);
+        PageSpec::new(
+            "updates",
+            "System updates",
+            "software-update-available-symbolic",
+            move || {
+                let p_status = Rc::clone(&page);
+                let b_all = Rc::clone(&page.backend);
+                let p_list = Rc::clone(&page);
+                let p_chan = Rc::clone(&page);
+                let b_chan = Rc::clone(&page.backend);
+                vec![
+                    Section::new(
+                        "One-click updates",
+                        vec![
+                            info("Status", get(move || p_status.status_text())),
+                            action(
+                                "Update everything now",
+                                get(move || b_all.install_all_updates().map(Some)),
+                                "Installs all NeoDesk OS, custom runtime, security, system, app, and firmware updates in one click",
+                                false,
+                            ),
+                        ],
+                    ),
+                    Section::new(
+                        "Available updates",
+                        vec![rows(
+                            "Ready to install",
+                            get(move || p_list.update_rows()),
+                            "Everything is up to date — NeoDesk checks automatically in the background",
+                            "",
+                        )],
+                    ),
+                    Section::new(
+                        "Update channel",
+                        vec![choice(
+                            "Release channel",
+                            get(|| {
+                                Ok(vec![
+                                    (
+                                        UpdateChannel::Stable.as_str().to_owned(),
+                                        UpdateChannel::Stable.label().to_owned(),
+                                    ),
+                                    (
+                                        UpdateChannel::Testing.as_str().to_owned(),
+                                        UpdateChannel::Testing.label().to_owned(),
+                                    ),
+                                ])
+                            }),
+                            get(move || p_chan.channel_value()),
+                            set(move |raw: String| {
+                                let ch = UpdateChannel::parse(&raw)
+                                    .ok_or_else(|| SettingError(format!("unknown channel '{raw}'")))?;
+                                b_chan.set_update_channel(ch)
+                            }),
+                            "Stable delivers verified NeoDesk OS and security releases; Testing previews upcoming updates",
+                        )],
+                    ),
+                ]
+            },
+            move || {
+                let p_health = Rc::clone(&page_adv);
+                let p_kern = Rc::clone(&page_adv);
+                let b_term = Rc::clone(&page_adv.backend);
+                vec![Section::new(
+                    "Update server & tools",
                     vec![
-                        info("NeoDesk status", get(move || p_neo.neodesk_status_text())),
-                        action(
-                            "Update NeoDesk now",
-                            get(move || b_neo.install_neodesk_update().map(Some)),
-                            "Downloads the latest official release, verifies SHA-256, and installs via Polkit",
-                            false,
-                        ),
-                    ],
-                ),
-                Section::new(
-                    "System packages",
-                    vec![
-                        info("Arch packages", get(move || p_status.status_text())),
-                        action(
-                            "Install all system updates",
-                            get(move || b_sys.install_system_updates().map(Some)),
-                            "Applies all pending Arch & NeoDesk package updates directly via Polkit",
-                            false,
-                        ),
+                        info("NeoDesk update channel", get(move || p_health.channel_health_text())),
+                        info("Kernel status", get(move || p_kern.kernel_status_text())),
                         action(
                             "Review updates in Terminal",
                             get(move || b_term.launch_upgrade().map(Some)),
-                            "Opens NeoDesk Terminal running sudo pacman -Syu for interactive review",
+                            "Opens NeoDesk Terminal running sudo pacman -Syu for interactive package review",
                             false,
                         ),
                     ],
-                ),
-                Section::new(
-                    "Pending packages",
-                    vec![rows(
-                        "Available upgrades",
-                        get(move || p_list.update_rows()),
-                        "No pending package updates",
-                        "",
-                    )],
-                ),
-            ]
-        })
+                )]
+            },
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    use neodesk_services::updates::{RepoConfig, UpdateCategory, UpdateItem, UpdateSource, UpdateSummary};
 
     use super::*;
-    use crate::settings::system::backends::updates::{PendingUpdate, ReleaseStatus};
 
     struct FakeUpdates {
-        items: Vec<PendingUpdate>,
+        items: Vec<UpdateItem>,
+        channel: RefCell<UpdateChannel>,
         launched: Cell<bool>,
+        installed_all: Cell<bool>,
     }
 
     impl UpdatesBackend for FakeUpdates {
-        fn neodesk_release_status(&self) -> Res<ReleaseStatus> {
-            Ok(ReleaseStatus {
-                installed: "0.1.0".to_owned(),
-                latest: None,
-                update_available: false,
-                summary: "Up to date (NeoDesk v0.1.0)".to_owned(),
+        fn summary(&self) -> Res<UpdateSummary> {
+            Ok(UpdateSummary {
+                installed_neodesk: "0.1.0".to_owned(),
+                latest_neodesk: Some("0.1.0".to_owned()),
+                items: self.items.clone(),
+                reboot_required: false,
+                running_kernel: "6.14.0-arch1-1".to_owned(),
+                repo: RepoConfig {
+                    configured: true,
+                    channel: *self.channel.borrow(),
+                    server_url: "https://neodesk-updates.objectipy.workers.dev/stable/$arch".to_owned(),
+                },
             })
         }
-        fn install_neodesk_update(&self) -> Res<String> {
-            Ok("up to date".to_owned())
+        fn install_all_updates(&self) -> Res<String> {
+            self.installed_all.set(true);
+            Ok("All updates installed".to_owned())
         }
-        fn pending_updates(&self) -> Res<Vec<PendingUpdate>> {
-            Ok(self.items.clone())
-        }
-        fn install_system_updates(&self) -> Res<String> {
-            Ok("updated".to_owned())
+        fn set_update_channel(&self, channel: UpdateChannel) -> Res<()> {
+            *self.channel.borrow_mut() = channel;
+            Ok(())
         }
         fn launch_upgrade(&self) -> Res<String> {
             self.launched.set(true);
@@ -151,21 +218,36 @@ mod tests {
     }
 
     #[test]
-    fn updates_page_summarises_and_lists_pending_packages() {
+    fn updates_page_categorises_and_lists_pending_updates() {
         let fake = Rc::new(FakeUpdates {
-            items: vec![PendingUpdate {
-                package: "mesa".to_owned(),
-                current: "25.0.1-1".to_owned(),
-                next: "25.0.2-1".to_owned(),
-            }],
+            items: vec![
+                UpdateItem {
+                    name: "wine-neodesk".to_owned(),
+                    current: "11.10-1".to_owned(),
+                    next: "11.10-2".to_owned(),
+                    category: UpdateCategory::NeoDesk,
+                    source: UpdateSource::Pacman,
+                },
+                UpdateItem {
+                    name: "mesa".to_owned(),
+                    current: "26.3.0-1".to_owned(),
+                    next: "26.3.1-1".to_owned(),
+                    category: UpdateCategory::Security,
+                    source: UpdateSource::Pacman,
+                },
+            ],
+            channel: RefCell::new(UpdateChannel::Stable),
             launched: Cell::new(false),
+            installed_all: Cell::new(false),
         });
         let page = UpdatesPage::new(Rc::clone(&fake) as Rc<dyn UpdatesBackend>);
-        assert_eq!(page.neodesk_status_text().expect("neodesk"), "Up to date (NeoDesk v0.1.0)");
-        assert_eq!(page.status_text().expect("status"), "1 update available");
+        assert_eq!(page.status_text().expect("status"), "2 updates ready (1 NeoDesk OS · 1 Security)");
+        assert_eq!(page.channel_value().expect("channel"), "stable");
         let rows = page.update_rows().expect("rows");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "mesa");
-        assert_eq!(rows[0].detail, "25.0.1-1 → 25.0.2-1");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "wine-neodesk");
+        assert_eq!(rows[0].detail, "NeoDesk OS · 11.10-1 → 11.10-2");
+        assert_eq!(rows[1].title, "mesa");
+        assert_eq!(rows[1].detail, "Security · 26.3.0-1 → 26.3.1-1");
     }
 }

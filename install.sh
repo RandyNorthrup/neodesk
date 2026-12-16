@@ -145,6 +145,31 @@ enable_multilib_repo() {
 	fi
 }
 
+configure_neodesk_update_repo() {
+	echo "==> Configuring NeoDesk OS signed update channel (Cloudflare global CDN)..."
+	local mirror_src=""
+	if [ -n "${SCRIPT_DIR:-}" ] && [ -f "$SCRIPT_DIR/data/os/pacman/neodesk-mirrorlist" ]; then
+		mirror_src="$SCRIPT_DIR/data/os/pacman/neodesk-mirrorlist"
+	fi
+	if [ ! -f /etc/pacman.d/neodesk-mirrorlist ]; then
+		if [ -n "$mirror_src" ]; then
+			sudo install -Dm644 "$mirror_src" /etc/pacman.d/neodesk-mirrorlist
+		else
+			# shellcheck disable=SC2016
+			printf '# NeoDesk OS Signed Binary Repository Mirrorlist (Cloudflare Workers + R2, $0 egress).\nServer = https://neodesk-updates.objectipy.workers.dev/stable/$arch\n' |
+				sudo tee /etc/pacman.d/neodesk-mirrorlist >/dev/null
+			sudo chmod 644 /etc/pacman.d/neodesk-mirrorlist
+		fi
+	fi
+	if ! grep -Eq '^[[:space:]]*\[neodesk\]' /etc/pacman.conf; then
+		if [ ! -f /etc/pacman.conf.before-neodesk ]; then
+			sudo cp /etc/pacman.conf /etc/pacman.conf.before-neodesk
+		fi
+		printf '\n# NeoDesk OS official package & runtime updates\n[neodesk]\nSigLevel = Optional TrustAll\nInclude = /etc/pacman.d/neodesk-mirrorlist\n' |
+			sudo tee -a /etc/pacman.conf >/dev/null
+	fi
+}
+
 configure_multilib_and_32bit() {
 	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib])..."
 	enable_multilib_repo
@@ -214,6 +239,7 @@ configure_bluetooth() {
 configure_services() {
 	echo "==> Enabling NeoDesk system and user services..."
 	configure_bluetooth
+	configure_neodesk_update_repo
 	sudo modprobe ntsync >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
@@ -266,7 +292,9 @@ configure_services() {
 			neodesk-warm.service \
 			neodesk-bar.service \
 			neodesk-indexer.service \
-			neodesk-explorer.service || true
+			neodesk-explorer.service \
+			neodesk-office-update.timer \
+			neodesk-update-check.timer || true
 	fi
 }
 

@@ -311,6 +311,7 @@ enum WorkerEvent {
     SearchResults { seq: u64, query: String, items: Vec<AppEntry> },
     DetailLoaded { detail: PackageDetail },
     PackageChanged { package: String, title: String, installed: bool, result: Result<(), String> },
+    SystemUpdated { result: Result<String, String> },
 }
 
 /// Top-level native GTK 4 **App Store** window controller.
@@ -761,6 +762,20 @@ impl StoreWindow {
         });
     }
 
+    fn start_system_update(&self) {
+        if self.busy_package.borrow().is_some() {
+            return;
+        }
+        self.busy_package.replace(Some("__system_update__".to_owned()));
+        self.set_status("Installing all NeoDesk OS, security, and app updates…", true, false);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = catalog::install_all_updates(&helper::run_status);
+            let _ = tx.send(WorkerEvent::SystemUpdated { result });
+            wake_ui();
+        });
+    }
+
     fn launch_app(&self, entry: &AppEntry, desktop_id: Option<&str>) {
         let id = desktop_id.map(str::to_owned).or_else(|| catalog::find_desktop_id(&entry.package));
         let Some(desktop) = id else {
@@ -842,6 +857,19 @@ impl StoreWindow {
                                 self.render_detail(&detail);
                             }
                         }
+                        self.refresh_all();
+                    }
+                    Err(err) => {
+                        self.set_status(&err, false, true);
+                        self.rerender_active_view();
+                    }
+                }
+            }
+            WorkerEvent::SystemUpdated { result } => {
+                self.busy_package.replace(None);
+                match result {
+                    Ok(msg) => {
+                        self.set_status(&msg, false, false);
                         self.refresh_all();
                     }
                     Err(err) => {
@@ -1262,7 +1290,7 @@ impl StoreWindow {
             .build();
         title.add_css_class("store-page-title");
         let sub = gtk::Label::builder()
-            .label("System updates run interactively via pacman so you can review package changes.")
+            .label("One-click updates for NeoDesk OS, security patches, system packages, apps, and device firmware.")
             .xalign(0.0)
             .wrap(true)
             .build();
@@ -1289,11 +1317,7 @@ impl StoreWindow {
             let weak = Rc::downgrade(self);
             update_all.connect_clicked(move |_| {
                 if let Some(store) = weak.upgrade() {
-                    if let Err(err) = catalog::launch_system_update() {
-                        store.set_status(&err, false, true);
-                    } else {
-                        store.set_status("Opened terminal for system upgrade", false, false);
-                    }
+                    store.start_system_update();
                 }
             });
             header.append(&update_all);

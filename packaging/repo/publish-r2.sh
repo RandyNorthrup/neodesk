@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Atomic Cloudflare R2 publisher for the signed NeoDesk OS [neodesk] pacman repository.
+# Uploads immutable package archives FIRST, then atomically flips mutable repo DBs & channel.json
+# LAST so pacman clients never observe a half-uploaded index.
+#
+# Required env vars:
+#   CLOUDFLARE_ACCOUNT_ID   Cloudflare account ID
+#   R2_ACCESS_KEY_ID        R2 S3-compatible API access key (Object Read & Write on neodesk-updates)
+#   R2_SECRET_ACCESS_KEY    R2 S3-compatible API secret key
+# Optional env vars:
+#   R2_BUCKET               Bucket name (default: neodesk-updates)
+#   NEODESK_ARCH            Target architecture (default: x86_64)
+#   NEODESK_CHANNEL         Release channel prefix (default: stable)
+set -euo pipefail
+
+repo_dir="${1:?usage: $0 <repo_dir>}"
+bucket="${R2_BUCKET:-neodesk-updates}"
+arch="${NEODESK_ARCH:-x86_64}"
+channel="${NEODESK_CHANNEL:-stable}"
+
+: "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID}"
+: "${R2_ACCESS_KEY_ID:?set R2_ACCESS_KEY_ID}"
+: "${R2_SECRET_ACCESS_KEY:?set R2_SECRET_ACCESS_KEY}"
+
+endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+export AWS_DEFAULT_REGION="auto"
+
+if ! command -v aws >/dev/null 2>&1; then
+	echo "error: awscli (aws) is required to publish to Cloudflare R2 S3 API" >&2
+	exit 1
+fi
+
+if [ ! -f "$repo_dir/neodesk.db.tar.zst" ]; then
+	echo "error: $repo_dir/neodesk.db.tar.zst not found (run build-repo.sh first)" >&2
+	exit 1
+fi
+
+prefix="s3://${bucket}/${channel}/${arch}"
+
+echo "==> Generating channel.json metadata..."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 "$script_dir/generate-channel-json.py" "$repo_dir" "$channel" "$arch" >"$repo_dir/channel.json"
+
+echo "==> Step 1/2: Uploading immutable package archives & signatures to ${prefix}/ ..."
+shopt -s nullglob
+for f in "$repo_dir"/*.pkg.tar.zst "$repo_dir"/*.pkg.tar.zst.sig; do
+	base="$(basename "$f")"
+	aws s3 cp "$f" "${prefix}/${base}" \
+		--endpoint-url "$endpoint" \
+		--cache-control "public, max-age=31536000, immutable" \
+		--only-show-errors
+done
+
+echo "==> Step 2/2: Atomically publishing repo databases, checksums, and channel.json..."
+for name in \
+	neodesk.db.tar.zst neodesk.db.tar.zst.sig neodesk.db neodesk.db.sig \
+	neodesk.files.tar.zst neodesk.files.tar.zst.sig neodesk.files neodesk.files.sig \
+	SHA512SUMS SHA512SUMS.asc channel.json; do
+	if [ -e "$repo_dir/$name" ]; then
+		aws s3 cp --follow-symlinks "$repo_dir/$name" "${prefix}/${name}" \
+			--endpoint-url "$endpoint" \
+			--cache-control "public, max-age=60, s-maxage=60" \
+			--only-show-errors
+	fi
+done
+
+echo "==> Published signed [neodesk] repo (${channel}/${arch}) to Cloudflare R2 bucket '${bucket}'."

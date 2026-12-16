@@ -125,6 +125,6 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
             desktop.dirs.clone(),
         )))
         .spec(),
-        pages::updates::UpdatesPage::new(Rc::new(ArchUpdatesBackend)).spec(),
+        pages::updates::UpdatesPage::new(Rc::new(ArchUpdatesBackend::default())).spec(),
     ]
 }

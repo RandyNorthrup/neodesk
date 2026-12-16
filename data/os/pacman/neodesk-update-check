@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# NeoDesk OS background non-root update notifier.
+# Checks Arch + [neodesk] (Cloudflare Workers + R2) packages and Flatpak updates without
+# requiring root, and sends a single clean desktop notification ONLY when updates are ready.
+set -euo pipefail
+
+pkg_count=0
+if command -v checkupdates >/dev/null 2>&1; then
+	if out="$(checkupdates 2>/dev/null)"; then
+		pkg_count="$(printf '%s\n' "$out" | grep -c ' -> ' || true)"
+	fi
+elif command -v pacman >/dev/null 2>&1; then
+	if out="$(pacman -Qu 2>/dev/null)"; then
+		pkg_count="$(printf '%s\n' "$out" | grep -c ' -> ' || true)"
+	fi
+fi
+
+flatpak_count=0
+if command -v flatpak >/dev/null 2>&1; then
+	if fout="$(flatpak remote-ls --updates --columns=application 2>/dev/null)"; then
+		flatpak_count="$(printf '%s\n' "$fout" | grep -c '[^[:space:]]' || true)"
+	fi
+fi
+
+total=$((pkg_count + flatpak_count))
+if [ "$total" -le 0 ]; then
+	exit 0
+fi
+
+# Deduplicate daily notifications for the exact same pending update count so users are never spammed.
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/neodesk"
+mkdir -p "$state_dir"
+stamp_file="$state_dir/last-update-notify"
+today="$(date +%Y-%m-%d)"
+sig="${today}:${total}"
+if [ -f "$stamp_file" ] && [ "$(cat "$stamp_file" 2>/dev/null || true)" = "$sig" ]; then
+	exit 0
+fi
+printf '%s' "$sig" >"$stamp_file"
+
+if command -v notify-send >/dev/null 2>&1; then
+	noun="updates"
+	[ "$total" -eq 1 ] && noun="update"
+	notify-send \
+		--app-name="NeoDesk Updates" \
+		--icon="software-update-available-symbolic" \
+		"NeoDesk OS Updates Ready" \
+		"${total} ${noun} available. Open Settings -> System updates for 1-click installation." || true
+fi

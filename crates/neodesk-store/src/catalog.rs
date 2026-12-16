@@ -1483,23 +1483,39 @@ pub fn find_desktop_id(package: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Check pending Arch Linux package updates without requiring root.
+/// Check pending Arch Linux, `[neodesk]`, and Flatpak updates without requiring root.
 #[must_use]
 pub fn check_updates() -> Vec<PendingUpdate> {
+    let mut updates = Vec::new();
     if let Ok(out) = Command::new(CHECKUPDATES).output() {
         if out.status.success() {
-            return parse_updates(&String::from_utf8_lossy(&out.stdout));
+            updates.extend(parse_updates(&String::from_utf8_lossy(&out.stdout)));
+        } else if out.status.code() != Some(2)
+            && let Ok(pout) = Command::new(PACMAN).arg("-Qu").output()
+            && pout.status.success()
+        {
+            updates.extend(parse_updates(&String::from_utf8_lossy(&pout.stdout)));
         }
-        if out.status.code() == Some(2) {
-            return Vec::new();
-        }
-    }
-    if let Ok(out) = Command::new(PACMAN).arg("-Qu").output()
+    } else if let Ok(out) = Command::new(PACMAN).arg("-Qu").output()
         && out.status.success()
     {
-        return parse_updates(&String::from_utf8_lossy(&out.stdout));
+        updates.extend(parse_updates(&String::from_utf8_lossy(&out.stdout)));
     }
-    Vec::new()
+    if let Ok(out) = Command::new(FLATPAK).args(["remote-ls", "--updates", "--columns=application,version"]).output()
+        && out.status.success()
+    {
+        for raw in String::from_utf8_lossy(&out.stdout).lines() {
+            let mut parts = raw.split_whitespace();
+            let Some(app_id) = parts.next() else { continue };
+            let next = parts.next().unwrap_or("latest");
+            updates.push(PendingUpdate {
+                package: app_id.to_owned(),
+                old_version: "Flatpak".to_owned(),
+                new_version: next.to_owned(),
+            });
+        }
+    }
+    updates
 }
 
 /// Install a package safely via `neodesk-helper` (Arch), Flathub (`flatpak --user`), or Official Vendor Direct.
@@ -1598,15 +1614,20 @@ pub fn remove_package(entry: &AppEntry, run: StatusRunner<'_>) -> Result<(), Str
         .map_err(|HelperError(msg)| msg)
 }
 
-/// Launch interactive system update (`sudo pacman -Syu`) inside NeoDesk Terminal.
+/// Apply all pending NeoDesk OS, security, Arch system, Flatpak, and firmware updates in one click.
 ///
 /// # Errors
-/// `neodesk-terminal` could not be spawned.
-pub fn launch_system_update() -> Result<(), String> {
-    let argv = ["neodesk-terminal", "-e", "sudo", "pacman", "-Syu"].map(str::to_owned);
-    neodesk_core::launching::spawn_here(&argv)
-        .or_else(|_| Command::new("neodesk-terminal").args(["-e", "sudo", "pacman", "-Syu"]).spawn().map(|_| ()))
-        .map_err(|err| format!("could not open NeoDesk Terminal for system updates: {err}"))
+/// Polkit approval was cancelled or an underlying package manager failed.
+pub fn install_all_updates(run: StatusRunner<'_>) -> Result<String, String> {
+    helper::ask(&["system-upgrade"], "System update could not complete", run).map_err(|HelperError(msg)| msg)?;
+    if Path::new(FLATPAK).is_file() {
+        let argv = [FLATPAK, "update", "-y", "--noninteractive"].map(str::to_owned);
+        let (code, out) = run(&argv)?;
+        if code != 0 {
+            return Err(format!("Flatpak updates failed: {}", out.trim()));
+        }
+    }
+    Ok("All NeoDesk OS, security, and app updates installed cleanly".to_owned())
 }
 
 #[cfg(test)]

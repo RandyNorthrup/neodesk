@@ -41,7 +41,7 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
     if (subject.isInGroup("wheel")) {
-        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services)|android-init|android-start|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+)$/.test(cmd)) {
+        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|configure-neodesk-repo (stable|testing)|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services)|android-init|android-start|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+)$/.test(cmd)) {
             return polkit.Result.YES;
         }
     }

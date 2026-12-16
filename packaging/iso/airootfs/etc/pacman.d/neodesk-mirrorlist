@@ -1,0 +1,3 @@
+# NeoDesk OS Signed Binary Repository Mirrorlist (Cloudflare Workers + R2, $0 egress).
+# Managed automatically by NeoDesk OS Settings -> System updates.
+Server = https://neodesk-updates.objectipy.workers.dev/stable/$arch

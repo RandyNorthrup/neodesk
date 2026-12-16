@@ -1,0 +1,88 @@
+name: Publish Signed NeoDesk OS Update Repository (Cloudflare R2)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Release channel (stable or testing)'
+        required: true
+        default: 'stable'
+        type: choice
+        options:
+          - stable
+          - testing
+      include_wine:
+        description: 'Rebuild wine-neodesk package (takes longer; skip when only NeoDesk crates changed)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-publish-r2:
+    name: Build & Publish [neodesk] Repo to Cloudflare R2 (x86_64)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    container:
+      image: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+    env:
+      NEODESK_CHANNEL: ${{ github.event.inputs.channel || 'stable' }}
+      NEODESK_ARCH: x86_64
+      NEODESK_BUILD_WINE: ${{ github.event.inputs.include_wine == true && '1' || '0' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Enable [multilib] and install build/publish dependencies
+        run: |
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
+          pacman -Syu --noconfirm --needed \
+            base-devel rust git python aws-cli-v2 gnupg pacman-contrib sudo \
+            gtk4 gtk4-layer-shell libnm libsecret wireplumber libsoup3 \
+            libseccomp pam polkit libdrm libinput mesa seatd libxkbcommon
+
+      - name: Import NeoDesk GPG signing key (when configured)
+        env:
+          NEODESK_GPG_PRIVATE_KEY: ${{ secrets.NEODESK_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "${NEODESK_GPG_PRIVATE_KEY:-}" ]; then
+            echo "No NEODESK_GPG_PRIVATE_KEY secret configured; building unsigned repository."
+            exit 0
+          fi
+          gpg --batch --import <<<"$NEODESK_GPG_PRIVATE_KEY"
+          KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          echo "NEODESK_GPG_KEY=$KEY_ID" >>"$GITHUB_ENV"
+
+      - name: Build signed [neodesk] pacman repository
+        run: |
+          useradd -m -G wheel builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          mkdir -p /tmp/neodesk-repo
+          chown builder:builder /tmp/neodesk-repo
+          sudo -u builder env \
+            NEODESK_BUILD_WINE="$NEODESK_BUILD_WINE" \
+            NEODESK_GPG_KEY="${NEODESK_GPG_KEY:-}" \
+            bash -euo pipefail -c 'cd "$1" && ./packaging/repo/build-repo.sh /tmp/neodesk-repo' _ "$GITHUB_WORKSPACE"
+
+      - name: Atomically publish repository to Cloudflare R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || 'neodesk-updates' }}
+        run: |
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ] || [ -z "${R2_ACCESS_KEY_ID:-}" ] || [ -z "${R2_SECRET_ACCESS_KEY:-}" ]; then
+            echo "Cloudflare R2 credentials not configured; skipping remote upload."
+            exit 0
+          fi
+          chmod +x packaging/repo/publish-r2.sh
+          ./packaging/repo/publish-r2.sh /tmp/neodesk-repo

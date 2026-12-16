@@ -1,0 +1,11 @@
+name = "neodesk-updates"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Cloudflare R2 bucket storing the signed [neodesk] pacman repository,
+# channel.json metadata, and optional OS images.
+# Create once with: wrangler r2 bucket create neodesk-updates
+[[r2_buckets]]
+binding = "REPO_BUCKET"
+bucket_name = "neodesk-updates"

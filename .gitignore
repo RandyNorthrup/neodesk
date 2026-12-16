@@ -19,3 +19,5 @@ packaging/arch/src/
 target/
 coverage-data/
 *.profraw
+
+.wrangler/

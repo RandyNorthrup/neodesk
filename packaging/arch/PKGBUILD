@@ -86,6 +86,10 @@ package() {
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"
 	install -Dm644 data/systemd/neodesk-office-update.service "$pkgdir/usr/lib/systemd/user/neodesk-office-update.service"
 	install -Dm644 data/systemd/neodesk-office-update.timer "$pkgdir/usr/lib/systemd/user/neodesk-office-update.timer"
+	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
+	install -Dm644 data/systemd/neodesk-update-check.timer "$pkgdir/usr/lib/systemd/user/neodesk-update-check.timer"
+	install -Dm755 data/os/pacman/neodesk-update-check "$pkgdir/usr/lib/neodesk/neodesk-update-check"
+	install -Dm644 data/os/pacman/neodesk-mirrorlist "$pkgdir/etc/pacman.d/neodesk-mirrorlist"
 	install -Dm644 data/systemd/80-neodesk.preset "$pkgdir/usr/lib/systemd/user-preset/80-neodesk.preset"
 	install -Dm644 data/autostart/neodesk-setup.desktop "$pkgdir/etc/xdg/autostart/neodesk-setup.desktop"
 	# File Explorer, resident (neodesk-explorer.service); `neodesk explorer` opens its windows, and runs it from the

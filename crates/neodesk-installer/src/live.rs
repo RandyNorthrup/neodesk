@@ -142,13 +142,22 @@ pub fn render_sfdisk_gpt_script(esp_mib: u64) -> String {
     )
 }
 
-/// Enable `[multilib]` (mandatory for Steam & 32-bit Vulkan/Proton) and `ParallelDownloads = 10`
-/// in an Arch `/etc/pacman.conf` file without duplicating existing sections.
+/// Official NeoDesk OS Cloudflare Workers + R2 edge update repository mirrorlist content.
+pub const DEFAULT_NEODESK_MIRRORLIST: &str = "\
+# NeoDesk OS Signed Binary Repository Mirrorlist (Cloudflare Workers + R2, $0 egress).
+# Managed automatically by NeoDesk OS Settings -> System updates.
+Server = https://neodesk-updates.objectipy.workers.dev/stable/$arch
+";
+
+/// Enable `[multilib]` (mandatory for Steam & 32-bit Vulkan/Proton), `[neodesk]` (NeoDesk OS
+/// Cloudflare Workers + R2 update channel), and `ParallelDownloads = 10` in an Arch
+/// `/etc/pacman.conf` file without duplicating existing sections.
 #[must_use]
 pub fn enable_multilib_and_parallel_downloads(pacman_conf: &str) -> String {
     let mut out = Vec::new();
     let mut saw_parallel = false;
     let mut saw_multilib = false;
+    let mut saw_neodesk = false;
     let mut in_commented_multilib = false;
 
     for line in pacman_conf.lines() {
@@ -156,6 +165,11 @@ pub fn enable_multilib_and_parallel_downloads(pacman_conf: &str) -> String {
         if trimmed.starts_with("#ParallelDownloads") || trimmed.starts_with("ParallelDownloads") {
             out.push("ParallelDownloads = 10".to_owned());
             saw_parallel = true;
+            continue;
+        }
+        if trimmed == "[neodesk]" {
+            saw_neodesk = true;
+            out.push(line.to_owned());
             continue;
         }
         if trimmed == "[multilib]" {
@@ -185,6 +199,13 @@ pub fn enable_multilib_and_parallel_downloads(pacman_conf: &str) -> String {
     if !saw_multilib {
         out.push("[multilib]".to_owned());
         out.push("Include = /etc/pacman.d/mirrorlist".to_owned());
+    }
+    if !saw_neodesk {
+        out.push(String::new());
+        out.push("# NeoDesk OS official package & runtime updates".to_owned());
+        out.push("[neodesk]".to_owned());
+        out.push("SigLevel = Optional TrustAll".to_owned());
+        out.push("Include = /etc/pacman.d/neodesk-mirrorlist".to_owned());
     }
     out.join("\n") + "\n"
 }
@@ -912,6 +933,13 @@ pub fn finalize_live_target(
     if let Ok(raw) = fs::read_to_string(&pacman_path) {
         fs::write(&pacman_path, enable_multilib_and_parallel_downloads(&raw))
             .map_err(|err| format!("write pacman.conf: {err}"))?;
+    }
+    let mirror_dir = root.join("etc/pacman.d");
+    let _ = fs::create_dir_all(&mirror_dir);
+    let neodesk_mirror = mirror_dir.join("neodesk-mirrorlist");
+    if !neodesk_mirror.exists() {
+        fs::write(&neodesk_mirror, DEFAULT_NEODESK_MIRRORLIST)
+            .map_err(|err| format!("write neodesk-mirrorlist: {err}"))?;
     }
     let mkinit_dir = root.join("etc/mkinitcpio.conf.d");
     fs::create_dir_all(&mkinit_dir).map_err(|err| format!("mkdir mkinitcpio.conf.d: {err}"))?;

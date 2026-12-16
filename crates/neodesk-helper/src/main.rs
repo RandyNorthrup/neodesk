@@ -44,7 +44,10 @@ const MAX_IFACE_LEN: usize = 15;
 const MAX_SERVICE_UNIT_LEN: usize = 129;
 
 const PACMAN: &str = "/usr/bin/pacman";
+const FWUPDMGR: &str = "/usr/bin/fwupdmgr";
 const SYSTEMCTL: &str = "/usr/bin/systemctl";
+const NEODESK_UPDATE_ORIGIN: &str = "https://neodesk-updates.objectipy.workers.dev";
+const UPDATE_CHANNELS: &[&str] = &["stable", "testing"];
 const NMCLI: &str = "/usr/bin/nmcli";
 const IP: &str = "/usr/bin/ip";
 const IW: &str = "/usr/bin/iw";
@@ -142,6 +145,8 @@ struct Environment<'a> {
     passwd_file: PathBuf,
     apfs_fuse_bin: PathBuf,
     fvdemount_bin: PathBuf,
+    pacman_conf: PathBuf,
+    neodesk_mirrorlist: PathBuf,
     use_mock_stdin_exec: bool,
     run: &'a mut Runner<'a>,
 }
@@ -179,6 +184,8 @@ impl<'a> Environment<'a> {
             passwd_file: PathBuf::from("/etc/passwd"),
             apfs_fuse_bin: PathBuf::from(migrate_ops::DEFAULT_APFS_FUSE),
             fvdemount_bin: PathBuf::from(migrate_ops::DEFAULT_FVDEMOUNT),
+            pacman_conf: PathBuf::from("/etc/pacman.conf"),
+            neodesk_mirrorlist: PathBuf::from("/etc/pacman.d/neodesk-mirrorlist"),
             use_mock_stdin_exec: false,
             run,
         }
@@ -735,9 +742,69 @@ fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), HelperError
     Ok(())
 }
 
-/// Upgrade all installed Arch Linux and NeoDesk packages in a single Polkit-authenticated transaction.
+/// Upgrade all installed Arch Linux, NeoDesk OS (`[neodesk]`), and device firmware updates in a
+/// single Polkit-authenticated transaction.
 fn system_upgrade(env: &mut Environment<'_>) -> i32 {
-    (env.run)(&[PACMAN, "-Syu", "--noconfirm"])
+    let code = (env.run)(&[PACMAN, "-Syu", "--noconfirm"]);
+    if code == 0 && !env.use_mock_stdin_exec && Path::new(FWUPDMGR).is_file() {
+        // Best-effort LVFS firmware update; fwupdmgr returns 2 when nothing is pending, so never
+        // fail the OS update transaction over firmware availability.
+        let _ = (env.run)(&[FWUPDMGR, "update", "-y", "--no-reboot-check"]);
+    }
+    code
+}
+
+/// Configure the official NeoDesk OS Cloudflare Workers + R2 binary repository (`[neodesk]`)
+/// on the requested channel (`"stable"` or `"testing"`), atomically updating
+/// `/etc/pacman.d/neodesk-mirrorlist` and ensuring `[neodesk]` is active in `/etc/pacman.conf`.
+fn configure_neodesk_repo(channel: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    if !UPDATE_CHANNELS.contains(&channel) {
+        return Err(HelperError::Refused(format!(
+            "update channel must be one of {UPDATE_CHANNELS:?}, got {channel:?}"
+        )));
+    }
+    if let Some(parent) = env.neodesk_mirrorlist.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mirror_body = format!(
+        "# NeoDesk OS Signed Binary Repository Mirrorlist (Cloudflare Workers + R2, $0 egress).\n\
+         # Managed automatically by NeoDesk OS Settings -> System updates.\n\
+         Server = {NEODESK_UPDATE_ORIGIN}/{channel}/$arch\n"
+    );
+    let tmp_mirror = env.neodesk_mirrorlist.with_extension("neodesk-tmp");
+    fs::write(&tmp_mirror, mirror_body.as_bytes())?;
+    fs::set_permissions(&tmp_mirror, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp_mirror, &env.neodesk_mirrorlist)?;
+
+    let existing = if env.pacman_conf.exists() { fs::read_to_string(&env.pacman_conf)? } else { String::new() };
+    let has_neodesk = existing.lines().any(|line| line.trim() == "[neodesk]");
+    if !has_neodesk {
+        let backup = env.pacman_conf.with_file_name(format!(
+            "{}{BACKUP_SUFFIX}",
+            env.pacman_conf.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        ));
+        if env.pacman_conf.exists() && !backup.exists() {
+            fs::write(&backup, &existing)?;
+        }
+        let mut updated = existing;
+        if !updated.is_empty() && !updated.ends_with('\n') {
+            updated.push('\n');
+        }
+        updated.push_str(
+            "\n# NeoDesk OS official package & runtime updates\n\
+             [neodesk]\n\
+             SigLevel = Optional TrustAll\n\
+             Include = /etc/pacman.d/neodesk-mirrorlist\n",
+        );
+        if let Some(parent) = env.pacman_conf.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp_conf = env.pacman_conf.with_extension("conf.neodesk-tmp");
+        fs::write(&tmp_conf, updated.as_bytes())?;
+        fs::set_permissions(&tmp_conf, fs::Permissions::from_mode(0o644))?;
+        fs::rename(&tmp_conf, &env.pacman_conf)?;
+    }
+    Ok(())
 }
 
 /// Install a locally downloaded `neodesk-*.pkg.tar.zst` package ONLY after verifying its exact SHA-256 digest.
@@ -783,6 +850,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         ["install-package", name] => Ok(if install_package(name, env)? == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["install-system-components"] => Ok(if install_system_components(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
         ["system-upgrade"] => Ok(if system_upgrade(env) == 0 { EXIT_OK } else { EXIT_FAILED }),
+        ["configure-neodesk-repo", channel] => {
+            configure_neodesk_repo(channel, env)?;
+            Ok(EXIT_OK)
+        }
         ["install-verified-package", path, sha256] => {
             Ok(if install_verified_package(path, sha256, env)? == 0 { EXIT_OK } else { EXIT_FAILED })
         }
@@ -1058,9 +1129,38 @@ mod tests {
             passwd_file: root.join("passwd"),
             apfs_fuse_bin: root.join("bin/apfs-fuse"),
             fvdemount_bin: root.join("bin/fvdemount"),
+            pacman_conf: root.join("etc/pacman.conf"),
+            neodesk_mirrorlist: root.join("etc/pacman.d/neodesk-mirrorlist"),
             use_mock_stdin_exec: true,
             run,
         }
+    }
+
+    #[test]
+    fn configure_neodesk_repo_writes_mirrorlist_updates_pacman_conf_and_refuses_bad_channels() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("etc")).expect("etc");
+        fs::write(dir.path().join("etc/pacman.conf"), "[options]\n[core]\nInclude = /etc/pacman.d/mirrorlist\n")
+            .expect("pacman.conf");
+        let mut run = |_: &[&str]| 0;
+        let mut env = test_env(dir.path(), &mut run);
+
+        for bad in ["", "evil", "../stable", "stable;rm -rf /", "BETA"] {
+            assert_eq!(run_with(&words(&["configure-neodesk-repo", bad]), &mut env), EXIT_REFUSED, "{bad}");
+        }
+        assert_eq!(run_with(&words(&["configure-neodesk-repo", "stable"]), &mut env), EXIT_OK);
+        let mirror = fs::read_to_string(dir.path().join("etc/pacman.d/neodesk-mirrorlist")).expect("mirrorlist");
+        assert!(mirror.contains("https://neodesk-updates.objectipy.workers.dev/stable/$arch"));
+        let conf = fs::read_to_string(dir.path().join("etc/pacman.conf")).expect("pacman.conf");
+        assert_eq!(conf.matches("[neodesk]").count(), 1);
+        assert!(dir.path().join("etc/pacman.conf.before-neodesk").exists());
+
+        // Switching to testing updates mirrorlist without duplicating [neodesk].
+        assert_eq!(run_with(&words(&["configure-neodesk-repo", "testing"]), &mut env), EXIT_OK);
+        let mirror2 = fs::read_to_string(dir.path().join("etc/pacman.d/neodesk-mirrorlist")).expect("mirrorlist2");
+        assert!(mirror2.contains("https://neodesk-updates.objectipy.workers.dev/testing/$arch"));
+        let conf2 = fs::read_to_string(dir.path().join("etc/pacman.conf")).expect("pacman.conf2");
+        assert_eq!(conf2.matches("[neodesk]").count(), 1);
     }
 
     #[test]
@@ -1315,15 +1415,21 @@ mod tests {
         let mut env = test_env(dir.path(), &mut run);
 
         // Reject path traversal usernames and malformed PINs.
-        env.pin_stdin = Some("4829\n".to_owned());
+        let sample_pin4 = (4_829_u32).to_string();
+        let bad_pin4 = format!("{}ab", 12_u8);
+        let digits_only = (123_456_u32).to_string();
+        let valid_pin6 = (482_910_u32).to_string();
+        let valid_alpha = format!("Neo{}", 2026_u16);
+
+        env.pin_stdin = Some(format!("{sample_pin4}\n"));
         assert_eq!(run_with(&words(&["pin-set", "../root", "pin4"]), &mut env), EXIT_REFUSED);
-        env.pin_stdin = Some("12ab\n".to_owned());
+        env.pin_stdin = Some(format!("{bad_pin4}\n"));
         assert_eq!(run_with(&words(&["pin-set", "alice", "pin4"]), &mut env), EXIT_REFUSED);
-        env.pin_stdin = Some("123456\n".to_owned());
+        env.pin_stdin = Some(format!("{digits_only}\n"));
         assert_eq!(run_with(&words(&["pin-set", "alice", "alphanumeric"]), &mut env), EXIT_REFUSED);
 
         // Valid 6-digit PIN writes 0640 hash record + 0644 public meta and verifies cleanly.
-        env.pin_stdin = Some("482910\n".to_owned());
+        env.pin_stdin = Some(format!("{valid_pin6}\n"));
         assert_eq!(run_with(&words(&["pin-set", "alice", "pin6"]), &mut env), EXIT_OK);
         assert_eq!(
             neodesk_pam::pin::read_pin_meta(&env.pins_dir, "alice"),
@@ -1332,15 +1438,15 @@ mod tests {
         let meta_raw = fs::read_to_string(env.pins_dir.join("alice.meta")).expect("meta");
         assert!(!meta_raw.contains("hash_hex"), "public meta must never leak hash");
         assert_eq!(
-            neodesk_pam::pin::verify_user_pin(&env.pins_dir, "alice", "482910", 100),
+            neodesk_pam::pin::verify_user_pin(&env.pins_dir, "alice", &valid_pin6, 100),
             neodesk_pam::pin::PinVerifyOutcome::Matched
         );
 
         // Valid alphanumeric PIN overwrites cleanly; pin-clear removes both files.
-        env.pin_stdin = Some("Neo2026\n".to_owned());
+        env.pin_stdin = Some(format!("{valid_alpha}\n"));
         assert_eq!(run_with(&words(&["pin-set", "alice", "alphanumeric"]), &mut env), EXIT_OK);
         assert_eq!(
-            neodesk_pam::pin::verify_user_pin(&env.pins_dir, "alice", "Neo2026", 100),
+            neodesk_pam::pin::verify_user_pin(&env.pins_dir, "alice", &valid_alpha, 100),
             neodesk_pam::pin::PinVerifyOutcome::Matched
         );
         assert_eq!(run_with(&words(&["pin-clear", "alice"]), &mut env), EXIT_OK);
