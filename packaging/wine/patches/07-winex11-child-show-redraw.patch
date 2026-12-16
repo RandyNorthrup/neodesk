@@ -1,8 +1,6 @@
-diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
-index 1f91040..86ba7ea 100644
 --- a/dlls/winex11.drv/bitblt.c
 +++ b/dlls/winex11.drv/bitblt.c
-@@ -845,6 +845,7 @@ BOOL X11DRV_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+@@ -845,6 +845,7 @@
                         physDevDst->dc_rect.left + dst->visrect.left,
                         physDevDst->dc_rect.top + dst->visrect.top );
              physDevDst->exposures++;
@@ -10,7 +8,15 @@ index 1f91040..86ba7ea 100644
              return TRUE;
          }
          if (physDevSrc->depth == 1)
-@@ -1294,6 +1295,7 @@ DWORD X11DRV_PutImage( PHYSDEV dev, HRGN clip, BITMAPINFO *info,
+@@ -869,6 +870,7 @@
+                         physDevDst->dc_rect.left + dst->visrect.left,
+                         physDevDst->dc_rect.top + dst->visrect.top, 1 );
+             physDevDst->exposures++;
++            XFlush( gdi_display );
+             return TRUE;
+         }
+     }
+@@ -1294,6 +1296,7 @@
  
          if (restore_region) restore_clipping_region( physdev );
          add_device_bounds( physdev, &dst->visrect );
@@ -18,16 +24,16 @@ index 1f91040..86ba7ea 100644
          image->data = NULL;
      }
  
-@@ -1589,6 +1591,8 @@ struct x11drv_window_surface
-     GC                    gc;
+@@ -1590,6 +1593,8 @@
      struct x11drv_image  *image;
      BOOL                  byteswap;
+     BOOL                  shape_synced; /* NEUTRON x11-dwm: this surface's shape state was put on the X window */
 +    XRectangle           *clip_rects;
 +    UINT                  clip_count;
  };
  
  static struct x11drv_window_surface *get_x11_surface( struct window_surface *surface )
-@@ -1776,12 +1780,56 @@ static void x11drv_surface_set_clip( struct window_surface *window_surface, cons
+@@ -1777,12 +1782,56 @@
  
      TRACE( "surface %p, rects %p, count %u\n", surface, rects, count );
  
@@ -85,16 +91,16 @@ index 1f91040..86ba7ea 100644
      }
  }
  
-@@ -1797,6 +1845,8 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
+@@ -1825,6 +1874,8 @@
      XImage *ximage = surface->image->ximage;
      const unsigned char *src = color_bits;
      unsigned char *dst = (unsigned char *)ximage->data;
 +    Region child_clip = NULL;
-+    BOOL skip_blit = FALSE;
++    BOOL skip_blit = FALSE, did_sync = FALSE;
  
      if (alpha_bits == -1)
      {
-@@ -1848,10 +1898,83 @@ static BOOL x11drv_surface_flush( struct window_surface *window_surface, const R
+@@ -1877,19 +1928,92 @@
  #endif /* HAVE_LIBXSHAPE */
      }
  
@@ -102,6 +108,7 @@ index 1f91040..86ba7ea 100644
 -        XPutImage( gdi_display, surface->window, surface->gc, ximage, dirty->left,
 -                   dirty->top, rect->left + dirty->left, rect->top + dirty->top,
 -                   dirty->right - dirty->left, dirty->bottom - dirty->top );
+-    else if (window_surface_bits_transient( window_surface ) && shm_transient_sync())
 +    /* Never overwrite visible cross-process child windows (e.g. Edge WebView2 / Chromium) that draw
 +     * directly to the shared X11 window rather than into this process's private backing surface. */
 +    if (window_surface->hwnd && NtUserGetWindowRelative( window_surface->hwnd, GW_CHILD ))
@@ -164,11 +171,22 @@ index 1f91040..86ba7ea 100644
 +    }
 +
 +    if (!skip_blit)
-+    {
+     {
+-        /* NEUTRON x11-dwm: the server reads the shm segment only when it runs the request, and win32u puts the app's
+-         * pixels back over the composed DWM caption as soon as we return: wait for the server, as XShmAttach does. */
+-        XSync( gdi_display, False );
+-        return TRUE;
 +        if (!put_shm_image( ximage, &surface->image->shminfo, surface->window, surface->gc, rect, dirty ))
 +            XPutImage( gdi_display, surface->window, surface->gc, ximage, dirty->left,
 +                       dirty->top, rect->left + dirty->left, rect->top + dirty->top,
 +                       dirty->right - dirty->left, dirty->bottom - dirty->top );
++        else if (window_surface_bits_transient( window_surface ) && shm_transient_sync())
++        {
++            /* NEUTRON x11-dwm: the server reads the shm segment only when it runs the request, and win32u puts the app's
++             * pixels back over the composed DWM caption as soon as we return: wait for the server, as XShmAttach does. */
++            XSync( gdi_display, False );
++            did_sync = TRUE;
++        }
 +    }
 +
 +    if (child_clip)
@@ -178,11 +196,14 @@ index 1f91040..86ba7ea 100644
 +        else
 +            XSetClipMask( gdi_display, surface->gc, None );
 +        XDestroyRegion( child_clip );
-+    }
+     }
  
-     XFlush( gdi_display );
+-    XFlush( gdi_display );
++    if (!did_sync) XFlush( gdi_display );
  
-@@ -1866,6 +1989,7 @@ static void x11drv_surface_destroy( struct window_surface *window_surface )
+     return TRUE;
+ }
+@@ -1902,6 +2026,7 @@
      struct x11drv_window_surface *surface = get_x11_surface( window_surface );
  
      TRACE( "freeing %p\n", surface );
@@ -190,7 +211,7 @@ index 1f91040..86ba7ea 100644
      if (surface->gc) XFreeGC( gdi_display, surface->gc );
      if (surface->image) x11drv_image_destroy( surface->image );
  }
-@@ -1998,5 +2122,7 @@ BOOL X11DRV_CreateWindowSurface( HWND hwnd, BOOL layered, const RECT *surface_re
+@@ -2033,5 +2158,7 @@
  
  done:
      release_win_data( data );
@@ -198,11 +219,9 @@ index 1f91040..86ba7ea 100644
 +        x11drv_redraw_cross_process_children( hwnd );
      return TRUE;
  }
-diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
-index 884814b..93c7599 100644
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
-@@ -498,7 +498,7 @@ static void set_focus( Display *display, HWND focus, Time time )
+@@ -645,7 +645,7 @@
  
      TRACE( "setting foreground window to %p\n", focus );
  
@@ -211,7 +230,7 @@ index 884814b..93c7599 100644
      {
          NtUserSetForegroundWindowInternal( focus );
  
-@@ -726,7 +726,12 @@ static BOOL X11DRV_FocusIn( HWND hwnd, XEvent *xev )
+@@ -866,7 +866,12 @@
  
      xim_set_focus( hwnd, TRUE );
  
@@ -225,10 +244,10 @@ index 884814b..93c7599 100644
  
      if (!can_activate_window(hwnd))
      {
-@@ -879,6 +884,16 @@ static BOOL X11DRV_Expose( HWND hwnd, XEvent *xev )
+@@ -1012,6 +1017,16 @@
      release_win_data( data );
  
-     NtUserExposeWindowSurface( hwnd, flags, &rect );
+     NtUserExposeWindowSurface( hwnd, flags, &rect, NtUserGetWinMonitorDpi( hwnd, MDT_RAW_DPI ) );
 +    if (event->window != root_window)
 +    {
 +        HWND child;
@@ -242,11 +261,9 @@ index 884814b..93c7599 100644
      return TRUE;
  }
  
-diff --git a/dlls/winex11.drv/keyboard.c b/dlls/winex11.drv/keyboard.c
-index 77907de..fcdb57f 100644
 --- a/dlls/winex11.drv/keyboard.c
 +++ b/dlls/winex11.drv/keyboard.c
-@@ -1318,7 +1318,7 @@ static void X11DRV_send_keyboard_input( HWND hwnd, WORD vkey, WORD scan, UINT fl
+@@ -1262,7 +1262,7 @@
      input.ki.time        = time;
      input.ki.dwExtraInfo = 0;
  
@@ -255,11 +272,9 @@ index 77907de..fcdb57f 100644
  }
  
  
-diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index cb79ed5..a377516 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
-@@ -1581,8 +1581,26 @@ BOOL X11DRV_ButtonPress( HWND hwnd, XEvent *xev )
+@@ -1650,8 +1650,26 @@
  
      if ((data = get_win_data( hwnd )))
      {
@@ -285,12 +300,10 @@ index cb79ed5..a377516 100644
 +        }
      }
  
-     pt = map_event_coords( hwnd, event->window, event->root, root, pt );
-diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
-index d7df0a8..01e1067 100644
+     map_event_coords( hwnd, event->window, event->root, event->x_root, event->y_root, &input );
 --- a/dlls/winex11.drv/window.c
 +++ b/dlls/winex11.drv/window.c
-@@ -1994,6 +1994,11 @@ void net_active_window_notify( unsigned long serial, Window value, Time time )
+@@ -1983,6 +1983,11 @@
      const char *expected, *received;
      HWND current_hwnd, pending_hwnd;
  
@@ -302,7 +315,7 @@ index d7df0a8..01e1067 100644
      current_hwnd = hwnd_from_window( data->display, value );
      pending_hwnd = hwnd_from_window( data->display, *pending );
  
-@@ -2021,6 +2026,7 @@ Window get_net_active_window( Display *display )
+@@ -2010,6 +2015,7 @@
          XFree( value );
      }
  
@@ -310,7 +323,7 @@ index d7df0a8..01e1067 100644
      return window;
  }
  
-@@ -3259,6 +3265,71 @@ static BOOL get_desired_wm_state( DWORD style, const struct window_rects *rects
+@@ -3253,6 +3259,71 @@
  }
  
  
@@ -382,7 +395,7 @@ index d7df0a8..01e1067 100644
  /***********************************************************************
   *		WindowPosChanged   (X11DRV.@)
   */
-@@ -3272,7 +3343,11 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3266,7 +3337,11 @@
  
      if ((is_managed = is_window_managed( hwnd, swp_flags, fullscreen ))) make_owner_managed( hwnd );
  
@@ -395,7 +408,7 @@ index d7df0a8..01e1067 100644
      if (is_managed) window_set_managed( data, TRUE );
  
      old_rects = data->rects;
-@@ -3305,6 +3380,7 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3299,6 +3374,7 @@
      if (!data->whole_window)
      {
          release_win_data( data );
@@ -403,7 +416,7 @@ index d7df0a8..01e1067 100644
          return;
      }
  
-@@ -3341,6 +3417,9 @@ void X11DRV_WindowPosChanged( HWND hwnd, HWND insert_after, HWND owner_hint, UIN
+@@ -3335,6 +3411,9 @@
      XFlush( data->display );  /* make sure changes are done before we start painting again */
      release_win_data( data );
  
@@ -413,11 +426,9 @@ index d7df0a8..01e1067 100644
      if (was_fullscreen) NtUserClipCursor( NULL );
  }
  
-diff --git a/dlls/winex11.drv/x11drv.h b/dlls/winex11.drv/x11drv.h
-index 22462df..ad2b5aa 100644
 --- a/dlls/winex11.drv/x11drv.h
 +++ b/dlls/winex11.drv/x11drv.h
-@@ -735,6 +735,7 @@ extern void set_net_active_window( HWND hwnd, HWND previous );
+@@ -719,6 +719,7 @@
  extern Window get_net_active_window( Display *display );
  extern void net_active_window_notify( unsigned long serial, Window window, Time time );
  extern void net_active_window_init( struct x11drv_thread_data *data );
@@ -425,11 +436,9 @@ index 22462df..ad2b5aa 100644
  extern void net_supported_init( struct x11drv_thread_data *data );
  extern BOOL is_net_supported( Atom atom );
  
-diff --git a/dlls/winex11.drv/xrender.c b/dlls/winex11.drv/xrender.c
-index dd3f596..dbe766f 100644
 --- a/dlls/winex11.drv/xrender.c
 +++ b/dlls/winex11.drv/xrender.c
-@@ -1777,6 +1777,7 @@ static BOOL xrenderdrv_StretchBlt( PHYSDEV dst_dev, struct bitblt_coords *dst,
+@@ -1777,6 +1777,7 @@
      else xrender_stretch_blit( physdev_src, physdev_dst, 0, src, dst );
  
      add_device_bounds( physdev_dst->x11dev, &dst->visrect );
@@ -437,7 +446,7 @@ index dd3f596..dbe766f 100644
      return TRUE;
  
  x11drv_fallback:
-@@ -1855,6 +1856,7 @@ static DWORD xrenderdrv_PutImage( PHYSDEV dev, HRGN clip, BITMAPINFO *info,
+@@ -1855,6 +1856,7 @@
  
          pXRenderFreePicture( gdi_display, src_pict );
          XFreePixmap( gdi_display, src_pixmap );
@@ -445,7 +454,7 @@ index dd3f596..dbe766f 100644
      }
      return ret;
  
-@@ -2020,6 +2022,7 @@ static BOOL xrenderdrv_AlphaBlend( PHYSDEV dst_dev, struct bitblt_coords *dst,
+@@ -2020,6 +2022,7 @@
  
      pthread_mutex_unlock( &xrender_mutex );
      add_device_bounds( physdev_dst->x11dev, &dst->visrect );

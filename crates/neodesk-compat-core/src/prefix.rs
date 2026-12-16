@@ -391,6 +391,14 @@ pub fn build_launch_env_with_system(
     if !local_gecko {
         overrides.entry("mshtml".to_owned()).or_default();
     }
+    // Whenever DXVK's dxgi/d3d11 are active, keep d3d10core native,builtin too so Wine's builtin
+    // d3d10core never calls Wine-internal DXGID3D10CreateDevice on DXVK's dxgi.dll.
+    if overrides.contains_key("dxgi")
+        || overrides.contains_key("d3d11")
+        || manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk"))
+    {
+        overrides.entry("d3d10core".to_owned()).or_insert_with(|| "native,builtin".to_owned());
+    }
     let override_spec: String =
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
     env.insert("WINEDLLOVERRIDES".to_owned(), override_spec);
@@ -417,6 +425,14 @@ pub fn build_launch_env_with_system(
     }
     if !manifest.enable_vkd3d {
         env.insert("PROTON_NO_D3D12".to_owned(), "1".to_owned());
+    } else if manifest
+        .runtime_verbs
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case("vkd3d") || v.eq_ignore_ascii_case("vkd3d-proton"))
+        || overrides.contains_key("d3d12")
+    {
+        // Expose DirectX 12.1 feature level cleanly for creative/GPU probes (e.g. Adobe sniffer.exe).
+        env.insert("VKD3D_FEATURE_LEVEL".to_owned(), "12_1".to_owned());
     }
     if manifest.enable_dxvk_nvapi {
         env.insert("PROTON_ENABLE_NVAPI".to_owned(), "1".to_owned());
@@ -547,13 +563,20 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     let _ = write!(out, "\"Graphics\"=\"{drv}\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
     out.push_str("\"winemenubuilder.exe\"=\"\"\r\n");
+    out.push_str("\"dcomp\"=-\r\n");
     out.push_str("\"ole32\"=\"native,builtin\"\r\n");
     out.push_str("\"ole32_wine\"=\"native\"\r\n");
     out.push_str("\"sppc\"=\"native,builtin\"\r\n");
+    out.push_str("\"libmfx64-gen\"=\"native\"\r\n");
+    out.push_str("\"amfrt64\"=\"native\"\r\n");
     out.push_str("\"appxdeploymentclient\"=\"\"\r\n");
     out.push_str("\"hvsimanagementapi\"=\"\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\r\n");
     out.push_str("\"Version\"=\"win7\"\r\n\r\n");
+    // Disable DirectComposition ONLY inside msedgewebview2.exe (never globally, because Adobe
+    // Photoshop/Illustrator/Premiere load dcomp.dll natively during startup).
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n");
+    out.push_str("\"dcomp\"=\"\"\r\n\r\n");
     // Ensure Microsoft Edge WebView2 renders via windowed software compositing on all apps
     // (Adobe Creative Cloud 2026, Microsoft 365, Teams, QuickBooks, iCloud) rather than hanging on
     // unimplemented DirectComposition / sandboxed GPU child processes.
@@ -567,6 +590,14 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
              \"*\"=\"--no-sandbox --disable-gpu --disable-gpu-compositing --disable-direct-composition\"\r\n\r\n"
         );
     }
+    // Ensure Adobe Acrobat DC launches directly without Windows AppContainer Protected Mode warning
+    // dialogs (NeoDesk already isolates each Windows app in its own prefix/sandbox).
+    out.push_str("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Adobe\\Adobe Acrobat\\DC\\FeatureLockDown]\r\n");
+    out.push_str("\"bProtectedMode\"=dword:00000000\r\n");
+    out.push_str("\"bEnableAppContainer\"=dword:00000000\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Adobe\\Adobe Acrobat\\DC\\Privileged]\r\n");
+    out.push_str("\"bProtectedMode\"=dword:00000000\r\n");
+    out.push_str("\"bEnableAppContainer\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\r\n");
     out.push_str("\"ShowCrashDialog\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n");
@@ -574,7 +605,12 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n");
     out.push_str("\"FontSmoothing\"=\"2\"\r\n");
-    out.push_str("\"FontSmoothingType\"=dword:00000002\r\n");
+    // Use grayscale Retina antialiasing on HiDPI displays (>= 144 DPI) to avoid subpixel RGB
+    // color fringing, and ClearType on standard 96 DPI displays; always set Windows' standard
+    // 1400 (0x578) gamma instead of Wine's uninitialized 0x0.
+    let smoothing_type = if clean_dpi >= 144 { 1_u32 } else { 2_u32 };
+    let _ = write!(out, "\"FontSmoothingType\"=dword:{smoothing_type:08x}\r\n");
+    out.push_str("\"FontSmoothingGamma\"=dword:00000578\r\n");
     out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Fonts]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
@@ -1022,6 +1058,8 @@ mod tests {
         );
         assert!(reg.contains("\"Graphics\"=\"wayland\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
+        assert!(reg.contains("\"libmfx64-gen\"=\"native\""));
+        assert!(reg.contains("\"bEnableAppContainer\"=dword:00000000"));
         assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
         assert!(reg.contains("\"LogPixels\"=dword:000000c0"));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));

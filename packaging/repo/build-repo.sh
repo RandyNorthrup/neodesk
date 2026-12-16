@@ -40,6 +40,18 @@ mkdir -p "$work/win11-icons"
 cp "$root/packaging/win11-icons/PKGBUILD" "$work/win11-icons/"
 (cd "$work/win11-icons" && makepkg --syncdeps --noconfirm)
 
+if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
+	echo "==> Building wine-neodesk Arch package (Neutron Wine 11.10-256 + NeoDesk patches + clean-room mspatcha)..."
+	mkdir -p "$work/wine-neodesk"
+	cp "$root/packaging/wine/PKGBUILD" "$root/packaging/wine/ATTRIBUTION.md" "$work/wine-neodesk/"
+	cp -r "$root/packaging/wine/patches" "$work/wine-neodesk/"
+	cp -r "$root/packaging/compat/windows-shims" "$work/wine-neodesk/"
+	(
+		cd "$work/wine-neodesk"
+		CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
+	)
+fi
+
 echo "==> Resolving latest RandyNorthrup/ost release for ost-bin..."
 ost_tag="$(curl -fsSL https://api.github.com/repos/RandyNorthrup/ost/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
 if [[ ! "$ost_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
@@ -65,6 +77,9 @@ cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
+if [ -d "$work/wine-neodesk" ]; then
+	cp "$work"/wine-neodesk/wine-neodesk-*.pkg.tar.zst "$out_dir/"
+fi
 
 echo "==> Indexing [neodesk] Pacman repository database..."
 repo_args=()

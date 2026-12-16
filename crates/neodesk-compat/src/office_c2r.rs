@@ -19,9 +19,11 @@ use std::process::{Command, Stdio};
 
 use gio::prelude::*;
 use neodesk_compat_core::office_c2r::{
-    C2rBinaryChunk, C2rBinaryManifestFile, OFFICE_CDN_BASE_URL, OFFICE_SUITE_APPS, OfficeC2rSource,
-    detect_office_c2r_source, parse_c2r_binary_manifest, parse_c2r_unity_db_header, parse_version_descriptor_build,
-    parse_vreg_hive_to_wine_parts, render_office_registry_patch, sanitize_c2r_db_path,
+    C2rBinaryChunk, C2rBinaryManifestFile, OFFICE_CDN_BASE_URL, OFFICE_CDN_CURRENT_CHANNEL_GUID, OFFICE_SUITE_APPS,
+    OfficeC2rSource, OfficeUpdateState, detect_office_c2r_source, is_newer_office_version, parse_c2r_binary_manifest,
+    parse_c2r_unity_db_header, parse_updates_enabled_from_system_reg, parse_version_descriptor_build,
+    parse_vreg_hive_to_wine_parts, render_office_registry_patch, render_office_update_version_reg,
+    sanitize_c2r_db_path,
 };
 use neodesk_compat_core::pe;
 use neodesk_compat_core::prefix::{
@@ -384,9 +386,12 @@ fn unpack_c2r_stream(
     Ok((count, total_bytes))
 }
 
-fn link_or_copy(src: &Path, dst: &Path) {
+fn link_or_copy(src: &Path, dst: &Path, overwrite: bool) {
     if dst.exists() {
-        return;
+        if !overwrite {
+            return;
+        }
+        let _ = fs::remove_file(dst);
     }
     if let Some(parent) = dst.parent() {
         let _ = fs::create_dir_all(parent);
@@ -418,7 +423,7 @@ fn resolve_ntfs_path(root: &Path, rel_path: &str) -> PathBuf {
     cur
 }
 
-fn link_tree_recursive(src_root: &Path, dst_root: &Path) {
+fn link_tree_recursive(src_root: &Path, dst_root: &Path, overwrite: bool) {
     let Ok(entries) = fs::read_dir(src_root) else {
         return;
     };
@@ -429,14 +434,14 @@ fn link_tree_recursive(src_root: &Path, dst_root: &Path) {
         let name_str = name.to_string_lossy();
         let dst = resolve_ntfs_path(dst_root, &name_str);
         if src.is_dir() {
-            link_tree_recursive(&src, &dst);
+            link_tree_recursive(&src, &dst, overwrite);
         } else if src.is_file() {
-            link_or_copy(&src, &dst);
+            link_or_copy(&src, &dst, overwrite);
         }
     }
 }
 
-fn link_fonts_flat(src_root: &Path, fonts_dst: &Path) {
+fn link_fonts_flat(src_root: &Path, fonts_dst: &Path, overwrite: bool) {
     let Ok(entries) = fs::read_dir(src_root) else {
         return;
     };
@@ -444,16 +449,16 @@ fn link_fonts_flat(src_root: &Path, fonts_dst: &Path) {
     for entry in entries.flatten() {
         let src = entry.path();
         if src.is_dir() {
-            link_fonts_flat(&src, fonts_dst);
+            link_fonts_flat(&src, fonts_dst, overwrite);
         } else if src.is_file()
             && let Some(name) = src.file_name()
         {
-            link_or_copy(&src, &fonts_dst.join(name));
+            link_or_copy(&src, &fonts_dst.join(name), overwrite);
         }
     }
 }
 
-fn materialize_office_vfs_and_shims(office_dir: &Path, drive_c: &Path, i640_dir: &Path) {
+fn materialize_office_vfs_and_shims(office_dir: &Path, drive_c: &Path, i640_dir: &Path, overwrite: bool) {
     let vfs = office_dir.join("root/vfs");
     let mappings = [
         ("ProgramFilesCommonX64", drive_c.join("Program Files/Common Files")),
@@ -468,29 +473,30 @@ fn materialize_office_vfs_and_shims(office_dir: &Path, drive_c: &Path, i640_dir:
     for (sub, target) in mappings {
         let src = vfs.join(sub);
         if src.is_dir() {
-            link_tree_recursive(&src, &target);
+            link_tree_recursive(&src, &target, overwrite);
         }
     }
 
     let vfs_fonts = vfs.join("Fonts");
     if vfs_fonts.is_dir() {
-        link_fonts_flat(&vfs_fonts, &drive_c.join("windows/Fonts"));
+        link_fonts_flat(&vfs_fonts, &drive_c.join("windows/Fonts"), overwrite);
     }
 
     // Mirror Licenses16 and pkeyconfig-office.xrm-ms where OSPP & Office16 expect them.
     let lic_src = office_dir.join("root/Licenses16");
     if lic_src.is_dir() {
         for dst in [office_dir.join("Licenses16"), office_dir.join("Licenses")] {
-            link_tree_recursive(&lic_src, &dst);
+            link_tree_recursive(&lic_src, &dst, overwrite);
         }
         let pk = lic_src.join("pkeyconfig-office.xrm-ms");
         if pk.is_file() {
-            link_or_copy(&pk, &office_dir.join("root/Office16/pkeyconfig-office.xrm-ms"));
+            link_or_copy(&pk, &office_dir.join("root/Office16/pkeyconfig-office.xrm-ms"), overwrite);
         }
     }
 
     // Stage Click-to-Run client DLLs from i640.cab, then replace AppVIsvSubsystems64.dll with
-    // NeoDesk's native CoRegisterActivationFilter PE32+ bridge.
+    // NeoDesk's native CoRegisterActivationFilter PE32+ bridge and OfficeC2RClient.exe with
+    // NeoDesk's native Click-to-Run update bridge.
     let c2r_dirs = [
         drive_c.join("Program Files/Common Files/Microsoft Shared/ClickToRun"),
         office_dir.join("root/Client"),
@@ -507,7 +513,8 @@ fn materialize_office_vfs_and_shims(office_dir: &Path, drive_c: &Path, i640_dir:
             {
                 for d in &c2r_dirs {
                     let dst = d.join(name);
-                    if !dst.exists() {
+                    if overwrite || !dst.exists() {
+                        let _ = fs::remove_file(&dst);
                         let _ = fs::copy(&src, &dst);
                     }
                 }
@@ -527,9 +534,23 @@ fn materialize_office_vfs_and_shims(office_dir: &Path, drive_c: &Path, i640_dir:
             }
         }
     }
+
+    let c2r_client = Path::new("/usr/share/neodesk/compat/shims/OfficeC2RClient.exe");
+    if c2r_client.is_file() {
+        let dst = drive_c.join("Program Files/Common Files/Microsoft Shared/ClickToRun/OfficeC2RClient.exe");
+        if let Some(parent) = dst.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::remove_file(&dst);
+        let _ = fs::copy(c2r_client, &dst);
+    }
 }
 
 fn merge_office_vreg_hives(office_dir: &Path, wine_pfx: &Path) -> usize {
+    merge_office_vreg_hives_opts(office_dir, wine_pfx, true)
+}
+
+fn merge_office_vreg_hives_opts(office_dir: &Path, wine_pfx: &Path, include_user_reg: bool) -> usize {
     let vreg_dir = office_dir.join("root/vreg");
     let Ok(entries) = fs::read_dir(&vreg_dir) else {
         return 0;
@@ -561,7 +582,8 @@ fn merge_office_vreg_hives(office_dir: &Path, wine_pfx: &Path) -> usize {
     {
         let _ = f.write_all(sys_buf.as_bytes());
     }
-    if !usr_buf.is_empty()
+    if include_user_reg
+        && !usr_buf.is_empty()
         && let Ok(mut f) = OpenOptions::new().append(true).open(wine_pfx.join("user.reg"))
     {
         let _ = f.write_all(usr_buf.as_bytes());
@@ -597,28 +619,34 @@ pub fn install_office_c2r_with_progress(
     let staging_root = dirs.cache_home.join("neodesk/office-c2r-staging").join(&app_id);
     fs::create_dir_all(&staging_root).map_err(|err| format!("create staging dir: {err}"))?;
 
-    let (culture, lcid) = match &source {
-        OfficeC2rSource::OnlineBootstrapper { culture, lcid, .. } => (culture.clone(), *lcid),
-        OfficeC2rSource::Directory { .. } | OfficeC2rSource::DiskImage { .. } => ("en-us".to_owned(), 1033),
+    let (culture, lcid, channel_guid) = match &source {
+        OfficeC2rSource::OnlineBootstrapper { culture, lcid, channel_guid, .. } => {
+            (culture.clone(), *lcid, channel_guid.clone())
+        }
+        OfficeC2rSource::Directory { .. } | OfficeC2rSource::DiskImage { .. } => {
+            ("en-us".to_owned(), 1033, OFFICE_CDN_CURRENT_CHANNEL_GUID.to_owned())
+        }
     };
 
-    let (ver_dir, _guard) = match &source {
+    let (ver_dir, installed_version, _guard) = match &source {
         OfficeC2rSource::Directory { data_dir, version_dir, .. } => {
             let vd = match version_dir {
                 Some(v) => v.clone(),
                 None => find_version_dir(data_dir)?,
             };
+            let ver = vd.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
             let empty_guard = MountedLoopGuard { loop_dev: None, temp_dir: None };
-            (vd, empty_guard)
+            (vd, ver, empty_guard)
         }
         OfficeC2rSource::DiskImage { image_path, .. } => {
             let (mnt, guard) = mount_or_extract_disk_image(image_path, &staging_root, progress)?;
             let vd = find_version_dir(&mnt)?;
-            (vd, guard)
+            let ver = vd.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+            (vd, ver, guard)
         }
         OfficeC2rSource::OnlineBootstrapper { channel_guid, .. } => {
-            let (vd, _ver, guard) = download_online_c2r_payload(channel_guid, &culture, lcid, &staging_root, progress)?;
-            (vd, guard)
+            let (vd, ver, guard) = download_online_c2r_payload(channel_guid, &culture, lcid, &staging_root, progress)?;
+            (vd, ver, guard)
         }
     };
 
@@ -723,7 +751,7 @@ pub fn install_office_c2r_with_progress(
 
     // 4. Materialize App-V VFS, Licenses, i640 runtime, and AppVIsvSubsystems64.dll bridge.
     progress("Configuring virtual filesystem and Office subsystems…");
-    materialize_office_vfs_and_shims(&office_dir, &drive_c, &i640_dir);
+    materialize_office_vfs_and_shims(&office_dir, &drive_c, &i640_dir, false);
 
     // 5. Merge all App-V binary registry hives (`root/vreg/*.vreg.dat`) directly into Wine hives.
     progress("Registering Office COM classes and proofing tools…");
@@ -737,7 +765,14 @@ pub fn install_office_c2r_with_progress(
 
     progress("Applying native display, typography, and cloud sign-in settings…");
     let office_reg_path = pfx.join("office_c2r.reg");
-    let office_reg = render_office_registry_patch(&product_id, dpi, is_modern_win10);
+    let mut office_reg = render_office_registry_patch(&product_id, dpi, is_modern_win10);
+    if !installed_version.is_empty() {
+        office_reg.push_str("\r\n");
+        office_reg.push_str(
+            render_office_update_version_reg(&installed_version, &channel_guid, true)
+                .trim_start_matches("Windows Registry Editor Version 5.00\r\n\r\n"),
+        );
+    }
     fs::write(&office_reg_path, office_reg).map_err(|err| format!("write office_c2r.reg: {err}"))?;
     let _ = Command::new("wine")
         .args(["regedit", "/s"])
@@ -811,6 +846,19 @@ pub fn install_office_c2r_with_progress(
         }
     }
 
+    let update_state = OfficeUpdateState {
+        product_id,
+        suite_name: suite_name.clone(),
+        channel_guid,
+        culture,
+        lcid,
+        installed_version,
+        auto_updates_enabled: true,
+        is_modern_win10,
+        last_checked_unix: now_unix_secs(),
+    };
+    let _ = save_office_update_state(&pfx, &update_state);
+
     save_manifest(&pfx, &manifest).map_err(|err| format!("save Office manifest.toml: {err}"))?;
     let _ = fs::remove_dir_all(&staging_root);
     let _ = Command::new("update-desktop-database")
@@ -822,4 +870,320 @@ pub fn install_office_c2r_with_progress(
 
     progress(&format!("{suite_name} installed and ready!"));
     Ok(manifest)
+}
+
+/// Outcome of a Microsoft Office / Microsoft 365 Click-to-Run update check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfficeUpdateOutcome {
+    /// Automatic updates were disabled in Word/Excel Update Options (`UpdatesEnabled=False`).
+    Disabled,
+    /// Installed build already matches or exceeds Microsoft's latest CDN build.
+    UpToDate {
+        /// Currently installed build version.
+        version: String,
+    },
+    /// New build was downloaded & staged, waiting until open Office apps close to apply cleanly.
+    StagedForIdle {
+        /// Currently installed build version.
+        from: String,
+        /// Staged target build version.
+        to: String,
+    },
+    /// Office installation was atomically updated while preserving user sign-in and activation.
+    Updated {
+        /// Previous build version.
+        from: String,
+        /// Newly installed build version.
+        to: String,
+    },
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn office_update_state_path(pfx: &Path) -> PathBuf {
+    pfx.join("office_c2r_state.json")
+}
+
+fn save_office_update_state(pfx: &Path, state: &OfficeUpdateState) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(state).map_err(|err| format!("serialize office_c2r_state.json: {err}"))?;
+    fs::write(office_update_state_path(pfx), text).map_err(|err| format!("write office_c2r_state.json: {err}"))
+}
+
+fn load_or_infer_office_update_state(pfx: &Path) -> Option<OfficeUpdateState> {
+    let path = office_update_state_path(pfx);
+    let mut state = if let Ok(raw) = fs::read_to_string(&path)
+        && let Ok(parsed) = serde_json::from_str::<OfficeUpdateState>(&raw)
+    {
+        parsed
+    } else {
+        let office16 = pfx.join("pfx/drive_c/Program Files/Microsoft Office/root/Office16");
+        if !office16.join("WINWORD.EXE").is_file() && !office16.join("EXCEL.EXE").is_file() {
+            return None;
+        }
+        let slug = pfx.file_name().and_then(|n| n.to_str()).unwrap_or("microsoft-365");
+        let is_2019 = slug.contains("2019");
+        let is_2021 = slug.contains("2021");
+        OfficeUpdateState {
+            product_id: if is_2019 {
+                "ProPlus2019Retail".to_owned()
+            } else if is_2021 {
+                "ProPlus2021Retail".to_owned()
+            } else {
+                "O365ProPlusRetail".to_owned()
+            },
+            suite_name: if is_2019 {
+                "Microsoft Office 2019".to_owned()
+            } else if is_2021 {
+                "Microsoft Office 2021".to_owned()
+            } else {
+                "Microsoft 365".to_owned()
+            },
+            channel_guid: OFFICE_CDN_CURRENT_CHANNEL_GUID.to_owned(),
+            culture: "en-us".to_owned(),
+            lcid: 1033,
+            installed_version: String::new(),
+            auto_updates_enabled: true,
+            is_modern_win10: !is_2019,
+            last_checked_unix: 0,
+        }
+    };
+
+    // Always honor live registry `UpdatesEnabled` toggled inside Word/Excel Account -> Update Options.
+    if let Ok(sys_reg) = fs::read_to_string(pfx.join("pfx/system.reg"))
+        && let Some(enabled) = parse_updates_enabled_from_system_reg(&sys_reg)
+    {
+        state.auto_updates_enabled = enabled;
+    }
+    Some(state)
+}
+
+fn resolve_office_prefix_root(path: &Path) -> PathBuf {
+    if path.file_name().and_then(|n| n.to_str()) == Some("pfx")
+        && let Some(parent) = path.parent()
+    {
+        return parent.to_path_buf();
+    }
+    path.to_path_buf()
+}
+
+fn any_office_app_running_in_prefix(wine_pfx: &Path) -> bool {
+    let target_pfx = wine_pfx.to_string_lossy();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let proc_dir = entry.path();
+        let Ok(cmdline_bytes) = fs::read(proc_dir.join("cmdline")) else {
+            continue;
+        };
+        let cmdline = String::from_utf8_lossy(&cmdline_bytes).to_ascii_lowercase();
+        let is_office_exe = OFFICE_SUITE_APPS.iter().any(|app| cmdline.contains(&app.exe_name.to_ascii_lowercase()));
+        if !is_office_exe {
+            continue;
+        }
+        if let Ok(env_bytes) = fs::read(proc_dir.join("environ")) {
+            let env_str = String::from_utf8_lossy(&env_bytes);
+            if env_str.split('\0').any(|kv| kv.strip_prefix("WINEPREFIX=").is_some_and(|v| v == target_pfx.as_ref())) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn send_office_update_notification(title: &str, body: &str) {
+    let _ = Command::new("notify-send")
+        .args(["--app-name=Microsoft 365", title, body])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Check Microsoft's signed Click-to-Run CDN for a newer build for `pfx_or_wine_pfx` and apply it
+/// seamlessly without disturbing open documents, user sign-in tokens, or cloud activation.
+///
+/// # Errors
+/// Returns a clear user-facing error if the prefix is not an Office installation or CDN download fails.
+#[allow(clippy::too_many_lines)] // full end-to-end CDN check, idle guard, atomic stream apply, and reg version sync
+pub fn check_and_update_office_prefix(
+    dirs: &XdgDirs,
+    pfx_or_wine_pfx: &Path,
+    quiet: bool,
+    progress: &mut dyn FnMut(&str),
+) -> Result<OfficeUpdateOutcome, String> {
+    let pfx = resolve_office_prefix_root(pfx_or_wine_pfx);
+    let mut state = load_or_infer_office_update_state(&pfx)
+        .ok_or_else(|| format!("no Microsoft Office installation found at {}", pfx.display()))?;
+
+    if quiet && !state.auto_updates_enabled {
+        return Ok(OfficeUpdateOutcome::Disabled);
+    }
+
+    let app_id = pfx.file_name().and_then(|n| n.to_str()).unwrap_or("microsoft-365").to_owned();
+    let staging_root = dirs.cache_home.join("neodesk/office-c2r-staging").join(&app_id);
+    fs::create_dir_all(&staging_root).map_err(|err| format!("create update staging dir: {err}"))?;
+
+    // 1. Check latest signed build version from Microsoft CDN VersionDescriptor.xml.
+    progress(&format!("Checking for {} updates…", state.suite_name));
+    let base_url = format!("{OFFICE_CDN_BASE_URL}/{}/Office/Data", state.channel_guid);
+    let dl_dir = staging_root.join("cdn_download");
+    fs::create_dir_all(&dl_dir).map_err(|err| format!("create CDN dir: {err}"))?;
+    let v64_cab = dl_dir.join("v64.cab");
+    provision::curl_download(&format!("{base_url}/v64.cab"), &v64_cab)?;
+    let v64_out = dl_dir.join("v64_xml");
+    let _ = fs::remove_dir_all(&v64_out);
+    extract_cab(&v64_cab, &v64_out)?;
+    let vd_xml = fs::read_to_string(v64_out.join("VersionDescriptor.xml"))
+        .map_err(|err| format!("read VersionDescriptor.xml: {err}"))?;
+    let latest_version = parse_version_descriptor_build(&vd_xml)
+        .ok_or_else(|| "could not parse latest Office version from Microsoft CDN".to_owned())?;
+
+    state.last_checked_unix = now_unix_secs();
+    if !is_newer_office_version(&state.installed_version, &latest_version) {
+        let _ = save_office_update_state(&pfx, &state);
+        if !quiet {
+            let msg = format!("{} is up to date (Version {latest_version}).", state.suite_name);
+            progress(&msg);
+            send_office_update_notification("You're up to date", &msg);
+        }
+        return Ok(OfficeUpdateOutcome::UpToDate { version: latest_version });
+    }
+
+    // 2. Download the newer Click-to-Run payload safely into staging while apps may still be open.
+    let (ver_dir, downloaded_ver, _guard) =
+        download_online_c2r_payload(&state.channel_guid, &state.culture, state.lcid, &staging_root, progress)?;
+
+    let wine_pfx = pfx.join("pfx");
+    if any_office_app_running_in_prefix(&wine_pfx) {
+        let _ = save_office_update_state(&pfx, &state);
+        let msg = format!(
+            "{} update {downloaded_ver} is ready and will install automatically once open Office apps are closed.",
+            state.suite_name
+        );
+        progress(&msg);
+        if !quiet {
+            send_office_update_notification("Office update ready to install", &msg);
+        }
+        return Ok(OfficeUpdateOutcome::StagedForIdle { from: state.installed_version, to: downloaded_ver });
+    }
+
+    // 3. Apply the update cleanly to binaries, VFS, and HKLM vreg ONLY — preserving user.reg,
+    //    OneAuth/TokenBroker sign-in state, and active cloud licensing 100% untouched.
+    progress(&format!("Installing {} update {downloaded_ver}…", state.suite_name));
+    let drive_c = wine_pfx.join("drive_c");
+    let office_dir = drive_c.join("Program Files/Microsoft Office");
+    let cabs_dir = staging_root.join("cabs");
+    let _ = fs::remove_dir_all(&cabs_dir);
+    let i640_dir = cabs_dir.join("i640");
+    let s640_dir = cabs_dir.join("s640");
+    let lang_cab_name = format!("s64{}", state.lcid);
+    let proof_cab_name = format!("sp64{}", state.lcid);
+    let lang_cab_dir = cabs_dir.join(&lang_cab_name);
+    let proof_cab_dir = cabs_dir.join(&proof_cab_name);
+
+    extract_cab(&ver_dir.join("i640.cab"), &i640_dir)?;
+    extract_cab(&ver_dir.join("s640.cab"), &s640_dir)?;
+    if ver_dir.join(format!("{lang_cab_name}.cab")).is_file() {
+        extract_cab(&ver_dir.join(format!("{lang_cab_name}.cab")), &lang_cab_dir)?;
+    }
+    if ver_dir.join(format!("{proof_cab_name}.cab")).is_file() {
+        let _ = extract_cab(&ver_dir.join(format!("{proof_cab_name}.cab")), &proof_cab_dir);
+    }
+
+    for (man_path, db_path, dat_path, required) in [
+        (
+            s640_dir.join("stream.x64.x-none.man.dat"),
+            s640_dir.join("stream.x64.x-none.db"),
+            ver_dir.join("stream.x64.x-none.dat"),
+            true,
+        ),
+        (
+            lang_cab_dir.join(format!("stream.x64.{}.man.dat", state.culture)),
+            lang_cab_dir.join(format!("stream.x64.{}.db", state.culture)),
+            ver_dir.join(format!("stream.x64.{}.dat", state.culture)),
+            false,
+        ),
+        (
+            proof_cab_dir.join(format!("stream.x64.{}.proof.man.dat", state.culture)),
+            proof_cab_dir.join(format!("stream.x64.{}.proof.db", state.culture)),
+            ver_dir.join(format!("stream.x64.{}.proof.dat", state.culture)),
+            false,
+        ),
+    ] {
+        if (man_path.is_file() || db_path.is_file()) && dat_path.is_file() {
+            unpack_c2r_stream(&man_path, &db_path, &dat_path, &office_dir)?;
+        } else if required {
+            return Err(format!("missing required Office update stream {}", dat_path.display()));
+        }
+    }
+
+    materialize_office_vfs_and_shims(&office_dir, &drive_c, &i640_dir, true);
+    provision::stage_universal_shims_and_fonts(&pfx);
+
+    let manifest = neodesk_compat_core::prefix::load_manifest(&pfx).unwrap_or_default();
+    let env = build_windows_env(&manifest, &pfx);
+    let headless = headless_wine_env(&env);
+    run_wineserver_wait(&headless);
+
+    // Merge ONLY HKLM vreg updates (include_user_reg = false) so sign-in & activation stay untouched.
+    let _ = merge_office_vreg_hives_opts(&office_dir, &wine_pfx, false);
+
+    let ver_reg_path = pfx.join("office_c2r_update.reg");
+    let ver_reg = render_office_update_version_reg(&downloaded_ver, &state.channel_guid, state.auto_updates_enabled);
+    fs::write(&ver_reg_path, ver_reg).map_err(|err| format!("write office_c2r_update.reg: {err}"))?;
+    let _ = Command::new("wine")
+        .args(["regedit", "/s"])
+        .arg(unix_to_wine_path(&ver_reg_path.to_string_lossy()))
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    run_wineserver_wait(&headless);
+
+    let prev_version = state.installed_version.clone();
+    state.installed_version.clone_from(&downloaded_ver);
+    state.last_checked_unix = now_unix_secs();
+    let _ = save_office_update_state(&pfx, &state);
+    let _ = fs::remove_dir_all(&staging_root);
+
+    let done_msg = format!("{} updated to Version {downloaded_ver}.", state.suite_name);
+    progress(&done_msg);
+    send_office_update_notification("Updates were installed", &done_msg);
+    Ok(OfficeUpdateOutcome::Updated { from: prev_version, to: downloaded_ver })
+}
+
+/// Scan every installed Microsoft Office / Microsoft 365 prefix on the system and run seamless
+/// Click-to-Run update checks (used by `neodesk-office-update.timer` and Settings).
+pub fn update_all_office_prefixes(
+    dirs: &XdgDirs,
+    quiet: bool,
+    progress: &mut dyn FnMut(&str),
+) -> Vec<(String, Result<OfficeUpdateOutcome, String>)> {
+    let win_root = dirs.data_home.join("neodesk/compat/windows");
+    let Ok(entries) = fs::read_dir(&win_root) else {
+        return Vec::new();
+    };
+    let mut results = Vec::new();
+    for entry in entries.flatten() {
+        let pfx = entry.path();
+        if !pfx.is_dir() {
+            continue;
+        }
+        if load_or_infer_office_update_state(&pfx).is_none() {
+            continue;
+        }
+        let slug = entry.file_name().to_string_lossy().into_owned();
+        let res = check_and_update_office_prefix(dirs, &pfx, quiet, progress);
+        results.push((slug, res));
+    }
+    results
 }

@@ -18,7 +18,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'wl-clipboard' 'networkmanager' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
-         'dosfstools' 'ntfs-3g' 'cryptsetup' 'flatpak' 'papirus-icon-theme'
+         'dosfstools' 'ntfs-3g' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
          'libretro-mesen' 'libretro-nestopia' 'libretro-bsnes' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
          'libretro-mupen64plus-next' 'libretro-genesis-plus-gx' 'libretro-picodrive'
@@ -84,6 +84,8 @@ package() {
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
 	install -Dm644 data/systemd/neodesk-bar.service "$pkgdir/usr/lib/systemd/user/neodesk-bar.service"
+	install -Dm644 data/systemd/neodesk-office-update.service "$pkgdir/usr/lib/systemd/user/neodesk-office-update.service"
+	install -Dm644 data/systemd/neodesk-office-update.timer "$pkgdir/usr/lib/systemd/user/neodesk-office-update.timer"
 	install -Dm644 data/systemd/80-neodesk.preset "$pkgdir/usr/lib/systemd/user-preset/80-neodesk.preset"
 	install -Dm644 data/autostart/neodesk-setup.desktop "$pkgdir/etc/xdg/autostart/neodesk-setup.desktop"
 	# File Explorer, resident (neodesk-explorer.service); `neodesk explorer` opens its windows, and runs it from the

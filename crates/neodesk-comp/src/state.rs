@@ -247,12 +247,22 @@ impl ManagedWindow {
     }
 
     /// True when this window is a tiny auxiliary/message-pump surface (`<= 4x4` px, such as `WiX`
-    /// Burn's invisible `1x1` helper window) that should not claim a tiling slot in the dwindle tree.
+    /// Burn's invisible `1x1` helper window) or Wine's empty-title `explorer.exe` tray dock stub
+    /// that should not claim a tiling slot in the dwindle tree.
     #[must_use]
     pub fn is_auxiliary_tiny(&self) -> bool {
         let (_, max_sz) = self.toplevel_size_bounds();
         if (max_sz.w > 0 && max_sz.w <= 4) || (max_sz.h > 0 && max_sz.h <= 4) {
             return true;
+        }
+        // Wine spawns a tiny untitled `explorer.exe` system-tray dock pill (~147x47 / 160x20)
+        // whenever any Windows app registers a notification icon; exclude it from tiling so it
+        // never splits workspaces in half.
+        if self.app_id().eq_ignore_ascii_case("explorer.exe") && self.title().trim().is_empty() {
+            let sz = self.window.geometry().size;
+            if sz.w <= 260 && sz.h <= 96 {
+                return true;
+            }
         }
         let Some(surface) = self.window.wl_surface() else {
             return false;
@@ -628,6 +638,8 @@ pub struct NeoDeskComp {
     pub xwayland_shell_state: XWaylandShellState,
     /// Active `X11Wm` instance once rootless `XWayland` reports ready.
     pub xwm: Option<X11Wm>,
+    /// Wayland client handle for rootless `XWayland` so we can synchronize its native `HiDPI` `client_scale`.
+    pub xwayland_client: Option<smithay::reexports::wayland_server::Client>,
     /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
     pub xwayland_display: Option<String>,
     /// Native compositor Game Mode and hardware VRR state.
@@ -793,6 +805,7 @@ impl NeoDeskComp {
             foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
+            xwayland_client: None,
             xwayland_display: None,
             game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
             gaps,
@@ -1214,6 +1227,48 @@ impl NeoDeskComp {
                     Some(src.current_location()),
                 );
             }
+        }
+        self.sync_xwayland_client_scale();
+    }
+
+    /// Synchronize rootless `XWayland`'s native `HiDPI` `client_scale` and `Xft/DPI` `XSettings` with
+    /// the highest active display scale so X11/Wine apps render at native Retina sharpness with
+    /// zero blurry 1× compositor upscaling.
+    pub fn sync_xwayland_client_scale(&mut self) {
+        let max_scale = self
+            .outputs
+            .iter()
+            .filter(|o| !self.is_mirrored(&o.name()))
+            .map(|o| o.current_scale().fractional_scale())
+            .fold(1.0_f64, f64::max)
+            .clamp(1.0, 4.0);
+        // Use clean integer client scaling (1.0, 2.0, ...) so X11 geometries round pixel-accurately.
+        let x11_scale = max_scale.round().max(1.0);
+        let mut scale_changed = false;
+        if let Some(client) = &self.xwayland_client
+            && let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>()
+        {
+            scale_changed = (data.compositor_state.client_scale() - x11_scale).abs() > f64::EPSILON;
+            data.compositor_state.set_client_scale(x11_scale);
+        }
+        if scale_changed {
+            for output in &self.outputs {
+                output.change_current_state(None, None, None, None);
+            }
+        }
+        if let Some(wm) = &mut self.xwm {
+            #[allow(clippy::cast_possible_truncation)]
+            let xft_dpi = (96.0 * x11_scale * 1024.0).round() as i32;
+            #[allow(clippy::cast_possible_truncation)]
+            let gdk_scale = x11_scale.round() as i32;
+            let _ = wm.set_xsettings(
+                [
+                    ("Xft/DPI".to_owned(), smithay::xwayland::xwm::settings::Value::Integer(xft_dpi)),
+                    ("Gdk/UnscaledDPI".to_owned(), smithay::xwayland::xwm::settings::Value::Integer(96 * 1024)),
+                    ("Gdk/WindowScalingFactor".to_owned(), smithay::xwayland::xwm::settings::Value::Integer(gdk_scale)),
+                ]
+                .into_iter(),
+            );
         }
     }
 

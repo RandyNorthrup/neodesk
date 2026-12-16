@@ -40,17 +40,27 @@ pub fn start_xwayland(state: &mut NeoDeskComp) -> Result<bool, String> {
         return Ok(false);
     };
 
+    let xwayland_client = client.clone();
+    state.xwayland_client = Some(client.clone());
+    state.sync_xwayland_client_scale();
+
     state
         .loop_handle
         .insert_source(xwayland, move |event, (), comp| match event {
             XWaylandEvent::Ready { x11_socket, display_number } => {
-                if let Ok(wm) = X11Wm::start_wm(comp.loop_handle.clone(), x11_socket, client.clone()) {
+                comp.xwayland_client = Some(xwayland_client.clone());
+                comp.sync_xwayland_client_scale();
+                if let Ok(wm) = X11Wm::start_wm(comp.loop_handle.clone(), x11_socket, xwayland_client.clone()) {
                     comp.xwm = Some(wm);
-                    comp.xwayland_display = Some(format!(":{display_number}"));
+                    let display = format!(":{display_number}");
+                    comp.xwayland_display = Some(display.clone());
+                    comp.sync_xwayland_client_scale();
+                    crate::log_line(&format!("XWayland ready on DISPLAY={display}"));
                 }
             }
             XWaylandEvent::Error => {
                 comp.xwm = None;
+                comp.xwayland_client = None;
                 comp.xwayland_display = None;
             }
         })

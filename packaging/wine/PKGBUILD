@@ -1,0 +1,243 @@
+# Maintainer: Randy Northrup
+# NeoDesk OS unified Windows compatibility runtime (`wine-neodesk`):
+# - Wine 11.10 + Wine-Staging v11.10 + NTsync + pure WoW64 (i386 + x86_64)
+# - 582 clean patches & open-source DXVK/dxvk-dxgi/VKD3D-Proton/Intel libmfx64-gen/AMD amfrt64/NVIDIA
+#   bridges from Nico-LaFoucate/neutron-wine v11.10-256 (LGPL-2.1-or-later, strictly excluding
+#   non-clean-room patch 173-mspatcha-pa19-lindobe-0097)
+# - NeoDesk OS original patches (100% clean-room mspatcha PA19 PE32 + >32 MiB engine, winhttp
+#   gzip_fill_buffer heap fix, AGS taskschd/advapi32/wow64, mshtml file:// script & X-UA-Compatible,
+#   and XWayland WebView2 focus/flush/cross-process child clipping)
+pkgname=wine-neodesk
+_neutron_ver=11.10-256
+pkgver=11.10.256
+pkgrel=1
+pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
+arch=('x86_64')
+url="https://github.com/RandyNorthrup/neodesk"
+license=('LGPL-2.1-or-later' 'MIT' 'Zlib' 'OFL-1.1')
+depends=(
+	'desktop-file-utils'
+	'hicolor-icon-theme'
+	'fontconfig'
+	'freetype2'
+	'gcc-libs'
+	'gettext'
+	'glib2'
+	'glibc'
+	'libpcap'
+	'libunwind'
+	'libx11'
+	'libxcursor'
+	'libxext'
+	'libxkbcommon'
+	'libxi'
+	'libxrandr'
+	'systemd-libs'
+	'wayland'
+)
+makedepends=(
+	'alsa-lib'
+	'autoconf'
+	'bison'
+	'clang'
+	'cups'
+	'flex'
+	'gnutls'
+	'gst-plugins-base-libs'
+	'imagemagick'
+	'libgphoto2'
+	'libpulse'
+	'librsvg'
+	'libusb'
+	'libxcomposite'
+	'libxinerama'
+	'lld'
+	'opencl-headers'
+	'opencl-icd-loader'
+	'pcsclite'
+	'perl'
+	'python'
+	'sane'
+	'sdl2'
+	'unixodbc'
+	'v4l-utils'
+	'vulkan-headers'
+	'vulkan-icd-loader'
+	'wayland-protocols'
+)
+optdepends=(
+	'alsa-lib'
+	'alsa-plugins'
+	'cups'
+	'ffmpeg'
+	'gnutls'
+	'gst-libav'
+	'gst-plugins-bad'
+	'gst-plugins-base'
+	'gst-plugins-good'
+	'gst-plugins-ugly'
+	'libgphoto2'
+	'libpulse'
+	'libusb'
+	'pcsclite'
+	'sane'
+	'sdl2'
+	'v4l-utils'
+	'wine-gecko'
+	'wine-mono'
+)
+provides=("wine=${pkgver}")
+conflicts=('wine')
+replaces=('wine')
+options=('!lto' '!staticlibs' '!strip')
+noextract=("neutron-wine-${_neutron_ver}-source.tar.xz" "neutron-wine-${_neutron_ver}.tar.xz")
+source=(
+	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}-source.tar.xz"
+	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}.tar.xz"
+)
+sha256sums=(
+	'defd0e2dd694a52c3961ba6fef97d850cd49e5b8f89d66404493f8eee1348438'
+	'da2185ccda49dfed2088b8e0b2a5c9c7382d0e9afd725113493392a87382d0cc'
+)
+
+prepare() {
+	rm -rf "$srcdir/src" "$srcdir/wine-work" "$srcdir/externals"
+	mkdir -p "$srcdir/src" "$srcdir/externals"
+
+	# Strict clean-room firewall: never extract non-clean-room patch 173 / lindobe-0097.
+	tar -xJf "$srcdir/neutron-wine-${_neutron_ver}-source.tar.xz" \
+		-C "$srcdir/src" --strip-components=1 \
+		--exclude='*173-mspatcha*' --exclude='*lindobe-0097*'
+
+	# Extract only Neutron's open-source external graphics/video bridges (DXVK, dxvk-dxgi,
+	# vkd3d-proton, libmfx64-gen, amfrt64, nvapi, nvidia-libs), natives.json, and licenses.
+	tar -xJf "$srcdir/neutron-wine-${_neutron_ver}.tar.xz" \
+		-C "$srcdir/externals" --strip-components=1 \
+		--exclude='*mspatcha*' \
+		'*/lib/wine/dxvk' \
+		'*/lib/wine/vkd3d-proton' \
+		'*/lib/wine/neutron' \
+		'*/lib/wine/nvapi' \
+		'*/lib/wine/nvidia-libs' \
+		'*/share/neutron' \
+		'*/licenses'
+
+	cp -a "$srcdir/src/wine" "$srcdir/wine-work"
+	cd "$srcdir/wine-work" || exit 1
+
+	# 1. Apply Wine-Staging (excluding dcomp-DCompositionCreateDevice2 in favor of Neutron's DComp bridge).
+	python3 "$srcdir/src/wine-staging/staging/patchinstall.py" \
+		DESTDIR="$PWD" --all -W dcomp-DCompositionCreateDevice2
+
+	# 2. Apply TkG WoW64 Large-Address-Aware syscall support.
+	patch --batch -Np1 -i "$srcdir/src/wine-tkg-git/wine-tkg-git/wine-tkg-patches/proton/LAA/LAA-unix-staging-wow64.patch"
+
+	# 3. Apply all clean Neutron patches in canonical C locale order (patch 173 already excluded).
+	local p
+	for p in $(LC_COLLATE=C ls "$srcdir/src/neutron-wine/patches/"*.mypatch); do
+		patch --batch -Np1 -i "$p"
+	done
+
+	# 4. Stage Neutron binary overlay fonts & regenerate flat File Dialog toolbar artwork.
+	cp -a "$srcdir/src/neutron-wine/build/overlay/." "$PWD/"
+	python3 "$srcdir/src/neutron-wine/build/art/gen_toolbar_icons.py" "$PWD/dlls/comctl32"
+
+	# 5. Register Neutron headers in include/Makefile.in for out-of-tree makedep.
+	python3 - "$PWD/include/Makefile.in" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+for hdr in ("wine/neutronui.h", "wine/neutron_wicgpu.h"):
+    if hdr not in s:
+        s = s.replace("\twine/debug.h \\\n", f"\twine/debug.h \\\n\t{hdr} \\\n", 1)
+open(p, "w").write(s)
+PY
+
+	# 6. Apply NeoDesk OS original patches (including 100% clean-room mspatcha PA19 engine).
+	local patch_dir="${startdir}/patches"
+	for p in \
+		06-mshtml-ua-compatible-chrome.patch \
+		07-winex11-child-show-redraw.patch \
+		08-server-clip-cross-process-children.patch \
+		09-taskschd-principal.patch \
+		10-advapi32-label-security-info.patch \
+		12-wow64-token-linked-token.patch \
+		13-mshtml-file-script-onload.patch \
+		14-winhttp-decompression-raw-headers.patch \
+		16-mspatcha-pe32.patch; do
+		if [ -f "$patch_dir/$p" ]; then
+			msg2 "Applying NeoDesk patch $p"
+			patch --batch -Np1 -i "$patch_dir/$p"
+		fi
+	done
+
+	./tools/make_requests
+	autoconf
+}
+
+build() {
+	mkdir -p "$srcdir/wine-build"
+	cd "$srcdir/wine-build" || exit 1
+	export CFLAGS="${CFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
+	export CXXFLAGS="${CXXFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
+	"$srcdir/wine-work/configure" \
+		--prefix=/usr \
+		--libdir=/usr/lib \
+		--enable-archs=i386,x86_64 \
+		--with-mingw=clang \
+		--with-wayland \
+		--with-x \
+		--with-vulkan \
+		--with-gstreamer \
+		--with-gnutls \
+		--with-pulse \
+		--with-alsa \
+		--with-usb \
+		--with-v4l2 \
+		--with-pcsclite \
+		--with-cups \
+		--with-sane \
+		--with-gphoto \
+		--without-oss \
+		--disable-tests
+	make -j"${CARGO_BUILD_JOBS:-1}"
+}
+
+package() {
+	cd "$srcdir/wine-build" || exit 1
+	make prefix="$pkgdir/usr" libdir="$pkgdir/usr/lib" dlldir="$pkgdir/usr/lib/wine" install
+
+	# Install bundled open-source graphics/video acceleration bridges & manifest.
+	for sub in dxvk vkd3d-proton neutron nvapi nvidia-libs; do
+		if [ -d "$srcdir/externals/lib/wine/$sub" ]; then
+			cp -a "$srcdir/externals/lib/wine/$sub" "$pkgdir/usr/lib/wine/"
+		fi
+	done
+	if [ -d "$srcdir/externals/share/neutron" ]; then
+		install -dm755 "$pkgdir/usr/share/neutron"
+		cp -a "$srcdir/externals/share/neutron/." "$pkgdir/usr/share/neutron/"
+	fi
+
+	# Build & install version-matched NeoDesk universal Windows shims (ole32/ole32_wine/sppc/UIA/AppV/OfficeC2RClient).
+	local shim_src=""
+	if [ -x "${startdir}/windows-shims/build.sh" ]; then
+		shim_src="${startdir}/windows-shims"
+	elif [ -x "${startdir}/../compat/windows-shims/build.sh" ]; then
+		shim_src="${startdir}/../compat/windows-shims"
+	fi
+	if [ -n "$shim_src" ]; then
+		"$shim_src/build.sh" \
+			"$pkgdir/usr/share/neodesk/compat/shims" \
+			"$pkgdir/usr/lib/wine/x86_64-windows/ole32.dll" \
+			"$pkgdir/usr/include/wine"
+	fi
+
+	# Install full license & attribution notices.
+	install -dm755 "$pkgdir/usr/share/licenses/$pkgname"
+	if [ -f "${startdir}/ATTRIBUTION.md" ]; then
+		install -Dm644 "${startdir}/ATTRIBUTION.md" "$pkgdir/usr/share/licenses/$pkgname/ATTRIBUTION.md"
+	fi
+	if [ -d "$srcdir/externals/licenses" ]; then
+		cp -a "$srcdir/externals/licenses/." "$pkgdir/usr/share/licenses/$pkgname/"
+	fi
+}

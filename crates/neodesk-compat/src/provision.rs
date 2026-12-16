@@ -415,34 +415,136 @@ fn wine_prefix_dir(pfx_or_root: &Path) -> PathBuf {
     if pfx_or_root.join("drive_c").is_dir() { pfx_or_root.to_path_buf() } else { pfx_or_root.join("pfx") }
 }
 
-/// Stage cached DXVK / VKD3D-Proton DLLs directly into an isolated prefix (`system32` + `syswow64`)
-/// so DirectX 8/9/10/11/12 applications run on native Vulkan with zero manual setup.
+/// Stage bundled OS-native patched DXVK / `dxvk-dxgi` `DirectComposition` bridge & VKD3D-Proton
+/// DLLs (from `/usr/lib/wine/{dxvk,vkd3d-proton}` when installed by `wine-neodesk`, falling back
+/// to user-cached upstream releases) directly into an isolated prefix (`system32` + `syswow64`)
+/// so DirectX 8/9/10/11/12 & `DirectComposition` applications run on native Vulkan with zero manual
+/// setup or downloads.
 pub fn stage_graphics_dlls_if_needed(dirs: &XdgDirs, pfx: &Path, verbs: &[String], progress: &mut dyn FnMut(&str)) {
+    stage_graphics_dlls_with_system_root(dirs, pfx, verbs, Path::new("/usr/lib/wine"), progress);
+}
+
+pub(crate) fn stage_graphics_dlls_with_system_root(
+    dirs: &XdgDirs,
+    pfx: &Path,
+    verbs: &[String],
+    system_wine_lib: &Path,
+    progress: &mut dyn FnMut(&str),
+) {
     let wants_dxvk = verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk"));
     let wants_vkd3d = verbs.iter().any(|v| v.eq_ignore_ascii_case("vkd3d") || v.eq_ignore_ascii_case("vkd3d-proton"));
     let wine_pfx = wine_prefix_dir(pfx);
     let sys32 = wine_pfx.join("drive_c/windows/system32");
     let syswow64 = wine_pfx.join("drive_c/windows/syswow64");
 
-    if wants_dxvk && !pfx.join(".dxvk-staged").exists() {
-        progress("Preparing DirectX graphics acceleration…");
-        if let Ok(cache) = ensure_dxvk_cached(dirs) {
+    let bundled_dxvk_64 = system_wine_lib.join("dxvk/x86_64-windows");
+    let bundled_dxvk_32 = system_wine_lib.join("dxvk/i386-windows");
+    let bundled_vkd3d_64 = system_wine_lib.join("vkd3d-proton/x86_64-windows");
+    let bundled_vkd3d_32 = system_wine_lib.join("vkd3d-proton/i386-windows");
+
+    if wants_dxvk {
+        let stamp = pfx.join(".dxvk-staged");
+        let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == "bundled-neodesk");
+        if bundled_dxvk_64.is_dir() && !stamp_is_bundled {
+            progress("Preparing DirectX graphics acceleration…");
             let dlls = ["d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"];
-            let c64 = copy_dlls_into(&cache.join("x64"), &sys32, &dlls);
-            let c32 = copy_dlls_into(&cache.join("x32"), &syswow64, &dlls);
+            let c64 = copy_dlls_into(&bundled_dxvk_64, &sys32, &dlls);
+            let c32 = copy_dlls_into(&bundled_dxvk_32, &syswow64, &dlls);
             if c64 > 0 || c32 > 0 {
-                let _ = fs::write(pfx.join(".dxvk-staged"), b"ok\n");
+                let _ = fs::write(&stamp, b"bundled-neodesk\n");
+            }
+        } else if !stamp.exists() {
+            progress("Preparing DirectX graphics acceleration…");
+            if let Ok(cache) = ensure_dxvk_cached(dirs) {
+                let dlls = ["d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"];
+                let c64 = copy_dlls_into(&cache.join("x64"), &sys32, &dlls);
+                let c32 = copy_dlls_into(&cache.join("x32"), &syswow64, &dlls);
+                if c64 > 0 || c32 > 0 {
+                    let _ = fs::write(&stamp, b"ok\n");
+                }
             }
         }
     }
-    if wants_vkd3d && !pfx.join(".vkd3d-staged").exists() {
-        progress("Preparing DirectX 12 graphics acceleration…");
-        if let Ok(cache) = ensure_vkd3d_cached(dirs) {
+    if wants_vkd3d {
+        let stamp = pfx.join(".vkd3d-staged");
+        let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == "bundled-neodesk");
+        if bundled_vkd3d_64.is_dir() && !stamp_is_bundled {
+            progress("Preparing DirectX 12 graphics acceleration…");
             let dlls = ["d3d12.dll", "d3d12core.dll"];
-            let c64 = copy_dlls_into(&cache.join("x64"), &sys32, &dlls);
-            let c32 = copy_dlls_into(&cache.join("x86"), &syswow64, &dlls);
+            let c64 = copy_dlls_into(&bundled_vkd3d_64, &sys32, &dlls);
+            let c32 = copy_dlls_into(&bundled_vkd3d_32, &syswow64, &dlls);
             if c64 > 0 || c32 > 0 {
-                let _ = fs::write(pfx.join(".vkd3d-staged"), b"ok\n");
+                let _ = fs::write(&stamp, b"bundled-neodesk\n");
+            }
+        } else if !stamp.exists() {
+            progress("Preparing DirectX 12 graphics acceleration…");
+            if let Ok(cache) = ensure_vkd3d_cached(dirs) {
+                let dlls = ["d3d12.dll", "d3d12core.dll"];
+                let c64 = copy_dlls_into(&cache.join("x64"), &sys32, &dlls);
+                let c32 = copy_dlls_into(&cache.join("x86"), &syswow64, &dlls);
+                if c64 > 0 || c32 > 0 {
+                    let _ = fs::write(&stamp, b"ok\n");
+                }
+            }
+        }
+    }
+    stage_gpu_video_bridges_with_root(&wine_pfx, system_wine_lib);
+}
+
+fn has_drm_vendor(vendor_hex: &str) -> bool {
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let vendor = entry.path().join("device/vendor");
+        fs::read_to_string(vendor).is_ok_and(|s| s.trim().eq_ignore_ascii_case(vendor_hex))
+    })
+}
+
+/// Stage OS-bundled hardware video encode/decode & compute bridges from `wine-neodesk`:
+/// - Intel Quick Sync / oneVPL (`libmfx64-gen.dll` into Intel `DriverStore` repository)
+/// - AMD AMF (`amfrt64.dll` into `system32`)
+/// - NVIDIA CUDA / NVENC / `OptiX` / NVAPI (when an NVIDIA GPU is present on the host)
+pub(crate) fn stage_gpu_video_bridges_with_root(wine_root: &Path, system_wine_lib: &Path) {
+    let sys32 = wine_root.join("drive_c/windows/system32");
+    let syswow64 = wine_root.join("drive_c/windows/syswow64");
+    let neutron_unix = system_wine_lib.join("neutron/x86_64-unix");
+
+    let intel_vpl = neutron_unix.join("libmfx64-gen.dll");
+    if intel_vpl.is_file() {
+        let intel_store = sys32.join("DriverStore/FileRepository/iigd_dch.inf_amd64");
+        if fs::create_dir_all(&intel_store).is_ok() {
+            let dst = intel_store.join("libmfx64-gen.dll");
+            if needs_copy(&intel_vpl, &dst) {
+                let _ = fs::copy(&intel_vpl, &dst);
+            }
+        }
+    }
+
+    let amd_amf = neutron_unix.join("amfrt64.dll");
+    if amd_amf.is_file() && fs::create_dir_all(&sys32).is_ok() {
+        let dst = sys32.join("amfrt64.dll");
+        if needs_copy(&amd_amf, &dst) {
+            let _ = fs::copy(&amd_amf, &dst);
+        }
+    }
+
+    if has_drm_vendor("0x10de") || Path::new("/dev/nvidiactl").exists() {
+        let nv_dir_64 = system_wine_lib.join("nvapi/x86_64-windows");
+        let nv_dir_32 = system_wine_lib.join("nvapi/i386-windows");
+        let nv_unix = system_wine_lib.join("nvidia-libs/x86_64-unix");
+        let _ = copy_dlls_into(&nv_dir_64, &sys32, &["nvapi64.dll"]);
+        let _ = copy_dlls_into(&nv_dir_64, &sys32, &["nvofapi64.dll"]);
+        let _ = copy_dlls_into(&nv_dir_32, &syswow64, &["nvapi.dll"]);
+        let _ = copy_dlls_into(&nv_unix, &sys32, &["nvcuda.dll", "nvcuvid.dll", "nvencodeapi64.dll", "nvoptix.dll"]);
+        let nv_cuda_src = nv_unix.join("nvcuda.dll");
+        if nv_cuda_src.is_file() {
+            let nv_store = sys32.join("DriverStore/FileRepository/nv_dispi.inf_amd64");
+            if fs::create_dir_all(&nv_store).is_ok() {
+                let dst = nv_store.join("nvcuda64.dll");
+                if needs_copy(&nv_cuda_src, &dst) {
+                    let _ = fs::copy(&nv_cuda_src, &dst);
+                }
             }
         }
     }
@@ -575,10 +677,13 @@ pub fn stage_universal_shims_and_fonts(pfx: &Path) {
         }
     }
 
+    stage_gpu_video_bridges_with_root(&wine_root, Path::new("/usr/lib/wine"));
+
     if fs::create_dir_all(&fonts_dst).is_ok() {
         for font_dir in [
             Path::new("/usr/share/fonts/neodesk-selawik"),
             Path::new("/usr/share/neodesk/explorer/fonts"),
+            Path::new("/usr/share/wine/fonts"),
             Path::new("/usr/share/fonts/carlito"),
             Path::new("/usr/share/fonts/caladea"),
             Path::new("/usr/share/fonts/crosextra"),
@@ -1204,15 +1309,56 @@ mod tests {
         fs::write(vkd3d_cache.join("x86/d3d12.dll"), b"vkd3d32").expect("write d3d12 32");
 
         let mut messages = Vec::new();
-        stage_graphics_dlls_if_needed(&dirs, &pfx, &["dxvk".to_owned(), "vkd3d".to_owned()], &mut |msg| {
-            messages.push(msg.to_owned());
-        });
+        let empty_system = tmp.path().join("no-system-wine");
+        stage_graphics_dlls_with_system_root(
+            &dirs,
+            &pfx,
+            &["dxvk".to_owned(), "vkd3d".to_owned()],
+            &empty_system,
+            &mut |msg| {
+                messages.push(msg.to_owned());
+            },
+        );
         assert_eq!(fs::read(pfx.join("drive_c/windows/system32/d3d11.dll")).expect("sys32 d3d11"), b"dxvk64");
         assert_eq!(fs::read(pfx.join("drive_c/windows/syswow64/d3d11.dll")).expect("syswow64 d3d11"), b"dxvk32");
         assert_eq!(fs::read(pfx.join("drive_c/windows/system32/d3d12.dll")).expect("sys32 d3d12"), b"vkd3d64");
         assert_eq!(fs::read(pfx.join("drive_c/windows/syswow64/d3d12.dll")).expect("syswow64 d3d12"), b"vkd3d32");
         assert!(pfx.join(".dxvk-staged").is_file());
         assert!(pfx.join(".vkd3d-staged").is_file());
+
+        // Bundled OS-native patched DXVK / VKD3D / Intel QSV / AMD AMF take priority and upgrade
+        // older user-cached prefixes seamlessly without requiring internet access.
+        let bundled = tmp.path().join("system-wine");
+        fs::create_dir_all(bundled.join("dxvk/x86_64-windows")).expect("b dxvk64");
+        fs::create_dir_all(bundled.join("dxvk/i386-windows")).expect("b dxvk32");
+        fs::create_dir_all(bundled.join("vkd3d-proton/x86_64-windows")).expect("b vkd3d64");
+        fs::create_dir_all(bundled.join("neutron/x86_64-unix")).expect("b neutron");
+        fs::write(bundled.join("dxvk/x86_64-windows/dxgi.dll"), b"patched-dxgi").expect("b dxgi");
+        fs::write(bundled.join("dxvk/i386-windows/dxgi.dll"), b"patched-dxgi32").expect("b dxgi32");
+        fs::write(bundled.join("vkd3d-proton/x86_64-windows/d3d12.dll"), b"patched-vkd3d").expect("b d3d12");
+        fs::write(bundled.join("neutron/x86_64-unix/libmfx64-gen.dll"), b"intel-vpl").expect("b qsv");
+        fs::write(bundled.join("neutron/x86_64-unix/amfrt64.dll"), b"amd-amf").expect("b amf");
+        stage_graphics_dlls_with_system_root(
+            &dirs,
+            &pfx,
+            &["dxvk".to_owned(), "vkd3d".to_owned()],
+            &bundled,
+            &mut |msg| messages.push(msg.to_owned()),
+        );
+        assert_eq!(fs::read(pfx.join("drive_c/windows/system32/dxgi.dll")).expect("b sys32 dxgi"), b"patched-dxgi");
+        assert_eq!(
+            fs::read(pfx.join("drive_c/windows/syswow64/dxgi.dll")).expect("b syswow64 dxgi"),
+            b"patched-dxgi32"
+        );
+        assert_eq!(fs::read(pfx.join("drive_c/windows/system32/d3d12.dll")).expect("b sys32 d3d12"), b"patched-vkd3d");
+        assert_eq!(
+            fs::read(
+                pfx.join("drive_c/windows/system32/DriverStore/FileRepository/iigd_dch.inf_amd64/libmfx64-gen.dll")
+            )
+            .expect("b qsv"),
+            b"intel-vpl"
+        );
+        assert_eq!(fs::read(pfx.join("drive_c/windows/system32/amfrt64.dll")).expect("b amf"), b"amd-amf");
         for m in &messages {
             let lower = m.to_ascii_lowercase();
             assert!(!lower.contains("dxvk") && !lower.contains("vkd3d") && !lower.contains("wine"));

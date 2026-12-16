@@ -316,6 +316,9 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             advertise_dmabuf(&mut state, renderer, None);
         }
     }
+    if std::env::var("NEODESK_HEADLESS_XWAYLAND").is_ok_and(|v| v == "1") {
+        let _ = crate::xwayland::start_xwayland(&mut state);
+    }
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
     // Dispatch and flush Wayland client messages directly inside the calloop wakeup callback
@@ -490,6 +493,9 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         config.scale,
     );
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    if std::env::var("NEODESK_HEADLESS_XWAYLAND").is_ok_and(|v| v == "1") {
+        let _ = crate::xwayland::start_xwayland(&mut state);
+    }
     let mut cursor_cache = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
 
     if !config.startup_command.is_empty() {

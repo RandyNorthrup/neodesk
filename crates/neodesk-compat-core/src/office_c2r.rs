@@ -10,6 +10,110 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
+/// Persisted Click-to-Run update metadata saved at `<prefix>/office_c2r_state.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfficeUpdateState {
+    /// Product release ID (e.g. `"O365ProPlusRetail"`, `"ProPlus2019Retail"`).
+    pub product_id: String,
+    /// User-facing suite name (`"Microsoft 365"`, `"Microsoft Office 2019"`).
+    pub suite_name: String,
+    /// Microsoft Click-to-Run CDN channel GUID (`492350f6-3a01-4f97-b9c0-c7c6ddf67d60` = Current Channel).
+    pub channel_guid: String,
+    /// Culture tag (`"en-us"`).
+    pub culture: String,
+    /// Windows LCID (`1033`).
+    pub lcid: u32,
+    /// Currently installed Office Click-to-Run version (`"16.0.18526.20168"`).
+    pub installed_version: String,
+    /// Whether automatic background Click-to-Run updates are enabled (mirrors `UpdatesEnabled` in registry).
+    #[serde(default = "default_true")]
+    pub auto_updates_enabled: bool,
+    /// Whether this installation is a modern Win10+ suite (Microsoft 365 / Office 2021+).
+    #[serde(default = "default_true")]
+    pub is_modern_win10: bool,
+    /// Unix timestamp (seconds) of the last successful update check.
+    #[serde(default)]
+    pub last_checked_unix: u64,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Compare two dotted Office Click-to-Run version strings (`16.0.18526.20168` vs `16.0.18623.20156`).
+/// Returns `true` when `candidate` is strictly newer than `current` (or `current` is empty/invalid).
+#[must_use]
+pub fn is_newer_office_version(current: &str, candidate: &str) -> bool {
+    let parse = |s: &str| -> Option<Vec<u64>> {
+        let parts: Vec<u64> = s.trim().split('.').map(|p| p.parse::<u64>().ok()).collect::<Option<Vec<_>>>()?;
+        (!parts.is_empty()).then_some(parts)
+    };
+    let Some(cand) = parse(candidate) else {
+        return false;
+    };
+    let Some(cur) = parse(current) else {
+        return true;
+    };
+    let len = cur.len().max(cand.len());
+    for i in 0..len {
+        let a = cur.get(i).copied().unwrap_or(0);
+        let b = cand.get(i).copied().unwrap_or(0);
+        if b != a {
+            return b > a;
+        }
+    }
+    false
+}
+
+/// Parse `"UpdatesEnabled"="True"|"False"` under `Software\\Microsoft\\Office\\ClickToRun\\Configuration`
+/// from a Wine `system.reg` file so toggling **Disable/Enable Updates** inside Word/Excel immediately
+/// controls NeoDesk's automatic Office updater.
+#[must_use]
+pub fn parse_updates_enabled_from_system_reg(reg_text: &str) -> Option<bool> {
+    let mut in_cfg = false;
+    let mut result = None;
+    for raw in reg_text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.contains(']') {
+            let lower = line.to_ascii_lowercase();
+            in_cfg = lower.contains("software\\\\microsoft\\\\office\\\\clicktorun\\\\configuration]")
+                || lower.contains("software\\microsoft\\office\\clicktorun\\configuration]");
+            continue;
+        }
+        if in_cfg && let Some(rest) = line.strip_prefix("\"UpdatesEnabled\"=") {
+            let val = rest.trim().trim_matches('"');
+            if val.eq_ignore_ascii_case("false") || val == "0" {
+                result = Some(false);
+            } else if val.eq_ignore_ascii_case("true") || val == "1" {
+                result = Some(true);
+            }
+        }
+    }
+    result
+}
+
+/// Render a minimal `.reg` patch updating Office's Click-to-Run reported version, CDN channel URL,
+/// and `UpdatesEnabled` setting without touching any user sign-in, licensing, or `user.reg` keys.
+#[must_use]
+pub fn render_office_update_version_reg(version: &str, channel_guid: &str, updates_enabled: bool) -> String {
+    let channel_url = format!("http://officecdn.microsoft.com/pr/{channel_guid}");
+    let enabled = if updates_enabled { "True" } else { "False" };
+    let mut out = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Office\\ClickToRun\\Configuration]\r\n");
+    let _ = write!(out, "\"UpdatesEnabled\"=\"{enabled}\"\r\n");
+    let _ = write!(out, "\"CDNBaseUrl\"=\"{channel_url}\"\r\n");
+    let _ = write!(out, "\"UpdateChannel\"=\"{channel_url}\"\r\n");
+    if !version.is_empty() {
+        let _ = write!(out, "\"VersionToReport\"=\"{version}\"\r\n");
+        let _ = write!(out, "\"ClientVersionToReport\"=\"{version}\"\r\n");
+    }
+    out.push_str("\"InstallationPath\"=\"C:\\\\Program Files\\\\Microsoft Office\"\r\n");
+    out.push_str("\"ClientFolder\"=\"C:\\\\Program Files\\\\Common Files\\\\Microsoft Shared\\\\ClickToRun\"\r\n");
+    out
+}
+
 /// Official Microsoft 365 Current Channel CDN base URL (`492350f6-3a01-4f97-b9c0-c7c6ddf67d60`).
 pub const OFFICE_CDN_CURRENT_CHANNEL_GUID: &str = "492350f6-3a01-4f97-b9c0-c7c6ddf67d60";
 
@@ -551,11 +655,12 @@ pub fn render_office_registry_patch(product_id: &str, dpi: u32, is_modern_win10_
     // No Direct2D factory version cap so D2D 1.1+ AirSpace initializes cleanly.
     out.push_str("[-HKEY_CURRENT_USER\\Software\\Wine\\Direct2D]\r\n\r\n");
 
-    // Retina HiDPI + ClearType RGB subpixel smoothing.
+    // Retina HiDPI grayscale antialiasing (>= 144 DPI) or ClearType (96 DPI) with standard 1400 gamma.
     out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n");
     out.push_str("\"FontSmoothing\"=\"2\"\r\n");
-    out.push_str("\"FontSmoothingType\"=dword:00000002\r\n");
+    let smoothing_type = if clean_dpi >= 144 { 1_u32 } else { 2_u32 };
+    let _ = write!(out, "\"FontSmoothingType\"=dword:{smoothing_type:08x}\r\n");
     out.push_str("\"FontSmoothingGamma\"=dword:00000578\r\n");
     out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n\r\n");
 
@@ -617,7 +722,13 @@ pub fn render_office_registry_patch(product_id: &str, dpi: u32, is_modern_win10_
     let _ = write!(out, "\"ProductReleaseIds\"=\"{product_id}\"\r\n");
     out.push_str("\"Platform\"=\"x64\"\r\n");
     out.push_str("\"ClientCulture\"=\"en-US\"\r\n");
-    out.push_str("\"SharedComputerLicensing\"=\"0\"\r\n\r\n");
+    out.push_str("\"SharedComputerLicensing\"=\"0\"\r\n");
+    out.push_str("\"UpdatesEnabled\"=\"True\"\r\n");
+    let _ = write!(out, "\"CDNBaseUrl\"=\"http://officecdn.microsoft.com/pr/{OFFICE_CDN_CURRENT_CHANNEL_GUID}\"\r\n");
+    let _ =
+        write!(out, "\"UpdateChannel\"=\"http://officecdn.microsoft.com/pr/{OFFICE_CDN_CURRENT_CHANNEL_GUID}\"\r\n");
+    out.push_str("\"InstallationPath\"=\"C:\\\\Program Files\\\\Microsoft Office\"\r\n");
+    out.push_str("\"ClientFolder\"=\"C:\\\\Program Files\\\\Common Files\\\\Microsoft Shared\\\\ClickToRun\"\r\n\r\n");
 
     out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Office\\ClickToRun\\Updates]\r\n");
     out.push_str("\"UpdatesSkuToSkuBlocked\"=\"1\"\r\n\r\n");
@@ -1272,5 +1383,23 @@ mod tests {
         let reg = parse_regf_hive_to_wine_reg(&hive, "HKEY_LOCAL_MACHINE\\SOFTWARE\\Test").expect("parse");
         assert!(reg.contains("[HKEY_LOCAL_MACHINE\\SOFTWARE\\Test]"));
         assert!(reg.contains("\"Enabled\"=dword:00000001"));
+    }
+
+    #[test]
+    fn compares_office_versions_and_parses_updates_enabled_registry() {
+        assert!(is_newer_office_version("16.0.18526.20168", "16.0.18623.20156"));
+        assert!(!is_newer_office_version("16.0.18623.20156", "16.0.18623.20156"));
+        assert!(!is_newer_office_version("16.0.18623.20156", "16.0.18526.20168"));
+        assert!(is_newer_office_version("", "16.0.18623.20156"));
+        assert!(!is_newer_office_version("16.0.18623.20156", "invalid"));
+
+        let sys_reg = "[Software\\\\Microsoft\\\\Office\\\\ClickToRun\\\\Configuration] 1734000000\n\
+                       \"UpdatesEnabled\"=\"False\"\n";
+        assert_eq!(parse_updates_enabled_from_system_reg(sys_reg), Some(false));
+
+        let ver_reg = render_office_update_version_reg("16.0.18623.20156", OFFICE_CDN_CURRENT_CHANNEL_GUID, true);
+        assert!(ver_reg.contains("\"VersionToReport\"=\"16.0.18623.20156\""));
+        assert!(ver_reg.contains("\"UpdatesEnabled\"=\"True\""));
+        assert!(ver_reg.contains(OFFICE_CDN_CURRENT_CHANNEL_GUID));
     }
 }

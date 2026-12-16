@@ -36,6 +36,7 @@ use neodesk_compat_core::prefix::{
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
+use neodesk_core::compositor::Backend as _;
 use neodesk_core::compositor::neodesk::{NeoDeskComp, Request as CompRequest};
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model as theme_model;
@@ -58,6 +59,20 @@ pub fn set_compositor_game_mode(enabled: bool) {
     if let Some(comp) = NeoDeskComp::from_env() {
         let _ = comp.send(&CompRequest::SetGameMode { enabled });
     }
+}
+
+/// Detect the active primary display scale from `neodesk-comp` and convert it to Windows DPI
+/// (`96 * scale`, e.g. `192` on a `2×` Retina screen, `96` on `1×`) so Windows apps render at
+/// crisp native Retina resolution with zero blurry upscaling.
+#[must_use]
+pub(crate) fn primary_monitor_dpi() -> u32 {
+    let scale: f64 = NeoDeskComp::from_env()
+        .and_then(|c| c.monitors().ok())
+        .and_then(|mons| mons.iter().find(|m| m.focused).or_else(|| mons.first()).map(|m| m.scale))
+        .unwrap_or(1.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let dpi = (96.0 * scale).round().clamp(96.0, 288.0) as u32;
+    dpi
 }
 
 fn scale_dimensions_to_fit(width: i32, height: i32, limit: i32) -> (i32, i32) {
@@ -120,7 +135,11 @@ pub fn install_windows_app(
     if clean_name.is_empty() {
         return Err("application name cannot be empty".to_owned());
     }
-    let app_id = sanitize_app_id(clean_name);
+    let app_id = if inspection.recipe.is_some_and(|r| r.id == "adobe-creative") {
+        "adobe-creative-cloud".to_owned()
+    } else {
+        sanitize_app_id(clean_name)
+    };
     let pfx_root = prefix_dir(dirs, &app_id);
     ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated app library: {err}"))?;
     sync_user_folder_links(&pfx_root, &dirs.home);
@@ -134,7 +153,8 @@ pub fn install_windows_app(
         fs::copy(&inspection.source_path, &installed_bin).map_err(|err| format!("copy payload: {err}"))?;
     }
 
-    let reg = render_registry_patch_with_dpi(driver, active_palette(dirs), 96);
+    let dpi = primary_monitor_dpi();
+    let reg = render_registry_patch_with_dpi(driver, active_palette(dirs), dpi);
     fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     let icon_path = match &inspection.icon {
@@ -171,6 +191,7 @@ pub fn install_windows_app(
         working_dir: Some(app_bin_dir),
         is_game,
         realtime_audio,
+        dpi,
         ..AppManifest::default()
     };
 
@@ -208,7 +229,8 @@ pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Resu
         .runtime_plan
         .clone()
         .unwrap_or_else(|| pe::synthesize_runtime_plan(None, inspection.recipe, &inspection.suggested_name));
-    let reg = render_registry_patch_with_dpi(plan.driver, active_palette(dirs), 96);
+    let dpi = primary_monitor_dpi();
+    let reg = render_registry_patch_with_dpi(plan.driver, active_palette(dirs), dpi);
     fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
 
     let icon_path = match &inspection.icon {
@@ -243,6 +265,7 @@ pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Resu
         working_dir,
         is_game: plan.is_game,
         realtime_audio: plan.realtime_audio,
+        dpi,
         ..AppManifest::default()
     };
     save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
@@ -341,18 +364,38 @@ pub fn manifest_for_exe_in_prefix(
     Ok(manifest)
 }
 
+const WINESERVER_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+const WINESERVER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
 pub(crate) fn run_wineserver_wait<S: std::hash::BuildHasher>(env: &HashMap<String, String, S>) {
     if !binary_in_path("wineserver") {
         return;
     }
-    let _ = Command::new("wineserver")
+    let Ok(mut child) = Command::new("wineserver")
         .arg("-w")
         .env_clear()
         .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .spawn()
+    else {
+        return;
+    };
+    let deadline = std::time::Instant::now() + WINESERVER_WAIT_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                // Prefix still hosts resident Windows services (e.g. AdobeUpdateService / CCXProcess);
+                // stop waiting rather than hanging the caller indefinitely.
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            Ok(None) => std::thread::sleep(WINESERVER_POLL_INTERVAL),
+        }
+    }
 }
 
 /// Build a strictly headless environment for prefix registry sync and runtime component setup so
@@ -886,7 +929,7 @@ pub fn add_local_game(
     if !is_native_linux {
         ensure_isolated_library_link(&pfx_root).map_err(|err| format!("create isolated library: {err}"))?;
         sync_user_folder_links(&pfx_root, &dirs.home);
-        let reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, active_palette(dirs), 96);
+        let reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, active_palette(dirs), primary_monitor_dpi());
         fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     }
     let icon_path = if !is_native_linux

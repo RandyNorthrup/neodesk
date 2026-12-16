@@ -1,0 +1,192 @@
+diff --git a/dlls/wpnapps/toast_notification.c b/dlls/wpnapps/toast_notification.c
+index 1c4c08b..2775c2a 100644
+--- a/dlls/wpnapps/toast_notification.c
++++ b/dlls/wpnapps/toast_notification.c
+@@ -29,6 +29,7 @@ struct toast_manager_statics
+ {
+     IActivationFactory IActivationFactory_iface;
+     IToastNotificationManagerStatics IToastNotificationManagerStatics_iface;
++    IToastNotificationManagerStatics2 IToastNotificationManagerStatics2_iface;
+     LONG ref;
+ };
+ 
+@@ -53,6 +54,11 @@ static HRESULT WINAPI toast_manager_factory_QueryInterface( IActivationFactory *
+         IToastNotificationManagerStatics_AddRef( (*out = &impl->IToastNotificationManagerStatics_iface) );
+         return S_OK;
+     }
++    if (IsEqualGUID( iid, &IID_IToastNotificationManagerStatics2 ))
++    {
++        IToastNotificationManagerStatics2_AddRef( (*out = &impl->IToastNotificationManagerStatics2_iface) );
++        return S_OK;
++    }
+ 
+     *out = NULL;
+     FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
+@@ -166,10 +172,167 @@ static const IToastNotificationManagerStaticsVtbl toast_manager_statics_vtbl =
+     toast_manager_statics_GetTemplateContent,
+ };
+ 
++struct toast_notification_history
++{
++    IToastNotificationHistory IToastNotificationHistory_iface;
++    LONG ref;
++};
++
++static inline struct toast_notification_history *impl_from_IToastNotificationHistory( IToastNotificationHistory *iface )
++{
++    return CONTAINING_RECORD( iface, struct toast_notification_history, IToastNotificationHistory_iface );
++}
++
++static HRESULT WINAPI toast_history_QueryInterface( IToastNotificationHistory *iface, REFIID iid, void **out )
++{
++    struct toast_notification_history *impl = impl_from_IToastNotificationHistory( iface );
++
++    TRACE( "(%p, %s, %p)\n", iface, debugstr_guid( iid ), out );
++
++    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
++        IsEqualGUID( iid, &IID_IToastNotificationHistory ))
++    {
++        IToastNotificationHistory_AddRef( (*out = &impl->IToastNotificationHistory_iface) );
++        return S_OK;
++    }
++
++    *out = NULL;
++    FIXME( "%s not implemented, returning E_NOINTERFACE\n", debugstr_guid( iid ) );
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI toast_history_AddRef( IToastNotificationHistory *iface )
++{
++    struct toast_notification_history *impl = impl_from_IToastNotificationHistory( iface );
++    TRACE( "(%p)\n", iface );
++    return InterlockedIncrement( &impl->ref );
++}
++
++static ULONG WINAPI toast_history_Release( IToastNotificationHistory *iface )
++{
++    struct toast_notification_history *impl = impl_from_IToastNotificationHistory( iface );
++    ULONG ref = InterlockedDecrement( &impl->ref );
++
++    TRACE( "(%p)\n", iface );
++    if (!ref) free( impl );
++    return ref;
++}
++
++static HRESULT WINAPI toast_history_GetIids( IToastNotificationHistory *iface, ULONG *iid_count, IID **iids )
++{
++    FIXME( "(%p, %p, %p): stub!\n", iface, iid_count, iids );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI toast_history_GetRuntimeClassName( IToastNotificationHistory *iface, HSTRING *name )
++{
++    FIXME( "(%p, %p): stub!\n", iface, name );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI toast_history_GetTrustLevel( IToastNotificationHistory *iface, TrustLevel *level )
++{
++    FIXME( "(%p, %p): stub!\n", iface, level );
++    return E_NOTIMPL;
++}
++
++static HRESULT WINAPI toast_history_RemoveGroup( IToastNotificationHistory *iface, HSTRING group )
++{
++    FIXME( "(%p, %s): stub!\n", iface, debugstr_hstring( group ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_history_RemoveGroupWithId( IToastNotificationHistory *iface, HSTRING group, HSTRING app_id )
++{
++    FIXME( "(%p, %s, %s): stub!\n", iface, debugstr_hstring( group ), debugstr_hstring( app_id ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_history_RemoveGroupedTagWithId( IToastNotificationHistory *iface, HSTRING tag, HSTRING group, HSTRING app_id )
++{
++    FIXME( "(%p, %s, %s, %s): stub!\n", iface, debugstr_hstring( tag ), debugstr_hstring( group ), debugstr_hstring( app_id ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_history_RemoveGroupedTag( IToastNotificationHistory *iface, HSTRING tag, HSTRING group )
++{
++    FIXME( "(%p, %s, %s): stub!\n", iface, debugstr_hstring( tag ), debugstr_hstring( group ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_history_Remove( IToastNotificationHistory *iface, HSTRING tag )
++{
++    FIXME( "(%p, %s): stub!\n", iface, debugstr_hstring( tag ) );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_history_Clear( IToastNotificationHistory *iface )
++{
++    FIXME( "(%p): stub!\n", iface );
++    return S_OK;
++}
++
++static HRESULT WINAPI toast_history_ClearWithId( IToastNotificationHistory *iface, HSTRING app_id )
++{
++    FIXME( "(%p, %s): stub!\n", iface, debugstr_hstring( app_id ) );
++    return S_OK;
++}
++
++static const IToastNotificationHistoryVtbl toast_history_vtbl =
++{
++    /* IUnknown */
++    toast_history_QueryInterface,
++    toast_history_AddRef,
++    toast_history_Release,
++    /* IInspectable */
++    toast_history_GetIids,
++    toast_history_GetRuntimeClassName,
++    toast_history_GetTrustLevel,
++    /* IToastNotificationHistory */
++    toast_history_RemoveGroup,
++    toast_history_RemoveGroupWithId,
++    toast_history_RemoveGroupedTagWithId,
++    toast_history_RemoveGroupedTag,
++    toast_history_Remove,
++    toast_history_Clear,
++    toast_history_ClearWithId,
++};
++
++DEFINE_IINSPECTABLE( toast_manager_statics2, IToastNotificationManagerStatics2, struct toast_manager_statics, IActivationFactory_iface );
++
++static HRESULT WINAPI toast_manager_statics2_get_History( IToastNotificationManagerStatics2 *iface, IToastNotificationHistory **out )
++{
++    struct toast_notification_history *impl;
++
++    TRACE( "(%p, %p)\n", iface, out );
++    if (!out) return E_POINTER;
++
++    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
++    impl->IToastNotificationHistory_iface.lpVtbl = &toast_history_vtbl;
++    impl->ref = 1;
++    *out = &impl->IToastNotificationHistory_iface;
++    return S_OK;
++}
++
++static const IToastNotificationManagerStatics2Vtbl toast_manager_statics2_vtbl =
++{
++    /* IUnknown */
++    toast_manager_statics2_QueryInterface,
++    toast_manager_statics2_AddRef,
++    toast_manager_statics2_Release,
++    /* IInspectable */
++    toast_manager_statics2_GetIids,
++    toast_manager_statics2_GetRuntimeClassName,
++    toast_manager_statics2_GetTrustLevel,
++    /* IToastNotificationManagerStatics2 */
++    toast_manager_statics2_get_History,
++};
++
+ static struct toast_manager_statics toast_manager_statics =
+ {
+     { &toast_manager_factory_vtbl },
+     { &toast_manager_statics_vtbl },
++    { &toast_manager_statics2_vtbl },
+     1
+ };
+ 

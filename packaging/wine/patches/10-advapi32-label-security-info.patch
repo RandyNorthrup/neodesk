@@ -1,0 +1,44 @@
+diff --git a/dlls/advapi32/security.c b/dlls/advapi32/security.c
+index b6f91af..8a0115b 100644
+--- a/dlls/advapi32/security.c
++++ b/dlls/advapi32/security.c
+@@ -1522,7 +1522,7 @@ DWORD WINAPI GetSecurityInfo( HANDLE handle, SE_OBJECT_TYPE type, SECURITY_INFOR
+         ((SecurityInfo & OWNER_SECURITY_INFORMATION) && !ppsidOwner)
+     ||  ((SecurityInfo & GROUP_SECURITY_INFORMATION) && !ppsidGroup)
+     ||  ((SecurityInfo & DACL_SECURITY_INFORMATION)  && !ppDacl)
+-    ||  ((SecurityInfo & SACL_SECURITY_INFORMATION)  && !ppSacl)  ))
++    ||  ((SecurityInfo & (SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) && !ppSacl)  ))
+         return ERROR_INVALID_PARAMETER;
+ 
+     switch (type)
+@@ -2424,7 +2424,7 @@ DWORD WINAPI SetNamedSecurityInfoW(LPWSTR pObjectName,
+ 
+     if (!pObjectName) return ERROR_INVALID_PARAMETER;
+ 
+-    if (SecurityInfo & (OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION))
++    if (SecurityInfo & (OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|LABEL_SECURITY_INFORMATION))
+         access |= WRITE_OWNER;
+     if (SecurityInfo & DACL_SECURITY_INFORMATION)
+         access |= WRITE_DAC;
+@@ -2783,10 +2783,10 @@ DWORD WINAPI GetNamedSecurityInfoW( const WCHAR *name, SE_OBJECT_TYPE type,
+         ((info & OWNER_SECURITY_INFORMATION) && !owner)
+     ||  ((info & GROUP_SECURITY_INFORMATION) && !group)
+     ||  ((info & DACL_SECURITY_INFORMATION)  && !dacl)
+-    ||  ((info & SACL_SECURITY_INFORMATION)  && !sacl)  ))
++    ||  ((info & (SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) && !sacl)  ))
+         return ERROR_INVALID_PARAMETER;
+ 
+-    if (info & (OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION))
++    if (info & (OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION|LABEL_SECURITY_INFORMATION))
+         access |= READ_CONTROL;
+     if (info & SACL_SECURITY_INFORMATION)
+         access |= ACCESS_SYSTEM_SECURITY;
+@@ -3084,7 +3084,7 @@ DWORD WINAPI SetSecurityInfo(HANDLE handle, SE_OBJECT_TYPE ObjectType,
+ 
+         SetSecurityDescriptorDacl(&sd, TRUE, dacl, FALSE);
+     }
+-    if (SecurityInfo & SACL_SECURITY_INFORMATION)
++    if (SecurityInfo & (SACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION))
+         SetSecurityDescriptorSacl(&sd, TRUE, pSacl, FALSE);
+ 
+     switch (ObjectType)

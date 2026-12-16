@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -242,6 +242,58 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
+        }
+        ["--update-office-all" | "update-office-all", rest @ ..] => {
+            let quiet = rest.contains(&"--quiet");
+            let results = neodesk_compat::office_c2r::update_all_office_prefixes(&dirs, quiet, &mut |msg| {
+                write_stdout(msg);
+            });
+            let mut had_err = false;
+            for (slug, res) in results {
+                match res {
+                    Ok(outcome) => write_stdout(&format!("{slug}: {outcome:?}")),
+                    Err(err) => {
+                        write_stderr(&format!("neodesk-compat ({slug}): {err}"));
+                        had_err = true;
+                    }
+                }
+            }
+            return if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS };
+        }
+        ["--update-office-prefix" | "update-office-prefix", rest @ ..] => {
+            let quiet = rest.contains(&"--quiet");
+            let pfx_arg = rest.iter().copied().find(|a| !a.starts_with('-'));
+            if let Some(pfx) = pfx_arg {
+                match neodesk_compat::office_c2r::check_and_update_office_prefix(
+                    &dirs,
+                    Path::new(pfx),
+                    quiet,
+                    &mut |msg| write_stdout(msg),
+                ) {
+                    Ok(outcome) => {
+                        write_stdout(&format!("{outcome:?}"));
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(err) => {
+                        write_stderr(&format!("neodesk-compat: {err}"));
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            let results = neodesk_compat::office_c2r::update_all_office_prefixes(&dirs, quiet, &mut |msg| {
+                write_stdout(msg);
+            });
+            let mut had_err = false;
+            for (slug, res) in results {
+                match res {
+                    Ok(outcome) => write_stdout(&format!("{slug}: {outcome:?}")),
+                    Err(err) => {
+                        write_stderr(&format!("neodesk-compat ({slug}): {err}"));
+                        had_err = true;
+                    }
+                }
+            }
+            return if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS };
         }
         ["--launch-in", app_id, exe, rest @ ..] => window::OpenMode::LaunchInPrefix {
             app_id: (*app_id).to_owned(),

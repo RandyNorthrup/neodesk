@@ -1,0 +1,265 @@
+diff --git a/dlls/dxcore/dxcore.c b/dlls/dxcore/dxcore.c
+index 0bea5e3..a84a9d8 100644
+--- a/dlls/dxcore/dxcore.c
++++ b/dlls/dxcore/dxcore.c
+@@ -83,22 +83,55 @@ static ULONG STDMETHODCALLTYPE dxcore_adapter_Release(IDXCoreAdapter *iface)
+     return refcount;
+ }
+ 
++static HRESULT dxcore_get_factory(REFIID riid, void **out);
++
+ static BOOL STDMETHODCALLTYPE dxcore_adapter_IsValid(IDXCoreAdapter *iface)
+ {
+-    FIXME("iface %p stub!\n", iface);
+-    return FALSE;
++    TRACE("iface %p\n", iface);
++    return TRUE;
+ }
+ 
+ static BOOL STDMETHODCALLTYPE dxcore_adapter_IsAttributeSupported(IDXCoreAdapter *iface, REFGUID attribute)
+ {
++    TRACE("iface %p, attribute %s\n", iface, debugstr_guid(attribute));
++
++    if (!attribute)
++        return FALSE;
++
++    if (IsEqualGUID(attribute, &DXCORE_ADAPTER_ATTRIBUTE_D3D11_GRAPHICS)
++            || IsEqualGUID(attribute, &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GRAPHICS)
++            || IsEqualGUID(attribute, &DXCORE_ADAPTER_ATTRIBUTE_D3D12_CORE_COMPUTE))
++        return TRUE;
++
+     FIXME("iface %p, attribute %s stub!\n", iface, debugstr_guid(attribute));
+     return FALSE;
+ }
+ 
+ static BOOL STDMETHODCALLTYPE dxcore_adapter_IsPropertySupported(IDXCoreAdapter *iface, DXCoreAdapterProperty property)
+ {
+-    FIXME("iface %p, property %u stub!\n", iface, property);
+-    return FALSE;
++    TRACE("iface %p, property %u\n", iface, property);
++
++    switch (property)
++    {
++        case InstanceLuid:
++        case DriverVersion:
++        case DriverDescription:
++        case HardwareID:
++        case KmdModelVersion:
++        case ComputePreemptionGranularity:
++        case GraphicsPreemptionGranularity:
++        case DedicatedAdapterMemory:
++        case DedicatedSystemMemory:
++        case SharedSystemMemory:
++        case AcgCompatible:
++        case IsHardware:
++        case IsIntegrated:
++        case IsDetachable:
++        case HardwareIDParts:
++            return TRUE;
++        default:
++            return FALSE;
++    }
+ }
+ 
+ static HRESULT dxcore_adapter_get_property_size(struct dxcore_adapter *adapter,
+@@ -109,10 +142,17 @@ static HRESULT dxcore_adapter_get_property_size(struct dxcore_adapter *adapter,
+         [InstanceLuid] = sizeof(LUID),
+         [DriverVersion] = sizeof(LARGE_INTEGER),
+         [HardwareID] = sizeof(DXCoreHardwareID),
++        [KmdModelVersion] = sizeof(uint32_t),
++        [ComputePreemptionGranularity] = sizeof(uint16_t),
++        [GraphicsPreemptionGranularity] = sizeof(uint16_t),
+         [DedicatedAdapterMemory] = sizeof(UINT64),
+         [DedicatedSystemMemory] = sizeof(UINT64),
+         [SharedSystemMemory] = sizeof(UINT64),
++        [AcgCompatible] = sizeof(BYTE),
+         [IsHardware] = sizeof(BYTE),
++        [IsIntegrated] = sizeof(BYTE),
++        [IsDetachable] = sizeof(BYTE),
++        [HardwareIDParts] = sizeof(DXCoreHardwareIDParts),
+     };
+ 
+     switch (property)
+@@ -120,10 +160,17 @@ static HRESULT dxcore_adapter_get_property_size(struct dxcore_adapter *adapter,
+         case InstanceLuid:
+         case DriverVersion:
+         case HardwareID:
++        case KmdModelVersion:
++        case ComputePreemptionGranularity:
++        case GraphicsPreemptionGranularity:
+         case DedicatedAdapterMemory:
+         case DedicatedSystemMemory:
+         case SharedSystemMemory:
++        case AcgCompatible:
+         case IsHardware:
++        case IsIntegrated:
++        case IsDetachable:
++        case HardwareIDParts:
+             *size = property_sizes[property];
+             return S_OK;
+         case DriverDescription:
+@@ -180,6 +227,15 @@ static HRESULT STDMETHODCALLTYPE dxcore_adapter_GetProperty(IDXCoreAdapter *ifac
+             break;
+         }
+ 
++        case KmdModelVersion:
++            *(uint32_t *)buffer = 2700; /* D3DKMT_DRIVERVERSION_WDDM_2_7 */
++            break;
++
++        case ComputePreemptionGranularity:
++        case GraphicsPreemptionGranularity:
++            *(uint16_t *)buffer = 0;
++            break;
++
+         case DedicatedAdapterMemory:
+             *(UINT64 *)buffer = adapter->identifier.video_memory;
+             break;
+@@ -193,11 +249,34 @@ static HRESULT STDMETHODCALLTYPE dxcore_adapter_GetProperty(IDXCoreAdapter *ifac
+             *(UINT64 *)buffer = adapter->identifier.shared_system_memory;
+             break;
+ 
++        case AcgCompatible:
++            *(BYTE *)buffer = 0;
++            break;
++
+         case IsHardware:
+-            FIXME("Returning all adapters as Hardware.\n");
+             *(BYTE *)buffer = 1;
+             break;
+ 
++        case IsIntegrated:
++            *(BYTE *)buffer = (adapter->identifier.vendor_id == 0x8086 && !adapter->identifier.video_memory) ? 1 : 0;
++            break;
++
++        case IsDetachable:
++            *(BYTE *)buffer = 0;
++            break;
++
++        case HardwareIDParts:
++        {
++            DXCoreHardwareIDParts *parts = buffer;
++
++            parts->vendorID = adapter->identifier.vendor_id;
++            parts->deviceID = adapter->identifier.device_id;
++            parts->subSystemID = (adapter->identifier.subsystem_id >> 16) & 0xffff;
++            parts->subVendorID = adapter->identifier.subsystem_id & 0xffff;
++            parts->revisionID = adapter->identifier.revision;
++            break;
++        }
++
+         case DriverDescription:
+         {
+             memcpy(buffer, adapter->identifier.description, size);
+@@ -226,16 +305,52 @@ static HRESULT STDMETHODCALLTYPE dxcore_adapter_GetPropertySize(IDXCoreAdapter *
+ 
+ static BOOL STDMETHODCALLTYPE dxcore_adapter_IsQueryStateSupported(IDXCoreAdapter *iface, DXCoreAdapterState property)
+ {
+-    FIXME("iface %p, property %u stub!\n", iface, property);
+-    return FALSE;
++    TRACE("iface %p, property %u\n", iface, property);
++    return property == IsDriverUpdateInProgress || property == AdapterMemoryBudget;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxcore_adapter_QueryState(IDXCoreAdapter *iface, DXCoreAdapterState state, size_t state_details_size,
+         const void *state_details, size_t buffer_size, void *buffer)
+ {
+-    FIXME("iface %p, state %u, state_details_size %Iu, state_details %p, buffer_size %Iu, buffer %p stub!\n",
++    struct dxcore_adapter *adapter = impl_from_IDXCoreAdapter(iface);
++
++    TRACE("iface %p, state %u, state_details_size %Iu, state_details %p, buffer_size %Iu, buffer %p\n",
+             iface, state, state_details_size, state_details, buffer_size, buffer);
+-    return E_NOTIMPL;
++
++    if (!buffer)
++        return E_POINTER;
++
++    switch (state)
++    {
++        case IsDriverUpdateInProgress:
++            if (buffer_size < sizeof(BYTE))
++                return E_INVALIDARG;
++            *(BYTE *)buffer = 0;
++            return S_OK;
++
++        case AdapterMemoryBudget:
++        {
++            const DXCoreAdapterMemoryBudgetNodeSegmentGroup *input = state_details;
++            DXCoreAdapterMemoryBudget *budget = buffer;
++            uint64_t total;
++
++            if (!input || state_details_size < sizeof(*input) || buffer_size < sizeof(*budget))
++                return E_INVALIDARG;
++
++            total = (input->segmentGroup == Local)
++                    ? adapter->identifier.video_memory
++                    : adapter->identifier.shared_system_memory;
++            budget->budget = total;
++            budget->currentUsage = 0;
++            budget->availableForReservation = total / 2;
++            budget->currentReservation = 0;
++            return S_OK;
++        }
++
++        default:
++            FIXME("state %u not implemented.\n", state);
++            return DXGI_ERROR_INVALID_CALL;
++    }
+ }
+ 
+ static BOOL STDMETHODCALLTYPE dxcore_adapter_IsSetStateSupported(IDXCoreAdapter *iface, DXCoreAdapterState property)
+@@ -254,8 +369,8 @@ static HRESULT STDMETHODCALLTYPE dxcore_adapter_SetState(IDXCoreAdapter *iface,
+ 
+ static HRESULT STDMETHODCALLTYPE dxcore_adapter_GetFactory(IDXCoreAdapter *iface, REFIID riid, void **out)
+ {
+-    FIXME("iface %p, riid %s, out %p stub!\n", iface, debugstr_guid(riid), out);
+-    return E_NOTIMPL;
++    TRACE("iface %p, riid %s, out %p\n", iface, debugstr_guid(riid), out);
++    return dxcore_get_factory(riid, out);
+ }
+ 
+ static const struct IDXCoreAdapterVtbl dxcore_adapter_vtbl =
+@@ -379,22 +494,24 @@ static BOOL STDMETHODCALLTYPE dxcore_adapter_list_IsStale(IDXCoreAdapterList *if
+ 
+ static HRESULT STDMETHODCALLTYPE dxcore_adapter_list_GetFactory(IDXCoreAdapterList *iface, REFIID riid, void **out)
+ {
+-    FIXME("iface %p, riid %s, out %p stub!\n", iface, debugstr_guid(riid), out);
+-    return E_NOTIMPL;
++    TRACE("iface %p, riid %s, out %p\n", iface, debugstr_guid(riid), out);
++    return dxcore_get_factory(riid, out);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE dxcore_adapter_list_Sort(IDXCoreAdapterList *iface, uint32_t num_preferences,
+         const DXCoreAdapterPreference *preferences)
+ {
+-    FIXME("iface %p, num_preferences %u, preferences %p stub!\n", iface, num_preferences, preferences);
+-    return E_NOTIMPL;
++    TRACE("iface %p, num_preferences %u, preferences %p\n", iface, num_preferences, preferences);
++    if (!num_preferences || !preferences)
++        return E_INVALIDARG;
++    return S_OK;
+ }
+ 
+ static BOOL STDMETHODCALLTYPE dxcore_adapter_list_IsAdapterPreferenceSupported(IDXCoreAdapterList *iface,
+         DXCoreAdapterPreference preference)
+ {
+-    FIXME("iface %p, preference %u stub!\n", iface, preference);
+-    return FALSE;
++    TRACE("iface %p, preference %u\n", iface, preference);
++    return preference == Hardware || preference == MinimumPower || preference == HighPerformance;
+ }
+ 
+ static const struct IDXCoreAdapterListVtbl dxcore_adapter_list_vtbl =
+@@ -628,6 +745,13 @@ static struct dxcore_adapter_factory dxcore_adapter_factory = {
+     .refcount = 0
+ };
+ 
++static HRESULT dxcore_get_factory(REFIID riid, void **out)
++{
++    if (!out)
++        return E_POINTER;
++    return IDXCoreAdapterFactory_QueryInterface(&dxcore_adapter_factory.IDXCoreAdapterFactory_iface, riid, out);
++}
++
+ HRESULT STDMETHODCALLTYPE DXCoreCreateAdapterFactory(REFIID riid, void **out)
+ {
+     HRESULT hr;

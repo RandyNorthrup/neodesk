@@ -5,6 +5,7 @@ post_install() {
 			neodesk-bar.service \
 			neodesk-indexer.service \
 			neodesk-explorer.service \
+			neodesk-office-update.timer \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
 			pipewire-pulse.socket \
@@ -57,6 +58,7 @@ pre_remove() {
 			neodesk-warm.service \
 			neodesk-bar.service \
 			neodesk-indexer.service \
-			neodesk-explorer.service >/dev/null 2>&1 || true
+			neodesk-explorer.service \
+			neodesk-office-update.timer >/dev/null 2>&1 || true
 	fi
 }

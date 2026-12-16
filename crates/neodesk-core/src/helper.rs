@@ -220,6 +220,7 @@ pub fn is_protected_package(package: &str) -> bool {
     PROTECTED.contains(&package)
         || MANDATORY_SYSTEM_PACKAGES.contains(&package)
         || CORE_OS_PACKAGES.contains(&package)
+        || package == "wine-neodesk"
         || package.starts_with("linux-")
         || package.starts_with("libretro-")
         || package.starts_with("lib32-")
@@ -409,7 +410,17 @@ mod tests {
 
     #[test]
     fn mandatory_packages_and_builtin_neodesk_apps_are_protected() {
-        for pkg in ["neodesk", "neodesk-live", "wine", "retroarch", "bluez", "bluez-utils", "plymouth", "waydroid"] {
+        for pkg in [
+            "neodesk",
+            "neodesk-live",
+            "wine",
+            "wine-neodesk",
+            "retroarch",
+            "bluez",
+            "bluez-utils",
+            "plymouth",
+            "waydroid",
+        ] {
             assert!(is_protected_package(pkg), "expected {pkg} to be protected");
         }
         assert!(!is_protected_package("firefox"));

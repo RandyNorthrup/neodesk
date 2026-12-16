@@ -3,11 +3,12 @@
 # using host clang (--target=x86_64-pc-windows-msvc) + lld-link + Wine headers.
 # Zero mingw cross-compiler required.
 #
-# Usage: build.sh <output_dir> [wine_ole32_dll]
+# Usage: build.sh <output_dir> [wine_ole32_dll] [wine_include_dir]
 set -euo pipefail
 
-OUT_DIR="${1:?usage: build.sh <output_dir> [wine_ole32_dll]}"
+OUT_DIR="${1:?usage: build.sh <output_dir> [wine_ole32_dll] [wine_include_dir]}"
 WINE_OLE32="${2:-/usr/lib/wine/x86_64-windows/ole32.dll}"
+WINE_INC="${3:-/usr/include/wine}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ ! -f "$WINE_OLE32" ]; then
@@ -37,8 +38,8 @@ CFLAGS=(
     -fno-builtin
     -D_WIN64
     -D__WIN64__
-    -isystem /usr/include/wine/windows
-    -isystem /usr/include/wine/msvcrt
+    -isystem "$WINE_INC/windows"
+    -isystem "$WINE_INC/msvcrt"
 )
 
 # Minimal _fltused definition for freestanding MSVC-target objects using float math
@@ -221,6 +222,34 @@ clang "${CFLAGS[@]}" -c "$SCRIPT_DIR/appv_bridge.c" -o "$TMP_BUILD/appv_bridge.o
     /out:"$OUT_DIR/AppVIsvSubsystems64.dll" \
     "$TMP_BUILD/appv_bridge.obj" >/dev/null
 
+# 7. Compile OfficeC2RClient.exe native Click-to-Run update client bridge
+cat > "$TMP_BUILD/advapi32.def" <<'EOF'
+LIBRARY advapi32.dll
+EXPORTS
+    RegCreateKeyExW
+    RegSetValueExW
+    RegCloseKey
+EOF
+"$LLD_LINK" /lib /machine:x64 /def:"$TMP_BUILD/advapi32.def" /out:"$TMP_BUILD/advapi32.lib" >/dev/null
+cat > "$TMP_BUILD/c2r_kernel32.def" <<'EOF'
+LIBRARY kernel32.dll
+EXPORTS
+    CloseHandle
+    CreateProcessW
+    ExitProcess
+    GetCommandLineW
+    GetEnvironmentVariableW
+    GetExitCodeProcess
+    WaitForSingleObject
+EOF
+"$LLD_LINK" /lib /machine:x64 /def:"$TMP_BUILD/c2r_kernel32.def" /out:"$TMP_BUILD/c2r_kernel32.lib" >/dev/null
+clang "${CFLAGS[@]}" -c "$SCRIPT_DIR/office_c2r_client.c" -o "$TMP_BUILD/office_c2r_client.obj"
+"$LLD_LINK" /subsystem:windows /nodefaultlib /entry:wWinMainCRTStartup \
+    /out:"$OUT_DIR/OfficeC2RClient.exe" \
+    "$TMP_BUILD/office_c2r_client.obj" \
+    "$TMP_BUILD/c2r_kernel32.lib" "$TMP_BUILD/advapi32.lib" >/dev/null
+
 rm -f "$OUT_DIR"/*.lib "$OUT_DIR"/*.exp
 chmod 644 "$OUT_DIR"/*.dll
-ls -lh "$OUT_DIR"/*.dll
+chmod 755 "$OUT_DIR/OfficeC2RClient.exe"
+ls -lh "$OUT_DIR"/*.dll "$OUT_DIR/OfficeC2RClient.exe"

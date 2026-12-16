@@ -1,0 +1,10 @@
+[Unit]
+Description=NeoDesk Automatic Microsoft Office / Microsoft 365 Background Updater
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/neodesk-compat --update-office-all --quiet
+Nice=15
+IOSchedulingClass=idle

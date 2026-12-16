@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for Microsoft Office / Microsoft 365 Updates Automatically
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=12h
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
