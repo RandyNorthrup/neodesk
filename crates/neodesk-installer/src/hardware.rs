@@ -52,14 +52,22 @@ pub fn detect_gpus_in(sysfs_pci: &Path) -> Vec<GpuVendor> {
 /// Return the optimal Arch + `[multilib]` Vulkan/Wayland gaming driver packages for `vendors`.
 #[must_use]
 pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
-    let mut pkgs = BTreeSet::from(["mesa", "lib32-mesa", "vulkan-icd-loader", "lib32-vulkan-icd-loader"]);
+    let mut pkgs = BTreeSet::from([
+        "mesa",
+        "lib32-mesa",
+        "opencl-icd-loader",
+        "opencl-mesa",
+        "lib32-opencl-mesa",
+        "vulkan-icd-loader",
+        "lib32-vulkan-icd-loader",
+    ]);
     for vendor in vendors {
         match vendor {
             GpuVendor::Amd => {
                 pkgs.extend(["vulkan-radeon", "lib32-vulkan-radeon", "libva-mesa-driver", "mesa-vdpau"]);
             }
             GpuVendor::Intel => {
-                pkgs.extend(["vulkan-intel", "lib32-vulkan-intel", "intel-media-driver"]);
+                pkgs.extend(["vulkan-intel", "lib32-vulkan-intel", "intel-media-driver", "intel-compute-runtime"]);
             }
             GpuVendor::Nvidia => {
                 pkgs.extend(["nvidia-open-dkms", "nvidia-utils", "lib32-nvidia-utils", "nvidia-settings"]);

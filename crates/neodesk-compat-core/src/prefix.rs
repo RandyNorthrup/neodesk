@@ -547,18 +547,64 @@ impl Win32Palette {
     }
 }
 
+/// Return `true` when `prefix_path` already contains genuine Microsoft Core Fonts (`arial.ttf`,
+/// `times.ttf`, `cour.ttf`), in which case `FontSubstitutes` should preserve those faces rather
+/// than aliasing them to Liberation.
+#[must_use]
+pub fn prefix_has_core_fonts(prefix_path: &Path) -> bool {
+    let wine_root = if prefix_path.join("pfx").is_dir() { prefix_path.join("pfx") } else { prefix_path.to_path_buf() };
+    let fonts = wine_root.join("drive_c/windows/Fonts");
+    let Ok(entries) = fs::read_dir(&fonts) else {
+        return false;
+    };
+    let mut has_arial = false;
+    let mut has_times = false;
+    let mut has_cour = false;
+    for entry in entries.flatten() {
+        if let Some(name) = entry.file_name().to_str() {
+            if name.eq_ignore_ascii_case("arial.ttf") {
+                has_arial = true;
+            } else if name.eq_ignore_ascii_case("times.ttf") {
+                has_times = true;
+            } else if name.eq_ignore_ascii_case("cour.ttf") {
+                has_cour = true;
+            }
+        }
+    }
+    has_arial && has_times && has_cour
+}
+
 /// Generate a pure-text `.reg` file configuring graphics driver (`wayland`/`x11`), disabling
 /// `winemenubuilder`, silencing crash popups, enabling `ClearType` font smoothing, setting DPI,
 /// and syncing NeoDesk's active theme palette.
 #[must_use]
 #[allow(clippy::too_many_lines)] // full universal OS-wide Windows registry configuration (DPI, fonts, shims, HID, palette)
-pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
+pub fn render_registry_patch_with_options(
+    driver: GraphicsDriver,
+    palette: Option<Win32Palette>,
+    dpi: u32,
+    preserve_core_fonts: bool,
+) -> String {
     let drv = match driver {
         GraphicsDriver::Wayland => "wayland",
         GraphicsDriver::X11 => "x11",
     };
     let clean_dpi = dpi.clamp(96, 288);
     let mut out = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
+    // Advertise Windows 11 24H2 (build 26100) by default so 2026-2027 Adobe Creative Cloud,
+    // Microsoft 365, and modern Win32 apps pass OS compatibility checks out of the box.
+    // Delete HKCU\Software\Wine "Version" so ntdll reads CurrentBuild=26100 from HKLM rather
+    // than overriding it with Wine's hardcoded Win11 21H2 build 22000.
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine]\r\n");
+    out.push_str("\"Version\"=-\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion]\r\n");
+    out.push_str("\"CurrentBuild\"=\"26100\"\r\n");
+    out.push_str("\"CurrentBuildNumber\"=\"26100\"\r\n");
+    out.push_str("\"CurrentMajorVersionNumber\"=dword:0000000a\r\n");
+    out.push_str("\"CurrentMinorVersionNumber\"=dword:00000000\r\n");
+    out.push_str("\"DisplayVersion\"=\"24H2\"\r\n");
+    out.push_str("\"ProductName\"=\"Windows 11 Pro\"\r\n");
+    out.push_str("\"UBR\"=dword:00000dc4\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\r\n");
     let _ = write!(out, "\"Graphics\"=\"{drv}\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
@@ -573,10 +619,16 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     out.push_str("\"hvsimanagementapi\"=\"\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\r\n");
     out.push_str("\"Version\"=\"win7\"\r\n\r\n");
-    // Disable DirectComposition ONLY inside msedgewebview2.exe (never globally, because Adobe
-    // Photoshop/Illustrator/Premiere load dcomp.dll natively during startup).
+    // Disable DirectComposition ONLY inside embedded Chromium/WebView2 hosts (never globally,
+    // because Adobe Photoshop/Illustrator/Premiere/After Effects load dcomp.dll natively).
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n");
     out.push_str("\"dcomp\"=\"\"\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Creative Cloud.exe\\DllOverrides]\r\n");
+    out.push_str("\"dcomp\"=\"\"\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Creative Cloud UI Helper.exe\\DllOverrides]\r\n");
+    out.push_str("\"dcomp\"=\"\"\r\n");
+    out.push_str("\"d3d11\"=\"builtin\"\r\n");
+    out.push_str("\"dxgi\"=\"builtin\"\r\n\r\n");
     // Ensure Microsoft Edge WebView2 renders via windowed software compositing on all apps
     // (Adobe Creative Cloud 2026, Microsoft 365, Teams, QuickBooks, iCloud) rather than hanging on
     // unimplemented DirectComposition / sandboxed GPU child processes.
@@ -634,11 +686,17 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
     out.push_str("\"Caladea (TrueType)\"=\"Caladea-Regular.ttf\"\r\n");
     out.push_str("\"Caladea Bold (TrueType)\"=\"Caladea-Bold.ttf\"\r\n");
     out.push_str("\"Caladea Italic (TrueType)\"=\"Caladea-Italic.ttf\"\r\n");
-    out.push_str("\"Caladea Bold Italic (TrueType)\"=\"Caladea-BoldItalic.ttf\"\r\n\r\n");
+    out.push_str("\"Caladea Bold Italic (TrueType)\"=\"Caladea-BoldItalic.ttf\"\r\n");
+    out.push_str("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\"\r\n\r\n");
     for section in [
         "HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements",
         "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
     ] {
+        let core_overrides = if preserve_core_fonts {
+            "\"Arial\"=-\r\n\"Times New Roman\"=-\r\n\"Courier New\"=-\r\n"
+        } else {
+            "\"Arial\"=\"Liberation Sans\"\r\n\"Times New Roman\"=\"Liberation Serif\"\r\n\"Courier New\"=\"Liberation Mono\"\r\n"
+        };
         let _ = write!(
             out,
             "[{section}]\r\n\
@@ -649,9 +707,7 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
              \"Calibri\"=\"Carlito\"\r\n\
              \"Calibri Light\"=\"Carlito\"\r\n\
              \"Cambria\"=\"Caladea\"\r\n\
-             \"Arial\"=\"Liberation Sans\"\r\n\
-             \"Times New Roman\"=\"Liberation Serif\"\r\n\
-             \"Courier New\"=\"Liberation Mono\"\r\n\
+             {core_overrides}\
              \"Tahoma\"=\"Selawik\"\r\n\
              \"MS Shell Dlg\"=\"Selawik\"\r\n\
              \"MS Shell Dlg 2\"=\"Selawik\"\r\n\r\n"
@@ -719,6 +775,24 @@ pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Wi
         out.push_str("\"AppWorkSpace\"=\"232 232 238\"\r\n");
     }
     out
+}
+
+/// Generate a pure-text `.reg` file at `dpi` with metric-compatible Liberation core-font fallbacks.
+#[must_use]
+pub fn render_registry_patch_with_dpi(driver: GraphicsDriver, palette: Option<Win32Palette>, dpi: u32) -> String {
+    render_registry_patch_with_options(driver, palette, dpi, false)
+}
+
+/// Generate a pure-text `.reg` file tailored to `prefix_path`, preserving genuine Microsoft Core
+/// Fonts when present in `C:\windows\Fonts`.
+#[must_use]
+pub fn render_registry_patch_for_prefix(
+    prefix_path: &Path,
+    driver: GraphicsDriver,
+    palette: Option<Win32Palette>,
+    dpi: u32,
+) -> String {
+    render_registry_patch_with_options(driver, palette, dpi, prefix_has_core_fonts(prefix_path))
 }
 
 /// Generate a pure-text `.reg` file at default 96 DPI (preserving existing API compatibility).
@@ -950,7 +1024,7 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
         if pfx.is_dir()
             && let Ok(manifest) = load_manifest(&pfx)
         {
-            let reg = render_registry_patch_with_dpi(manifest.driver, Some(palette), manifest.dpi);
+            let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, Some(palette), manifest.dpi);
             if fs::write(pfx.join("neodesk.reg"), reg).is_ok() {
                 updated += 1;
             }
@@ -1056,13 +1130,23 @@ mod tests {
             }),
             192,
         );
+        assert!(reg.contains("\"Version\"=-"));
+        assert!(reg.contains("\"CurrentBuildNumber\"=\"26100\""));
+        assert!(reg.contains("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\""));
+        assert!(reg.contains("\"Arial\"=\"Liberation Sans\""));
         assert!(reg.contains("\"Graphics\"=\"wayland\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
         assert!(reg.contains("\"libmfx64-gen\"=\"native\""));
+        assert!(reg.contains("AppDefaults\\Creative Cloud UI Helper.exe\\DllOverrides"));
         assert!(reg.contains("\"bEnableAppContainer\"=dword:00000000"));
         assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
         assert!(reg.contains("\"LogPixels\"=dword:000000c0"));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));
+
+        let core_reg = render_registry_patch_with_options(GraphicsDriver::Wayland, None, 192, true);
+        assert!(core_reg.contains("\"Arial\"=-"));
+        assert!(core_reg.contains("\"Times New Roman\"=-"));
+        assert!(core_reg.contains("\"Courier New\"=-"));
 
         let entry = render_desktop_entry(&manifest);
         assert!(entry.contains("Exec=neodesk compat launch demo"));

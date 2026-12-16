@@ -12,7 +12,7 @@ license=('MIT')
 depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts-emoji' 'ttf-dejavu'
-         'libdrm' 'libinput' 'mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
+         'libdrm' 'libinput' 'mesa' 'opencl-icd-loader' 'opencl-mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt6-wayland'
          'wl-clipboard' 'networkmanager' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse'
@@ -25,7 +25,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libretro-beetle-psx-hw' 'libretro-beetle-pce-fast' 'libretro-melonds'
          'libretro-flycast' 'libretro-ppsspp' 'libretro-dolphin' 'libretro-kronos'
          'libretro-mame' 'libretro-scummvm')
-depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks')
+depends_x86_64=('wine' 'wine-mono' 'wine-gecko' 'winetricks' 'lib32-opencl-mesa')
 install=neodesk.install
 backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check' 'etc/neodesk/greeter.toml'
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')

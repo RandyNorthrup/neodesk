@@ -147,7 +147,8 @@ impl XwmHandler for NeoDeskComp {
         h: Option<u32>,
         _reorder: Option<Reorder>,
     ) {
-        let mut geo = surface.geometry();
+        let cur = surface.geometry();
+        let mut geo = cur;
         if let Some(nx) = x {
             geo.loc.x = nx;
         }
@@ -159,6 +160,49 @@ impl XwmHandler for NeoDeskComp {
         }
         if let Some(nh) = h {
             geo.size.h = i32::try_from(nh).unwrap_or(geo.size.h).max(1);
+        }
+        let x11_scale = self
+            .xwayland_client
+            .as_ref()
+            .and_then(|c| c.get_data::<smithay::xwayland::XWaylandClientData>())
+            .map_or(1.0, |d| d.compositor_state.client_scale());
+        if x11_scale > 1.0 && (w.is_some() || h.is_some()) {
+            let win_id = surface.window_id();
+            if geo.size != cur.size {
+                self.x11_cfg_repeat = Some(crate::state::X11CfgRepeat {
+                    win_id,
+                    size: geo.size,
+                    w_changed: geo.size.w != cur.size.w,
+                    h_changed: geo.size.h != cur.size.h,
+                    count: 0,
+                });
+            } else if let Some(prev) = self.x11_cfg_repeat
+                && prev.win_id == win_id
+                && prev.size == geo.size
+            {
+                let next = prev.count.saturating_add(1);
+                if next >= 2 {
+                    // Break HiDPI XWayland odd-pixel clamp ping-pong (e.g. client clamps to 1537 px,
+                    // Smithay rounds 1537/2 up to 769 -> configures 1538 px -> client clamps again).
+                    if (prev.h_changed || !prev.w_changed) && h.is_some() && geo.size.h > 1 {
+                        geo.size.h -= 1;
+                    }
+                    if (prev.w_changed || !prev.h_changed) && w.is_some() && geo.size.w > 1 {
+                        geo.size.w -= 1;
+                    }
+                    self.x11_cfg_repeat = None;
+                } else {
+                    self.x11_cfg_repeat = Some(crate::state::X11CfgRepeat { count: next, ..prev });
+                }
+            } else {
+                self.x11_cfg_repeat = Some(crate::state::X11CfgRepeat {
+                    win_id,
+                    size: geo.size,
+                    w_changed: w.is_some(),
+                    h_changed: h.is_some(),
+                    count: 1,
+                });
+            }
         }
         let _ = surface.configure(geo);
     }

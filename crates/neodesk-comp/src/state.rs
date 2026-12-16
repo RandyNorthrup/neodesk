@@ -559,6 +559,17 @@ pub(crate) fn set_tree_fractional_scale(root: &WlSurface, scale: f64) {
     );
 }
 
+/// Tracks repeated identical `HiDPI` `X11` `ConfigureRequest` sizes so odd physical pixel clamps
+/// that round half-up in Smithay's `client_scale` never enter a 1 px configure ping-pong loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct X11CfgRepeat {
+    pub win_id: u32,
+    pub size: Size<i32, Logical>,
+    pub w_changed: bool,
+    pub h_changed: bool,
+    pub count: u8,
+}
+
 /// Complete live state of `neodesk-comp`.
 #[allow(clippy::struct_excessive_bools)] // top-level compositor state flags
 pub struct NeoDeskComp {
@@ -642,6 +653,8 @@ pub struct NeoDeskComp {
     pub xwayland_client: Option<smithay::reexports::wayland_server::Client>,
     /// Active `XWayland` `DISPLAY` string (e.g. `":0"`), exported to spawned clients when running.
     pub xwayland_display: Option<String>,
+    /// Tracks repeated identical `HiDPI` `X11` `ConfigureRequest` sizes.
+    pub(crate) x11_cfg_repeat: Option<X11CfgRepeat>,
     /// Native compositor Game Mode and hardware VRR state.
     pub game_mode: GameModeStatus,
     /// Window gaps from `[compositor]` in the config file.
@@ -753,6 +766,20 @@ impl NeoDeskComp {
         ipc_socket_path: PathBuf,
         events_socket_path: PathBuf,
     ) -> Self {
+        // Register core Wayland globals and `wl_data_device_manager` BEFORE data-control
+        // extensions and `wl_seat`. Clients such as `winewayland` bind `wl_data_device_manager`
+        // and `zwlr_data_control_manager_v1` in registry order; if `zwlr_data_control_manager_v1`
+        // and `wl_seat` arrive before `wl_data_device_manager`, a client that binds and destroys a
+        // tentative `zwlr_data_control_device_v1` before the initial roundtrip causes
+        // `libwayland-client` to discard server-allocated `data_offer` ID `0xff000000` and abort
+        // on `0xff000001` whenever a clipboard selection is active.
+        let compositor_state = CompositorState::new::<Self>(&display_handle);
+        let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
+        let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
+        let layer_shell_state = WlrLayerShellState::new::<Self>(&display_handle);
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
+        let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
+        let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
         let ext_data_control_state =
             ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
@@ -773,13 +800,13 @@ impl NeoDeskComp {
         let game_mode_enabled = cfg.compositor.game_mode;
 
         Self {
-            compositor_state: CompositorState::new::<Self>(&display_handle),
-            shm_state: ShmState::new::<Self>(&display_handle, vec![]),
-            xdg_shell_state: XdgShellState::new::<Self>(&display_handle),
-            layer_shell_state: WlrLayerShellState::new::<Self>(&display_handle),
-            xdg_decoration_state: XdgDecorationState::new::<Self>(&display_handle),
-            fractional_scale_state: FractionalScaleManagerState::new::<Self>(&display_handle),
-            data_device_state: DataDeviceState::new::<Self>(&display_handle),
+            compositor_state,
+            shm_state,
+            xdg_shell_state,
+            layer_shell_state,
+            xdg_decoration_state,
+            fractional_scale_state,
+            data_device_state,
             primary_selection_state,
             ext_data_control_state,
             wlr_data_control_state,
@@ -807,6 +834,7 @@ impl NeoDeskComp {
             xwm: None,
             xwayland_client: None,
             xwayland_display: None,
+            x11_cfg_repeat: None,
             game_mode: GameModeStatus { enabled: game_mode_enabled, vrr_active: false },
             gaps,
             cursor_theme,

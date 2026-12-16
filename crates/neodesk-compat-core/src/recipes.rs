@@ -198,7 +198,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         ],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
-        windows_version: "win10",
+        windows_version: "win11",
         runtime_verbs: &["webview2", "vcrun2022", "dxvk", "vkd3d", "msxml6", "gdiplus", "atmlib", "corefonts"],
         dll_overrides: &[
             ("d3d10core", "native,builtin"),

@@ -32,6 +32,7 @@ const GITHUB_VKD3D_LATEST: &str = "https://api.github.com/repos/HansKristian-Wor
 const GITHUB_XENIA_LATEST: &str = "https://api.github.com/repos/xenia-canary/xenia-canary-releases/releases/latest";
 const WINETRICKS_RAW_URL: &str = "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks";
 const VCREDIST_X64_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+const VCREDIST_X86_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x86.exe";
 const LIBRETRO_AUTOCONFIG_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/autoconfig.zip";
 const LIBRETRO_SHADERS_ZIP: &str = "https://buildbot.libretro.com/assets/frontend/shaders_slang.zip";
 const FLATHUB_REPO_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
@@ -682,6 +683,7 @@ pub fn stage_universal_shims_and_fonts(pfx: &Path) {
     if fs::create_dir_all(&fonts_dst).is_ok() {
         for font_dir in [
             Path::new("/usr/share/fonts/neodesk-selawik"),
+            Path::new("/usr/share/fonts/neodesk-emoji"),
             Path::new("/usr/share/neodesk/explorer/fonts"),
             Path::new("/usr/share/wine/fonts"),
             Path::new("/usr/share/fonts/carlito"),
@@ -694,7 +696,7 @@ pub fn stage_universal_shims_and_fonts(pfx: &Path) {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf"))
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
                     && let Some(name) = path.file_name()
                 {
                     let dst = fonts_dst.join(name);
@@ -787,34 +789,114 @@ fn install_webview2_if_needed<S: std::hash::BuildHasher>(
         .status();
 }
 
+fn is_wine_builtin_dll(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return true;
+    };
+    bytes.windows(16).any(|w| w == b"Wine builtin DLL") || bytes.len() < 64
+}
+
+fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bool {
+    if !binary_in_path("cabextract") || fs::create_dir_all(dest_dir).is_err() {
+        return false;
+    }
+    let tmp = std::env::temp_dir().join(format!("neodesk-vcr-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let out_dir = tmp.join("out");
+    if fs::create_dir_all(&out_dir).is_err() {
+        return false;
+    }
+    let _ = Command::new("cabextract")
+        .args(["-q", "-d"])
+        .arg(&tmp)
+        .arg(installer)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if let Ok(entries) = fs::read_dir(&tmp) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('a')) {
+                let _ = Command::new("cabextract")
+                    .args(["-q", "-d"])
+                    .arg(&out_dir)
+                    .arg(&p)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+    let mut copied = 0usize;
+    if let Ok(entries) = fs::read_dir(&out_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let normalized = lower.trim_end_matches("_amd64").trim_end_matches("_x86");
+            if Path::new(normalized).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+                && fs::copy(&p, dest_dir.join(normalized)).is_ok()
+            {
+                copied += 1;
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    copied > 0
+}
+
 fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
     dirs: &XdgDirs,
     pfx: &Path,
     env: &HashMap<String, String, S>,
     progress: &mut dyn FnMut(&str),
 ) {
+    let wine_pfx = wine_prefix_dir(pfx);
+    let sys32 = wine_pfx.join("drive_c/windows/system32");
+    let syswow64 = wine_pfx.join("drive_c/windows/syswow64");
     let stamp = pfx.join(".vcrun2022-installed");
-    if stamp.exists() {
+    // Re-check native Microsoft msvcp140.dll in both system32 and syswow64 so Wine version
+    // upgrades (`wineboot -u`) can never silently leave Wine builtin stubs behind.
+    let need_x64 = is_wine_builtin_dll(&sys32.join("msvcp140.dll"));
+    let need_x86 = is_wine_builtin_dll(&syswow64.join("msvcp140.dll"));
+    if stamp.exists() && !need_x64 && !need_x86 {
         return;
     }
     progress("Installing Microsoft Visual C++ Runtime…");
-    let dest = runners_dir(dirs).join("vcredist/vc_redist.x64.exe");
-    if !dest.is_file() && curl_download(VCREDIST_X64_URL, &dest).is_err() {
-        return;
-    }
     let headless = crate::headless_wine_env(env);
-    let ok = Command::new("wine")
-        .arg(&dest)
-        .args(["/install", "/quiet", "/norestart"])
-        .env_clear()
-        .envs(&headless)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    crate::run_wineserver_wait(&headless);
-    if ok {
+    let mut ok = true;
+    for (url, name, dest_dir, needed) in [
+        (VCREDIST_X64_URL, "vc_redist.x64.exe", &sys32, need_x64 || !stamp.exists()),
+        (VCREDIST_X86_URL, "vc_redist.x86.exe", &syswow64, need_x86 || !stamp.exists()),
+    ] {
+        if !needed {
+            continue;
+        }
+        let dest = runners_dir(dirs).join("vcredist").join(name);
+        if !dest.is_file() && curl_download(url, &dest).is_err() {
+            ok = false;
+            continue;
+        }
+        let installed = Command::new("wine")
+            .arg(&dest)
+            .args(["/install", "/quiet", "/norestart"])
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        crate::run_wineserver_wait(&headless);
+        if !installed || is_wine_builtin_dll(&dest_dir.join("msvcp140.dll")) {
+            ok &= extract_vcredist_dlls_via_cabextract(&dest, dest_dir);
+        }
+    }
+    if ok && !is_wine_builtin_dll(&sys32.join("msvcp140.dll")) && !is_wine_builtin_dll(&syswow64.join("msvcp140.dll")) {
         let _ = fs::write(&stamp, b"ok\n");
     }
 }

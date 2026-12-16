@@ -6,15 +6,16 @@
 #   non-clean-room patch 173-mspatcha-pa19-lindobe-0097)
 # - NeoDesk OS original patches (100% clean-room mspatcha PA19 PE32 + >32 MiB engine, winhttp
 #   gzip_fill_buffer heap fix, AGS taskschd/advapi32/wow64, mshtml file:// script & X-UA-Compatible,
-#   and XWayland WebView2 focus/flush/cross-process child clipping)
+#   XWayland WebView2 focus/flush/cross-process child clipping, Mesa Rusticl Intel OpenCL +
+#   sub-buffer image sync + serialized builds, and Wayland wp_viewport out_of_buffer fixes)
 pkgname=wine-neodesk
 _neutron_ver=11.10-256
 pkgver=11.10.256
-pkgrel=1
+pkgrel=2
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
-license=('LGPL-2.1-or-later' 'MIT' 'Zlib' 'OFL-1.1')
+license=('LGPL-2.1-or-later' 'MIT' 'Zlib' 'OFL-1.1' 'CC-BY-4.0')
 depends=(
 	'desktop-file-utils'
 	'hicolor-icon-theme'
@@ -32,6 +33,7 @@ depends=(
 	'libxkbcommon'
 	'libxi'
 	'libxrandr'
+	'opencl-icd-loader'
 	'systemd-libs'
 	'wayland'
 )
@@ -76,9 +78,12 @@ optdepends=(
 	'gst-plugins-base'
 	'gst-plugins-good'
 	'gst-plugins-ugly'
+	'intel-compute-runtime'
+	'lib32-opencl-mesa'
 	'libgphoto2'
 	'libpulse'
 	'libusb'
+	'opencl-mesa'
 	'pcsclite'
 	'sane'
 	'sdl2'
@@ -94,10 +99,12 @@ noextract=("neutron-wine-${_neutron_ver}-source.tar.xz" "neutron-wine-${_neutron
 source=(
 	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}-source.tar.xz"
 	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}.tar.xz"
+	"EmojiOneColor.otf::https://raw.githubusercontent.com/adobe-fonts/emojione-color/master/EmojiOneColor.otf"
 )
 sha256sums=(
 	'defd0e2dd694a52c3961ba6fef97d850cd49e5b8f89d66404493f8eee1348438'
 	'da2185ccda49dfed2088b8e0b2a5c9c7382d0e9afd725113493392a87382d0cc'
+	'e9ec7cee76c09ac8d70b1e54ad3f44ae2d472a3441cec3ca4f34ef00b2a0b377'
 )
 
 prepare() {
@@ -164,7 +171,11 @@ PY
 		12-wow64-token-linked-token.patch \
 		13-mshtml-file-script-onload.patch \
 		14-winhttp-decompression-raw-headers.patch \
-		16-mspatcha-pe32.patch; do
+		16-mspatcha-pe32.patch \
+		17-opencl-rusticl-intel.patch \
+		18-opencl-rusticl-subbuf-image.patch \
+		19-opencl-rusticl-serialize-build.patch \
+		20-winewayland-viewport-out-of-buffer.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
@@ -216,6 +227,12 @@ package() {
 	if [ -d "$srcdir/externals/share/neutron" ]; then
 		install -dm755 "$pkgdir/usr/share/neutron"
 		cp -a "$srcdir/externals/share/neutron/." "$pkgdir/usr/share/neutron/"
+	fi
+
+	# Install open-source scalable OpenType-SVG color emoji font (CC-BY 4.0) so creative apps
+	# requiring vector emoji outlines (e.g. Adobe CoolType script 0x21) work out of the box.
+	if [ -f "$srcdir/EmojiOneColor.otf" ]; then
+		install -Dm644 "$srcdir/EmojiOneColor.otf" "$pkgdir/usr/share/fonts/neodesk-emoji/EmojiOneColor.otf"
 	fi
 
 	# Build & install version-matched NeoDesk universal Windows shims (ole32/ole32_wine/sppc/UIA/AppV/OfficeC2RClient).

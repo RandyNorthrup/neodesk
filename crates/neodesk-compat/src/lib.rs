@@ -31,8 +31,8 @@ use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_gamescope_args, build_launch_env,
     discover_installed_shortcuts, ensure_isolated_library_link, kernel_has_ntsync, load_manifest, prefix_dir,
-    render_desktop_entry, render_registry_patch_with_dpi, repair_environment, sanitize_app_id, save_manifest,
-    sync_user_folder_links, uninstall_app,
+    prefix_has_core_fonts, render_desktop_entry, render_registry_patch_for_prefix, render_registry_patch_with_dpi,
+    repair_environment, sanitize_app_id, save_manifest, sync_user_folder_links, uninstall_app,
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
@@ -286,6 +286,91 @@ pub fn pin_windows_app(dirs: &XdgDirs, manifest: &mut AppManifest) -> Result<Pat
     Ok(desktop_path)
 }
 
+/// Disable core dumps (`RLIMIT_CORE = 0`) before spawning Wine processes so crash-looping Windows
+/// helper daemons (such as `AdobeIPCBroker`) never trigger `systemd-coredump` OOM storms on 8 GiB
+/// laptops. Inherited cleanly across `fork`/`exec` with zero `unsafe` code.
+pub(crate) fn disable_wine_coredumps() {
+    let _ = nix::sys::resource::setrlimit(nix::sys::resource::Resource::RLIMIT_CORE, 0, 0);
+}
+
+/// Whether an Intel PCI device ID belongs to Gen8–Gen9.5 (Broadwell through Comet Lake / Amber Lake),
+/// which `intel-compute-runtime` (NEO) dropped and therefore requires Mesa Rusticl (`iris`).
+fn is_intel_gen8_to_gen95(device_hex: &str) -> bool {
+    let trimmed = device_hex.trim().trim_start_matches("0x").trim_start_matches("0X");
+    let Ok(id) = u16::from_str_radix(trimmed, 16) else {
+        return false;
+    };
+    matches!(id & 0xff00, 0x1600 | 0x1900 | 0x3100 | 0x3e00 | 0x5900 | 0x5a00 | 0x8700 | 0x9b00)
+}
+
+/// Compute the optimal `RUSTICL_ENABLE` driver list for the detected PCI GPUs and installed `OpenCL`
+/// ICD files under `/etc/OpenCL/vendors/`.
+fn rusticl_enable_for_hardware(gpus: &[(String, String)], icd_files: &[String]) -> Option<String> {
+    let has_rusticl = icd_files.iter().any(|f| f.eq_ignore_ascii_case("rusticl.icd"));
+    if !has_rusticl {
+        return None;
+    }
+    let has_intel_neo = icd_files.iter().any(|f| {
+        let lower = f.to_ascii_lowercase();
+        lower.contains("intel") && !lower.contains("rusticl")
+    });
+    let has_amd_rocm = icd_files.iter().any(|f| {
+        let lower = f.to_ascii_lowercase();
+        lower.contains("amdocl") || lower.contains("rocm")
+    });
+    let has_nvidia = icd_files.iter().any(|f| f.to_ascii_lowercase().contains("nvidia"));
+
+    let mut drivers: Vec<&'static str> = Vec::new();
+    for (vendor, device) in gpus {
+        let v = vendor.trim().to_ascii_lowercase();
+        if v == "0x8086" && (!has_intel_neo || is_intel_gen8_to_gen95(device)) && !drivers.contains(&"iris") {
+            drivers.push("iris");
+        } else if v == "0x1002" && !has_amd_rocm && !drivers.contains(&"radeonsi") {
+            drivers.push("radeonsi");
+        } else if v == "0x10de" && !has_nvidia && !drivers.contains(&"nouveau") {
+            drivers.push("nouveau");
+        }
+    }
+    if drivers.is_empty() { None } else { Some(drivers.join(",")) }
+}
+
+/// Auto-detect GPUs needing Mesa Rusticl `OpenCL` (`iris`/`radeonsi`/`nouveau`) when no native
+/// vendor `OpenCL` ICD handles the hardware.
+fn detect_rusticl_enable() -> Option<String> {
+    let mut icd_files = Vec::new();
+    if let Ok(entries) = fs::read_dir("/etc/OpenCL/vendors") {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                icd_files.push(name.to_owned());
+            }
+        }
+    }
+    let mut gpus = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/class/drm") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if !name_str.starts_with("card") || name_str.contains('-') {
+                continue;
+            }
+            let dev_dir = entry.path().join("device");
+            if let (Ok(vendor), Ok(device)) =
+                (fs::read_to_string(dev_dir.join("vendor")), fs::read_to_string(dev_dir.join("device")))
+            {
+                gpus.push((vendor, device));
+            }
+        }
+    }
+    rusticl_enable_for_hardware(&gpus, &icd_files)
+}
+
+fn is_premiere_manifest(manifest: &AppManifest) -> bool {
+    let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
+    haystacks.iter().any(|s| s.to_ascii_lowercase().contains("premiere"))
+}
+
 pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
     let launch_env = build_launch_env(manifest, pfx, kernel_has_ntsync());
     let mut env: HashMap<String, String> = std::env::vars().collect();
@@ -303,6 +388,17 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         for (k, v) in recipes::recipe_extra_env(recipe) {
             env.insert(k, v);
         }
+    }
+    if !env.contains_key("RUSTICL_ENABLE")
+        && let Some(rusticl) = detect_rusticl_enable()
+    {
+        env.insert("RUSTICL_ENABLE".to_owned(), rusticl);
+        // Ensure glibc returns freed Rusticl Clang/LLVM shader compilation arenas immediately to
+        // the OS instead of retaining multi-GiB brk heaps on 8 GiB systems.
+        env.entry("MALLOC_MMAP_THRESHOLD_".to_owned()).or_insert_with(|| "131072".to_owned());
+    }
+    if is_premiere_manifest(manifest) {
+        env.entry("NEUTRON_DISABLE_BTW".to_owned()).or_insert_with(|| "1".to_owned());
     }
     env
 }
@@ -474,6 +570,7 @@ fn spawn_native_linux_child(manifest: &AppManifest) -> Result<Child, String> {
     if manifest.is_game && manifest.enable_gamemode {
         set_compositor_game_mode(true);
     }
+    disable_wine_coredumps();
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -557,6 +654,7 @@ pub fn spawn_windows_child_with_progress(
     if manifest.is_game && manifest.enable_gamemode {
         set_compositor_game_mode(true);
     }
+    disable_wine_coredumps();
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -614,6 +712,7 @@ pub fn run_installer_and_register_with_progress(
     if let Some(parent) = inspection.source_path.parent() {
         cmd.current_dir(parent);
     }
+    disable_wine_coredumps();
     let status = cmd
         .env_clear()
         .envs(&env)
@@ -788,6 +887,7 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     argv.push(runner.program.clone());
     argv.push(manifest.executable);
     argv.extend(manifest.args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
+    disable_wine_coredumps();
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
 }
 
@@ -797,7 +897,7 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
 /// Returns a descriptive error on filesystem failure.
 pub fn save_windows_settings(dirs: &XdgDirs, manifest: &AppManifest) -> Result<(), String> {
     let pfx = prefix_dir(dirs, &manifest.app_id);
-    let reg = render_registry_patch_with_dpi(manifest.driver, active_palette(dirs), manifest.dpi);
+    let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, active_palette(dirs), manifest.dpi);
     fs::write(pfx.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     let _ = fs::remove_file(pfx.join(".reg-applied"));
     save_manifest(&pfx, manifest).map_err(|err| format!("save manifest.toml: {err}"))
@@ -851,6 +951,19 @@ pub(crate) fn sync_registry_if_needed(
     provision::stage_universal_shims_and_fonts(pfx);
 
     let reg = pfx.join("neodesk.reg");
+    // If genuine Microsoft Core Fonts are present inside this prefix, replace Liberation fallback
+    // aliases in neodesk.reg with deletions while preserving the active theme palette.
+    if prefix_has_core_fonts(pfx)
+        && let Ok(existing) = fs::read_to_string(&reg)
+        && existing.contains("\"Arial\"=\"Liberation Sans\"")
+    {
+        let updated = existing
+            .replace("\"Arial\"=\"Liberation Sans\"", "\"Arial\"=-")
+            .replace("\"Times New Roman\"=\"Liberation Serif\"", "\"Times New Roman\"=-")
+            .replace("\"Courier New\"=\"Liberation Mono\"", "\"Courier New\"=-");
+        let _ = fs::write(&reg, updated);
+        let _ = fs::remove_file(pfx.join(".reg-applied"));
+    }
     let stamp = pfx.join(".reg-applied");
     let Ok(reg_meta) = fs::metadata(&reg) else {
         return;
@@ -1118,5 +1231,36 @@ mod tests {
         assert!(prefix_needs_headless_boot(tmp.path()), "missing .update-timestamp must trigger headless boot");
         fs::write(pfx.join(".update-timestamp"), b"1").expect("stamp");
         assert!(!prefix_needs_headless_boot(tmp.path()));
+    }
+
+    #[test]
+    fn detects_rusticl_drivers_and_premiere_btw_guard() {
+        let rusticl_only = vec!["rusticl.icd".to_owned()];
+        let with_intel_neo = vec!["intel.icd".to_owned(), "rusticl.icd".to_owned()];
+        assert_eq!(
+            rusticl_enable_for_hardware(&[("0x8086".to_owned(), "0x87c0".to_owned())], &rusticl_only).as_deref(),
+            Some("iris")
+        );
+        // Gen9.5 Amber Lake (0x87c0) still needs Rusticl iris even if intel-compute-runtime is installed.
+        assert_eq!(
+            rusticl_enable_for_hardware(&[("0x8086".to_owned(), "0x87c0".to_owned())], &with_intel_neo).as_deref(),
+            Some("iris")
+        );
+        // Gen12+/Arc (e.g. 0x56a0) uses native intel-compute-runtime when intel.icd is present.
+        assert_eq!(rusticl_enable_for_hardware(&[("0x8086".to_owned(), "0x56a0".to_owned())], &with_intel_neo), None);
+        assert_eq!(
+            rusticl_enable_for_hardware(&[("0x1002".to_owned(), "0x744c".to_owned())], &rusticl_only).as_deref(),
+            Some("radeonsi")
+        );
+
+        let ppro = AppManifest {
+            app_id: "adobe-creative-cloud".to_owned(),
+            name: "Adobe Premiere Pro 2027".to_owned(),
+            executable: "C:\\Program Files\\Adobe\\Adobe Premiere Pro 2027\\Adobe Premiere Pro.exe".to_owned(),
+            ..AppManifest::default()
+        };
+        assert!(is_premiere_manifest(&ppro));
+        let env = build_windows_env(&ppro, Path::new("/tmp/ppro-test"));
+        assert_eq!(env.get("NEUTRON_DISABLE_BTW").map(String::as_str), Some("1"));
     }
 }

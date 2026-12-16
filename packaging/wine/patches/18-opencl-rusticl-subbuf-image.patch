@@ -1,0 +1,787 @@
+--- a/dlls/opencl/make_opencl
++++ b/dlls/opencl/make_opencl
+@@ -350,6 +350,14 @@
+             "clReleaseContext" => 1,
+             "clReleaseMemObject" => 1,
+ 
++            # NEODESK: Rusticl clCreateImage(sub_buffer) shadow-buffer sync
++            "clCreateImage" => 1,
++            "clCreateKernel" => 1,
++            "clEnqueueNDRangeKernel" => 1,
++            "clReleaseKernel" => 1,
++            "clRetainMemObject" => 1,
++            "clSetKernelArg" => 1,
++
+             # deprecated and absent from headers
+             "clSetCommandQueueProperty" => 1,
+ 
+--- a/dlls/opencl/pe_thunks.c
++++ b/dlls/opencl/pe_thunks.c
+@@ -59,17 +59,6 @@
+     return __retval;
+ }
+ 
+-cl_mem WINAPI clCreateImage( cl_context context, cl_mem_flags flags, const cl_image_format* image_format, const cl_image_desc* image_desc, void* host_ptr, cl_int* errcode_ret )
+-{
+-    cl_mem __retval;
+-    struct clCreateImage_params params = { &__retval, context, flags, image_format, image_desc, host_ptr, errcode_ret };
+-    TRACE( "(%p, %s, %p, %p, %p, %p)\n", context, wine_dbgstr_longlong(flags), image_format, image_desc, host_ptr, errcode_ret );
+-    OPENCL_CALL( clCreateImage, &params );
+-    if (errcode_ret) TRACE( "returning %p, errcode %d\n", __retval, *errcode_ret );
+-    else TRACE( "returning %p\n", __retval );
+-    return __retval;
+-}
+-
+ cl_mem WINAPI clCreateImage2D( cl_context context, cl_mem_flags flags, const cl_image_format* image_format, size_t image_width, size_t image_height, size_t image_row_pitch, void* host_ptr, cl_int* errcode_ret )
+ {
+     cl_mem __retval;
+@@ -92,17 +81,6 @@
+     return __retval;
+ }
+ 
+-cl_kernel WINAPI clCreateKernel( cl_program program, const char* kernel_name, cl_int* errcode_ret )
+-{
+-    cl_kernel __retval;
+-    struct clCreateKernel_params params = { &__retval, program, kernel_name, errcode_ret };
+-    TRACE( "(%p, %p, %p)\n", program, kernel_name, errcode_ret );
+-    OPENCL_CALL( clCreateKernel, &params );
+-    if (errcode_ret) TRACE( "returning %p, errcode %d\n", __retval, *errcode_ret );
+-    else TRACE( "returning %p\n", __retval );
+-    return __retval;
+-}
+-
+ cl_int WINAPI clCreateKernelsInProgram( cl_program program, cl_uint num_kernels, cl_kernel* kernels, cl_uint* num_kernels_ret )
+ {
+     cl_int __retval;
+@@ -331,16 +309,6 @@
+     return __retval;
+ }
+ 
+-cl_int WINAPI clEnqueueNDRangeKernel( cl_command_queue command_queue, cl_kernel kernel, cl_uint work_dim, const size_t* global_work_offset, const size_t* global_work_size, const size_t* local_work_size, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event )
+-{
+-    cl_int __retval;
+-    struct clEnqueueNDRangeKernel_params params = { command_queue, kernel, work_dim, global_work_offset, global_work_size, local_work_size, num_events_in_wait_list, event_wait_list, event };
+-    TRACE( "(%p, %p, %u, %p, %p, %p, %u, %p, %p)\n", command_queue, kernel, work_dim, global_work_offset, global_work_size, local_work_size, num_events_in_wait_list, event_wait_list, event );
+-    __retval = OPENCL_CALL( clEnqueueNDRangeKernel, &params );
+-    TRACE( "returning %d\n", __retval );
+-    return __retval;
+-}
+-
+ cl_int WINAPI clEnqueueNativeKernel( cl_command_queue command_queue, void (WINAPI* user_func)(void*), void* args, size_t cb_args, cl_uint num_mem_objects, const cl_mem* mem_list, const void** args_mem_loc, cl_uint num_events_in_wait_list, const cl_event* event_wait_list, cl_event* event )
+ {
+     cl_int __retval;
+@@ -632,16 +600,6 @@
+     return __retval;
+ }
+ 
+-cl_int WINAPI clReleaseKernel( cl_kernel kernel )
+-{
+-    cl_int __retval;
+-    struct clReleaseKernel_params params = { kernel };
+-    TRACE( "(%p)\n", kernel );
+-    __retval = OPENCL_CALL( clReleaseKernel, &params );
+-    TRACE( "returning %d\n", __retval );
+-    return __retval;
+-}
+-
+ cl_int WINAPI clReleaseProgram( cl_program program )
+ {
+     cl_int __retval;
+@@ -712,16 +670,6 @@
+     return __retval;
+ }
+ 
+-cl_int WINAPI clRetainMemObject( cl_mem memobj )
+-{
+-    cl_int __retval;
+-    struct clRetainMemObject_params params = { memobj };
+-    TRACE( "(%p)\n", memobj );
+-    __retval = OPENCL_CALL( clRetainMemObject, &params );
+-    TRACE( "returning %d\n", __retval );
+-    return __retval;
+-}
+-
+ cl_int WINAPI clRetainProgram( cl_program program )
+ {
+     cl_int __retval;
+@@ -748,16 +696,6 @@
+     struct clSetEventCallback_params params = { event, command_exec_callback_type, pfn_notify, user_data };
+     TRACE( "(%p, %d, %p, %p)\n", event, command_exec_callback_type, pfn_notify, user_data );
+     __retval = OPENCL_CALL( clSetEventCallback, &params );
+-    TRACE( "returning %d\n", __retval );
+-    return __retval;
+-}
+-
+-cl_int WINAPI clSetKernelArg( cl_kernel kernel, cl_uint arg_index, size_t arg_size, const void* arg_value )
+-{
+-    cl_int __retval;
+-    struct clSetKernelArg_params params = { kernel, arg_index, arg_size, arg_value };
+-    TRACE( "(%p, %u, %Iu, %p)\n", kernel, arg_index, arg_size, arg_value );
+-    __retval = OPENCL_CALL( clSetKernelArg, &params );
+     TRACE( "returning %d\n", __retval );
+     return __retval;
+ }
+--- a/dlls/opencl/pe_wrappers.c
++++ b/dlls/opencl/pe_wrappers.c
+@@ -819,6 +819,632 @@
+ }
+ 
+ 
++
++/* NEODESK: Mesa Rusticl ignores sub-buffer origin in clCreateImage(CL_MEM_OBJECT_IMAGE2D,
++ * desc->buffer = sub_buffer), binding the texture view at offset 0 of the parent buffer.
++ * On Rusticl, when an image is created over a sub-buffer with CL_MEM_OFFSET > 0, back the
++ * image with a standalone zero-offset shadow buffer and synchronize GPU-to-GPU via
++ * clEnqueueCopyBuffer around kernel execution. Track the application's own retain/release
++ * count on the image so entries are evicted the instant the app releases its last reference
++ * (even if Rusticl holds an internal command-queue ref until GPU completion), preventing
++ * handle-reuse collisions and leaks. Disable with NEUTRON_CL_FIX_SUBBUF_IMAGE=0. */
++
++struct subbuf_image
++{
++    cl_mem image;
++    cl_mem orig_sub;
++    cl_mem parent;
++    cl_mem shadow_buf;
++    size_t origin;
++    size_t copy_size;
++    cl_mem_flags flags;
++    cl_uint app_refcnt;
++};
++
++struct subbuf_kernel_binding
++{
++    cl_kernel kernel;
++    cl_uint arg_index;
++    cl_mem image;
++    cl_kernel_arg_access_qualifier access;
++};
++
++static SRWLOCK subbuf_lock = SRWLOCK_INIT;
++static struct subbuf_image *subbuf_images;
++static size_t subbuf_image_count, subbuf_image_cap;
++static struct subbuf_kernel_binding *subbuf_bindings;
++static size_t subbuf_binding_count, subbuf_binding_cap;
++
++static BOOL subbuf_image_fix_enabled( void )
++{
++    static LONG state = -1;
++    LONG v = InterlockedCompareExchange( &state, -1, -1 );
++    if (v == -1)
++    {
++        const char *env = getenv( "NEUTRON_CL_FIX_SUBBUF_IMAGE" );
++        v = !(env && env[0] == '0' && !env[1]);
++        InterlockedExchange( &state, v );
++        if (!v) WARN( "NEUTRON_CL_FIX_SUBBUF_IMAGE=0: Rusticl sub-buffer image sync disabled\n" );
++    }
++    return v != 0;
++}
++
++static BOOL context_uses_rusticl( cl_context context )
++{
++    cl_device_id devs[8];
++    size_t ret_size = 0;
++    struct clGetContextInfo_params cparams = { context, CL_CONTEXT_DEVICES, sizeof(devs), devs, &ret_size };
++    cl_platform_id plat = NULL;
++    struct clGetDeviceInfo_params dparams;
++
++    if (OPENCL_CALL( clGetContextInfo, &cparams ) != CL_SUCCESS || ret_size < sizeof(cl_device_id))
++        return FALSE;
++
++    dparams.device = devs[0];
++    dparams.param_name = CL_DEVICE_PLATFORM;
++    dparams.param_value_size = sizeof(plat);
++    dparams.param_value = &plat;
++    dparams.param_value_size_ret = NULL;
++    if (OPENCL_CALL( clGetDeviceInfo, &dparams ) != CL_SUCCESS || !plat)
++        return FALSE;
++
++    return platform_is_rusticl( plat );
++}
++
++static BOOL host_mem_info( cl_mem mem, cl_mem_info name, void *out, size_t size )
++{
++    struct clGetMemObjectInfo_params params = { mem, name, size, out, NULL };
++    return OPENCL_CALL( clGetMemObjectInfo, &params ) == CL_SUCCESS;
++}
++
++static struct subbuf_image *find_subbuf_image_locked( cl_mem image )
++{
++    size_t i;
++    for (i = 0; i < subbuf_image_count; i++)
++        if (subbuf_images[i].image == image)
++            return &subbuf_images[i];
++    return NULL;
++}
++
++static void purge_kernel_bindings_locked( cl_kernel kernel )
++{
++    size_t i;
++    for (i = 0; i < subbuf_binding_count; )
++    {
++        if (subbuf_bindings[i].kernel == kernel)
++            subbuf_bindings[i] = subbuf_bindings[--subbuf_binding_count];
++        else
++            i++;
++    }
++}
++
++static BOOL subbuf_get_mem_info( cl_mem mem, cl_uint name, size_t size, void *value, size_t *ret_size, cl_int *ret )
++{
++    cl_mem orig_sub = NULL;
++
++    if (name != CL_IMAGE_BUFFER && name != CL_MEM_ASSOCIATED_MEMOBJECT)
++        return FALSE;
++
++    AcquireSRWLockShared( &subbuf_lock );
++    if (subbuf_image_count)
++    {
++        struct subbuf_image *e = find_subbuf_image_locked( mem );
++        if (e) orig_sub = e->orig_sub;
++    }
++    ReleaseSRWLockShared( &subbuf_lock );
++
++    if (!orig_sub) return FALSE;
++    if (ret_size) *ret_size = sizeof(orig_sub);
++    if (value)
++    {
++        if (size < sizeof(orig_sub))
++        {
++            *ret = CL_INVALID_VALUE;
++            return TRUE;
++        }
++        *(cl_mem *)value = orig_sub;
++    }
++    *ret = CL_SUCCESS;
++    return TRUE;
++}
++
++static void subbuf_mem_release_after( const struct subbuf_image *freed )
++{
++    struct clReleaseMemObject_params p;
++    p.memobj = freed->shadow_buf;
++    OPENCL_CALL( clReleaseMemObject, &p );
++    p.memobj = freed->parent;
++    OPENCL_CALL( clReleaseMemObject, &p );
++    p.memobj = freed->orig_sub;
++    OPENCL_CALL( clReleaseMemObject, &p );
++}
++
++cl_int WINAPI clRetainMemObject( cl_mem memobj )
++{
++    struct clRetainMemObject_params params = { memobj };
++    cl_int ret;
++
++    TRACE( "(%p)\n", memobj );
++    ret = OPENCL_CALL( clRetainMemObject, &params );
++    if (ret == CL_SUCCESS)
++    {
++        AcquireSRWLockShared( &subbuf_lock );
++        if (subbuf_image_count && find_subbuf_image_locked( memobj ))
++        {
++            ReleaseSRWLockShared( &subbuf_lock );
++            AcquireSRWLockExclusive( &subbuf_lock );
++            {
++                struct subbuf_image *e = find_subbuf_image_locked( memobj );
++                if (e) e->app_refcnt++;
++            }
++            ReleaseSRWLockExclusive( &subbuf_lock );
++        }
++        else
++        {
++            ReleaseSRWLockShared( &subbuf_lock );
++        }
++    }
++    return ret;
++}
++
++static void subbuf_mem_released( cl_mem memobj )
++{
++    struct subbuf_image freed;
++    BOOL evict = FALSE;
++
++    AcquireSRWLockShared( &subbuf_lock );
++    if (!subbuf_image_count || !find_subbuf_image_locked( memobj ))
++    {
++        ReleaseSRWLockShared( &subbuf_lock );
++        return;
++    }
++    ReleaseSRWLockShared( &subbuf_lock );
++
++    AcquireSRWLockExclusive( &subbuf_lock );
++    {
++        size_t i;
++        for (i = 0; i < subbuf_image_count; i++)
++        {
++            if (subbuf_images[i].image == memobj)
++            {
++                if (subbuf_images[i].app_refcnt > 1)
++                {
++                    subbuf_images[i].app_refcnt--;
++                }
++                else
++                {
++                    freed = subbuf_images[i];
++                    subbuf_images[i] = subbuf_images[--subbuf_image_count];
++                    evict = TRUE;
++                }
++                break;
++            }
++        }
++        if (evict)
++        {
++            for (i = 0; i < subbuf_binding_count; )
++            {
++                if (subbuf_bindings[i].image == memobj)
++                    subbuf_bindings[i] = subbuf_bindings[--subbuf_binding_count];
++                else
++                    i++;
++            }
++        }
++    }
++    ReleaseSRWLockExclusive( &subbuf_lock );
++
++    if (evict) subbuf_mem_release_after( &freed );
++}
++
++cl_mem WINAPI clCreateImage( cl_context context, cl_mem_flags flags, const cl_image_format *image_format,
++        const cl_image_desc *image_desc, void *host_ptr, cl_int *errcode_ret )
++{
++    cl_mem retval = NULL;
++    struct clCreateImage_params params = { &retval, context, flags, image_format, image_desc, host_ptr, errcode_ret };
++
++    TRACE( "(%p, %s, %p, %p, %p, %p)\n", context, wine_dbgstr_longlong(flags), image_format, image_desc, host_ptr, errcode_ret );
++
++    if (image_desc && image_desc->buffer && !host_ptr && subbuf_image_fix_enabled() && context_uses_rusticl( context ))
++    {
++        size_t origin = 0, sub_size = 0;
++        cl_mem parent = NULL;
++
++        if (host_mem_info( image_desc->buffer, CL_MEM_OFFSET, &origin, sizeof(origin) ) && origin > 0 &&
++            host_mem_info( image_desc->buffer, CL_MEM_ASSOCIATED_MEMOBJECT, &parent, sizeof(parent) ) && parent &&
++            host_mem_info( image_desc->buffer, CL_MEM_SIZE, &sub_size, sizeof(sub_size) ) && sub_size > 0)
++        {
++            size_t alloc_size = sub_size;
++            cl_mem shadow_buf = NULL;
++            cl_int err = CL_SUCCESS;
++            struct clCreateBuffer_params bparams;
++            cl_image_desc shadow_desc = *image_desc;
++
++            if (image_desc->image_row_pitch && image_desc->image_height)
++            {
++                size_t min_bytes = image_desc->image_row_pitch * image_desc->image_height;
++                if (min_bytes > alloc_size) alloc_size = min_bytes;
++            }
++
++            bparams.__retval = &shadow_buf;
++            bparams.context = context;
++            bparams.flags = CL_MEM_READ_WRITE;
++            bparams.size = alloc_size;
++            bparams.host_ptr = NULL;
++            bparams.errcode_ret = &err;
++            OPENCL_CALL( clCreateBuffer, &bparams );
++            if (shadow_buf && err == CL_SUCCESS)
++            {
++                shadow_desc.buffer = shadow_buf;
++                params.image_desc = &shadow_desc;
++                OPENCL_CALL( clCreateImage, &params );
++                if (retval)
++                {
++                    struct clRetainMemObject_params rparent = { parent };
++                    struct clRetainMemObject_params rsub = { image_desc->buffer };
++                    struct subbuf_image stale;
++                    BOOL had_stale = FALSE;
++
++                    OPENCL_CALL( clRetainMemObject, &rparent );
++                    OPENCL_CALL( clRetainMemObject, &rsub );
++
++                    AcquireSRWLockExclusive( &subbuf_lock );
++                    {
++                        struct subbuf_image *e = find_subbuf_image_locked( retval );
++                        if (e)
++                        {
++                            stale = *e;
++                            had_stale = TRUE;
++                        }
++                        else
++                        {
++                            if (subbuf_image_count == subbuf_image_cap)
++                            {
++                                size_t new_cap = subbuf_image_cap ? subbuf_image_cap * 2 : 16;
++                                struct subbuf_image *n = realloc( subbuf_images, new_cap * sizeof(*n) );
++                                if (n) { subbuf_images = n; subbuf_image_cap = new_cap; }
++                            }
++                            if (subbuf_image_count < subbuf_image_cap)
++                                e = &subbuf_images[subbuf_image_count++];
++                        }
++                        if (e)
++                        {
++                            e->image = retval;
++                            e->orig_sub = image_desc->buffer;
++                            e->parent = parent;
++                            e->shadow_buf = shadow_buf;
++                            e->origin = origin;
++                            e->copy_size = sub_size;
++                            e->flags = flags;
++                            e->app_refcnt = 1;
++                        }
++                    }
++                    ReleaseSRWLockExclusive( &subbuf_lock );
++
++                    if (had_stale) subbuf_mem_release_after( &stale );
++                    TRACE( "Rusticl sub-buffer image %p backed by shadow %p (parent %p + %Iu, %Iu bytes)\n",
++                           retval, shadow_buf, parent, origin, sub_size );
++                    return retval;
++                }
++                else
++                {
++                    struct clReleaseMemObject_params rel = { shadow_buf };
++                    OPENCL_CALL( clReleaseMemObject, &rel );
++                    return NULL;
++                }
++            }
++            params.image_desc = image_desc;
++        }
++    }
++
++    OPENCL_CALL( clCreateImage, &params );
++    if (errcode_ret) TRACE( "returning %p, errcode %d\n", retval, *errcode_ret );
++    else TRACE( "returning %p\n", retval );
++    return retval;
++}
++
++cl_kernel WINAPI clCreateKernel( cl_program program, const char *kernel_name, cl_int *errcode_ret )
++{
++    cl_kernel retval = NULL;
++    struct clCreateKernel_params params = { &retval, program, kernel_name, errcode_ret };
++
++    TRACE( "(%p, %p, %p)\n", program, kernel_name, errcode_ret );
++    OPENCL_CALL( clCreateKernel, &params );
++    if (retval)
++    {
++        AcquireSRWLockShared( &subbuf_lock );
++        if (subbuf_binding_count)
++        {
++            ReleaseSRWLockShared( &subbuf_lock );
++            AcquireSRWLockExclusive( &subbuf_lock );
++            purge_kernel_bindings_locked( retval );
++            ReleaseSRWLockExclusive( &subbuf_lock );
++        }
++        else
++        {
++            ReleaseSRWLockShared( &subbuf_lock );
++        }
++    }
++    if (errcode_ret) TRACE( "returning %p, errcode %d\n", retval, *errcode_ret );
++    else TRACE( "returning %p\n", retval );
++    return retval;
++}
++
++cl_int WINAPI clSetKernelArg( cl_kernel kernel, cl_uint arg_index, size_t arg_size, const void *arg_value )
++{
++    struct clSetKernelArg_params params = { kernel, arg_index, arg_size, arg_value };
++    cl_int ret;
++
++    TRACE( "(%p, %u, %Iu, %p)\n", kernel, arg_index, arg_size, arg_value );
++    ret = OPENCL_CALL( clSetKernelArg, &params );
++    if (ret != CL_SUCCESS) return ret;
++
++    {
++        cl_mem candidate = (arg_size == sizeof(cl_mem) && arg_value) ? *(const cl_mem *)arg_value : NULL;
++        BOOL tracked = FALSE, had_bindings = FALSE;
++
++        AcquireSRWLockShared( &subbuf_lock );
++        if (candidate && subbuf_image_count && find_subbuf_image_locked( candidate ))
++            tracked = TRUE;
++        had_bindings = (subbuf_binding_count > 0);
++        ReleaseSRWLockShared( &subbuf_lock );
++
++        if (tracked || had_bindings)
++        {
++            cl_kernel_arg_access_qualifier access = CL_KERNEL_ARG_ACCESS_NONE;
++            if (tracked)
++            {
++                struct clGetKernelArgInfo_params kparams = {
++                    kernel, arg_index, CL_KERNEL_ARG_ACCESS_QUALIFIER, sizeof(access), &access, NULL
++                };
++                if (OPENCL_CALL( clGetKernelArgInfo, &kparams ) != CL_SUCCESS)
++                    access = CL_KERNEL_ARG_ACCESS_NONE;
++            }
++
++            AcquireSRWLockExclusive( &subbuf_lock );
++            {
++                size_t i;
++                BOOL updated = FALSE;
++                for (i = 0; i < subbuf_binding_count; i++)
++                {
++                    if (subbuf_bindings[i].kernel == kernel && subbuf_bindings[i].arg_index == arg_index)
++                    {
++                        if (tracked)
++                        {
++                            subbuf_bindings[i].image = candidate;
++                            subbuf_bindings[i].access = access;
++                        }
++                        else
++                        {
++                            subbuf_bindings[i] = subbuf_bindings[--subbuf_binding_count];
++                        }
++                        updated = TRUE;
++                        break;
++                    }
++                }
++                if (tracked && !updated)
++                {
++                    if (subbuf_binding_count == subbuf_binding_cap)
++                    {
++                        size_t new_cap = subbuf_binding_cap ? subbuf_binding_cap * 2 : 32;
++                        struct subbuf_kernel_binding *n = realloc( subbuf_bindings, new_cap * sizeof(*n) );
++                        if (n) { subbuf_bindings = n; subbuf_binding_cap = new_cap; }
++                    }
++                    if (subbuf_binding_count < subbuf_binding_cap)
++                    {
++                        struct subbuf_kernel_binding *b = &subbuf_bindings[subbuf_binding_count++];
++                        b->kernel = kernel;
++                        b->arg_index = arg_index;
++                        b->image = candidate;
++                        b->access = access;
++                    }
++                }
++            }
++            ReleaseSRWLockExclusive( &subbuf_lock );
++        }
++    }
++
++    return ret;
++}
++
++cl_int WINAPI clReleaseKernel( cl_kernel kernel )
++{
++    struct clReleaseKernel_params params = { kernel };
++    cl_uint refcnt = 0;
++    BOOL drop = FALSE;
++    cl_int ret;
++
++    TRACE( "(%p)\n", kernel );
++
++    AcquireSRWLockShared( &subbuf_lock );
++    if (subbuf_binding_count)
++    {
++        size_t i;
++        for (i = 0; i < subbuf_binding_count; i++)
++            if (subbuf_bindings[i].kernel == kernel) { drop = TRUE; break; }
++    }
++    ReleaseSRWLockShared( &subbuf_lock );
++
++    if (drop)
++    {
++        struct clGetKernelInfo_params kparams = { kernel, CL_KERNEL_REFERENCE_COUNT, sizeof(refcnt), &refcnt, NULL };
++        if (OPENCL_CALL( clGetKernelInfo, &kparams ) != CL_SUCCESS || refcnt > 1)
++            drop = FALSE;
++    }
++
++    ret = OPENCL_CALL( clReleaseKernel, &params );
++    if (ret == CL_SUCCESS && drop)
++    {
++        AcquireSRWLockExclusive( &subbuf_lock );
++        purge_kernel_bindings_locked( kernel );
++        ReleaseSRWLockExclusive( &subbuf_lock );
++    }
++    return ret;
++}
++
++cl_int WINAPI clEnqueueNDRangeKernel( cl_command_queue command_queue, cl_kernel kernel, cl_uint work_dim,
++        const size_t *global_work_offset, const size_t *global_work_size, const size_t *local_work_size,
++        cl_uint num_events_in_wait_list, const cl_event *event_wait_list, cl_event *event )
++{
++    struct subbuf_sync_item
++    {
++        cl_mem parent;
++        cl_mem shadow_buf;
++        size_t origin;
++        size_t copy_size;
++        BOOL need_pre;
++        BOOL need_post;
++    } items[16];
++    size_t item_count = 0, i;
++    cl_event pre_evts[16], post_evts[16], kern_evt = NULL;
++    cl_uint pre_cnt = 0, post_cnt = 0;
++    BOOL any_post = FALSE;
++    cl_int ret;
++
++    TRACE( "(%p, %p, %u, %p, %p, %p, %u, %p, %p)\n", command_queue, kernel, work_dim,
++           global_work_offset, global_work_size, local_work_size,
++           num_events_in_wait_list, event_wait_list, event );
++
++    AcquireSRWLockShared( &subbuf_lock );
++    if (subbuf_binding_count)
++    {
++        for (i = 0; i < subbuf_binding_count && item_count < ARRAY_SIZE(items); i++)
++        {
++            if (subbuf_bindings[i].kernel == kernel)
++            {
++                struct subbuf_image *e = find_subbuf_image_locked( subbuf_bindings[i].image );
++                if (e)
++                {
++                    BOOL pre, post;
++                    if (subbuf_bindings[i].access == CL_KERNEL_ARG_ACCESS_READ_ONLY)
++                    {
++                        pre = TRUE; post = FALSE;
++                    }
++                    else if (subbuf_bindings[i].access == CL_KERNEL_ARG_ACCESS_WRITE_ONLY)
++                    {
++                        pre = FALSE; post = TRUE;
++                    }
++                    else
++                    {
++                        pre = !(e->flags & CL_MEM_WRITE_ONLY);
++                        post = !(e->flags & CL_MEM_READ_ONLY) && (e->flags & CL_MEM_WRITE_ONLY);
++                    }
++                    items[item_count].parent = e->parent;
++                    items[item_count].shadow_buf = e->shadow_buf;
++                    items[item_count].origin = e->origin;
++                    items[item_count].copy_size = e->copy_size;
++                    items[item_count].need_pre = pre;
++                    items[item_count].need_post = post;
++                    if (post) any_post = TRUE;
++                    {
++                        struct clRetainMemObject_params rp = { e->parent };
++                        struct clRetainMemObject_params rs = { e->shadow_buf };
++                        OPENCL_CALL( clRetainMemObject, &rp );
++                        OPENCL_CALL( clRetainMemObject, &rs );
++                    }
++                    item_count++;
++                }
++            }
++        }
++    }
++    ReleaseSRWLockShared( &subbuf_lock );
++
++    if (!item_count)
++    {
++        struct clEnqueueNDRangeKernel_params params = {
++            command_queue, kernel, work_dim, global_work_offset, global_work_size, local_work_size,
++            num_events_in_wait_list, event_wait_list, event
++        };
++        return OPENCL_CALL( clEnqueueNDRangeKernel, &params );
++    }
++
++    for (i = 0; i < item_count; i++)
++    {
++        if (items[i].need_pre)
++        {
++            cl_event ev = NULL;
++            struct clEnqueueCopyBuffer_params cp = {
++                command_queue, items[i].parent, items[i].shadow_buf,
++                items[i].origin, 0, items[i].copy_size,
++                num_events_in_wait_list, event_wait_list, &ev
++            };
++            cl_int cret = OPENCL_CALL( clEnqueueCopyBuffer, &cp );
++            if (cret == CL_SUCCESS && ev) pre_evts[pre_cnt++] = ev;
++            else WARN( "sub-buffer pre-copy failed: %d\n", cret );
++        }
++    }
++
++    {
++        struct clEnqueueNDRangeKernel_params params = {
++            command_queue, kernel, work_dim, global_work_offset, global_work_size, local_work_size,
++            pre_cnt ? pre_cnt : num_events_in_wait_list,
++            pre_cnt ? pre_evts : event_wait_list,
++            any_post ? &kern_evt : event
++        };
++        ret = OPENCL_CALL( clEnqueueNDRangeKernel, &params );
++    }
++
++    for (i = 0; i < pre_cnt; i++)
++    {
++        struct clReleaseEvent_params re = { pre_evts[i] };
++        OPENCL_CALL( clReleaseEvent, &re );
++    }
++
++    if (ret == CL_SUCCESS && any_post)
++    {
++        for (i = 0; i < item_count; i++)
++        {
++            if (items[i].need_post)
++            {
++                cl_event ev = NULL;
++                struct clEnqueueCopyBuffer_params cp = {
++                    command_queue, items[i].shadow_buf, items[i].parent,
++                    0, items[i].origin, items[i].copy_size,
++                    kern_evt ? 1 : 0, kern_evt ? &kern_evt : NULL,
++                    event ? &ev : NULL
++                };
++                cl_int cret = OPENCL_CALL( clEnqueueCopyBuffer, &cp );
++                if (cret == CL_SUCCESS && ev) post_evts[post_cnt++] = ev;
++            }
++        }
++        if (event)
++        {
++            if (post_cnt == 1) *event = post_evts[0];
++            else if (post_cnt > 1)
++            {
++                struct clEnqueueMarkerWithWaitList_params mp = { command_queue, post_cnt, post_evts, event };
++                OPENCL_CALL( clEnqueueMarkerWithWaitList, &mp );
++                for (i = 0; i < post_cnt; i++)
++                {
++                    struct clReleaseEvent_params re = { post_evts[i] };
++                    OPENCL_CALL( clReleaseEvent, &re );
++                }
++            }
++            else if (kern_evt)
++            {
++                *event = kern_evt;
++                kern_evt = NULL;
++            }
++        }
++    }
++
++    if (kern_evt)
++    {
++        struct clReleaseEvent_params re = { kern_evt };
++        OPENCL_CALL( clReleaseEvent, &re );
++    }
++
++    for (i = 0; i < item_count; i++)
++    {
++        struct clReleaseMemObject_params rp = { items[i].parent };
++        struct clReleaseMemObject_params rs = { items[i].shadow_buf };
++        OPENCL_CALL( clReleaseMemObject, &rp );
++        OPENCL_CALL( clReleaseMemObject, &rs );
++    }
++
++    return ret;
++}
++
++
+ cl_int WINAPI clReleaseMemObject( cl_mem memobj )
+ {
+     struct clReleaseMemObject_params params = { memobj };
+@@ -826,7 +1452,11 @@
+ 
+     TRACE( "(%p)\n", memobj );
+ 
+-    if (!(ret = OPENCL_CALL( clReleaseMemObject, &params ))) d3d11_mem_released( memobj );
++    if (!(ret = OPENCL_CALL( clReleaseMemObject, &params )))
++    {
++        subbuf_mem_released( memobj );
++        d3d11_mem_released( memobj );
++    }
+     return ret;
+ }
+ 
+@@ -838,6 +1468,7 @@
+ 
+     TRACE( "(%p, %u, %Iu, %p, %p)\n", memobj, name, size, value, ret_size );
+ 
++    if (subbuf_get_mem_info( memobj, name, size, value, ret_size, &ret )) return ret;
+     if (d3d11_get_mem_info( memobj, name, size, value, ret_size, &ret )) return ret;
+     return OPENCL_CALL( clGetMemObjectInfo, &params );
+ }
+@@ -850,6 +1481,7 @@
+ 
+     TRACE( "(%p, %u, %Iu, %p, %p)\n", image, name, size, value, ret_size );
+ 
++    if (subbuf_get_mem_info( image, name, size, value, ret_size, &ret )) return ret;
+     if (d3d11_get_mem_info( image, name, size, value, ret_size, &ret )) return ret;
+     return OPENCL_CALL( clGetImageInfo, &params );
+ }

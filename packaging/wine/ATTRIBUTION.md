@@ -19,7 +19,8 @@ NeoDesk's 100% clean-room `mspatcha.dll` PA19 PE32 + >32 MiB delta engine.
 | `dxvk-nvapi` | [jp7677/dxvk-nvapi](https://github.com/jp7677/dxvk-nvapi) | MIT | NVIDIA NVAPI / NVOFAPI translation |
 | `nvcuda` / `nvenc` / `wine-nvoptix` | [SveSop](https://github.com/SveSop) | LGPL-2.1 / MIT | NVIDIA CUDA, NVENC/NVDEC, and OptiX bridges |
 | `Selawik 1.01` | Microsoft Selawik | SIL OFL 1.1 | Metric-compatible Segoe UI replacement |
-| NeoDesk OS Patches (`06`–`16`) | [RandyNorthrup/neodesk](https://github.com/RandyNorthrup/neodesk) | LGPL-2.1-or-later | Clean-room `mspatcha` PA19 PE32 + >32 MiB engine (`16`), `winhttp` `gzip_fill_buffer` heap fix (`14`), AGS `taskschd`/`advapi32`/`wow64` (`09`/`10`/`12`), `mshtml` `file://` script & `X-UA-Compatible` (`06`/`13`), XWayland WebView2 focus/flush/clipping (`07`/`08`) |
+| `EmojiOneColor.otf` | [adobe-fonts/emojione-color](https://github.com/adobe-fonts/emojione-color) | CC-BY 4.0 / MIT | Scalable OpenType-SVG color emoji font (satisfies Adobe CoolType script `0x21`) |
+| NeoDesk OS Patches (`06`–`20`) | [RandyNorthrup/neodesk](https://github.com/RandyNorthrup/neodesk) | LGPL-2.1-or-later | Clean-room `mspatcha` PA19 PE32 + >32 MiB engine (`16`), `winhttp` `gzip_fill_buffer` heap fix (`14`), AGS `taskschd`/`advapi32`/`wow64` (`09`/`10`/`12`), `mshtml` `file://` script & `X-UA-Compatible` (`06`/`13`), XWayland WebView2 focus/flush/clipping (`07`/`08`), Mesa Rusticl Intel OpenCL + sub-buffer image sync + serialized builds (`17`/`18`/`19`), and Wayland `wp_viewport` `out_of_buffer` overlay/swapchain fixes (`20`) |
 
 ## Clean-Room Policy (`mspatcha.dll`)
 
