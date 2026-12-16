@@ -14,7 +14,7 @@ concurrency:
 
 env:
   PYGOBJECT_STUB_CONFIG: Gtk4,Gdk4
-  CONTAINER_IMAGE: archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+  CONTAINER_IMAGE: mirror.gcr.io/library/archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
   # Everything the gates and the tests use, installed in every container job (one list: a test that needs a program
   # finds it whichever shard it lands in). Beyond the build and the gates' tools: Sway and grim (the headless test
   # compositor and its screenshots), wtype, D-Bus, gnome-keyring and libsecret (the password agent), PipeWire and
