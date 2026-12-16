@@ -11,7 +11,7 @@
 pkgname=wine-neodesk
 _neutron_ver=11.10-256
 pkgver=11.10.256
-pkgrel=2
+pkgrel=3
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -175,7 +175,8 @@ PY
 		17-opencl-rusticl-intel.patch \
 		18-opencl-rusticl-subbuf-image.patch \
 		19-opencl-rusticl-serialize-build.patch \
-		20-winewayland-viewport-out-of-buffer.patch; do
+		20-winewayland-viewport-out-of-buffer.patch \
+		21-winewayland-wow64-reader-thread.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

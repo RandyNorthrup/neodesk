@@ -451,7 +451,7 @@ pub fn detect_repo_config() -> RepoConfig {
 /// Return true if a kernel upgrade was installed since boot (running kernel module tree is gone).
 #[must_use]
 pub fn detect_reboot_required() -> (bool, String) {
-    let running = fs::read_to_string("/proc/sys/kernel/osrelease").map(|s| s.trim().to_owned()).unwrap_or_default();
+    let running = fs::read_to_string("/proc/sys/kernel/osrelease").map_or_default(|s| s.trim().to_owned());
     if running.is_empty() {
         return (false, String::new());
     }

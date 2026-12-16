@@ -312,17 +312,19 @@ fn wire_settings_responsive(
     sheet: &gtk::Box,
     sidebar: &gtk::Box,
     compact_bar: &gtk::Box,
+    page_header: &gtk::Box,
     close: &gtk::Button,
     settings: &Settings,
 ) {
     let sheet_ref = sheet.clone();
     let sidebar_ref = sidebar.clone();
     let compact_ref = compact_bar.clone();
+    let page_header_ref = page_header.clone();
     let close_ref = close.clone();
     let weak = Rc::downgrade(&settings.inner);
     surface.connect_viewport_resize(move |w, h| {
         let (sw, sh) = neodesk_core::responsive::overlay_sheet_size(w, h, WIDTH_PX, HEIGHT_PX, 320, 320);
-        let compact = sw < 720;
+        let compact = sw < 720 || sh < 480;
         sheet_ref.set_size_request(sw, sh);
         if let Some(inner) = weak.upgrade() {
             inner.compact.set(compact);
@@ -335,6 +337,7 @@ fn wire_settings_responsive(
             sheet_ref.set_spacing(10);
             sheet_ref.add_css_class("settings-compact");
             sidebar_ref.set_visible(false);
+            page_header_ref.set_visible(false);
             close_ref.set_visible(false);
             compact_ref.set_visible(true);
         } else {
@@ -343,6 +346,7 @@ fn wire_settings_responsive(
             sheet_ref.remove_css_class("settings-compact");
             sidebar_ref.set_width_request(SIDEBAR_PX);
             sidebar_ref.set_visible(true);
+            page_header_ref.set_visible(true);
             close_ref.set_visible(true);
             compact_ref.set_visible(false);
         }
@@ -533,7 +537,7 @@ impl Settings {
                 _css: css,
             }),
         };
-        wire_settings_responsive(&surface, &sheet, &sidebar, &compact_bar, &close, &settings);
+        wire_settings_responsive(&surface, &sheet, &sidebar, &compact_bar, &page_header, &close, &settings);
         settings.wire_chrome(&close, &compact_close, &compact_dropdown);
         settings
     }

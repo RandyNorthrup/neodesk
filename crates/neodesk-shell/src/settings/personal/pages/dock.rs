@@ -177,8 +177,7 @@ impl DockPage {
                 .find(|m| m.primary)
                 .or_else(|| mons.iter().find(|m| m.name.starts_with("eDP")))
                 .or_else(|| mons.first())
-                .map(|m| vec![m.name.clone()])
-                .unwrap_or_default();
+                .map_or_default(|m| vec![m.name.clone()]);
             self.desktop.set_config("dock", "monitor", &ConfigValue::Str(String::new()))?;
             self.desktop.set_config("dock", "monitors", &ConfigValue::List(primary))
         }

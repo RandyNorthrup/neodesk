@@ -230,6 +230,9 @@ impl Page {
                 Widget::Choice { menu, .. } => {
                     menu.set_hexpand(compact);
                 }
+                Widget::Arrangement { view } => {
+                    view.set_compact(compact);
+                }
                 _ => {}
             }
         }
@@ -661,6 +664,7 @@ impl Page {
                     Rc::new(move |name, x, y| page_move.set(id, Input::Move(name, x, y))),
                     Rc::new(move |name| page_select.set(id, Input::Select(name))),
                 );
+                view.set_compact(self.inner.compact.get());
                 (view.area().clone().upcast(), Widget::Arrangement { view })
             }
             Kind::Gallery => {

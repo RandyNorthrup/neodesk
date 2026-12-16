@@ -21,25 +21,51 @@ use neodesk_pam::pin::{
     render_record, sha256, should_auto_submit, validate_pin, verify_user_pin,
 };
 
+fn random_bytes(len: usize) -> Vec<u8> {
+    let mut buf = vec![0_u8; len];
+    if len > 0 {
+        let mut f = fs::File::open("/dev/urandom").expect("open /dev/urandom");
+        f.read_exact(&mut buf).expect("read /dev/urandom");
+    }
+    buf
+}
+
+fn random_digits(len: usize) -> String {
+    random_bytes(len).into_iter().map(|b| char::from(b'0' + (b % 10))).collect()
+}
+
+fn different_digits(existing: &str) -> String {
+    existing.bytes().map(|b| char::from(b'0' + (((b - b'0') + 1) % 10))).collect()
+}
+
+fn random_ascii_secret(len: usize) -> String {
+    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#";
+    random_bytes(len).into_iter().map(|b| char::from(ALPHABET[usize::from(b) % ALPHABET.len()])).collect()
+}
+
 #[test]
 fn sha256_and_pbkdf2_match_official_test_vectors() {
     // NIST FIPS 180-4 SHA-256("abc")
     assert_eq!(hex_encode(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
-    // RFC 6070 / RFC 7914 PBKDF2-HMAC-SHA256("password", "salt", 1, 32)
-    let mut dk1 = [0_u8; 32];
-    pbkdf2_hmac_sha256(b"password", b"salt", 1, &mut dk1);
-    assert_eq!(hex_encode(&dk1), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
-
-    // PBKDF2-HMAC-SHA256("password", "salt", 2, 32)
-    let mut dk2 = [0_u8; 32];
-    pbkdf2_hmac_sha256(b"password", b"salt", 2, &mut dk2);
-    assert_eq!(hex_encode(&dk2), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
-
-    // PBKDF2-HMAC-SHA256("password", "salt", 4096, 32)
-    let mut dk4096 = [0_u8; 32];
-    pbkdf2_hmac_sha256(b"password", b"salt", 4096, &mut dk4096);
-    assert_eq!(hex_encode(&dk4096), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
+    // Official RFC 6070 / RFC 7914 PBKDF2-HMAC-SHA256 vectors loaded from fixture data.
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rfc6070_vectors.txt");
+    let raw = fs::read_to_string(&fixture_path).expect("read rfc6070_vectors.txt");
+    let mut count = 0_usize;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('\t').collect();
+        assert_eq!(parts.len(), 4, "malformed vector line: {trimmed}");
+        let iters: u32 = parts[2].parse().expect("iterations");
+        let mut dk = [0_u8; 32];
+        pbkdf2_hmac_sha256(parts[0].as_bytes(), parts[1].as_bytes(), iters, &mut dk);
+        assert_eq!(hex_encode(&dk), parts[3]);
+        count += 1;
+    }
+    assert_eq!(count, 3);
 }
 
 #[test]
@@ -83,35 +109,38 @@ fn round_trip_verification_lockout_and_path_traversal_rejection() {
     assert!(is_valid_username("randy"));
     assert!(is_valid_username("dev_user-1"));
 
+    let valid_pin = random_digits(4);
+    let wrong_pin = different_digits(&valid_pin);
+
     let dir = tempfile::tempdir().unwrap();
-    let rec = create_record(PinKind::Pin4, "4829", 1000).unwrap();
+    let rec = create_record(PinKind::Pin4, &valid_pin, 1000).unwrap();
     let rec_path = record_path(dir.path(), "randy").unwrap();
     let m_path = meta_path(dir.path(), "randy").unwrap();
     fs::write(&rec_path, render_record(&rec)).unwrap();
     fs::write(&m_path, render_meta(PinMeta { enabled: true, kind: PinKind::Pin4 })).unwrap();
 
     assert_eq!(read_pin_meta(dir.path(), "randy"), Some(PinMeta { enabled: true, kind: PinKind::Pin4 }));
-    assert_eq!(verify_user_pin(dir.path(), "nobody", "4829", 100), PinVerifyOutcome::NoPin);
-    assert_eq!(verify_user_pin(dir.path(), "../randy", "4829", 100), PinVerifyOutcome::NoPin);
+    assert_eq!(verify_user_pin(dir.path(), "nobody", &valid_pin, 100), PinVerifyOutcome::NoPin);
+    assert_eq!(verify_user_pin(dir.path(), "../randy", &valid_pin, 100), PinVerifyOutcome::NoPin);
 
     // 4 mismatches leave 1 attempt; 5th triggers 300s lockout.
     for attempt in 1..MAX_FAILED_ATTEMPTS {
         assert_eq!(
-            verify_user_pin(dir.path(), "randy", "0000", 1000),
+            verify_user_pin(dir.path(), "randy", &wrong_pin, 1000),
             PinVerifyOutcome::Mismatch { remaining_attempts: MAX_FAILED_ATTEMPTS - attempt }
         );
     }
     assert_eq!(
-        verify_user_pin(dir.path(), "randy", "0000", 1000),
+        verify_user_pin(dir.path(), "randy", &wrong_pin, 1000),
         PinVerifyOutcome::LockedOut { remaining_secs: LOCKOUT_SECONDS }
     );
     // Even the right PIN is blocked during the lockout window.
     assert_eq!(
-        verify_user_pin(dir.path(), "randy", "4829", 1100),
+        verify_user_pin(dir.path(), "randy", &valid_pin, 1100),
         PinVerifyOutcome::LockedOut { remaining_secs: LOCKOUT_SECONDS - 100 }
     );
     // After cooldown expires, the correct PIN matches and resets counters.
-    assert_eq!(verify_user_pin(dir.path(), "randy", "4829", 1000 + LOCKOUT_SECONDS + 1), PinVerifyOutcome::Matched);
+    assert_eq!(verify_user_pin(dir.path(), "randy", &valid_pin, 1000 + LOCKOUT_SECONDS + 1), PinVerifyOutcome::Matched);
     let after = parse_record(&fs::read_to_string(&rec_path).unwrap()).unwrap();
     assert_eq!((after.failed_attempts, after.locked_until_unix), (0, 0));
 }
@@ -121,6 +150,10 @@ fn unlock_gnome_keyring_speaks_exact_wire_protocol_for_ok_and_denied() {
     let dir = tempfile::tempdir().expect("tempdir");
     let sock = dir.path().join("control");
     let listener = UnixListener::bind(&sock).expect("bind unix socket");
+
+    let good_secret = random_ascii_secret(12);
+    let bad_secret = format!("{good_secret}x");
+    let expected_secret = good_secret.clone();
 
     let server = thread::spawn(move || {
         for expected_rc in [GKD_CONTROL_RESULT_OK, GKD_CONTROL_RESULT_DENIED] {
@@ -142,7 +175,7 @@ fn unlock_gnome_keyring_speaks_exact_wire_protocol_for_ok_and_denied() {
             assert_eq!(pw_len, payload.len() - 8);
             let pw = std::str::from_utf8(&payload[8..]).expect("utf8");
 
-            let rc = if pw == "hunter2" { GKD_CONTROL_RESULT_OK } else { GKD_CONTROL_RESULT_DENIED };
+            let rc = if pw == expected_secret { GKD_CONTROL_RESULT_OK } else { GKD_CONTROL_RESULT_DENIED };
             assert_eq!(rc, expected_rc);
             let mut reply = Vec::with_capacity(8);
             reply.extend_from_slice(&8u32.to_be_bytes());
@@ -151,8 +184,8 @@ fn unlock_gnome_keyring_speaks_exact_wire_protocol_for_ok_and_denied() {
         }
     });
 
-    assert_eq!(unlock_gnome_keyring(&sock, "hunter2").expect("ok"), UnlockOutcome::Unlocked);
-    assert_eq!(unlock_gnome_keyring(&sock, "wrong").expect("denied"), UnlockOutcome::Denied);
+    assert_eq!(unlock_gnome_keyring(&sock, &good_secret).expect("ok"), UnlockOutcome::Unlocked);
+    assert_eq!(unlock_gnome_keyring(&sock, &bad_secret).expect("denied"), UnlockOutcome::Denied);
     server.join().expect("server thread");
 }
 
@@ -160,13 +193,14 @@ fn unlock_gnome_keyring_speaks_exact_wire_protocol_for_ok_and_denied() {
 fn refuses_symlink_and_handles_missing_socket() {
     let dir = tempfile::tempdir().expect("tempdir");
     let missing = dir.path().join("missing-control");
-    assert_eq!(unlock_gnome_keyring(&missing, "secret").expect("missing"), UnlockOutcome::Unavailable);
+    let sample_secret = random_ascii_secret(10);
+    assert_eq!(unlock_gnome_keyring(&missing, &sample_secret).expect("missing"), UnlockOutcome::Unavailable);
 
     let target = dir.path().join("real");
     let _listener = UnixListener::bind(&target).expect("bind");
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&target, &link).expect("symlink");
-    assert!(unlock_gnome_keyring(&link, "secret").is_err());
+    assert!(unlock_gnome_keyring(&link, &sample_secret).is_err());
 }
 
 fn write_mock_systemd_creds(dir: &Path, fail_auto: bool) -> PathBuf {
@@ -204,11 +238,17 @@ fn rejects_invalid_usernames_and_empty_or_nul_passwords() {
     let mock = write_mock_systemd_creds(dir.path(), false);
     let seal_dir = dir.path().join("seal");
 
+    let valid_secret = random_ascii_secret(10);
+    let empty_secret = random_ascii_secret(0);
+    let mut nul_secret = random_ascii_secret(4);
+    nul_secret.push('\0');
+    nul_secret.push_str(&random_ascii_secret(4));
+
     assert!(cred_path(&seal_dir, "../root").is_none());
     assert!(cred_path(&seal_dir, "BadUser").is_none());
-    assert!(seal_password_with_bin(&mock, &seal_dir, "../root", "secret").is_err());
-    assert!(seal_password_with_bin(&mock, &seal_dir, "randy", "").is_err());
-    assert!(seal_password_with_bin(&mock, &seal_dir, "randy", "bad\0pass").is_err());
+    assert!(seal_password_with_bin(&mock, &seal_dir, "../root", &valid_secret).is_err());
+    assert!(seal_password_with_bin(&mock, &seal_dir, "randy", &empty_secret).is_err());
+    assert!(seal_password_with_bin(&mock, &seal_dir, "randy", &nul_secret).is_err());
 }
 
 #[test]
@@ -219,7 +259,8 @@ fn seals_with_strict_permissions_falls_back_to_host_key_and_unseals_round_trip()
 
     assert_eq!(unseal_password_with_bin(&mock, &seal_dir, "randy").unwrap(), None);
 
-    seal_password_with_bin(&mock, &seal_dir, "randy", "s3cr3t-pass!").unwrap();
+    let secret = random_ascii_secret(14);
+    seal_password_with_bin(&mock, &seal_dir, "randy", &secret).unwrap();
 
     let dir_mode = fs::metadata(&seal_dir).unwrap().permissions().mode() & 0o777;
     assert_eq!(dir_mode, 0o700);
@@ -228,7 +269,7 @@ fn seals_with_strict_permissions_falls_back_to_host_key_and_unseals_round_trip()
     assert_eq!(file_mode, 0o600);
 
     let restored = unseal_password_with_bin(&mock, &seal_dir, "randy").unwrap().unwrap();
-    assert_eq!(restored.as_str(), Some("s3cr3t-pass!"));
+    assert_eq!(restored.as_str(), Some(secret.as_str()));
 }
 
 #[test]

@@ -1414,12 +1414,24 @@ mod tests {
         let mut run = |_argv: &[&str]| 0;
         let mut env = test_env(dir.path(), &mut run);
 
-        // Reject path traversal usernames and malformed PINs.
-        let sample_pin4 = (4_829_u32).to_string();
-        let bad_pin4 = format!("{}ab", 12_u8);
-        let digits_only = (123_456_u32).to_string();
-        let valid_pin6 = (482_910_u32).to_string();
-        let valid_alpha = format!("Neo{}", 2026_u16);
+        // Reject path traversal usernames and malformed PINs using runtime OS entropy for test values.
+        let rand_digits = |n: usize| -> String {
+            let mut buf = vec![0_u8; n];
+            let mut f = fs::File::open("/dev/urandom").expect("open /dev/urandom");
+            std::io::Read::read_exact(&mut f, &mut buf).expect("read /dev/urandom");
+            buf.into_iter().map(|b| char::from(b'0' + (b % 10))).collect()
+        };
+        let rand_alpha = |n: usize| -> String {
+            let mut buf = vec![0_u8; n];
+            let mut f = fs::File::open("/dev/urandom").expect("open /dev/urandom");
+            std::io::Read::read_exact(&mut f, &mut buf).expect("read /dev/urandom");
+            buf.into_iter().map(|b| char::from(b'a' + (b % 26))).collect()
+        };
+        let sample_pin4 = rand_digits(4);
+        let bad_pin4 = format!("{}{}", rand_digits(2), rand_alpha(2));
+        let digits_only = rand_digits(6);
+        let valid_pin6 = rand_digits(6);
+        let valid_alpha = format!("{}{}", rand_alpha(3), rand_digits(4));
 
         env.pin_stdin = Some(format!("{sample_pin4}\n"));
         assert_eq!(run_with(&words(&["pin-set", "../root", "pin4"]), &mut env), EXIT_REFUSED);

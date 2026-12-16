@@ -634,8 +634,7 @@ fn check_network() -> DiagCheck {
         .args(["-t", "-f", "STATE", "general"])
         .output()
         .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        .unwrap_or_default();
+        .map_or_default(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     if state.starts_with("connected") {
         DiagCheck {
             id: "network",

@@ -314,8 +314,7 @@ impl DisplayPage {
             .iter()
             .find(|m| m.name == selected_name)
             .or_else(|| monitors.first())
-            .map(|m| m.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|m| m.name.clone());
         Ok(monitors
             .into_iter()
             .filter(|m| m.enabled)

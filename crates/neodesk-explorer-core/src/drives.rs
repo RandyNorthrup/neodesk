@@ -698,12 +698,10 @@ pub fn list_target_disks(home: &Path) -> Vec<TargetDisk> {
             continue;
         }
         let removable = std::fs::read_to_string(sys_dir.join("removable")).is_ok_and(|s| s.trim() == "1");
-        let vendor = std::fs::read_to_string(sys_dir.join("device/vendor"))
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .unwrap_or_default();
+        let vendor =
+            std::fs::read_to_string(sys_dir.join("device/vendor")).ok().map_or_default(|s| s.trim().to_owned());
         let model_raw =
-            std::fs::read_to_string(sys_dir.join("device/model")).ok().map(|s| s.trim().to_owned()).unwrap_or_default();
+            std::fs::read_to_string(sys_dir.join("device/model")).ok().map_or_default(|s| s.trim().to_owned());
         let combined =
             [vendor.as_str(), model_raw.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
         let model = if !combined.is_empty() {

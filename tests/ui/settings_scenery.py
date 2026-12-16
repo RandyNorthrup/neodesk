@@ -164,8 +164,13 @@ TIMESYNCD = "[Time]\n"
 USERS_DB_TEXT = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice,,,:/home/alice:/bin/bash\n"
 GROUP = "wheel:x:998:alice\nusers:x:984:alice\n"
 LIGHTS = {"backlight/acpi_video0": (60, 100), "leds/apple::kbd_backlight": (128, 255)}  # (brightness, maximum)
-# Drop-in folders: where the machine has one, an empty one is shown in its place.
-DROP_INS = ("/etc/systemd/logind.conf.d", "/etc/UPower/UPower.conf.d", "/etc/systemd/timesyncd.conf.d")
+# Drop-in and installed data folders: where the machine has one, an empty one is shown in its place.
+DROP_INS = (
+    "/etc/systemd/logind.conf.d",
+    "/etc/UPower/UPower.conf.d",
+    "/etc/systemd/timesyncd.conf.d",
+    "/usr/share/backgrounds/neodesk",
+)
 LOCALE = "en_US.UTF-8"  # the owner's: a 12-hour clock
 # Settings lists the generated locales with `localectl list-locales`, which refuses to run where systemd is not process
 # 1 (a CI container): the scenery's own says the one locale generated, as the owner's machine has it.

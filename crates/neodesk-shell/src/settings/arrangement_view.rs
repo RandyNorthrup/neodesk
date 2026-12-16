@@ -10,6 +10,8 @@ use super::arrangement::{self, Fit, fit_in};
 use super::controls::Screen;
 
 const CANVAS_HEIGHT_PX: i32 = 236;
+const COMPACT_CANVAS_WIDTH_PX: i32 = 240;
+const COMPACT_CANVAS_HEIGHT_PX: i32 = 120;
 const CLICK_THRESHOLD_PX: f64 = 6.0;
 const CORNER_R: f64 = 10.0;
 
@@ -144,6 +146,17 @@ impl ArrangementView {
     pub fn refresh(&self, screens: Vec<Screen>) {
         self.state.borrow_mut().screens = screens;
         self.area.queue_draw();
+    }
+
+    /// Shrink requested canvas size on compact portrait / 2× `HiDPI` sheets while keeping desktop sheets exact.
+    pub fn set_compact(&self, compact: bool) {
+        if compact {
+            self.area.set_content_width(COMPACT_CANVAS_WIDTH_PX);
+            self.area.set_content_height(COMPACT_CANVAS_HEIGHT_PX);
+        } else {
+            self.area.set_content_width(480);
+            self.area.set_content_height(CANVAS_HEIGHT_PX);
+        }
     }
 }
 

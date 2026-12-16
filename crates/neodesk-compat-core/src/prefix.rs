@@ -443,6 +443,9 @@ pub fn build_launch_env_with_system(
     }
     if manifest.driver == GraphicsDriver::Wayland {
         env.insert("DISPLAY".to_owned(), String::new());
+        // Defense-in-depth for pure-WoW64 32-bit processes/installers: Neutron's a16-rdrnolk
+        // SKIP_LOADER_INIT reader thread skips Wow64LdrpInitialize on 32-bit winewayland.drv.
+        env.insert("NEUTRON_WAYLAND_READER_NOLOCK".to_owned(), "0".to_owned());
         if manifest.engine == WindowsEngine::GeProton {
             env.insert("PROTON_ENABLE_WAYLAND".to_owned(), "1".to_owned());
         }

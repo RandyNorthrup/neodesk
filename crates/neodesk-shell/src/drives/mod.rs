@@ -322,7 +322,7 @@ impl DriveManager {
                 continue;
             }
             let dev_path = mount.volume().and_then(|v| v.identifier(UNIX_DEVICE)).map(|s| PathBuf::from(s.as_str()));
-            let props = dev_path.as_deref().map(udev_props).unwrap_or_default();
+            let props = dev_path.as_deref().map_or_default(udev_props);
             let hint_ignore = props.get("UDISKS_IGNORE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             let table_entry = table.iter().rev().find(|m| m.point == mp);
             let fstype = table_entry.map(|m| m.fstype.clone()).or_else(|| props.get("ID_FS_TYPE").cloned());
@@ -371,7 +371,7 @@ impl DriveManager {
                 continue;
             }
             let dev_path = dev_path_from_numbers(entry.device);
-            let props = dev_path.as_deref().map(udev_props).unwrap_or_default();
+            let props = dev_path.as_deref().map_or_default(udev_props);
             let hint_ignore = props.get("UDISKS_IGNORE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             let label = props
                 .get("ID_FS_LABEL")
@@ -634,7 +634,7 @@ fn import_media_async(mount_point: PathBuf, home: PathBuf, label: String, notifi
                     }
                     continue;
                 }
-                let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+                let ext = path.extension().and_then(|e| e.to_str()).map_or_default(str::to_ascii_lowercase);
                 let target_dir = match ext.as_str() {
                     "jpg" | "jpeg" | "png" | "heic" | "heif" | "webp" | "raw" | "cr2" | "cr3" | "nef" | "arw"
                     | "dng" => {
