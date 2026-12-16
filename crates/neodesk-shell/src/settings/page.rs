@@ -119,6 +119,7 @@ struct Inner {
     prepared: Cell<bool>,
     shown: Cell<bool>,
     compact: Cell<bool>,
+    has_pinned: Cell<bool>,
 }
 
 /// One page's widgets; [`Page::refresh`] asks for every value again.
@@ -178,6 +179,7 @@ impl Page {
                 prepared: Cell::new(false),
                 shown: Cell::new(false),
                 compact: Cell::new(false),
+                has_pinned: Cell::new(false),
             }),
         };
         page.inner.expected.borrow_mut().push_back(None); // the build's first refresh
@@ -270,20 +272,15 @@ impl Page {
             a11y::name(&expander, &format!("Advanced {} settings", view.title), None);
             body.append(&expander);
         }
-        self.sync_pinned_visibility(has_pinned);
+        self.inner.has_pinned.set(has_pinned);
+        self.sync_pinned_visibility();
     }
 
-    fn sync_pinned_visibility(&self, force_visible: bool) {
-        let mut any_visible = force_visible || self.inner.message.is_visible();
-        let mut child = self.inner.pinned.first_child();
-        while let Some(c) = child {
-            if c.is_visible() {
-                any_visible = true;
-                break;
-            }
-            child = c.next_sibling();
-        }
-        self.inner.pinned.set_visible(any_visible);
+    fn sync_pinned_visibility(&self) {
+        // Use our own state instead of GTK `is_visible()` on children, because `gtk_widget_is_visible()`
+        // returns false whenever an ancestor (`pinned`) is currently hidden, which hid status messages forever.
+        let visible = self.inner.has_pinned.get() || !self.inner.message.label().is_empty();
+        self.inner.pinned.set_visible(visible);
     }
 
     fn editing(&self) -> Vec<ControlId> {
@@ -346,7 +343,7 @@ impl Page {
         let text = text.unwrap_or_default();
         self.inner.message.set_label(text);
         self.inner.message.set_visible(!text.is_empty());
-        self.sync_pinned_visibility(false);
+        self.sync_pinned_visibility();
     }
 
     /// Apply what the controls read (after showing or hiding `message`); the first problem is shown.

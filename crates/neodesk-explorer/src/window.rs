@@ -1218,11 +1218,16 @@ impl Window {
                 self.window.remove_css_class(Palette::Dark.class());
                 self.window.remove_css_class(Palette::Light.class());
                 self.window.add_css_class(palette.class());
-                if let Some(sidebar) = self.sidebar.borrow().as_ref() {
+                if let (Some(me), Some(sidebar)) = (self.me(), self.sidebar.borrow().as_ref()) {
                     sidebar.show_empty_picture();
+                    sidebar.rebuild(&self.services);
+                    for open in self.tabs.borrow().iter() {
+                        open.home.rebuild(&self.services, &me);
+                    }
                 }
-                // the items' drawings are the other palette's theme's files (`icons::largest`): made again
+                // the items' and tabs' drawings are the other palette's theme's files (`icons::largest`): made again
                 for open in self.tabs.borrow().iter() {
+                    open.button.icon.set_from_gicon(&icons::largest(&self.place_icon(&open.tab.place())));
                     open.tab.resized();
                 }
             }

@@ -375,7 +375,11 @@ def test_a_volume_not_mounted_on_the_systems_disk_has_no_cleanup_and_a_fixed_nam
     fstab = tmp_path / "fstab"
     fstab.write_text(f"{root_device()} {MEDIA / NOT_MOUNTED} ext4 noauto,user 0 0\n", encoding="utf-8")
     with running(tmp_path, extra_env={"LIBMOUNT_FSTAB": str(fstab)}) as explorer:
-        assert sidebar_menu(explorer, NOT_MOUNTED) == [PROPERTIES], "only Properties"
+        assert sidebar_menu(explorer, NOT_MOUNTED) == [
+            PROPERTIES,
+            "Create Drive Image…",
+            "Clone Drive to Another Disk…",
+        ], "only Properties and disk imaging"
         assert explorer.act(PROPERTIES, "menu item")
         assert explorer.wait(lambda: PROPERTIES in explorer.titles()), explorer.titles()
         assert explorer.wait(lambda: explorer.has("Type: Unmounted Drive", "label")), "the drive's own page"

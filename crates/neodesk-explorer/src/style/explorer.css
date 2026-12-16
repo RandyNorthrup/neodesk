@@ -171,7 +171,8 @@ window.explorer dropdown arrow {
 /* ── Title bar and tabs (TabBar.xaml, WinUI TabView) ───────────────────────────────────────────────────────────── */
 .explorer-titlebar {
   background: var(--tabbar-strip-background);
-  padding: var(--tabbar-strip-margin);
+  /* Compact top gap above tabs (owner: avoid the large 10 px gap above tabs from Files' XAML). */
+  padding: 3px 0 0 0;
 }
 
 /* XAML counts borders and padding inside an element's height; GTK adds them outside min-height. So each element

@@ -214,6 +214,8 @@ def test_the_resting_orb_draws_at_its_low_rate_awake_at_the_displays_and_not_at_
 def tile_sizes(shell: Shell) -> dict[str, tuple[float, float, float]]:
     """Every showing tile's centre and width, from one reading of the tree."""
     tree = shell.tree()
+    if not any(n["role"] == "frame" and n["name"] == "Dock" for n in tree):
+        return {}
     found = {}
     for name in TILES:
         tile = placed(tree, name)
@@ -304,8 +306,17 @@ def test_the_tile_size_and_magnification_set_in_settings_reach_the_running_dock(
 
         large = opened_at(72)
         shell.pointer(*large["Test Browser"][:2])
-        assert wait_for(lambda: tile_sizes(shell)["Test Browser"][2] > 72 * 1.9), "the whole tile grows by 2"
-        grown = tile_sizes(shell)
+        assert wait_for(lambda: (t := tile_sizes(shell).get("Test Browser")) is not None and t[2] > 72 * 1.9), (
+            "the whole tile grows by 2"
+        )
+        grown: dict[str, tuple[float, float, float]] = {}
+
+        def all_grown() -> bool:
+            grown.clear()
+            grown.update(tile_sizes(shell))
+            return len(grown) == len(TILES) and grown["Test Browser"][2] > 72 * 1.9
+
+        assert wait_for(all_grown)
         assert 72 < grown["All applications"][2] < 72 * 1.9, f"its neighbour less: {grown}"
         assert grown["Calculator"][2] < grown["All applications"][2], f"the next one less again: {grown}"
         shell.pointer(large["Test Browser"][0], SCREEN[1] - 10)

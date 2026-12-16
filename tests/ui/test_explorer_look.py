@@ -334,7 +334,7 @@ def tab_bar(c: Check) -> None:
     title = s.label(tab)
     c.px("tab height", tab.h, "tab-min-height")
     c.size("tab width (WinUI TabViewItemMaxWidth)", tab.w, TAB_WIDTH)
-    c.size("tab strip margin", tab.y - bar.y, c.spec.sides("tabbar-strip-margin")[0])
+    c.size("tab strip margin (compact NeoDesk titlebar)", tab.y - bar.y, 3)
     c.size("tab padding left", icon.x - content.x, c.spec.sides("tab-padding-selected")[3])
     c.size("tab padding right", content.right - close.right, c.spec.sides("tab-padding-selected")[1])
     c.px("tab icon width", icon.w, "tab-icon-width")

@@ -29,7 +29,9 @@ def test_the_entry_is_file_explorer_and_opens_folders() -> None:
     found = entry()
     assert found["Name"] == "File Explorer"
     assert found["Exec"] == "neodesk explorer %U"
-    assert found["MimeType"] == "inode/directory;"
+    mimes = [m for m in found["MimeType"].split(";") if m]
+    assert "inode/directory" in mimes
+    assert "application/x-cd-image" in mimes
     assert "FileManager" in found["Categories"].split(";")
     assert found["StartupWMClass"] == "org.neodesk.FileExplorer"
 

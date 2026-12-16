@@ -488,6 +488,25 @@ impl Settings {
             .build();
         content_pane.append(&stack);
         sheet.append(&content_pane);
+        // Tab / Shift+Tab from the sidebar list jump directly into the active page (or Search) without
+        // stepping row-by-row through other sidebar pages (Up/Down/Home/End switch pages instead).
+        let sidebar_keys = gtk::EventControllerKey::new();
+        sidebar_keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let content_for_tab = content_pane.clone();
+        let search_for_tab = search.clone();
+        sidebar_keys.connect_key_pressed(move |_, key, _, state| {
+            let shift = state.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            if key == gtk::gdk::Key::ISO_Left_Tab || (key == gtk::gdk::Key::Tab && shift) {
+                search_for_tab.grab_focus();
+                return glib::Propagation::Stop;
+            }
+            if key == gtk::gdk::Key::Tab {
+                content_for_tab.child_focus(gtk::DirectionType::TabForward);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        list.add_controller(sidebar_keys);
         surface.set_child(&sheet);
         let settings = Self {
             inner: Rc::new(Inner {

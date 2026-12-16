@@ -21,9 +21,12 @@ use std::time::Duration;
 /// Root-only PAM service strictly checking `/etc/shadow` via `pam_unix.so` (never PIN or Touch ID).
 pub const PASSWD_CHECK_SERVICE: &str = "neodesk-passwd-check";
 
-const GKD_CONTROL_OP_UNLOCK: u32 = 1;
-const GKD_CONTROL_RESULT_OK: u32 = 0;
-const GKD_CONTROL_RESULT_DENIED: u32 = 1;
+#[doc(hidden)]
+pub const GKD_CONTROL_OP_UNLOCK: u32 = 1;
+#[doc(hidden)]
+pub const GKD_CONTROL_RESULT_OK: u32 = 0;
+#[doc(hidden)]
+pub const GKD_CONTROL_RESULT_DENIED: u32 = 1;
 const MAX_PASSWORD_BYTES: usize = 4096;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(3);
@@ -151,65 +154,4 @@ pub fn unlock_session_keyrings(runtime_dir: &Path, password: &str) -> Result<Unl
     let outcome = unlock_gnome_keyring(&gnome_keyring_control_path(runtime_dir), password)?;
     let _ = unlock_kwallet(runtime_dir, password);
     Ok(outcome)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::os::unix::net::UnixListener;
-    use std::thread;
-
-    use super::*;
-
-    #[test]
-    fn unlock_gnome_keyring_speaks_exact_wire_protocol_for_ok_and_denied() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let sock = dir.path().join("control");
-        let listener = UnixListener::bind(&sock).expect("bind unix socket");
-
-        let server = thread::spawn(move || {
-            for expected_rc in [GKD_CONTROL_RESULT_OK, GKD_CONTROL_RESULT_DENIED] {
-                let (mut conn, _) = listener.accept().expect("accept");
-                let mut cred_byte = [0xFFu8; 1];
-                conn.read_exact(&mut cred_byte).expect("cred byte");
-                assert_eq!(cred_byte[0], 0);
-
-                let mut len_buf = [0u8; 4];
-                conn.read_exact(&mut len_buf).expect("len");
-                let total_len = usize::try_from(u32::from_be_bytes(len_buf)).expect("usize");
-                let mut payload = vec![0u8; total_len - 4];
-                conn.read_exact(&mut payload).expect("payload");
-
-                let op = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
-                let pw_len = usize::try_from(u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]))
-                    .expect("pw_len");
-                assert_eq!(op, GKD_CONTROL_OP_UNLOCK);
-                assert_eq!(pw_len, payload.len() - 8);
-                let pw = std::str::from_utf8(&payload[8..]).expect("utf8");
-
-                let rc = if pw == "hunter2" { GKD_CONTROL_RESULT_OK } else { GKD_CONTROL_RESULT_DENIED };
-                assert_eq!(rc, expected_rc);
-                let mut reply = Vec::with_capacity(8);
-                reply.extend_from_slice(&8u32.to_be_bytes());
-                reply.extend_from_slice(&rc.to_be_bytes());
-                conn.write_all(&reply).expect("reply");
-            }
-        });
-
-        assert_eq!(unlock_gnome_keyring(&sock, "hunter2").expect("ok"), UnlockOutcome::Unlocked);
-        assert_eq!(unlock_gnome_keyring(&sock, "wrong").expect("denied"), UnlockOutcome::Denied);
-        server.join().expect("server thread");
-    }
-
-    #[test]
-    fn refuses_symlink_and_handles_missing_socket() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let missing = dir.path().join("missing-control");
-        assert_eq!(unlock_gnome_keyring(&missing, "secret").expect("missing"), UnlockOutcome::Unavailable);
-
-        let target = dir.path().join("real");
-        let _listener = UnixListener::bind(&target).expect("bind");
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&target, &link).expect("symlink");
-        assert!(unlock_gnome_keyring(&link, "secret").is_err());
-    }
 }

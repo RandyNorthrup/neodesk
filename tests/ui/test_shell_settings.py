@@ -222,9 +222,9 @@ def changes(run: Session) -> None:
     ):
         open_page(shell, page, switch)
         toggle(shell, switch)
-    close(shell)  # opened afresh, the keyboard starts on the sidebar's first row
-    open_page(shell, "wallpaper", "Colour")
-    type_into(shell, "Colour", "#102030")
+    close(shell)  # opened afresh, the keyboard starts on the sidebar's selected row
+    open_page(shell, "wallpaper", "Backdrop colour")
+    type_into(shell, "Backdrop colour", "#102030")
     open_page(shell, "about", "Device name")  # the keyboard goes to About's row, the sidebar's last
     type_into(shell, "Device name", "Study Laptop", forward=True)
 
@@ -289,7 +289,10 @@ def test_the_agents_register_as_the_references_and_a_page_opened_at_once_shows_n
         assert network == [], "no password agent registered with a NetworkManager that is not root's"
         labels = [n["name"] for n in shell.tree() if n["showing"] and n["role"] == "label"]
         heading = labels.index("Installed apps", labels.index("About") + 1)  # the page's, after the sidebar's rows
-        assert labels[heading + 1] == "APPS", f"the page starts with its first section: {labels[heading + 1]!r}"
+        # Header shows the page title, its category pill ("Apps & Gaming"), then the pinned Search apps bar.
+        assert labels[heading + 2] == "Search apps", (
+            f"the page starts with its pinned search bar: {labels[heading + 1 : heading + 3]!r}"
+        )
 
 
 def started_steps(output: str) -> tuple[float, dict[str, float]]:
@@ -345,7 +348,9 @@ def test_opening_switching_and_closing(implementation: str, tmp_path: Path) -> N
         assert node(shell, "Search & privacy", ("label",)) is not None, "opens on the requested page"
         assert shell.request("settings", page="privacy") == {"open": False}, "the same page again closes it"
         assert wait_for(lambda: node(shell, "Close Settings") is None)
-        with pytest.raises(ipc.RemoteError, match=r"^settings: no Settings page 'nope' \(pages: appearance, dock,"):
+        with pytest.raises(
+            ipc.RemoteError, match=r"^settings: no Settings page 'nope' \(pages: appearance, wallpaper, dock,"
+        ):
             shell.request("settings", page="nope")
         time.sleep(SETTLE_S)
         assert node(shell, "Close Settings") is None, "an unknown page opens nothing"
@@ -362,9 +367,9 @@ def test_opening_switching_and_closing(implementation: str, tmp_path: Path) -> N
 def test_a_refused_value_is_explained_and_not_saved(implementation: str, tmp_path: Path) -> None:
     with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
         shell = run.shell
-        open_page(shell, "wallpaper", "Colour")
+        open_page(shell, "wallpaper", "Backdrop colour")
         before = (run.home / WRITTEN[0]).read_text(encoding="utf-8")
-        type_into(shell, "Colour", "teal")
+        type_into(shell, "Backdrop colour", "teal")
         assert wait_for(lambda: node(shell, "teal is not a colour like #0d0809", ("label",)) is not None)
         assert (run.home / WRITTEN[0]).read_text(encoding="utf-8") == before, "nothing was saved"
 
@@ -441,8 +446,8 @@ def test_the_keyboard_follows_to_the_page_shown(implementation: str, tmp_path: P
     """The keyboard stayed in a page that went away, and typing changed a field no one could see (fixed in both)."""
     with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
         shell = run.shell
-        open_page(shell, "wallpaper", "Colour")
-        tab_to(shell, "Colour", TEXT_ROLES)
+        open_page(shell, "wallpaper", "Backdrop colour")
+        tab_to(shell, "Backdrop colour", TEXT_ROLES)
         open_page(shell, "about", "Device name")
 
         def focused() -> list[tuple[object, object]]:
@@ -488,9 +493,9 @@ def test_brightness_shows_only_for_the_screen_it_lights(tmp_path: Path) -> None:
 
         assert wait_for(brightness), "the built-in screen is chosen first"
         choose(shell, BUILT_IN, "Down")  # a menu names itself after its choice
-        assert wait_for(lambda: node(shell, "1920 x 1080", MENU) is not None), "the Acer is chosen"
+        assert wait_for(lambda: node(shell, "1920 \u00d7 1080", MENU) is not None), "the Acer is chosen"
         time.sleep(SETTLE_S)
         assert not brightness(), "no Brightness row for the Acer"
         choose(shell, ACER, "Up")
-        assert wait_for(lambda: node(shell, "2560 x 1600", MENU) is not None), "the built-in screen again"
+        assert wait_for(lambda: node(shell, "2560 \u00d7 1600", MENU) is not None), "the built-in screen again"
         assert wait_for(brightness), "its Brightness row is back"

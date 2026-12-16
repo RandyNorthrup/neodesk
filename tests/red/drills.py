@@ -1884,10 +1884,12 @@ DRILLS = [
         "explorer-no-eject-on-a-fixed-disk",
         "DRV-01: Eject only on a removable drive (DriveItem.IsRemovable)",
         "crates/neodesk-explorer/src/window.rs",
-        "                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing\n"
-        "                if drive.kind == DriveKind::Removable && drive.can_eject {",
-        "                // DriveItem: ShowEjectDevice = IsRemovable (DRV-01): a fixed disk's Eject would do nothing\n"
-        "                if drive.can_eject || drive.kind == DriveKind::Fixed {",
+        "                let is_loop = drive.device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);\n"
+        "                if (drive.kind == DriveKind::Removable || is_loop) && drive.can_eject {\n"
+        '                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));',
+        "                let is_loop = drive.device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);\n"
+        "                if drive.can_eject || drive.kind == DriveKind::Fixed || is_loop {\n"
+        '                    menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));',
         _pytest("tests/ui/test_explorer_commands.py", "-k", "sidebar_menus"),
         r"a fixed disk's Eject would do nothing",
     ),
@@ -1938,9 +1940,9 @@ DRILLS = [
     ),
     Drill(
         "explorer-home-cards-fill",
-        "Home: Quick access cards stretch, six to a line (ItemsStretch=Fill)",
+        "Home: Quick access cards stretch, seven to a line (ItemsStretch=Fill)",
         "crates/neodesk-explorer/src/home.rs",
-        "const QUICK_PER_LINE: u32 = 6;",
+        "const QUICK_PER_LINE: u32 = 7;",
         "const QUICK_PER_LINE: u32 = 12;",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "six_to_a_line"),
         r"FAILED .*test_home_quick_access_fills_six_to_a_line",
@@ -1967,7 +1969,7 @@ DRILLS = [
         "explorer-open-adds-a-tab",
         "WIN-03: a folder opened from elsewhere is a new tab of the window",
         "crates/neodesk-explorer/src/app.rs",
-        "        if let Some(window) = existing.filter(|_| !places.is_empty()) {",
+        "        if let Some(window) = existing.filter(|_| !places.is_empty() || !images.is_empty()) {",
         "        if let Some(window) = existing.filter(|_| false) {",
         _pytest("tests/ui/test_explorer_commands.py", "-k", "opened_from_elsewhere and tab"),
         r"FAILED .*test_a_folder_opened_from_elsewhere_is_a_new_tab",
@@ -2942,8 +2944,8 @@ DRILLS = [
         "helper-rust-refuses-protected-package",
         "Rust neodesk-helper refuses removing protected packages such as systemd",
         "crates/neodesk-helper/src/main.rs",
-        "    if PROTECTED_PACKAGES.contains(&name) {",
-        "    if false && PROTECTED_PACKAGES.contains(&name) {",
+        "    if PROTECTED_PACKAGES.contains(&name) || is_protected_package(name) {",
+        "    if false && (PROTECTED_PACKAGES.contains(&name) || is_protected_package(name)) {",
         (CARGO, "test", "-p", "neodesk-helper", "--locked", "--bin", "neodesk-helper", "tests::remove_package"),
         r"remove_package_refuses_hostile_and_protected_names",
     ),
@@ -2977,12 +2979,12 @@ DRILLS = [
     ),
     Drill(
         "updates-parses-pacman-arrows",
-        "Updates backend parses checkupdates old -> new lines and sorts by package name",
-        "crates/neodesk-shell/src/settings/system/backends/updates.rs",
+        "Updates service parses checkupdates old -> new lines and categorizes packages",
+        "crates/neodesk-services/src/updates.rs",
         '        if parts.len() >= 4 && parts[2] == "->" {',
         "        if false {",
-        (CARGO, "test", "-p", "neodesk-shell", "--locked", "--lib", "settings::system::backends::updates::tests"),
-        r"parse_updates_extracts_sorted_package_versions",
+        (CARGO, "test", "-p", "neodesk-services", "--locked", "--lib", "updates::tests"),
+        r"parses_pacman_flatpak_and_fwupd_updates_and_builds_summary",
     ),
     # Phase 4D: Native NeoDesk Notes & NeoDesk Calculator
     Drill(
@@ -3169,8 +3171,8 @@ DRILLS = [
         "store-protected-guard",
         "App Store refuses to uninstall protected system packages before invoking pkexec",
         "crates/neodesk-store/src/catalog.rs",
-        "    if entry.system || PROTECTED.contains(&entry.package.as_str()) {",
-        "    if false && (entry.system || PROTECTED.contains(&entry.package.as_str())) {",
+        "    if entry.system || is_protected_package(&entry.package) {",
+        "    if false && (entry.system || is_protected_package(&entry.package)) {",
         (CARGO, "test", "-p", "neodesk-store", "--locked", "--bin", "neodesk-store", "catalog::tests"),
         r"install_and_remove_enforce_validation_and_protected_guards",
     ),
@@ -3406,17 +3408,15 @@ DRILLS = [
         "bar-menubar-manual-toggle",
         "Slide-Out App Menu Bar Tray never auto-closes on focus switches and stays open until manually toggled",
         "crates/neodesk-bar/src/menubar.rs",
-        "    pub fn set_focus_with_pid(&mut self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {\n"
         "        self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());\n"
         "        self.focused_window_id = window_id;\n"
         "        self.focused_pid = pid.filter(|p| *p > 0);\n"
-        "    }",
-        "    pub fn set_focus_with_pid(&mut self, app_id: Option<String>, window_id: Option<u32>, pid: Option<u32>) {\n"
+        "        self.focused_monitor = monitor.filter(|m| !m.is_empty());",
         "        self.focused_app_id = app_id.filter(|s| !s.is_empty()).map(|s| s.to_ascii_lowercase());\n"
         "        self.focused_window_id = window_id;\n"
         "        self.focused_pid = pid.filter(|p| *p > 0);\n"
-        "        self.manual_open = false;\n"
-        "    }",
+        "        self.focused_monitor = monitor.filter(|m| !m.is_empty());\n"
+        "        self.manual_open = false;",
         (CARGO, "test", "-p", "neodesk-bar", "--locked", "--lib", "menubar::tests"),
         r"manual_toggle_never_auto_closes_and_persists_across_menu_apps",
     ),

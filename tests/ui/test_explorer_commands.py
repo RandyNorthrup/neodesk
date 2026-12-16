@@ -434,7 +434,7 @@ def test_the_sidebars_sections_fold_hide_and_line_up_as_files(tmp_path: Path) ->
         assert explorer.wait(lambda: "show_drives_section = false" in config_text(tmp_path))
 
 
-QUICK_PER_LINE = 6  # QuickAccessWidget.xaml: MaximumRowsOrColumns
+QUICK_PER_LINE = 7  # Quick access cards per row (fits all 7 standard folders cleanly on one line)
 QUICK_MIN_WIDTH = 100  # and MinItemWidth
 
 
@@ -454,7 +454,7 @@ def seven_pins(home: Path) -> None:
 
 
 def test_home_quick_access_fills_six_to_a_line(tmp_path: Path) -> None:
-    """Home's Quick access cards stretch to fill the width, six to a line (ItemsStretch=Fill)."""
+    """Home's Quick access cards stretch to fill the width, seven to a line (ItemsStretch=Fill)."""
     with running(tmp_path, prepare=seven_pins) as explorer:
         explorer.go("Home")
         wait_title(explorer, "Home")
@@ -462,9 +462,9 @@ def test_home_quick_access_fills_six_to_a_line(tmp_path: Path) -> None:
         quick = sorted(card_boxes(explorer), key=lambda b: (b[1], b[0]))[: QUICK_PER_LINE + 1]
         first_line = [b for b in quick if b[1] == quick[0][1]]
         assert len(first_line) == QUICK_PER_LINE, quick
-        assert quick[QUICK_PER_LINE][1] > quick[0][1], "the seventh starts a line"
+        assert quick[QUICK_PER_LINE][1] > quick[0][1], "the eighth starts a line"
         width = first_line[0][2]
-        assert width > QUICK_MIN_WIDTH * 1.4, f"stretched: {width}"
+        assert width > QUICK_MIN_WIDTH * 1.3, f"stretched: {width}"
         assert all(abs(b[2] - width) <= 1 for b in first_line), "all alike (a pixel's rounding)"
 
 

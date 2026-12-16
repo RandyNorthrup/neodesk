@@ -143,6 +143,7 @@ fn drive_card(
     name.add_css_class("explorer-drive-name");
     name.set_xalign(0.0);
     name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    name.set_max_width_chars(1);
     lines.append(&name);
     let level_bar = bar.map(|(share, nearly_full)| {
         let bar = gtk::LevelBar::for_interval(0.0, 1.0);
@@ -158,6 +159,7 @@ fn drive_card(
         detail.add_css_class("explorer-drive-space");
         detail.set_xalign(0.0);
         detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        detail.set_max_width_chars(1);
         lines.append(&detail);
         detail
     });

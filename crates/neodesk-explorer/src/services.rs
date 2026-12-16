@@ -607,10 +607,9 @@ const DEFAULT_PINS: [(glib::UserDirectory, &str); 6] = [
     (glib::UserDirectory::Videos, "Videos"),
 ];
 
-/// Ensure standard user directories exist and pin them into File Explorer's Quick access / Pinned section.
+/// Pin the standard user directories that exist on first run into File Explorer's Quick access / Pinned section.
 fn first_run(pins: Pins) -> Pins {
     let home = glib::home_dir();
-    neodesk_core::paths::ensure_standard_user_dirs(&home);
     let mut folders: Vec<PathBuf> = DEFAULT_PINS
         .iter()
         .map(|(dir, name)| glib::user_special_dir(*dir).filter(|d| *d != home).unwrap_or_else(|| home.join(name)))
@@ -618,10 +617,6 @@ fn first_run(pins: Pins) -> Pins {
     folders.push(home.join("Saved Games"));
     if let Err(err) = pins.pin_defaults_once(&folders) {
         glib::g_warning!("neodesk-explorer", "the default folders are not pinned: {err}");
-    }
-    // Upgrade existing installs whose first run happened before all standard folders (including Saved Games) existed.
-    if let Err(err) = pins.pin_defaults_for_version("first-run-done-v2", &folders) {
-        glib::g_warning!("neodesk-explorer", "standard folders upgrade pin failed: {err}");
     }
     pins
 }

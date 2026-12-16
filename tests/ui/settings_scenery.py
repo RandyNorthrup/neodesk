@@ -127,6 +127,8 @@ def programs(monitors_file: Path = MONITORS) -> dict[str, str]:
         "lpstat": _tool("lpstat", "exit 0\n"),
         "checkupdates": _tool("checkupdates", "exit 2\n"),
         "pacman": _tool("pacman", "exit 1\n"),
+        "flatpak": _tool("flatpak", "exit 1\n"),
+        "fwupdmgr": _tool("fwupdmgr", "exit 1\n"),
         "curl": _tool("curl", "exit 1\n"),
     }
 
@@ -159,7 +161,7 @@ CriticalPowerAction=Auto
 """
 FAILLOCK = "deny = 10\n"
 TIMESYNCD = "[Time]\n"
-PASSWD = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice,,,:/home/alice:/bin/bash\n"
+USERS_DB_TEXT = "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000:Alice,,,:/home/alice:/bin/bash\n"
 GROUP = "wheel:x:998:alice\nusers:x:984:alice\n"
 LIGHTS = {"backlight/acpi_video0": (60, 100), "leds/apple::kbd_backlight": (128, 255)}  # (brightness, maximum)
 # Drop-in folders: where the machine has one, an empty one is shown in its place.
@@ -181,8 +183,9 @@ def system_files(folder: Path) -> dict[str, Path]:
         "/etc/UPower/UPower.conf": UPOWER_CONF,
         "/etc/security/faillock.conf": FAILLOCK,
         "/etc/systemd/timesyncd.conf": TIMESYNCD,
-        "/etc/passwd": PASSWD,
+        "/etc/passwd": USERS_DB_TEXT,
         "/etc/group": GROUP,
+        "/etc/pacman.conf": "[options]\n",
         "/usr/bin/localectl": LOCALECTL,
     }
     binds: dict[str, Path] = {}

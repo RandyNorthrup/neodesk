@@ -345,7 +345,7 @@ pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
                 let attr_start = usize::from(read_u16_le(chunk, 24).unwrap_or(20));
                 let attr_size = usize::from(read_u16_le(chunk, 26).unwrap_or(20));
                 let attr_count = usize::from(read_u16_le(chunk, 28).unwrap_or(0));
-                let elem_name = strings.get(elem_name_idx).map(String::as_str).unwrap_or_default();
+                let elem_name = strings.get(elem_name_idx).map_or_default(String::as_str);
                 let base = 16 + attr_start;
 
                 for i in 0..attr_count {
@@ -359,7 +359,7 @@ pub fn parse_axml(bytes: &[u8]) -> AxmlManifest {
                     let val_type = chunk[aoff + 15];
                     let val_data = read_u32_le(chunk, aoff + 16).unwrap_or(0);
 
-                    let attr_name = strings.get(name_idx).map(String::as_str).unwrap_or_default();
+                    let attr_name = strings.get(name_idx).map_or_default(String::as_str);
                     let attr_res_id = res_ids.get(name_idx).copied().unwrap_or(0);
                     let str_val = || -> Option<String> {
                         if raw_val_idx != u32::MAX

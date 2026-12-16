@@ -1237,7 +1237,7 @@
   --tabbar-panes-button-margin: 0 -2px 0 4px;
   --tabbar-panes-button-width: 30px;
   --tabbar-strip-background: var(--TabViewBackground);
-  --tabbar-strip-margin: 3px 0 0 0;
+  --tabbar-strip-margin: 10px 0 0 0;
   --toolbar-background: var(--App-Theme-Toolbar-BackgroundBrush);
   --toolbar-border-colour: var(--CardStrokeColorDefaultBrush);
   --toolbar-border-width: 1px 1px 1px 1px;
@@ -2491,7 +2491,7 @@
   --tabbar-panes-button-margin: 0 -2px 0 4px;
   --tabbar-panes-button-width: 30px;
   --tabbar-strip-background: var(--TabViewBackground);
-  --tabbar-strip-margin: 3px 0 0 0;
+  --tabbar-strip-margin: 10px 0 0 0;
   --toolbar-background: var(--App-Theme-Toolbar-BackgroundBrush);
   --toolbar-border-colour: var(--CardStrokeColorDefaultBrush);
   --toolbar-border-width: 1px 1px 1px 1px;

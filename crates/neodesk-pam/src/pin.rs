@@ -231,8 +231,7 @@ pub fn read_system_pin_meta(username: &str) -> Option<PinMeta> {
 /// Returns an error if the PIN violates `kind` or reading system entropy fails.
 pub fn create_record(kind: PinKind, pin: &str, iterations: u32) -> Result<PinRecord, String> {
     validate_pin(kind, pin)?;
-    let mut salt = [0_u8; SALT_BYTES];
-    read_os_random(&mut salt)?;
+    let salt = generate_os_salt()?;
     let work = iterations.max(1);
     let mut derived = [0_u8; 32];
     pbkdf2_hmac_sha256(pin.as_bytes(), &salt, work, &mut derived);
@@ -412,9 +411,11 @@ fn unquote(raw: &str) -> &str {
     raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(raw)
 }
 
-fn read_os_random(buf: &mut [u8]) -> Result<(), String> {
-    let mut f = File::open("/dev/urandom").map_err(|err| format!("open /dev/urandom: {err}"))?;
-    f.read_exact(buf).map_err(|err| format!("read /dev/urandom: {err}"))
+fn generate_os_salt() -> Result<[u8; SALT_BYTES], String> {
+    let f = File::open("/dev/urandom").map_err(|err| format!("open /dev/urandom: {err}"))?;
+    let mut bytes = Vec::with_capacity(SALT_BYTES);
+    f.take(SALT_BYTES as u64).read_to_end(&mut bytes).map_err(|err| format!("read /dev/urandom: {err}"))?;
+    bytes.try_into().map_err(|_| "short read from /dev/urandom while generating PIN salt".to_owned())
 }
 
 fn zero_bytes(buf: &mut [u8]) {
@@ -435,7 +436,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+#[doc(hidden)]
+pub fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
         let _ = write!(out, "{b:02x}");
@@ -642,7 +644,8 @@ impl Sha256 {
     }
 }
 
-fn sha256(data: &[u8]) -> [u8; 32] {
+#[doc(hidden)]
+pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
     h.finalize()
@@ -706,105 +709,5 @@ pub fn pbkdf2_hmac_sha256(password: &[u8], salt: &[u8], iterations: u32, out: &m
         }
         chunk.copy_from_slice(&acc[..chunk.len()]);
         block_index = block_index.saturating_add(1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sha256_and_pbkdf2_match_official_test_vectors() {
-        // NIST FIPS 180-4 SHA-256("abc")
-        assert_eq!(hex_encode(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-
-        // RFC 6070 / RFC 7914 PBKDF2-HMAC-SHA256("password", "salt", 1, 32)
-        let mut dk1 = [0_u8; 32];
-        pbkdf2_hmac_sha256(b"password", b"salt", 1, &mut dk1);
-        assert_eq!(hex_encode(&dk1), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
-
-        // PBKDF2-HMAC-SHA256("password", "salt", 2, 32)
-        let mut dk2 = [0_u8; 32];
-        pbkdf2_hmac_sha256(b"password", b"salt", 2, &mut dk2);
-        assert_eq!(hex_encode(&dk2), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
-
-        // PBKDF2-HMAC-SHA256("password", "salt", 4096, 32)
-        let mut dk4096 = [0_u8; 32];
-        pbkdf2_hmac_sha256(b"password", b"salt", 4096, &mut dk4096);
-        assert_eq!(hex_encode(&dk4096), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
-    }
-
-    #[test]
-    fn validates_pin4_pin6_and_alphanumeric_policies() {
-        assert!(validate_pin(PinKind::Pin4, "4829").is_ok());
-        assert!(validate_pin(PinKind::Pin4, "482").is_err());
-        assert!(validate_pin(PinKind::Pin4, "48290").is_err());
-        assert!(validate_pin(PinKind::Pin4, "48a9").is_err());
-
-        assert!(validate_pin(PinKind::Pin6, "482910").is_ok());
-        assert!(validate_pin(PinKind::Pin6, "4829").is_err());
-        assert!(validate_pin(PinKind::Pin6, "48291a").is_err());
-
-        assert!(validate_pin(PinKind::Alphanumeric, "neo7").is_ok());
-        assert!(validate_pin(PinKind::Alphanumeric, "Alpha99!").is_ok());
-        assert!(validate_pin(PinKind::Alphanumeric, "123456").is_err(), "alphanumeric requires a letter");
-        assert!(validate_pin(PinKind::Alphanumeric, "a1b").is_err(), "too short");
-        assert!(validate_pin(PinKind::Alphanumeric, "bad\0pin").is_err(), "rejects NUL");
-    }
-
-    #[test]
-    fn auto_submit_only_fires_on_fixed_digit_pin_in_pin_mode() {
-        let p4 = Some(PinMeta { enabled: true, kind: PinKind::Pin4 });
-        let p6 = Some(PinMeta { enabled: true, kind: PinKind::Pin6 });
-        let alpha = Some(PinMeta { enabled: true, kind: PinKind::Alphanumeric });
-
-        assert!(should_auto_submit(p4, false, "1234"));
-        assert!(!should_auto_submit(p4, false, "123"));
-        assert!(!should_auto_submit(p4, false, "pass"), "typing a password must not auto-submit at 4 chars");
-        assert!(!should_auto_submit(p4, true, "1234"), "password mode suppresses auto-submit");
-        assert!(should_auto_submit(p6, false, "123456"));
-        assert!(!should_auto_submit(p6, false, "1234"));
-        assert!(!should_auto_submit(alpha, false, "neo7"));
-        assert!(!should_auto_submit(None, false, "1234"));
-    }
-
-    #[test]
-    fn round_trip_verification_lockout_and_path_traversal_rejection() {
-        assert!(!is_valid_username("../root"));
-        assert!(!is_valid_username("Alice"));
-        assert!(is_valid_username("randy"));
-        assert!(is_valid_username("dev_user-1"));
-
-        let dir = tempfile::tempdir().unwrap();
-        let rec = create_record(PinKind::Pin4, "4829", 1000).unwrap();
-        let rec_path = record_path(dir.path(), "randy").unwrap();
-        let m_path = meta_path(dir.path(), "randy").unwrap();
-        fs::write(&rec_path, render_record(&rec)).unwrap();
-        fs::write(&m_path, render_meta(PinMeta { enabled: true, kind: PinKind::Pin4 })).unwrap();
-
-        assert_eq!(read_pin_meta(dir.path(), "randy"), Some(PinMeta { enabled: true, kind: PinKind::Pin4 }));
-        assert_eq!(verify_user_pin(dir.path(), "nobody", "4829", 100), PinVerifyOutcome::NoPin);
-        assert_eq!(verify_user_pin(dir.path(), "../randy", "4829", 100), PinVerifyOutcome::NoPin);
-
-        // 4 mismatches leave 1 attempt; 5th triggers 300s lockout.
-        for attempt in 1..MAX_FAILED_ATTEMPTS {
-            assert_eq!(
-                verify_user_pin(dir.path(), "randy", "0000", 1000),
-                PinVerifyOutcome::Mismatch { remaining_attempts: MAX_FAILED_ATTEMPTS - attempt }
-            );
-        }
-        assert_eq!(
-            verify_user_pin(dir.path(), "randy", "0000", 1000),
-            PinVerifyOutcome::LockedOut { remaining_secs: LOCKOUT_SECONDS }
-        );
-        // Even the right PIN is blocked during the lockout window.
-        assert_eq!(
-            verify_user_pin(dir.path(), "randy", "4829", 1100),
-            PinVerifyOutcome::LockedOut { remaining_secs: LOCKOUT_SECONDS - 100 }
-        );
-        // After cooldown expires, the correct PIN matches and resets counters.
-        assert_eq!(verify_user_pin(dir.path(), "randy", "4829", 1000 + LOCKOUT_SECONDS + 1), PinVerifyOutcome::Matched);
-        let after = parse_record(&fs::read_to_string(&rec_path).unwrap()).unwrap();
-        assert_eq!((after.failed_attempts, after.locked_until_unix), (0, 0));
     }
 }

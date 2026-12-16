@@ -44,7 +44,7 @@ IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>{tfm}</TargetFramework>
     <AssemblyName>FilesConformance</AssemblyName>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
@@ -708,7 +708,23 @@ def _write_if_changed(path: Path, text: str) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def _prepare(files: Path) -> None:
+def _target_framework(env: dict[str, str]) -> str:
+    """Match the installed .NET SDK major version (e.g. net10.0 or net11.0) so rolling Arch upgrades keep building."""
+    done = subprocess.run(  # noqa: S603 - query installed dotnet SDK version
+        [DOTNET, "--version"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    major = done.stdout.strip().split(".", 1)[0]
+    if major.isdigit():
+        return f"net{major}.0"
+    return "net10.0"
+
+
+def _prepare(files: Path, tfm: str) -> None:
     sources = _files_sources(files)
     for folder, wanted in (("files", sources), ("harness", {p.name: p.read_text() for p in HARNESS.glob("*.cs")})):
         target = BUILD / folder
@@ -718,7 +734,7 @@ def _prepare(files: Path) -> None:
                 stale.unlink()
         for name, text in wanted.items():
             _write_if_changed(target / name, text)
-    _write_if_changed(BUILD / "FilesConformance.csproj", PROJECT)
+    _write_if_changed(BUILD / "FilesConformance.csproj", PROJECT.format(tfm=tfm))
 
 
 def _environment() -> dict[str, str]:
@@ -726,8 +742,9 @@ def _environment() -> dict[str, str]:
 
 
 def _run_harness(files: Path, inputs: dict[str, object]) -> dict[str, object]:
-    _prepare(files)
     env = _environment()
+    tfm = _target_framework(env)
+    _prepare(files, tfm)
     build = [DOTNET, "build", str(BUILD), "-c", "Release", "-nologo", "-v", "quiet", "--disable-build-servers"]
     done = subprocess.run(  # noqa: S603 - the system's dotnet on the generated project
         [*build, "-nodeReuse:false", "-p:UseSharedCompilation=false"],
@@ -741,7 +758,7 @@ def _run_harness(files: Path, inputs: dict[str, object]) -> dict[str, object]:
         msg = f"the conformance harness did not build:\n{done.stdout}\n{done.stderr}"
         raise RuntimeError(msg)
     (BUILD / "input.json").write_text(json.dumps(inputs, ensure_ascii=True), encoding="utf-8")
-    program = BUILD / "bin" / "Release" / "net10.0" / "FilesConformance.dll"
+    program = BUILD / "bin" / "Release" / tfm / "FilesConformance.dll"
     done = subprocess.run(  # noqa: S603 - the harness just built
         [DOTNET, str(program), str(BUILD / "input.json"), str(files / RESOURCES)],
         env=env,
