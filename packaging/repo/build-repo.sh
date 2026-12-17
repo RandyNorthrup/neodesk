@@ -9,6 +9,8 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 out_dir="${1:-$root/dist/repo}"
+mkdir -p "$out_dir"
+out_dir="$(realpath "$out_dir")"
 
 if [ "$(id -u)" -eq 0 ]; then
 	echo "build-repo: run as a normal user (makepkg refuses root)" >&2
@@ -138,7 +140,7 @@ fi
 	if [ -n "${NEODESK_MLDSA_KEY:-}" ] && [ -f "$NEODESK_MLDSA_KEY" ]; then
 		openssl pkeyutl -sign -inkey "$NEODESK_MLDSA_KEY" -rawin -in SHA512SUMS -out SHA512SUMS.mldsa87.sig
 	fi
-	python3 "$here/generate-channel-json.py" "$out_dir" "${NEODESK_CHANNEL:-stable}" "x86_64" >"$out_dir/channel.json"
+	python3 "$here/generate-channel-json.py" "." "${NEODESK_CHANNEL:-stable}" "x86_64" >"channel.json"
 )
 
 echo "Signed [neodesk] repository ready at $out_dir"

@@ -96,7 +96,7 @@ optdepends=(
 provides=("wine=${pkgver}")
 conflicts=('wine')
 replaces=('wine')
-options=('!lto' '!staticlibs' '!strip')
+options=('!lto' '!staticlibs' '!strip' '!debug')
 noextract=("neutron-wine-${_neutron_ver}-source.tar.xz" "neutron-wine-${_neutron_ver}.tar.xz")
 source=(
 	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}-source.tar.xz"
