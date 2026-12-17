@@ -237,6 +237,13 @@ fn device_path(dev: &LsblkDevice) -> String {
     dev.path.clone().unwrap_or_else(|| format!("/dev/{}", dev.name))
 }
 
+fn is_virtual_block_disk(dev: &LsblkDevice) -> bool {
+    dev.name.starts_with("nbd")
+        || dev.name.starts_with("zram")
+        || dev.name.starts_with("ram")
+        || dev.name.starts_with("loop")
+}
+
 fn is_live_protected(dev: &LsblkDevice) -> bool {
     let direct_hit = dev.mountpoint.as_deref().is_some_and(|m| LIVE_PROTECTED_MOUNTS.contains(&m))
         || dev.mountpoints.iter().flatten().any(|m| LIVE_PROTECTED_MOUNTS.contains(&m.as_str()));
@@ -276,7 +283,7 @@ pub fn parse_lsblk_targets(json_text: &str) -> Result<Vec<InstallTarget>, String
     let mut targets = Vec::new();
 
     for disk in &parsed.blockdevices {
-        if disk.dev_type != "disk" || is_live_protected(disk) {
+        if disk.dev_type != "disk" || is_virtual_block_disk(disk) || is_live_protected(disk) {
             continue;
         }
         let disk_size = disk.size.unwrap_or(0);
@@ -384,7 +391,7 @@ pub fn parse_resizable_partitions(json_text: &str) -> Result<Vec<ResizablePartit
     let mut out = Vec::new();
 
     for disk in &parsed.blockdevices {
-        if is_live_protected(disk) || disk.dev_type != "disk" {
+        if is_live_protected(disk) || disk.dev_type != "disk" || is_virtual_block_disk(disk) {
             continue;
         }
         let disk_path = device_path(disk);

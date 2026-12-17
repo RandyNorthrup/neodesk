@@ -47,6 +47,7 @@ makedepends=(
 	'flex'
 	'gnutls'
 	'gst-plugins-base-libs'
+	'icoutils'
 	'imagemagick'
 	'libgphoto2'
 	'libpulse'
@@ -149,9 +150,10 @@ prepare() {
 	done
 	LC_COLLATE="$_old_collate"
 
-	# 4. Stage Neutron binary overlay fonts & regenerate flat File Dialog toolbar artwork.
+	# 4. Stage Neutron binary overlay fonts & regenerate flat File Dialog toolbar + shell artwork.
 	cp -a "$srcdir/src/neutron-wine/build/overlay/." "$PWD/"
 	python3 "$srcdir/src/neutron-wine/build/art/gen_toolbar_icons.py" "$PWD/dlls/comctl32"
+	python3 "$srcdir/src/neutron-wine/build/art/gen_shell_icons.py" "$PWD/dlls/shell32/resources"
 
 	# 5. Register Neutron headers in include/Makefile.in for out-of-tree makedep.
 	python3 - "$PWD/include/Makefile.in" <<'PY'
@@ -188,6 +190,7 @@ PY
 	done
 
 	./tools/make_requests
+	./tools/make_specfiles
 	autoconf
 }
 

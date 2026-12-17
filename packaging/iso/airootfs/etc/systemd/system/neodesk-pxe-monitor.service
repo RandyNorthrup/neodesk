@@ -1,0 +1,14 @@
+[Unit]
+Description=NeoDesk OS PXE Live Install Monitor (opt-in via kernel cmdline)
+ConditionKernelCommandLine=neodesk.pxe_monitor
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/neodesk-pxe-monitor
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

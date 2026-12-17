@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# NeoDesk OS live-ISO PXE telemetry & diagnostics streamer.
+# Strictly dormant unless `neodesk.pxe_monitor=<url>` is supplied on the kernel command line.
+# Automatically stripped from installed bare-metal targets by `neodesk-installer`.
+set -euo pipefail
+
+monitor_url=""
+pxe_token=""
+ssh_key_url=""
+
+# Parse kernel command line parameters safely (no eval).
+read -r cmdline </proc/cmdline || cmdline=""
+for arg in $cmdline; do
+	case "$arg" in
+	neodesk.pxe_monitor=*) monitor_url="${arg#neodesk.pxe_monitor=}" ;;
+	neodesk.pxe_token=*) pxe_token="${arg#neodesk.pxe_token=}" ;;
+	neodesk.pxe_ssh_key_url=*) ssh_key_url="${arg#neodesk.pxe_ssh_key_url=}" ;;
+	esac
+done
+
+# Strict opt-in guard: exit silently on normal USB/standalone ISO boots.
+if [ -z "$monitor_url" ]; then
+	exit 0
+fi
+
+# Reject non-HTTP(S) schemes.
+case "$monitor_url" in
+http://* | https://*) ;;
+*) exit 0 ;;
+esac
+
+monitor_url="${monitor_url%/}"
+
+post_text() {
+	local endpoint="$1"
+	local label="$2"
+	if [ -n "$pxe_token" ]; then
+		curl -fsS --connect-timeout 5 --max-time 15 \
+			-H "Authorization: Bearer ${pxe_token}" \
+			-H "X-NeoDesk-Stream: ${label}" \
+			-H "Content-Type: text/plain; charset=utf-8" \
+			--data-binary @- \
+			"${monitor_url}${endpoint}" >/dev/null 2>&1 || true
+	else
+		curl -fsS --connect-timeout 5 --max-time 15 \
+			-H "X-NeoDesk-Stream: ${label}" \
+			-H "Content-Type: text/plain; charset=utf-8" \
+			--data-binary @- \
+			"${monitor_url}${endpoint}" >/dev/null 2>&1 || true
+	fi
+}
+
+# Wait up to 90s for LAN connectivity to the PXE monitor server.
+ready=0
+for _ in $(seq 1 45); do
+	if curl -fsS --connect-timeout 2 --max-time 3 "${monitor_url}/v1/health" >/dev/null 2>&1; then
+		ready=1
+		break
+	fi
+	sleep 2
+done
+
+if [ "$ready" -ne 1 ]; then
+	exit 0
+fi
+
+# Optional ephemeral key-only SSH for live PXE install diagnostics (never password-auth).
+if [ -n "$ssh_key_url" ] && command -v sshd >/dev/null 2>&1; then
+	case "$ssh_key_url" in
+	http://* | https://*)
+		pubkey="$(curl -fsS --connect-timeout 5 --max-time 10 \
+			${pxe_token:+-H "Authorization: Bearer ${pxe_token}"} \
+			"$ssh_key_url" 2>/dev/null || true)"
+		if printf '%s\n' "$pubkey" | grep -Eq '^ssh-(ed25519|rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+([[:space:]].*)?$'; then
+			install -d -m 700 /root/.ssh
+			printf '%s\n' "$pubkey" >/root/.ssh/authorized_keys
+			chmod 600 /root/.ssh/authorized_keys
+			install -d -m 755 /etc/ssh/sshd_config.d
+			cat >/etc/ssh/sshd_config.d/90-neodesk-pxe.conf <<'EOF'
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+EOF
+			ssh-keygen -A >/dev/null 2>&1 || true
+			systemctl start sshd.service >/dev/null 2>&1 || true
+		fi
+		;;
+	esac
+fi
+
+# Collect and ship hardware, firmware, display, storage, audio, and network inventory.
+{
+	echo "=== NEODESK LIVE PXE INVENTORY ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
+	echo "uname: $(uname -a)"
+	printf 'cmdline: %s\n' "$cmdline" | sed -E 's/neodesk\.pxe_token=[^[:space:]]+/neodesk.pxe_token=[REDACTED]/g'
+	echo "dmi_vendor: $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo unknown)"
+	echo "dmi_product: $(cat /sys/class/dmi/id/product_name 2>/dev/null || echo unknown)"
+	echo "dmi_bios: $(cat /sys/class/dmi/id/bios_version 2>/dev/null || echo unknown)"
+	if [ -d /sys/firmware/efi ]; then
+		echo "boot_mode: UEFI ($(cat /sys/firmware/efi/fw_platform_size 2>/dev/null || echo 64)-bit)"
+	else
+		echo "boot_mode: Legacy BIOS"
+	fi
+	echo "--- IP ---"
+	ip -br addr 2>/dev/null || true
+	echo "--- ARCHISO MOUNTS ---"
+	ls -la /run/archiso /run/archiso/bootmnt /run/archiso/copytoram /run/archiso/httpspace 2>/dev/null || true
+	findmnt -rn / /run/archiso/bootmnt /run/archiso/airootfs 2>/dev/null || true
+	echo "--- MEMORY ---"
+	free -h 2>/dev/null || true
+	echo "--- CPU ---"
+	lscpu 2>/dev/null | grep -E 'Model name|Architecture|CPU\(s\)|Thread|Core' || true
+	echo "--- PCI / GPU / WIFI ---"
+	lspci -nnk 2>/dev/null | grep -A 3 -E 'VGA|3D|Display|Network|Ethernet|Audio|NVMe|SATA' || true
+	echo "--- DRM CONNECTORS ---"
+	for st in /sys/class/drm/card*-*/status; do
+		[ -r "$st" ] || continue
+		conn="${st%/status}"
+		printf '%s: %s (modes: %s)\n' "${conn##*/}" "$(cat "$st")" "$(head -n 3 "$conn/modes" 2>/dev/null | tr '\n' ' ')"
+	done
+	echo "--- BLOCK DEVICES ---"
+	lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,TRAN,RM,MOUNTPOINT 2>/dev/null || true
+	echo "--- AUDIO ---"
+	aplay -l 2>/dev/null || true
+	echo "--- USB ---"
+	lsusb 2>/dev/null || true
+	echo "--- SSHD ---"
+	systemctl is-active sshd.service 2>/dev/null || true
+} | post_text "/v1/inventory" "inventory"
+
+# Stream batched lines from stdin to the monitor server.
+stream_batched() {
+	local label="$1"
+	local buf=""
+	local count=0
+	local line=""
+	while IFS= read -r -t 2 line || [ -n "$buf" ]; do
+		if [ -n "$line" ]; then
+			buf+="${line}"$'\n'
+			count=$((count + 1))
+			line=""
+		fi
+		if [ "$count" -ge 30 ] || { [ "$count" -gt 0 ] && [ -z "$line" ]; }; then
+			printf '%s' "$buf" | post_text "/v1/logs" "$label"
+			buf=""
+			count=0
+		fi
+	done
+}
+
+# Background 1: live systemd journal (kernel, DRM, NetworkManager, greetd, cage, installer).
+journalctl -f -o short-iso --lines=250 2>/dev/null | stream_batched "journal" &
+pid_journal=$!
+
+# Background 2: live technical installer log (/var/log/neodesk-installer.log).
+(
+	while [ ! -f /var/log/neodesk-installer.log ]; do
+		sleep 1
+	done
+	tail -n +1 -F /var/log/neodesk-installer.log 2>/dev/null | stream_batched "installer"
+) &
+pid_installer=$!
+
+# Background 3: periodic 20s health & mount heartbeat.
+(
+	while true; do
+		{
+			printf '[heartbeat %s] ' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+			printf 'procs=[%s] ' "$(pgrep -af 'greetd|cage|neodesk-installer|unsquashfs|pacman|limine|mkinitcpio' 2>/dev/null | tr '\n' '; ' || true)"
+			printf 'mnt=[%s] ' "$(findmnt -rn -o TARGET,SOURCE,FSTYPE -R /mnt 2>/dev/null | tr '\n' '; ' || true)"
+			printf 'mem=[%s]\n' "$(free -m 2>/dev/null | awk '/Mem:/ {printf "%s/%sMB avail=%sMB", $3, $2, $7}')"
+		} | post_text "/v1/logs" "heartbeat"
+		sleep 20
+	done
+) &
+pid_hb=$!
+
+trap 'kill "$pid_journal" "$pid_installer" "$pid_hb" 2>/dev/null || true' EXIT TERM INT
+wait "$pid_journal" || true

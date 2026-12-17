@@ -8,6 +8,8 @@ linux-firmware
 amd-ucode
 intel-ucode
 mkinitcpio-archiso
+mkinitcpio-nfs-utils
+nbd
 syslinux
 limine
 plymouth

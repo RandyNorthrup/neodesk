@@ -24,8 +24,11 @@ use crate::disk::{
 };
 use crate::hardware::{GpuVendor, detect_gpus_in, gpu_driver_packages};
 
-/// Marker directory present only when booted from a NeoDesk OS / Arch live ISO.
+/// Marker directory present when booted from a NeoDesk OS / Arch live ISO without `copytoram`.
 pub const LIVE_ISO_MARKER: &str = "/run/archiso/bootmnt";
+/// All valid live-ISO runtime directories across USB, `copytoram`, NBD PXE, and HTTP PXE boots.
+pub const LIVE_ISO_MARKERS: &[&str] =
+    &["/run/archiso/bootmnt", "/run/archiso/copytoram", "/run/archiso/httpspace", "/run/archiso/airootfs"];
 /// Marker file placed inside the `< 2.0 GiB` Direct Online ISO so target installs automatically
 /// download the remaining full-OS packages (dual kernel, `[multilib]` gaming stack, emulators).
 pub const ONLINE_ISO_MARKER: &str = "/etc/neodesk-online-iso";
@@ -110,8 +113,14 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "scummvm",
     "dosbox",
 ];
-/// Offline prebuilt root image packed onto the NeoDesk OS ISO.
+/// Offline prebuilt root image packed onto the NeoDesk OS ISO (standard non-copytoram path).
 pub const OFFLINE_ROOT_IMAGE: &str = "/run/archiso/bootmnt/arch/x86_64/airootfs.sfs";
+/// Candidate locations for `airootfs.sfs` across USB, `copytoram=y`, NBD PXE, and HTTP PXE boots.
+pub const OFFLINE_ROOT_IMAGE_CANDIDATES: &[&str] = &[
+    "/run/archiso/bootmnt/arch/x86_64/airootfs.sfs",
+    "/run/archiso/copytoram/airootfs.sfs",
+    "/run/archiso/httpspace/arch/x86_64/airootfs.sfs",
+];
 /// Hidden technical installer log (never displayed to the user unless an error occurs).
 pub const INSTALLER_LOG_PATH: &str = "/var/log/neodesk-installer.log";
 /// Target mount root during bare-metal installation.
@@ -122,16 +131,39 @@ pub const TARGET_MOUNT: &str = "/mnt";
 /// # Errors
 /// Returns an explicit refusal message if invoked on a developer host or without root privileges.
 pub fn verify_live_iso_environment(live_marker: &Path, is_root: bool) -> Result<(), String> {
-    if !live_marker.exists() {
+    verify_live_iso_environment_any(&[live_marker], is_root)
+}
+
+/// Refuse bare-metal disk writes unless running as root inside a live ISO environment
+/// (matching any of `live_markers`, supporting USB, `copytoram`, NBD PXE, and HTTP PXE boots).
+///
+/// # Errors
+/// Returns an explicit refusal message if invoked on a developer host or without root privileges.
+pub fn verify_live_iso_environment_any(live_markers: &[&Path], is_root: bool) -> Result<(), String> {
+    if !live_markers.iter().any(|p| p.exists()) {
+        let joined = live_markers.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
         return Err(format!(
-            "refused bare-metal install outside live ISO ({} not present); use --demo to preview safely",
-            live_marker.display()
+            "refused bare-metal install outside live ISO ({joined} not present); use --demo to preview safely"
         ));
     }
     if !is_root {
         return Err("refused bare-metal install without root privileges".to_owned());
     }
     Ok(())
+}
+
+/// Locate the live `airootfs.sfs` image across standard USB, `copytoram`, NBD PXE, and HTTP PXE mounts.
+///
+/// # Errors
+/// Returns an error if none of the candidate `SquashFS` image paths exist.
+pub fn resolve_offline_root_image(candidates: &[&Path]) -> Result<PathBuf, String> {
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Ok((*candidate).to_path_buf());
+        }
+    }
+    let joined = candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+    Err(format!("offline root image not found (checked {joined})"))
 }
 
 /// Compute the Linux partition device path for `part_num` on `disk` (`nvme0n1` -> `nvme0n1p1`, `sda` -> `sda1`).
@@ -500,7 +532,12 @@ pub fn prepare_and_unpack_base(
         .ok()
         .and_then(|s| s.lines().find(|l| l.starts_with("Uid:")).map(str::to_owned))
         .is_some_and(|line| line.split_whitespace().nth(1) == Some("0"));
-    verify_live_iso_environment(Path::new(LIVE_ISO_MARKER), is_root)?;
+    let live_markers: Vec<&Path> = LIVE_ISO_MARKERS.iter().map(Path::new).collect();
+    verify_live_iso_environment_any(&live_markers, is_root)?;
+    let root_candidates: Vec<&Path> = OFFLINE_ROOT_IMAGE_CANDIDATES.iter().map(Path::new).collect();
+    let root_image = resolve_offline_root_image(&root_candidates)?;
+    let root_image_str = root_image.to_string_lossy().into_owned();
+    log_line(&format!("Using live root image: {root_image_str}"));
 
     emit(0.12, "Partitioning target drive cleanly in the background…");
     let (esp_dev, raw_root_dev) = match plan.kind {
@@ -571,7 +608,7 @@ pub fn prepare_and_unpack_base(
     run_logged("/usr/bin/mount", &[&esp_dev, &boot_dir], None)?;
 
     emit(0.55, "Unpacking NeoDesk OS system image at full drive speed…");
-    run_logged("/usr/bin/unsquashfs", &["-f", "-d", TARGET_MOUNT, OFFLINE_ROOT_IMAGE], None)?;
+    run_logged("/usr/bin/unsquashfs", &["-f", "-d", TARGET_MOUNT, &root_image_str], None)?;
 
     Ok(MountedTarget {
         esp_uuid: blkid_uuid(&esp_dev)?,
@@ -638,9 +675,16 @@ pub struct AccountSpec<'a> {
 /// # Errors
 /// Returns a human-readable error on filesystem I/O failure.
 pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
-    for live_only in ["etc/mkinitcpio.conf.d/archiso.conf", "etc/sudoers.d/10-neodesk-live", "etc/neodesk-online-iso"] {
+    for live_only in [
+        "etc/mkinitcpio.conf.d/archiso.conf",
+        "etc/sudoers.d/10-neodesk-live",
+        "etc/neodesk-online-iso",
+        "etc/systemd/system/multi-user.target.wants/neodesk-pxe-monitor.service",
+        "etc/systemd/system/neodesk-pxe-monitor.service",
+        "usr/local/bin/neodesk-pxe-monitor",
+    ] {
         let p = root.join(live_only);
-        if p.exists() {
+        if p.exists() || p.is_symlink() {
             fs::remove_file(&p).map_err(|err| format!("remove live artifact {}: {err}", p.display()))?;
         }
     }
@@ -1147,6 +1191,14 @@ mod tests {
         assert!(err_nonroot.contains("without root privileges"));
 
         verify_live_iso_environment(&present, true).expect("allows root inside live ISO");
+
+        let copytoram = tmp.path().join("copytoram");
+        fs::create_dir_all(&copytoram).expect("mkdir copytoram");
+        let sfs = copytoram.join("airootfs.sfs");
+        fs::write(&sfs, b"squashfs-stub").expect("write sfs");
+        verify_live_iso_environment_any(&[&missing, &copytoram], true).expect("allows copytoram/PXE live ISO");
+        let resolved = resolve_offline_root_image(&[&missing.join("airootfs.sfs"), &sfs]).expect("resolve sfs");
+        assert_eq!(resolved, sfs);
     }
 
     #[test]

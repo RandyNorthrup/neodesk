@@ -18,4 +18,5 @@ file_permissions=(
 	["/etc/gshadow"]="0:0:400"
 	["/root"]="0:0:750"
 	["/etc/sudoers.d/10-neodesk-live"]="0:0:440"
+	["/usr/local/bin/neodesk-pxe-monitor"]="0:0:755"
 )

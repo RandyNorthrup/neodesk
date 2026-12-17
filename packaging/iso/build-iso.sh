@@ -54,6 +54,8 @@ ln -sf /usr/lib/systemd/system/NetworkManager.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sf /usr/lib/systemd/system/seatd.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/seatd.service"
+ln -sf /etc/systemd/system/neodesk-pxe-monitor.service \
+	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/neodesk-pxe-monitor.service"
 # Prevent systemd-firstboot from ever displaying a blue TTY prompt on the live ISO.
 ln -sf /dev/null "$profile/airootfs/etc/systemd/system/systemd-firstboot.service"
 ln -sf /usr/share/zoneinfo/UTC "$profile/airootfs/etc/localtime"
