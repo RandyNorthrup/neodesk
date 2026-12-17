@@ -56,8 +56,10 @@ ln -sf /usr/lib/systemd/system/seatd.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/seatd.service"
 ln -sf /etc/systemd/system/neodesk-pxe-monitor.service \
 	"$profile/airootfs/etc/systemd/system/multi-user.target.wants/neodesk-pxe-monitor.service"
-# Prevent systemd-firstboot from ever displaying a blue TTY prompt on the live ISO.
+# Prevent systemd-firstboot from ever displaying a blue TTY prompt on the live ISO,
+# and mask systemd-networkd-wait-online (NeoDesk uses NetworkManager, avoiding a 120s boot stall).
 ln -sf /dev/null "$profile/airootfs/etc/systemd/system/systemd-firstboot.service"
+ln -sf /dev/null "$profile/airootfs/etc/systemd/system/systemd-networkd-wait-online.service"
 ln -sf /usr/share/zoneinfo/UTC "$profile/airootfs/etc/localtime"
 : >"$profile/airootfs/etc/machine-id"
 

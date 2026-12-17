@@ -72,6 +72,8 @@ if [ -n "$ssh_key_url" ] && command -v sshd >/dev/null 2>&1; then
 			${pxe_token:+-H "Authorization: Bearer ${pxe_token}"} \
 			"$ssh_key_url" 2>/dev/null || true)"
 		if printf '%s\n' "$pubkey" | grep -Eq '^ssh-(ed25519|rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+([[:space:]].*)?$'; then
+			# Unlock root for key-only login (asterisk hash keeps password auth permanently disabled).
+			usermod -p '*' root >/dev/null 2>&1 || true
 			install -d -m 700 /root/.ssh
 			printf '%s\n' "$pubkey" >/root/.ssh/authorized_keys
 			chmod 600 /root/.ssh/authorized_keys
@@ -129,22 +131,37 @@ fi
 	systemctl is-active sshd.service 2>/dev/null || true
 } | post_text "/v1/inventory" "inventory"
 
-# Stream batched lines from stdin to the monitor server.
+# Stream batched lines from stdin to the monitor server (flushing on 2s idle timeout without exiting).
 stream_batched() {
 	local label="$1"
 	local buf=""
 	local count=0
 	local line=""
-	while IFS= read -r -t 2 line || [ -n "$buf" ]; do
-		if [ -n "$line" ]; then
+	local rc=0
+	while true; do
+		rc=0
+		IFS= read -r -t 2 line || rc=$?
+		if [ "$rc" -eq 0 ]; then
 			buf+="${line}"$'\n'
 			count=$((count + 1))
-			line=""
-		fi
-		if [ "$count" -ge 30 ] || { [ "$count" -gt 0 ] && [ -z "$line" ]; }; then
-			printf '%s' "$buf" | post_text "/v1/logs" "$label"
-			buf=""
-			count=0
+			if [ "$count" -ge 30 ]; then
+				printf '%s' "$buf" | post_text "/v1/logs" "$label"
+				buf=""
+				count=0
+			fi
+		elif [ "$rc" -gt 128 ]; then
+			# Read timeout: flush buffered lines and continue waiting for new output.
+			if [ "$count" -gt 0 ]; then
+				printf '%s' "$buf" | post_text "/v1/logs" "$label"
+				buf=""
+				count=0
+			fi
+		else
+			# True EOF: flush any remaining buffered lines and exit.
+			if [ "$count" -gt 0 ]; then
+				printf '%s' "$buf" | post_text "/v1/logs" "$label"
+			fi
+			break
 		fi
 	done
 }

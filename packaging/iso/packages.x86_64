@@ -5,6 +5,9 @@ linux-zen-headers
 linux-lts
 linux-lts-headers
 linux-firmware
+sof-firmware
+alsa-firmware
+alsa-ucm-conf
 amd-ucode
 intel-ucode
 mkinitcpio-archiso
@@ -12,6 +15,7 @@ mkinitcpio-nfs-utils
 nbd
 syslinux
 limine
+efibootmgr
 plymouth
 pipewire-jack
 zram-generator
@@ -50,8 +54,11 @@ vulkan-icd-loader
 lib32-vulkan-icd-loader
 vulkan-radeon
 lib32-vulkan-radeon
+libva-mesa-driver
+mesa-vdpau
 vulkan-intel
 lib32-vulkan-intel
+intel-media-driver
 intel-compute-runtime
 nvidia-open-dkms
 nvidia-utils

@@ -5,6 +5,9 @@
 base
 linux-zen
 linux-firmware
+sof-firmware
+alsa-firmware
+alsa-ucm-conf
 amd-ucode
 intel-ucode
 mkinitcpio-archiso
@@ -12,6 +15,7 @@ mkinitcpio-nfs-utils
 nbd
 syslinux
 limine
+efibootmgr
 plymouth
 cage
 btrfs-progs

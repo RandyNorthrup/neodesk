@@ -97,10 +97,17 @@ if [ ! -f "$iso_mnt/arch/boot/x86_64/vmlinuz-linux-zen" ] || [ ! -f "$iso_mnt/ar
 	exit 1
 fi
 
-# Stage iPXE bootloaders into TFTP root.
+# Stage iPXE bootloaders & automatic chainload script (`autoexec.ipxe`) into TFTP root.
 cp -f /usr/share/ipxe/x86_64/ipxe.efi "$tftp_dir/ipxe-x86_64.efi"
 cp -f /usr/share/ipxe/i386/ipxe.efi "$tftp_dir/ipxe-i386.efi"
 cp -f /usr/share/ipxe/ipxe.pxe "$tftp_dir/ipxe.pxe"
+cat >"$tftp_dir/autoexec.ipxe" <<EOF
+#!ipxe
+echo NeoDesk OS iPXE autoexec: using active PXE interface...
+isset \${ip} || dhcp
+chain http://${host_ip}:${http_port}/boot.ipxe
+EOF
+chmod 644 "$tftp_dir/autoexec.ipxe"
 
 # Generate ephemeral session token & ephemeral Ed25519 SSH keypair (never committed or reused).
 umask 077
@@ -167,7 +174,7 @@ echo "  Live log  : ${log_dir}/live.log"
 echo "  SSH key   : ${ssh_key} (use: ssh -i ${ssh_key} root@<target-ip>)"
 echo "==========================================================="
 
-nbd-server -d -C "$nbd_conf" >"${log_dir}/nbd.log" 2>&1 &
+nbd-server -n -C "$nbd_conf" >"${log_dir}/nbd.log" 2>&1 &
 pids+=("$!")
 
 python3 -u "$here/pxe-monitor-server.py" \
