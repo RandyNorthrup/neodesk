@@ -192,10 +192,26 @@ class _IsolatedSession:
         assert _wait_path(self.rt / self.wayland, 8.0), "headless neodesk-comp failed to open Wayland socket"
         assert _wait_path(self.comp_sock, 8.0), "headless neodesk-comp failed to open IPC socket"
 
-    def spawn(self, args: list[str]) -> subprocess.Popen[bytes]:
-        proc = subprocess.Popen(  # noqa: S603 - fixed local NeoDesk daemon binary
-            args, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
+    def _log_path(self, tag: str) -> Path:
+        return self.root / f"{tag}.log"
+
+    def read_log(self, tag: str) -> str:
+        p = self._log_path(tag)
+        return p.read_text(encoding="utf-8", errors="replace").strip() if p.is_file() else ""
+
+    def spawn(self, args: list[str], tag: str | None = None) -> subprocess.Popen[bytes]:
+        if tag is not None:
+            log_file = self._log_path(tag).open("wb")
+            try:
+                proc = subprocess.Popen(  # noqa: S603 - fixed local NeoDesk daemon binary
+                    args, env=self.env, stdout=log_file, stderr=subprocess.STDOUT
+                )
+            finally:
+                log_file.close()
+        else:
+            proc = subprocess.Popen(  # noqa: S603 - fixed local NeoDesk daemon binary
+                args, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
         self.procs.append(proc)
         return proc
 
@@ -250,29 +266,29 @@ def _drill_sigkill_restart(neodesk: str, shell_bin: str, bar_bin: str, indexer_b
     started = time.monotonic()
     with _IsolatedSession() as sess:
         (sess.cfg / "neodesk" / "config.toml").write_text("[bar]\nenabled = true\n", encoding="utf-8")
-        shell = sess.spawn([shell_bin])
-        bar = sess.spawn([bar_bin])
-        indexer = sess.spawn([indexer_bin, "serve"])
+        shell = sess.spawn([shell_bin], tag="shell1")
+        bar = sess.spawn([bar_bin], tag="bar1")
+        indexer = sess.spawn([indexer_bin, "serve"], tag="indexer1")
         assert _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)[0]
         assert _wait_cmd([neodesk, "indexer", "status"], sess.env, timeout_s=10.0)[0]
         time.sleep(0.5)
-        assert bar.poll() is None, "neodesk-bar exited prematurely"
+        assert bar.poll() is None, f"neodesk-bar exited prematurely ({bar.poll()}): {sess.read_log('bar1')}"
 
         for victim in (shell, bar, indexer):
             os.kill(victim.pid, signal.SIGKILL)
             victim.wait(timeout=5.0)
 
-        shell2 = sess.spawn([shell_bin])
-        bar2 = sess.spawn([bar_bin])
-        indexer2 = sess.spawn([indexer_bin, "serve"])
+        shell2 = sess.spawn([shell_bin], tag="shell2")
+        bar2 = sess.spawn([bar_bin], tag="bar2")
+        indexer2 = sess.spawn([indexer_bin, "serve"], tag="indexer2")
         ok_ping, out_ping = _wait_cmd([neodesk, "ping"], sess.env, timeout_s=12.0)
         ok_idx, out_idx = _wait_cmd([neodesk, "indexer", "status"], sess.env, timeout_s=10.0)
         time.sleep(0.5)
-        assert ok_ping, f"shell failed to recover after SIGKILL: {out_ping}"
-        assert ok_idx, f"indexer failed to recover after SIGKILL: {out_idx}"
-        assert shell2.poll() is None
-        assert bar2.poll() is None
-        assert indexer2.poll() is None
+        assert ok_ping, f"shell failed to recover after SIGKILL: {out_ping} | {sess.read_log('shell2')}"
+        assert ok_idx, f"indexer failed to recover after SIGKILL: {out_idx} | {sess.read_log('indexer2')}"
+        assert shell2.poll() is None, f"shell2 exited ({shell2.poll()}): {sess.read_log('shell2')}"
+        assert bar2.poll() is None, f"bar2 exited ({bar2.poll()}): {sess.read_log('bar2')}"
+        assert indexer2.poll() is None, f"indexer2 exited ({indexer2.poll()}): {sess.read_log('indexer2')}"
     return {
         "drill": "daemon_sigkill_restart_recovery",
         "ok": True,

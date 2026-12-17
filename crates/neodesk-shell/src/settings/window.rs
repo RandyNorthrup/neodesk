@@ -463,7 +463,7 @@ impl Settings {
             gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).hexpand(true).build();
         page_header.add_css_class("settings-page-header");
         let header_icon = gtk::Image::from_icon_name(PAGES[0].icon);
-        header_icon.set_pixel_size(18);
+        header_icon.set_pixel_size(16);
         let header_title = gtk::Label::builder().label(PAGES[0].title).xalign(0.0).build();
         header_title.add_css_class("settings-page-title");
         let header_group = gtk::Label::builder().label(PAGES[0].group).valign(gtk::Align::Center).build();

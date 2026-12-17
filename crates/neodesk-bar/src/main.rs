@@ -6,6 +6,7 @@
 //! false (Waybar is still the bar: never a second one), follows the config file (the theme and `[bar]` apply at once,
 //! and turning the bar off ends it), and ends on SIGTERM or SIGINT or when the compositor goes away.
 
+use std::cell::Cell;
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -122,15 +123,22 @@ fn serve(dirs: &XdgDirs, settings: &Config) -> u8 {
             glib::ControlFlow::Break
         });
     }
+    let closed_error = Rc::new(Cell::new(false));
     {
-        let main_loop = main_loop.clone();
-        display.connect_closed(move |_, _| main_loop.quit());
+        let (main_loop, closed_error) = (main_loop.clone(), Rc::clone(&closed_error));
+        display.connect_closed(move |_, is_error| {
+            if is_error {
+                log::warn("the Wayland display closed with a protocol error");
+                closed_error.set(true);
+            }
+            main_loop.quit();
+        });
     }
     main_loop.run();
     if let Some(follow) = follow {
         follow.cancel();
     }
-    EXIT_OK
+    if closed_error.get() { EXIT_FAILED } else { EXIT_OK }
 }
 
 fn run() -> u8 {

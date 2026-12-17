@@ -38,8 +38,15 @@ const ALLOWED_CHANNEL_ORIGINS: &[&str] = &[
 ];
 
 /// Packages belonging to NeoDesk OS itself and its custom runtimes/themes.
-const NEODESK_PACKAGES: &[&str] =
-    &["neodesk", "neodesk-live", "neodesk-keyring", "wine-neodesk", "win11-icon-theme-neodesk", "ost-bin"];
+const NEODESK_PACKAGES: &[&str] = &[
+    "neodesk",
+    "neodesk-live",
+    "neodesk-keyring",
+    "wine-neodesk",
+    "opencl-mesa-neodesk",
+    "win11-icon-theme-neodesk",
+    "ost-bin",
+];
 
 /// Core security-critical and kernel/system packages highlighted under `Security & System`.
 const SECURITY_CORE_PREFIXES: &[&str] = &[
@@ -449,13 +456,22 @@ pub fn detect_repo_config() -> RepoConfig {
 }
 
 /// Return true if a kernel upgrade was installed since boot (running kernel module tree is gone).
+///
+/// Inside containers where no kernel packages are installed in `/usr/lib/modules`, returns `false`
+/// rather than falsely claiming the host kernel is outdated.
 #[must_use]
 pub fn detect_reboot_required() -> (bool, String) {
     let running = fs::read_to_string("/proc/sys/kernel/osrelease").map_or_default(|s| s.trim().to_owned());
     if running.is_empty() {
         return (false, String::new());
     }
-    let modules_dir = Path::new("/usr/lib/modules").join(&running);
+    let modules_root = Path::new("/usr/lib/modules");
+    let has_installed_kernels =
+        fs::read_dir(modules_root).is_ok_and(|mut rd| rd.any(|entry| entry.is_ok_and(|e| e.path().is_dir())));
+    if !has_installed_kernels {
+        return (false, running);
+    }
+    let modules_dir = modules_root.join(&running);
     (!modules_dir.is_dir(), running)
 }
 

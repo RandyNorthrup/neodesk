@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 # Pinned by digest (same image as CI); refresh deliberately with the CI workflow.
-image=archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+image=${CONTAINER_IMAGE:-mirror.gcr.io/library/archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239}
 version=$(sed -n 's/^pkgver=//p' "$here/PKGBUILD")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
