@@ -6,6 +6,7 @@ post_install() {
 			neodesk-indexer.service \
 			neodesk-explorer.service \
 			neodesk-office-update.timer \
+			neodesk-update-check.timer \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
 			pipewire-pulse.socket \
@@ -13,10 +14,20 @@ post_install() {
 		systemctl enable \
 			NetworkManager.service \
 			bluetooth.service \
+			cups.socket \
 			power-profiles-daemon.service \
 			seatd.service >/dev/null 2>&1 || true
 		modprobe ntsync >/dev/null 2>&1 || true
 		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
+		if command -v udevadm >/dev/null 2>&1; then
+			udevadm control --reload-rules >/dev/null 2>&1 || true
+		fi
+	fi
+	if command -v fc-cache >/dev/null 2>&1; then
+		fc-cache -f >/dev/null 2>&1 || true
+	fi
+	if [ -f /usr/share/neodesk/os/user-dirs.defaults ]; then
+		install -Dm644 /usr/share/neodesk/os/user-dirs.defaults /etc/xdg/user-dirs.defaults >/dev/null 2>&1 || true
 	fi
 	if command -v update-mime-database >/dev/null 2>&1; then
 		update-mime-database /usr/share/mime >/dev/null 2>&1 || true
@@ -59,6 +70,7 @@ pre_remove() {
 			neodesk-bar.service \
 			neodesk-indexer.service \
 			neodesk-explorer.service \
-			neodesk-office-update.timer >/dev/null 2>&1 || true
+			neodesk-office-update.timer \
+			neodesk-update-check.timer >/dev/null 2>&1 || true
 	fi
 }

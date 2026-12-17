@@ -174,7 +174,8 @@ configure_multilib_and_32bit() {
 	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib])..."
 	enable_multilib_repo
 	sudo pacman -S --noconfirm --needed \
-		lib32-vulkan-icd-loader lib32-mesa lib32-opencl-mesa opencl-icd-loader opencl-mesa \
+		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk \
+		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools cups udisks2 \
 		lib32-gnutls lib32-libpulse lib32-pipewire \
 		umu-launcher innoextract qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
 }

@@ -15,9 +15,17 @@ pipewire-jack
 zram-generator
 btrfs-progs
 dosfstools
+exfatprogs
 ffmpegthumbnailer
 e2fsprogs
+f2fs-tools
 ntfs-3g
+xfsprogs
+udisks2
+cups
+ttf-carlito
+ttf-caladea
+ttf-liberation
 parted
 cryptsetup
 squashfs-tools
@@ -32,7 +40,8 @@ gamemode
 mangohud
 mesa
 lib32-mesa
-opencl-icd-loader
+ocl-icd
+lib32-ocl-icd
 opencl-mesa-neodesk
 lib32-opencl-mesa
 vulkan-icd-loader

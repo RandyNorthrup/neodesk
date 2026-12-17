@@ -55,8 +55,9 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
     let mut pkgs = BTreeSet::from([
         "mesa",
         "lib32-mesa",
-        "opencl-icd-loader",
-        "opencl-mesa",
+        "ocl-icd",
+        "lib32-ocl-icd",
+        "opencl-mesa-neodesk",
         "lib32-opencl-mesa",
         "vulkan-icd-loader",
         "lib32-vulkan-icd-loader",

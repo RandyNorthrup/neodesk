@@ -8,12 +8,11 @@ arch=('any')
 url="https://github.com/RandyNorthrup/neodesk"
 license=('MIT')
 install=neodesk-keyring.install
-source=('neodesk.gpg' 'neodesk-trusted' 'neodesk-revoked' 'neodesk-mirrorlist')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+source=('neodesk.gpg' 'neodesk-trusted' 'neodesk-revoked')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 package() {
 	install -Dm644 "$srcdir/neodesk.gpg" "$pkgdir/usr/share/pacman/keyrings/neodesk.gpg"
 	install -Dm644 "$srcdir/neodesk-trusted" "$pkgdir/usr/share/pacman/keyrings/neodesk-trusted"
 	install -Dm644 "$srcdir/neodesk-revoked" "$pkgdir/usr/share/pacman/keyrings/neodesk-revoked"
-	install -Dm644 "$srcdir/neodesk-mirrorlist" "$pkgdir/etc/pacman.d/neodesk-mirrorlist"
 }

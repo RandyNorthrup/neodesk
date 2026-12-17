@@ -40,13 +40,24 @@ mkdir -p "$work/win11-icons"
 cp "$root/packaging/win11-icons/PKGBUILD" "$work/win11-icons/"
 (cd "$work/win11-icons" && makepkg --syncdeps --noconfirm)
 
-echo "==> Building neodesk-keyring Arch package..."
-mkdir -p "$work/neodesk-keyring"
-cp "$root/packaging/repo/neodesk-keyring/PKGBUILD" \
-	"$root/packaging/repo/neodesk-keyring/neodesk-keyring.install" \
-	"$root/packaging/repo/neodesk-keyring/neodesk-mirrorlist" \
-	"$work/neodesk-keyring/"
-(cd "$work/neodesk-keyring" && makepkg --nodeps --noconfirm)
+if [ -f "$root/packaging/repo/neodesk-keyring/neodesk.gpg" ] || [ -n "${NEODESK_GPG_KEY:-}" ]; then
+	echo "==> Building neodesk-keyring Arch package..."
+	mkdir -p "$work/neodesk-keyring"
+	cp "$root/packaging/repo/neodesk-keyring/PKGBUILD" \
+		"$root/packaging/repo/neodesk-keyring/neodesk-keyring.install" \
+		"$work/neodesk-keyring/"
+	if [ -f "$root/packaging/repo/neodesk-keyring/neodesk.gpg" ]; then
+		cp "$root/packaging/repo/neodesk-keyring/neodesk.gpg" \
+			"$root/packaging/repo/neodesk-keyring/neodesk-trusted" \
+			"$root/packaging/repo/neodesk-keyring/neodesk-revoked" \
+			"$work/neodesk-keyring/"
+	else
+		gpg --export "$NEODESK_GPG_KEY" >"$work/neodesk-keyring/neodesk.gpg"
+		printf '%s:4:\n' "$NEODESK_GPG_KEY" >"$work/neodesk-keyring/neodesk-trusted"
+		: >"$work/neodesk-keyring/neodesk-revoked"
+	fi
+	(cd "$work/neodesk-keyring" && makepkg --nodeps --noconfirm)
+fi
 
 if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
 	echo "==> Building wine-neodesk Arch package (Neutron Wine 11.10-256 + NeoDesk patches + clean-room mspatcha)..."
@@ -95,7 +106,9 @@ mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
-cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
+if [ -d "$work/neodesk-keyring" ]; then
+	cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
+fi
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/wine-neodesk" ]; then
 	cp "$work"/wine-neodesk/wine-neodesk-*.pkg.tar.zst "$out_dir/"

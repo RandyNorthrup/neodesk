@@ -25,6 +25,7 @@
 //! the file ([`crate::hidden`], decision Q12): [`execute`] reads each item's before it is touched and gives it to the
 //! item where it went (and each folder's contents theirs), and [`rename`] takes it to the new name.
 
+use std::cell::OnceCell;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -563,7 +564,7 @@ fn facts(location: &Location, name: &str, cancel: &Cancel) -> Result<(ItemInfo, 
     };
     let metadata = fs::symlink_metadata(&path).map_err(|e| OpError::from_io(&e, name, name))?;
     let info = ItemInfo {
-        name: name_of(&path),
+        name: name.to_owned(),
         size: metadata.len(),
         modified: Some(metadata.mtime()),
         is_dir: metadata.is_dir(),
@@ -836,7 +837,12 @@ struct Job<'a> {
     reporter: Reporter<'a>,
     failures: Vec<(Location, String)>,
     too_large: Vec<Location>,
-    drive: String,
+    /// Destination/source location queried lazily for its mount display name only if a failure occurs
+    /// (avoiding cold GLib/GIO/GVfs mount-table initialization on fast local copies).
+    drive_location: Option<&'a Location>,
+    /// Pre-captured folder name in case a removable drive disappears before `drive()` is resolved.
+    drive_fallback: String,
+    drive_cache: OnceCell<String>,
     /// The folder the current item goes into: when it is gone, the drive was pulled.
     into: Option<PathBuf>,
     /// Whether deletions count as items done (not while a moved tree's source is removed: it was counted copied).
@@ -862,8 +868,23 @@ impl Job<'_> {
         self.failures.push((location, err.message));
     }
 
+    fn drive(&self) -> &str {
+        self.drive_cache.get_or_init(|| {
+            let Some(location) = self.drive_location else {
+                return String::new();
+            };
+            if let Ok(mount) = location.file().find_enclosing_mount(gio::Cancellable::NONE) {
+                return mount.name().to_string();
+            }
+            if !self.drive_fallback.is_empty() {
+                return self.drive_fallback.clone();
+            }
+            drive_name(location)
+        })
+    }
+
     fn fault_io(&self, err: &io::Error, path: &Path) -> Fault {
-        let error = OpError::from_io(err, &name_of(path), &self.drive);
+        let error = OpError::from_io(err, &name_of(path), self.drive());
         if error.is_fatal() || self.destination_gone() {
             return Fault::Stop(if error.is_fatal() { error } else { self.gone() });
         }
@@ -872,7 +893,7 @@ impl Job<'_> {
 
     fn fault_gio(&self, err: &glib::Error, file: &gio::File) -> Fault {
         let what = file.basename().map_or_default(|b| b.to_string_lossy().into_owned());
-        let error = OpError::from_gio(err, &what, &self.drive);
+        let error = OpError::from_gio(err, &what, self.drive());
         if error.is_fatal() || self.destination_gone() { Fault::Stop(error) } else { Fault::Item(error) }
     }
 
@@ -881,7 +902,7 @@ impl Job<'_> {
     }
 
     fn gone(&self) -> OpError {
-        OpError::new(ErrorKind::Unavailable, format!("{} is no longer available.", self.drive))
+        OpError::new(ErrorKind::Unavailable, format!("{} is no longer available.", self.drive()))
     }
 
     fn stop_if_cancelled(&self) -> Result<(), Fault> {
@@ -1232,13 +1253,13 @@ pub fn execute(
     let total_bytes = plan.total_bytes - skipped.iter().map(|e| e.bytes).sum::<u64>();
     let total_items = plan.total_items - skipped.iter().map(|e| e.items).sum::<u64>();
     let copies = matches!(plan.request.operation, Operation::Copy | Operation::Move);
-    let drive = plan
-        .request
-        .destination
-        .as_ref()
-        .or(plan.request.targets.first())
-        .or(plan.request.sources.first())
-        .map_or_default(drive_name);
+    let drive_location =
+        plan.request.destination.as_ref().or(plan.request.targets.first()).or(plan.request.sources.first());
+    let drive_fallback = drive_location
+        .filter(|loc| loc.path().is_some_and(|p| p.exists()))
+        .map(Location::name)
+        .filter(|name| !name.is_empty() && name != "/")
+        .unwrap_or_default();
     let mut job = Job {
         cancel,
         reporter: Reporter {
@@ -1248,15 +1269,17 @@ pub fn execute(
         },
         failures: Vec::new(),
         too_large: Vec::new(),
-        drive,
+        drive_location,
+        drive_fallback,
+        drive_cache: OnceCell::new(),
         into: None,
         counting_deletes: true,
         pool: (copies && total_items >= MANY_ITEMS).then(|| Pool::new(cancel)),
         stopped: None,
-        copied: Vec::new(),
+        copied: Vec::with_capacity(if copies { plan.entries.len() } else { 0 }),
         folders: Vec::new(),
     };
-    let mut done: Vec<(usize, Location, Location)> = Vec::new();
+    let mut done: Vec<(usize, Location, Location)> = Vec::with_capacity(plan.entries.len());
     let mut not_trashable = Vec::new();
     let mut status = Status::Finished;
     // Each item's Hidden attribute as it was before it was touched, and whether it is a folder merged into one that
@@ -1429,7 +1452,9 @@ fn hand_over(job: &mut Job, entry: &Planned, index: usize) -> Result<Option<Loca
     let (Some(source), Some(target)) = (entry.source.path(), entry.target.as_ref().and_then(Location::path)) else {
         return transfer(job, entry, None, false);
     };
-    job.into = target.parent().map(Path::to_owned);
+    if job.into.as_deref() != target.parent() {
+        job.into = target.parent().map(Path::to_owned);
+    }
     job.submit(Work { source, target, replace: false, entry: Some(index) }).map(|()| None)
 }
 

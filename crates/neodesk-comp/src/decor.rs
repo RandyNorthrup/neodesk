@@ -220,6 +220,45 @@ impl<'a> RoundedSurface<'a> {
     }
 }
 
+/// Intersect `inner` opaque regions with the interior of `clip` (in element-local physical pixels relative to `dst`)
+/// and exclude the four rounded-corner squares (`ceil(radius) + 1`) plus a 1 px straight-edge AA margin so every
+/// reported opaque pixel is guaranteed `coverage == 1.0` in [`ROUNDED_TEXTURE_SHADER`].
+#[allow(clippy::cast_possible_truncation)] // physical pixel coordinates fit in i32
+fn rounded_opaque_regions(
+    inner: &OpaqueRegions<i32, Physical>,
+    dst: Rectangle<i32, Physical>,
+    clip: Rectangle<f64, Physical>,
+    radius: f32,
+) -> OpaqueRegions<i32, Physical> {
+    if inner.is_empty() {
+        return OpaqueRegions::default();
+    }
+    let left = (clip.loc.x - f64::from(dst.loc.x)).ceil() as i32;
+    let top = (clip.loc.y - f64::from(dst.loc.y)).ceil() as i32;
+    let right = (clip.loc.x + clip.size.w - f64::from(dst.loc.x)).floor() as i32;
+    let bottom = (clip.loc.y + clip.size.h - f64::from(dst.loc.y)).floor() as i32;
+    let (ix0, iy0, ix1, iy1) = (left + 1, top + 1, right - 1, bottom - 1);
+    if ix1 <= ix0 || iy1 <= iy0 {
+        return OpaqueRegions::default();
+    }
+    let interior = Rectangle::from_extremities((ix0, iy0), (ix1, iy1));
+    let mut rects: Vec<Rectangle<i32, Physical>> = inner.iter().filter_map(|r| r.intersection(interior)).collect();
+    if rects.is_empty() {
+        return OpaqueRegions::default();
+    }
+    let corner = if radius > 0.0 { radius.ceil() as i32 + 1 } else { 0 };
+    if corner > 0 {
+        let corners = [
+            Rectangle::new((left, top).into(), (corner, corner).into()),
+            Rectangle::new((right - corner, top).into(), (corner, corner).into()),
+            Rectangle::new((left, bottom - corner).into(), (corner, corner).into()),
+            Rectangle::new((right - corner, bottom - corner).into(), (corner, corner).into()),
+        ];
+        rects = Rectangle::subtract_rects_many_in_place(rects, corners);
+    }
+    OpaqueRegions::from_slice(&rects)
+}
+
 impl Element for RoundedSurface<'_> {
     fn id(&self) -> &Id {
         self.inner.id()
@@ -242,9 +281,11 @@ impl Element for RoundedSurface<'_> {
     fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
         self.inner.damage_since(scale, commit)
     }
-    fn opaque_regions(&self, _scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
-        // The rounded corners are see-through, so nothing under the window may be skipped.
-        OpaqueRegions::default()
+    fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        // Honor the client's `wl_surface.set_opaque_region` across the interior while keeping the four rounded
+        // corners (and 1 px AA margin) alpha-blended so wallpaper/windows behind never bleed through opaque
+        // ARGB8888 client surfaces and GPU overdraw behind opaque windows is avoided.
+        rounded_opaque_regions(&self.inner.opaque_regions(scale), self.inner.geometry(scale), self.clip, self.radius)
     }
     fn alpha(&self) -> f32 {
         self.inner.alpha()
@@ -507,6 +548,24 @@ mod tests {
         assert!(glow[3] > 0 && glow[3] < OPAQUE, "a soft glow just outside the ring: {glow:?}");
         assert!(glow[0] > glow[2], "the glow has the accent colour: {glow:?}");
         assert_eq!(pixel(&rows, w, 0, 0)[3], 0, "the glow fades out within its range");
+    }
+
+    #[test]
+    fn rounded_opaque_regions_excludes_corners_and_keeps_opaque_interior() {
+        let dst = Rectangle::new((10, 20).into(), (400, 300).into());
+        let full = OpaqueRegions::from_slice(&[Rectangle::from_size((400, 300).into())]);
+        let regions = rounded_opaque_regions(&full, dst, dst.to_f64(), 14.0);
+        assert!(!regions.is_empty(), "interior of an opaque rounded window must remain opaque");
+        // Every pixel inside the four 15x15 corner squares is excluded so corners alpha-blend cleanly.
+        for pt in [(0, 0), (14, 14), (399, 0), (385, 14), (0, 299), (14, 285), (399, 299), (385, 285)] {
+            assert!(!regions.iter().any(|r| r.contains(pt)), "corner point {pt:?} must stay outside opaque regions");
+        }
+        // Center and straight-edge interior (inset by 1 px) stay opaque so ARGB8888 surfaces don't bleed through.
+        for pt in [(200, 150), (200, 1), (200, 298), (1, 150), (398, 150)] {
+            assert!(regions.iter().any(|r| r.contains(pt)), "interior point {pt:?} must remain opaque");
+        }
+        // Empty client opaque regions stay empty (transparent overlays remain alpha-blended).
+        assert!(rounded_opaque_regions(&OpaqueRegions::default(), dst, dst.to_f64(), 14.0).is_empty());
     }
 
     #[test]

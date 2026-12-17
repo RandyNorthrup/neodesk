@@ -1,0 +1,12 @@
+diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -461,7 +461,7 @@
+     }
+     else
+     {
+-        CONTEXT ctx DECLSPEC_ALIGN(16);
++        DECLSPEC_ALIGN(16) CONTEXT ctx;
+ 
+         cid.UniqueProcess = pid;
+         cid.UniqueThread = tid;

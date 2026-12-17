@@ -75,17 +75,26 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "libretro-kronos",
     "libretro-mame",
     "libretro-scummvm",
-    "wine",
+    "wine-neodesk",
     "wine-mono",
     "wine-gecko",
     "winetricks",
+    "ttf-carlito",
+    "ttf-caladea",
+    "ttf-liberation",
+    "exfatprogs",
+    "xfsprogs",
+    "f2fs-tools",
+    "cups",
+    "udisks2",
     // Full-ISO dual-kernel, multilib gaming, and standalone emulator suite
     "linux-lts",
     "pipewire-jack",
     "zram-generator",
     "lib32-mesa",
-    "opencl-icd-loader",
-    "opencl-mesa",
+    "ocl-icd",
+    "lib32-ocl-icd",
+    "opencl-mesa-neodesk",
     "lib32-opencl-mesa",
     "lib32-vulkan-icd-loader",
     "lib32-gnutls",
@@ -965,7 +974,9 @@ pub fn finalize_live_target(
             "greetd.service",
             "NetworkManager.service",
             "bluetooth.service",
+            "cups.socket",
             "power-profiles-daemon.service",
+            "scx_lavd.service",
             "seatd.service",
         ],
         None,
@@ -1012,6 +1023,18 @@ pub fn finalize_live_target(
     finalize_target_services_and_caches(root)?;
 
     emit(0.95, "Installing silent unified UEFI + Legacy BIOS bootloader (Limine)…");
+    install_target_limine_bootloader(root, plan, mounted, has_nvidia)?;
+    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/mkinitcpio", "-P"], None);
+    let _ = run_logged("/usr/bin/umount", &["-R", TARGET_MOUNT], None);
+    Ok(())
+}
+
+fn install_target_limine_bootloader(
+    root: &Path,
+    plan: &PartitionPlan,
+    mounted: &MountedTarget,
+    has_nvidia: bool,
+) -> Result<(), String> {
     let limine_conf = render_installed_limine_conf(&mounted.root_uuid, mounted.luks_uuid.as_deref(), has_nvidia);
     let limine_dir = root.join("boot/limine");
     fs::create_dir_all(&limine_dir).map_err(|err| format!("mkdir /boot/limine: {err}"))?;
@@ -1027,8 +1050,6 @@ pub fn finalize_live_target(
             .map_err(|err| format!("install limine-bios.sys: {err}"))?;
         let _ = run_logged("/usr/bin/limine", &["bios-install", &plan.parent_disk], None);
     }
-    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/mkinitcpio", "-P"], None);
-    let _ = run_logged("/usr/bin/umount", &["-R", TARGET_MOUNT], None);
     Ok(())
 }
 
@@ -1068,6 +1089,8 @@ fn finalize_target_services_and_caches(root: &Path) -> Result<(), String> {
             "neodesk-bar.service",
             "neodesk-indexer.service",
             "neodesk-explorer.service",
+            "neodesk-office-update.timer",
+            "neodesk-update-check.timer",
             "gnome-keyring-daemon.socket",
             "pipewire.socket",
             "pipewire-pulse.socket",
@@ -1075,6 +1098,11 @@ fn finalize_target_services_and_caches(root: &Path) -> Result<(), String> {
         ],
         None,
     );
+    let user_dirs_src = root.join("usr/share/neodesk/os/user-dirs.defaults");
+    if user_dirs_src.is_file() {
+        let _ = fs::copy(&user_dirs_src, root.join("etc/xdg/user-dirs.defaults"));
+    }
+    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/fc-cache", "-f"], None);
     let _ = run_logged(
         "/usr/bin/arch-chroot",
         &[
@@ -1226,7 +1254,9 @@ mod tests {
 
         let online = target_install_packages(&[GpuVendor::Intel], true, &["firefox", "steam"]);
         assert!(online.contains(&"linux-lts"));
-        assert!(online.contains(&"wine"));
+        assert!(online.contains(&"wine-neodesk"));
+        assert!(online.contains(&"opencl-mesa-neodesk"));
+        assert!(online.contains(&"ocl-icd"));
         assert!(online.contains(&"retroarch"));
         assert!(online.contains(&"scx-scheds"));
         assert!(online.contains(&"steam"));

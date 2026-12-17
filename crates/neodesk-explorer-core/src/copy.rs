@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gio::prelude::*;
-use rustix::fs::{CWD, OFlags, RenameFlags};
+use rustix::fs::{CWD, OFlags, RenameFlags, XattrFlags};
 use rustix::io::Errno;
 
 /// How much is copied between two looks at the cancel flag (8 MiB: a cancel lands in ~10 ms at disk speed).
@@ -30,6 +30,8 @@ pub const TEMPORARY_PREFIX: &str = ".explorer-part-";
 pub const XATTRS: &str = "xattr::*";
 /// The attribute written to find out whether a filesystem keeps user extended attributes.
 pub const PROBE_ATTRIBUTE: &str = "xattr::neodesk.probe";
+/// The on-disk Linux xattr name corresponding to [`PROBE_ATTRIBUTE`].
+const PROBE_USER_XATTR: &str = "user.neodesk.probe";
 const PROBE_VALUE: &str = "1";
 /// How a user extended attribute's name starts on disk.
 const USER_ATTRIBUTE: &[u8] = b"user.";
@@ -272,15 +274,8 @@ pub fn copy_xattrs(source: &Path, target: &Path) -> io::Result<()> {
 #[must_use]
 pub fn keeps_user_xattrs(folder: &Path) -> bool {
     let Ok((path, file)) = temporary_in(folder) else { return true }; // cannot tell: nothing to warn about
+    let kept = rustix::fs::fsetxattr(&file, PROBE_USER_XATTR, PROBE_VALUE.as_bytes(), XattrFlags::empty()).is_ok();
     drop(file);
-    let kept = gio::File::for_path(&path)
-        .set_attribute_string(
-            PROBE_ATTRIBUTE,
-            PROBE_VALUE,
-            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-            gio::Cancellable::NONE,
-        )
-        .is_ok();
     let _ = fs::remove_file(&path);
     kept
 }

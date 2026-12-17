@@ -112,6 +112,22 @@ impl Location {
     /// The item called `name` in this folder.
     #[must_use]
     pub fn child(&self, name: &str) -> Self {
+        if self.0.starts_with(LOCAL)
+            && !self.0.contains(['?', '#'])
+            && is_plain(Path::new(&self.0[7..]))
+            && !name.is_empty()
+            && name != "."
+            && name != ".."
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
+        {
+            let mut uri = String::with_capacity(self.0.len() + 1 + name.len());
+            uri.push_str(&self.0);
+            if !uri.ends_with('/') {
+                uri.push('/');
+            }
+            uri.push_str(name);
+            return Self(uri);
+        }
         if let Some(path) = self.plain()
             && !name.contains('/')
         {
