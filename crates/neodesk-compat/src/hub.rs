@@ -624,7 +624,11 @@ fn build_game_row(ctx: &HubCtx, game: &InstalledGame) -> gtk::Box {
     let argv = game.launch_argv.clone();
     play_btn.connect_clicked(move |_| {
         if let Some(ref id) = app_id_opt {
-            window::open_mode(&app_ref, dirs_ref.clone(), OpenMode::LaunchInstalled(id.clone()));
+            window::open_mode(
+                &app_ref,
+                dirs_ref.clone(),
+                OpenMode::LaunchInstalled { app_id: id.clone(), extra_args: Vec::new() },
+            );
         } else if is_rom || argv.first().is_some_and(|a| a == "neodesk-compat") {
             window::open_mode(&app_ref, dirs_ref.clone(), OpenMode::NativeOpen(install_path.clone()));
         } else {
@@ -1183,7 +1187,11 @@ fn show_script_complete_window(app: &gtk::Application, dirs: &XdgDirs, manifest:
     let win_p = win.clone();
     play_btn.connect_clicked(move |_| {
         win_p.close();
-        window::open_mode(&app_p, dirs_p.clone(), OpenMode::LaunchInstalled(id.clone()));
+        window::open_mode(
+            &app_p,
+            dirs_p.clone(),
+            OpenMode::LaunchInstalled { app_id: id.clone(), extra_args: Vec::new() },
+        );
     });
     actions.append(&close_btn);
     actions.append(&play_btn);

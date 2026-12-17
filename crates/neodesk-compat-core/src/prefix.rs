@@ -171,6 +171,9 @@ pub struct AppManifest {
     /// Additional extracted icons created by multi-app installers (cleaned up atomically).
     #[serde(default)]
     pub extra_icons: Vec<PathBuf>,
+    /// Optional Freedesktop MIME types / URI schemes (e.g. `x-scheme-handler/tel`).
+    #[serde(default)]
+    pub mime_types: Vec<String>,
 }
 
 impl Default for AppManifest {
@@ -215,6 +218,7 @@ impl Default for AppManifest {
             dpi: default_dpi(),
             extra_desktop_entries: Vec::new(),
             extra_icons: Vec::new(),
+            mime_types: Vec::new(),
         }
     }
 }
@@ -983,9 +987,18 @@ pub fn render_desktop_entry(manifest: &AppManifest) -> String {
         .map_or_else(|| "application-x-ms-dos-executable".to_owned(), |p| p.to_string_lossy().into_owned());
     let wm_class = Path::new(&manifest.executable).file_name().and_then(|n| n.to_str()).unwrap_or(&manifest.app_id);
     let categories = if manifest.is_game { "Game;" } else { "Utility;" };
+    let (exec_suffix, mime_line) = if manifest.mime_types.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let mut joined = manifest.mime_types.join(";");
+        if !joined.ends_with(';') {
+            joined.push(';');
+        }
+        (" %u".to_owned(), format!("MimeType={joined}\n"))
+    };
     format!(
-        "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}\nIcon={}\nCategories={}\nStartupWMClass={}\nX-NeoDesk-Compat=windows\n",
-        manifest.name, manifest.app_id, icon_line, categories, wm_class
+        "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}{}\nIcon={}\nCategories={}\n{}StartupWMClass={}\nX-NeoDesk-Compat=windows\n",
+        manifest.name, manifest.app_id, exec_suffix, icon_line, categories, mime_line, wm_class
     )
 }
 

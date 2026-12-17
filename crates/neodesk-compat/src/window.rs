@@ -198,8 +198,13 @@ pub enum OpenMode {
     NativeOpen(PathBuf),
     /// Open the interactive Installer / Advanced Options card explicitly (`--configure <FILE>`).
     Configure(PathBuf),
-    /// Launch an already-installed Windows/Linux game or app with the Slide-Down Option Menu (`--launch <APP_ID>`).
-    LaunchInstalled(String),
+    /// Launch an already-installed Windows/Linux game or app with the Slide-Down Option Menu (`--launch <APP_ID> [ARGS...]`).
+    LaunchInstalled {
+        /// Installed prefix slug.
+        app_id: String,
+        /// Optional trailing URI/CLI arguments (e.g. `tel:+15551234567`).
+        extra_args: Vec<String>,
+    },
     /// Launch a specific executable inside an existing installed prefix (`--launch-in <APP_ID> <EXE> [ARGS...]`).
     LaunchInPrefix {
         /// Installed prefix slug (e.g. `"microsoft-office-2019"` or `"microsoft-365"`).
@@ -223,10 +228,13 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
     match mode {
         OpenMode::Hub => crate::hub::open_games_hub_window(app, &dirs),
         OpenMode::Configure(path) => open_configure_window(app, dirs, &path),
-        OpenMode::LaunchInstalled(app_id) => {
+        OpenMode::LaunchInstalled { app_id, extra_args } => {
             let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, &app_id);
             match neodesk_compat_core::prefix::load_manifest(&pfx) {
-                Ok(manifest) => launch_windows_with_progress(app, dirs, manifest),
+                Ok(mut manifest) => {
+                    manifest.args.extend(extra_args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
+                    launch_windows_with_progress(app, dirs, manifest);
+                }
                 Err(err) => show_error_window(app, "Could Not Start Application", &err.to_string()),
             }
         }

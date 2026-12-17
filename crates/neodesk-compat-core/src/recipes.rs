@@ -472,6 +472,26 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         notes: "Direct USB flashing works best with native hardware access; NeoDesk's native ISO Writer or Ventoy can flash bootable drives directly.",
         native_alternative: Some("Impression / BalenaEtcher (native) / Ventoy"),
     },
+    AppRecipe {
+        id: "elevate-uc",
+        display_name: "Elevate UC",
+        tier: SupportTier::Verified,
+        match_tokens: &["elevate-uc", "elevate uc", "elevate_uc", "intermedia elevate", "elevate.exe"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win11",
+        runtime_verbs: &["dxvk", "corefonts"],
+        dll_overrides: &[
+            ("d3d11", "native,builtin"),
+            ("dxgi", "native,builtin"),
+            ("d3d10core", "native,builtin"),
+            ("d3d9", "native,builtin"),
+        ],
+        umu_id: None,
+        realtime_audio: true,
+        notes: "Automatically configured with hardware-accelerated UI rendering, low-latency VoIP audio and headset microphone routing, and native call-link handling.",
+        native_alternative: None,
+    },
     // ── PC Gaming Storefronts & Launchers ──────────────────────────────────────
     AppRecipe {
         id: "steam-windows",
@@ -931,6 +951,11 @@ mod tests {
         assert_eq!(match_recipe("ClipStudioPaint.exe").expect("csp").id, "clip-studio-paint");
         assert_eq!(match_recipe("Paint.NET.5.1.exe").expect("pdn").id, "paint-net");
         assert_eq!(match_recipe("itch-setup.exe").expect("itch").id, "game-launchers");
+        let elevate = match_recipe("elevate-uc.exe").expect("elevate uc");
+        assert_eq!(elevate.id, "elevate-uc");
+        assert_eq!(elevate.tier, SupportTier::Verified);
+        assert!(elevate.realtime_audio);
+        assert!(elevate.runtime_verbs.contains(&"dxvk"));
 
         assert!(match_recipe("Smart.Switch.PC_Setup.exe").is_none(), "must not false-match 'itch' inside 'switch'");
         assert!(

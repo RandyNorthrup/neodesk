@@ -153,6 +153,8 @@ package() {
 		"$pkgdir/usr/share/applications/org.neodesk.Camera.desktop"
 	install -Dm644 data/os/wireplumber/51-neodesk-camera-names.conf \
 		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/51-neodesk-camera-names.conf"
+	install -Dm644 data/os/wireplumber/52-neodesk-headset-priority.conf \
+		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/52-neodesk-headset-priority.conf"
 	# Native Text & Codepad Editor (`neodesk edit`).
 	install -Dm755 target/release/neodesk-edit "$pkgdir/usr/bin/neodesk-edit"
 	install -Dm644 data/applications/org.neodesk.TextEditor.desktop \

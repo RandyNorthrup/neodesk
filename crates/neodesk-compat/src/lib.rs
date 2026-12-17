@@ -879,6 +879,14 @@ pub fn spawn_rom_child(dirs: &XdgDirs, settings: &RomSettings) -> Result<(Child,
 /// # Errors
 /// Returns an error if the manifest cannot be loaded or the runtime binary cannot be spawned.
 pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> {
+    launch_installed_app_with_args(dirs, app_id, &[])
+}
+
+/// Launch an installed isolated Windows app with optional extra CLI or URI arguments (e.g. `tel:`/`gomeet:`).
+///
+/// # Errors
+/// Returns an error if the manifest cannot be loaded or the runtime binary cannot be spawned.
+pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: &[String]) -> Result<(), String> {
     let pfx = prefix_dir(dirs, app_id);
     let manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
@@ -901,6 +909,7 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     argv.push(runner.program.clone());
     argv.push(manifest.executable);
     argv.extend(manifest.args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
+    argv.extend(extra_args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
     disable_wine_coredumps();
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
 }

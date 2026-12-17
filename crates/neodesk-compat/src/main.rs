@@ -10,8 +10,8 @@ use std::process::ExitCode;
 
 use gio::prelude::*;
 use neodesk_compat::{
-    discover_games, extract_exe_thumbnail, inspect_file, inspection_to_json, launch_installed_app, list_installed_apps,
-    uninstall_installed_app, window,
+    discover_games, extract_exe_thumbnail, inspect_file, inspection_to_json, launch_installed_app_with_args,
+    list_installed_apps, uninstall_installed_app, window,
 };
 use neodesk_compat_core::games::GameModeCapabilities;
 use neodesk_compat_core::recipes;
@@ -196,13 +196,16 @@ fn main() -> ExitCode {
                 }
             }
         }
-        ["--launch-headless", app_id] => match launch_installed_app(&dirs, app_id) {
-            Ok(()) => return ExitCode::SUCCESS,
-            Err(err) => {
-                write_stderr(&format!("neodesk-compat: {err}"));
-                return ExitCode::FAILURE;
+        ["--launch-headless", app_id, rest @ ..] => {
+            let extra: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
+            match launch_installed_app_with_args(&dirs, app_id, &extra) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
             }
-        },
+        }
         ["--launch-android", pkg] => match neodesk_compat::android::launch_android_app(pkg) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {
@@ -300,7 +303,10 @@ fn main() -> ExitCode {
             executable: PathBuf::from(exe),
             args: rest.iter().map(|s| (*s).to_owned()).collect(),
         },
-        ["--launch" | "launch", app_id] => window::OpenMode::LaunchInstalled((*app_id).to_owned()),
+        ["--launch" | "launch", app_id, rest @ ..] => window::OpenMode::LaunchInstalled {
+            app_id: (*app_id).to_owned(),
+            extra_args: rest.iter().map(|s| (*s).to_owned()).collect(),
+        },
         ["--uninstall" | "uninstall", app_id] => match uninstall_installed_app(&dirs, app_id) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {
