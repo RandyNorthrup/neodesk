@@ -456,7 +456,7 @@ impl DockConfig {
 section! {
     /// `[wallpaper]`: the desktop background, drawn by NeoDesk.
     WallpaperConfig = "wallpaper" {
-        mode: String = s("colour"), Kind::Str(Some(WALLPAPER_MODES)), "Show an image or a plain colour";
+        mode: String = s("image"), Kind::Str(Some(WALLPAPER_MODES)), "Show an image or a plain colour";
         image: String = String::new(), Kind::Str(None), "Image file for every monitor (absolute path or ~/...)";
         colour: String = s("#0d0809"), Kind::Str(None), "Background colour (#rrggbb)";
         fit: String = s("fill"), Kind::Str(Some(WALLPAPER_FITS)), "How the image fits the screen";
@@ -504,7 +504,7 @@ section! {
     /// The click commands run through `sh -c`, like Waybar's `on-click`; left empty, the clock, volume, battery,
     /// Bluetooth and network items open their built-in flyouts.
     BarConfig = "bar" {
-        enabled: bool = false, Kind::Bool, "Show NeoDesk's bar (in place of Waybar)";
+        enabled: bool = true, Kind::Bool, "Show NeoDesk's bar (in place of Waybar)";
         clock_click: String = String::new(), Kind::Str(None), "Command run when the clock is clicked";
         bluetooth_click: String = String::new(), Kind::Str(None), "Command run when the Bluetooth item is clicked";
         bluetooth_right_click: String = String::new(), Kind::Str(None),

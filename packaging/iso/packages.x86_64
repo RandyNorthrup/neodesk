@@ -18,6 +18,8 @@ limine
 efibootmgr
 plymouth
 pipewire-jack
+rtkit
+chromium
 zram-generator
 btrfs-progs
 dosfstools

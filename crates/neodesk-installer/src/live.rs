@@ -95,6 +95,8 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "sof-firmware",
     "alsa-firmware",
     "alsa-ucm-conf",
+    "rtkit",
+    "chromium",
     "pipewire-jack",
     "zram-generator",
     "lib32-mesa",
@@ -878,6 +880,7 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
              \n\
              [Service]\n\
              Type=simple\n\
+             TTYPath=/dev/tty1\n\
              StandardInput=tty\n\
              StandardOutput=null\n\
              StandardError=null\n\
@@ -921,6 +924,44 @@ pub fn cleanup_live_artifacts_for_target(root: &Path) -> Result<(), String> {
     }
     fs::write(root.join("etc/hostname"), "neodesk\n").map_err(|err| format!("write hostname: {err}"))?;
     fs::write(root.join("etc/vconsole.conf"), "KEYMAP=us\n").map_err(|err| format!("write vconsole.conf: {err}"))?;
+    configure_target_locale_files(root)?;
+    Ok(())
+}
+
+/// Enable `en_US.UTF-8 UTF-8` in `<root>/etc/locale.gen` and write `LANG=en_US.UTF-8` to
+/// `<root>/etc/locale.conf` so `locale-gen` produces a working UTF-8 system locale on first boot.
+///
+/// # Errors
+/// Returns an error if `/etc/locale.conf` or `/etc/locale.gen` cannot be written.
+pub fn configure_target_locale_files(root: &Path) -> Result<(), String> {
+    let etc_dir = root.join("etc");
+    fs::create_dir_all(&etc_dir).map_err(|err| format!("mkdir etc: {err}"))?;
+    fs::write(etc_dir.join("locale.conf"), "LANG=en_US.UTF-8\n")
+        .map_err(|err| format!("write etc/locale.conf: {err}"))?;
+    let locale_gen = etc_dir.join("locale.gen");
+    let existing = fs::read_to_string(&locale_gen).unwrap_or_default();
+    let has_active_en_us = existing.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.starts_with('#') && trimmed.starts_with("en_US.UTF-8")
+    });
+    if !has_active_en_us {
+        let mut out = String::with_capacity(existing.len() + 32);
+        let mut uncommented = false;
+        for line in existing.lines() {
+            let trimmed = line.trim();
+            if !uncommented && (trimmed == "#en_US.UTF-8 UTF-8" || trimmed == "# en_US.UTF-8 UTF-8") {
+                out.push_str("en_US.UTF-8 UTF-8\n");
+                uncommented = true;
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        if !uncommented {
+            out.push_str("en_US.UTF-8 UTF-8\n");
+        }
+        fs::write(&locale_gen, out).map_err(|err| format!("write etc/locale.gen: {err}"))?;
+    }
     Ok(())
 }
 
@@ -1225,6 +1266,7 @@ fn initialize_target_machine_and_services(root: &Path) {
         let _ = fs::remove_file(&machine_id_path);
         let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemd-machine-id-setup"], None);
     }
+    let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/locale-gen"], None);
     let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/userdel", "-r", "live"], None);
     let _ = run_logged(
         "/usr/bin/arch-chroot",

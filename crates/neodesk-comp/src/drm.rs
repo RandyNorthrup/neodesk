@@ -1915,8 +1915,17 @@ fn register_drm_sources(
 }
 
 /// Resident NeoDesk systemd user units started automatically when entering a bare-metal DRM session.
-pub const SESSION_USER_SERVICES: [&str; 4] =
-    ["neodesk-warm.service", "neodesk-bar.service", "neodesk-indexer.service", "neodesk-explorer.service"];
+///
+/// `neodesk-session.target` activates `graphical-session.target` and `xdg-desktop-autostart.target`
+/// cleanly so portals, autostart entries (`neodesk-setup`), and all desktop services run as a real
+/// Wayland session and stop cleanly on logout.
+pub const SESSION_USER_SERVICES: [&str; 5] = [
+    "neodesk-session.target",
+    "neodesk-warm.service",
+    "neodesk-bar.service",
+    "neodesk-indexer.service",
+    "neodesk-explorer.service",
+];
 
 /// Build the session environment key/value pairs exported to `systemd --user` and D-Bus activation
 /// when `neodesk-comp` runs as the primary bare-metal Wayland desktop session.
@@ -1944,8 +1953,16 @@ pub fn session_env_pairs(
 }
 
 fn export_env_pairs(pairs: &[(&'static str, String)]) {
+    let dbus_addr = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().filter(|v| !v.is_empty()).or_else(|| {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
+        let bus = Path::new(&runtime).join("bus");
+        bus.exists().then(|| format!("unix:path={}", bus.display()))
+    });
     let mut dbus = Command::new("dbus-update-activation-environment");
     dbus.arg("--systemd");
+    if let Some(addr) = &dbus_addr {
+        dbus.env("DBUS_SESSION_BUS_ADDRESS", addr);
+    }
     for (k, v) in pairs {
         dbus.arg(format!("{k}={v}"));
     }
@@ -1953,6 +1970,9 @@ fn export_env_pairs(pairs: &[(&'static str, String)]) {
     if !ok {
         let mut systemctl = Command::new("systemctl");
         systemctl.args(["--user", "import-environment"]);
+        if let Some(addr) = &dbus_addr {
+            systemctl.env("DBUS_SESSION_BUS_ADDRESS", addr);
+        }
         for (k, v) in pairs {
             systemctl.arg(k);
             systemctl.env(k, v);
@@ -1962,7 +1982,13 @@ fn export_env_pairs(pairs: &[(&'static str, String)]) {
 }
 
 fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
-    let pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
+    let mut pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
+    if std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().is_none_or(|v| v.is_empty())
+        && let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR")
+        && Path::new(&runtime).join("bus").exists()
+    {
+        pairs.push(("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={runtime}/bus")));
+    }
     export_env_pairs(&pairs);
 
     let mut start = Command::new("systemctl");
@@ -1979,6 +2005,7 @@ fn stop_bare_metal_session_services() {
             "--user",
             "--no-block",
             "stop",
+            "neodesk-session.target",
             "neodesk-warm.service",
             "neodesk-bar.service",
             "neodesk-explorer.service",
@@ -2279,7 +2306,8 @@ mod tests {
 
         let with_x11 = session_env_pairs("wayland-1", Some(":0"), ctrl, ev);
         assert!(with_x11.contains(&("DISPLAY", ":0".to_owned())));
-        assert_eq!(SESSION_USER_SERVICES.len(), 4);
+        assert_eq!(SESSION_USER_SERVICES.len(), 5);
+        assert!(SESSION_USER_SERVICES.contains(&"neodesk-session.target"));
         assert!(SESSION_USER_SERVICES.contains(&"neodesk-bar.service"));
     }
 }

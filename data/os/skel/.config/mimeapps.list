@@ -1,0 +1,21 @@
+[Default Applications]
+inode/directory=org.neodesk.FileExplorer.desktop
+text/html=chromium.desktop
+application/xhtml+xml=chromium.desktop
+x-scheme-handler/http=chromium.desktop
+x-scheme-handler/https=chromium.desktop
+x-scheme-handler/about=chromium.desktop
+x-scheme-handler/unknown=chromium.desktop
+application/pdf=org.neodesk.DocumentViewer.desktop
+image/png=org.neodesk.ImageViewer.desktop
+image/jpeg=org.neodesk.ImageViewer.desktop
+image/webp=org.neodesk.ImageViewer.desktop
+image/gif=org.neodesk.ImageViewer.desktop
+image/svg+xml=org.neodesk.ImageViewer.desktop
+video/mp4=org.neodesk.MediaPlayer.desktop
+video/x-matroska=org.neodesk.MediaPlayer.desktop
+video/webm=org.neodesk.MediaPlayer.desktop
+audio/mpeg=org.neodesk.MediaPlayer.desktop
+audio/flac=org.neodesk.MediaPlayer.desktop
+audio/ogg=org.neodesk.MediaPlayer.desktop
+text/plain=org.neodesk.TextEditor.desktop

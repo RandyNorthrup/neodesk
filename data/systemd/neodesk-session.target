@@ -1,0 +1,6 @@
+[Unit]
+Description=NeoDesk Wayland Desktop Session
+Documentation=https://github.com/RandyNorthrup/neodesk
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target xdg-desktop-autostart.target
+After=graphical-session-pre.target
