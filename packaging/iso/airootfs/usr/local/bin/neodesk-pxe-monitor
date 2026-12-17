@@ -78,7 +78,7 @@ if [ -n "$ssh_key_url" ] && command -v sshd >/dev/null 2>&1; then
 			printf '%s\n' "$pubkey" >/root/.ssh/authorized_keys
 			chmod 600 /root/.ssh/authorized_keys
 			install -d -m 755 /etc/ssh/sshd_config.d
-			cat >/etc/ssh/sshd_config.d/90-neodesk-pxe.conf <<'EOF'
+			cat >/etc/ssh/sshd_config.d/00-neodesk-pxe.conf <<'EOF'
 PermitRootLogin prohibit-password
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -124,6 +124,7 @@ fi
 	echo "--- BLOCK DEVICES ---"
 	lsblk -o NAME,SIZE,TYPE,FSTYPE,MODEL,TRAN,RM,MOUNTPOINT 2>/dev/null || true
 	echo "--- AUDIO ---"
+	cat /proc/asound/cards 2>/dev/null || true
 	aplay -l 2>/dev/null || true
 	echo "--- USB ---"
 	lsusb 2>/dev/null || true

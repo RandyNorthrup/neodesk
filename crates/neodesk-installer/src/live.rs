@@ -193,6 +193,43 @@ pub const DEFAULT_NEODESK_MIRRORLIST: &str = "\
 Server = https://neodesk-updates.objectipy.workers.dev/stable/$arch
 ";
 
+/// Geo-routed HTTPS Arch Linux mirrorlist written when the unpacked ISO's `/etc/pacman.d/mirrorlist`
+/// contains only commented-out mirrors (stock `pacman-mirrorlist` default).
+pub const DEFAULT_ARCH_MIRRORLIST: &str = "\
+# NeoDesk OS Geo-Routed Arch Linux Mirrorlist (Fastly Global CDN + Tier-1 HTTPS mirrors)
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch
+Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch
+Server = https://mirror.leaseweb.net/archlinux/$repo/os/$arch
+";
+
+/// Ensure `<root>/etc/pacman.d/mirrorlist` contains at least one active (uncommented) `Server =`
+/// entry so optional installer bundles, App Store, and 1-click System Updates can sync Arch repos
+/// immediately on first install without requiring manual mirror configuration.
+///
+/// # Errors
+/// Returns an error if `/etc/pacman.d` cannot be created or `mirrorlist` cannot be written.
+pub fn ensure_target_arch_mirrorlist(root: &Path) -> Result<bool, String> {
+    let mirror_dir = root.join("etc/pacman.d");
+    fs::create_dir_all(&mirror_dir).map_err(|err| format!("mkdir {}: {err}", mirror_dir.display()))?;
+    let mirrorlist_path = mirror_dir.join("mirrorlist");
+    let existing = fs::read_to_string(&mirrorlist_path).unwrap_or_default();
+    let has_active_server = existing.lines().any(|line| {
+        let trimmed = line.trim_start();
+        !trimmed.starts_with('#') && trimmed.starts_with("Server") && trimmed.contains('=')
+    });
+    if has_active_server {
+        return Ok(false);
+    }
+    let updated = if existing.is_empty() {
+        DEFAULT_ARCH_MIRRORLIST.to_owned()
+    } else {
+        format!("{DEFAULT_ARCH_MIRRORLIST}\n{existing}")
+    };
+    fs::write(&mirrorlist_path, updated).map_err(|err| format!("write {}: {err}", mirrorlist_path.display()))?;
+    Ok(true)
+}
+
 /// Enable `[multilib]` (mandatory for Steam & 32-bit Vulkan/Proton), `[neodesk]` (NeoDesk OS
 /// Cloudflare Workers + R2 update channel), and `ParallelDownloads = 10` in an Arch
 /// `/etc/pacman.conf` file without duplicating existing sections.
@@ -1126,6 +1163,9 @@ pub fn finalize_live_target(
         fs::write(&neodesk_mirror, DEFAULT_NEODESK_MIRRORLIST)
             .map_err(|err| format!("write neodesk-mirrorlist: {err}"))?;
     }
+    if ensure_target_arch_mirrorlist(root)? {
+        log_line("Populated /mnt/etc/pacman.d/mirrorlist with geo-routed HTTPS Arch mirrors.");
+    }
     let mkinit_dir = root.join("etc/mkinitcpio.conf.d");
     fs::create_dir_all(&mkinit_dir).map_err(|err| format!("mkdir mkinitcpio.conf.d: {err}"))?;
     let kms_mods = detect_early_kms_modules();
@@ -1209,6 +1249,14 @@ fn initialize_target_machine_and_services(root: &Path) {
     );
 }
 
+fn initialize_target_pacman_keyring(root: &Path) {
+    if !root.join("etc/pacman.d/gnupg/pubring.gpg").is_file() {
+        let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--init"], None);
+        let _ =
+            run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman-key", "--populate", "archlinux"], None);
+    }
+}
+
 fn install_missing_target_packages(
     root: &Path,
     gpus: &[GpuVendor],
@@ -1216,19 +1264,21 @@ fn install_missing_target_packages(
     extra_packages: &[&str],
     emit: &mut dyn FnMut(f64, &str),
 ) {
+    initialize_target_pacman_keyring(root);
     let pkgs = target_install_packages(gpus, is_online_iso, extra_packages);
     if !pkgs.is_empty() {
-        let installed: BTreeSet<String> = run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-Qq"], None)
-            .map(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect())
-            .unwrap_or_default();
+        let installed: BTreeSet<String> =
+            run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
+                .map(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect())
+                .unwrap_or_default();
         let missing: Vec<&str> = pkgs.into_iter().filter(|p| !installed.contains(*p)).collect();
         if missing.is_empty() {
             log_line("All hardware & requested packages are already installed offline; skipping pacman network sync.");
         } else {
             emit(0.90, &format!("Installing {} hardware & optional packages in parallel…", missing.len()));
-            let mut argv = vec!["--root", TARGET_MOUNT, "-Syu", "--noconfirm", "--needed", "--"];
+            let mut argv = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Syu", "--noconfirm", "--needed", "--"];
             argv.extend(missing);
-            let _ = run_logged("/usr/bin/pacman", &argv, None);
+            let _ = run_logged("/usr/bin/arch-chroot", &argv, None);
         }
     }
     if is_online_iso {
@@ -1296,7 +1346,7 @@ fn install_target_limine_bootloader(
         }
     }
 
-    if Path::new("/usr/share/limine/limine-bios.sys").exists() {
+    if !Path::new("/sys/firmware/efi/efivars").is_dir() && Path::new("/usr/share/limine/limine-bios.sys").exists() {
         fs::copy("/usr/share/limine/limine-bios.sys", limine_dir.join("limine-bios.sys"))
             .map_err(|err| format!("install limine-bios.sys: {err}"))?;
         let _ = run_logged("/usr/bin/limine", &["bios-install", &plan.parent_disk], None);
@@ -1572,5 +1622,25 @@ Boot0003* NeoDesk OS\tHD(1,GPT,...)/File(\\EFI\\neodesk\\BOOTX64.EFI)
 Boot000A  NeoDesk OS\tHD(1,GPT,...)/File(\\EFI\\BOOT\\BOOTX64.EFI)
 ";
         assert_eq!(parse_neodesk_efi_bootnums(sample), vec!["0003".to_owned(), "000A".to_owned()]);
+    }
+
+    #[test]
+    fn populates_arch_mirrorlist_only_when_no_active_server_exists() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("etc/pacman.d")).expect("mkdir");
+        fs::write(
+            root.join("etc/pacman.d/mirrorlist"),
+            "## Stock Arch mirrorlist\n#Server = https://example.org/$repo/os/$arch\n",
+        )
+        .expect("write commented");
+
+        assert!(ensure_target_arch_mirrorlist(root).expect("populate"));
+        let content = fs::read_to_string(root.join("etc/pacman.d/mirrorlist")).expect("read");
+        assert!(content.contains("Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch"));
+        assert!(content.contains("#Server = https://example.org/$repo/os/$arch"));
+
+        // Second call is idempotent because an active Server line is now present.
+        assert!(!ensure_target_arch_mirrorlist(root).expect("idempotent"));
     }
 }
