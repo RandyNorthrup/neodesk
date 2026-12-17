@@ -170,6 +170,41 @@ pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(&temporary, &target)
 }
 
+/// Atomically create `path` with `text` only if `path` does not already exist.
+///
+/// Returns `Ok(true)` when this call created `path`, or `Ok(false)` when another writer created it
+/// concurrently (never clobbering the concurrent writer's content).
+///
+/// # Errors
+/// Any I/O error other than `AlreadyExists` while creating the folder, temporary file, or link.
+pub fn write_if_missing(path: &Path, text: &str) -> io::Result<bool> {
+    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(folder)?;
+    let (temporary, mut file) = tempfile_in(folder)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    let link_res = fs::hard_link(&temporary, path);
+    let _ = fs::remove_file(&temporary);
+    match link_res {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(err) if err.kind() == io::ErrorKind::Unsupported || err.kind() == io::ErrorKind::PermissionDenied => {
+            // Fallback for filesystems without hard links (e.g. FAT): O_CREAT|O_EXCL never clobbers.
+            match fs::OpenOptions::new().write(true).create_new(true).mode(NEW_FILE_MODE).open(path) {
+                Ok(mut f) => {
+                    f.write_all(text.as_bytes())?;
+                    f.sync_all()?;
+                    Ok(true)
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
 /// A new file next to the target (same filesystem, so the rename is atomic), named like Python's `.neodesk-*`.
 fn tempfile_in(folder: &Path) -> io::Result<(PathBuf, fs::File)> {
     let pid = std::process::id();

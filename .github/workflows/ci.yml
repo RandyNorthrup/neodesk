@@ -55,7 +55,11 @@ jobs:
       - name: Install system dependencies
         run: |
           # shellcheck disable=SC2086 # the list is words, one package each
-          pacman -Syu --noconfirm --needed $PACKAGES
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed --disable-download-timeout $PACKAGES && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -76,7 +80,11 @@ jobs:
       - name: Install system dependencies
         run: |
           # shellcheck disable=SC2086 # the list is words, one package each
-          pacman -Syu --noconfirm --needed $PACKAGES
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed --disable-download-timeout $PACKAGES && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -125,7 +133,11 @@ jobs:
             bash -euo pipefail -c '
               trap "chown -R $HOST_IDS /__w/neodesk/neodesk" EXIT
               # shellcheck disable=SC2086 # the list is words, one package each
-              pacman -Syu --noconfirm --needed $PACKAGES
+              for attempt in 1 2 3; do
+                pacman -Syu --noconfirm --needed --disable-download-timeout $PACKAGES && break
+                [ "$attempt" -eq 3 ] && exit 1
+                sleep 5
+              done
               packaging/ci-prepare.sh
               packaging/win11-icons/install-in-ci.sh
               runuser -u tester -- env HOME=/home/tester \
@@ -152,7 +164,11 @@ jobs:
       - name: Install system dependencies
         run: |
           # shellcheck disable=SC2086 # the list is words, one package each
-          pacman -Syu --noconfirm --needed $PACKAGES cargo-llvm-cov llvm
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed --disable-download-timeout $PACKAGES cargo-llvm-cov llvm && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -201,7 +217,11 @@ jobs:
             bash -euo pipefail -c '
               trap "chown -R $HOST_IDS /__w/neodesk/neodesk" EXIT
               # shellcheck disable=SC2086 # the list is words, one package each
-              pacman -Syu --noconfirm --needed $PACKAGES
+              for attempt in 1 2 3; do
+                pacman -Syu --noconfirm --needed --disable-download-timeout $PACKAGES && break
+                [ "$attempt" -eq 3 ] && exit 1
+                sleep 5
+              done
               packaging/ci-prepare.sh
               packaging/win11-icons/install-in-ci.sh
               if [ ! -e /dev/dri/renderD128 ]; then
@@ -232,7 +252,12 @@ jobs:
       options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     steps:
       - name: Install Rust cross-check dependencies
-        run: pacman -Syu --noconfirm --needed git rust rust-aarch64-gnu pkgconf glib2 libseccomp
+        run: |
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed --disable-download-timeout git rust rust-aarch64-gnu pkgconf glib2 libseccomp && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

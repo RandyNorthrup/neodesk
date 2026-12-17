@@ -87,9 +87,17 @@ impl Default for EffectsState {
 
 impl EffectsState {
     /// Load active theme and appearance settings from `$XDG_CONFIG_HOME/neodesk/config.toml` (falling back to defaults).
+    ///
+    /// Strictly read-only: the compositor never materializes a default `config.toml` before user setup or tests write one.
     #[must_use]
     pub fn load_or_default() -> Self {
-        let cfg = paths::resolve().ok().and_then(|dirs| config::load(&dirs.config_file()).ok()).unwrap_or_default();
+        let cfg = paths::resolve()
+            .ok()
+            .and_then(|dirs| {
+                let path = dirs.config_file();
+                std::fs::read_to_string(&path).ok().and_then(|text| config::parse(&text, &path).ok())
+            })
+            .unwrap_or_default();
         Self::from_config(&cfg)
     }
 

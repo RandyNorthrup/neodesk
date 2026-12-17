@@ -24,7 +24,11 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	deps=$(source PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]} ${makedepends[*]}")
 	# shellcheck disable=SC2086
 	# Full upgrade inside the disposable container: Arch does not support partial upgrades.
-	pacman -Syu --noconfirm --needed namcap $deps >/dev/null
+	for attempt in 1 2 3; do
+		pacman -Syu --noconfirm --needed --disable-download-timeout namcap $deps >/dev/null && break
+		[ "$attempt" -eq 3 ] && exit 1
+		sleep 5
+	done
 	useradd -m builder
 	chown -R builder /build
 	su builder -c "makepkg --noconfirm"

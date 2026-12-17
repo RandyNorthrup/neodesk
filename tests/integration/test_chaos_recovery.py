@@ -107,7 +107,7 @@ def _comp_ipc(sock_path: Path, payload: dict[str, Any]) -> dict[str, Any]:
 class _IsolatedSession:
     """Private headless ``neodesk-comp`` + private ``dbus-daemon`` session (never touches live desktop)."""
 
-    def __init__(self) -> None:
+    def __init__(self, initial_config: str | None = None) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="nd-chaos-", dir="/tmp")
         self.root = Path(self._tmp.name)
         self.home = self.root / "home"
@@ -118,6 +118,8 @@ class _IsolatedSession:
         self.cache = self.root / "cache"
         for directory in (self.home, self.rt, self.cfg / "neodesk", self.state, self.data, self.cache):
             directory.mkdir(parents=True, exist_ok=True)
+        if initial_config is not None:
+            (self.cfg / "neodesk" / "config.toml").write_text(initial_config, encoding="utf-8")
         (self.home / "sample.txt").write_text("chaos drill sample\n", encoding="utf-8")
         self.rt.chmod(0o700)
         self.procs: list[subprocess.Popen[bytes]] = []
@@ -264,8 +266,7 @@ def _drill_corrupt_config(neodesk: str, shell_bin: str) -> dict[str, Any]:
 
 def _drill_sigkill_restart(neodesk: str, shell_bin: str, bar_bin: str, indexer_bin: str) -> dict[str, Any]:
     started = time.monotonic()
-    with _IsolatedSession() as sess:
-        (sess.cfg / "neodesk" / "config.toml").write_text("[bar]\nenabled = true\n", encoding="utf-8")
+    with _IsolatedSession(initial_config="[bar]\nenabled = true\n") as sess:
         shell = sess.spawn([shell_bin], tag="shell1")
         bar = sess.spawn([bar_bin], tag="bar1")
         indexer = sess.spawn([indexer_bin, "serve"], tag="indexer1")

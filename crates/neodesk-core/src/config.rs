@@ -1080,9 +1080,17 @@ fn load_reading(path: &Path, strict: bool) -> Result<Parsed, ConfigError> {
         Ok(text) => read(&text, path, strict),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let config = Config::default();
-            write(&config, path)
-                .or_else(|err| error(format!("{}: cannot write config: {}", path.display(), strerror(&err))))?;
-            Ok(Parsed { config, warnings: Vec::new() })
+            match paths::write_if_missing(path, &render(&config)) {
+                Ok(true) => Ok(Parsed { config, warnings: Vec::new() }),
+                Ok(false) => {
+                    // Another writer created `path` concurrently: read their config instead of clobbering it.
+                    let text = fs::read_to_string(path).map_err(|e| {
+                        ConfigError(format!("{}: cannot read config: {}", path.display(), strerror(&e)))
+                    })?;
+                    read(&text, path, strict)
+                }
+                Err(err) => error(format!("{}: cannot write config: {}", path.display(), strerror(&err))),
+            }
         }
         Err(err) => error(format!("{}: cannot read config: {}", path.display(), strerror(&err))),
     }
