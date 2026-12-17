@@ -65,7 +65,8 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
     for vendor in vendors {
         match vendor {
             GpuVendor::Amd => {
-                pkgs.extend(["vulkan-radeon", "lib32-vulkan-radeon", "libva-mesa-driver", "mesa-vdpau"]);
+                // `mesa` already provides VA-API (`libva-mesa-driver`) in Arch Mesa 25+/26+.
+                pkgs.extend(["vulkan-radeon", "lib32-vulkan-radeon"]);
             }
             GpuVendor::Intel => {
                 pkgs.extend(["vulkan-intel", "lib32-vulkan-intel", "intel-media-driver", "intel-compute-runtime"]);
