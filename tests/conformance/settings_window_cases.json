@@ -3437,27 +3437,27 @@
   "unknown_page": [
     {
       "page": "nope",
-      "error": "no Settings page 'nope' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, updates, about)"
+      "error": "no Settings page 'nope' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, maintenance, updates, about)"
     },
     {
       "page": "",
-      "error": "no Settings page '' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, updates, about)"
+      "error": "no Settings page '' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, maintenance, updates, about)"
     },
     {
       "page": "Appearance",
-      "error": "no Settings page 'Appearance' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, updates, about)"
+      "error": "no Settings page 'Appearance' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, maintenance, updates, about)"
     },
     {
       "page": "it's",
-      "error": "no Settings page \"it's\" (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, updates, about)"
+      "error": "no Settings page \"it's\" (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, maintenance, updates, about)"
     },
     {
       "page": "a \"quoted\" one",
-      "error": "no Settings page 'a \"quoted\" one' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, updates, about)"
+      "error": "no Settings page 'a \"quoted\" one' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, maintenance, updates, about)"
     },
     {
       "page": "über",
-      "error": "no Settings page 'über' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, updates, about)"
+      "error": "no Settings page 'über' (pages: appearance, wallpaper, dock, bar, display, sound, network, bluetooth, keyboard, power, printers, accessibility, gaming, installed-apps, default-apps, screenshots, lock, notifications, datetime, users, privacy, maintenance, updates, about)"
     }
   ]
 }

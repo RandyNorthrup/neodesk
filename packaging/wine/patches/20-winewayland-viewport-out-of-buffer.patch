@@ -42,7 +42,7 @@ Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
 ---
 --- a/dlls/win32u/vulkan.c
 +++ b/dlls/win32u/vulkan.c
-@@ -2082,15 +2082,34 @@
+@@ -2082,21 +2082,40 @@
      return 1;
  }
  
@@ -86,7 +86,7 @@ Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
  
      for (uint32_t i = 0; i < present_info->waitSemaphoreCount; i++)
      {
-@@ -2120,6 +2139,8 @@
+@@ -2120,10 +2139,12 @@
          struct swapchain *swapchain = swapchain_from_handle( client_swapchains[i] );
          struct surface *surface = swapchain->surface;
          /* NEUTRON: claim the surface for this present (see present_busy in gdi_driver.h); a driver holds it
@@ -99,7 +99,7 @@ Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
          surface->client->buffer_height = swapchain->extents.height;
          client_surface_update( surface->client );
      }
-@@ -2137,6 +2158,15 @@
+@@ -2137,8 +2158,19 @@
          struct swapchain *swapchain = swapchain_from_handle( client_swapchains[i] );
          VkResult swapchain_res = present_info->pResults ? present_info->pResults[i] : res;
          struct surface *surface = swapchain->surface;
@@ -129,10 +129,9 @@ Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
      {
 --- a/dlls/winewayland.drv/wayland_surface.c
 +++ b/dlls/winewayland.drv/wayland_surface.c
-@@ -3437,9 +3437,29 @@
-     return enabled;
- }
- 
+@@ -3438,8 +3438,29 @@
+ /* NEUTRON: send a viewport change only when it is one, and remember that the client surface needs a commit for it
+  * to show (see vp_dirty). */
 +static int neutron_vpbuf_enabled(void)
 +{
 +    static int enabled = -1;

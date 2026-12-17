@@ -51,7 +51,7 @@ Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
 ---
 --- a/dlls/opencl/pe_wrappers.c
 +++ b/dlls/opencl/pe_wrappers.c
-@@ -323,6 +323,115 @@
+@@ -323,6 +323,126 @@
      return FALSE;
  }
  

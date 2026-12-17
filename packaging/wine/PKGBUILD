@@ -119,7 +119,7 @@ prepare() {
 
 	# Extract only Neutron's open-source external graphics/video bridges (DXVK, dxvk-dxgi,
 	# vkd3d-proton, libmfx64-gen, amfrt64, nvapi, nvidia-libs), natives.json, and licenses.
-	tar -xJf "$srcdir/neutron-wine-${_neutron_ver}.tar.xz" \
+	tar --wildcards -xJf "$srcdir/neutron-wine-${_neutron_ver}.tar.xz" \
 		-C "$srcdir/externals" --strip-components=1 \
 		--exclude='*mspatcha*' \
 		'*/lib/wine/dxvk' \
@@ -178,7 +178,8 @@ PY
 		16-mspatcha-pe32.patch \
 		17-opencl-rusticl-intel.patch \
 		20-winewayland-viewport-out-of-buffer.patch \
-		21-winewayland-wow64-reader-thread.patch; do
+		21-winewayland-wow64-reader-thread.patch \
+		22-d2d1-push-layer-stencil-params.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
@@ -194,26 +195,28 @@ build() {
 	cd "$srcdir/wine-build" || exit 1
 	export CFLAGS="${CFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
 	export CXXFLAGS="${CXXFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
-	"$srcdir/wine-work/configure" \
-		--prefix=/usr \
-		--libdir=/usr/lib \
-		--enable-archs=i386,x86_64 \
-		--with-mingw=clang \
-		--with-wayland \
-		--with-x \
-		--with-vulkan \
-		--with-gstreamer \
-		--with-gnutls \
-		--with-pulse \
-		--with-alsa \
-		--with-usb \
-		--with-v4l2 \
-		--with-pcsclite \
-		--with-cups \
-		--with-sane \
-		--with-gphoto \
-		--without-oss \
-		--disable-tests
+	if [ ! -f Makefile ]; then
+		"$srcdir/wine-work/configure" \
+			--prefix=/usr \
+			--libdir=/usr/lib \
+			--enable-archs=i386,x86_64 \
+			--with-mingw=clang \
+			--with-wayland \
+			--with-x \
+			--with-vulkan \
+			--with-gstreamer \
+			--with-gnutls \
+			--with-pulse \
+			--with-alsa \
+			--with-usb \
+			--with-v4l2 \
+			--with-pcsclite \
+			--with-cups \
+			--with-sane \
+			--with-gphoto \
+			--without-oss \
+			--disable-tests
+	fi
 	make -j"${CARGO_BUILD_JOBS:-1}"
 }
 
