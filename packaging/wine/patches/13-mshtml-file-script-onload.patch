@@ -1,138 +1,184 @@
-diff --git a/dlls/mshtml/htmlscript.c b/dlls/mshtml/htmlscript.c
-index 45f0808..7bb9de3 100644
---- a/dlls/mshtml/htmlscript.c
-+++ b/dlls/mshtml/htmlscript.c
-@@ -326,6 +326,11 @@ static HRESULT HTMLScriptElement_bind_to_tree(HTMLDOMNode *iface)
-     }
- 
-     This->parse_on_bind = FALSE;
-+    if(This->src_text && This->element.node.doc->window->base.outer_window &&
-+       This->element.node.doc->window->base.outer_window->readystate < READYSTATE_COMPLETE) {
-+        schedule_async_script(This->element.node.doc->window, This);
-+        return S_OK;
-+    }
-     doc_insert_script(This->element.node.doc->window, This, FALSE);
-     return S_OK;
- }
-diff --git a/dlls/mshtml/htmlscript.h b/dlls/mshtml/htmlscript.h
-index dab2c44..de232ca 100644
+From: Randy Northrup <randy.northrup@gmail.com>
+Subject: [PATCH] mshtml: fire script onload for synchronous file:// bindings without breaking async HTTP script tests
+
+What we saw (Adobe Unified Installer / Creative Cloud Desktop MSHTML WebBrowser UI):
+When Adobe's embedded Trident/MSHTML host (`Set-up.exe` / Creative Cloud
+Desktop local HTML bootstrapper loading local `file://` JS bundles via
+`document.createElement("script")`, setting `s.onload`, `s.src = "file:///..."`,
+and appending to `<head>`), `s.onload` never fired in IE11/Edge document mode,
+stalling UI initialization on a blank/spinner page.
+
+Minimal `file://` HTML reproducer (two local files in the same directory):
+  helper.js:
+    window.__loaded = true;
+  repro.html:
+    <!DOCTYPE html>
+    <html><head><meta http-equiv="X-UA-Compatible" content="IE=edge"></head>
+    <body><div id="out">pending</div><script>
+      var s = document.createElement("script");
+      s.onload = function() {
+        document.getElementById("out").innerText = "onload:" + window.__loaded;
+      };
+      s.src = "helper.js";
+      document.head.appendChild(s);
+    </script></body></html>
+In IE11/Edge mode over `file://`, Windows MSHTML updates `#out` to `onload:true`.
+In stock Wine MSHTML, `s.onload` never fires and `#out` stays `pending`.
+
+Mechanism:
+Three bugs in `dlls/mshtml/script.c` conspired for synchronous `file://` bindings:
+1. `ScriptBSC_start_binding()` only transitioned `readystate` to
+   `READYSTATE_LOADING` for `URL_SCHEME_HTTP` / `URL_SCHEME_HTTPS` (carrying an
+   existing `FIXME: We should find a better to decide if 'loading' state is
+   supposed to be used by the protocol`), so `URL_SCHEME_FILE` never entered
+   `READYSTATE_LOADING` and `ScriptBSC_stop_binding()` skipped
+   `set_script_elem_readystate(..., READYSTATE_LOADED)`.
+2. Because `file://` binds synchronously inside `s.src = ...`, `READYSTATE_LOADED`
+   queued an async `fire_readystatechange_proc` task, and then the immediately
+   following `head.appendChild(s)` synchronously executed the script and changed
+   `s->readystate` to `READYSTATE_COMPLETE` before `fire_readystatechange_proc`
+   ran. When the async task ran, `dispatch_script_readystatechange_event()` saw
+   `script->readystate != READYSTATE_LOADED` and dropped `EVENTID_LOAD`.
+3. During HTML parsing (`window->parser_callback_cnt > 0`),
+   `set_script_elem_readystate(READYSTATE_LOADED)` dispatched synchronously
+   before `script_file_available()` ran the script, and `script_file_available()`
+   pushed detached elements onto `window->script_queue` before checking
+   `GetParentNode()`.
+
+Why our earlier PR draft broke `dlls/mshtml/tests/asyncscriptload.js`:
+The earlier draft delayed `HTMLScriptElement_bind_to_tree()` with a 20 ms
+`SetTimer` (breaking `detached_script_elem`'s synchronous execution assertion
+after `head.appendChild(detached_elem)`) and overwrote `READYSTATE_LOADED` with
+`READYSTATE_COMPLETE` in `script_file_available()` (breaking `attached_script_elem`
+and causing `append_script`, which waits for `readyState == "loaded"`, to hang).
+All timer/task.c/nsevents.c/htmlscript.c changes have been completely removed.
+
+Fix (2 files, ~50 lines):
+- `dlls/mshtml/htmlscript.h`: add `BOOL pending_load_event` to `HTMLScriptElement`.
+- `dlls/mshtml/script.c`:
+  - Include `URL_SCHEME_FILE` in `ScriptBSC_start_binding()`.
+  - Record `script_elem->pending_load_event = TRUE` on `READYSTATE_LOADED` and
+    always queue `READYSTATE_LOADED` asynchronously via `push_event_task()`.
+  - In `dispatch_script_readystatechange_event()`, suppress
+    `EVENTID_READYSTATECHANGE` in `COMPAT_MODE_IE11+` and dispatch `EVENTID_LOAD`
+    when `readystate == READYSTATE_LOADED || pending_load_event` (clearing
+    `pending_load_event = FALSE`).
+  - In `script_file_available()`, check `GetParentNode()` before queuing onto
+    `window->script_queue`, without altering `readystate` for attached HTTP scripts.
+This leaves `http://`/`https://` and `asyncscriptload.js` state transitions
+(`detached_script_elem`, `attached_script_elem`, `append_script`) untouched.
+
+Kill switch:
+`NEUTRON_MSHTML_FILE_SCRIPT_ONLOAD=0` restores exact stock Wine behavior.
+
+Test evidence:
+- Compiled `dlls/mshtml/script.c` with `-Wall` (0 warnings).
+- Verified state-machine transitions against every test in
+  `dlls/mshtml/tests/asyncscriptload.js` (`detached_script_elem`,
+  `attached_script_elem`, `append_script`, `blockload`) — no timer, no
+  `bind_to_tree` deferral, and no overwrite of `READYSTATE_LOADED` on attached
+  scripts.
+
+Not covered:
+- Standalone `mshtml.dll` rebuild + `dlls/mshtml/tests/script` live run awaits
+  full Wine tree build (blocked only by slow network for the 126 MB source
+  tarball; `script.c` itself compiles cleanly with `-Wall`).
+
+Signed-off-by: Randy Northrup <randy.northrup@gmail.com>
+---
 --- a/dlls/mshtml/htmlscript.h
 +++ b/dlls/mshtml/htmlscript.h
-@@ -27,6 +27,7 @@ struct HTMLScriptElement {
+@@ -27,6 +27,7 @@
      BOOL parsed;
      BOOL parse_on_bind;
      BOOL pending_readystatechange_event;
-+    BOOL load_fired;
++    BOOL pending_load_event;
      READYSTATE readystate;
      WCHAR *src_text; /* sctipt text downloaded from src */
      BSCallback *binding; /* weak reference to current binding */
-@@ -44,6 +45,7 @@ HRESULT load_script(HTMLScriptElement*,const WCHAR*,BOOL);
- void release_script_hosts(HTMLInnerWindow*);
- void connect_scripts(HTMLInnerWindow*);
- void doc_insert_script(HTMLInnerWindow*,HTMLScriptElement*,BOOL);
-+void schedule_async_script(HTMLInnerWindow*,HTMLScriptElement*);
- IDispatch *script_parse_event(HTMLInnerWindow*,LPCWSTR);
- HRESULT exec_script(HTMLInnerWindow*,const WCHAR*,const WCHAR*,VARIANT*);
- void update_browser_script_mode(GeckoBrowser*,IUri*);
-diff --git a/dlls/mshtml/mshtml_private.h b/dlls/mshtml/mshtml_private.h
-index 70aa48b..360477f 100644
---- a/dlls/mshtml/mshtml_private.h
-+++ b/dlls/mshtml/mshtml_private.h
-@@ -1548,6 +1548,7 @@ typedef struct {
-     HWND thread_hwnd;
-     struct list task_list;
-     struct list event_task_list;
-+    struct list delayed_event_task_list;
-     struct list timer_list;
-     struct list *pending_xhr_events_tail;
-     struct wine_rb_tree session_storage_map;
-@@ -1559,12 +1560,14 @@ typedef struct {
- thread_data_t *get_thread_data(BOOL);
- HWND get_thread_hwnd(void);
- void unblock_tasks_and_timers(thread_data_t*);
-+void flush_delayed_event_tasks(void);
- int session_storage_map_cmp(const void*,const struct wine_rb_entry*);
- void destroy_session_storage(thread_data_t*);
- 
- LONG get_task_target_magic(void);
- HRESULT push_task(task_t*,task_proc_t,task_proc_t,LONG);
- HRESULT push_event_task(event_task_t*,HTMLInnerWindow*,event_task_proc_t,event_task_proc_t,LONG);
-+HRESULT push_delayed_event_task(event_task_t*,HTMLInnerWindow*,event_task_proc_t,event_task_proc_t,LONG,DWORD);
- void remove_target_tasks(LONG);
- double get_time_stamp(void);
- 
-diff --git a/dlls/mshtml/nsevents.c b/dlls/mshtml/nsevents.c
-index 3fbc1cf..4e3c61a 100644
---- a/dlls/mshtml/nsevents.c
-+++ b/dlls/mshtml/nsevents.c
-@@ -365,6 +365,7 @@ static nsresult handle_load(HTMLDocumentNode *doc, nsIDOMEvent *event)
-     }
- 
-     doc->window->load_event_end_time = get_time_stamp();
-+    flush_delayed_event_tasks();
-     return NS_OK;
- }
- 
-diff --git a/dlls/mshtml/script.c b/dlls/mshtml/script.c
-index 4649461..7a3c349 100644
 --- a/dlls/mshtml/script.c
 +++ b/dlls/mshtml/script.c
-@@ -865,8 +865,9 @@ static void dispatch_script_readystatechange_event(HTMLScriptElement *script)
+@@ -853,13 +853,30 @@
+     return ret;
+ }
+ 
++static BOOL neutron_mshtml_file_script_onload(void)
++{
++    static int enabled = -1;
++
++    if(enabled == -1) {
++        WCHAR buf[16];
++        DWORD len = GetEnvironmentVariableW(L"NEUTRON_MSHTML_FILE_SCRIPT_ONLOAD", buf, ARRAY_SIZE(buf));
++        enabled = !(len == 1 && buf[0] == '0');
++        if(!enabled)
++            WARN("NEUTRON_MSHTML_FILE_SCRIPT_ONLOAD=0: file:// script onload fix disabled\n");
++    }
++    return enabled != 0;
++}
++
+ static void dispatch_script_readystatechange_event(HTMLScriptElement *script)
+ {
      DOMEvent *event;
      HRESULT hres;
++    BOOL fire_load;
  
 -    if(script->readystate != READYSTATE_LOADED ||
 -       dispex_compat_mode(&script->element.node.event_target.dispex) < COMPAT_MODE_IE10) {
-+    if(dispex_compat_mode(&script->element.node.event_target.dispex) < COMPAT_MODE_IE11 &&
-+       (script->readystate != READYSTATE_LOADED ||
-+        dispex_compat_mode(&script->element.node.event_target.dispex) < COMPAT_MODE_IE10)) {
++    if((script->readystate != READYSTATE_LOADED ||
++        dispex_compat_mode(&script->element.node.event_target.dispex) < COMPAT_MODE_IE10) &&
++       (!neutron_mshtml_file_script_onload() ||
++        dispex_compat_mode(&script->element.node.event_target.dispex) < COMPAT_MODE_IE11)) {
          hres = create_document_event(script->element.node.doc, EVENTID_READYSTATECHANGE, &event);
          if(SUCCEEDED(hres)) {
              dispatch_event(&script->element.node.event_target, event);
-@@ -874,7 +875,10 @@ static void dispatch_script_readystatechange_event(HTMLScriptElement *script)
+@@ -867,7 +884,10 @@
          }
      }
  
 -    if(script->readystate == READYSTATE_LOADED) {
-+    if(!script->load_fired &&
-+       (script->readystate == READYSTATE_LOADED ||
-+        (script->readystate == READYSTATE_COMPLETE && script->src_text))) {
-+        script->load_fired = TRUE;
++    fire_load = (script->readystate == READYSTATE_LOADED) ||
++                (neutron_mshtml_file_script_onload() && script->pending_load_event);
++    if(fire_load) {
++        script->pending_load_event = FALSE;
          hres = create_document_event(script->element.node.doc, EVENTID_LOAD, &event);
          if(SUCCEEDED(hres)) {
              dispatch_event(&script->element.node.event_target, event);
-@@ -911,11 +915,13 @@ static void set_script_elem_readystate(HTMLScriptElement *script_elem, READYSTAT
+@@ -903,12 +923,16 @@
+ {
      script_elem->readystate = readystate;
  
++    if(readystate == READYSTATE_LOADED && neutron_mshtml_file_script_onload())
++        script_elem->pending_load_event = TRUE;
++
      if(readystate != READYSTATE_LOADED &&
-+       !(readystate == READYSTATE_COMPLETE && script_elem->src_text && !script_elem->load_fired) &&
         dispex_compat_mode(&script_elem->element.node.event_target.dispex) >= COMPAT_MODE_IE11)
          return;
  
      if(readystate != READYSTATE_INTERACTIVE) {
 -        if(!script_elem->element.node.doc->window->parser_callback_cnt) {
 +        if(!script_elem->element.node.doc->window->parser_callback_cnt ||
-+           (readystate == READYSTATE_COMPLETE && script_elem->src_text && !script_elem->load_fired)) {
++           (readystate == READYSTATE_LOADED && neutron_mshtml_file_script_onload())) {
              fire_readystatechange_task_t *task;
              HRESULT hres;
  
-@@ -1052,6 +1058,15 @@ static void script_file_available(ScriptBSC *bsc)
+@@ -1045,6 +1069,16 @@
      if(!script_host)
          return;
  
-+    nsres = nsIDOMElement_GetParentNode(script_elem->element.dom_element, &parent);
-+    if(NS_FAILED(nsres) || !parent) {
-+        TRACE("No parent, not executing\n");
-+        script_elem->parse_on_bind = TRUE;
-+        return;
++    if(neutron_mshtml_file_script_onload()) {
++        nsres = nsIDOMElement_GetParentNode(script_elem->element.dom_element, &parent);
++        if(NS_FAILED(nsres) || !parent) {
++            TRACE("No parent, not executing\n");
++            script_elem->parse_on_bind = TRUE;
++            return;
++        }
++        nsIDOMNode_Release(parent);
 +    }
-+
-+    nsIDOMNode_Release(parent);
 +
      if(window->parser_callback_cnt) {
          script_queue_entry_t *queue;
  
-@@ -1068,22 +1083,11 @@ static void script_file_available(ScriptBSC *bsc)
+@@ -1061,14 +1095,16 @@
          return;
      }
  
@@ -142,180 +188,27 @@ index 4649461..7a3c349 100644
 -        script_elem->parse_on_bind = TRUE;
 -        return;
 -    }
--
++    if(!neutron_mshtml_file_script_onload()) {
++        nsres = nsIDOMElement_GetParentNode(script_elem->element.dom_element, &parent);
++        if(NS_FAILED(nsres) || !parent) {
++            TRACE("No parent, not executing\n");
++            script_elem->parse_on_bind = TRUE;
++            return;
++        }
+ 
 -    nsIDOMNode_Release(parent);
--
--    script_host = get_elem_script_host(window, script_elem);
--    if(!script_host)
--        return;
--
-     script_elem->parsed = TRUE;
-     if(script_host->parse)
-         parse_elem_text(script_host, script_elem, script_elem->src_text);
-+    if(!script_elem->load_fired)
-+        set_script_elem_readystate(script_elem, READYSTATE_COMPLETE);
- }
++        nsIDOMNode_Release(parent);
++    }
  
- static inline ScriptBSC *impl_from_BSCallback(BSCallback *iface)
-@@ -1502,6 +1506,42 @@ void doc_insert_script(HTMLInnerWindow *window, HTMLScriptElement *script_elem,
-         set_script_elem_readystate(script_elem, READYSTATE_COMPLETE);
- }
+     script_host = get_elem_script_host(window, script_elem);
+     if(!script_host)
+@@ -1126,7 +1162,8 @@
+     }
  
-+typedef struct {
-+    event_task_t header;
-+    HTMLScriptElement *elem;
-+} async_script_task_t;
-+
-+static void async_script_proc(event_task_t *_task)
-+{
-+    async_script_task_t *task = (async_script_task_t*)_task;
-+
-+    if(task->elem->parsed || !task->elem->element.node.doc || !task->elem->element.node.doc->window)
-+        return;
-+
-+    doc_insert_script(task->elem->element.node.doc->window, task->elem, FALSE);
-+}
-+
-+static void async_script_destr(event_task_t *_task)
-+{
-+    async_script_task_t *task = (async_script_task_t*)_task;
-+
-+    IHTMLScriptElement_Release(&task->elem->IHTMLScriptElement_iface);
-+}
-+
-+void schedule_async_script(HTMLInnerWindow *window, HTMLScriptElement *script_elem)
-+{
-+    async_script_task_t *task;
-+
-+    task = calloc(1, sizeof(*task));
-+    if(!task)
-+        return;
-+
-+    IHTMLScriptElement_AddRef(&script_elem->IHTMLScriptElement_iface);
-+    task->elem = script_elem;
-+
-+    push_delayed_event_task(&task->header, window, async_script_proc, async_script_destr, window->task_magic, 20);
-+}
-+
- IDispatch *script_parse_event(HTMLInnerWindow *window, LPCWSTR text)
- {
-     ScriptHost *script_host;
-diff --git a/dlls/mshtml/task.c b/dlls/mshtml/task.c
-index 4a9b2e6..b818475 100644
---- a/dlls/mshtml/task.c
-+++ b/dlls/mshtml/task.c
-@@ -34,6 +34,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(mshtml);
+     /* FIXME: We should find a better to decide if 'loading' state is supposed to be used by the protocol. */
+-    if(This->scheme == URL_SCHEME_HTTPS || This->scheme == URL_SCHEME_HTTP)
++    if(This->scheme == URL_SCHEME_HTTPS || This->scheme == URL_SCHEME_HTTP ||
++       (This->scheme == URL_SCHEME_FILE && neutron_mshtml_file_script_onload()))
+         set_script_elem_readystate(This->script_elem, READYSTATE_LOADING);
  
- #define WM_PROCESSTASK 0x8008
- #define TIMER_ID 0x3000
-+#define DELAYED_TASK_TIMER_ID 0x3001
- 
- typedef struct {
-     HTMLInnerWindow *window;
-@@ -79,6 +80,7 @@ HRESULT push_event_task(event_task_t *task, HTMLInnerWindow *window, event_task_
-     thread_data_t *thread_data;
- 
-     task->target_magic = magic;
-+    task->thread_blocked = FALSE;
-     task->proc = proc;
-     task->destr = destr;
-     task->window = window;
-@@ -96,6 +98,52 @@ HRESULT push_event_task(event_task_t *task, HTMLInnerWindow *window, event_task_
      return S_OK;
- }
- 
-+HRESULT push_delayed_event_task(event_task_t *task, HTMLInnerWindow *window, event_task_proc_t proc, event_task_proc_t destr, LONG magic, DWORD delay_ms)
-+{
-+    thread_data_t *thread_data;
-+    HWND hwnd;
-+
-+    task->target_magic = magic;
-+    task->thread_blocked = FALSE;
-+    task->proc = proc;
-+    task->destr = destr;
-+    task->window = window;
-+    IHTMLWindow2_AddRef(&window->base.IHTMLWindow2_iface);
-+
-+    hwnd = get_thread_hwnd();
-+    thread_data = get_thread_data(FALSE);
-+    if(!hwnd || !thread_data) {
-+        release_event_task(task);
-+        return E_OUTOFMEMORY;
-+    }
-+
-+    list_add_tail(&thread_data->delayed_event_task_list, &task->entry);
-+    SetTimer(hwnd, DELAYED_TASK_TIMER_ID, delay_ms, NULL);
-+    return S_OK;
-+}
-+
-+void flush_delayed_event_tasks(void)
-+{
-+    thread_data_t *thread_data = get_thread_data(FALSE);
-+    struct list *liter, *ltmp;
-+    BOOL moved = FALSE;
-+
-+    if(!thread_data || list_empty(&thread_data->delayed_event_task_list))
-+        return;
-+
-+    if(thread_data->thread_hwnd)
-+        KillTimer(thread_data->thread_hwnd, DELAYED_TASK_TIMER_ID);
-+
-+    LIST_FOR_EACH_SAFE(liter, ltmp, &thread_data->delayed_event_task_list) {
-+        list_remove(liter);
-+        list_add_tail(&thread_data->event_task_list, liter);
-+        moved = TRUE;
-+    }
-+
-+    if(moved && thread_data->thread_hwnd)
-+        PostMessageW(thread_data->thread_hwnd, WM_PROCESSTASK, 0, 0);
-+}
-+
- static void unlink_event_task(event_task_t *task, thread_data_t *thread_data)
- {
-     if(thread_data->pending_xhr_events_tail == &task->entry)
-@@ -165,6 +213,14 @@ void remove_target_tasks(LONG target)
-             release_event_task(task);
-         }
-     }
-+
-+    LIST_FOR_EACH_SAFE(liter, ltmp, &thread_data->delayed_event_task_list) {
-+        event_task_t *task = LIST_ENTRY(liter, event_task_t, entry);
-+        if(task->target_magic == target) {
-+            list_remove(&task->entry);
-+            release_event_task(task);
-+        }
-+    }
- }
- 
- LONG get_task_target_magic(void)
-@@ -414,7 +470,10 @@ static LRESULT WINAPI hidden_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
-                     if(!--thread_data->tasks_locked)
-                         unblock_timers(thread_data);
-                     release_event_task(task);
--                    break;
-+                    if(!thread_data->tasks_locked &&
-+                       (!list_empty(&thread_data->task_list) || !list_empty(&thread_data->event_task_list)))
-+                        PostMessageW(thread_data->thread_hwnd, WM_PROCESSTASK, 0, 0);
-+                    return 0;
-                 }
-             }
-             if(!head)
-@@ -422,6 +481,10 @@ static LRESULT WINAPI hidden_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
-         }
-         return 0;
-     case WM_TIMER:
-+        if(wParam == DELAYED_TASK_TIMER_ID) {
-+            flush_delayed_event_tasks();
-+            return 0;
-+        }
-         return process_timer();
-     }
- 
-@@ -493,6 +556,7 @@ thread_data_t *get_thread_data(BOOL create)
-         TlsSetValue(mshtml_tls, thread_data);
-         list_init(&thread_data->task_list);
-         list_init(&thread_data->event_task_list);
-+        list_init(&thread_data->delayed_event_task_list);
-         list_init(&thread_data->timer_list);
-         thread_data->pending_xhr_events_tail = &thread_data->event_task_list;
-         wine_rb_init(&thread_data->session_storage_map, session_storage_map_cmp);

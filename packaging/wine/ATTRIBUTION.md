@@ -20,7 +20,7 @@ NeoDesk's 100% clean-room `mspatcha.dll` PA19 PE32 + >32 MiB delta engine.
 | `nvcuda` / `nvenc` / `wine-nvoptix` | [SveSop](https://github.com/SveSop) | LGPL-2.1 / MIT | NVIDIA CUDA, NVENC/NVDEC, and OptiX bridges |
 | `Selawik 1.01` | Microsoft Selawik | SIL OFL 1.1 | Metric-compatible Segoe UI replacement |
 | `EmojiOneColor.otf` | [adobe-fonts/emojione-color](https://github.com/adobe-fonts/emojione-color) | CC-BY 4.0 / MIT | Scalable OpenType-SVG color emoji font (satisfies Adobe CoolType script `0x21`) |
-| NeoDesk OS Patches (`06`–`20`) | [RandyNorthrup/neodesk](https://github.com/RandyNorthrup/neodesk) | LGPL-2.1-or-later | Clean-room `mspatcha` PA19 PE32 + >32 MiB engine (`16`), `winhttp` `gzip_fill_buffer` heap fix (`14`), AGS `taskschd`/`advapi32`/`wow64` (`09`/`10`/`12`), `mshtml` `file://` script & `X-UA-Compatible` (`06`/`13`), XWayland WebView2 focus/flush/clipping (`07`/`08`), Mesa Rusticl Intel OpenCL + sub-buffer image sync + serialized builds (`17`/`18`/`19`), and Wayland `wp_viewport` `out_of_buffer` overlay/swapchain fixes (`20`) |
+| NeoDesk OS Patches (`06`–`21`) | [RandyNorthrup/neodesk](https://github.com/RandyNorthrup/neodesk) | LGPL-2.1-or-later / MIT | Clean-room `mspatcha` PA19 PE32 + >32 MiB engine & `NormalizeFileForPatchSignature` (`16`, with LOCK-prefix restoration ported from MIT `jlevere/msdelta`, Copyright (c) 2025 Jackson Leverett), `winhttp` `gzip_fill_buffer` offset & per-flag decompression fix (`14`), AGS `taskschd`/`advapi32`/`wow64` (`09`/`10`/`12`), `mshtml` `file://` script `onload` & `X-UA-Compatible` (`06`/`13`), XWayland WebView2 focus/flush/clipping (`07`/`08`), Mesa Rusticl Intel OpenCL presentation (`17` — sub-buffer image, NIR inliner, Intel brw RA, and Rusticl lazy CSO root fixes live natively in `opencl-mesa-neodesk`), and Wayland `wp_viewport` `out_of_buffer` (`20`) & pure-WoW64 reader-thread (`21`) fixes |
 
 ## Clean-Room Policy (`mspatcha.dll`)
 
@@ -28,8 +28,9 @@ NeoDesk strictly excludes Neutron patch `173-mspatcha-pa19-lindobe-0097` (and `L
 `0097`) from both source preparation and binary distribution. Every byte of PA19 PE32 and
 >32 MiB delta patching in `wine-neodesk` comes exclusively from NeoDesk's independent
 clean-room implementation in `packaging/wine/patches/16-mspatcha-pe32.patch` (authored solely
-from public Microsoft documentation, MIT-licensed `jlevere/msdelta` specifications, and
-black-box delta/CRC-32 verification across 3,967 real Adobe Acrobat 26.1 patches).
+from public Microsoft PatchAPI/PE-COFF documentation, MIT-licensed `jlevere/msdelta`
+`src/pe/lock_prefixes.rs` — Copyright (c) 2025 Jackson Leverett — and black-box delta/CRC-32
+verification across 3,967 real Adobe Acrobat DC 26.003.22210 patches).
 
 ## Trademark Notice
 

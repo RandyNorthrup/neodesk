@@ -1,0 +1,107 @@
+# Maintainer: Randy Northrup
+# NeoDesk OS patched Mesa Rusticl OpenCL ICD (`opencl-mesa-neodesk`):
+# Drop-in replacement for Arch's `opencl-mesa` carrying four clean upstream-ready
+# root fixes (zero Wine workarounds):
+# 1. iris: honor tex2d_from_buf.offset for sampler views & shader images (fixes
+#    sub-buffer IMAGE2D reads/writes on Intel GPUs, e.g. Premiere Pro NV12/P010)
+# 2. nir: top-down constant-pruning inlining for single-entrypoint kernels
+#    (prevents exponential IR/RAM explosion on deep constant-parameterized shaders)
+# 3. intel/brw: O(V log V + E) sweep-line VGRF live-range interference builder
+# 4. rusticl: lazy SharedCSOWrapper compilation + skip redundant binary rebuilds
+pkgname=opencl-mesa-neodesk
+epoch=1
+pkgver=26.3.1
+pkgrel=4
+pkgdesc="NeoDesk OS OpenCL drivers (Mesa Rusticl with iris sub-buffer image, NIR inliner, brw RA, and lazy CSO fixes)"
+arch=('x86_64')
+url="https://www.mesa3d.org/"
+license=('MIT' 'BSD-3-Clause' 'SGI-B-2.0')
+depends=(
+	'clang-libs'
+	'expat'
+	'glibc'
+	'libclc'
+	'libdrm'
+	'libelf'
+	'libgcc'
+	'libstdc++'
+	'llvm-libs'
+	'spirv-llvm-translator'
+	'spirv-tools'
+	'zlib'
+	'zstd'
+)
+makedepends=(
+	'clang'
+	'cmake'
+	'libclc'
+	'llvm'
+	'meson'
+	'ninja'
+	'python-mako'
+	'python-yaml'
+	'rust'
+	'rust-bindgen'
+)
+optdepends=('opencl-headers: headers necessary for OpenCL development')
+provides=("opencl-mesa=${epoch}:${pkgver}-${pkgrel}" 'opencl-driver')
+conflicts=('opencl-mesa' 'opencl-clover-mesa' 'opencl-rusticl-mesa')
+replaces=('opencl-mesa' 'opencl-clover-mesa' 'opencl-rusticl-mesa')
+options=('!debug' '!lto')
+source=(
+	"https://archive.mesa3d.org/mesa-${pkgver}.tar.xz"
+)
+sha256sums=(
+	'4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961'
+)
+
+prepare() {
+	cd "$srcdir/mesa-${pkgver}" || exit 1
+	local p
+	for p in \
+		01-iris-tex2d-from-buf-offset.patch \
+		02-nir-top-down-constant-pruning-inline.patch \
+		03-brw-ra-sweep-line-interference.patch \
+		04-rusticl-lazy-cso-and-binary-build.patch; do
+		msg2 "Applying NeoDesk Mesa patch $p"
+		patch --batch -Np1 -i "${startdir}/patches/$p"
+	done
+}
+
+build() {
+	local drivers="${NEODESK_MESA_DRIVERS:-iris,radeonsi,crocus,nouveau,zink,llvmpipe}"
+	meson setup "$srcdir/build" "$srcdir/mesa-${pkgver}" \
+		--prefix=/usr \
+		--libdir=lib \
+		--buildtype=release \
+		-Dplatforms= \
+		-Dgallium-drivers="$drivers" \
+		-Dvulkan-drivers= \
+		-Dgallium-rusticl=true \
+		-Dgallium-rusticl-enable-drivers=auto \
+		-Dopengl=false \
+		-Dgles1=disabled \
+		-Dgles2=disabled \
+		-Dglx=disabled \
+		-Degl=disabled \
+		-Dgbm=disabled \
+		-Dllvm=enabled \
+		-Dshared-llvm=enabled \
+		-Dvalgrind=disabled \
+		-Dlibunwind=disabled \
+		-Dbuild-tests=false
+	ninja -C "$srcdir/build" -j"${CARGO_BUILD_JOBS:-1}" src/gallium/targets/rusticl/libRusticlOpenCL.so.1.0.0
+}
+
+package() {
+	install -Dm755 "$srcdir/build/src/gallium/targets/rusticl/libRusticlOpenCL.so.1.0.0" \
+		"$pkgdir/usr/lib/libRusticlOpenCL.so.1.0.0"
+	ln -s libRusticlOpenCL.so.1.0.0 "$pkgdir/usr/lib/libRusticlOpenCL.so.1"
+	ln -s libRusticlOpenCL.so.1 "$pkgdir/usr/lib/libRusticlOpenCL.so"
+
+	install -dm755 "$pkgdir/etc/OpenCL/vendors"
+	printf 'libRusticlOpenCL.so.1\n' >"$pkgdir/etc/OpenCL/vendors/rusticl.icd"
+
+	install -Dm644 "$srcdir/mesa-${pkgver}/docs/license.rst" \
+		"$pkgdir/usr/share/licenses/$pkgname/license.rst"
+}

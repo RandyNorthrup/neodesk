@@ -221,6 +221,7 @@ pub fn is_protected_package(package: &str) -> bool {
         || MANDATORY_SYSTEM_PACKAGES.contains(&package)
         || CORE_OS_PACKAGES.contains(&package)
         || package == "wine-neodesk"
+        || package == "opencl-mesa-neodesk"
         || package.starts_with("linux-")
         || package.starts_with("libretro-")
         || package.starts_with("lib32-")
@@ -415,6 +416,7 @@ mod tests {
             "neodesk-live",
             "wine",
             "wine-neodesk",
+            "opencl-mesa-neodesk",
             "retroarch",
             "bluez",
             "bluez-utils",

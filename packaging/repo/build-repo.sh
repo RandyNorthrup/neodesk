@@ -60,6 +60,17 @@ if [ "${NEODESK_BUILD_WINE:-0}" = "1" ]; then
 	)
 fi
 
+if [ "${NEODESK_BUILD_MESA:-0}" = "1" ]; then
+	echo "==> Building opencl-mesa-neodesk Arch package (Mesa Rusticl with iris/NIR/brw root fixes)..."
+	mkdir -p "$work/opencl-mesa-neodesk"
+	cp "$root/packaging/mesa/PKGBUILD" "$work/opencl-mesa-neodesk/"
+	cp -R "$root/packaging/mesa/patches" "$work/opencl-mesa-neodesk/"
+	(
+		cd "$work/opencl-mesa-neodesk"
+		CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
+	)
+fi
+
 echo "==> Resolving latest RandyNorthrup/ost release for ost-bin..."
 ost_tag="$(curl -fsSL https://api.github.com/repos/RandyNorthrup/ost/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
 if [[ ! "$ost_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
@@ -88,6 +99,9 @@ cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/wine-neodesk" ]; then
 	cp "$work"/wine-neodesk/wine-neodesk-*.pkg.tar.zst "$out_dir/"
+fi
+if [ -d "$work/opencl-mesa-neodesk" ]; then
+	cp "$work"/opencl-mesa-neodesk/opencl-mesa-neodesk-*.pkg.tar.zst "$out_dir/"
 fi
 
 echo "==> Indexing [neodesk] Pacman repository database..."

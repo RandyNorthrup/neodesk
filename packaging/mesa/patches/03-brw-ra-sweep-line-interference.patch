@@ -1,0 +1,79 @@
+Subject: [PATCH] intel/brw: Use O(V log V + E) sweep-line for VGRF live-range interference
+
+brw_reg_alloc::build_interference_graph() previously checked every earlier
+VGRF node in an O(V^2) nested loop via setup_live_interference(). On large
+OpenCL compute kernels with 9,000-40,000+ VGRFs (such as SIMD32 video
+color-conversion kernels), this performs tens to hundreds of millions of
+pairwise range comparisons even though most intervals are short and disjoint.
+
+Sort used VGRF clipped live intervals by start IP and maintain an active
+list of still-overlapping intervals, producing the exact same interference
+graph in O(V log V + E) time while preserving payload interference and
+empty-range edge cases identically.
+
+Signed-off-by: Randy Northrup <randy@neodesk.dev>
+---
+--- a/src/intel/compiler/brw/brw_reg_allocate.cpp	2026-12-16 14:03:59.572332594 -0800
++++ b/src/intel/compiler/brw/brw_reg_allocate.cpp	2026-12-16 14:07:45.682685217 -0800
+@@ -877,9 +877,58 @@
+       ra_set_node_class(g, first_vgrf_node + i, reg_set->classes[size - 1]);
+    }
+ 
+-   /* Add interference based on the live range of the register */
+-   for (unsigned i = 0; i < fs->alloc.count; i++)
+-      setup_live_interference(first_vgrf_node + i, live.vgrf_range[i]);
++   /* Add interference based on the live range of the register using an
++    * O(V log V + E) interval sweep-line instead of O(V^2) pairwise checks.
++    */
++   struct vgrf_interval {
++      int start;
++      int end;
++      unsigned node;
++   };
++   std::vector<vgrf_interval> intervals;
++   intervals.reserve(fs->alloc.count);
++
++   for (unsigned i = 0; i < fs->alloc.count; i++) {
++      const unsigned node = first_vgrf_node + i;
++      const brw_range ip_range = live.vgrf_range[i];
++
++      /* Payload interference matches setup_live_interference() exactly. */
++      for (int p = 0; p < payload_node_count; p++) {
++         if (payload_last_use_ip[p] == -1)
++            continue;
++         if (ip_range.start <= payload_last_use_ip[p])
++            ra_add_node_interference(g, node, first_payload_node + p);
++      }
++
++      if (ip_range.start < ip_range.end) {
++         const brw_range clipped = clip_end(ip_range, 1);
++         intervals.push_back({ clipped.start, clipped.end, node });
++      }
++   }
++
++   std::sort(intervals.begin(), intervals.end(),
++             [](const vgrf_interval &a, const vgrf_interval &b) {
++                if (a.start != b.start)
++                   return a.start < b.start;
++                return a.node < b.node;
++             });
++
++   std::vector<vgrf_interval> active;
++   active.reserve(256);
++   for (const vgrf_interval &cur : intervals) {
++      size_t k = 0;
++      while (k < active.size()) {
++         if (active[k].end <= cur.start) {
++            active[k] = active.back();
++            active.pop_back();
++            continue;
++         }
++         if (active[k].start < cur.end)
++            ra_add_node_interference(g, cur.node, active[k].node);
++         k++;
++      }
++      active.push_back(cur);
++   }
+ 
+    /* Add interference based on the instructions in which a register is used.
+     */

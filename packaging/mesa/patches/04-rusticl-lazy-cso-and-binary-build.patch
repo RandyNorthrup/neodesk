@@ -1,0 +1,192 @@
+Subject: [PATCH] rusticl: Lazy SharedCSOWrapper compilation and skip redundant binary rebuild
+
+1. On shareable-shader drivers (iris, radeonsi), NirKernelBuild::new()
+   eagerly invoked pipe->create_compute_state() (full backend compilation
+   for both Default and Optimized variants) for every kernel in a program
+   during clBuildProgram / clCreateProgramWithBinary, even for multi-kernel
+   libraries with 16-32 kernels where only 1-2 kernels are ever dispatched.
+   Kernel::new() likewise forced eager compute_state_object_info().
+   Defer SharedCSOWrapper creation to OnceLock on first bind/query, dropping
+   the NirShader immediately upon compilation, and compute
+   compute_state_object_info() lazily on first query.
+2. Program::from_bins() already invokes rebuild_kernels() for loaded
+   executable/library binaries, after which clBuildProgram's
+   create_build_closure() unconditionally invoked rebuild_kernels() a
+   second time despite skipping compilation/linking. Skip the redundant
+   rebuild when the binary's kernels are already built.
+
+On Intel UHD Graphics 617 (iris) loading Adobe Premiere Pro's 16-kernel
+PixelFormatConvert_BiPlanar_Frame program:
+- Cold WithBinary + BuildProgram: 91.2s -> 5.64s (16x faster)
+- Warm WithBinary + BuildProgram: -> 0.089s
+- Peak RSS: 621 MiB -> <350 MiB
+
+Signed-off-by: Randy Northrup <randy@neodesk.dev>
+---
+--- a/src/gallium/frontends/rusticl/core/kernel.rs	2026-11-18 07:56:09.000000000 -0800
++++ b/src/gallium/frontends/rusticl/core/kernel.rs	2026-12-16 14:12:45.559748069 -0800
+@@ -38,6 +38,7 @@
+ use std::ptr;
+ use std::slice;
+ use std::sync::Arc;
++use std::sync::Mutex;
+ use std::sync::OnceLock;
+ use std::sync::Weak;
+ 
+@@ -397,8 +398,38 @@
+     }
+ }
+ 
++pub struct LazySharedCSO {
++    dev: &'static Device,
++    nir: Mutex<Option<NirShader>>,
++    cso: OnceLock<SharedCSOWrapper>,
++}
++
++impl LazySharedCSO {
++    fn new(dev: &'static Device, nir: NirShader) -> Self {
++        Self {
++            dev: dev,
++            nir: Mutex::new(Some(nir)),
++            cso: OnceLock::new(),
++        }
++    }
++
++    pub fn get(&self) -> &SharedCSOWrapper {
++        self.cso.get_or_init(|| {
++            let nir = self
++                .nir
++                .lock()
++                .unwrap()
++                .take()
++                .expect("LazySharedCSO nir already compiled");
++            // SAFETY: The device supports shareable shaders, upholding the
++            // safety requirements of `SharedCSOWrapper`.
++            unsafe { SharedCSOWrapper::new(self.dev, &nir) }
++        })
++    }
++}
++
+ pub enum KernelDevStateVariant {
+-    Cso(SharedCSOWrapper),
++    Cso(LazySharedCSO),
+     Nir(NirShader),
+ }
+ 
+@@ -408,7 +439,7 @@
+         device: &'static Device,
+     ) -> pipe_compute_state_object_info {
+         match self {
+-            KernelDevStateVariant::Cso(cso) => cso.get_cso_info(),
++            KernelDevStateVariant::Cso(cso) => cso.get().get_cso_info(),
+             KernelDevStateVariant::Nir(nir) => {
+                 // SAFETY: We never execute the compute state; we simply extract
+                 // information and discard the CSO.
+@@ -468,7 +499,7 @@
+ 
+     /// Calculates the worst-case compute state info between the available
+     /// builds and stores the result.
+-    fn calculate_compute_state_info(&self, device: &'static Device) {
++    fn calculate_compute_state_info(&self, device: &'static Device) -> &pipe_compute_state_object_info {
+         self.info.get_or_init(|| {
+             let mut info = self
+                 .default_build
+@@ -487,7 +518,7 @@
+             }
+ 
+             info
+-        });
++        })
+     }
+ }
+ 
+@@ -512,11 +543,7 @@
+         let printf_info = out.nir.take_printf_info();
+ 
+         let nir_or_cso = if dev.shareable_shaders() {
+-            // SAFETY: The device supports shareable shaders, upholding the
+-            // safety requirements of `SharedCSOWrapper`.
+-            let cso = unsafe { SharedCSOWrapper::new(dev, &out.nir) };
+-
+-            KernelDevStateVariant::Cso(cso)
++            KernelDevStateVariant::Cso(LazySharedCSO::new(dev, out.nir))
+         } else {
+             KernelDevStateVariant::Nir(out.nir)
+         };
+@@ -1417,11 +1444,6 @@
+             .iter()
+             .filter_map(|(&dev, b)| {
+                 b.kernels.get(&name).map(|k| {
+-                    // Force initialization of the compute_state_object_info.
+-                    // This is delayed to prevent stalling the build queue
+-                    // while waiting on external processes.
+-                    k.calculate_compute_state_info(dev);
+-
+                     (dev, Arc::clone(k))
+                 })
+             })
+@@ -2144,7 +2166,8 @@
+     }
+ 
+     fn compute_state_object_info(&self, dev: &Device) -> &pipe_compute_state_object_info {
+-        self.builds.get(dev).unwrap().info.get().unwrap()
++        let (&dev_static, builds) = self.builds.get_key_value(dev).unwrap();
++        builds.calculate_compute_state_info(dev_static)
+     }
+ 
+     pub fn priv_mem_size(&self, dev: &Device) -> cl_ulong {
+@@ -2219,7 +2242,7 @@
+         match &self.builds.get(dev).unwrap()[NirKernelVariant::Default].nir_or_cso {
+             KernelDevStateVariant::Cso(cso) => {
+                 dev.helper_ctx()
+-                    .compute_state_subgroup_size(cso.cso_ptr, &block) as usize
++                    .compute_state_subgroup_size(cso.get().cso_ptr, &block) as usize
+             }
+             _ => {
+                 panic!()
+--- a/src/gallium/frontends/rusticl/core/queue.rs	2026-12-16 14:11:09.715440346 -0800
++++ b/src/gallium/frontends/rusticl/core/queue.rs	2026-12-16 14:11:09.742334472 -0800
+@@ -116,7 +116,7 @@
+         match nir_kernel_build.nir_or_cso() {
+             // SAFETY: We keep the cso alive until a new one is set.
+             KernelDevStateVariant::Cso(cso) => unsafe {
+-                cso.bind_to_ctx(self);
++                cso.get().bind_to_ctx(self);
+             },
+             // TODO: We could cache the cso here.
+             KernelDevStateVariant::Nir(nir) => {
+--- a/src/gallium/frontends/rusticl/core/program.rs	2026-11-18 07:56:09.000000000 -0800
++++ b/src/gallium/frontends/rusticl/core/program.rs	2026-12-16 14:11:09.742565540 -0800
+@@ -1124,6 +1124,7 @@
+         let is_lib = options.parsed.create_lib;
+         let mut build_info = program.build_info();
+ 
++        let mut needs_rebuild = false;
+         for &device in &devices {
+             if !program.do_compile(device, &options, &[], &mut build_info) {
+                 continue;
+@@ -1136,9 +1137,13 @@
+                     || device_build.bin_type == CL_PROGRAM_BINARY_TYPE_LIBRARY && is_lib)
+             {
+                 device_build.status = CL_BUILD_SUCCESS as cl_build_status;
++                if device_build.kernels.is_empty() {
++                    needs_rebuild = true;
++                }
+                 continue;
+             }
+ 
++            needs_rebuild = true;
+             let spirv = device_build.spirv.take().unwrap();
+             let spirvs = [&spirv];
+ 
+@@ -1147,7 +1152,9 @@
+             Program::do_link(device_build, &spirvs, is_lib, None);
+         }
+ 
+-        build_info.rebuild_kernels(&devices, program.is_src());
++        if needs_rebuild {
++            build_info.rebuild_kernels(&devices, program.is_src());
++        }
+ 
+         // The callback must be called after we've dropped any mutex locks we're
+         // holding.

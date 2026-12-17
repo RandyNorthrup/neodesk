@@ -9,7 +9,7 @@ index 331e297..69ef685 100644
 +        if (len < sizeof(ULONG))
 +        {
 +            if (retlen) *retlen = sizeof(ULONG);
-+            return STATUS_INFO_LENGTH_MISMATCH;
++            return STATUS_BUFFER_TOO_SMALL;
 +        }
 +        if (!info) return STATUS_ACCESS_VIOLATION;
          status = NtQueryInformationToken( handle, class, &link, sizeof(link), &ret_size );

@@ -6,12 +6,13 @@
 #   non-clean-room patch 173-mspatcha-pa19-lindobe-0097)
 # - NeoDesk OS original patches (100% clean-room mspatcha PA19 PE32 + >32 MiB engine, winhttp
 #   gzip_fill_buffer heap fix, AGS taskschd/advapi32/wow64, mshtml file:// script & X-UA-Compatible,
-#   XWayland WebView2 focus/flush/cross-process child clipping, Mesa Rusticl Intel OpenCL +
-#   sub-buffer image sync + serialized builds, and Wayland wp_viewport out_of_buffer fixes)
+#   XWayland WebView2 focus/flush/cross-process child clipping, Mesa Rusticl Intel OpenCL
+#   presentation (all sub-buffer image & compiler fixes live natively in opencl-mesa-neodesk),
+#   and Wayland wp_viewport out_of_buffer + pure-WoW64 reader-thread fixes)
 pkgname=wine-neodesk
 _neutron_ver=11.10-256
 pkgver=11.10.256
-pkgrel=3
+pkgrel=4
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -141,9 +142,12 @@ prepare() {
 
 	# 3. Apply all clean Neutron patches in canonical C locale order (patch 173 already excluded).
 	local p
-	for p in $(LC_COLLATE=C ls "$srcdir/src/neutron-wine/patches/"*.mypatch); do
+	local _old_collate="${LC_COLLATE:-}"
+	LC_COLLATE=C
+	for p in "$srcdir/src/neutron-wine/patches/"*.mypatch; do
 		patch --batch -Np1 -i "$p"
 	done
+	LC_COLLATE="$_old_collate"
 
 	# 4. Stage Neutron binary overlay fonts & regenerate flat File Dialog toolbar artwork.
 	cp -a "$srcdir/src/neutron-wine/build/overlay/." "$PWD/"
@@ -173,8 +177,6 @@ PY
 		14-winhttp-decompression-raw-headers.patch \
 		16-mspatcha-pe32.patch \
 		17-opencl-rusticl-intel.patch \
-		18-opencl-rusticl-subbuf-image.patch \
-		19-opencl-rusticl-serialize-build.patch \
 		20-winewayland-viewport-out-of-buffer.patch \
 		21-winewayland-wow64-reader-thread.patch; do
 		if [ -f "$patch_dir/$p" ]; then

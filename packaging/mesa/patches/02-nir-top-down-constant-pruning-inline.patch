@@ -1,0 +1,141 @@
+Subject: [PATCH] nir: Inline single-entrypoint non-driver-function shaders top-down with constant pruning
+
+Stock nir_inline_functions() inlines bottom-up across the entire call graph
+before any constant propagation or dead-CF elimination runs. For OpenCL C
+compiled at -O0 by mesa_clc into SPIR-V with deep helper hierarchies
+parameterized by compile-time constants (e.g. Adobe Premiere Pro's
+PixelFormatConvert_BiPlanar_* kernels passing color space / HDR / bit-depth
+constants down 7 helper layers), bottom-up inlining expands dead branches
+exponentially (16k -> 136k+ instructions per kernel, >2 GiB RAM) before
+opt_nir ever gets to fold the constant predicates and discard 95% of the IR.
+
+For single-entrypoint shaders with !options->driver_functions, inline
+iteratively top-down from the entrypoint (small/leaf callees first),
+running deref/vars-to-ssa/copy-prop/constant-folding/dead-cf/dce between
+rounds so dead branches containing large callees are pruned before cloning.
+Falls back to the existing pass if any calls remain after 64 rounds or for
+multi-entrypoint / driver_functions shaders.
+
+Signed-off-by: Randy Northrup <randy@neodesk.dev>
+---
+--- a/src/compiler/nir/nir_functions.c	2026-11-18 07:56:09.000000000 -0800
++++ b/src/compiler/nir/nir_functions.c	2026-12-16 14:07:56.486243834 -0800
+@@ -23,6 +23,7 @@
+ 
+ #include "util/u_printf.h"
+ #include "util/stack_array.h"
++#include "util/u_dynarray.h"
+ #include "nir.h"
+ #include "nir_builder.h"
+ #include "nir_control_flow.h"
+@@ -335,9 +336,110 @@
+  *     ever called within another function.  Simply requiring a single-
+  *     entrypoint function shader is the best way to make it well-defined.
+  */
++static bool
++nir_inline_entrypoint_top_down(nir_shader *shader, nir_function_impl *entry_impl)
++{
++   bool total_progress = false;
++   struct util_dynarray small_calls, large_calls;
++   util_dynarray_init(&small_calls, NULL);
++   util_dynarray_init(&large_calls, NULL);
++
++   for (unsigned round = 0; round < 64; round++) {
++      util_dynarray_clear(&small_calls);
++      util_dynarray_clear(&large_calls);
++
++      nir_foreach_block(block, entry_impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_call)
++               continue;
++            nir_call_instr *call = nir_instr_as_call(instr);
++            if (!call->callee->impl)
++               continue;
++            assert(!call->indirect_callee.ssa);
++
++            /* Inline small/leaf helpers first so compile-time constant predicates
++             * fold and prune dead branches before huge callees are cloned.
++             */
++            if (call->callee->impl->ssa_alloc <= 64 && call->callee->impl->num_blocks <= 4)
++               util_dynarray_append(&small_calls, call);
++            else
++               util_dynarray_append(&large_calls, call);
++         }
++      }
++
++      struct util_dynarray *batch =
++         util_dynarray_num_elements(&small_calls, nir_call_instr *) > 0
++            ? &small_calls
++            : &large_calls;
++      if (util_dynarray_num_elements(batch, nir_call_instr *) == 0)
++         break;
++
++      nir_builder b = nir_builder_create(entry_impl);
++      util_dynarray_foreach(batch, nir_call_instr *, call_ptr) {
++         nir_call_instr *call = *call_ptr;
++         b.cursor = nir_instr_remove(&call->instr);
++
++         const unsigned num_params = call->num_params;
++         STACK_ARRAY(nir_def *, params, num_params);
++         for (unsigned i = 0; i < num_params; i++)
++            params[i] = call->params[i].ssa;
++
++         nir_inline_function_impl(&b, call->callee->impl, params, NULL);
++         STACK_ARRAY_FINISH(params);
++      }
++
++      nir_index_ssa_defs(entry_impl);
++      nir_progress(true, entry_impl, nir_metadata_none);
++      total_progress = true;
++
++      /* Simplify newly exposed constants and prune dead branches containing
++       * uninlined calls before descending to the next call level.
++       */
++      nir_opt_deref(shader);
++      nir_lower_vars_to_ssa(shader);
++      nir_opt_copy_prop_impl(entry_impl);
++      nir_opt_constant_folding(shader);
++      nir_opt_dead_cf(shader);
++      nir_opt_dce_impl(entry_impl);
++   }
++
++   util_dynarray_fini(&small_calls);
++   util_dynarray_fini(&large_calls);
++   return total_progress;
++}
++
+ bool
+ nir_inline_functions(nir_shader *shader)
+ {
++   if (!shader->options->driver_functions) {
++      nir_function_impl *entry_impl = NULL;
++      unsigned entry_count = 0;
++      nir_foreach_function_with_impl(func, impl, shader) {
++         if (func->is_entrypoint) {
++            entry_impl = impl;
++            entry_count++;
++         }
++      }
++      if (entry_count == 1 && entry_impl != NULL) {
++         bool progress = nir_inline_entrypoint_top_down(shader, entry_impl);
++         /* Ensure any remaining calls (e.g. >64 deep) are still inlined. */
++         bool has_calls = false;
++         nir_foreach_block(block, entry_impl) {
++            nir_foreach_instr(instr, block) {
++               if (instr->type == nir_instr_type_call &&
++                   nir_instr_as_call(instr)->callee->impl) {
++                  has_calls = true;
++                  break;
++               }
++            }
++            if (has_calls)
++               break;
++         }
++         if (!has_calls)
++            return progress;
++      }
++   }
++
+    struct set *inlined = _mesa_pointer_set_create(NULL);
+    bool progress = false;
+ 

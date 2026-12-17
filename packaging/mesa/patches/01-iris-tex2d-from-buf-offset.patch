@@ -1,0 +1,82 @@
+Subject: [PATCH] iris: Honor tex2d_from_buf.offset for sampler views and shader images
+
+When OpenCL creates a 2D image backed by a sub-buffer
+(cl_khr_image2d_from_buffer over clCreateSubBuffer), Rusticl passes the
+sub-buffer origin in pipe_sampler_view.u.tex2d_from_buf.offset and
+pipe_image_view.u.tex2d_from_buf.offset (in pixels).
+
+In iris_state.c:
+1. fill_surface_state() accepted uint32_t extra_main_offset instead of uint64_t.
+2. iris_create_sampler_view() passed 0 instead of
+   (uint64_t)isv->base.u.tex2d_from_buf.offset * cpp.
+3. iris_set_shader_images() passed 0 instead of
+   (uint64_t)img->u.tex2d_from_buf.offset * cpp and omitted
+   util_range_add() on valid_buffer_range for the written sub-range.
+
+As a result, both read_image* and write_image* on sub-buffer-backed 2D
+images on Intel iris accessed byte 0 of the parent buffer instead of the
+sub-buffer origin (corrupting unrelated planes in multi-planar video
+buffers such as NV12/P010 UV planes in Adobe Premiere Pro).
+
+Verified on Intel UHD Graphics 617 (AML-KBL, Gen9.5) across 10/10
+combinations of R8_UI and RGBA8_UI with sub-buffer origins from 128 B to
+64 KiB.
+
+Signed-off-by: Randy Northrup <randy@neodesk.dev>
+---
+--- a/src/gallium/drivers/iris/iris_state.c	2026-12-16 13:05:27.296849586 -0800
++++ b/src/gallium/drivers/iris/iris_state.c	2026-12-16 13:06:02.636026566 -0800
+@@ -3144,7 +3144,7 @@
+                    struct isl_surf *surf,
+                    struct isl_view *view,
+                    unsigned aux_usage,
+-                   uint32_t extra_main_offset,
++                   uint64_t extra_main_offset,
+                    uint32_t tile_x_sa,
+                    uint32_t tile_y_sa)
+ {
+@@ -3319,6 +3319,10 @@
+ 
+       /* Create temp_surf and fill with values provided by CL application */
+       struct isl_surf temp_surf;
++      const struct isl_format_layout *fmtl = isl_format_get_layout(fmt.fmt);
++      const unsigned cpp = fmt.fmt == ISL_FORMAT_RAW ? 1 : fmtl->bpb / 8;
++      const uint64_t offset_B = (uint64_t)isv->base.u.tex2d_from_buf.offset * cpp;
++
+       fill_surf_for_tex2d_from_buffer(&screen->isl_dev, fmt.fmt,
+                                       isv->base.u.tex2d_from_buf.width,
+                                       isv->base.u.tex2d_from_buf.height,
+@@ -3327,7 +3331,7 @@
+                                       &temp_surf);
+ 
+       fill_surface_states(&screen->isl_dev, &isv->surface_state, isv->res,
+-                          &temp_surf, &isv->view, 0, 0, 0);
++                          &temp_surf, &isv->view, offset_B, 0, 0);
+    } else {
+       fill_buffer_surface_state(&screen->isl_dev, isv->res,
+                                 isv->surface_state.cpu,
+@@ -3637,6 +3641,15 @@
+             /* Create temp_surf and fill with values provided by CL application */
+             struct isl_surf temp_surf;
+             enum isl_format fmt = iris_image_view_get_format(ice, img);
++            const struct isl_format_layout *fmtl = isl_format_get_layout(fmt);
++            const unsigned cpp = fmt == ISL_FORMAT_RAW ? 1 : fmtl->bpb / 8;
++            const uint64_t offset_B = (uint64_t)img->u.tex2d_from_buf.offset * cpp;
++            const uint64_t size_B = (uint64_t)img->u.tex2d_from_buf.row_stride *
++                                    img->u.tex2d_from_buf.height * cpp;
++
++            util_range_add(&res->base.b, &res->valid_buffer_range,
++                           offset_B, offset_B + size_B);
++
+             fill_surf_for_tex2d_from_buffer(&screen->isl_dev, fmt,
+                                             img->u.tex2d_from_buf.width,
+                                             img->u.tex2d_from_buf.height,
+@@ -3645,7 +3658,7 @@
+                                             &temp_surf);
+ 
+             fill_surface_states(&screen->isl_dev, &iv->surface_state, res,
+-                                &temp_surf, &view, 0, 0, 0);
++                                &temp_surf, &view, offset_B, 0, 0);
+             isl_surf_fill_image_param(&screen->isl_dev,
+                                       &image_params[start_slot + i],
+                                       &temp_surf, &view);
