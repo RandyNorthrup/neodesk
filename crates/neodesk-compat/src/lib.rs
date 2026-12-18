@@ -16,6 +16,7 @@ pub mod office_c2r;
 pub mod provision;
 pub mod runners;
 pub mod script_runner;
+pub mod usbmux;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
@@ -772,28 +773,34 @@ pub fn run_installer_and_register_with_progress(
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
     }
 
-    let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
-        || inspection.source_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
-
-    progress("Running setup — follow the installer window…");
-    let mut cmd = Command::new(&runner.program);
-    if is_msi {
-        cmd.args(["msiexec", "/i"]).arg(unix_to_wine_path(&inspection.source_path.to_string_lossy()));
+    let handled_apple = usbmux::install_apple_bundle_if_applicable(&inspection.source_path, &pfx, &env, progress)?;
+    let status = if handled_apple {
+        None
     } else {
-        cmd.arg(&inspection.source_path);
-    }
-    if let Some(parent) = inspection.source_path.parent() {
-        cmd.current_dir(parent);
-    }
-    disable_wine_coredumps();
-    let status = cmd
-        .env_clear()
-        .envs(&env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|err| format!("could not run installer: {err}"))?;
+        let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
+            || inspection.source_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+
+        progress("Running setup — follow the installer window…");
+        let mut cmd = Command::new(&runner.program);
+        if is_msi {
+            cmd.args(["msiexec", "/i"]).arg(unix_to_wine_path(&inspection.source_path.to_string_lossy()));
+        } else {
+            cmd.arg(&inspection.source_path);
+        }
+        if let Some(parent) = inspection.source_path.parent() {
+            cmd.current_dir(parent);
+        }
+        disable_wine_coredumps();
+        let st = cmd
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|err| format!("could not run installer: {err}"))?;
+        Some(st)
+    };
 
     progress("Finalizing installation & app shortcuts…");
     let mut shortcuts = discover_installed_shortcuts(&pfx);
@@ -801,12 +808,12 @@ pub fn run_installer_and_register_with_progress(
     // InstallShield bootstrappers that exit immediately after spawning their child setup wizard).
     // Skipping wineserver -w when shortcuts already exist avoids blocking on apps auto-launched at
     // the end of setup ("Launch <App> now"), so the real .desktop entry registers immediately!
-    if shortcuts.is_empty() && !runner.is_umu {
+    if !handled_apple && shortcuts.is_empty() && !runner.is_umu {
         run_wineserver_wait(&env);
         shortcuts = discover_installed_shortcuts(&pfx);
     }
 
-    if !status.success() && shortcuts.is_empty() {
+    if status.is_some_and(|s| !s.success()) && shortcuts.is_empty() {
         let _ = uninstall_app(&pfx);
         return Err("Installer closed before finishing setup.".to_owned());
     }

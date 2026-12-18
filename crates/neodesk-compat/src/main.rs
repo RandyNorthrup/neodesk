@@ -81,6 +81,30 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
+        ["--usbmux-bridge"] => {
+            match neodesk_compat::usbmux::run_bridge(
+                neodesk_compat::usbmux::DEFAULT_TCP_ADDR,
+                Path::new(neodesk_compat::usbmux::DEFAULT_USBMUX_SOCKET),
+            ) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--probe-usbmux"] => {
+            match neodesk_compat::usbmux::probe_usbmux_plist(neodesk_compat::usbmux::DEFAULT_TCP_ADDR, "ReadBUID") {
+                Ok(xml) => {
+                    write_stdout(&xml);
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ["--thumbnail" | "thumbnail", input, output] => {
             match extract_exe_thumbnail(Path::new(input), Path::new(output), None) {
                 Ok(()) => return ExitCode::SUCCESS,

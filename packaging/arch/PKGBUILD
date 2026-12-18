@@ -99,6 +99,7 @@ package() {
 	install -Dm644 data/systemd/neodesk-office-update.timer "$pkgdir/usr/lib/systemd/user/neodesk-office-update.timer"
 	install -Dm644 data/systemd/neodesk-onedrive.service "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.service"
 	install -Dm644 data/systemd/neodesk-onedrive.timer "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.timer"
+	install -Dm644 data/systemd/neodesk-usbmux-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-usbmux-bridge.service"
 	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
 	install -Dm644 data/systemd/neodesk-update-check.timer "$pkgdir/usr/lib/systemd/user/neodesk-update-check.timer"
 	install -Dm755 data/os/pacman/neodesk-update-check "$pkgdir/usr/lib/neodesk/neodesk-update-check"

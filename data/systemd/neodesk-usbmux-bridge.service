@@ -1,0 +1,12 @@
+[Unit]
+Description=NeoDesk Apple USB Bridge (Windows iTunes & iOS Apps <-> Linux usbmuxd)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/neodesk-compat --usbmux-bridge
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
