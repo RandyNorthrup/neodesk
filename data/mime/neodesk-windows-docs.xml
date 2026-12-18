@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- QuickBooks Desktop company, backup, portable & accountant transfer files (H95) -->
+  <mime-type type="application/x-quickbooks-company">
+    <comment>QuickBooks Company File</comment>
+    <glob pattern="*.qbw"/>
+  </mime-type>
+  <mime-type type="application/x-quickbooks-backup">
+    <comment>QuickBooks Backup File</comment>
+    <glob pattern="*.qbb"/>
+  </mime-type>
+  <mime-type type="application/x-quickbooks-portable">
+    <comment>QuickBooks Portable Company File</comment>
+    <glob pattern="*.qbm"/>
+  </mime-type>
+  <mime-type type="application/x-quickbooks-transfer">
+    <comment>QuickBooks Accountant Transfer File</comment>
+    <glob pattern="*.qbx"/>
+    <glob pattern="*.qba"/>
+    <glob pattern="*.qby"/>
+  </mime-type>
+  <mime-type type="application/x-intuit-iif">
+    <comment>Intuit Interchange Format File</comment>
+    <sub-class-of type="text/plain"/>
+    <glob pattern="*.iif"/>
+  </mime-type>
+  <!-- Windows .NET ClickOnce Deployment Manifests (MTGO, enterprise LOB apps, H55) -->
+  <mime-type type="application/x-ms-application">
+    <comment>Windows ClickOnce Application</comment>
+    <sub-class-of type="application/xml"/>
+    <glob pattern="*.application"/>
+    <glob pattern="*.appref-ms"/>
+  </mime-type>
+</mime-info>

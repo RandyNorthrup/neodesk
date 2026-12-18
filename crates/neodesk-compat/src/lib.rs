@@ -406,6 +406,14 @@ fn is_creative_cloud_desktop_manifest(manifest: &AppManifest) -> bool {
     exe.ends_with("creative cloud.exe") || exe.contains("\\adobe creative cloud\\acc\\creative cloud.exe")
 }
 
+fn is_quickbooks_manifest(manifest: &AppManifest) -> bool {
+    let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
+    haystacks.iter().any(|s| {
+        let lower = s.to_ascii_lowercase();
+        lower.contains("quickbooks") || lower.contains("qbw32") || lower.contains("intuit")
+    })
+}
+
 pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
     let launch_env = build_launch_env(manifest, pfx, kernel_has_ntsync());
     let mut env: HashMap<String, String> = std::env::vars().collect();
@@ -446,6 +454,13 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
     }
     if is_adobe_lightroom_manifest(manifest) {
         env.entry("NEUTRON_D2D_COLOR_MANAGEMENT".to_owned()).or_insert_with(|| "1".to_owned());
+    }
+    // QuickBooks's Win32 setup & launcher attach their visible main dialog to a hidden/minimized
+    // 160x31 taskbar-proxy owner (`WS_MINIMIZE`). Disable Neutron owned-subsurface attachment so
+    // the visible QuickBooks window stays an independent centered xdg_toplevel instead of being
+    // clipped away with the minimized owner (`H95`).
+    if is_quickbooks_manifest(manifest) {
+        env.entry("NEUTRON_OWNED_SUBSURFACE".to_owned()).or_insert_with(|| "0".to_owned());
     }
     // `neodesk-comp` tiles full-workspace windows with outer gaps (e.g. 1268x788 in 1280x800) plus
     // `Maximized` + `Tiled*`. Preserve `Maximized` so apps like Adobe InDesign / InCopy fill the
@@ -1364,5 +1379,15 @@ mod tests {
         let lr_env = build_windows_env(&lr, Path::new("/tmp/lr-test"));
         assert_eq!(lr_env.get("NEUTRON_D2D_COLOR_MANAGEMENT").map(String::as_str), Some("1"));
         assert_eq!(env.get("NEUTRON_D2D_COLOR_MANAGEMENT"), None);
+
+        let qb = AppManifest {
+            app_id: "quickbooks-desktop".to_owned(),
+            name: "QuickBooks Desktop 2020".to_owned(),
+            executable: "C:\\Program Files (x86)\\Intuit\\QuickBooks 2020\\QBW32.EXE".to_owned(),
+            ..AppManifest::default()
+        };
+        assert!(is_quickbooks_manifest(&qb));
+        let qb_env = build_windows_env(&qb, Path::new("/tmp/qb-test"));
+        assert_eq!(qb_env.get("NEUTRON_OWNED_SUBSURFACE").map(String::as_str), Some("0"));
     }
 }

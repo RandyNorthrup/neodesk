@@ -198,6 +198,10 @@ package() {
 		"$pkgdir/usr/share/thumbnailers/neodesk-exe.thumbnailer"
 	install -Dm644 data/mime/neodesk-roms.xml \
 		"$pkgdir/usr/share/mime/packages/neodesk-roms.xml"
+	install -Dm644 data/mime/neodesk-android.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-android.xml"
+	install -Dm644 data/mime/neodesk-windows-docs.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-windows-docs.xml"
 	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes" \
 		data/icons/hicolor/scalable/mimetypes/neodesk-rom-*.svg
 	# NeoDesk OS bare-metal installer (`neodesk-installer`), performance/gaming/CNSA 2.0 PQC tuning, Sand Plymouth & Limine configs.

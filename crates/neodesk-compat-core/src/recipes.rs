@@ -270,16 +270,16 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
     AppRecipe {
         id: "quickbooks-desktop",
         display_name: "QuickBooks Desktop",
-        tier: SupportTier::Supported,
+        tier: SupportTier::Verified,
         match_tokens: &["quickbooks", "qbsetup", "qbw32", "intuit"],
         engine: WindowsEngine::Wine11,
-        driver: GraphicsDriver::X11,
+        driver: GraphicsDriver::Wayland,
         windows_version: "win10",
         runtime_verbs: &["dotnet48", "msxml6", "vcrun2022", "corefonts"],
         dll_overrides: &[("msxml6", "native,builtin"), ("mscoree", "native")],
         umu_id: None,
         realtime_audio: false,
-        notes: "Automatically configured for standalone QuickBooks Desktop with local company files. QuickBooks Online and GnuCash are also supported.",
+        notes: "Verified on 2x Retina Wayland with .NET Framework 4.8, native MSXML6, VC++ 2022, and native .QBW/.QBB/.QBM/.IIF MIME associations.",
         native_alternative: Some("QuickBooks Online or GnuCash"),
     },
     AppRecipe {
@@ -939,7 +939,8 @@ mod tests {
         assert_eq!(davinci.tier, SupportTier::Native);
 
         let qb = match_recipe("QuickBooksPremier2024.exe").expect("quickbooks recipe");
-        assert_eq!(qb.tier, SupportTier::Supported);
+        assert_eq!(qb.tier, SupportTier::Verified);
+        assert_eq!(qb.driver, GraphicsDriver::Wayland);
         assert!(qb.runtime_verbs.contains(&"dotnet48"));
 
         let office = match_recipe("OfficeSetup.exe").expect("office recipe");
