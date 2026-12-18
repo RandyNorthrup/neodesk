@@ -29,7 +29,8 @@ from tests.ui.test_shell_dock import QUIET, config  # noqa: E402
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-BLACK = '[wallpaper]\ncolour = "#000000"\n'  # fuzzel was photographed over the compositor's black
+BLACK = '[wallpaper]\nmode = "colour"\ncolour = "#000000"\n'  # fuzzel was photographed over the compositor's black
+ROSE_GOLD = '[appearance]\ntheme = "rose-gold"\n'  # fuzzel's reference shots use the Rose Gold palette
 TITLE = "Power"
 LOGIND, MANAGER_PATH, MOCK = "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.DBus.Mock"
 SCREEN = (1280, 800)
@@ -100,7 +101,7 @@ def test_the_power_menu_is_fuzzels_menu_pixel_for_pixel(tmp_path: Path) -> None:
     shots = tmp_path / "shots"
     shots.mkdir()
     report = {}
-    with running(tmp_path, config(QUIET, BLACK)) as shell:
+    with running(tmp_path, config(QUIET, BLACK, ROSE_GOLD)) as shell:
         for name, scale, typed, keys in STATES:
             sway(shell, f"output * scale {scale}")
             golden = load_png(GOLDEN / f"{name}.png")

@@ -422,13 +422,22 @@ def test_the_sidebars_sections_fold_hide_and_line_up_as_files(tmp_path: Path) ->
         assert chevron[0] < picture[0], "the chevron is left of the section's picture (SidebarStyles.xaml)"
         labels = {b["text"]: b["box"] for b in explorer.boxes() if b["node"] == "label"}
         assert labels["Recycle Bin"][0] - labels["Home"][0] == INDENT, "an item in a section is indented 16"
-        assert any("explorer-sidebar-gap" in b["classes"] for b in explorer.boxes()), "Drives follows open Pinned"
+
+        def row_has_gap(name: str) -> bool:
+            boxes = explorer.boxes()
+            label_box = next(b["box"] for b in boxes if b["node"] == "label" and b["text"] == name)
+            return any(
+                "explorer-sidebar-gap" in b["classes"] and b["box"][1] <= label_box[1] < b["box"][1] + b["box"][3]
+                for b in boxes
+            )
+
+        assert row_has_gap("Drives"), "Drives follows open Pinned"
         tab_to(explorer, "Pinned")
         explorer.key("Return")
         assert explorer.wait(lambda: not explorer.has("Recycle Bin", "list item")), "folded"
         assert explorer.wait(lambda: "pinned_section_expanded = false" in config_text(tmp_path)), "and remembered"
-        assert not any("explorer-sidebar-gap" in b["classes"] for b in explorer.boxes()), "no gap after a folded one"
-        assert sidebar_menu(explorer, "Drives") == ["Hide Drives section"]
+        assert not row_has_gap("Drives"), "no gap after a folded one"
+        assert sidebar_menu(explorer, "Drives") == ["Hide Drives section", "Map Network Drive…"]
         assert explorer.act("Hide Drives section", "menu item")
         assert explorer.wait(lambda: not explorer.has("Drives", "list item")), "hidden"
         assert explorer.wait(lambda: "show_drives_section = false" in config_text(tmp_path))
@@ -479,7 +488,7 @@ def test_the_first_run_pins_the_default_folders(tmp_path: Path) -> None:
         wait_title(explorer, "Home")
         pinned = ["Documents", "Pictures", "Music", "Recycle Bin"]  # Desktop, Downloads and Videos are not there
         names = sidebar_names(explorer)
-        assert explorer.wait(lambda: sidebar_names(explorer)[1:6] == ["Pinned", *pinned]), names
+        assert explorer.wait(lambda: sidebar_names(explorer)[1:7] == ["OneDrive", "Pinned", *pinned]), names
 
 
 def counting_apart(home: Path) -> None:

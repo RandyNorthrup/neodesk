@@ -91,7 +91,7 @@ pub struct Step {
 }
 
 fn last_name(file: &gio::File) -> String {
-    let base = file.basename().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default();
+    let base = file.basename().map_or_default(|b| b.to_string_lossy().into_owned());
     if !base.is_empty() && base != "/" {
         return base;
     }

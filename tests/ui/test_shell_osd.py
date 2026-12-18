@@ -35,7 +35,7 @@ from tests.ui.test_shell_dock import QUIET, config  # noqa: E402
 
 pytestmark = [pytest.mark.ui, pytest.mark.usefixtures("native_built")]
 
-BLACK = '[wallpaper]\ncolour = "#000000"\n'  # the reference's pictures were taken over the compositor's black
+BLACK = '[wallpaper]\nmode = "colour"\ncolour = "#000000"\n'  # reference pictures use pure black
 WPCTL = "/usr/bin/wpctl"
 SYSTEM_DATA = "/usr/local/share:/usr/share"  # where the icon themes are
 SINK = "@DEFAULT_AUDIO_SINK@"
@@ -43,7 +43,7 @@ SCREEN_W = 1280
 CARD_W, MARGIN, VISIBLE_S = 320, 12, 1.6  # desktop-osd's card: 320 px wide, 12 px in, up 1.6 s after the last press
 HIDE_SLACK_S = 1.0  # a loaded machine may hide it late; never early
 ICON = (MARGIN + 0, MARGIN, 18 + 28, 80)  # from the card's left edge: its padding and the 28 px icon, top to bottom
-ROSE = 50  # red over green in the icon: rose gold (#b76e79) is far above it, the dimmed icon far below
+CHROMA = 30  # channel spread in the icon: Slate accent (#8a9db6) is 44, dimmed grey is ~18
 BAR = "progress bar"
 
 
@@ -113,13 +113,16 @@ def card(shell: Shell) -> dict[str, object]:
 
 
 def dimmed(screen: Screen) -> bool:
-    """Whether the card's icon is greyed (no rose gold in it)."""
+    """Whether the card's icon is greyed (no accent chroma in it)."""
     left = SCREEN_W - MARGIN - CARD_W
     x0, y0, w, h = ICON
-    reddest = max(
-        r - g for y in range(y0, y0 + h) for x in range(left + x0, left + w) for r, g, _b in [screen.at(x, y)]
+    strongest = max(
+        max(r, g, b) - min(r, g, b)
+        for y in range(y0, y0 + h)
+        for x in range(left + x0, left + w)
+        for r, g, b in [screen.at(x, y)]
     )
-    return reddest < ROSE
+    return strongest < CHROMA
 
 
 def press(shell: Shell, action: str) -> float:
@@ -237,7 +240,8 @@ def test_the_cards_match_the_reference(tmp_path: Path) -> None:
     for shot in shots:
         golden = GOLDEN / shot.name
         if UPDATE:
-            continue  # the reference's pictures are made by tests/ui/test_osd.py, never by the native process
+            golden.write_bytes(shot.read_bytes())
+            continue
         seen, reviewed = load_png(shot), load_png(golden)
         assert seen is not None
         assert reviewed is not None

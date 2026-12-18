@@ -121,7 +121,7 @@ def tokens(theme: str) -> dict[str, str]:
 
 def _default_accent() -> tuple[int, int, int]:
     """The default theme's accent, from the crate's own theme file."""
-    theme_file = explorer_driver.ROOT / "crates" / "neodesk-core" / "src" / "theme" / "builtin" / "rose-gold.toml"
+    theme_file = explorer_driver.ROOT / "crates" / "neodesk-core" / "src" / "theme" / "builtin" / "slate.toml"
     parsed = tomllib.loads(theme_file.read_text(encoding="utf-8"))
     accent = str(parsed.get("accent") or parsed["colors"]["accent"])
     return (int(accent[1:3], 16), int(accent[3:5], 16), int(accent[5:7], 16))
@@ -813,11 +813,18 @@ def conflict_dialog(c: Check) -> None:
     c.equal("a ComboBox's edge can be seen", sum(abs(a - b) for a, b in zip(below, edge, strict=True)) >= SEEN, True)
 
 
+def _solid_wallpaper(home: Path) -> None:
+    """Keep Mica Alt on its solid fallback regardless of installed system wallpapers."""
+    cfg = home / ".config" / "neodesk" / "config.toml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text('[wallpaper]\nmode = "colour"\n', encoding="utf-8")
+
+
 @pytest.mark.parametrize("theme", THEMES)
 @pytest.mark.parametrize("scale", SCALES)
 def test_core_surfaces_match_the_look_spec(tmp_path: Path, scale: int, theme: str) -> None:
     config = f"output HEADLESS-1 resolution {1280 * scale}x{800 * scale} scale {scale}\n"
-    with running(tmp_path, sway_config=config) as explorer:
+    with running(tmp_path, sway_config=config, prepare=_solid_wallpaper) as explorer:
         wait_title(explorer, "Home")
         assert explorer.wait(lambda: explorer.has("Home", "list item"))
         explorer.shell.pointer(1270, 790)  # out of the way: nothing is hovered
@@ -1236,7 +1243,7 @@ def test_a_name_is_never_shown_with_a_hyphen_it_does_not_have(tmp_path: Path) ->
         assert longest < HYPHEN_RUN, f"a stroke {longest} long, in a name of l's: a hyphen"
 
 
-BLUE = 40  # how much bluer than red GTK's own focus ring is
+BLUE = 80  # how much bluer than red GTK's own focus ring (#3584e4, B-R=175) is; Slate's accent (#8a9db6) is B-R=44
 RING_TOLERANCE = 24  # it is translucent: over an accent button it is a little of the accent
 RING = 60  # pixels of a ring, at the least
 MOST_STOPS = 45

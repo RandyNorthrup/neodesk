@@ -281,7 +281,7 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
     )
     results: list[str] = []
     with running_bar(implementation, tmp_path, config=config, before=start_pipewire) as drive:
-        assert wait(lambda: drive.item("Vol") is not None), drive.tree()
+        assert wait(lambda: drive.item("Vol 100%") is not None), drive.tree()
         work = json.loads(drive.sway("-t", "get_workspaces", "-r"))[0]["rect"]
         shot = drive.shot()
         say(
@@ -460,7 +460,7 @@ def test_the_bar_behaves_as_waybar(implementation: str, tmp_path: Path) -> None:
     assert not failed, "; ".join(failed)
 
 
-BLUE_FLOOR, BLUE_MARGIN = 60, 30  # tests/ui/screen.py: blue that clearly dominates is GTK's accent
+BLUE_FLOOR, BLUE_MARGIN = 60, 75  # GTK Adwaita blue (#3584e4, B-R=175) dominates; Slate (#8a9db6) is only B-R=44
 FLYOUT_TOP = BAR_HEIGHT
 EDGE_GAP = 8
 # GTK 4 places the panel's descendants inside its border and padding (frame.py PANEL_GLASS: a 1 px side border,
@@ -470,7 +470,7 @@ MENU_PADDING = 4
 MENU_BORDER = 1
 MENU_HEIGHT = 140  # the test's menu: GTK 3's 139 px and the border's top row
 MENU_ITEM = 26
-MENU_BACKGROUND, MENU_SEPARATOR, MENU_SELECTED = (26, 16, 19), (65, 39, 44), (97, 58, 65)
+MENU_BACKGROUND, MENU_SEPARATOR, MENU_SELECTED = (22, 27, 34), (51, 60, 71), (74, 86, 101)
 COLOUR_NOISE = 6
 HEIGHT = 800
 SETTLE_S = 0.5

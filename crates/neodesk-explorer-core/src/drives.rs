@@ -612,7 +612,7 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
     // Integrate persistent user-mapped network drives from `~/.config/neodesk/network-drives.toml` (`H88`):
     // - Pin their chosen drive letter (`M:`-`Z:`) and friendly label on live GVFS mounts.
     // - Include currently unmounted mapped drives so clicking them reconnects seamlessly just like Windows 11.
-    let mapped_network = paths::resolve().map(|d| neodesk_core::drives::load_network_drives(&d)).unwrap_or_default();
+    let mapped_network = paths::resolve().map_or_default(|d| neodesk_core::drives::load_network_drives(&d));
     for mapped in &mapped_network {
         if let Some(existing) = found
             .iter_mut()

@@ -104,7 +104,9 @@ def children(pid: int) -> list[str]:
         except OSError:
             continue
         if int(fields[1]) == pid:
-            found.append((stat.parent / "comm").read_text(encoding="utf-8").strip())
+            name = (stat.parent / "comm").read_text(encoding="utf-8").strip()
+            if name != "bwrap":  # GTK 4.24 / glycin keeps a sandboxed bwrap worker for SVG icon decoding
+                found.append(name)
     return found
 
 
@@ -332,10 +334,14 @@ NETWORK_ROWS = [
     "Rescan Wi-Fi networks",
     "Connect to hidden network…",
     "Open Wi-Fi login page (hotel, airport, café)",
-    "Show current Wi-Fi password",
+    "Network info, password & QR…",
+    "Share Internet via Wi-Fi Hotspot…",
+    "Run Internet speed test",
 ]
 NETWORK_ACTIONS_OFF = [
     "Open Wi-Fi login page (hotel, airport, café)",
+    "Network info & firewall profile…",
+    "Run Internet speed test",
 ]
 REFUSE = "raise dbus.exceptions.DBusException('refused', name='org.freedesktop.NetworkManager.PermissionDenied')"
 PORTAL = 2
@@ -393,7 +399,7 @@ def add_profile(name: str, kind: str, extra: dict[str, Any]) -> None:
 
 def network_setup() -> str:
     """network_behaviour.py's devices, networks and profiles; the Wi-Fi device's path."""
-    wifi = str(nm_mock().AddWiFiDevice("wlan0", "wlan0", 100))
+    wifi = str(nm_mock().AddWiFiDevice("wlan_test0", "wlan_test0", 100))
     # NetworkManager names the access point a Wi-Fi device is using; the mock's device lacks the property
     nm_mock(wifi).AddProperty(WIRELESS, "ActiveAccessPoint", dbus.ObjectPath("/"))
     nm_mock().AddAccessPoint(wifi, "home", "HomeNet", "00:11:22:33:44:55", 2, 5180, 54000, 80, PSK)
@@ -522,7 +528,7 @@ def test_the_network_flyout(implementation: str, tmp_path: Path, mocked_nm: dict
         if not added():
             results.append(f"(saved {sorted(saved())}, told {notifications()})")
         reopen(drive, item)
-        choose(drive, "Show current")
+        choose(drive, "Network info")
 
         def pw_card() -> bool:
             return "Wi-Fi Password" in labels(drive) and "super-secret-psk" in labels(drive)

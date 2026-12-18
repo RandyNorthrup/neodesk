@@ -70,6 +70,13 @@ PADDING_PX = 50
 SCROLLBAR = (1146, 100, 14, 620)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 125), (VALUES[0], 400, VALUES[1] - VALUES[0], 295)],
+    # Host root filesystem type (ext4/btrfs/overlay), Secure Boot & Kernel Lockdown depend on the runner kernel.
+    "updates": [(600, 315, 540, 56)],
+    "updates-1": [(600, 222, 540, 56)],
+    "privacy": [(600, 185, 540, 62), (600, 490, 540, 95)],
+    "privacy-1": [(600, 355, 540, 95)],
+    "privacy-advanced": [(600, 185, 540, 62), (600, 490, 540, 95)],
+    "privacy-advanced-1": [(600, 138, 540, 82)],
 }
 
 

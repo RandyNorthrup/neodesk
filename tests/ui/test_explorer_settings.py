@@ -327,9 +327,11 @@ def test_the_accent_follows_neodesks_theme_at_once(tmp_path: Path) -> None:
             screen = explorer.shell.screen()
             return screen.at(round(left + switch.x + 6), round(top + switch.y + switch.h / 2))
 
-        assert explorer.wait(lambda: track() == accent_of("rose-gold")), track()
-        configure(explorer, '[appearance]\ntheme = "slate"\n')
-        assert explorer.wait(lambda: track() == accent_of("slate")), f"{track()} is not slate's {accent_of('slate')}"
+        assert explorer.wait(lambda: track() == accent_of("slate")), track()
+        configure(explorer, '[appearance]\ntheme = "rose-gold"\n')
+        assert explorer.wait(lambda: track() == accent_of("rose-gold")), (
+            f"{track()} is not rose-gold's {accent_of('rose-gold')}"
+        )
 
 
 def test_text_is_drawn_in_selawik(tmp_path: Path) -> None:

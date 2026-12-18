@@ -207,7 +207,7 @@ SIGNATURE = "neodesk-test"
 KEYBOARD_HOLD_MS = 3_600_000
 NOWHERE = "unix:path=/nonexistent/neodesk-test-bus"  # no such bus: the service is missing
 START_S = 20.0
-BAR_LEFT_EDGE = (0xB7, 0x6E, 0x79)  # the bar's gradient starts with #b76e79
+BAR_LEFT_EDGE = (0x8A, 0x9D, 0xB6)  # the bar's gradient starts with #8a9db6 (Slate, default theme)
 WIDTH, HEIGHT = 1280, 800
 BLACK = (0, 0, 0)
 

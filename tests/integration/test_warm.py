@@ -212,30 +212,30 @@ def card_glass(session: Session, sock: Path) -> bytes:
 
 
 def test_a_theme_change_recolours_the_hosts_recreated_surfaces(warm_host: tuple[Session, Path]) -> None:
-    """The key OSD card (like the switcher, power menu and viewer, written in Rose Gold) follows the theme."""
+    """The key OSD card (like the switcher, power menu and viewer) follows the theme."""
     session, sock = warm_host
 
     def glass() -> bytes:
         return card_glass(session, sock)
 
-    rose = glass()
-    assert timed(sock, ipc.Request("theme", {"theme": "slate"})) == {"theme": "slate"}
     slate = glass()
-    assert rose != slate, f"the card kept its colour: {rose!r}"
+    assert timed(sock, ipc.Request("theme", {"theme": "rose-gold"})) == {"theme": "rose-gold"}
+    rose = glass()
+    assert slate != rose, f"the card kept its colour: {slate!r}"
 
 
 def test_a_config_file_edited_by_hand_reaches_the_running_host(warm_host: tuple[Session, Path], tmp_path: Path) -> None:
     """The host follows config.toml as the bar does: no restart for a hand edit (or another program's save)."""
     session, sock = warm_host
     path = paths.resolve(session.env | {"HOME": str(tmp_path / "home")}).config_file
-    rose = card_glass(session, sock)
+    slate = card_glass(session, sock)
     path.write_text(
-        path.read_text(encoding="utf-8").replace('theme = "rose-gold"', 'theme = "slate"'), encoding="utf-8"
+        path.read_text(encoding="utf-8").replace('theme = "slate"', 'theme = "rose-gold"'), encoding="utf-8"
     )
     deadline = time.monotonic() + READY_TIMEOUT_S
-    while card_glass(session, sock) == rose and time.monotonic() < deadline:
+    while card_glass(session, sock) == slate and time.monotonic() < deadline:
         pass
-    assert card_glass(session, sock) != rose, "the host kept the theme the file no longer names"
+    assert card_glass(session, sock) != slate, "the host kept the theme the file no longer names"
     path.write_text("[appearance]\ntheme = 3\n", encoding="utf-8")  # a broken file is ignored: the host keeps going
     time.sleep(CARD_SETTLE_S)
     assert timed(sock, ipc.Request("ping")) is not None

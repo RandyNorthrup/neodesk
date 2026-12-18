@@ -33,6 +33,9 @@ browser_history = false
 
 [dock]
 pinned = ["test-browser.desktop", "test-calculator.desktop"]
+
+[wallpaper]
+mode = "colour"
 """
 SETTLE_S = 0.3
 PARK = (1, 1)  # the pointer waits in a corner, hovering over nothing
@@ -234,7 +237,7 @@ def main() -> int:
             assert (screen.width, screen.height) == SCREEN
             save(screen, GOLDEN / f"{name}.png")
         (Path(scratch) / "prompt").mkdir()
-        save(capture_prompt(Path(scratch) / "prompt", [str(PROMPT_DEMO)], "mapped"), PROMPT)
+        save(capture_prompt(Path(scratch) / "prompt", [str(PROMPT_DEMO), "show"], "ready"), PROMPT)
     return 0
 
 

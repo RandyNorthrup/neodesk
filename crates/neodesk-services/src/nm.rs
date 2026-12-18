@@ -54,6 +54,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(25); // libnm's default D-Bus
 pub const DEVICE_TYPE_ETHERNET: i64 = 1;
 /// A Wi-Fi adapter.
 pub const DEVICE_TYPE_WIFI: i64 = 2;
+/// A cellular WWAN modem (`NM_DEVICE_TYPE_MODEM`).
+pub const DEVICE_TYPE_MODEM: i64 = 8;
 /// `NM_DEVICE_STATE_ACTIVATED`.
 pub const DEVICE_STATE_ACTIVATED: u32 = 100;
 /// `NM_802_11_MODE_UNKNOWN`, `ADHOC`, `INFRA`, `AP`.

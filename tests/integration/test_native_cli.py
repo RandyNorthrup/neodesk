@@ -50,7 +50,7 @@ def test_version_and_config_commands(native: Path, xdg_env: paths.XdgDirs) -> No
 
     shown = run_native(native, ["config", "show"], env)
     assert shown.returncode == 0
-    assert shown.stdout.startswith("appearance.theme = 'rose-gold'\n")
+    assert shown.stdout.startswith("appearance.theme = 'slate'\n")
 
     checked = run_native(native, ["config", "check"], env)
     assert (checked.returncode, checked.stdout, checked.stderr) == (0, "", "")

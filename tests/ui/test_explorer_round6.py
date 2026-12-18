@@ -310,7 +310,8 @@ def test_the_sidebar_is_compact_or_over_a_narrow_window_as_files_shows_it(tmp_pa
         )
         shoot(explorer, f"sb-compact-{theme}")
         # a section's header opens a flyout beside it with its items at full size; choosing one closes it
-        click(explorer, items[1])  # Home, Pinned, Drives
+        compact_names = [str(n["name"]) for n in explorer.shell.tree() if n["showing"] and n["role"] == "list item"]
+        click(explorer, items[compact_names.index("Pinned")])  # Home, OneDrive, Pinned, Drives, Network
         assert explorer.wait(lambda: "Music" in showing_items(explorer)), "the flyout shows the section's items"
         shoot(explorer, f"sb-flyout-{theme}")
         screen = Screen(explorer)

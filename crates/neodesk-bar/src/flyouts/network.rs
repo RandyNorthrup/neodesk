@@ -775,7 +775,8 @@ impl NetworkFlyout {
         let client = &self.0.client;
         let wifi_on = client.manager_flag("WirelessEnabled");
         let networking_on = client.manager_flag("NetworkingEnabled");
-        let modems = (self.0.desktop.installed)("ModemManager");
+        let modems = (self.0.desktop.installed)("ModemManager")
+            && client.devices().iter().any(|d| d.device_type == nm::DEVICE_TYPE_MODEM);
         let mut others: Vec<Other> = self
             .unheaded_profiles(connections, active, modems)
             .into_iter()

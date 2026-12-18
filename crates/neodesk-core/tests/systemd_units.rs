@@ -49,11 +49,14 @@ fn every_packaged_service_unit_is_described() {
     assert_eq!(
         found,
         vec![
+            "neodesk-adobe-update.service",
             "neodesk-bar.service",
             "neodesk-explorer.service",
             "neodesk-indexer.service",
             "neodesk-office-update.service",
+            "neodesk-onedrive.service",
             "neodesk-update-check.service",
+            "neodesk-usbmux-bridge.service",
             "neodesk-warm.service",
             "scx_lavd.service",
         ]
@@ -115,6 +118,7 @@ fn systemd_analyze_accepts_every_packaged_unit() {
         let copy = tmp.path().join(&name);
         let text = fs::read_to_string(&path)
             .expect("read unit")
+            .replace("/usr/bin/neodesk-shell", "/usr/bin/true")
             .replace("/usr/bin/neodesk-explorer", "/usr/bin/true")
             .replace("/usr/bin/neodesk-compat", "/usr/bin/true")
             .replace("/usr/lib/neodesk/neodesk-update-check", "/usr/bin/true")

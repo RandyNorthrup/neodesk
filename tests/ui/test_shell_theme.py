@@ -47,11 +47,11 @@ def colours(shell: Shell) -> tuple[tuple[int, int, int], tuple[int, int, int], t
 
 def test_a_theme_reaches_every_surface_by_request_or_from_the_file(tmp_path: Path) -> None:
     with running(tmp_path, config(PINS, QUIET, REDUCED, "[appearance]\nthemed_surfaces = []\n")) as shell:
-        rose = colours(shell)
-        assert shell.request("theme", theme="slate") == {"theme": "slate"}
         slate = colours(shell)
-        assert all(a != b for a, b in zip(rose, slate, strict=True)), f"every surface changed: {rose} {slate}"
+        assert shell.request("theme", theme="rose-gold") == {"theme": "rose-gold"}
+        rose = colours(shell)
+        assert all(a != b for a, b in zip(slate, rose, strict=True)), f"every surface changed: {slate} {rose}"
         shell.configure(config(PINS, QUIET, REDUCED, '[appearance]\ntheme = "sand"\nthemed_surfaces = []\n'))
-        assert wait_for(lambda: all(a != b for a, b in zip(colours(shell), slate, strict=True)), timeout=15), (
+        assert wait_for(lambda: all(a != b for a, b in zip(colours(shell), rose, strict=True)), timeout=15), (
             "a theme written into the file reaches every surface too"
         )

@@ -1072,7 +1072,7 @@ impl Page {
             holder.remove(&child);
         }
         if rows.is_empty() {
-            holder.append(&gtk::Label::builder().label(empty).xalign(0.0).build());
+            holder.append(&gtk::Label::builder().label(empty).xalign(0.0).wrap(true).build());
         }
         for row in rows {
             holder.append(&self.dynamic_row(row));
