@@ -147,6 +147,34 @@ fn push_surface_tree<'a>(
     }
 }
 
+/// Full-screen scrim overlay namespaces that cover the whole output (no rounded outer corners) and
+/// should always receive compositor Dual-Kawase backdrop blur even if the toolkit did not attach
+/// `ext_background_effect_v1` directly to the scrim backdrop.
+fn layer_uses_fullscreen_glass_blur(namespace: &str) -> bool {
+    if namespace.ends_with("-catcher") || namespace.ends_with("-backdrop") {
+        return false;
+    }
+    matches!(
+        namespace,
+        "neodesk-settings"
+            | "neodesk-launcher"
+            | "neodesk-polkit"
+            | "window-switcher"
+            | "neodesk-clipboard"
+            | "neodesk-emoji"
+            | "neodesk-prompt"
+            | "neodesk-all-apps"
+            | "neodesk-installer"
+            | "neodesk-overview"
+            | "neodesk-help-overlay"
+            | "wifi-menu-password"
+            | "wifi-menu-connect"
+            | "wifi-menu-hidden"
+            | "wifi-menu-info"
+            | "wifi-menu-speedtest"
+    )
+}
+
 /// Append all mapped layer surfaces (and their popups) on `target` in physical coordinates to `out`, recording
 /// where each one that asked for a frosted-glass backdrop needs it.
 fn push_layer_elements<'a>(
@@ -161,12 +189,24 @@ fn push_layer_elements<'a>(
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: smithay::utils::Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();
+        let fullscreen_blur = layer_uses_fullscreen_glass_blur(layer.namespace());
         for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(surface) {
             let offset: smithay::utils::Point<i32, Physical> =
                 (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
             push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
         }
+        let before = markers.len();
         push_surface_tree(surface, origin, scale, renderer, out, markers);
+        if fullscreen_blur && markers.len() == before {
+            let lsize = geo.size.to_physical_precise_round(scale);
+            if lsize.w > 0 && lsize.h > 0 {
+                markers.push(BlurMarker {
+                    index: out.len(),
+                    surface: surface.id(),
+                    rects: vec![Rectangle::new(origin, lsize)],
+                });
+            }
+        }
     }
 }
 

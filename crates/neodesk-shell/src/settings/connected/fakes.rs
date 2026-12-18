@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use super::backends::bluetooth::{BluetoothService, Device};
-use super::backends::network::{Details, IpConfig, ManualIp, NetworkService, Profile, WifiAdapterInfo, WifiNetwork};
+use super::backends::network::{
+    ActiveNetworkSummary, Details, IpConfig, ManualIp, NetworkService, Profile, WifiAdapterInfo, WifiNetwork,
+};
 use super::backends::sound::InputMeter;
 use crate::settings::controls::{Control, Level, PageSpec, Res, Row, RowAction, SettingError};
 use crate::settings::tools::Runner;
@@ -38,6 +40,10 @@ pub enum Call {
     Toggle(String),
     /// `set_monitor_mode(iface, enable)`.
     SetMonitorMode(String, bool),
+    /// `set_zone(uuid, zone)`.
+    SetZone(String, String),
+    /// `start_speed_test()`.
+    SpeedTest,
 }
 
 /// Records what the page asks for; refuses what the real backend refuses.
@@ -68,6 +74,7 @@ impl Default for FakeNetwork {
             saved: RefCell::new(Details {
                 autoconnect: true,
                 metered: "unknown".to_owned(),
+                zone: String::new(),
                 mac_policy: String::new(),
                 proxy: String::new(),
                 ip4: IpConfig::new("auto"),
@@ -206,6 +213,33 @@ impl NetworkService for FakeNetwork {
 
     fn connection_password(&self, _uuid: &str) -> Res<Option<String>> {
         Ok(self.secret.borrow().clone())
+    }
+
+    fn set_zone(&self, uuid: &str, zone: &str) -> Res<()> {
+        self.calls.borrow_mut().push(Call::SetZone(uuid.to_owned(), zone.to_owned()));
+        zone.clone_into(&mut self.saved.borrow_mut().zone);
+        Ok(())
+    }
+
+    fn active_summary(&self) -> Option<ActiveNetworkSummary> {
+        let zone = self.saved.borrow().zone.clone();
+        let active_zone = if zone == "home" { "home".to_owned() } else { "public".to_owned() };
+        Some(ActiveNetworkSummary {
+            name: "HomeNet".to_owned(),
+            uuid: HOME_UUID.to_owned(),
+            interface: "wlan0".to_owned(),
+            zone: active_zone,
+            summary_line: "HomeNet · wlan0 · 5 GHz (Ch 36) · 80% · 866 Mbps".to_owned(),
+            addressing_line: "192.168.1.42/24 · Gateway 192.168.1.1 · DNS 1.1.1.1".to_owned(),
+            is_wifi: true,
+        })
+    }
+
+    fn start_speed_test(&self, on_update: Rc<dyn Fn(String)>) -> Res<String> {
+        self.calls.borrow_mut().push(Call::SpeedTest);
+        let summary = "Down 450.0 Mbps · Up 320.0 Mbps · Ping 12.0 ms (Jitter 1.4 ms) (Cloudflare)".to_owned();
+        on_update(summary);
+        Ok("Running Internet speed test…".to_owned())
     }
 }
 

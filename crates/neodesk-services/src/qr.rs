@@ -512,4 +512,56 @@ mod tests {
 
         assert_eq!(encode(&vec![b'x'; 250]), None);
     }
+
+    #[test]
+    fn encoder_decodes_cleanly_with_zbarimg_across_versions() {
+        let zbar = std::path::Path::new("/usr/bin/zbarimg");
+        if !zbar.is_file() {
+            return;
+        }
+        let samples = [
+            "WIFI:T:nopass;S:Cafe;;".to_owned(),
+            wifi_payload("HomeNet", Some("CorrectHorse123!"), "WPA2"),
+            wifi_payload("My;Net:1", Some(r#"p\a,s"s;1234"#), "WPA2 WPA3"),
+            wifi_payload("VeryLongEnterpriseSSIDName123456", Some(&"a".repeat(63)), "WPA2"),
+            wifi_payload("Version10PayloadTestSSID", Some(&"0123456789abcdef".repeat(8)), "WPA2"),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (idx, payload) in samples.iter().enumerate() {
+            let qr = encode(payload.as_bytes()).unwrap_or_else(|| panic!("encode failed for sample {idx}"));
+            let quiet = 4_usize;
+            let scale = 6_usize;
+            let dim = (qr.size + quiet * 2) * scale;
+            let mut pgm = format!("P5\n{dim} {dim}\n255\n").into_bytes();
+            pgm.reserve(dim * dim);
+            for py in 0..dim {
+                let my = py / scale;
+                for px in 0..dim {
+                    let mx = px / scale;
+                    let dark = mx >= quiet
+                        && my >= quiet
+                        && mx < qr.size + quiet
+                        && my < qr.size + quiet
+                        && qr.get(mx - quiet, my - quiet);
+                    pgm.push(if dark { 0 } else { 255 });
+                }
+            }
+            let path = dir.path().join(format!("qr-{idx}.pgm"));
+            std::fs::write(&path, &pgm).unwrap();
+            let out = std::process::Command::new(zbar)
+                .args(["--quiet", "--raw", "-Sdisable", "-Sqrcode.enable"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "zbarimg failed for sample {idx} (size={}): stdout={:?} stderr={:?}",
+                qr.size,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let decoded = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(decoded.trim_end_matches('\n'), payload, "sample {idx} (size={}) decoded wrong", qr.size);
+        }
+    }
 }

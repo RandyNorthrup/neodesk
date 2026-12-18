@@ -20,6 +20,12 @@ pub const IP6_METHODS: [(&str, &str); 3] = [("auto", "Automatic"), ("manual", "F
 /// The Metered menu.
 pub const METERED_LABELS: [(&str, &str); 3] =
     [("unknown", "Decide automatically"), ("yes", "Metered"), ("no", "Not metered")];
+/// Network profile (firewall zone) choices for the active connection (Basic tab).
+pub const ACTIVE_PROFILE_LABELS: [(&str, &str); 2] =
+    [("public", "Public (Untrusted — blocks LAN discovery)"), ("home", "Private (Home / Work — trusted LAN)")];
+/// Network profile (firewall zone) choices for any saved connection (Advanced tab).
+pub const ZONE_LABELS: [(&str, &str); 3] =
+    [("", "Default (Public)"), ("public", "Public (Untrusted)"), ("home", "Private (Home / Work)")];
 /// The hardware address menu.
 pub const MAC_LABELS: [(&str, &str); 4] = [
     ("", "NetworkManager's default"),
@@ -46,6 +52,7 @@ pub fn no_selection() -> Details {
     Details {
         autoconnect: false,
         metered: "unknown".to_owned(),
+        zone: String::new(),
         mac_policy: String::new(),
         proxy: String::new(),
         ip4: IpConfig::new("auto"),
@@ -80,30 +87,38 @@ pub struct NetworkPage {
     desktop: Option<Rc<Desktop>>,
     selected: RefCell<String>,
     hidden_ssid: RefCell<String>,
+    revealed_password: RefCell<Option<(String, String)>>,
+    speed_status: Rc<RefCell<String>>,
 }
 
 impl NetworkPage {
     /// Bind the page; `open` opens the login page.
     #[must_use]
     pub fn new(backend: Option<Rc<dyn NetworkService>>, open: Opener) -> Rc<Self> {
+        let initial_selected = backend.as_ref().and_then(|b| b.active_summary().map(|s| s.uuid)).unwrap_or_default();
         Rc::new(Self {
             backend,
             open,
             desktop: None,
-            selected: RefCell::new(String::new()),
+            selected: RefCell::new(initial_selected),
             hidden_ssid: RefCell::new(String::new()),
+            revealed_password: RefCell::new(None),
+            speed_status: Rc::new(RefCell::new("Not tested yet".to_owned())),
         })
     }
 
     /// Bind the page with `desktop` so `[network] default_wifi_interface` can be read and saved.
     #[must_use]
     pub fn with_desktop(backend: Option<Rc<dyn NetworkService>>, open: Opener, desktop: Rc<Desktop>) -> Rc<Self> {
+        let initial_selected = backend.as_ref().and_then(|b| b.active_summary().map(|s| s.uuid)).unwrap_or_default();
         Rc::new(Self {
             backend,
             open,
             desktop: Some(desktop),
-            selected: RefCell::new(String::new()),
+            selected: RefCell::new(initial_selected),
             hidden_ssid: RefCell::new(String::new()),
+            revealed_password: RefCell::new(None),
+            speed_status: Rc::new(RefCell::new("Not tested yet".to_owned())),
         })
     }
 
@@ -346,12 +361,124 @@ impl NetworkPage {
         }
     }
 
+    /// Live active-connection summary line.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn active_network_text(&self) -> Res<String> {
+        Ok(self.service()?.active_summary().map_or_else(|| "Not connected".to_owned(), |s| s.summary_line))
+    }
+
+    /// Live IPv4 / Gateway / DNS line for the active connection.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn active_addressing_text(&self) -> Res<String> {
+        Ok(self.service()?.active_summary().map_or_else(|| "—".to_owned(), |s| s.addressing_line))
+    }
+
+    /// Active connection's Private (`"home"`) vs Public (`"public"`) profile.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn active_profile_zone(&self) -> Res<String> {
+        Ok(self.service()?.active_summary().map_or_else(|| "public".to_owned(), |s| s.zone))
+    }
+
+    /// Switch the active connection between Private (`"home"`) and Public (`"public"`).
+    ///
+    /// # Errors
+    /// Not connected or NetworkManager refused.
+    pub fn set_active_profile_zone(&self, zone: &str) -> Res<()> {
+        let summary =
+            self.service()?.active_summary().ok_or_else(|| SettingError::new("not connected to a network"))?;
+        self.service()?.set_zone(&summary.uuid, zone)
+    }
+
+    /// Current display text for the active Wi-Fi connection's password (masked until revealed).
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn active_wifi_password_text(&self) -> Res<String> {
+        let Some(summary) = self.service()?.active_summary() else {
+            return Ok("Not connected".to_owned());
+        };
+        if !summary.is_wifi {
+            return Ok("Wired connection (no Wi-Fi password)".to_owned());
+        }
+        if let Some((uuid, pw)) = self.revealed_password.borrow().as_ref()
+            && *uuid == summary.uuid
+        {
+            return Ok(pw.clone());
+        }
+        Ok("Hidden — click Show Wi-Fi password below".to_owned())
+    }
+
+    /// Toggle showing or hiding the active Wi-Fi connection's password inline.
+    ///
+    /// # Errors
+    /// Not connected to Wi-Fi or NetworkManager refused `GetSecrets`.
+    pub fn toggle_active_wifi_password(&self) -> Res<String> {
+        let summary = self
+            .service()?
+            .active_summary()
+            .filter(|s| s.is_wifi)
+            .ok_or_else(|| SettingError::new("not connected to a Wi-Fi network"))?;
+        let currently_shown = self.revealed_password.borrow().as_ref().is_some_and(|(u, _)| *u == summary.uuid);
+        if currently_shown {
+            self.revealed_password.replace(None);
+            return Ok("Wi-Fi password hidden".to_owned());
+        }
+        if let Some(pw) = self.service()?.connection_password(&summary.uuid)? {
+            self.revealed_password.replace(Some((summary.uuid, pw)));
+            Ok("Wi-Fi password shown above".to_owned())
+        } else {
+            self.revealed_password.replace(Some((summary.uuid, "Open network (no password)".to_owned())));
+            Ok("Open network (no password)".to_owned())
+        }
+    }
+
+    /// Copy the active Wi-Fi connection's password directly to the clipboard.
+    ///
+    /// # Errors
+    /// Not connected to Wi-Fi, NetworkManager refused, or clipboard copy failed.
+    pub fn copy_active_wifi_password(&self) -> Res<String> {
+        let summary = self
+            .service()?
+            .active_summary()
+            .filter(|s| s.is_wifi)
+            .ok_or_else(|| SettingError::new("not connected to a Wi-Fi network"))?;
+        match self.service()?.connection_password(&summary.uuid)? {
+            Some(password) => {
+                neodesk_core::launching::copy_text(&password)
+                    .map_err(|err| SettingError(format!("could not copy password: {err}")))?;
+                Ok("Wi-Fi password copied to clipboard".to_owned())
+            }
+            None => Ok("No saved Wi-Fi password for this connection".to_owned()),
+        }
+    }
+
+    /// Start an asynchronous Internet speed test and stream progress into the Basic page's info row.
+    ///
+    /// # Errors
+    /// Speed test service is unavailable.
+    pub fn run_speed_test(&self) -> Res<String> {
+        self.speed_status.replace("Starting speed test…".to_owned());
+        let slot = Rc::clone(&self.speed_status);
+        let on_update: Rc<dyn Fn(String)> = Rc::new(move |text| {
+            slot.replace(text);
+        });
+        self.service()?.start_speed_test(on_update)
+    }
+
     /// Basic settings.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
-        let page = Rc::clone(self);
-        let (on, switch, networks, wired, vpns, portal) =
-            (page.clone(), page.clone(), page.clone(), page.clone(), page.clone(), page);
+        let p = || Rc::clone(self);
+        let (on, switch, networks, wired, vpns, portal) = (p(), p(), p(), p(), p(), p());
+        let (active_net, active_addr, prof_get, prof_set) = (p(), p(), p(), p());
+        let (pw_info, pw_toggle, pw_copy, speed_info, speed_run) = (p(), p(), p(), p(), p());
         vec![
             Section::new(
                 "Wi-Fi",
@@ -363,6 +490,40 @@ impl NetworkPage {
                         "",
                     ),
                     rows("Networks", get(move || networks.network_rows()), "No networks in range", ""),
+                ],
+            ),
+            Section::new(
+                "Current connection",
+                vec![
+                    info("Active network", get(move || active_net.active_network_text())),
+                    info("IP & DNS", get(move || active_addr.active_addressing_text())),
+                    choice(
+                        "Network profile",
+                        get(|| Ok(options(&ACTIVE_PROFILE_LABELS))),
+                        get(move || prof_get.active_profile_zone()),
+                        set(move |v: String| prof_set.set_active_profile_zone(&v)),
+                        "Controls firewalld zone: Public blocks inbound LAN traffic; Private allows home sharing & printers",
+                    ),
+                    info("Wi-Fi password", get(move || pw_info.active_wifi_password_text())),
+                    action(
+                        "Show Wi-Fi password",
+                        get(move || pw_toggle.toggle_active_wifi_password().map(Some)),
+                        "Shows or hides the current Wi-Fi network's passphrase above (use the bar Wi-Fi menu for a scannable QR code)",
+                        false,
+                    ),
+                    action(
+                        "Copy Wi-Fi password",
+                        get(move || pw_copy.copy_active_wifi_password().map(Some)),
+                        "Copies the current Wi-Fi network's passphrase to the clipboard",
+                        false,
+                    ),
+                    info("Internet speed", get(move || Ok(speed_info.speed_status.borrow().clone()))),
+                    action(
+                        "Run Internet speed test",
+                        get(move || speed_run.run_speed_test().map(Some)),
+                        "Measures download, upload, ping and jitter over your active connection",
+                        false,
+                    ),
                 ],
             ),
             Section::new(
@@ -390,8 +551,8 @@ impl NetworkPage {
         let (listed, chosen, choose) = (p(), p(), p());
         let (ip4, set_ip4, fixed4, set_fixed4) = (p(), p(), p(), p());
         let (ip6, set_ip6, fixed6, set_fixed6) = (p(), p(), p(), p());
-        let (auto, set_auto, metered, set_metered, mac, set_mac, proxy, set_proxy) =
-            (p(), p(), p(), p(), p(), p(), p(), p());
+        let (auto, set_auto, metered, set_metered, zone, set_zone, mac, set_mac, proxy, set_proxy) =
+            (p(), p(), p(), p(), p(), p(), p(), p(), p(), p());
         let (copy_pw, iface_opts, iface_get, iface_set, monitor) = (p(), p(), p(), p(), p());
         let (hidden, set_hidden, join, import) = (p(), p(), p(), p());
         vec![
@@ -448,6 +609,13 @@ impl NetworkPage {
                         get(move || Ok(metered.details()?.metered)),
                         set(move |v: String| set_metered.service()?.set_metered(&set_metered.uuid()?, &v)),
                         "",
+                    ),
+                    choice(
+                        "Network profile (firewall)",
+                        get(|| Ok(options(&ZONE_LABELS))),
+                        get(move || Ok(zone.details()?.zone)),
+                        set(move |v: String| set_zone.service()?.set_zone(&set_zone.uuid()?, &v)),
+                        "Assigns a firewalld zone whenever this network connects",
                     ),
                     choice(
                         "Wi-Fi hardware address",
@@ -652,19 +820,48 @@ mod tests {
     }
 
     #[test]
-    fn advanced_needs_a_connection_chosen_first() {
+    fn advanced_auto_selects_active_and_handles_cleared_selection() {
         let (page, _, _) = page();
         let spec = page.spec();
         assert_eq!(
             options_of(&control(&spec, "Connection to change"))[0],
             (String::new(), "Choose a connection".to_owned())
         );
+        // Auto-selects active connection on open so details work immediately.
+        assert_eq!(read(&control(&spec, "Connection to change")), Ok(HOME_UUID.to_owned()));
+        assert_eq!(read(&control(&spec, "Join automatically")), Ok("true".to_owned()));
+        // Clearing selection back to "" gracefully requires a selection before mutating.
+        change(&control(&spec, "Connection to change"), "").unwrap();
         assert_eq!(read(&control(&spec, "IPv4")), Ok("auto".to_owned()));
         assert_eq!(read(&control(&spec, "Fixed IPv4 address")), Ok(String::new()));
         assert_eq!(
             change(&control(&spec, "Join automatically"), "false"),
             Err(SettingError::new("choose a connection first"))
         );
+    }
+
+    #[test]
+    fn current_connection_profile_password_and_speed_test() {
+        let (page, network, _) = page();
+        *network.secret.borrow_mut() = Some("SuperSecret99!".to_owned());
+        let spec = page.spec();
+        assert!(read(&control(&spec, "Active network")).unwrap().contains("HomeNet"));
+        assert!(read(&control(&spec, "IP & DNS")).unwrap().contains("192.168.1.42/24"));
+        assert_eq!(read(&control(&spec, "Network profile")), Ok("public".to_owned()));
+        change(&control(&spec, "Network profile"), "home").unwrap();
+        assert_eq!(read(&control(&spec, "Network profile")), Ok("home".to_owned()));
+        assert!(network.calls.borrow().contains(&Call::SetZone(HOME_UUID.into(), "home".into())));
+
+        assert!(read(&control(&spec, "Wi-Fi password")).unwrap().contains("Hidden"));
+        assert_eq!(press(&control(&spec, "Show Wi-Fi password")), Ok("Wi-Fi password shown above".to_owned()));
+        assert_eq!(read(&control(&spec, "Wi-Fi password")), Ok("SuperSecret99!".to_owned()));
+        assert_eq!(press(&control(&spec, "Show Wi-Fi password")), Ok("Wi-Fi password hidden".to_owned()));
+        assert!(read(&control(&spec, "Wi-Fi password")).unwrap().contains("Hidden"));
+
+        assert_eq!(read(&control(&spec, "Internet speed")), Ok("Not tested yet".to_owned()));
+        assert_eq!(press(&control(&spec, "Run Internet speed test")), Ok("Running Internet speed test…".to_owned()));
+        assert!(read(&control(&spec, "Internet speed")).unwrap().contains("450.0 Mbps"));
+        assert!(network.calls.borrow().contains(&Call::SpeedTest));
     }
 
     #[test]
@@ -781,7 +978,8 @@ mod tests {
         assert_eq!(monitor_list[0].detail, "Monitor mode");
         assert_eq!(run(&action_of(&monitor_list[0], "Disable monitor mode"), ""), "Monitor mode disabled on wlan1");
 
-        // Copy password requires a selected connection first; open connections report no password.
+        // Clearing the selection requires choosing one first; active/open connections report no password.
+        change(&control(&spec, "Connection to change"), "").unwrap();
         assert_eq!(press(&control(&spec, "Copy saved Wi-Fi password")), Err("choose a connection first".to_owned()));
         change(&control(&spec, "Connection to change"), HOME_UUID).unwrap();
         assert_eq!(

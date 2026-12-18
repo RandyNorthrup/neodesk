@@ -27,6 +27,7 @@ pub mod polkit;
 pub mod power_actions;
 pub mod qr;
 pub mod security;
+pub mod speedtest;
 pub mod theming;
 pub mod timers;
 pub mod udisks;

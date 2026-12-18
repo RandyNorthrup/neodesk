@@ -58,7 +58,7 @@ window.neodesk-menubar-tray {
 .neodesk-menubar-strip {
   min-height: 29px;
   padding: 0 10px;
-  background: linear-gradient(90deg, rgba(36, 22, 26, 0.92), rgba(50, 32, 37, 0.92), rgba(36, 22, 26, 0.92));
+  background: linear-gradient(90deg, rgba(36, 22, 26, 0.97), rgba(50, 32, 37, 0.97), rgba(36, 22, 26, 0.97));
   border-bottom: 1px solid rgba(224, 191, 184, 0.22);
   color: #f3dfd9;
 }

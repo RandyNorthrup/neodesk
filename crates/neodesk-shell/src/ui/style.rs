@@ -8,8 +8,8 @@ use neodesk_core::theme::render::neodesk_css;
 /// `.neodesk-glass` so they outrank the theme stylesheet's general `.neodesk-glass button` (same provider).
 pub const BASE_CSS: &str = "
 window.neodesk-surface { background: transparent; }
-.neodesk-scrim { background: rgba(0, 0, 0, 0.35); }
-.neodesk-sheet { padding: 24px 28px; }
+.neodesk-scrim { background: rgba(0, 0, 0, 0.56); }
+.neodesk-sheet { padding: 24px 28px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62); }
 .neodesk-glass .neodesk-tile {
   border-radius: 16px; padding: 8px; min-width: 96px; background: transparent; border: none;
 }

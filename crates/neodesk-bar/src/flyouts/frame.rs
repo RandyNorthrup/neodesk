@@ -719,16 +719,15 @@ impl Flyout {
         if let Some(display) = self.display() {
             install_css(&display);
         }
-        let scrim = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        let scrim = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).hexpand(true).vexpand(true).build();
         scrim.add_css_class("scrim");
-        let click = gtk4::GestureClick::new();
-        let weak = Rc::downgrade(&self.0);
-        click.connect_pressed(move |_, _, _, _| {
-            if let Some(inner) = weak.upgrade() {
-                Flyout(inner).close(None);
-            }
-        });
-        scrim.add_controller(click);
+        let sizer = gtk4::DrawingArea::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .can_target(false)
+            .accessible_role(gtk4::AccessibleRole::None)
+            .build();
+        scrim.append(&sizer);
         let center = gtk4::Box::builder()
             .halign(gtk4::Align::Center)
             .valign(gtk4::Align::Center)
@@ -736,10 +735,25 @@ impl Flyout {
             .vexpand(true)
             .build();
         center.append(card);
-        let stack = gtk4::Overlay::builder().child(&scrim).build();
+        let stack = gtk4::Overlay::builder().hexpand(true).vexpand(true).child(&scrim).build();
         stack.add_overlay(&center);
+        stack.set_measure_overlay(&center, true);
         let popup = gtk4::Window::builder().child(&stack).build();
         popup.add_css_class("dropdown");
+        let click = gtk4::GestureClick::new();
+        let weak = Rc::downgrade(&self.0);
+        let card_ref = card.clone();
+        let popup_ref = popup.clone();
+        click.connect_released(move |gesture, _, x, y| {
+            #[allow(clippy::cast_possible_truncation)]
+            let point = gtk4::graphene::Point::new(x as f32, y as f32);
+            let inside = card_ref.compute_bounds(&popup_ref).is_some_and(|bounds| bounds.contains_point(&point));
+            if !inside && let Some(inner) = weak.upgrade() {
+                gesture.set_state(gtk4::EventSequenceState::Claimed);
+                Flyout(inner).close(None);
+            }
+        });
+        popup.add_controller(click);
         layer::init(&popup, &self.0.name, Layer::Overlay, KeyboardMode::Exclusive);
         if let Some(anchor) = &self.0.anchor {
             layer::set_monitor(&popup, &anchor.monitor);

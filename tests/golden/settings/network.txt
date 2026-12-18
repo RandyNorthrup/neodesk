@@ -7,6 +7,17 @@ BASIC
     · Library | Saved · 70% | network-wireless-encrypted-symbolic | Connect, Forget (danger)
     · Cafe Secure | Secured · 60% | network-wireless-encrypted-symbolic | Connect (secret) [Password]
     · Cafe Free | Open · 50% | network-wireless-symbolic | Connect
+ Current connection
+  Info 'Active network'
+  Info 'IP & DNS'
+  Choice 'Network profile' — Controls firewalld zone: Public blocks inbound LAN traffic; Private allows home sharing & printers
+    · 'public': Public (Untrusted — blocks LAN discovery)
+    · 'home': Private (Home / Work — trusted LAN)
+  Info 'Wi-Fi password'
+  Action 'Show Wi-Fi password' — Shows or hides the current Wi-Fi network's passphrase above (use the bar Wi-Fi menu for a scannable QR code) destructive=False
+  Action 'Copy Wi-Fi password' — Copies the current Wi-Fi network's passphrase to the clipboard destructive=False
+  Info 'Internet speed'
+  Action 'Run Internet speed test' — Measures download, upload, ping and jitter over your active connection destructive=False
  Wired
   Rows 'Wired connections' empty='No wired adapter'
     · eth0 | Cable unplugged | network-wired-symbolic | 
@@ -36,6 +47,10 @@ ADVANCED
     · 'unknown': Decide automatically
     · 'yes': Metered
     · 'no': Not metered
+  Choice 'Network profile (firewall)' — Assigns a firewalld zone whenever this network connects
+    · '': Default (Public)
+    · 'public': Public (Untrusted)
+    · 'home': Private (Home / Work)
   Choice 'Wi-Fi hardware address' — A random address makes this computer harder to track between networks
     · '': NetworkManager's default
     · 'permanent': The adapter's own

@@ -20,6 +20,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use gtk4::prelude::*;
@@ -799,8 +802,21 @@ impl NetworkFlyout {
             });
             others.push(Other {
                 order: 2.0,
-                label: "Show current Wi-Fi password".into(),
-                action: self.act(NetworkFlyout::show_password),
+                label: "Network info, password & QR…".into(),
+                action: self.act(NetworkFlyout::show_network_info),
+            });
+        } else if !active.is_empty() {
+            others.push(Other {
+                order: 2.0,
+                label: "Network info & firewall profile…".into(),
+                action: self.act(NetworkFlyout::show_network_info),
+            });
+        }
+        if networking_on {
+            others.push(Other {
+                order: 2.5,
+                label: "Run Internet speed test".into(),
+                action: self.act(NetworkFlyout::open_speed_test_card),
             });
         }
         if let Some(adapter) = self.current_adapter()
@@ -1279,100 +1295,262 @@ impl NetworkFlyout {
         self.say("Networking enabled", "", false);
     }
 
-    fn show_password(&self) {
-        let Some(adapter) = self.current_adapter() else {
-            self.say("No Wi-Fi adapter found", "", true);
-            return;
-        };
+    fn active_primary_connection(&self) -> Option<Active> {
         let active = self.0.client.active_connections();
         let connections = self.0.client.connections();
-        let found = access_points(&self.0.client, &adapter, &active, &connections);
-        let Some(active_conn) = found.active_connection else {
-            self.say("Not connected to a Wi-Fi network", "", true);
-            return;
-        };
-        let sec = found.active.as_ref().map_or_else(|| "WPA2".to_owned(), security);
-        let ssid = found.active.map_or_else(|| active_conn.id.clone(), |p| p.name());
-        let iface = adapter.interface;
-        let profile_path = active_conn.connection;
-        let flyout = self.clone();
-        dbus::spawn(async move {
-            let secret = match flyout.0.client.get_secrets(&profile_path, "802-11-wireless-security").await {
-                Ok(secrets) => Ok(extract_secret(&secrets)),
-                Err(err) => Err(err.message),
-            };
-            flyout.open_password_card(&ssid, &iface, &sec, secret);
-        });
+        if let Some(adapter) = self.current_adapter() {
+            let found = access_points(&self.0.client, &adapter, &active, &connections);
+            if let Some(conn) = found.active_connection {
+                return Some(conn);
+            }
+            if let Some(conn) = active.iter().find(|a| a.devices.iter().any(|d| d == &adapter.path)) {
+                return Some(conn.clone());
+            }
+        }
+        active.into_iter().find(|a| {
+            let profile = self.0.client.connection(&a.connection);
+            let is_loopback = profile.as_ref().is_some_and(|p| p.is_type("loopback"));
+            let is_internal = profile.as_ref().is_some_and(|p| self.is_internal(p));
+            !is_loopback && !is_internal
+        })
     }
 
-    fn open_password_card(&self, ssid: &str, iface: &str, sec: &str, secret: Result<Option<String>, String>) {
+    fn show_network_info(&self) {
+        let Some(active_conn) = self.active_primary_connection() else {
+            self.say("Not connected to a network", "", true);
+            return;
+        };
+        let info = self.0.client.live_info(&active_conn);
+        if info.kind == "802-11-wireless" {
+            let profile_path = active_conn.connection;
+            let flyout = self.clone();
+            dbus::spawn(async move {
+                let secret = match flyout.0.client.get_secrets(&profile_path, "802-11-wireless-security").await {
+                    Ok(secrets) => Ok(extract_secret(&secrets)),
+                    Err(err) => Err(err.message),
+                };
+                flyout.open_network_info_card(&info, Some(secret));
+            });
+        } else {
+            self.open_network_info_card(&info, None);
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn open_network_info_card(&self, info: &nm::LiveConnectionInfo, secret: Option<Result<Option<String>, String>>) {
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
         card.add_css_class("panel");
         card.add_css_class("overlay-card");
-        let heading = gtk4::Label::builder().label("Wi-Fi Password").xalign(0.0).build();
+
+        let is_wifi = info.kind == "802-11-wireless";
+        let display_name = if info.ssid.is_empty() { info.name.clone() } else { info.ssid.clone() };
+        let heading = gtk4::Label::builder().label(&display_name).xalign(0.0).build();
         heading.add_css_class("title");
         card.append(&heading);
-        let sub = gtk4::Label::builder().label(format!("{ssid} · {iface}")).xalign(0.0).build();
+
+        let sec_text = info.wifi_security_flags.map_or_else(
+            || if is_wifi { "WPA2".to_owned() } else { "Ethernet".to_owned() },
+            |(flags, wpa, rsn)| {
+                let ap = AccessPoint { flags, wpa_flags: wpa, rsn_flags: rsn, ..AccessPoint::default() };
+                security(&ap)
+            },
+        );
+        let mut sub_parts = Vec::new();
+        if !info.interface.is_empty() {
+            sub_parts.push(info.interface.clone());
+        }
+        if is_wifi {
+            let band_str = band(info.frequency_mhz);
+            if !band_str.is_empty() {
+                if info.channel > 0 {
+                    sub_parts.push(format!("{band_str} (Ch {})", info.channel));
+                } else {
+                    sub_parts.push(band_str.to_owned());
+                }
+            }
+            sub_parts.push(if sec_text == "--" { "Open".to_owned() } else { sec_text.clone() });
+            if info.strength > 0 {
+                sub_parts.push(format!("{}%", info.strength));
+            }
+        } else if !info.kind.is_empty() {
+            sub_parts.push(if info.kind == WIRED_SETTING { "Ethernet".to_owned() } else { info.kind.clone() });
+        }
+        if let Some(mbps) = info.speed_mbps {
+            sub_parts.push(format!("{mbps} Mbps"));
+        }
+        let sub = gtk4::Label::builder().label(sub_parts.join(" \u{00b7} ")).xalign(0.0).wrap(true).build();
         sub.add_css_class("setting-detail");
         card.append(&sub);
 
-        let (secret_text, copyable, qr_password) = match secret {
-            Ok(Some(pw)) => {
-                let copy = pw.clone();
-                (pw, true, Some(Some(copy)))
-            }
-            Ok(None) => ("Open network (no password)".to_owned(), false, Some(None)),
-            Err(msg) => (format!("Could not read password: {msg}"), false, None),
+        // Live IP / Gateway / DNS / MAC details.
+        let details_box = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        details_box.add_css_class("info-box");
+        let add_info_row = |label_txt: &str, value_txt: &str| {
+            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+            row.add_css_class("info");
+            let k = gtk4::Label::builder().label(label_txt).xalign(0.0).hexpand(true).build();
+            k.add_css_class("info-label");
+            let v = gtk4::Label::builder().label(value_txt).xalign(1.0).selectable(true).build();
+            v.add_css_class("info-value");
+            row.append(&k);
+            row.append(&v);
+            details_box.append(&row);
         };
-        if let Some(pw_opt) = qr_password {
-            let payload = neodesk_services::qr::wifi_payload(ssid, pw_opt.as_deref(), sec);
-            if let Some(matrix) = neodesk_services::qr::encode(payload.as_bytes()) {
-                let qr_frame = gtk4::Box::builder().halign(gtk4::Align::Center).build();
-                qr_frame.add_css_class("qr-card");
-                let qr_area = gtk4::DrawingArea::builder().content_width(184).content_height(184).build();
-                qr_area.update_property(&[gtk4::accessible::Property::Label(&format!("QR code for {ssid}"))]);
-                qr_area.set_draw_func(move |_, cr, width, height| {
-                    let quiet = 2_usize;
-                    let total = matrix.size + quiet * 2;
-                    #[allow(clippy::cast_precision_loss)]
-                    let cell = (f64::from(width.min(height)) / total as f64).floor().max(1.0);
-                    #[allow(clippy::cast_precision_loss)]
-                    let drawn = cell * total as f64;
-                    let ox = ((f64::from(width) - drawn) / 2.0).floor();
-                    let oy = ((f64::from(height) - drawn) / 2.0).floor();
-                    cr.set_source_rgb(1.0, 1.0, 1.0);
-                    let _ = cr.paint();
-                    cr.set_source_rgb(0.0, 0.0, 0.0);
-                    for y in 0..matrix.size {
-                        for x in 0..matrix.size {
-                            if matrix.get(x, y) {
-                                #[allow(clippy::cast_precision_loss)]
-                                cr.rectangle(
-                                    ox + (x + quiet) as f64 * cell,
-                                    oy + (y + quiet) as f64 * cell,
-                                    cell,
-                                    cell,
-                                );
+        let ip4 =
+            if info.ipv4_addresses.is_empty() { "Not assigned".to_owned() } else { info.ipv4_addresses.join(", ") };
+        add_info_row("IPv4 Address", &ip4);
+        if !info.ipv4_gateway.is_empty() {
+            add_info_row("Gateway", &info.ipv4_gateway);
+        }
+        if !info.ipv4_dns.is_empty() {
+            add_info_row("DNS", &info.ipv4_dns.join(", "));
+        }
+        if let Some(ip6) = info.ipv6_addresses.first() {
+            add_info_row("IPv6 Address", ip6);
+        }
+        if !info.hw_address.is_empty() {
+            add_info_row("Hardware MAC", &info.hw_address);
+        }
+        card.append(&details_box);
+
+        // Private vs Public network profile (wired natively to NetworkManager connection.zone + firewalld).
+        if !info.profile_path.is_empty() {
+            let zone_box = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+            let zone_hdr = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+            let zone_lbl = gtk4::Label::builder().label("Network Profile").xalign(0.0).hexpand(true).build();
+            zone_lbl.add_css_class("setting-label");
+            zone_hdr.append(&zone_lbl);
+
+            let is_private = nm::is_private_zone(&info.zone);
+            let private_btn = gtk4::ToggleButton::with_label("Private");
+            private_btn.add_css_class("pill");
+            private_btn.set_active(is_private);
+            let public_btn = gtk4::ToggleButton::with_label("Public");
+            public_btn.add_css_class("pill");
+            public_btn.set_group(Some(&private_btn));
+            public_btn.set_active(!is_private);
+            zone_hdr.append(&private_btn);
+            zone_hdr.append(&public_btn);
+            zone_box.append(&zone_hdr);
+
+            let zone_desc = |priv_mode: bool| {
+                if priv_mode {
+                    "Private (Home / Work): allows LAN discovery, printers & file sharing"
+                } else {
+                    "Public (Untrusted): hides this device and blocks inbound LAN traffic"
+                }
+            };
+            let zone_hint = gtk4::Label::builder().label(zone_desc(is_private)).xalign(0.0).wrap(true).build();
+            zone_hint.add_css_class("setting-detail");
+            zone_box.append(&zone_hint);
+
+            let wire_zone = |btn: &gtk4::ToggleButton, target_zone: &'static str, priv_mode: bool| {
+                let flyout = self.clone();
+                let profile_path = info.profile_path.clone();
+                let hint = zone_hint.clone();
+                btn.connect_toggled(move |b| {
+                    if !b.is_active() {
+                        return;
+                    }
+                    hint.set_label(zone_desc(priv_mode));
+                    let flyout = flyout.clone();
+                    let profile_path = profile_path.clone();
+                    dbus::spawn(async move {
+                        if let Err(err) = flyout.0.client.set_connection_zone(&profile_path, target_zone).await {
+                            flyout.say("Could not update network profile", &err.message, true);
+                        }
+                    });
+                });
+            };
+            wire_zone(&private_btn, nm::ZONE_PRIVATE, true);
+            wire_zone(&public_btn, nm::ZONE_PUBLIC, false);
+            card.append(&zone_box);
+        }
+
+        // Wi-Fi QR code (ISO/IEC 18004 quiet zone = 4 modules) & password section.
+        let mut copyable_pw: Option<String> = None;
+        if let Some(secret_res) = secret {
+            let (secret_text, qr_password) = match secret_res {
+                Ok(Some(pw)) => {
+                    copyable_pw = Some(pw.clone());
+                    (pw, Some(Some(copyable_pw.clone().unwrap_or_default())))
+                }
+                Ok(None) => ("Open network (no password)".to_owned(), Some(None)),
+                Err(msg) => (format!("Could not read password: {msg}"), None),
+            };
+            if let Some(pw_opt) = qr_password {
+                let payload = neodesk_services::qr::wifi_payload(&display_name, pw_opt.as_deref(), &sec_text);
+                if let Some(matrix) = neodesk_services::qr::encode(payload.as_bytes()) {
+                    let qr_frame = gtk4::Box::builder().halign(gtk4::Align::Center).build();
+                    qr_frame.add_css_class("qr-card");
+                    let qr_area = gtk4::DrawingArea::builder().content_width(220).content_height(220).build();
+                    qr_area
+                        .update_property(&[gtk4::accessible::Property::Label(&format!("QR code for {display_name}"))]);
+                    qr_area.set_draw_func(move |_, cr, width, height| {
+                        let quiet = 4_usize;
+                        let total = matrix.size + quiet * 2;
+                        #[allow(clippy::cast_precision_loss)]
+                        let cell = (f64::from(width.min(height)) / total as f64).floor().max(1.0);
+                        #[allow(clippy::cast_precision_loss)]
+                        let drawn = cell * total as f64;
+                        let ox = ((f64::from(width) - drawn) / 2.0).floor();
+                        let oy = ((f64::from(height) - drawn) / 2.0).floor();
+                        cr.set_antialias(cairo::Antialias::None);
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                        let _ = cr.paint();
+                        cr.set_source_rgb(0.0, 0.0, 0.0);
+                        for y in 0..matrix.size {
+                            for x in 0..matrix.size {
+                                if matrix.get(x, y) {
+                                    #[allow(clippy::cast_precision_loss)]
+                                    cr.rectangle(
+                                        ox + (x + quiet) as f64 * cell,
+                                        oy + (y + quiet) as f64 * cell,
+                                        cell,
+                                        cell,
+                                    );
+                                }
                             }
                         }
-                    }
-                    let _ = cr.fill();
-                });
-                qr_frame.append(&qr_area);
-                card.append(&qr_frame);
+                        let _ = cr.fill();
+                    });
+                    qr_frame.append(&qr_area);
+                    card.append(&qr_frame);
+                }
             }
+            let pw_lbl = gtk4::Label::builder().label("Wi-Fi Password").xalign(0.0).build();
+            pw_lbl.add_css_class("setting-label");
+            card.append(&pw_lbl);
+            let box_label = gtk4::Label::builder()
+                .label(&secret_text)
+                .xalign(0.0)
+                .selectable(true)
+                .can_focus(false)
+                .wrap(true)
+                .max_width_chars(38)
+                .build();
+            box_label.add_css_class("secret-box");
+            card.append(&box_label);
         }
-        let box_label = gtk4::Label::builder().label(&secret_text).xalign(0.0).selectable(true).wrap(true).build();
-        box_label.add_css_class("secret-box");
-        card.append(&box_label);
 
         let buttons =
             gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
-        if copyable {
+        let overlay = Flyout::new(&format!("{NAME}-password"), self.0.anchor.clone(), frame::Align::Center, true);
+
+        let speed_btn = gtk4::Button::with_label("Speed Test");
+        speed_btn.add_css_class("pill");
+        let speed_flyout = self.clone();
+        let speed_closer = overlay.clone();
+        speed_btn.connect_clicked(move |_| {
+            speed_closer.close(None);
+            speed_flyout.open_speed_test_card();
+        });
+        buttons.append(&speed_btn);
+
+        if let Some(pw_copy) = copyable_pw {
             let copy_btn = gtk4::Button::with_label("Copy Password");
             copy_btn.add_css_class("pill");
             copy_btn.add_css_class("primary");
-            let pw_copy = secret_text.clone();
             copy_btn.connect_clicked(move |btn| {
                 let _ = neodesk_core::launching::copy_text(&pw_copy);
                 btn.set_label("Copied");
@@ -1384,11 +1562,223 @@ impl NetworkFlyout {
         buttons.append(&close_btn);
         card.append(&buttons);
 
-        let overlay = Flyout::new(&format!("{NAME}-password"), self.0.anchor.clone(), frame::Align::Center, true);
         let closer = overlay.clone();
         close_btn.connect_clicked(move |_| closer.close(None));
         self.0.overlay.replace(Some(overlay.clone()));
         overlay.open_centered(card.upcast_ref(), None, Some(close_btn.upcast_ref()));
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn open_speed_test_card(&self) {
+        enum SpeedMsg {
+            Progress(neodesk_services::speedtest::SpeedProgress),
+            Done(Result<neodesk_services::speedtest::SpeedResult, String>),
+        }
+
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        card.add_css_class("panel");
+        card.add_css_class("overlay-card");
+
+        let heading = gtk4::Label::builder().label("Internet Speed Test").xalign(0.0).build();
+        heading.add_css_class("title");
+        card.append(&heading);
+
+        let conn_label = self.active_primary_connection().map_or_else(
+            || "Active Internet connection".to_owned(),
+            |a| {
+                let info = self.0.client.live_info(&a);
+                let name = if info.ssid.is_empty() { info.name } else { info.ssid };
+                if info.interface.is_empty() { name } else { format!("{name} \u{00b7} {}", info.interface) }
+            },
+        );
+        let sub = gtk4::Label::builder().label(&conn_label).xalign(0.0).build();
+        sub.add_css_class("setting-detail");
+        card.append(&sub);
+
+        let status = gtk4::Label::builder().label("Starting speed test…").xalign(0.0).wrap(true).build();
+        status.add_css_class("setting-label");
+        card.append(&status);
+
+        let progress = gtk4::ProgressBar::new();
+        progress.set_fraction(0.04);
+        card.append(&progress);
+
+        let make_tile = |title: &str| {
+            let tile = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+            tile.add_css_class("metric-tile");
+            tile.set_hexpand(true);
+            let lbl = gtk4::Label::builder().label(title).xalign(0.0).build();
+            lbl.add_css_class("metric-label");
+            let val = gtk4::Label::builder().label("—").xalign(0.0).build();
+            val.add_css_class("metric-value");
+            let extra = gtk4::Label::builder().label(" ").xalign(0.0).build();
+            extra.add_css_class("setting-detail");
+            tile.append(&lbl);
+            tile.append(&val);
+            tile.append(&extra);
+            (tile, val, extra)
+        };
+        let metrics =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).homogeneous(true).build();
+        let (down_tile, down_val, down_extra) = make_tile("DOWNLOAD");
+        let (up_tile, up_val, up_extra) = make_tile("UPLOAD");
+        let (ping_tile, ping_val, ping_extra) = make_tile("PING");
+        metrics.append(&down_tile);
+        metrics.append(&up_tile);
+        metrics.append(&ping_tile);
+        card.append(&metrics);
+
+        let server_lbl = gtk4::Label::builder().label("Server: Cloudflare").xalign(0.0).build();
+        server_lbl.add_css_class("setting-detail");
+        card.append(&server_lbl);
+
+        let buttons =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+        let copy_btn = gtk4::Button::with_label("Copy Result");
+        copy_btn.add_css_class("pill");
+        copy_btn.set_sensitive(false);
+        let retry_btn = gtk4::Button::with_label("Test Again");
+        retry_btn.add_css_class("pill");
+        retry_btn.add_css_class("primary");
+        retry_btn.set_sensitive(false);
+        let close_btn = gtk4::Button::with_label("Close");
+        close_btn.add_css_class("pill");
+        buttons.append(&copy_btn);
+        buttons.append(&retry_btn);
+        buttons.append(&close_btn);
+        card.append(&buttons);
+
+        let last_summary: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+        let copy_summary = Rc::clone(&last_summary);
+        copy_btn.connect_clicked(move |btn| {
+            let text = copy_summary.borrow().clone();
+            if !text.is_empty() {
+                let _ = neodesk_core::launching::copy_text(&text);
+                btn.set_label("Copied");
+            }
+        });
+
+        let cancel_slot: Rc<RefCell<Arc<AtomicBool>>> = Rc::new(RefCell::new(Arc::new(AtomicBool::new(false))));
+        let start_run: Rc<dyn Fn()> = {
+            let (status, progress, down_val, down_extra, up_val, up_extra, ping_val, ping_extra, server_lbl) = (
+                status.clone(),
+                progress.clone(),
+                down_val.clone(),
+                down_extra.clone(),
+                up_val.clone(),
+                up_extra.clone(),
+                ping_val.clone(),
+                ping_extra.clone(),
+                server_lbl.clone(),
+            );
+            let (copy_btn, retry_btn, last_summary, cancel_slot) =
+                (copy_btn.clone(), retry_btn.clone(), Rc::clone(&last_summary), Rc::clone(&cancel_slot));
+            Rc::new(move || {
+                cancel_slot.borrow().store(true, Ordering::Relaxed);
+                let cancel = Arc::new(AtomicBool::new(false));
+                cancel_slot.replace(Arc::clone(&cancel));
+                status.remove_css_class("error");
+                status.set_label("Connecting to speed test server…");
+                progress.set_fraction(0.04);
+                down_val.set_label("—");
+                down_extra.set_label(" ");
+                up_val.set_label("—");
+                up_extra.set_label(" ");
+                ping_val.set_label("—");
+                ping_extra.set_label(" ");
+                server_lbl.set_label("Server: Cloudflare");
+                copy_btn.set_label("Copy Result");
+                copy_btn.set_sensitive(false);
+                retry_btn.set_sensitive(false);
+
+                let (tx, rx) = mpsc::channel::<SpeedMsg>();
+                let thread_cancel = Arc::clone(&cancel);
+                std::thread::spawn(move || {
+                    let progress_tx = tx.clone();
+                    let res = neodesk_services::speedtest::run_speed_test(&thread_cancel, move |p| {
+                        let _ = progress_tx.send(SpeedMsg::Progress(p));
+                    });
+                    let _ = tx.send(SpeedMsg::Done(res));
+                });
+
+                let (status, progress, down_val, down_extra, up_val, up_extra, ping_val, ping_extra, server_lbl) = (
+                    status.clone(),
+                    progress.clone(),
+                    down_val.clone(),
+                    down_extra.clone(),
+                    up_val.clone(),
+                    up_extra.clone(),
+                    ping_val.clone(),
+                    ping_extra.clone(),
+                    server_lbl.clone(),
+                );
+                let (copy_btn, retry_btn, last_summary) =
+                    (copy_btn.clone(), retry_btn.clone(), Rc::clone(&last_summary));
+                glib::timeout_add_local(Duration::from_millis(60), move || {
+                    loop {
+                        match rx.try_recv() {
+                            Ok(SpeedMsg::Progress(p)) => {
+                                status.set_label(&p.label);
+                                progress.set_fraction(p.fraction.clamp(0.0, 1.0));
+                                if let Some(ms) = p.ping_ms {
+                                    ping_val.set_label(&format!("{ms:.1} ms"));
+                                }
+                                if let Some(jit) = p.jitter_ms {
+                                    ping_extra.set_label(&format!("Jitter {jit:.1} ms"));
+                                }
+                                if let Some(down) = p.download_mbps {
+                                    down_val.set_label(&neodesk_services::speedtest::format_mbps(down));
+                                }
+                                if let Some(up) = p.upload_mbps {
+                                    up_val.set_label(&neodesk_services::speedtest::format_mbps(up));
+                                }
+                            }
+                            Ok(SpeedMsg::Done(Ok(res))) => {
+                                status.set_label("Speed test complete");
+                                progress.set_fraction(1.0);
+                                down_val.set_label(&neodesk_services::speedtest::format_mbps(res.download_mbps));
+                                down_extra.set_label("Download");
+                                up_val.set_label(&neodesk_services::speedtest::format_mbps(res.upload_mbps));
+                                up_extra.set_label("Upload");
+                                ping_val.set_label(&format!("{:.1} ms", res.ping_ms));
+                                ping_extra.set_label(&format!("Jitter {:.1} ms", res.jitter_ms));
+                                server_lbl.set_label(&format!("Server: {}", res.server));
+                                last_summary.replace(neodesk_services::speedtest::format_summary(&res));
+                                copy_btn.set_sensitive(true);
+                                retry_btn.set_sensitive(true);
+                                return glib::ControlFlow::Break;
+                            }
+                            Ok(SpeedMsg::Done(Err(msg))) => {
+                                status.add_css_class("error");
+                                status.set_label(&msg);
+                                progress.set_fraction(0.0);
+                                retry_btn.set_sensitive(true);
+                                return glib::ControlFlow::Break;
+                            }
+                            Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                            Err(mpsc::TryRecvError::Disconnected) => return glib::ControlFlow::Break,
+                        }
+                    }
+                });
+            })
+        };
+
+        let rerun = Rc::clone(&start_run);
+        retry_btn.connect_clicked(move |_| rerun());
+
+        let overlay = Flyout::new(&format!("{NAME}-speedtest"), self.0.anchor.clone(), frame::Align::Center, true);
+        let cancel_on_close = Rc::clone(&cancel_slot);
+        overlay.on_close(Rc::new(move |action| {
+            cancel_on_close.borrow().store(true, Ordering::Relaxed);
+            if let Some(action) = action {
+                action();
+            }
+        }));
+        let closer = overlay.clone();
+        close_btn.connect_clicked(move |_| closer.close(None));
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(card.upcast_ref(), None, Some(close_btn.upcast_ref()));
+        start_run();
     }
 
     fn rescan(&self) {

@@ -43,6 +43,7 @@ sudo
 openssh
 openssl
 flatpak
+firewalld
 gamescope
 gamemode
 mangohud

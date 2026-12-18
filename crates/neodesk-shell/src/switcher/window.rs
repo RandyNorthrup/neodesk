@@ -61,9 +61,9 @@ const WINDOW_EVENTS: [&str; 7] =
 const FALLBACK_ICON: &str = "application-x-executable-symbolic";
 const SCOPE: &str = "window.switcher";
 const CSS: &str = "
-window.switcher { background: rgba(13, 8, 9, 0.55); backdrop-filter: blur(24px); color: #2e3436; }
+window.switcher { background: rgba(13, 8, 9, 0.84); backdrop-filter: blur(24px); color: #2e3436; }
 window.switcher .switcher-title { font-weight: bold; font-size: 14pt; color: #f0d4cf; }
-window.switcher .switcher-hint { font-size: 9pt; color: rgba(224, 191, 184, 0.55); }
+window.switcher .switcher-hint { font-size: 9pt; color: rgba(224, 191, 184, 0.68); }
 
 window.switcher .views button.pill { min-width: 34px; padding: 0 12px; }
 window.switcher .views button.pill:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0;
@@ -71,25 +71,25 @@ window.switcher .views button.pill:not(:first-child) { border-top-left-radius: 0
 window.switcher .views button.pill:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 window.switcher .views button.pill:checked image, window.switcher .views button.pill:checked label { color: #1a0f12; }
 window.switcher .card { padding: 10px; border-radius: 18px;
-        background: linear-gradient(170deg, rgba(74, 44, 51, 0.55) 0%, rgba(20, 12, 14, 0.55) 60%);
-        border: 1px solid rgba(224, 191, 184, 0.18); }
-window.switcher .card:hover { border-color: rgba(224, 191, 184, 0.40); }
-window.switcher .card.selected { background: linear-gradient(170deg, rgba(183, 110, 121, 0.45) 0%,
-                                                     rgba(43, 26, 30, 0.65) 70%);
+        background: linear-gradient(170deg, rgba(56, 34, 40, 0.94) 0%, rgba(20, 12, 14, 0.96) 60%);
+        border: 1px solid rgba(224, 191, 184, 0.24); }
+window.switcher .card:hover { border-color: rgba(224, 191, 184, 0.48); }
+window.switcher .card.selected { background: linear-gradient(170deg, rgba(130, 74, 84, 0.92) 0%,
+                                                     rgba(43, 26, 30, 0.97) 70%);
                  border-color: #e0bfb8;
-                 box-shadow: 0 0 0 2px rgba(183, 110, 121, 0.55), 0 0 22px rgba(183, 110, 121, 0.45); }
-window.switcher .list-panel { padding: 10px; border-radius: 20px; border: 1px solid rgba(224, 191, 184, 0.25);
-              background: linear-gradient(170deg, rgba(74, 44, 51, 0.50) 0%, rgba(13, 8, 9, 0.62) 100%); }
+                 box-shadow: 0 0 0 2px rgba(183, 110, 121, 0.60), 0 0 22px rgba(183, 110, 121, 0.45); }
+window.switcher .list-panel { padding: 10px; border-radius: 20px; border: 1px solid rgba(224, 191, 184, 0.30);
+              background: linear-gradient(170deg, rgba(56, 34, 40, 0.95) 0%, rgba(13, 8, 9, 0.97) 100%); }
 window.switcher .list-row { padding: 8px 12px; border-radius: 12px; border: 1px solid transparent; }
-window.switcher .list-row:hover { background: rgba(224, 191, 184, 0.08); }
-window.switcher .list-row.selected { background: rgba(183, 110, 121, 0.30); border-color: rgba(224, 191, 184, 0.35); }
-window.switcher .strip-item { padding: 6px; border-radius: 12px; border: 1px solid rgba(224, 191, 184, 0.15);
-              background: rgba(20, 12, 14, 0.55); }
-window.switcher .strip-item:hover { border-color: rgba(224, 191, 184, 0.40); }
-window.switcher .strip-item.selected { border-color: #e0bfb8; background: rgba(183, 110, 121, 0.40);
+window.switcher .list-row:hover { background: rgba(224, 191, 184, 0.10); }
+window.switcher .list-row.selected { background: rgba(183, 110, 121, 0.34); border-color: rgba(224, 191, 184, 0.40); }
+window.switcher .strip-item { padding: 6px; border-radius: 12px; border: 1px solid rgba(224, 191, 184, 0.20);
+              background: rgba(20, 12, 14, 0.94); }
+window.switcher .strip-item:hover { border-color: rgba(224, 191, 184, 0.44); }
+window.switcher .strip-item.selected { border-color: #e0bfb8; background: rgba(130, 74, 84, 0.90);
                        box-shadow: 0 0 0 2px rgba(183, 110, 121, 0.55), 0 0 16px rgba(183, 110, 121, 0.45); }
 window.switcher .gallery-preview { padding: 12px; border-radius: 22px; border: 1px solid #e0bfb8;
-                   background: linear-gradient(170deg, rgba(183, 110, 121, 0.35) 0%, rgba(43, 26, 30, 0.65) 70%);
+                   background: linear-gradient(170deg, rgba(130, 74, 84, 0.90) 0%, rgba(43, 26, 30, 0.96) 70%);
                    box-shadow: 0 0 0 2px rgba(183, 110, 121, 0.45), 0 0 30px rgba(183, 110, 121, 0.40); }
 window.switcher .thumb { background: rgba(0, 0, 0, 0.45); border-radius: 10px; }
 window.switcher .thumb-placeholder { color: rgba(224, 191, 184, 0.35); }

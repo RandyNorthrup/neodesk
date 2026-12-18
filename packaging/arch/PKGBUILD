@@ -1,7 +1,7 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
 pkgver=0.2.0
-pkgrel=5
+pkgrel=6
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -16,7 +16,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt6-wayland'
-         'wl-clipboard' 'networkmanager' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
+         'wl-clipboard' 'networkmanager' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
          'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'

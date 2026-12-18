@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use gio::prelude::*;
@@ -34,6 +37,8 @@ pub const MAC_POLICIES: [&str; 3] = ["permanent", "stable", "random"];
 pub const IP_METHODS: [&str; 3] = ["auto", "manual", "disabled"];
 /// `NMMetered` by the page's keys.
 pub const METERED: [(&str, i64); 3] = [("unknown", 0), ("yes", 1), ("no", 2)];
+/// Network firewall zone keys (mapped natively by NetworkManager onto `firewalld`).
+pub const ZONES: [&str; 3] = ["", "public", "home"];
 /// The page that a captive portal redirects to its sign-in page.
 pub const PORTAL_PAGE: &str = "http://neverssl.com/";
 /// The longest SSID.
@@ -101,6 +106,25 @@ impl IpConfig {
     }
 }
 
+/// Live summary of the primary active connection for Settings' Basic page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActiveNetworkSummary {
+    /// Connection display name / SSID.
+    pub name: String,
+    /// Saved profile UUID.
+    pub uuid: String,
+    /// Kernel interface name (e.g. `wlan0`).
+    pub interface: String,
+    /// Firewall zone (`"home"` = Private, `"public"` or `""` = Public).
+    pub zone: String,
+    /// Single-line summary (name, interface, band/speed/security).
+    pub summary_line: String,
+    /// Single-line IPv4/Gateway/DNS summary.
+    pub addressing_line: String,
+    /// Whether this connection is Wi-Fi (supports password reveal/copy).
+    pub is_wifi: bool,
+}
+
 /// The per-connection settings Settings shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Details {
@@ -108,6 +132,8 @@ pub struct Details {
     pub autoconnect: bool,
     /// A [`METERED`] key.
     pub metered: String,
+    /// Firewall zone (`""`, `"public"`, or `"home"`).
+    pub zone: String,
     /// A [`MAC_POLICIES`] entry, or "" for NetworkManager's default.
     pub mac_policy: String,
     /// The PAC URL, "" for none.
@@ -228,6 +254,24 @@ pub trait NetworkService {
     /// The connection does not exist or NetworkManager refused.
     fn connection_password(&self, _uuid: &str) -> Res<Option<String>> {
         Ok(None)
+    }
+    /// Set the connection's `firewalld` zone (`""`, `"public"`, or `"home"`).
+    ///
+    /// # Errors
+    /// Not a valid zone or the connection no longer exists.
+    fn set_zone(&self, _uuid: &str, _zone: &str) -> Res<()> {
+        Ok(())
+    }
+    /// Live runtime summary for the currently active primary network connection (Wi-Fi preferred, else Wired).
+    fn active_summary(&self) -> Option<ActiveNetworkSummary> {
+        None
+    }
+    /// Start an asynchronous Internet speed test, calling `on_update` with live progress/final text.
+    ///
+    /// # Errors
+    /// Speed testing is unavailable.
+    fn start_speed_test(&self, _on_update: Rc<dyn Fn(String)>) -> Res<String> {
+        Err(SettingError::new("speed test is not available"))
     }
 }
 
@@ -552,12 +596,21 @@ pub fn details_of(settings: &nm::Settings) -> Details {
     let autoconnect = base.and_then(|b| b.get("autoconnect")).and_then(|v| value_bool(v)).unwrap_or(true);
     let metered_value = base.and_then(|b| b.get("metered")).and_then(|v| dbus::value_integer(v)).unwrap_or(0);
     let metered = METERED.iter().find(|(_, v)| *v == metered_value).map_or("unknown", |(k, _)| k);
+    let raw_zone = text_of(base, "zone").unwrap_or_default();
+    let zone = if nm::is_private_zone(&raw_zone) {
+        nm::ZONE_PRIVATE.to_owned()
+    } else if raw_zone == nm::ZONE_PUBLIC {
+        nm::ZONE_PUBLIC.to_owned()
+    } else {
+        String::new()
+    };
     let cloned = text_of(wifi, "assigned-mac-address")
         .or_else(|| wifi.and_then(|w| w.get("cloned-mac-address")).and_then(|v| bytes(v)).map(|b| nm::hwaddr_ntoa(&b)))
         .unwrap_or_default();
     Details {
         autoconnect,
         metered: metered.to_owned(),
+        zone,
         mac_policy: if MAC_POLICIES.contains(&cloned.as_str()) { cloned } else { String::new() },
         proxy: text_of(settings.get("proxy"), "pac-url").unwrap_or_default(),
         ip4: ip_config(settings, IPV4),
@@ -618,6 +671,16 @@ pub fn apply_autoconnect(settings: &mut nm::Settings, enabled: bool) {
 /// Metered (an `NMMetered` value).
 pub fn apply_metered(settings: &mut nm::Settings, value: i32) {
     setting_mut(settings, "connection").insert("metered".to_owned(), OwnedValue::from(value));
+}
+
+/// Firewall zone (`""` for default, `"public"`, or `"home"`).
+pub fn apply_zone(settings: &mut nm::Settings, zone: &str) {
+    let conn = setting_mut(settings, "connection");
+    if zone.is_empty() {
+        conn.remove("zone");
+    } else {
+        conn.insert("zone".to_owned(), text_value(zone));
+    }
 }
 
 /// The Wi-Fi hardware address policy ("" for NetworkManager's default).
@@ -896,6 +959,8 @@ pub enum Edit {
     Autoconnect(bool),
     /// A [`METERED`] key.
     Metered(String),
+    /// A [`ZONES`] firewall profile key.
+    Zone(String),
     /// A [`MAC_POLICIES`] entry or "".
     MacPolicy(String),
     /// A proxy auto-configuration URL ("" for none).
@@ -911,6 +976,8 @@ pub enum Checked {
     Autoconnect(bool),
     /// An `NMMetered` value.
     Metered(i32),
+    /// A firewall zone (`""`, `"public"`, or `"home"`).
+    Zone(String),
     /// A policy or "".
     MacPolicy(String),
     /// A URL or "".
@@ -938,6 +1005,12 @@ impl Edit {
                     return Err(SettingError(format!("metered must be one of {}", keys.join(", "))));
                 };
                 Checked::Metered(i32::try_from(*metered).unwrap_or(0))
+            }
+            Self::Zone(zone) => {
+                if !ZONES.contains(&zone.as_str()) {
+                    return Err(SettingError::new("network profile must be default, public, or private (home)"));
+                }
+                Checked::Zone(zone)
             }
             Self::MacPolicy(policy) => {
                 if !policy.is_empty() && !MAC_POLICIES.contains(&policy.as_str()) {
@@ -968,6 +1041,7 @@ pub fn edited(settings: &nm::Settings, change: &Checked) -> Res<nm::Settings> {
         Checked::Ip(family, method, fixed) => apply_ip(&mut edited, *family, method, fixed.as_ref())?,
         Checked::Autoconnect(enabled) => apply_autoconnect(&mut edited, *enabled),
         Checked::Metered(value) => apply_metered(&mut edited, *value),
+        Checked::Zone(zone) => apply_zone(&mut edited, zone),
         Checked::MacPolicy(policy) => apply_mac_policy(&mut edited, policy)?,
         Checked::Proxy(url) => apply_proxy(&mut edited, url),
     }
@@ -1217,6 +1291,115 @@ impl NetworkService for Network {
             }
         }
         Ok(None)
+    }
+
+    fn set_zone(&self, uuid: &str, zone: &str) -> Res<()> {
+        self.save(uuid, Edit::Zone(zone.to_owned()))
+    }
+
+    fn active_summary(&self) -> Option<ActiveNetworkSummary> {
+        let actives = self.nm.active_connections();
+        let non_loopback: Vec<_> = actives
+            .into_iter()
+            .filter(|a| !self.nm.connection(&a.connection).is_some_and(|p| p.is_type("loopback")))
+            .collect();
+        let chosen = non_loopback
+            .iter()
+            .find(|a| self.nm.connection(&a.connection).is_some_and(|p| p.is_type(WIRELESS)))
+            .or_else(|| non_loopback.first())?;
+        let live = self.nm.live_info(chosen);
+        let is_wifi = live.kind == WIRELESS;
+        let name = if live.ssid.is_empty() { live.name.clone() } else { live.ssid.clone() };
+        let mut parts = vec![name.clone()];
+        if !live.interface.is_empty() {
+            parts.push(live.interface.clone());
+        }
+        if is_wifi {
+            let band = if live.frequency_mhz == 0 {
+                ""
+            } else if live.frequency_mhz < 3000 {
+                "2.4 GHz"
+            } else if live.frequency_mhz < 5925 {
+                "5 GHz"
+            } else {
+                "6 GHz"
+            };
+            if !band.is_empty() {
+                if live.channel > 0 {
+                    parts.push(format!("{band} (Ch {})", live.channel));
+                } else {
+                    parts.push(band.to_owned());
+                }
+            }
+            if live.strength > 0 {
+                parts.push(format!("{}%", live.strength));
+            }
+        }
+        if let Some(mbps) = live.speed_mbps {
+            parts.push(format!("{mbps} Mbps"));
+        }
+        let mut addr_parts = Vec::new();
+        if !live.ipv4_addresses.is_empty() {
+            addr_parts.push(live.ipv4_addresses.join(", "));
+        }
+        if !live.ipv4_gateway.is_empty() {
+            addr_parts.push(format!("Gateway {}", live.ipv4_gateway));
+        }
+        if !live.ipv4_dns.is_empty() {
+            addr_parts.push(format!("DNS {}", live.ipv4_dns.join(", ")));
+        }
+        let addressing_line =
+            if addr_parts.is_empty() { "No IP address assigned".to_owned() } else { addr_parts.join(" \u{00b7} ") };
+        let zone =
+            if nm::is_private_zone(&live.zone) { nm::ZONE_PRIVATE.to_owned() } else { nm::ZONE_PUBLIC.to_owned() };
+        Some(ActiveNetworkSummary {
+            name,
+            uuid: live.uuid,
+            interface: live.interface,
+            zone,
+            summary_line: parts.join(" \u{00b7} "),
+            addressing_line,
+            is_wifi,
+        })
+    }
+
+    fn start_speed_test(&self, on_update: Rc<dyn Fn(String)>) -> Res<String> {
+        enum Msg {
+            Text(String),
+            Done(String),
+        }
+        let (tx, rx) = mpsc::channel::<Msg>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        std::thread::spawn(move || {
+            let ptx = tx.clone();
+            let res = neodesk_services::speedtest::run_speed_test(&cancel, move |p| {
+                let _ = ptx.send(Msg::Text(p.label));
+            });
+            let final_msg = match res {
+                Ok(r) => format!("{} ({})", neodesk_services::speedtest::format_summary(&r), r.server),
+                Err(e) => format!("Speed test failed: {e}"),
+            };
+            let _ = tx.send(Msg::Done(final_msg));
+        });
+        let on_done = Rc::clone(&self.on_done);
+        glib::timeout_add_local(Duration::from_millis(80), move || {
+            loop {
+                match rx.try_recv() {
+                    Ok(Msg::Text(text)) => {
+                        on_update(text);
+                        on_done("");
+                    }
+                    Ok(Msg::Done(text)) => {
+                        on_update(text.clone());
+                        on_done(&text);
+                        return glib::ControlFlow::Break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => return glib::ControlFlow::Break,
+                }
+            }
+        });
+        Ok("Running Internet speed test…".to_owned())
     }
 }
 

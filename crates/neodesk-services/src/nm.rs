@@ -33,7 +33,22 @@ pub const CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection
 pub const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
+const IP4_CONFIG: &str = "org.freedesktop.NetworkManager.IP4Config";
+const IP6_CONFIG: &str = "org.freedesktop.NetworkManager.IP6Config";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
+/// NetworkManager `Update2` flag: save to disk (`NM_SETTINGS_UPDATE2_FLAG_TO_DISK`).
+pub const UPDATE2_TO_DISK: u32 = 0x1;
+/// Default `firewalld` zone for untrusted public networks (blocks LAN discovery & inbound services).
+pub const ZONE_PUBLIC: &str = "public";
+/// `firewalld` zone for trusted private networks (home/work LAN discovery, `AirPrint`, SMB).
+pub const ZONE_PRIVATE: &str = "home";
+
+/// Whether a NetworkManager `connection.zone` value represents a trusted private network.
+#[must_use]
+pub fn is_private_zone(zone: &str) -> bool {
+    matches!(zone, "home" | "work" | "internal" | "trusted")
+}
 const CALL_TIMEOUT: Duration = Duration::from_secs(25); // libnm's default D-Bus timeout
 /// NetworkManager's device types.
 pub const DEVICE_TYPE_ETHERNET: i64 = 1;
@@ -219,6 +234,18 @@ impl Profile {
     #[must_use]
     pub fn uuid(&self) -> String {
         self.text("connection", "uuid").unwrap_or_default()
+    }
+
+    /// connection.type ("" when unset).
+    #[must_use]
+    pub fn connection_type(&self) -> String {
+        self.text("connection", "type").unwrap_or_default()
+    }
+
+    /// connection.zone ("" for default firewalld zone, `"public"` or `"home"`).
+    #[must_use]
+    pub fn zone(&self) -> String {
+        self.text("connection", "zone").unwrap_or_default()
     }
 
     /// Whether connection.type is `kind` (`nm_connection_is_type`).
@@ -568,6 +595,79 @@ pub fn connection_valid(point: &AccessPoint, profile: &Profile) -> bool {
         }
     }
     security_compatible(profile, point.flags, point.wpa_flags, point.rsn_flags, point.mode)
+}
+
+/// Live runtime details for an active NetworkManager connection, read from the cached D-Bus objects.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveConnectionInfo {
+    /// Connection display name (`Active.Id`).
+    pub name: String,
+    /// Saved connection UUID.
+    pub uuid: String,
+    /// Saved connection D-Bus object path.
+    pub profile_path: String,
+    /// Kernel network interface name (e.g. `wlan0`, `enp67s0u2u4`).
+    pub interface: String,
+    /// NetworkManager connection type (`802-11-wireless`, `802-3-ethernet`, `vpn`, …).
+    pub kind: String,
+    /// Configured `connection.zone` (`""`, `"public"`, `"home"`, …).
+    pub zone: String,
+    /// Active IPv4 addresses in CIDR notation (e.g. `"10.10.11.170/24"`).
+    pub ipv4_addresses: Vec<String>,
+    /// Active IPv4 gateway ("" if none).
+    pub ipv4_gateway: String,
+    /// Active IPv4 DNS servers.
+    pub ipv4_dns: Vec<String>,
+    /// Active IPv6 addresses in CIDR notation.
+    pub ipv6_addresses: Vec<String>,
+    /// Active hardware MAC address.
+    pub hw_address: String,
+    /// Link speed in Mbps (wired `Speed` or Wi-Fi `Bitrate / 1000`).
+    pub speed_mbps: Option<u32>,
+    /// Active Wi-Fi SSID (when wireless).
+    pub ssid: String,
+    /// Active Wi-Fi BSSID (when wireless).
+    pub bssid: String,
+    /// Active Wi-Fi frequency in MHz (0 when not wireless).
+    pub frequency_mhz: i64,
+    /// Active Wi-Fi channel (0 when unknown).
+    pub channel: i64,
+    /// Active Wi-Fi signal strength percent (0 when not wireless).
+    pub strength: i64,
+    /// Active Wi-Fi security flags `(flags, wpa_flags, rsn_flags)`.
+    pub wifi_security_flags: Option<(i64, i64, i64)>,
+}
+
+fn dict_entry<'a>(value: &'a Value<'a>, key: &str) -> Option<&'a Value<'a>> {
+    match value {
+        Value::Dict(dict) => dict.iter().find(|(k, _)| dbus::value_string(k) == key).map(|(_, v)| v),
+        Value::Value(inner) => dict_entry(inner, key),
+        _ => None,
+    }
+}
+
+fn parse_ip_addresses(props: &Props) -> Vec<String> {
+    let Some(Value::Array(entries)) = props.get("AddressData").map(|v| &**v) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let addr = dict_entry(entry, "address").map(dbus::value_string).filter(|s| !s.is_empty())?;
+            let prefix = dict_entry(entry, "prefix").and_then(dbus::value_integer).unwrap_or(0);
+            Some(if prefix > 0 { format!("{addr}/{prefix}") } else { addr })
+        })
+        .collect()
+}
+
+fn parse_ip_nameservers(props: &Props) -> Vec<String> {
+    let Some(Value::Array(entries)) = props.get("NameserverData").map(|v| &**v) else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| dict_entry(entry, "address").map(dbus::value_string).filter(|s| !s.is_empty()))
+        .collect()
 }
 
 /// An active connection as libnm reads it.
@@ -995,6 +1095,125 @@ impl Nm {
     #[must_use]
     pub fn connectivity(&self) -> i64 {
         dbus::integer(&self.manager(), "Connectivity").unwrap_or(0)
+    }
+
+    /// Live runtime details (IPv4/IPv6, gateway, DNS, speed, MAC, Wi-Fi radio, firewall zone) for `active`.
+    #[must_use]
+    pub fn live_info(&self, active: &Active) -> LiveConnectionInfo {
+        let active_props = self.props(&active.path, ACTIVE).unwrap_or_default();
+        let profile = self.connection(&active.connection);
+        let kind = {
+            let t = dbus::string(&active_props, "Type");
+            if t.is_empty() { profile.as_ref().map_or_default(Profile::connection_type) } else { t }
+        };
+        let zone = profile.as_ref().map_or_default(Profile::zone);
+
+        let mut info = LiveConnectionInfo {
+            name: active.id.clone(),
+            uuid: active.uuid.clone(),
+            profile_path: active.connection.clone(),
+            kind,
+            zone,
+            ..LiveConnectionInfo::default()
+        };
+
+        let dev_path = active.devices.first().map(String::as_str);
+        if let Some(dp) = dev_path
+            && let Some(dev_props) = self.props(dp, DEVICE)
+        {
+            info.interface = dbus::string(&dev_props, "Interface");
+            info.hw_address = dbus::string(&dev_props, "HwAddress");
+            if let Some(wired) = self.props(dp, WIRED) {
+                let speed = dbus::integer(&wired, "Speed").unwrap_or(0);
+                if speed > 0 {
+                    info.speed_mbps = u32::try_from(speed).ok();
+                }
+                if info.hw_address.is_empty() {
+                    info.hw_address = dbus::string(&wired, "HwAddress");
+                }
+            }
+            if let Some(wireless) = self.props(dp, WIRELESS) {
+                let bitrate_kbps = dbus::integer(&wireless, "Bitrate").unwrap_or(0);
+                if bitrate_kbps > 0 {
+                    info.speed_mbps = u32::try_from(bitrate_kbps / 1000).ok();
+                }
+                if info.hw_address.is_empty() {
+                    info.hw_address = dbus::string(&wireless, "PermHwAddress");
+                }
+                let ap_path = dbus::string(&wireless, "ActiveAccessPoint");
+                if let Some(ap) = self.held(&ap_path, ACCESS_POINT).and_then(|p| self.access_point(&p)) {
+                    info.ssid = ap.name();
+                    info.bssid = ap.bssid;
+                    info.frequency_mhz = ap.frequency;
+                    info.channel = freq_to_channel(ap.frequency);
+                    info.strength = ap.strength;
+                    info.wifi_security_flags = Some((ap.flags, ap.wpa_flags, ap.rsn_flags));
+                }
+            }
+        }
+        if info.ssid.is_empty()
+            && info.kind == "802-11-wireless"
+            && let Some(p) = &profile
+        {
+            info.ssid = p.wireless_ssid().map_or_else(|| active.id.clone(), |s| ssid_to_utf8(&s));
+        }
+
+        let ip4_path = {
+            let p = dbus::string(&active_props, "Ip4Config");
+            if p.is_empty() || p == "/" {
+                dev_path
+                    .and_then(|dp| self.props(dp, DEVICE))
+                    .map(|d| dbus::string(&d, "Ip4Config"))
+                    .unwrap_or_default()
+            } else {
+                p
+            }
+        };
+        if let Some(ip4) = self.held(&ip4_path, IP4_CONFIG).and_then(|p| self.props(&p, IP4_CONFIG)) {
+            info.ipv4_addresses = parse_ip_addresses(&ip4);
+            info.ipv4_gateway = dbus::string(&ip4, "Gateway");
+            info.ipv4_dns = parse_ip_nameservers(&ip4);
+        }
+
+        let ip6_path = {
+            let p = dbus::string(&active_props, "Ip6Config");
+            if p.is_empty() || p == "/" {
+                dev_path
+                    .and_then(|dp| self.props(dp, DEVICE))
+                    .map(|d| dbus::string(&d, "Ip6Config"))
+                    .unwrap_or_default()
+            } else {
+                p
+            }
+        };
+        if let Some(ip6) = self.held(&ip6_path, IP6_CONFIG).and_then(|p| self.props(&p, IP6_CONFIG)) {
+            info.ipv6_addresses = parse_ip_addresses(&ip6);
+        }
+
+        info
+    }
+
+    /// Update a saved connection's `connection.zone` (`"public"`, `"home"`, or `""` for default) and save to disk.
+    ///
+    /// NetworkManager automatically applies the new `firewalld` zone immediately for active connections.
+    ///
+    /// # Errors
+    /// The profile is not in the cache or NetworkManager refused the update.
+    pub async fn set_connection_zone(&self, profile_path: &str, zone: &str) -> Result<(), CallError> {
+        let Some(profile) = self.connection(profile_path) else {
+            return Err(CallError { name: None, message: "Connection profile not found".to_owned() });
+        };
+        let mut settings = profile.settings;
+        let conn = settings.entry("connection".to_owned()).or_default();
+        if zone.is_empty() {
+            conn.remove("zone");
+        } else {
+            let val = Value::from(zone.to_owned())
+                .try_to_owned()
+                .map_err(|e| CallError { name: None, message: e.to_string() })?;
+            conn.insert("zone".to_owned(), val);
+        }
+        self.update2(profile_path, settings, UPDATE2_TO_DISK).await
     }
 
     // Acting ---------------------------------------------------------------------------------------------------------

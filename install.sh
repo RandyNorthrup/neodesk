@@ -247,6 +247,7 @@ configure_services() {
 	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 	sudo systemctl enable --now \
 		NetworkManager.service \
+		firewalld.service \
 		bluetooth.service \
 		power-profiles-daemon.service \
 		seatd.service >/dev/null 2>&1 || true

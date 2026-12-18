@@ -30,7 +30,7 @@ const STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 const CSS: &str = r"
 window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #140c0f 75%); color: #f5e0dc; }
-.setup-card { background: rgba(28, 16, 20, 0.88); border: 1px solid rgba(183, 110, 121, 0.34);
+.setup-card { background: rgba(28, 16, 20, 0.95); border: 1px solid rgba(183, 110, 121, 0.38);
               border-radius: 18px; padding: 26px 32px; margin: 22px; }
 .setup-step-tag { font-size: 9pt; font-weight: bold; letter-spacing: 0.08em; color: #d4949f; }
 .setup-heading { font-size: 20pt; font-weight: bold; color: #fdf2f0; margin-top: 2px; }

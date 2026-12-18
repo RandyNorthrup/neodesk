@@ -1305,6 +1305,7 @@ fn initialize_target_machine_and_services(root: &Path) {
             "enable",
             "greetd.service",
             "NetworkManager.service",
+            "firewalld.service",
             "bluetooth.service",
             "cups.socket",
             "power-profiles-daemon.service",
