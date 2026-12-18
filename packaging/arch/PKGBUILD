@@ -16,12 +16,12 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt6-wayland'
-         'wl-clipboard' 'networkmanager' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
+         'wl-clipboard' 'networkmanager' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly'
          'gst-libav' 'gst-plugin-va' 'gst-plugin-pipewire' 'libva-utils'
          'libheif' 'libavif' 'libjxl' 'dav1d' 'x264' 'x265' 'libdvdcss'
-         'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'btrfs-progs' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
+         'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'udftools' 'btrfs-progs' 'smartmontools' 'pacman-contrib' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
          'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools'
@@ -41,10 +41,13 @@ backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check' 'etc/neodesk/g
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
+            'waydroid: native Android 13 container runtime for .apk/.xapk/.apkm/.apks packages'
+            'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'
+            'displaylink: DisplayLink USB-C/USB3 multi-monitor display driver'
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
             'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
             'gimp: Edit in GIMP in the image viewer')
-makedepends=('rust')
+makedepends=('rust' 'python' 'openssl')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -200,6 +203,8 @@ package() {
 		"$pkgdir/usr/lib/binfmt.d/neodesk-roms.conf"
 	install -Dm644 data/compat/neodesk-exe.thumbnailer \
 		"$pkgdir/usr/share/thumbnailers/neodesk-exe.thumbnailer"
+	install -Dm644 data/compat/neodesk-apk.thumbnailer \
+		"$pkgdir/usr/share/thumbnailers/neodesk-apk.thumbnailer"
 	install -Dm644 data/mime/neodesk-roms.xml \
 		"$pkgdir/usr/share/mime/packages/neodesk-roms.xml"
 	install -Dm644 data/mime/neodesk-android.xml \
@@ -244,6 +249,10 @@ package() {
 	done
 	install -Dm644 packaging/iso/airootfs/etc/plymouth/plymouthd.conf \
 		"$pkgdir/usr/share/neodesk/os/plymouthd.conf"
+	# Native Chromium/Chrome/Brave MV3 extension so Windows-gated vendor portals (Adobe, etc.) serve Windows installers directly.
+	python3 packaging/browser/install-browser-compat.py \
+		--src data/browser/windows-download-compat \
+		--root "$pkgdir"
 	_install_licences "$pkgdir"
 }
 

@@ -270,6 +270,39 @@ fn main() -> ExitCode {
                 }
             }
         }
+        ["--install-clickonce" | "install-clickonce", path] => {
+            let src = Path::new(path);
+            let inspection = match inspect_file(src) {
+                Ok(info) => info,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            };
+            let plan = inspection.runtime_plan.as_ref();
+            let engine = plan.map_or(neodesk_compat_core::prefix::WindowsEngine::Wine11, |p| p.engine);
+            let driver = plan.map_or(neodesk_compat_core::prefix::GraphicsDriver::Wayland, |p| p.driver);
+            match neodesk_compat::run_installer_and_register_with_progress(
+                &dirs,
+                &inspection,
+                &inspection.suggested_name,
+                engine,
+                driver,
+                &mut |msg| write_stdout(msg),
+            ) {
+                Ok(manifest) => {
+                    write_stdout(&format!(
+                        "Installed {} ({}) -> {}",
+                        manifest.name, manifest.app_id, manifest.executable
+                    ));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         ["--update-adobe-all" | "update-adobe-all", rest @ ..] => {
             let quiet = rest.contains(&"--quiet");
             let results = neodesk_compat::update_all_adobe_prefixes(&dirs, quiet);

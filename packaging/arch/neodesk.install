@@ -27,6 +27,7 @@ post_install() {
 			power-profiles-daemon.service \
 			seatd.service >/dev/null 2>&1 || true
 		modprobe ntsync >/dev/null 2>&1 || true
+		modprobe snd-seq >/dev/null 2>&1 || true
 		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 		if command -v udevadm >/dev/null 2>&1; then
 			udevadm control --reload-rules >/dev/null 2>&1 || true

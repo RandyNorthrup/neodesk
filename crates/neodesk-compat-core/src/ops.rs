@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use neodesk_core::paths::{self, XdgDirs};
 
 use crate::android::{self, AndroidPackageInfo};
+use crate::clickonce;
 use crate::games::{
     GameModeCapabilities, GameStore, InstalledGame, load_game_scan_folders, parse_heroic_installed_json,
     scan_all_steam_libraries, scan_bottles_dir, scan_lutris_games_dir, scan_prism_instances_dir, scan_rom_directory,
@@ -146,15 +147,80 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
         });
     }
 
+    // 1c. Microsoft ClickOnce Deployment Manifest (.application) or Shortcut (.appref-ms)
+    if clickonce::is_clickonce_file(path) {
+        let bytes = fs::read(path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
+        let (display, version_str, publisher, url) =
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("appref-ms")) {
+                let url = clickonce::parse_appref_ms(&bytes).unwrap_or_default();
+                (stem_name.clone(), String::new(), String::new(), url)
+            } else if let Ok(dep) = clickonce::parse_deployment_manifest(&bytes, None, &stem_name) {
+                (dep.name, dep.version, dep.publisher, dep.deployment_url)
+            } else {
+                (stem_name.clone(), String::new(), String::new(), String::new())
+            };
+        let recipe = recipes::match_recipe(file_name)
+            .or_else(|| recipes::match_recipe(&display))
+            .or_else(|| recipes::match_recipe(&url));
+        let mut plan = pe::synthesize_runtime_plan(None, recipe, &display);
+        if !plan.runtime_verbs.iter().any(|v| v == "dotnet48") {
+            plan.runtime_verbs.push("dotnet48".to_owned());
+        }
+        return Ok(FileInspection {
+            source_path: path.to_path_buf(),
+            suggested_id: sanitize_app_id(&display),
+            suggested_name: display.clone(),
+            arch: None,
+            subsystem: Some(Subsystem::Gui),
+            icon: None,
+            link_target: None,
+            link_args: None,
+            link_working_dir: None,
+            recipe,
+            version: VersionInfo {
+                product_name: Some(display),
+                company_name: (!publisher.is_empty()).then_some(publisher),
+                file_version: (!version_str.is_empty()).then_some(version_str),
+                ..VersionInfo::default()
+            },
+            binary_kind: Some(BinaryKind::Installer(InstallerFramework::ClickOnce)),
+            imported_dlls: Vec::new(),
+            is_dotnet: true,
+            runtime_plan: Some(plan),
+            anti_cheat: None,
+            rom: None,
+            android: None,
+        });
+    }
+
     // 2. Windows PE32 / PE32+ (.exe / .dll) — bounded memory read safe on 4+ GiB installers!
     if let Ok(info) = pe::inspect_path(path) {
-        let meta_text = info.version.searchable_text();
+        let mut meta_text = info.version.searchable_text();
+        let clickonce_url = fs::metadata(path)
+            .ok()
+            .filter(|m| m.len() <= 16 * 1024 * 1024)
+            .and_then(|_| fs::read(path).ok())
+            .and_then(|bytes| clickonce::extract_bootstrapper_application_url(&bytes));
+        if let Some(ref url) = clickonce_url {
+            meta_text.push(' ');
+            meta_text.push_str(url);
+        }
         let recipe = recipes::match_recipe(file_name)
             .or_else(|| recipes::match_recipe(&meta_text))
             .or_else(|| recipes::match_recipe(&stem_name));
-        let suggested_name = info.version.best_display_name().map(str::to_owned).unwrap_or(stem_name);
+        let suggested_name = if let Some(r) = recipe
+            && clickonce_url.is_some()
+        {
+            r.display_name.to_owned()
+        } else {
+            info.version.best_display_name().map(str::to_owned).unwrap_or(stem_name)
+        };
         let suggested_id = sanitize_app_id(&suggested_name);
-        let runtime_plan = Some(pe::synthesize_runtime_plan(Some(&info), recipe, file_name));
+        let mut plan = pe::synthesize_runtime_plan(Some(&info), recipe, file_name);
+        if clickonce_url.is_some() && !plan.runtime_verbs.iter().any(|v| v == "dotnet48") {
+            plan.runtime_verbs.push("dotnet48".to_owned());
+        }
+        let runtime_plan = Some(plan);
         let anti_cheat = pe::detect_anti_cheat(&info.imported_dlls, &info.version, path);
         return Ok(FileInspection {
             source_path: path.to_path_buf(),
@@ -168,9 +234,13 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
             link_working_dir: None,
             recipe,
             version: info.version,
-            binary_kind: Some(info.binary_kind),
+            binary_kind: if clickonce_url.is_some() {
+                Some(BinaryKind::Installer(InstallerFramework::ClickOnce))
+            } else {
+                Some(info.binary_kind)
+            },
             imported_dlls: info.imported_dlls,
-            is_dotnet: info.is_dotnet,
+            is_dotnet: info.is_dotnet || clickonce_url.is_some(),
             runtime_plan,
             anti_cheat,
             rom: None,

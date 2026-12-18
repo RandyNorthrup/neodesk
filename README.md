@@ -168,6 +168,53 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
   </tr>
 </table>
 
+### Certified Windows, Cloud &amp; Pro Apps (Bare-Metal Native, Zero VMs)
+
+NeoDesk OS runs mainstream Windows, Apple, and cloud applications **natively on 2× Retina Wayland** with zero virtual machines, zero RDP, and real hardware &amp; folder passthrough — see the full **[38+ App Certified Showcase Gallery](docs/wiki/Certified-Apps-Showcase.md)**:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/adobe-photoshop.png" alt="Adobe Photoshop 2027 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Photoshop 2027</strong> — Full Creative Cloud suite (22/22 certified) on DX12 VKD3D-Proton</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/adobe-premiere-pro.png" alt="Adobe Premiere Pro 2027 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Premiere Pro 2027</strong> — Hardware H.264/HEVC decode/encode, OpenCL 3.1 &amp; verified MP4 export</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/microsoft-365-word.png" alt="Microsoft 365 Word Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft 365 (Word, Excel &amp; PowerPoint)</strong> — Native pure-Rust Click-to-Run engine &amp; genuine OneAuth</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/apple-itunes.png" alt="Apple iTunes with Live USB iPhone on NeoDesk OS" width="100%"><br>
+      <sub><strong>Apple iTunes &amp; iCloud Drive</strong> — Live physical USB iPhone detection via <code>neodesk-usbmux-bridge</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/quickbooks-desktop.png" alt="Intuit QuickBooks Desktop Pro Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code> &amp; native Wayland accounting</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/mtgo.png" alt="Magic: The Gathering Online (MTGO) Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Magic: The Gathering Online (MTGO)</strong> — Native pure-Rust ClickOnce engine, <code>.NET 4.8</code> WPF &amp; 2× Retina Wayland</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/explorer-cloud-drives.png" alt="Native OneDrive and iCloud Drive in NeoDesk File Explorer" width="100%"><br>
+      <sub><strong>Native Cloud Drives in File Explorer</strong> — Built-in <code>OneDrive</code> Known Folder backup &amp; <code>iCloud Drive</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/bar-onedrive-services.png" alt="NeoDesk OneDrive Dropdown and Background Updaters Submenu" width="100%"><br>
+      <sub><strong>Hideable Tray Overflow &amp; Updaters</strong> — Resource-capped Office, Adobe, OneDrive, Apple USB &amp; OS updaters</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 <a id="highlights"></a>

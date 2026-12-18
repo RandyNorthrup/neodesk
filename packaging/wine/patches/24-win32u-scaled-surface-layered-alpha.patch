@@ -1,0 +1,37 @@
+win32u: avoid BLACKONWHITE bitwise-AND corruption when scaling layered surfaces
+
+When a HiDPI WS_EX_LAYERED per-pixel-alpha window (alpha_mask=0xff000000, e.g.
+WPF / .NET 4.8 apps such as Magic: The Gathering Online) is flushed onto a
+lower-DPI monitor, scaled_surface_flush() skips STRETCH_HALFTONE because
+window_surface->alpha_mask is non-zero, leaving hdc_dst in Win32's default
+BLACKONWHITE (STRETCH_ANDSCANS) stretch mode. Shrinking under STRETCH_ANDSCANS
+bitwise-ANDs adjacent pixels together (p0 & p1), turning smooth gradients,
+bitmaps, and antialiased text into sparse power-of-two color corruption.
+
+1. Allow scaled_surface_average() to handle per-pixel-alpha (non-colorkey)
+   32-bpp surfaces: premultiplied ARGB32 (B, G, R, A) is linear under weighted
+   box averaging and the loop already accumulates all 4 bytes.
+2. In the NtGdiStretchBlt fallback (upscaling, color-keyed surfaces, or when
+   NEUTRON_SCALED_AVERAGE=0), set STRETCH_DELETESCANS (COLORONCOLOR) for
+   alpha_mask surfaces instead of leaving BLACKONWHITE.
+
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -200,7 +200,7 @@
+         on = !(e && *e == '0');
+     }
+     if (!on || from <= to || from >= to * (MAX_COLS - 1)) return FALSE;
+-    if (surface->header.alpha_mask || surface->header.color_key != CLR_INVALID) return FALSE;
++    if (surface->header.color_key != CLR_INVALID) return FALSE;
+     if (src_info->bmiHeader.biBitCount != 32 || src_info->bmiHeader.biHeight >= 0) return FALSE;
+     if (!(dst_bits = window_surface_get_color( surface->target_surface, dst_info ))) return FALSE;
+     if (dst_info->bmiHeader.biBitCount != 32 || dst_info->bmiHeader.biHeight >= 0) return FALSE;
+@@ -305,7 +305,7 @@
+         NtGdiSelectBitmap( hdc_dst, surface->target_surface->color_bitmap );
+ 
+         /* FIXME: implement HALFTONE with alpha for layered surfaces */
+-        if (!window_surface->alpha_mask) set_stretch_blt_mode( hdc_dst, STRETCH_HALFTONE );
++        set_stretch_blt_mode( hdc_dst, window_surface->alpha_mask ? STRETCH_DELETESCANS : STRETCH_HALFTONE );
+ 
+         NtGdiStretchBlt( hdc_dst, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top,
+                          hdc_src, src.left, src.top, src.right - src.left, src.bottom - src.top,

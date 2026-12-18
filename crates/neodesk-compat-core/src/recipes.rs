@@ -109,6 +109,56 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         native_alternative: Some("REAPER (official native edition)"),
     },
     AppRecipe {
+        id: "resolume-arena",
+        display_name: "Resolume Arena",
+        tier: SupportTier::Verified,
+        match_tokens: &["resolume", "arena_7", "arena 7", "avenue_7"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: true,
+        notes: "Automatically tuned for real-time OpenGL/Vulkan live video visuals, USB camera/capture input, MIDI controllers, and low-latency audio.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "samsung-smart-switch",
+        display_name: "Samsung Smart Switch",
+        tier: SupportTier::Verified,
+        match_tokens: &["smart switch", "smart.switch", "smartswitch"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured with native USB Android & iOS bridge access and direct real-folder backup integration.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "mtgo",
+        display_name: "Magic: The Gathering Online",
+        tier: SupportTier::Verified,
+        match_tokens: &["mtgo", "magic: the gathering online", "magic the gathering online", "daybreakgames"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dotnet48", "vcrun2022", "corefonts", "dxvk"],
+        dll_overrides: &[
+            ("mscoree", "native"),
+            ("ole32", "builtin"),
+            ("d3d9", "native,builtin"),
+            ("dxgi", "native,builtin"),
+        ],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Natively deploys and updates Magic: The Gathering Online via NeoDesk's built-in ClickOnce engine with full .NET 4.8 and hardware-accelerated WPF graphics.",
+        native_alternative: None,
+    },
+    AppRecipe {
         id: "davinci-resolve",
         display_name: "DaVinci Resolve",
         tier: SupportTier::Native,
@@ -996,7 +1046,13 @@ mod tests {
         assert!(elevate.realtime_audio);
         assert!(elevate.runtime_verbs.contains(&"dxvk"));
 
-        assert!(match_recipe("Smart.Switch.PC_Setup.exe").is_none(), "must not false-match 'itch' inside 'switch'");
+        assert_eq!(
+            match_recipe("Smart.Switch.PC_Setup.exe").expect("smart switch").id,
+            "samsung-smart-switch",
+            "must match samsung-smart-switch and never false-match 'itch' inside 'switch'"
+        );
+        assert_eq!(match_recipe("Resolume_Arena_7_21_3_Installer.exe").expect("resolume").id, "resolume-arena");
+        assert_eq!(match_recipe("MTGO.application").expect("mtgo").id, "mtgo");
         assert!(
             match_recipe("MidiView-Installer-1.2.0-Win.exe").is_none(),
             "must not false-match 'iview' inside 'MidiView'"

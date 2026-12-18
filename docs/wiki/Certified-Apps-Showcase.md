@@ -1,0 +1,227 @@
+# Certified Windows, Cloud & Pro Apps Showcase
+
+Every application below was installed and visually verified **bare-metal natively on NeoDesk OS** (`neodesk-comp` pure-Rust Wayland compositor at `2560×1600@2×` Retina HiDPI — **zero VMs, zero RDP, zero simulated drivers**), using NeoDesk's native compatibility stack (`wine-neodesk`, pure-Rust Click-to-Run & ClickOnce deployers, `neodesk-usbmux-bridge`, and real `$HOME` folder & hardware passthrough).
+
+---
+
+## Microsoft 365, Office & Native OneDrive Cloud Integration
+
+NeoDesk OS includes a pure-Rust Microsoft Click-to-Run engine (`.img`/`.exe` offline & online install + background auto-updates), native Entra ID / Microsoft Account OneAuth sign-in, 2× Retina DirectWrite typography, and built-in **Microsoft OneDrive** Known Folder backup (`Desktop`, `Documents`, `Pictures` + custom folders) integrated natively into File Explorer and the Top Bar.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/microsoft-365-word.png" alt="Microsoft 365 Word on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft 365 Word</strong> — Genuine OneAuth sign-in, crisp 2× Retina fonts &amp; native Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/microsoft-365-excel.png" alt="Microsoft 365 Excel on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft 365 Excel</strong> — Full workbook recalculation, ribbon &amp; cloud sync</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/microsoft-365-powerpoint.png" alt="Microsoft 365 PowerPoint on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft 365 PowerPoint</strong> — Hardware-accelerated slides &amp; clean borderless rendering</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/office-2019-word.png" alt="Microsoft Office 2019 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft Office Pro Plus 2019</strong> — Deployed directly from retail <code>.img</code> via NeoDesk's pure-Rust C2R engine</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/explorer-cloud-drives.png" alt="Unified Cloud Drives in NeoDesk File Explorer" width="100%"><br>
+      <sub><strong>Native File Explorer Cloud Drives</strong> — Built-in <code>OneDrive</code> &amp; <code>iCloud Drive</code> in Sidebar and Home → Drives</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/settings-onedrive.png" alt="NeoDesk Settings OneDrive Known Folder Backup" width="100%"><br>
+      <sub><strong>Settings → OneDrive Backup</strong> — Known Folders (Desktop, Documents, Pictures) &amp; selective folder backup</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Resident Background Apps, Hideable Tray Overflow & Updaters
+
+Always-running backup clients and background updaters (Microsoft OneDrive, Office C2R, Adobe Creative Cloud, Apple USB Bridge, OS updates) run under resource-capped systemd units and integrate into the Top Bar's frosted-glass **`▾` Hidden Background Apps** overflow popout and cascading **Background Services & Updaters** submenu.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/bar-tray-overflow.png" alt="NeoDesk Bar Collapsible Hidden Background Apps Popout" width="100%"><br>
+      <sub><strong>Collapsible <code>▾</code> Tray Overflow Popout</strong> — 1-click Hide/Show for any resident backup or background app</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/bar-onedrive-services.png" alt="NeoDesk OneDrive Dropdown and Background Updaters Submenu" width="100%"><br>
+      <sub><strong>OneDrive Dropdown &amp; Background Updaters</strong> — Live sync controls + Office, Adobe, Apple USB &amp; OS update actions</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Business, Accounting, Apple USB Hardware & Communications
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/apple-itunes.png" alt="Apple iTunes with Live USB iPhone on NeoDesk OS" width="100%"><br>
+      <sub><strong>Apple iTunes (64-bit)</strong> — Real physical USB iPhone detected live via NeoDesk's pure-Rust <code>neodesk-usbmux-bridge</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/apple-icloud.png" alt="Apple iCloud for Windows on NeoDesk OS" width="100%"><br>
+      <sub><strong>Apple iCloud for Windows</strong> — Direct real-folder integration into <code>~/iCloudDrive</code> &amp; <code>~/Pictures/iCloud Photos</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/quickbooks-desktop.png" alt="Intuit QuickBooks Desktop Pro on NeoDesk OS" width="100%"><br>
+      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code> + native Wayland &amp; <code>.qbw</code>/<code>.qbb</code> MIME association</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/quickbooks-installer.png" alt="Intuit QuickBooks Desktop Installer on NeoDesk OS" width="100%"><br>
+      <sub><strong>QuickBooks Desktop Installer</strong> — Clean native Wayland wizard without clipped owned windows</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/ost-teams.png" alt="Open Source Teams on NeoDesk OS" width="100%"><br>
+      <sub><strong>Open Source Teams</strong> — Enterprise Microsoft Teams with PipeWire &amp; Jabra UC headset hardware support</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/elevate.png" alt="Elevate UC Business Phone on NeoDesk OS" width="100%"><br>
+      <sub><strong>Elevate UC</strong> — Native business VoIP softphone &amp; real USB headset audio passthrough</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/mtgo.png" alt="Magic: The Gathering Online (MTGO) Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Magic: The Gathering Online (MTGO)</strong> — Pure-Rust ClickOnce engine (1,042 SHA-256 verified files), <code>.NET 4.8</code> WPF &amp; DXVK 2× Retina Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/settings-system-updates.png" alt="NeoDesk One-Click Unified System Updates" width="100%"><br>
+      <sub><strong>One-Click Unified OS &amp; App Updates</strong> — Cloudflare R2/Workers signed repo, Btrfs pre-update snapshots &amp; zero-CLI upgrades</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Full Adobe Creative Cloud Suite (22 / 22 Certified Bare-Metal Native)
+
+All 22 Creative Cloud desktop apps were installed from genuine Creative Cloud Desktop licensing using NeoDesk's 100% clean-room `mspatcha` PA19 engine, Mesa Rusticl Intel OpenCL 3.1, DXVK/VKD3D-Proton DX12, and Intel VPL hardware video decode/encode — running natively on 2× Retina Wayland.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-creative-cloud.png" alt="Adobe Creative Cloud Desktop on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Creative Cloud Desktop</strong> — Genuine sign-in, app installs &amp; background updates</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-photoshop.png" alt="Adobe Photoshop 2027 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Photoshop 2027</strong> — DX12 VKD3D-Proton canvas, GPU brush &amp; file export</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-illustrator.png" alt="Adobe Illustrator 2026 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Illustrator 2026</strong> — GPU vector canvas &amp; crisp 2× Retina UI</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-premiere-pro.png" alt="Adobe Premiere Pro 2027 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Premiere Pro 2027</strong> — Hardware H.264/HEVC playback, audio meters &amp; verified MP4 export</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-after-effects.png" alt="Adobe After Effects 2026 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe After Effects 2026</strong> — Timeline compositing &amp; GPU preview</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-acrobat.png" alt="Adobe Acrobat Pro on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Acrobat Pro</strong> — Clean-room PA19 install, PDF annotations &amp; on-disk save</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-lightroom.png" alt="Adobe Lightroom on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Lightroom</strong> — Direct2D color-managed cloud photo editing</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-lightroom-classic.png" alt="Adobe Lightroom Classic on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Lightroom Classic</strong> — Full local catalog &amp; Develop workflow</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-indesign.png" alt="Adobe InDesign on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe InDesign</strong> — Print &amp; digital page layout</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-incopy.png" alt="Adobe InCopy on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe InCopy</strong> — Editorial copy &amp; InDesign collaboration</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-audition.png" alt="Adobe Audition on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Audition</strong> — Multitrack PipeWire audio editing &amp; spectral display</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-media-encoder.png" alt="Adobe Media Encoder on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Media Encoder</strong> — Batch hardware-accelerated video encoding</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-animate.png" alt="Adobe Animate on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Animate</strong> — 2D vector animation &amp; stage timeline</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-character-animator.png" alt="Adobe Character Animator on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Character Animator</strong> — Live puppet rigging &amp; webcam/mic capture</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-bridge.png" alt="Adobe Bridge on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Bridge</strong> — Creative asset browsing &amp; metadata management</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-dreamweaver.png" alt="Adobe Dreamweaver on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Dreamweaver</strong> — Visual &amp; code web authoring</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-dimension.png" alt="Adobe Dimension on NeoDesk OS" width="100%"><br>
+      <sub><strong>Adobe Dimension</strong> — 3D product staging &amp; material rendering</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-painter.png" alt="Adobe Substance 3D Painter on NeoDesk OS" width="100%"><br>
+      <sub><strong>Substance 3D Painter</strong> — Real-time PBR 3D texture painting</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-designer.png" alt="Adobe Substance 3D Designer on NeoDesk OS" width="100%"><br>
+      <sub><strong>Substance 3D Designer</strong> — Node-based procedural material authoring</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-stager.png" alt="Adobe Substance 3D Stager on NeoDesk OS" width="100%"><br>
+      <sub><strong>Substance 3D Stager</strong> — 3D scene lighting &amp; composition</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-sampler.png" alt="Adobe Substance 3D Sampler on NeoDesk OS" width="100%"><br>
+      <sub><strong>Substance 3D Sampler</strong> — Photo-to-material capture &amp; filters</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-modeler.png" alt="Adobe Substance 3D Modeler on NeoDesk OS" width="100%"><br>
+      <sub><strong>Substance 3D Modeler</strong> — Signed-distance-field 3D sculpting</sub>
+    </td>
+  </tr>
+</table>

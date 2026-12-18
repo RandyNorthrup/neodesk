@@ -244,6 +244,8 @@ configure_services() {
 	configure_bluetooth
 	configure_neodesk_update_repo
 	sudo modprobe ntsync >/dev/null 2>&1 || true
+	sudo modprobe snd-seq >/dev/null 2>&1 || true
+	sudo udevadm control --reload-rules >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true

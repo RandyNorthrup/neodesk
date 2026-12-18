@@ -11,6 +11,7 @@
 
 pub mod android;
 pub mod barmenu;
+pub mod clickonce;
 pub mod hub;
 pub mod office_c2r;
 pub mod provision;
@@ -774,8 +775,13 @@ pub fn run_installer_and_register_with_progress(
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
     }
 
-    let handled_apple = usbmux::install_apple_bundle_if_applicable(&inspection.source_path, &pfx, &env, progress)?;
-    let status = if handled_apple {
+    let handled_clickonce = clickonce::install_clickonce_if_applicable(&inspection.source_path, &pfx, progress)?;
+    let handled_apple = if handled_clickonce.is_some() {
+        false
+    } else {
+        usbmux::install_apple_bundle_if_applicable(&inspection.source_path, &pfx, &env, progress)?
+    };
+    let status = if handled_clickonce.is_some() || handled_apple {
         None
     } else {
         let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
@@ -804,7 +810,16 @@ pub fn run_installer_and_register_with_progress(
     };
 
     progress("Finalizing installation & app shortcuts…");
-    let mut shortcuts = discover_installed_shortcuts(&pfx);
+    let mut shortcuts = if let Some(co) = handled_clickonce {
+        vec![neodesk_compat_core::prefix::DiscoveredShortcut {
+            name: co.name,
+            executable: co.executable,
+            args: co.args,
+            working_dir: Some(co.working_dir),
+        }]
+    } else {
+        discover_installed_shortcuts(&pfx)
+    };
     // Only wait for wineserver if no installed app was found yet (e.g. two-stage Inno Setup /
     // InstallShield bootstrappers that exit immediately after spawning their child setup wizard).
     // Skipping wineserver -w when shortcuts already exist avoids blocking on apps auto-launched at

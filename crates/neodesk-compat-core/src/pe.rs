@@ -177,6 +177,8 @@ pub enum InstallerFramework {
     SevenZipSfx,
     /// Windows Installer OLE2 `.msi` database.
     Msi,
+    /// Microsoft `ClickOnce` deployment manifest (`.application`, `.appref-ms`, or `setup.exe` bootstrapper).
+    ClickOnce,
     /// Setup/installer detected from metadata or filename conventions.
     GenericSetup,
 }

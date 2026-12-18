@@ -17,7 +17,9 @@ syslinux
 limine
 efibootmgr
 plymouth
+pipewire-alsa
 pipewire-jack
+alsa-utils
 rtkit
 chromium
 zram-generator
@@ -44,8 +46,11 @@ x265
 libdvdcss
 e2fsprogs
 f2fs-tools
+udftools
 ntfs-3g
 xfsprogs
+smartmontools
+pacman-contrib
 udisks2
 cups
 cups-browsed

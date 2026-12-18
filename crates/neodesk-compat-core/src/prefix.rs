@@ -442,13 +442,31 @@ pub fn build_launch_env_with_system(
     if !local_gecko {
         overrides.entry("mshtml".to_owned()).or_default();
     }
-    // Whenever DXVK's dxgi/d3d11 are active, keep d3d10core native,builtin too so Wine's builtin
-    // d3d10core never calls Wine-internal DXGID3D10CreateDevice on DXVK's dxgi.dll.
-    if overrides.contains_key("dxgi")
-        || overrides.contains_key("d3d11")
-        || manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk"))
-    {
+    // Native Microsoft .NET Framework 4.x (`clr.dll`) unloads and reloads `ole32.dll` during
+    // startup; use Wine's builtin `ole32.dll` rather than the Office COM activation forwarder
+    // unless a recipe explicitly requests otherwise.
+    let uses_native_dotnet = overrides.get("mscoree").is_some_and(|v| v.contains("native"))
+        || manifest.runtime_verbs.iter().any(|v| {
+            v.eq_ignore_ascii_case("dotnet48")
+                || v.eq_ignore_ascii_case("dotnet472")
+                || v.eq_ignore_ascii_case("dotnet462")
+        });
+    if uses_native_dotnet {
+        overrides.entry("ole32".to_owned()).or_insert_with(|| "builtin".to_owned());
+    }
+    // Whenever DXVK is enabled via runtime_verbs or explicit dxgi/d3d11 overrides, wire the full
+    // DXVK DLL set (`d3d9`, `d3d10core`, `d3d11`, `dxgi` = `native,builtin`) so WPF/Direct3D apps
+    // never silently fall back to WineD3D software rendering or mix Wine's builtin d3d10core with
+    // DXVK's dxgi.dll.
+    let uses_dxvk = manifest.enable_dxvk
+        && (overrides.contains_key("dxgi")
+            || overrides.contains_key("d3d11")
+            || manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")));
+    if uses_dxvk {
+        overrides.entry("d3d9".to_owned()).or_insert_with(|| "native,builtin".to_owned());
         overrides.entry("d3d10core".to_owned()).or_insert_with(|| "native,builtin".to_owned());
+        overrides.entry("d3d11".to_owned()).or_insert_with(|| "native,builtin".to_owned());
+        overrides.entry("dxgi".to_owned()).or_insert_with(|| "native,builtin".to_owned());
     }
     let override_spec: String =
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
@@ -709,6 +727,17 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"ShowCrashDialog\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n");
     out.push_str("\"Decorated\"=\"Y\"\r\n\"Managed\"=\"Y\"\r\n\r\n");
+    // Enable direct Linux hidraw / SDL passthrough for USB MIDI controllers, Stream Decks,
+    // headsets, flight sticks, racing wheels, and gamepads (`H56`/`H90`), plus glitch-free
+    // DirectSound buffering.
+    out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\winebus]\r\n");
+    out.push_str("\"Enable SDL\"=dword:00000001\r\n");
+    out.push_str("\"EnableHidraw\"=dword:00000001\r\n");
+    out.push_str("\"DisableHidraw\"=dword:00000000\r\n");
+    out.push_str("\"DisableInput\"=dword:00000000\r\n");
+    out.push_str("\"Map Controllers\"=dword:00000001\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DirectSound]\r\n");
+    out.push_str("\"HelBuflen\"=\"512\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n");
     out.push_str("\"FontSmoothing\"=\"2\"\r\n");
@@ -795,12 +824,6 @@ pub fn render_registry_patch_with_options(
              \"DllPath\"=\"C:\\\\windows\\\\system32\\\\neodesk_compat_shim.dll\"\r\n\r\n"
         );
     }
-    // Full USB HID / controller / MIDI hardware passthrough for Windows apps (Akai MPK Mini,
-    // Stream Decks, studio interfaces, joysticks, security keys, and mobile USB bridges).
-    out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\winebus]\r\n");
-    out.push_str("\"Enable SDL\"=dword:00000001\r\n");
-    out.push_str("\"DisableHidraw\"=dword:00000000\r\n");
-    out.push_str("\"Map Controllers\"=dword:00000001\r\n\r\n");
     if let Some(p) = palette {
         // Keep Win32 client interiors high-contrast light (matching Windows 11 Win32 dialogs) so
         // CommandLinks, Qt/MFC buttons, and installers that hardcode dark text never become
@@ -1170,6 +1193,18 @@ mod tests {
         let fallback_env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), false, true, true);
         assert_eq!(fallback_env.get("WINEFSYNC").map(String::as_str), Some("1"));
         assert!(!fallback_env.contains_key("WINE_NTSYNC"));
+
+        // Native .NET 4.8 apps automatically use Wine's builtin ole32.dll so clr.dll never
+        // overflows its stack unloading the Office COM activation forwarder.
+        let mut dotnet_manifest = sample_manifest("mtgo", "MTGO", "MTGO.exe", WindowsEngine::Wine11);
+        dotnet_manifest.runtime_verbs = vec!["dotnet48".to_owned(), "dxvk".to_owned()];
+        dotnet_manifest.dll_overrides.insert("mscoree".to_owned(), "native".to_owned());
+        let dotnet_env = build_launch_env_with_system(&dotnet_manifest, Path::new("/tmp/pfx-root"), true, true, true);
+        let overrides = dotnet_env.get("WINEDLLOVERRIDES").map_or("", String::as_str);
+        assert!(overrides.contains("mscoree=native"), "expected mscoree=native in {overrides}");
+        assert!(overrides.contains("ole32=builtin"), "expected ole32=builtin in {overrides}");
+        assert!(overrides.contains("d3d9=native,builtin"), "expected d3d9=native,builtin in {overrides}");
+        assert!(overrides.contains("dxgi=native,builtin"), "expected dxgi=native,builtin in {overrides}");
     }
 
     #[test]
