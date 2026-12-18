@@ -316,14 +316,24 @@ impl HomePage {
             names.push("drive-harddisk");
             let usage = drives::drive_usage(drive);
             let unmounted_fallback = if usage.is_none() {
-                drive.block_size_bytes.filter(|&b| b > 0).map(|bytes| {
-                    let cap = size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), crate::display::size_unit());
-                    let label = match drive.fstype.as_deref() {
-                        Some(fs) if !fs.is_empty() => format!("{cap} · {} (click to mount)", fs.to_ascii_uppercase()),
-                        _ => format!("{cap} (click to mount)"),
-                    };
-                    (0.0_f64, label, false)
-                })
+                drive
+                    .block_size_bytes
+                    .filter(|&b| b > 0)
+                    .map(|bytes| {
+                        let cap =
+                            size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), crate::display::size_unit());
+                        let label = match drive.fstype.as_deref() {
+                            Some(fs) if !fs.is_empty() => {
+                                format!("{cap} · {} (click to mount)", fs.to_ascii_uppercase())
+                            }
+                            _ => format!("{cap} (click to mount)"),
+                        };
+                        (0.0_f64, label, false)
+                    })
+                    .or_else(|| {
+                        (drive.kind == drives::DriveKind::Network && drive.root.is_none())
+                            .then(|| (0.0_f64, "Network drive · Click to reconnect".to_owned(), false))
+                    })
             } else {
                 None
             };

@@ -35,6 +35,8 @@ const ICON: i32 = 16;
 pub enum Entry {
     /// Home.
     Home,
+    /// Native Network neighborhood (`H87`).
+    Network,
     /// A pinned folder (its URI).
     Pinned(String),
     /// The Recycle Bin.
@@ -224,6 +226,7 @@ fn compact_row(icon: &gio::Icon, name: &str) -> gtk::ListBoxRow {
 fn open_entry(entry: Entry, host: &dyn Host, new_tab: bool) {
     match entry {
         Entry::Home => host.open(Place::Home, new_tab),
+        Entry::Network => host.open(Place::Network(None), new_tab),
         Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
         Entry::RecycleBin => host.open(Place::Folder(TRASH_URI.to_owned()), new_tab),
         Entry::Favorite(uri) => host.open_file(&uri),
@@ -414,7 +417,7 @@ impl Sidebar {
                 }
                 Entry::Favorite(uri) => uri,
                 Entry::Drive(index) => sidebar.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone()?,
-                Entry::Home | Entry::RecycleBin | Entry::Section(_) => return None,
+                Entry::Home | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return None,
             };
             Some((vec![gio::File::for_uri(&uri)], row.upcast()))
         };
@@ -469,7 +472,7 @@ impl Sidebar {
             Entry::Pinned(uri) => Some(uri),
             Entry::RecycleBin => Some(TRASH_URI.to_owned()),
             Entry::Drive(index) => self.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone(),
-            Entry::Home | Entry::Favorite(_) | Entry::Section(_) => None,
+            Entry::Home | Entry::Network | Entry::Favorite(_) | Entry::Section(_) => None,
         }
     }
 
@@ -705,6 +708,18 @@ impl Sidebar {
                 }
             }
         }
+        // Native Network neighborhood entry directly below Drives (matches Windows 11 File Explorer sidebar).
+        let network_icon = themed(&["network-workgroup", "folder-remote", "network-server"]);
+        if compact {
+            add(compact_row(&network_icon, strings::NETWORK), Some(Entry::Network));
+        } else {
+            let net_row =
+                row(&network_icon, strings::NETWORK, Some("Browse computers & shared folders on your LAN"), 0);
+            if above_open {
+                net_row.add_css_class("explorer-sidebar-gap");
+            }
+            add(net_row, Some(Entry::Network));
+        }
         self.entries.replace(entries);
         self.sections.replace(sections.into_iter().map(|s| (s.name, s.children)).collect());
         self.mark();
@@ -853,6 +868,7 @@ impl Sidebar {
     fn current_entry(&self) -> Option<Entry> {
         match self.place.borrow().as_ref() {
             Some(Place::Home) => Some(Entry::Home),
+            Some(Place::Network(_)) => Some(Entry::Network),
             Some(p) if p.is_trash() => Some(Entry::RecycleBin),
             Some(Place::Folder(uri)) => Some(Entry::Pinned(uri.clone())),
             Some(Place::Search { .. } | Place::Settings) | None => None,

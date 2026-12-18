@@ -1052,6 +1052,27 @@ window.explorer-properties-window button.text-button.suggested-action:active {
   background: var(--AccentButtonBackgroundPressed);
 }
 
+window.explorer-dialog headerbar {
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--TextFillColorPrimary);
+}
+
+window.explorer-dialog entry,
+window.explorer-dialog passwordentry {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  padding: 4px 10px;
+  min-height: 32px;
+}
+
+window.explorer-dialog entry:focus-within,
+window.explorer-dialog passwordentry:focus-within {
+  border-color: var(--AccentButtonBackground);
+}
+
 window.explorer checkbutton {
   min-height: var(--CheckBoxHeight);
   padding: 0;
@@ -1746,6 +1767,44 @@ window.explorer .explorer-status-badge > label:backdrop {
 .explorer-drive-name {
   font-size: var(--home-drive-name-size-scaled);
   font-weight: var(--home-drive-name-weight);
+}
+
+.explorer-net-header {
+  margin-top: 8px;
+  margin-bottom: 10px;
+}
+
+.explorer-net-btn {
+  min-height: 32px;
+  padding: 5px 14px;
+  border-radius: var(--home-card-radius);
+  background: var(--home-card-background);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.explorer-net-btn:hover {
+  background: var(--ButtonBackgroundPointerOver--winui-themeresources);
+}
+
+.explorer-net-btn:active {
+  background: var(--ButtonBackgroundPressed);
+}
+
+.explorer-net-primary {
+  min-height: 32px;
+  padding: 5px 14px;
+  border-radius: var(--home-card-radius);
+  background: var(--AccentButtonBackground);
+  color: var(--AccentButtonForeground);
+  font-weight: 600;
+}
+
+.explorer-net-primary:hover {
+  background: var(--AccentButtonBackgroundPointerOver);
+}
+
+.explorer-net-primary:active {
+  background: var(--AccentButtonBackgroundPressed);
 }
 
 .explorer-drive-space {

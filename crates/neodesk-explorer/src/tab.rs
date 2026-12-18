@@ -90,6 +90,8 @@ pub enum Event {
     Resize(bool),
     /// Items were dropped (OPS-16): what to do with them, and where.
     Drop(Dropped),
+    /// An unmounted `smb://` URI was navigated to directly — window should authenticate & mount via GVFS (`H87`).
+    MountSmb(String),
 }
 
 /// Items dropped on a folder, a program or the Recycle Bin.
@@ -158,6 +160,10 @@ pub struct Tab {
     services: Rc<Services>,
     /// Settings, once the tab has shown it.
     settings: RefCell<Option<Rc<crate::settings::SettingsPage>>>,
+    /// Native Network neighborhood page, once the tab has shown it (`H87`).
+    network: RefCell<Option<Rc<crate::network::NetworkPage>>>,
+    /// Owning window UI callback for the Network page.
+    network_host: RefCell<Option<Rc<dyn crate::network::NetworkHostUi>>>,
     events: RefCell<Option<EventHandler>>,
     /// Dragged items held over a folder open it after a while (`HoverToOpenTimespan`).
     hover: crate::dnd::Hover,
@@ -410,6 +416,8 @@ impl Tab {
             rerun: RefCell::default(),
             services: Rc::clone(services),
             settings: RefCell::default(),
+            network: RefCell::default(),
+            network_host: RefCell::default(),
             events: RefCell::default(),
             hover: crate::dnd::Hover::default(),
             over_item: Cell::new(false),
@@ -593,9 +601,21 @@ impl Tab {
         self.show(self.place(), Vec::new());
     }
 
+    /// Attach the owning window callback interface used by the native Network page.
+    pub fn set_network_host(&self, host_ui: Rc<dyn crate::network::NetworkHostUi>) {
+        if let Some(net) = self.network.borrow().as_ref() {
+            net.set_host(Rc::clone(&host_ui));
+        }
+        self.network_host.replace(Some(host_ui));
+    }
+
     /// Up (Alt+Up): the parent, selecting the folder it came from (VIEW-22).
     pub fn go_up(&self) {
         let here = self.place();
+        if matches!(here, Place::Network(Some(_))) {
+            self.navigate(Place::Network(None));
+            return;
+        }
         let Some(file) = here.file().or_else(|| match &here {
             Place::Search { root, .. } => Some(gio::File::for_uri(root)),
             _ => None,
@@ -615,8 +635,8 @@ impl Tab {
     #[must_use]
     pub fn can_go_up(&self) -> bool {
         match self.place() {
-            Place::Home | Place::Settings => false,
-            Place::Search { .. } => true,
+            Place::Home | Place::Network(None) | Place::Settings => false,
+            Place::Network(Some(_)) | Place::Search { .. } => true,
             Place::Folder(uri) => !Place::Folder(uri.clone()).is_trash() && gio::File::for_uri(&uri).parent().is_some(),
         }
     }
@@ -655,14 +675,25 @@ impl Tab {
                 self.emit(Event::Moved);
                 self.give_keys();
             }
+            Place::Network(host) => self.show_network(host.as_deref()),
             Place::Settings => self.show_settings(),
             Place::Folder(uri) => {
+                let file = gio::File::for_uri(uri);
+                if file.uri_scheme().is_some_and(|s| s.eq_ignore_ascii_case("smb"))
+                    && file.find_enclosing_mount(gio::Cancellable::NONE).is_err()
+                {
+                    self.complete.set(true);
+                    self.show_message("Connecting to network share…");
+                    self.emit(Event::Moved);
+                    self.emit(Event::MountSmb(uri.clone()));
+                    return;
+                }
                 self.take_folder_prefs(uri);
                 let kind = if place.is_trash() { Location::RecycleBin } else { Location::Folder };
                 self.use_columns(kind);
                 self.model.set(Vec::new());
                 self.page.set_visible_child_name("folder");
-                self.list(gio::File::for_uri(uri));
+                self.list(file);
             }
             Place::Search { root, query } => {
                 self.columns.set(default_columns(&self.services.options()));
@@ -1576,9 +1607,11 @@ impl Tab {
     pub fn title(&self) -> String {
         match self.place() {
             Place::Home => strings::HOME.to_owned(),
+            Place::Network(None) => strings::NETWORK.to_owned(),
+            Place::Network(Some(host)) => host,
             Place::Settings => strings::SETTINGS.to_owned(),
             Place::Search { query, .. } => strings::with_texts(strings::SEARCH_RESULTS_FOR, &[&query]),
-            place if place.is_trash() => strings::RECYCLE_BIN.to_owned(),
+            Place::Folder(uri) if Place::Folder(uri.clone()).is_trash() => strings::RECYCLE_BIN.to_owned(),
             Place::Folder(uri) => {
                 let file = gio::File::for_uri(&uri);
                 file.query_info("standard::display-name", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
@@ -2006,6 +2039,24 @@ impl Tab {
         self.emit(Event::Moved);
     }
 
+    /// Show the native Network neighborhood (`host == None`) or a computer's SMB shares (`H87`).
+    fn show_network(&self, host: Option<&str>) {
+        let made = self.network.borrow().clone();
+        let net = made.unwrap_or_else(|| {
+            let net = crate::network::NetworkPage::new(&self.services);
+            if let Some(ui) = self.network_host.borrow().clone() {
+                net.set_host(ui);
+            }
+            self.page.add_named(&net.widget, Some(NETWORK_PAGE));
+            self.network.replace(Some(Rc::clone(&net)));
+            net
+        });
+        net.show(host);
+        self.page.set_visible_child_name(NETWORK_PAGE);
+        self.complete.set(true);
+        self.emit(Event::Moved);
+    }
+
     /// What the Omnibar's search finds when Settings is shown: settings. Whether it was shown.
     pub fn settings_search(&self, query: &str) -> bool {
         if !matches!(self.place(), Place::Settings) {
@@ -2021,7 +2072,7 @@ impl Tab {
     /// settings; the columns are made again with the Details settings). The layout and order a tab has are its own,
     /// as in Files with per-folder preferences; a new tab takes the new defaults.
     pub fn options_changed(&self) {
-        if matches!(self.place(), Place::Home | Place::Settings) {
+        if matches!(self.place(), Place::Home | Place::Network(_) | Place::Settings) {
             return;
         }
         self.details.replace(None);
@@ -2042,6 +2093,8 @@ pub fn opens_with_one_click(mode: &str, touch: bool) -> bool {
 
 /// The name of the tab's Settings page in its stack.
 const SETTINGS_PAGE: &str = "settings";
+/// The name of the tab's Network neighborhood page in its stack.
+const NETWORK_PAGE: &str = "network";
 
 impl Drop for Tab {
     fn drop(&mut self) {

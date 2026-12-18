@@ -848,7 +848,171 @@ fn check_portals() -> DiagCheck {
     }
 }
 
-/// Run all 9 automatic OS health checks immediately.
+/// Result of inspecting installed multimedia codecs, hardware VA-API drivers, and `winegstreamer` (`H89`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodecReport {
+    /// True when the full audio/video/image/HW-decode codec suite is installed.
+    pub complete: bool,
+    /// Official Arch packages missing from the local codec stack (empty when `complete`).
+    pub missing_packages: Vec<&'static str>,
+    /// Detected VA-API hardware acceleration drivers (e.g. `Intel iHD`, `AMD RadeonSI`, `NVIDIA`).
+    pub hw_vaapi_drivers: Vec<String>,
+    /// Whether Wine's `winegstreamer` codec bridge is available for Windows app video/audio playback.
+    pub winegstreamer_ready: bool,
+    /// Concise human-readable status summary for Settings & troubleshooter.
+    pub summary: String,
+}
+
+/// Evaluate codec & hardware VA-API readiness from discovered filesystem paths (pure & unit-testable).
+#[must_use]
+pub fn evaluate_codecs(
+    ffmpeg_ok: bool,
+    gst_plugins: &[&str],
+    image_libs: &[&str],
+    libdvdcss_ok: bool,
+    vaapi_files: &[String],
+    winegstreamer_ok: bool,
+) -> CodecReport {
+    let mut missing: Vec<&'static str> = Vec::new();
+    if !ffmpeg_ok {
+        missing.push("ffmpeg");
+    }
+    let has_gst = |needle: &str| gst_plugins.contains(&needle);
+    if !has_gst("libgstplayback.so") {
+        missing.push("gst-plugins-base");
+    }
+    if !has_gst("libgstflac.so") && !has_gst("libgstlame.so") {
+        missing.push("gst-plugins-good");
+    }
+    if !has_gst("libgstfaad.so") && !has_gst("libgstaom.so") {
+        missing.push("gst-plugins-bad");
+    }
+    if !has_gst("libgstx264.so") && !has_gst("libgstasf.so") {
+        missing.push("gst-plugins-ugly");
+    }
+    if !has_gst("libgstlibav.so") {
+        missing.push("gst-libav");
+    }
+    if !has_gst("libgstva.so") {
+        missing.push("gst-plugin-va");
+    }
+    let has_lib = |needle: &str| image_libs.contains(&needle);
+    if !has_lib("libheif.so") {
+        missing.push("libheif");
+    }
+    if !has_lib("libavif.so") {
+        missing.push("libavif");
+    }
+    if !has_lib("libjxl.so") {
+        missing.push("libjxl");
+    }
+    if !libdvdcss_ok {
+        missing.push("libdvdcss");
+    }
+
+    let mut hw_vaapi_drivers = Vec::new();
+    for file in vaapi_files {
+        let label = match file.as_str() {
+            "iHD_drv_video.so" => Some("Intel iHD"),
+            "i965_drv_video.so" => Some("Intel i965"),
+            "radeonsi_drv_video.so" => Some("AMD RadeonSI"),
+            "nvidia_drv_video.so" => Some("NVIDIA NVDEC"),
+            _ => None,
+        };
+        if let Some(name) = label {
+            let owned = name.to_owned();
+            if !hw_vaapi_drivers.contains(&owned) {
+                hw_vaapi_drivers.push(owned);
+            }
+        }
+    }
+    if hw_vaapi_drivers.is_empty() && !vaapi_files.is_empty() {
+        hw_vaapi_drivers.push("Mesa VA-API".to_owned());
+    }
+    hw_vaapi_drivers.sort();
+
+    let complete = missing.is_empty();
+    let hw_text = if hw_vaapi_drivers.is_empty() {
+        "Software decode".to_owned()
+    } else {
+        format!("HW VA-API ({})", hw_vaapi_drivers.join(", "))
+    };
+    let wine_text = if winegstreamer_ok { " · Wine GStreamer active" } else { "" };
+    let summary = if complete {
+        format!("Ready: H.264, HEVC, AV1, AAC, FLAC, MP3, HEIF/AVIF/JXL, DVD · {hw_text}{wine_text}")
+    } else {
+        format!(
+            "Missing {} codec package(s): {} — click Fix to install automatically.",
+            missing.len(),
+            missing.join(", ")
+        )
+    };
+    CodecReport {
+        complete,
+        missing_packages: missing,
+        hw_vaapi_drivers,
+        winegstreamer_ready: winegstreamer_ok,
+        summary,
+    }
+}
+
+/// Inspect installed system multimedia codecs, `GStreamer` plugins, VA-API drivers, and `winegstreamer` (`H89`).
+#[must_use]
+pub fn inspect_codecs() -> CodecReport {
+    let ffmpeg_ok = Path::new("/usr/bin/ffmpeg").is_file();
+    let gst_dir = Path::new("/usr/lib/gstreamer-1.0");
+    let gst_candidates = [
+        "libgstplayback.so",
+        "libgstflac.so",
+        "libgstlame.so",
+        "libgstfaad.so",
+        "libgstaom.so",
+        "libgstx264.so",
+        "libgstasf.so",
+        "libgstlibav.so",
+        "libgstva.so",
+    ];
+    let gst_present: Vec<&str> = gst_candidates.into_iter().filter(|f| gst_dir.join(f).is_file()).collect();
+    let img_candidates = ["libheif.so", "libavif.so", "libjxl.so"];
+    let img_present: Vec<&str> =
+        img_candidates.into_iter().filter(|f| Path::new("/usr/lib").join(f).exists()).collect();
+    let libdvdcss_ok = Path::new("/usr/lib/libdvdcss.so").exists();
+
+    let mut vaapi_files = Vec::new();
+    if let Ok(entries) = fs::read_dir("/usr/lib/dri") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with("_drv_video.so") {
+                vaapi_files.push(name);
+            }
+        }
+    }
+    let winegstreamer_ok = Path::new("/usr/lib/wine/x86_64-unix/winegstreamer.so").is_file();
+    evaluate_codecs(ffmpeg_ok, &gst_present, &img_present, libdvdcss_ok, &vaapi_files, winegstreamer_ok)
+}
+
+fn check_codecs() -> DiagCheck {
+    let report = inspect_codecs();
+    if report.complete {
+        DiagCheck {
+            id: "codecs",
+            title: "Multimedia Codecs & HW Video",
+            severity: DiagSeverity::Ok,
+            summary: report.summary,
+            can_autofix: false,
+        }
+    } else {
+        DiagCheck {
+            id: "codecs",
+            title: "Multimedia Codecs & HW Video",
+            severity: DiagSeverity::Warning,
+            summary: report.summary,
+            can_autofix: true,
+        }
+    }
+}
+
+/// Run all 10 automatic OS health checks immediately.
 #[must_use]
 pub fn run_diagnostics() -> Vec<DiagCheck> {
     vec![
@@ -856,6 +1020,7 @@ pub fn run_diagnostics() -> Vec<DiagCheck> {
         check_network(),
         check_bluetooth(),
         check_displays(),
+        check_codecs(),
         check_printers(),
         check_storage(),
         check_packages(),
@@ -894,7 +1059,7 @@ pub fn autofix_check(id: &str, dirs: &XdgDirs) -> Result<String, String> {
             }
         }
         "storage" => run_disk_cleanup(dirs, true),
-        "network" | "bluetooth" | "printers" | "packages" => run_helper(&["os-autofix", id]),
+        "network" | "bluetooth" | "printers" | "packages" | "codecs" => run_helper(&["os-autofix", id]),
         "services" => {
             let _ = Command::new("/usr/bin/systemctl").args(["--user", "reset-failed"]).status();
             let sys_failed = failed_units(false);
@@ -908,7 +1073,7 @@ pub fn autofix_check(id: &str, dirs: &XdgDirs) -> Result<String, String> {
     }
 }
 
-/// 1-click **"Scan & Fix Automatically"** — diagnoses all 9 subsystems and heals every fixable issue in sequence.
+/// 1-click **"Scan & Fix Automatically"** — diagnoses all 10 subsystems and heals every fixable issue in sequence.
 ///
 /// # Errors
 /// Returns an error only if every attempted remediation failed.
@@ -916,7 +1081,7 @@ pub fn scan_and_autofix_all(dirs: &XdgDirs) -> Result<String, String> {
     let checks = run_diagnostics();
     let fixable: Vec<&DiagCheck> = checks.iter().filter(|c| c.severity != DiagSeverity::Ok && c.can_autofix).collect();
     if fixable.is_empty() {
-        return Ok("All 9 OS subsystems are healthy — no automatic repairs were needed.".to_owned());
+        return Ok("All 10 OS subsystems are healthy — no automatic repairs were needed.".to_owned());
     }
     let mut fixed = Vec::new();
     let mut errors = Vec::new();
@@ -1024,5 +1189,34 @@ mod tests {
         assert!(!thumbs.join("thumb.png").exists());
         // Protected fontconfig cache must remain untouched!
         assert!(fontconfig.join("keep.cache").exists());
+    }
+
+    #[test]
+    fn evaluates_complete_and_partial_multimedia_codec_suites() {
+        let full = evaluate_codecs(
+            true,
+            &["libgstplayback.so", "libgstflac.so", "libgstfaad.so", "libgstx264.so", "libgstlibav.so", "libgstva.so"],
+            &["libheif.so", "libavif.so", "libjxl.so"],
+            true,
+            &["iHD_drv_video.so".to_owned(), "radeonsi_drv_video.so".to_owned()],
+            true,
+        );
+        assert!(full.complete);
+        assert_eq!(full.missing_packages, [] as [&str; 0]);
+        assert_eq!(full.hw_vaapi_drivers, vec!["AMD RadeonSI", "Intel iHD"]);
+        assert!(full.summary.contains("HW VA-API (AMD RadeonSI, Intel iHD)"));
+        assert!(full.summary.contains("Wine GStreamer active"));
+
+        let partial = evaluate_codecs(
+            true,
+            &["libgstplayback.so", "libgstflac.so", "libgstfaad.so", "libgstlibav.so"],
+            &["libheif.so", "libavif.so", "libjxl.so"],
+            false,
+            &[],
+            false,
+        );
+        assert!(!partial.complete);
+        assert_eq!(partial.missing_packages, vec!["gst-plugins-ugly", "gst-plugin-va", "libdvdcss"]);
+        assert!(partial.summary.contains("gst-plugin-va"));
     }
 }

@@ -6,7 +6,7 @@
 //! - `disk-optimize <dev>` — detects `SSD`/`NVMe` (`fstrim`) vs HDD (`e4defrag` / `btrfs` / `xfs_fsr`) cleanly
 //! - `disk-check <dev>` — non-destructive read-only filesystem check across all supported filesystems
 //! - `disk-repair <dev>` — safe filesystem repair (scheduling boot-time check for `/` rather than unsafe live fsck)
-//! - `os-autofix <check>` — allow-listed self-healing (`network`, `bluetooth`, `printers`, `packages`, `services`)
+//! - `os-autofix <check>` — allow-listed self-healing (`network`, `bluetooth`, `printers`, `packages`, `services`, `codecs`)
 
 use std::fs;
 use std::io::Write;
@@ -345,7 +345,36 @@ pub(crate) fn disk_repair(device_raw: &str, _env: &mut Environment<'_>) -> Resul
     }
 }
 
-/// Strictly allow-listed automatic OS subsystem self-healing (`network`, `bluetooth`, `printers`, `packages`, `services`).
+fn detected_gpu_vaapi_packages() -> Vec<&'static str> {
+    let mut pkgs = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/bus/pci/devices") else {
+        return pkgs;
+    };
+    let mut has_intel = false;
+    let mut has_nvidia = false;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Ok(class) = fs::read_to_string(p.join("class")) else { continue };
+        if !class.trim().starts_with("0x03") {
+            continue;
+        }
+        let Ok(vendor) = fs::read_to_string(p.join("vendor")) else { continue };
+        match vendor.trim().to_ascii_lowercase().as_str() {
+            "0x8086" => has_intel = true,
+            "0x10de" => has_nvidia = true,
+            _ => {}
+        }
+    }
+    if has_intel {
+        pkgs.push("intel-media-driver");
+    }
+    if has_nvidia {
+        pkgs.push("libva-nvidia-driver");
+    }
+    pkgs
+}
+
+/// Strictly allow-listed automatic OS subsystem self-healing (`network`, `bluetooth`, `printers`, `packages`, `services`, `codecs`).
 pub(crate) fn os_autofix(check_id: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
     match check_id {
         "network" => {
@@ -395,6 +424,49 @@ pub(crate) fn os_autofix(check_id: &str, _env: &mut Environment<'_>) -> Result<(
         "services" => {
             let _ = run_capture("/usr/bin/systemctl", &["reset-failed"]);
             let _ = writeln!(std::io::stdout(), "Reset failed systemd service counters.");
+            Ok(())
+        }
+        "codecs" => {
+            // Install/sync the entire GStreamer family in lockstep (Arch pins exact versions across plugins),
+            // alongside FFmpeg, image codecs, DVD playback, and GPU-matched VA-API drivers.
+            let mut args = vec![
+                "-S",
+                "--noconfirm",
+                "gstreamer",
+                "gst-plugins-base",
+                "gst-plugins-base-libs",
+                "gst-plugins-good",
+                "gst-plugins-bad",
+                "gst-plugins-bad-libs",
+                "gst-plugins-ugly",
+                "gst-libav",
+                "gst-plugin-va",
+                "gst-plugin-pipewire",
+                "ffmpeg",
+                "libva-utils",
+                "libheif",
+                "libavif",
+                "libjxl",
+                "dav1d",
+                "x264",
+                "x265",
+                "libdvdcss",
+            ];
+            for drv in detected_gpu_vaapi_packages() {
+                args.push(drv);
+            }
+            let (rc, out) = run_capture("/usr/bin/pacman", &args)?;
+            if rc != 0 {
+                return Err(HelperError::Failed(if out.is_empty() {
+                    "pacman failed while verifying multimedia codecs".to_owned()
+                } else {
+                    out
+                }));
+            }
+            let _ = writeln!(
+                std::io::stdout(),
+                "Verified & installed complete multimedia codecs and hardware VA-API video acceleration."
+            );
             Ok(())
         }
         other => Err(HelperError::Refused(format!("unknown os-autofix target {other:?}"))),

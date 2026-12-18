@@ -176,6 +176,8 @@ configure_multilib_and_32bit() {
 	sudo pacman -S --noconfirm --needed \
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk \
 		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools cups udisks2 \
+		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
+		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
 		lib32-gnutls lib32-libpulse lib32-pipewire \
 		umu-launcher innoextract qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
 }

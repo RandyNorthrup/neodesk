@@ -103,6 +103,10 @@ window.notes-app button.danger-btn:hover { background: rgba(232, 115, 124, 0.25)
 
 .notes-search { margin: 10px 10px 6px 10px; background: rgba(255, 255, 255, 0.06); color: #f5e0dc;
                 border: 1px solid rgba(183, 110, 121, 0.28); border-radius: 9px; padding: 4px 8px; }
+.notes-search:focus-within, .new-folder-entry:focus-within {
+    outline-color: rgba(183, 110, 121, 0.45);
+    border-color: #d4949f;
+}
 .notes-toolbar { padding: 6px 14px; border-bottom: 1px solid rgba(183, 110, 121, 0.18);
                  background: rgba(28, 16, 20, 0.65); }
 .notes-timestamp { font-size: 9pt; color: rgba(224, 191, 184, 0.58); padding: 8px 0 2px 0; }
@@ -1021,7 +1025,8 @@ fn build_editor_pane() -> EditorParts {
     stack.add_named(&editor_body, Some("editor"));
     stack.add_named(&empty, Some("empty"));
 
-    let status = gtk::Label::builder().halign(gtk::Align::End).css_classes(["notes-status"]).build();
+    let status =
+        gtk::Label::builder().halign(gtk::Align::Fill).xalign(1.0).hexpand(true).css_classes(["notes-status"]).build();
     pane.append(&stack);
     pane.append(&status);
 

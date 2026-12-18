@@ -15,7 +15,7 @@ window {
 }
 
 .neodesk-glass {
-  background: linear-gradient(170deg, rgba(74, 62, 44, 0.88) 0%, rgba(44, 36, 25, 0.86) 50%, rgba(17, 14, 10, 0.88) 100%);
+  background: linear-gradient(170deg, rgba(74, 62, 44, 0.97) 0%, rgba(44, 36, 25, 0.97) 50%, rgba(17, 14, 10, 0.98) 100%);
   backdrop-filter: blur(22px);
   border: 1px solid rgba(236, 220, 195, 0.32);
   color: #ecdcc3;
@@ -24,7 +24,7 @@ window {
 .neodesk-glass .heading { color: #f8f1e6; font-weight: bold; }
 .neodesk-glass .accent-text { color: #e2caaa; }
 .neodesk-sheet { border-radius: 24px; }
-.neodesk-field { background: rgba(30, 25, 18, 0.85); color: #f8f1e6; }
+.neodesk-field { background: rgba(30, 25, 18, 0.94); color: #f8f1e6; }
 /* The keyboard focus ring, on the controls one tabs between only. On every widget (`*`) it also outlined
    containers, flickering around the whole sheet as GTK redrew the text caret, and a text field shows its focus
    with the caret anyway. */
@@ -38,37 +38,37 @@ window {
 .neodesk-glass list, .neodesk-glass listview, .neodesk-glass gridview, .neodesk-glass scrolledwindow,
 .neodesk-glass viewport { background: transparent; color: inherit; }
 .neodesk-glass row { background: transparent; }
-.neodesk-glass row:hover { background: rgba(236, 220, 195, 0.06); }
-.neodesk-glass row:selected { background: rgba(205, 171, 126, 0.28); color: #f8f1e6; }
+.neodesk-glass row:hover { background: rgba(236, 220, 195, 0.08); }
+.neodesk-glass row:selected { background: rgba(205, 171, 126, 0.3); color: #f8f1e6; }
 .neodesk-glass button {
-  background: rgba(236, 220, 195, 0.08); border: 1px solid rgba(236, 220, 195, 0.16);
+  background: rgba(236, 220, 195, 0.11); border: 1px solid rgba(236, 220, 195, 0.22);
   color: #ecdcc3; box-shadow: none; text-shadow: none;
 }
-.neodesk-glass button:hover { background: rgba(236, 220, 195, 0.14); }
-.neodesk-glass button:active, .neodesk-glass button:checked { background: rgba(205, 171, 126, 0.28); }
+.neodesk-glass button:hover { background: rgba(236, 220, 195, 0.18); }
+.neodesk-glass button:active, .neodesk-glass button:checked { background: rgba(205, 171, 126, 0.3); }
 .neodesk-glass button:disabled { opacity: 0.5; }
 .neodesk-glass entry, .neodesk-glass spinbutton {
-  background: rgba(30, 25, 18, 0.85); border: 1px solid rgba(236, 220, 195, 0.16);
+  background: rgba(30, 25, 18, 0.94); border: 1px solid rgba(236, 220, 195, 0.22);
   color: #f8f1e6; box-shadow: none;
 }
 .neodesk-glass entry image { color: #ecdcc3; }
 .neodesk-glass popover > contents, .neodesk-glass popover > arrow {
-  background: rgba(44, 36, 25, 0.97); border: 1px solid rgba(236, 220, 195, 0.32);
+  background: rgba(44, 36, 25, 0.99); border: 1px solid rgba(236, 220, 195, 0.32);
   color: #ecdcc3; box-shadow: none;
 }
 .neodesk-glass popover modelbutton:hover, .neodesk-glass popover row:hover {
-  background: rgba(236, 220, 195, 0.14);
+  background: rgba(236, 220, 195, 0.18);
 }
-.neodesk-glass switch { background: rgba(236, 220, 195, 0.16); border-color: transparent; }
+.neodesk-glass switch { background: rgba(236, 220, 195, 0.2); border-color: transparent; }
 .neodesk-glass switch slider { background: #f8f1e6; border-color: transparent; box-shadow: none; }
 .neodesk-glass scale trough, .neodesk-glass progressbar trough, .neodesk-glass levelbar trough {
-  background: rgba(236, 220, 195, 0.16); border-color: transparent;
+  background: rgba(236, 220, 195, 0.2); border-color: transparent;
 }
 .neodesk-glass levelbar block.empty { background: transparent; }
 .neodesk-glass scale slider {  /* GTK sizes the track from the knob: keep its border, only hide it */
   background: #f8f1e6; border-color: transparent; box-shadow: none;
 }
-.neodesk-glass separator { background: rgba(236, 220, 195, 0.16); }
+.neodesk-glass separator { background: rgba(236, 220, 195, 0.22); }
 
 /* GTK's built-in style hard-codes its blue for active controls; on NeoDesk's glass they take the theme accent. */
 .neodesk-glass switch:checked { background-color: #cdab7e; border-color: #cdab7e; }

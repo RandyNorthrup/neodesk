@@ -20,6 +20,7 @@ pub mod keep_awake;
 pub mod listeners;
 mod log;
 pub mod maintenance;
+pub mod network_shares;
 pub mod night_light;
 pub mod nm;
 pub mod notifications;

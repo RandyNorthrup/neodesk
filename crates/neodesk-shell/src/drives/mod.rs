@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 
 use gio::prelude::*;
 use neodesk_core::drives::{
-    MediaCategory, classify_removable_media, drive_letters_file, is_hidden_partition, resolve_drive_path,
-    sync_drive_links,
+    MediaCategory, classify_removable_media, drive_letters_file, is_hidden_partition, load_network_drives,
+    resolve_drive_path, smb_uris_match, sync_drive_links,
 };
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_services::notifications::{Action, IncomingNotification, Urgency};
@@ -104,6 +104,16 @@ impl Ledger {
             let _ = writeln!(out, "{letter}\t{id}\t{seen}");
         }
         let _ = paths::write_atomic(path, &out);
+    }
+
+    fn pin_letter(&mut self, letter: char, id: String) {
+        let up = letter.to_ascii_uppercase();
+        if !('D'..='Z').contains(&up) {
+            return;
+        }
+        let now = self.held.values().map(|(_, s)| *s).max().map_or(1, |s| s + 1);
+        self.held.retain(|l, (hid, _)| *l == SYSTEM_LETTER || hid != &id);
+        self.held.insert(up, (id, now));
     }
 
     fn assign(&mut self, present: &[(String, bool)]) -> Vec<Option<char>> {
@@ -185,7 +195,9 @@ impl DriveManager {
         let weak = Rc::downgrade(&manager.inner);
         glib::idle_add_local_once(move || {
             if let Some(inner) = weak.upgrade() {
-                Self { inner }.automount_all_volumes();
+                let mgr = Self { inner };
+                mgr.automount_all_volumes();
+                mgr.automount_network_drives();
             }
         });
         manager
@@ -235,6 +247,28 @@ impl DriveManager {
     pub fn automount_all_volumes(&self) {
         for volume in self.inner.monitor.volumes() {
             self.maybe_automount_volume(&volume);
+        }
+    }
+
+    /// Reconnect persistent mapped network drives (`~/.config/neodesk/network-drives.toml`) configured with
+    /// `auto_mount = true` using credentials stored securely in `libsecret` (`H88`).
+    pub fn automount_network_drives(&self) {
+        let mapped = load_network_drives(&self.inner.dirs);
+        for drive in mapped.into_iter().filter(|d| d.auto_mount) {
+            let weak = Rc::downgrade(&self.inner);
+            let uri = drive.uri.clone();
+            neodesk_services::network_shares::mount_smb_async(&drive.host, &drive.share, None, true, move |res| {
+                match res {
+                    Ok(_) => {
+                        if let Some(inner) = weak.upgrade() {
+                            Self { inner }.sync_drives();
+                        }
+                    }
+                    Err(err) => {
+                        glib::g_debug!("neodesk-shell", "deferred auto-mount for {uri}: {err}");
+                    }
+                }
+            });
         }
     }
 
@@ -407,6 +441,16 @@ impl DriveManager {
 
         let ledger_path = drive_letters_file(&self.inner.dirs);
         let mut ledger = Ledger::load(&ledger_path);
+        // Honor persistent user-mapped network drive letters (`network-drives.toml`, e.g. `Z:` -> `smb://host/share`).
+        let mapped_network = load_network_drives(&self.inner.dirs);
+        for cand in &mut candidates {
+            if let Some(uri) = cand.id.strip_prefix("uri:")
+                && let Some(mapped) = mapped_network.iter().find(|m| smb_uris_match(uri, &m.uri))
+            {
+                cand.label.clone_from(&mapped.label);
+                ledger.pin_letter(mapped.letter, cand.id.clone());
+            }
+        }
         let present_ids: Vec<(String, bool)> = candidates.iter().map(|c| (c.id.clone(), c.system)).collect();
         let assigned = ledger.assign(&present_ids);
         ledger.save(&ledger_path);

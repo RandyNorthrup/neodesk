@@ -11,7 +11,7 @@
 //!   glass sheet over a deep cool Slate radial-gradient backdrop rather than stretching fullscreen.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ use crate::disk::{
     build_resize_move_plan, describe_resize_move, format_bytes, low_battery_warning,
 };
 use crate::engine::{WorkerCommand, start_background_install, validate_account_plan};
-use crate::hardware::CURATED_BUNDLES;
+use crate::hardware::{CURATED_BUNDLES, detect_gpus_in, media_codec_summary};
 use crate::live::ExtraUser;
 use crate::showcase::{AUTO_ADVANCE_SECS, SHOWCASE_SLIDES, ShowcaseSlide, next_slide_index, prev_slide_index};
 
@@ -690,7 +690,7 @@ fn build_disk_screen(state: &Rc<InstallerState>) -> gtk::Box {
             .build(),
     );
 
-    if let Some(pct) = low_battery_warning(std::path::Path::new("/sys/class/power_supply")) {
+    if let Some(pct) = low_battery_warning(Path::new("/sys/class/power_supply")) {
         let warn = gtk::Label::builder()
             .label(format!("Battery is low ({pct}%). Plug in AC power before starting installation."))
             .halign(gtk::Align::Start)
@@ -1285,6 +1285,7 @@ fn build_optional_software_screen(state: &Rc<InstallerState>) -> gtk::Box {
             .build(),
     );
 
+    page.append(&build_codecs_included_card());
     page.append(&build_optional_software_card(state));
 
     let next_btn = gtk::Button::builder()
@@ -1357,6 +1358,33 @@ fn build_account_screen(state: &Rc<InstallerState>) -> gtk::Box {
 
     page.append(&build_account_card(state));
     page
+}
+
+fn build_codecs_included_card() -> gtk::Box {
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["inst-card"]).build();
+    let hdr = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    hdr.append(
+        &gtk::Label::builder().label("Codecs & Media Compatibility").halign(gtk::Align::Start).hexpand(true).build(),
+    );
+    hdr.append(
+        &gtk::Label::builder()
+            .label("Included Automatically")
+            .valign(gtk::Align::Center)
+            .css_classes(["inst-count-pill", "has-selection"])
+            .build(),
+    );
+    card.append(&hdr);
+    let gpus = detect_gpus_in(Path::new("/sys/bus/pci/devices"));
+    card.append(
+        &gtk::Label::builder()
+            .label(media_codec_summary(&gpus))
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["inst-sub"])
+            .build(),
+    );
+    card
 }
 
 fn build_optional_software_card(state: &Rc<InstallerState>) -> gtk::Box {

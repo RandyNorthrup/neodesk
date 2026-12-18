@@ -154,6 +154,18 @@ impl Letters {
         self.held.get(&letter.to_ascii_uppercase()).map(|held| &held.id)
     }
 
+    /// Explicitly pin `id` to `letter` (e.g. a user-mapped network drive `Z:` from `network-drives.toml`).
+    /// Never overwrites the system letter `C:`.
+    pub fn pin_letter(&mut self, letter: char, id: DriveId) {
+        let up = letter.to_ascii_uppercase();
+        if !LETTERS.contains(&up) {
+            return;
+        }
+        let now = self.held.values().map(|held| held.seen).max().map_or(1, |seen| seen + 1);
+        self.held.retain(|l, held| *l == SYSTEM_LETTER || held.id != id);
+        self.held.insert(up, Held { id, seen: now });
+    }
+
     /// Give every present drive its letter, remembering new ones; the letters, in the order of `present`.
     ///
     /// The system drive is C:. A drive that holds a letter keeps it. A new drive takes the first letter from D:

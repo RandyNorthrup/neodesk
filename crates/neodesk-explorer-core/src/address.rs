@@ -20,6 +20,8 @@ use crate::drives::{DriveInfo, drive_of};
 pub const TRASH_URI: &str = "trash:///";
 /// Files' name for the Home page (`Strings.Home`).
 pub const HOME_NAME: &str = "Home";
+/// Native Network neighborhood page name (`H87`).
+pub const NETWORK_NAME: &str = "Network";
 /// Settings' name in the address bar and its tab (Files' `Settings` path).
 pub const SETTINGS_NAME: &str = "Settings";
 /// Files' breadcrumb for search results (`Strings.SearchResultsFor`).
@@ -32,6 +34,8 @@ pub const RECYCLE_BIN_NAME: &str = "Recycle Bin";
 pub enum Place {
     /// The Home page (HOME).
     Home,
+    /// Native Network neighborhood (`None` = LAN devices, `Some(host)` = SMB shares on `host`, `H87`).
+    Network(Option<String>),
     /// Settings (SET-00: Files navigates a tab to its "Settings" path).
     Settings,
     /// A folder (any GIO location, the Recycle Bin included).
@@ -56,7 +60,7 @@ impl Place {
     #[must_use]
     pub fn file(&self) -> Option<gio::File> {
         match self {
-            Self::Home | Self::Settings | Self::Search { .. } => None,
+            Self::Home | Self::Network(_) | Self::Settings | Self::Search { .. } => None,
             Self::Folder(uri) => Some(gio::File::for_uri(uri)),
         }
     }
@@ -65,7 +69,7 @@ impl Place {
     #[must_use]
     pub fn uri(&self) -> String {
         match self {
-            Self::Home | Self::Settings => String::new(),
+            Self::Home | Self::Network(_) | Self::Settings => String::new(),
             Self::Folder(uri) | Self::Search { root: uri, .. } => uri.clone(),
         }
     }
@@ -87,7 +91,23 @@ pub struct Step {
 }
 
 fn last_name(file: &gio::File) -> String {
-    file.basename().map_or_else(|| file.uri().to_string(), |b| b.to_string_lossy().into_owned())
+    let base = file.basename().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default();
+    if !base.is_empty() && base != "/" {
+        return base;
+    }
+    if let Ok(info) = file.query_info("standard::display-name", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE) {
+        let disp = info.display_name();
+        if !disp.is_empty() && disp.as_str() != "/" {
+            return disp.to_string();
+        }
+    }
+    if let Ok(mount) = file.find_enclosing_mount(gio::Cancellable::NONE) {
+        let name = mount.name();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    file.parse_name().to_string()
 }
 
 /// The breadcrumb steps for `place`, outermost first.
@@ -95,6 +115,13 @@ fn last_name(file: &gio::File) -> String {
 pub fn steps(place: &Place, drives: &[DriveInfo]) -> Vec<Step> {
     let uri = match place {
         Place::Home => return vec![Step { name: HOME_NAME.to_owned(), place: Place::Home }],
+        Place::Network(None) => return vec![Step { name: NETWORK_NAME.to_owned(), place: Place::Network(None) }],
+        Place::Network(Some(host)) => {
+            return vec![
+                Step { name: NETWORK_NAME.to_owned(), place: Place::Network(None) },
+                Step { name: host.clone(), place: Place::Network(Some(host.clone())) },
+            ];
+        }
         Place::Settings => return vec![Step { name: SETTINGS_NAME.to_owned(), place: Place::Settings }],
         Place::Search { root, query } => {
             let mut found = steps(&Place::Folder(root.clone()), drives);
@@ -141,6 +168,8 @@ pub fn steps(place: &Place, drives: &[DriveInfo]) -> Vec<Step> {
 pub fn text(place: &Place, drives: &[DriveInfo]) -> String {
     match place {
         Place::Home => HOME_NAME.to_owned(),
+        Place::Network(None) => NETWORK_NAME.to_owned(),
+        Place::Network(Some(host)) => format!("\\\\{host}"),
         Place::Settings => SETTINGS_NAME.to_owned(),
         Place::Search { root, .. } => text(&Place::Folder(root.clone()), drives),
         Place::Folder(_) if place.is_trash() => RECYCLE_BIN_NAME.to_owned(),
@@ -166,6 +195,9 @@ pub fn resolve(typed: &str, current: &Place, drives: &[DriveInfo], home: &Path) 
     if typed.eq_ignore_ascii_case(HOME_NAME) {
         return Some(Place::Home);
     }
+    if typed.eq_ignore_ascii_case(NETWORK_NAME) || typed.eq_ignore_ascii_case("network:///") {
+        return Some(Place::Network(None));
+    }
     if typed.eq_ignore_ascii_case(RECYCLE_BIN_NAME) {
         return Some(Place::Folder(TRASH_URI.to_owned()));
     }
@@ -174,6 +206,9 @@ pub fn resolve(typed: &str, current: &Place, drives: &[DriveInfo], home: &Path) 
     match drive_letters::parse_windows_location(typed, mount_point) {
         Some(Typed::Path(path)) => return Some(Place::path(&path)),
         Some(Typed::Network { server, segments }) => {
+            if segments.is_empty() {
+                return Some(Place::Network(Some(server)));
+            }
             let escaped: Vec<String> = std::iter::once(server)
                 .chain(segments)
                 .map(|s| glib::uri_escape_string(s.as_str(), None::<&str>, false).to_string())

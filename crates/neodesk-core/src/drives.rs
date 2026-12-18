@@ -18,6 +18,9 @@ use crate::paths::XdgDirs;
 const RUNTIME_SUBDIR: [&str; 2] = ["neodesk", "drives"];
 /// Persistent drive-letter ledger shared with `neodesk-explorer-core`.
 const STATE_FILE: [&str; 3] = ["neodesk", "explorer", "drive-letters"];
+/// Persistent user-mapped network drives (`~/.config/neodesk/network-drives.toml`, non-secret metadata only;
+/// passwords live strictly in `libsecret`).
+const NETWORK_DRIVES_FILE: [&str; 2] = ["neodesk", "network-drives.toml"];
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 const BY_UUID: &str = "/dev/disk/by-uuid";
 
@@ -299,6 +302,199 @@ pub fn is_hidden_partition(
 /// File extensions NeoDesk File Explorer can natively mount as virtual drives via `UDisks2` loop devices.
 pub const MOUNTABLE_IMAGE_EXTENSIONS: &[&str] = &["iso", "img", "udf", "dmg", "raw", "vhd", "vhdx"];
 
+/// One persistent mapped network drive stored in `~/.config/neodesk/network-drives.toml` (`H88`).
+///
+/// Passwords are NEVER stored here — they live strictly in the login keyring (`libsecret`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MappedNetworkDrive {
+    /// Assigned Windows-style drive letter (`M`–`Z` preferred, or any free `D`–`Z`).
+    pub letter: char,
+    /// Canonical `smb://<host>/<share>` URI (no trailing slash).
+    pub uri: String,
+    /// Target hostname or IPv4/IPv6 address.
+    pub host: String,
+    /// SMB share name.
+    pub share: String,
+    /// Friendly display label shown in File Explorer (`shared on MINI-DT`).
+    pub label: String,
+    /// Optional non-secret username (associated password is stored in `libsecret`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Optional SMB workgroup / domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// Reconnect automatically on desktop login via `neodesk-shell` `DriveManager`.
+    #[serde(default = "default_auto_mount")]
+    pub auto_mount: bool,
+}
+
+const fn default_auto_mount() -> bool {
+    true
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct NetworkDrivesDoc {
+    #[serde(default)]
+    drive: Vec<MappedNetworkDrive>,
+}
+
+/// Path to the persistent mapped network drives file (`~/.config/neodesk/network-drives.toml`).
+#[must_use]
+pub fn network_drives_file(dirs: &XdgDirs) -> PathBuf {
+    NETWORK_DRIVES_FILE.iter().fold(dirs.config_home.clone(), |p, seg| p.join(seg))
+}
+
+/// Load mapped network drives from `path`, returning an empty list if absent or unreadable.
+#[must_use]
+pub fn load_network_drives_from(path: &Path) -> Vec<MappedNetworkDrive> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(doc) = toml::from_str::<NetworkDrivesDoc>(&text) else {
+        return Vec::new();
+    };
+    let mut list: Vec<MappedNetworkDrive> = doc
+        .drive
+        .into_iter()
+        .filter(|d| ('D'..='Z').contains(&d.letter.to_ascii_uppercase()) && !d.host.is_empty() && !d.share.is_empty())
+        .map(|mut d| {
+            d.letter = d.letter.to_ascii_uppercase();
+            if d.uri.is_empty() {
+                d.uri = normalize_smb_uri(&d.host, &d.share);
+            }
+            if d.label.is_empty() {
+                d.label = format!("{} on {}", d.share, d.host);
+            }
+            d
+        })
+        .collect();
+    list.sort_by_key(|d| d.letter);
+    list
+}
+
+/// Load persistent mapped network drives from `~/.config/neodesk/network-drives.toml`.
+#[must_use]
+pub fn load_network_drives(dirs: &XdgDirs) -> Vec<MappedNetworkDrive> {
+    load_network_drives_from(&network_drives_file(dirs))
+}
+
+/// Atomically persist mapped network drives to `path` with `0600` permissions.
+///
+/// # Errors
+/// Returns an I/O error if serialization or atomic write fails.
+pub fn save_network_drives_to(path: &Path, drives: &[MappedNetworkDrive]) -> io::Result<()> {
+    let mut sorted = drives.to_vec();
+    sorted.sort_by_key(|d| d.letter.to_ascii_uppercase());
+    let doc = NetworkDrivesDoc { drive: sorted };
+    let header = "# NeoDesk OS persistent mapped network drives (non-secret metadata; passwords live in libsecret).\n";
+    let body = toml::to_string_pretty(&doc).map_err(|e| io::Error::other(e.to_string()))?;
+    let content = format!("{header}{body}");
+    crate::paths::write_atomic(path, &content)?;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    Ok(())
+}
+
+/// Atomically persist mapped network drives to `~/.config/neodesk/network-drives.toml`.
+///
+/// # Errors
+/// Returns an I/O error if the file cannot be written.
+pub fn save_network_drives(dirs: &XdgDirs, drives: &[MappedNetworkDrive]) -> io::Result<()> {
+    save_network_drives_to(&network_drives_file(dirs), drives)
+}
+
+/// Insert or update a persistent mapped network drive (replacing any prior mapping with the same letter or SMB URI).
+///
+/// # Errors
+/// Returns an I/O error if saving fails.
+pub fn upsert_network_drive(dirs: &XdgDirs, mut entry: MappedNetworkDrive) -> io::Result<Vec<MappedNetworkDrive>> {
+    entry.letter = entry.letter.to_ascii_uppercase();
+    entry.uri = normalize_smb_uri(&entry.host, &entry.share);
+    if entry.label.trim().is_empty() {
+        entry.label = format!("{} on {}", entry.share, entry.host);
+    }
+    let mut list = load_network_drives(dirs);
+    list.retain(|d| d.letter != entry.letter && !smb_uris_match(&d.uri, &entry.uri));
+    list.push(entry);
+    save_network_drives(dirs, &list)?;
+    Ok(list)
+}
+
+/// Remove a persistent mapped network drive by drive letter (`'Z'`) or normalized SMB URI.
+///
+/// # Errors
+/// Returns an I/O error if saving fails.
+pub fn remove_network_drive(
+    dirs: &XdgDirs,
+    letter: Option<char>,
+    uri: Option<&str>,
+) -> io::Result<Vec<MappedNetworkDrive>> {
+    let mut list = load_network_drives(dirs);
+    list.retain(|d| {
+        let letter_hit = letter.is_some_and(|l| d.letter == l.to_ascii_uppercase());
+        let uri_hit = uri.is_some_and(|u| smb_uris_match(&d.uri, u));
+        !(letter_hit || uri_hit)
+    });
+    save_network_drives(dirs, &list)?;
+    Ok(list)
+}
+
+/// Canonical `smb://<host>/<share>` URI with GLib URI escaping on the share segment and no trailing slash.
+#[must_use]
+pub fn normalize_smb_uri(host: &str, share: &str) -> String {
+    let host_clean = host.trim().trim_matches('/').trim_matches('\\');
+    let share_clean = share.trim().trim_matches('/').trim_matches('\\');
+    let esc_share = glib::uri_escape_string(share_clean, None::<&str>, false);
+    format!("smb://{host_clean}/{esc_share}")
+}
+
+/// Parse a user-entered SMB target (`\\MINI-DT\shared`, `//10.10.11.127/shared`, `smb://host/share`, `\\MINI-DT`)
+/// into `(host, optional_share)`.
+#[must_use]
+pub fn parse_smb_target(raw: &str) -> Option<(String, Option<String>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let rest = if let Some(s) = trimmed.strip_prefix("smb://").or_else(|| trimmed.strip_prefix("SMB://")) {
+        // Strip optional `user@` or `domain;user@` prefix from URI authority.
+        let slash = s.find('/').unwrap_or(s.len());
+        let auth_part = &s[..slash];
+        let after = &s[slash..];
+        let host_only = auth_part.rsplit_once('@').map_or(auth_part, |(_, h)| h);
+        format!("{host_only}{after}")
+    } else if let Some(s) = trimmed.strip_prefix("\\\\").or_else(|| trimmed.strip_prefix("//")) {
+        s.to_owned()
+    } else {
+        trimmed.to_owned()
+    };
+    let mut parts = rest.split(['\\', '/']).filter(|s| !s.is_empty());
+    let host = parts.next()?.trim().to_owned();
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return None;
+    }
+    let share = parts
+        .next()
+        .map(|s| glib::uri_unescape_string(s, None::<&str>).map_or_else(|| s.to_owned(), |g| g.to_string()));
+    Some((host, share))
+}
+
+/// Whether two SMB URIs refer to the same `(host, share)` regardless of case, username prefix, or trailing `/`.
+#[must_use]
+pub fn smb_uris_match(a: &str, b: &str) -> bool {
+    let (Some((ha, Some(sa))), Some((hb, Some(sb)))) = (parse_smb_target(a), parse_smb_target(b)) else {
+        return a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'));
+    };
+    ha.eq_ignore_ascii_case(&hb) && sa.eq_ignore_ascii_case(&sb)
+}
+
+/// Pick the next free Windows-style network drive letter: prefers `Z:` down to `M:` (matching Windows 11),
+/// then falls back to `L:` down to `D:`.
+#[must_use]
+pub fn next_network_drive_letter(used: &BTreeSet<char>) -> Option<char> {
+    let upper: BTreeSet<char> = used.iter().map(char::to_ascii_uppercase).collect();
+    ('M'..='Z').rev().chain(('D'..='L').rev()).find(|l| !upper.contains(l))
+}
+
 /// File extensions NeoDesk can flash/clone directly onto a target disk or partition.
 pub const WRITABLE_IMAGE_EXTENSIONS: &[&str] = &["iso", "img", "raw", "udf", "dmg"];
 
@@ -436,12 +632,14 @@ fn mounted_uuids() -> BTreeMap<String, PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
     use super::{
-        MediaCategory, base_loop_device, classify_removable_media, is_hidden_partition, is_loop_device,
-        is_mountable_disk_image, is_writable_disk_image, resolve_drive_path_with_map, sync_drive_links_at,
+        MappedNetworkDrive, MediaCategory, base_loop_device, classify_removable_media, is_hidden_partition,
+        is_loop_device, is_mountable_disk_image, is_writable_disk_image, load_network_drives_from,
+        next_network_drive_letter, normalize_smb_uri, parse_smb_target, resolve_drive_path_with_map,
+        save_network_drives_to, smb_uris_match, sync_drive_links_at,
     };
 
     #[test]
@@ -575,5 +773,42 @@ mod tests {
         assert_eq!(base_loop_device(Path::new("/dev/loop0")), Some(PathBuf::from("/dev/loop0")));
         assert_eq!(base_loop_device(Path::new("/dev/loop14p2")), Some(PathBuf::from("/dev/loop14")));
         assert_eq!(base_loop_device(Path::new("/dev/nvme0n1p1")), None);
+    }
+
+    #[test]
+    fn parses_normalizes_and_persists_mapped_network_drives() {
+        assert_eq!(parse_smb_target(r"\\MINI-DT\shared"), Some(("MINI-DT".to_owned(), Some("shared".to_owned()))));
+        assert_eq!(
+            parse_smb_target("smb://randy@10.10.11.127/my%20share/"),
+            Some(("10.10.11.127".to_owned(), Some("my share".to_owned())))
+        );
+        assert_eq!(parse_smb_target(r"\\MINI-DT"), Some(("MINI-DT".to_owned(), None)));
+        assert!(smb_uris_match("smb://MINI-DT/shared/", "smb://user@mini-dt/SHARED"));
+        assert!(!smb_uris_match("smb://MINI-DT/shared", "smb://MINI-DT/other"));
+
+        let mut used = BTreeSet::from(['C', 'Z']);
+        assert_eq!(next_network_drive_letter(&used), Some('Y'));
+        used.extend('M'..='Y');
+        assert_eq!(next_network_drive_letter(&used), Some('L'));
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("network-drives.toml");
+        let entry = MappedNetworkDrive {
+            letter: 'z',
+            uri: normalize_smb_uri("10.10.11.127", "shared"),
+            host: "10.10.11.127".to_owned(),
+            share: "shared".to_owned(),
+            label: "shared on MINI-DT".to_owned(),
+            username: Some("randy".to_owned()),
+            domain: Some("WORKGROUP".to_owned()),
+            auto_mount: true,
+        };
+        save_network_drives_to(&path, &[entry]).expect("save");
+        let loaded = load_network_drives_from(&path);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].letter, 'Z');
+        assert_eq!(loaded[0].uri, "smb://10.10.11.127/shared");
+        assert_eq!(loaded[0].username.as_deref(), Some("randy"));
+        assert!(loaded[0].auto_mount);
     }
 }

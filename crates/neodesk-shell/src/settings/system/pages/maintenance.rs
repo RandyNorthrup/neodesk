@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use neodesk_core::paths::XdgDirs;
 use neodesk_services::backup::{self, BackupDestination, BackupRecord};
 use neodesk_services::maintenance::{
-    self, CleanupReport, DiagCheck, DiagSeverity, OptimizeStrategy, StorageVolume, format_bytes,
+    self, CleanupReport, CodecReport, DiagCheck, DiagSeverity, OptimizeStrategy, StorageVolume, format_bytes,
 };
 
 use crate::settings::controls::build::{action, info, rows};
@@ -17,8 +17,12 @@ use crate::settings::controls::{PageSpec, Res, Row, RowAction, Section, SettingE
 
 /// Backend trait for Storage & Diagnostics so tests can inject deterministic data without touching system disks.
 pub trait MaintenanceBackend {
-    /// Run all 9 automatic OS health checks.
+    /// Run all 10 automatic OS health checks.
     fn diagnostics(&self) -> Vec<DiagCheck>;
+    /// Inspect installed multimedia codecs, hardware VA-API acceleration, and `winegstreamer`.
+    fn codecs(&self) -> CodecReport {
+        maintenance::inspect_codecs()
+    }
     /// Heal a single diagnostic check by id.
     ///
     /// # Errors
@@ -398,6 +402,45 @@ impl MaintenancePage {
             .collect()
     }
 
+    fn backup_section(self: &Rc<Self>) -> Section {
+        let p_bak_dest = Rc::clone(self);
+        let p_bak_recs = Rc::clone(self);
+        Section::new(
+            "Personal file backup & restore",
+            vec![
+                rows(
+                    "Backup drives",
+                    get(move || Ok(p_bak_dest.backup_destination_rows())),
+                    "Connect an external USB drive or mount a network share to back up your Documents, Pictures, Videos, Music, Desktop & Downloads",
+                    "Uses fast deduplicated hardlink incremental snapshots — unchanged files take zero extra disk space",
+                ),
+                rows(
+                    "Saved backups",
+                    get(move || Ok(p_bak_recs.backup_record_rows())),
+                    "No saved backups found on currently connected drives",
+                    "Restore copies files safely into ~/Restored-Backup-<timestamp> without overwriting newer files",
+                ),
+            ],
+        )
+    }
+
+    fn codecs_section(self: &Rc<Self>) -> Section {
+        let b_codecs_info = Rc::clone(&self.backend);
+        let b_codecs_fix = Rc::clone(&self.backend);
+        Section::new(
+            "Codecs & media compatibility",
+            vec![
+                info("Installed codecs & hardware decode", get(move || Ok(b_codecs_info.codecs().summary))),
+                action(
+                    "Verify & Install All Codecs",
+                    get(move || b_codecs_fix.autofix_one("codecs").map(Some)),
+                    "Ensures H.264, HEVC, AV1, AAC, FLAC, MP3, HEIF/AVIF/JXL, DVD playback, VA-API GPU decode, and Wine GStreamer are installed",
+                    false,
+                ),
+            ],
+        )
+    }
+
     /// Build the [`PageSpec`] for Settings.
     #[must_use]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
@@ -412,27 +455,10 @@ impl MaintenancePage {
             let b_opt_all = Rc::clone(&page.backend);
             let p_opt_rows = Rc::clone(&page);
             let p_rep_rows = Rc::clone(&page);
-            let p_bak_dest = Rc::clone(&page);
-            let p_bak_recs = Rc::clone(&page);
 
             vec![
-                Section::new(
-                    "Personal file backup & restore",
-                    vec![
-                        rows(
-                            "Backup drives",
-                            get(move || Ok(p_bak_dest.backup_destination_rows())),
-                            "Connect an external USB drive or mount a network share to back up your Documents, Pictures, Videos, Music, Desktop & Downloads",
-                            "Uses fast deduplicated hardlink incremental snapshots — unchanged files take zero extra disk space",
-                        ),
-                        rows(
-                            "Saved backups",
-                            get(move || Ok(p_bak_recs.backup_record_rows())),
-                            "No saved backups found on currently connected drives",
-                            "Restore copies files safely into ~/Restored-Backup-<timestamp> without overwriting newer files",
-                        ),
-                    ],
-                ),
+                page.backup_section(),
+                page.codecs_section(),
                 Section::new(
                     "Automatic OS troubleshooter",
                     vec![
@@ -440,7 +466,7 @@ impl MaintenancePage {
                         action(
                             "Scan & Fix Automatically",
                             get(move || b_fix.autofix_all().map(Some)),
-                            "Automatically detects and repairs Audio, Network, Bluetooth, Printers, Packages, Services, and Portals",
+                            "Automatically detects and repairs Audio, Network, Bluetooth, Codecs, Printers, Packages, Services, and Portals",
                             false,
                         ),
                         rows("Subsystem checks", get(move || Ok(p_diag.diagnostic_rows())), "No checks available", ""),

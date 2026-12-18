@@ -72,11 +72,34 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
                 pkgs.extend(["vulkan-intel", "lib32-vulkan-intel", "intel-media-driver", "intel-compute-runtime"]);
             }
             GpuVendor::Nvidia => {
-                pkgs.extend(["nvidia-open-dkms", "nvidia-utils", "lib32-nvidia-utils", "nvidia-settings"]);
+                pkgs.extend([
+                    "nvidia-open-dkms",
+                    "nvidia-utils",
+                    "lib32-nvidia-utils",
+                    "nvidia-settings",
+                    "libva-nvidia-driver",
+                ]);
             }
         }
     }
     pkgs.into_iter().collect()
+}
+
+/// Human-readable description of the built-in hardware video acceleration stack for `vendors`.
+#[must_use]
+pub fn media_codec_summary(vendors: &[GpuVendor]) -> String {
+    let mut hw = Vec::new();
+    for v in vendors {
+        match v {
+            GpuVendor::Intel => hw.push("Intel VA-API (intel-media-driver)"),
+            GpuVendor::Amd => hw.push("AMD Radeon VA-API (Mesa)"),
+            GpuVendor::Nvidia => hw.push("NVIDIA NVDEC VA-API (libva-nvidia-driver)"),
+        }
+    }
+    let accel = if hw.is_empty() { "Universal Mesa VA-API".to_owned() } else { hw.join(" + ") };
+    format!(
+        "Pre-installed automatically: H.264, HEVC/H.265, AV1, AAC, FLAC, MP3, HEIF/AVIF/JPEG XL, DVD playback, Wine GStreamer, and {accel}."
+    )
 }
 
 /// One individually selectable optional application inside a curated category.

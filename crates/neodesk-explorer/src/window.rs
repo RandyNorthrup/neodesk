@@ -630,6 +630,8 @@ impl Window {
         let home = HomePage::new();
         home.rebuild(&self.services, &me);
         let tab = Tab::new(&self.services, home.widget.upcast_ref());
+        let net_host: Rc<dyn crate::network::NetworkHostUi> = Rc::<Self>::clone(&me);
+        tab.set_network_host(net_host);
         let button = TabButton::new(strings::HOME);
         let weak = Rc::downgrade(&me);
         tab.on_event(move |tab, event| {
@@ -753,6 +755,22 @@ impl Window {
             tab::Event::Rename(item, name) => self.rename(&item, &name),
             tab::Event::Resize(larger) => self.resize_layout(larger),
             tab::Event::Drop(dropped) => self.dropped(&dropped),
+            tab::Event::MountSmb(uri) => {
+                if let Some((host, Some(share))) = neodesk_core::drives::parse_smb_target(&uri) {
+                    let tab_weak = Rc::downgrade(tab);
+                    crate::network::connect_smb_and_open(
+                        self.window.upcast_ref(),
+                        &self.services,
+                        &host,
+                        &share,
+                        move |mounted_uri| {
+                            if let Some(tab) = tab_weak.upgrade() {
+                                tab.navigate(Place::Folder(mounted_uri));
+                            }
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -825,8 +843,8 @@ impl Window {
         self.enable("forward", forward);
         self.enable("up", tab.can_go_up());
         self.command.in_recycle_bin(place.is_trash());
-        // MainPageViewModel.ShowToolbar: no command toolbar on Home or Settings
-        self.command.widget.set_visible(!matches!(place, Place::Home | Place::Settings));
+        // MainPageViewModel.ShowToolbar: no command toolbar on Home, Network, or Settings
+        self.command.widget.set_visible(!matches!(place, Place::Home | Place::Network(_) | Place::Settings));
         // NavigationToolbarViewModel.OmnibarSearchModePlaceholder: Settings' search finds settings
         let searching =
             if matches!(place, Place::Settings) { strings::SEARCH_SETTINGS } else { strings::SEARCH_PLACEHOLDER };
@@ -856,7 +874,7 @@ impl Window {
             )
         });
         let place = tab.place();
-        let on_items = !matches!(place, Place::Home | Place::Settings);
+        let on_items = !matches!(place, Place::Home | Place::Network(_) | Place::Settings);
         let shown = self.services.options().show_status_bar; // SET-APP-10
         self.status.widget.set_visible(on_items && shown);
         let folders =
@@ -1043,6 +1061,7 @@ impl Window {
     fn place_icon(&self, place: &Place) -> gio::Icon {
         match place {
             Place::Home => gio::ThemedIcon::new(icons::HOME).upcast(),
+            Place::Network(_) => gio::ThemedIcon::from_names(&["network-workgroup", "folder-remote"]).upcast(),
             Place::Settings => gio::ThemedIcon::new(&icons::name("Settings")).upcast(),
             p if p.is_trash() => gio::ThemedIcon::new("user-trash").upcast(),
             Place::Folder(uri) | Place::Search { root: uri, .. } => {
@@ -2391,7 +2410,7 @@ impl Window {
                 return;
             }
             let root = match tab.place() {
-                Place::Settings => return,
+                Place::Settings | Place::Network(_) => return,
                 Place::Search { root, .. } => root,
                 Place::Folder(uri) => uri,
                 Place::Home => gio::File::for_path(&window.services.dirs.home).uri().to_string(),
@@ -3017,6 +3036,25 @@ impl sidebar::Host for Window {
             self.open(Place::Folder(root), new_tab);
             return;
         }
+        // Unmounted persistent mapped network drive (`network-drives.toml`): reconnect via GVFS + libsecret!
+        if drive.kind == DriveKind::Network
+            && let Some(uri) = drive.id.as_ref().and_then(|id| id.as_str().strip_prefix("uri:"))
+            && let Some((host, Some(share))) = neodesk_core::drives::parse_smb_target(uri)
+        {
+            let weak = self.me.borrow().clone();
+            crate::network::connect_smb_and_open(
+                self.window.upcast_ref(),
+                &self.services,
+                &host,
+                &share,
+                move |mounted| {
+                    if let Some(window) = weak.upgrade() {
+                        sidebar::Host::open(&*window, Place::Folder(mounted), new_tab);
+                    }
+                },
+            );
+            return;
+        }
         // DRV-02: a drive not mounted yet is mounted, then opened
         let monitor = gio::VolumeMonitor::get();
         let volume = monitor.volumes().into_iter().find(|v| v.name() == drive.label.as_str());
@@ -3077,6 +3115,10 @@ impl sidebar::Host for Window {
         }
         let shown = gio::Menu::new();
         shown.append_item(&submenu(strings::WIDGETS, &icons::layered("Settings.General.Widgets"), &widgets));
+        let net_sec = gio::Menu::new();
+        net_sec.append(Some(strings::MAP_NETWORK_DRIVE), Some("win.map-network-drive"));
+        shown.append_section(None, &net_sec);
+        self.ensure_entry_actions();
         popup(&shown, widget, Some((x, y)), Opening::Unrolled); // a MenuFlyout
     }
 
@@ -3143,6 +3185,9 @@ impl sidebar::Host for Window {
                     eject.set_attribute_value(menu::ICON, Some(&menu::NO_ICON.to_variant()));
                     open.append_item(&eject);
                 }
+                if drive.kind == DriveKind::Network {
+                    open.append_item(&target(strings::DISCONNECT_NETWORK_DRIVE, "win.entry-disconnect-network", &at));
+                }
                 menu.append_section(None, &open);
                 let tools = gio::Menu::new();
                 if let Some(root) = &drive.root {
@@ -3169,7 +3214,7 @@ impl sidebar::Host for Window {
                 rest.append_item(&target(strings::REMOVE_FROM_FAVORITES, "win.entry-unfavorite", uri));
                 menu.append_section(None, &rest);
             }
-            Entry::Home | Entry::RecycleBin | Entry::Section(_) => return,
+            Entry::Home | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return,
         }
         self.ensure_entry_actions();
         popup(&menu, widget, Some((x, y)), Opening::AtOnce); // FastContextFlyout
@@ -3184,10 +3229,18 @@ impl sidebar::Host for Window {
         };
         match entry {
             Entry::Home => return,
+            Entry::Network => {
+                menu.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.entry-open-network-tab"));
+                menu.append(Some(strings::MAP_NETWORK_DRIVE), Some("win.map-network-drive"));
+                menu.append(Some("Refresh Network"), Some("win.entry-refresh-network"));
+            }
             // SidebarViewModel: a section's header offers to hide it (ShowHideSection)
             Entry::Section(name) => {
                 let label = strings::with_texts(strings::HIDE_SECTION, &[name]);
                 menu.append_item(&target(&label, "win.entry-hide-section", name));
+                if *name == strings::DRIVES {
+                    menu.append(Some(strings::MAP_NETWORK_DRIVE), Some("win.map-network-drive"));
+                }
             }
             // SidebarViewModel.GetLocationItemMenuItems, with PinnedFoldersManager's and DriveItem's options
             Entry::Pinned(uri) => {
@@ -3227,6 +3280,13 @@ impl sidebar::Host for Window {
                 if (drive.kind == DriveKind::Removable || is_loop) && drive.can_eject {
                     menu.append_item(&target(strings::EJECT, "win.entry-eject", &index.to_string()));
                 }
+                if drive.kind == DriveKind::Network {
+                    menu.append_item(&target(
+                        strings::DISCONNECT_NETWORK_DRIVE,
+                        "win.entry-disconnect-network",
+                        &index.to_string(),
+                    ));
+                }
                 if drive.device.is_some() {
                     let imaging = gio::Menu::new();
                     imaging.append_item(&target("Create Drive Image…", "win.entry-create-image", &index.to_string()));
@@ -3246,6 +3306,16 @@ impl sidebar::Host for Window {
         }
         self.ensure_entry_actions();
         popup(&menu, widget, Some((x, y)), Opening::AtOnce); // FastContextFlyout
+    }
+}
+
+impl crate::network::NetworkHostUi for Window {
+    fn open_place(&self, place: Place, new_tab: bool) {
+        sidebar::Host::open(self, place, new_tab);
+    }
+
+    fn parent_window(&self) -> gtk::Window {
+        self.window.clone().upcast()
     }
 }
 
@@ -3340,6 +3410,32 @@ impl Window {
             }
         });
         self.add_with_text("entry-eject", |w, index| w.eject_drive_at(&index));
+        self.ensure_network_actions();
+    }
+
+    fn ensure_network_actions(&self) {
+        self.add_action("map-network-drive", |w| {
+            let weak = w.me.borrow().clone();
+            crate::network::show_map_network_drive_dialog(w.window.upcast_ref(), &w.services, None, move |uri| {
+                if let Some(window) = weak.upgrade() {
+                    sidebar::Host::open(&*window, Place::Folder(uri), false);
+                }
+            });
+        });
+        self.add_action("entry-open-network-tab", |w| w.add_tab(Place::Network(None), false));
+        self.add_action("entry-refresh-network", |w| {
+            if let Some(tab) = w.tab() {
+                tab.navigate(Place::Network(None));
+            }
+        });
+        self.add_with_text("entry-disconnect-network", |w, index| {
+            let Some(drive) = w.drive_at(&index) else { return };
+            let uri = drive
+                .root
+                .clone()
+                .or_else(|| drive.id.as_ref().and_then(|id| id.as_str().strip_prefix("uri:").map(str::to_owned)));
+            crate::network::disconnect_network_drive(&w.services, drive.letter, uri.as_deref(), || {});
+        });
     }
 
     fn eject_drive_at(self: &Rc<Self>, index: &str) {

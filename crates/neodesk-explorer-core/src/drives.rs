@@ -571,12 +571,13 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
         if is_loop && (icon_names.is_empty() || icon_names.iter().all(|n| n.contains("harddisk"))) {
             icon_names.insert(0, "media-optical".to_owned());
         }
+        let root_uri = root.uri().to_string();
         found.push(DriveInfo {
             id,
             letter: None,
             label: mount.name().to_string(),
             kind: if is_loop { DriveKind::Removable } else { kind_of(drive.as_ref(), Some(&root)) },
-            root: Some(root.uri().to_string()),
+            root: Some(root_uri),
             mount_point: path,
             can_eject: is_loop || mount.can_eject() || mount.can_unmount(),
             icon_names,
@@ -606,6 +607,39 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             fstype,
             block_size_bytes,
         });
+    }
+
+    // Integrate persistent user-mapped network drives from `~/.config/neodesk/network-drives.toml` (`H88`):
+    // - Pin their chosen drive letter (`M:`-`Z:`) and friendly label on live GVFS mounts.
+    // - Include currently unmounted mapped drives so clicking them reconnects seamlessly just like Windows 11.
+    let mapped_network = paths::resolve().map(|d| neodesk_core::drives::load_network_drives(&d)).unwrap_or_default();
+    for mapped in &mapped_network {
+        if let Some(existing) = found
+            .iter_mut()
+            .find(|d| d.root.as_deref().is_some_and(|u| neodesk_core::drives::smb_uris_match(u, &mapped.uri)))
+        {
+            existing.label.clone_from(&mapped.label);
+            existing.kind = DriveKind::Network;
+            existing.can_eject = true;
+            if let Some(ref id) = existing.id {
+                book.letters.pin_letter(mapped.letter, id.clone());
+            }
+        } else if let Some(id) = DriveId::location(&mapped.uri) {
+            book.letters.pin_letter(mapped.letter, id.clone());
+            found.push(DriveInfo {
+                id: Some(id),
+                letter: Some(mapped.letter),
+                label: mapped.label.clone(),
+                root: None,
+                mount_point: None,
+                kind: DriveKind::Network,
+                can_eject: true,
+                icon_names: vec!["folder-remote".to_owned(), "network-server".to_owned()],
+                device: None,
+                fstype: Some("smb".to_owned()),
+                block_size_bytes: None,
+            });
+        }
     }
     let present: Vec<Drive> =
         found.iter().enumerate().filter_map(|(i, d)| d.id.clone().map(|id| Drive { id, system: i == 0 })).collect();

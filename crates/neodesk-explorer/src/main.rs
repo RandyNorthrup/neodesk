@@ -31,6 +31,7 @@ mod menu;
 mod menu_popover;
 mod mica;
 mod model;
+mod network;
 mod overflow;
 mod portal;
 mod portal_extras;

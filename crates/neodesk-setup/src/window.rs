@@ -30,6 +30,27 @@ const STATUS_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 const CSS: &str = r"
 window.setup-app { background: radial-gradient(circle at 20% 15%, #2c1820 0%, #140c0f 75%); color: #f5e0dc; }
+window.setup-app headerbar {
+    background: linear-gradient(170deg, #2b1a1e 0%, #1a1013 100%);
+    color: #f5e0dc;
+    border-bottom: 1px solid rgba(183, 110, 121, 0.26);
+    box-shadow: none;
+    min-height: 44px;
+}
+window.setup-app headerbar button {
+    background: transparent;
+    color: #e0bfb8;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    box-shadow: none;
+}
+window.setup-app headerbar button:hover {
+    background: rgba(224, 191, 184, 0.14);
+}
+window.setup-app entry:focus-within {
+    outline-color: rgba(183, 110, 121, 0.48);
+    border-color: #d4949f;
+}
 .setup-card { background: rgba(28, 16, 20, 0.95); border: 1px solid rgba(183, 110, 121, 0.38);
               border-radius: 18px; padding: 26px 32px; margin: 22px; }
 .setup-step-tag { font-size: 9pt; font-weight: bold; letter-spacing: 0.08em; color: #d4949f; }
@@ -392,7 +413,7 @@ fn wire_setup_responsive(window: &gtk::ApplicationWindow, card: &gtk::Box) {
                 return;
             }
             let gutter = if w <= 560 { 10 } else { 24 };
-            let target_w = responsive::centered_clamp_width(w, 260, 720, gutter);
+            let target_w = responsive::centered_clamp_width(w, 260, 760, gutter);
             let mx = ((w - target_w) / 2).max(gutter);
             card_ref.set_margin_start(mx);
             card_ref.set_margin_end(mx);
@@ -465,7 +486,7 @@ fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
     flow.set_selection_mode(gtk::SelectionMode::None);
     flow.set_column_spacing(8);
     flow.set_row_spacing(8);
-    flow.set_max_children_per_line(4);
+    flow.set_max_children_per_line(5);
 
     let themes = theme_model::all_builtin().unwrap_or_default();
     let buttons: Rc<RefCell<Vec<(String, gtk::Button)>>> = Rc::new(RefCell::new(Vec::new()));

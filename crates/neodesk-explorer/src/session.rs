@@ -18,7 +18,7 @@ use std::thread::JoinHandle;
 use gtk::gio;
 use gtk::gio::prelude::FileExt;
 use neodesk_core::config::ExplorerConfig;
-use neodesk_explorer_core::address::{HOME_NAME, Place, SETTINGS_NAME};
+use neodesk_explorer_core::address::{HOME_NAME, NETWORK_NAME, Place, SETTINGS_NAME};
 
 /// The state file, below `$XDG_STATE_HOME`.
 const FILE: &str = "neodesk/explorer/session";
@@ -39,6 +39,8 @@ pub fn file(state_home: &Path) -> PathBuf {
 fn line_of(place: &Place) -> String {
     match place {
         Place::Home => HOME_NAME.to_owned(),
+        Place::Network(None) => NETWORK_NAME.to_owned(),
+        Place::Network(Some(host)) => format!("\\\\{host}"),
         Place::Settings => SETTINGS_NAME.to_owned(),
         Place::Folder(uri) | Place::Search { root: uri, .. } => uri.clone(),
     }
@@ -48,7 +50,9 @@ fn place_of(line: &str) -> Option<Place> {
     match line {
         "" => None,
         HOME_NAME => Some(Place::Home),
+        NETWORK_NAME => Some(Place::Network(None)),
         SETTINGS_NAME => Some(Place::Settings),
+        _ if line.starts_with("\\\\") => Some(Place::Network(Some(line.trim_start_matches('\\').to_owned()))),
         _ if line.starts_with('/') => Some(Place::path(Path::new(line))),
         uri => Some(Place::Folder(uri.to_owned())),
     }

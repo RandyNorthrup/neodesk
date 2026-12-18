@@ -339,7 +339,12 @@ impl ChooserWindow {
                 Event::Selection => this.on_selection(),
                 Event::Activated(item) => this.on_activated(&item),
                 Event::NewTab(place) => this.tab.navigate(place),
-                Event::Home | Event::Menu(..) | Event::Rename(..) | Event::Resize(_) | Event::Drop(_) => {}
+                Event::Home
+                | Event::Menu(..)
+                | Event::Rename(..)
+                | Event::Resize(_)
+                | Event::Drop(_)
+                | Event::MountSmb(_) => {}
             }
         });
 
