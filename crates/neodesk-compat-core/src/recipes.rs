@@ -248,16 +248,23 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
     AppRecipe {
         id: "microsoft-office",
         display_name: "Microsoft Office",
-        tier: SupportTier::Supported,
+        tier: SupportTier::Verified,
         match_tokens: &["microsoft office", "officesetup", "winword", "excel", "powerpnt", "o365"],
         engine: WindowsEngine::Wine11,
-        driver: GraphicsDriver::X11,
-        windows_version: "win10",
-        runtime_verbs: &["msxml6", "vcrun2022", "riched20", "corefonts", "gdiplus"],
-        dll_overrides: &[("msxml6", "native,builtin"), ("riched20", "native,builtin"), ("gdiplus", "native,builtin")],
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win11",
+        runtime_verbs: &["dxvk", "webview2", "msxml6", "vcrun2022", "riched20", "corefonts", "gdiplus"],
+        dll_overrides: &[
+            ("d3d10core", "native,builtin"),
+            ("d3d11", "native,builtin"),
+            ("dxgi", "native,builtin"),
+            ("msxml6", "native,builtin"),
+            ("riched20", "native,builtin"),
+            ("gdiplus", "native,builtin"),
+        ],
         umu_id: None,
         realtime_audio: false,
-        notes: "Automatically configured for Office 2016/2019/2021 desktop suites with full font and document support. Microsoft 365 Web and OnlyOffice are also ready out of the box.",
+        notes: "Automatically configured with NeoDesk's native Click-to-Run engine, Wayland 2x Retina rendering, DirectWrite/GDI typography, Edge WebView2 sign-in, and seamless automatic updates.",
         native_alternative: Some("OnlyOffice / LibreOffice / Microsoft 365 Web"),
     },
     AppRecipe {
@@ -936,7 +943,8 @@ mod tests {
         assert!(qb.runtime_verbs.contains(&"dotnet48"));
 
         let office = match_recipe("OfficeSetup.exe").expect("office recipe");
-        assert_eq!(office.tier, SupportTier::Supported);
+        assert_eq!(office.tier, SupportTier::Verified);
+        assert_eq!(office.driver, GraphicsDriver::Wayland);
 
         let ps = match_recipe("Photoshop_Set-up.exe").expect("photoshop recipe");
         assert_eq!(ps.tier, SupportTier::Verified);
