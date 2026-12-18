@@ -257,11 +257,19 @@ impl SetupWindow {
             self.error_lbl.set_label("Could not resolve XDG configuration directories");
             return;
         };
-        if !self.restore_only
-            && let Err(err) = apply_choices(&dirs, &self.choices.borrow())
-        {
-            self.error_lbl.set_label(&err);
-            return;
+        if !self.restore_only {
+            let choices = self.choices.borrow().clone();
+            if let Err(err) = apply_choices(&dirs, &choices) {
+                self.error_lbl.set_label(&err);
+                return;
+            }
+            let clock_fmt = if choices.clock_24h { "24h" } else { "12h" };
+            let _ = std::process::Command::new("gsettings")
+                .args(["set", "org.gnome.desktop.interface", "clock-format", clock_fmt])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
         }
         let Some(plan) = self.restore.build_plan() else {
             self.restore.cleanup_untransferred();

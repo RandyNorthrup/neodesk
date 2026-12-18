@@ -96,11 +96,14 @@ pub fn mark_complete(dirs: &XdgDirs) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether first-run setup has already completed for `dirs` (either explicit marker or an existing
-/// NeoDesk user configuration).
+/// Whether first-run setup has already completed for `dirs` (`$XDG_STATE_HOME/neodesk/setup-complete`).
+///
+/// Rely strictly on the explicit completion marker rather than the mere presence of `config.toml`,
+/// because `neodesk-comp` and `neodesk-shell` ensure a default `config.toml` on first login before
+/// `neodesk-setup --if-needed` starts.
 #[must_use]
 pub fn is_complete(dirs: &XdgDirs) -> bool {
-    dirs.state_dir().join(MARKER_FILE).is_file() || dirs.config_file().is_file()
+    dirs.state_dir().join(MARKER_FILE).is_file()
 }
 
 /// Discover available wallpaper images in `~/Pictures/Wallpapers` and `/usr/share/backgrounds`.
@@ -260,18 +263,18 @@ mod tests {
     }
 
     #[test]
-    fn mark_complete_and_existing_config_prevent_relaunch() {
+    fn default_config_alone_still_shows_first_run_until_marked_complete() {
         let dir = tempfile::tempdir().expect("tempdir");
         let dirs = test_dirs(dir.path());
-        assert!(!is_complete(&dirs), "fresh user without marker or config needs onboarding");
+        assert!(!is_complete(&dirs), "fresh user without marker needs onboarding");
+
+        // Compositor/shell auto-create config.toml on first login before neodesk-setup starts;
+        // that must NOT suppress the First-Run Setup Wizard.
+        fs::create_dir_all(dirs.config_file().parent().expect("parent")).expect("mkdir");
+        fs::write(dirs.config_file(), "[appearance]\ntheme = \"rose-gold\"\n").expect("write cfg");
+        assert!(!is_complete(&dirs), "auto-created config.toml alone must still launch first-run wizard");
 
         mark_complete(&dirs).expect("mark_complete");
         assert!(is_complete(&dirs), "explicit completion marker prevents relaunch");
-
-        let existing = tempfile::tempdir().expect("tempdir");
-        let existing_dirs = test_dirs(existing.path());
-        fs::create_dir_all(existing_dirs.config_file().parent().expect("parent")).expect("mkdir");
-        fs::write(existing_dirs.config_file(), "[appearance]\ntheme = \"rose-gold\"\n").expect("write cfg");
-        assert!(is_complete(&existing_dirs), "already-configured user does not re-enter first-run wizard");
     }
 }
