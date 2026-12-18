@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod backlight;
+pub mod backup;
 pub mod calendar;
 pub mod capture;
 pub mod clipboard;

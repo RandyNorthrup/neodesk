@@ -209,7 +209,7 @@ configure_silent_boot() {
 			sudo sed -i -E 's/^(HOOKS=\([^)]*\b(udev|systemd)\b)/\1 plymouth/' /etc/mkinitcpio.conf || true
 		fi
 		sudo install -Dm644 /usr/share/neodesk/os/plymouthd.conf /etc/plymouth/plymouthd.conf
-		sudo plymouth-set-default-theme -R neodesk-rose-gold >/dev/null 2>&1 || true
+		sudo plymouth-set-default-theme -R neodesk-slate >/dev/null 2>&1 || true
 	fi
 	if [ -f /etc/default/grub ] && command -v grub-mkconfig >/dev/null 2>&1; then
 		echo "==> Configuring silent zero-menu GRUB boot..."
@@ -245,10 +245,19 @@ configure_services() {
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+	if [ -f /etc/nsswitch.conf ] && ! grep -q 'mdns_minimal' /etc/nsswitch.conf; then
+		sudo sed -i -E 's/^(hosts:.*)\b(resolve|dns)\b/\1mdns_minimal [NOTFOUND=return] \2/' /etc/nsswitch.conf >/dev/null 2>&1 || true
+	fi
 	sudo systemctl enable --now \
 		NetworkManager.service \
 		firewalld.service \
 		bluetooth.service \
+		avahi-daemon.socket \
+		cups.socket \
+		cups-browsed.service \
+		pcscd.socket \
+		ModemManager.service \
+		bolt.service \
 		power-profiles-daemon.service \
 		seatd.service >/dev/null 2>&1 || true
 

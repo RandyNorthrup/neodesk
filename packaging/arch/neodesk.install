@@ -15,7 +15,12 @@ post_install() {
 			NetworkManager.service \
 			firewalld.service \
 			bluetooth.service \
+			avahi-daemon.socket \
 			cups.socket \
+			cups-browsed.service \
+			pcscd.socket \
+			ModemManager.service \
+			bolt.service \
 			power-profiles-daemon.service \
 			seatd.service >/dev/null 2>&1 || true
 		modprobe ntsync >/dev/null 2>&1 || true
@@ -38,6 +43,9 @@ post_install() {
 	fi
 	if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 		gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+	fi
+	if [ -f /etc/nsswitch.conf ] && ! grep -q 'mdns_minimal' /etc/nsswitch.conf; then
+		sed -i -E 's/^(hosts:.*)\b(resolve|dns)\b/\1mdns_minimal [NOTFOUND=return] \2/' /etc/nsswitch.conf >/dev/null 2>&1 || true
 	fi
 	if [ -f /etc/bluetooth/main.conf ]; then
 		sed -i \

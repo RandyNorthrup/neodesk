@@ -11,6 +11,8 @@ mod disk_ops;
 mod keyring_ops;
 mod maint_ops;
 mod migrate_ops;
+mod security_ops;
+mod snapshot_ops;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -147,6 +149,12 @@ struct Environment<'a> {
     fvdemount_bin: PathBuf,
     pacman_conf: PathBuf,
     neodesk_mirrorlist: PathBuf,
+    snapshots_dir: PathBuf,
+    limine_conf: PathBuf,
+    proc_mounts: PathBuf,
+    btrfs_bin: PathBuf,
+    resolved_dropin_dir: PathBuf,
+    nm_conf_dir: PathBuf,
     use_mock_stdin_exec: bool,
     run: &'a mut Runner<'a>,
 }
@@ -186,6 +194,12 @@ impl<'a> Environment<'a> {
             fvdemount_bin: PathBuf::from(migrate_ops::DEFAULT_FVDEMOUNT),
             pacman_conf: PathBuf::from("/etc/pacman.conf"),
             neodesk_mirrorlist: PathBuf::from("/etc/pacman.d/neodesk-mirrorlist"),
+            snapshots_dir: PathBuf::from("/.snapshots"),
+            limine_conf: PathBuf::from("/boot/limine/limine.conf"),
+            proc_mounts: PathBuf::from("/proc/self/mountinfo"),
+            btrfs_bin: PathBuf::from("/usr/bin/btrfs"),
+            resolved_dropin_dir: PathBuf::from("/etc/systemd/resolved.conf.d"),
+            nm_conf_dir: PathBuf::from("/etc/NetworkManager/conf.d"),
             use_mock_stdin_exec: false,
             run,
         }
@@ -1043,6 +1057,34 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_fit_window(package_name, width, height, env)?;
             Ok(EXIT_OK)
         }
+        ["snapshot-create", reason] => {
+            snapshot_ops::snapshot_create(reason, env)?;
+            Ok(EXIT_OK)
+        }
+        ["snapshot-delete", name] => {
+            snapshot_ops::snapshot_delete(name, env)?;
+            Ok(EXIT_OK)
+        }
+        ["snapshot-sync-limine"] => {
+            snapshot_ops::snapshot_sync_limine(env)?;
+            Ok(EXIT_OK)
+        }
+        ["firewall-enable"] => {
+            security_ops::firewall_enable(env)?;
+            Ok(EXIT_OK)
+        }
+        ["firewall-default-zone", zone] => {
+            security_ops::firewall_default_zone(zone, env)?;
+            Ok(EXIT_OK)
+        }
+        ["dns-mode", mode] => {
+            security_ops::dns_mode(mode, env)?;
+            Ok(EXIT_OK)
+        }
+        ["sshd-toggle", mode] => {
+            security_ops::sshd_toggle(mode, env)?;
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
 }
@@ -1172,9 +1214,33 @@ mod tests {
             fvdemount_bin: root.join("bin/fvdemount"),
             pacman_conf: root.join("etc/pacman.conf"),
             neodesk_mirrorlist: root.join("etc/pacman.d/neodesk-mirrorlist"),
+            snapshots_dir: root.join("snapshots"),
+            limine_conf: root.join("boot/limine/limine.conf"),
+            proc_mounts: root.join("proc/mountinfo"),
+            btrfs_bin: PathBuf::from("/usr/bin/btrfs"),
+            resolved_dropin_dir: root.join("etc/systemd/resolved.conf.d"),
+            nm_conf_dir: root.join("etc/NetworkManager/conf.d"),
             use_mock_stdin_exec: true,
             run,
         }
+    }
+
+    pub(crate) fn test_env_with_snapshots<'a>(
+        root: &Path,
+        mounts: &Path,
+        snaps: &Path,
+        limine: &Path,
+        run: &'a mut Runner<'a>,
+    ) -> Environment<'a> {
+        let mut env = test_env(root, run);
+        env.proc_mounts = mounts.to_path_buf();
+        env.snapshots_dir = snaps.to_path_buf();
+        env.limine_conf = limine.to_path_buf();
+        env
+    }
+
+    pub(crate) fn test_env_with_security<'a>(root: &Path, run: &'a mut Runner<'a>) -> Environment<'a> {
+        test_env(root, run)
     }
 
     #[test]

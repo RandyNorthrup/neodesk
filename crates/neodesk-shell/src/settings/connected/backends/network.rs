@@ -273,6 +273,17 @@ pub trait NetworkService {
     fn start_speed_test(&self, _on_update: Rc<dyn Fn(String)>) -> Res<String> {
         Err(SettingError::new("speed test is not available"))
     }
+    /// Current Wi-Fi Hotspot summary (`Some(ssid)` when broadcasting, `None` when off).
+    fn active_hotspot_name(&self) -> Option<String> {
+        None
+    }
+    /// Start or stop a shared Wi-Fi Hotspot with a secure passphrase.
+    ///
+    /// # Errors
+    /// No Wi-Fi adapter available or NetworkManager refused.
+    fn toggle_hotspot(&self) -> Res<String> {
+        Err(SettingError::new("Wi-Fi hotspot is not available"))
+    }
 }
 
 /// What a finished change tells the user.
@@ -1400,6 +1411,54 @@ impl NetworkService for Network {
             }
         });
         Ok("Running Internet speed test…".to_owned())
+    }
+
+    fn active_hotspot_name(&self) -> Option<String> {
+        let active = self.nm.active_hotspot()?;
+        let ssid = self
+            .nm
+            .connection(&active.connection)
+            .and_then(|p| p.wireless_ssid())
+            .map_or_else(|| active.id.clone(), |s| nm::ssid_to_utf8(&s));
+        Some(ssid)
+    }
+
+    fn toggle_hotspot(&self) -> Res<String> {
+        if let Some(active) = self.nm.active_hotspot() {
+            let nm_client = Rc::clone(&self.nm);
+            let on_done = Rc::clone(&self.on_done);
+            let path = active.path;
+            dbus::spawn(async move {
+                match nm_client.deactivate(&path).await {
+                    Ok(()) => on_done("Wi-Fi Hotspot stopped"),
+                    Err(err) => on_done(&format!("Could not stop Wi-Fi Hotspot: {}", err.message)),
+                }
+            });
+            return Ok("Stopping Wi-Fi Hotspot…".to_owned());
+        }
+        let Some(dev) = self.nm.preferred_wifi_adapter("") else {
+            return Err(SettingError::new("no Wi-Fi adapter found for hotspot"));
+        };
+        let host = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "NeoDesk".to_owned());
+        let ssid: String = format!("NeoDesk-{host}").chars().take(32).collect();
+        let password = nm::default_hotspot_passphrase();
+        let nm_client = Rc::clone(&self.nm);
+        let on_done = Rc::clone(&self.on_done);
+        let ssid_move = ssid.clone();
+        let pw_move = password.clone();
+        dbus::spawn(async move {
+            match nm_client.start_hotspot(&ssid_move, &pw_move, &dev.path, Some(&dev.interface)).await {
+                Ok(_) => on_done(&format!(
+                    "Wi-Fi Hotspot '{ssid_move}' active (password: {pw_move} — open the bar Wi-Fi menu for a scannable QR code)"
+                )),
+                Err(err) => on_done(&format!("Could not start Wi-Fi Hotspot: {}", err.message)),
+            }
+        });
+        Ok(format!("Starting Wi-Fi Hotspot '{ssid}' (password: {password})…"))
     }
 }
 

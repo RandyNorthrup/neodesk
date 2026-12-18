@@ -67,6 +67,8 @@ pub struct SmartHealth {
 /// Which snapshot subsystem reported a [`SnapshotInfo`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotSource {
+    /// NeoDesk automatic/manual Btrfs snapshot managed under `/.snapshots`.
+    NeoDesk,
     /// `snapper` managed snapshot.
     Snapper,
     /// Raw `btrfs subvolume list -s` read-only snapshot.
@@ -325,19 +327,96 @@ pub fn read_smart_health(device: &str) -> Result<SmartHealth, String> {
     parse_smartctl_json(device, &stdout)
 }
 
-/// List snapshots on demand via `snapper` if installed, otherwise `btrfs subvolume list -s /`.
+/// Parse `/proc/self/mountinfo` text to identify the filesystem mounted at `/`.
+#[must_use]
+pub fn parse_root_fstype(mountinfo: &str) -> Option<String> {
+    for line in mountinfo.lines() {
+        let Some((before, after)) = line.split_once(" - ") else { continue };
+        let bcols: Vec<&str> = before.split(' ').collect();
+        if bcols.get(4).copied() == Some("/") {
+            let fstype = after.split(' ').next().unwrap_or_default().trim();
+            if !fstype.is_empty() {
+                return Some(fstype.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Detect the active root (`/`) filesystem type (e.g. `"btrfs"`, `"ext4"`).
+#[must_use]
+pub fn root_filesystem_type() -> Option<String> {
+    std::fs::read_to_string("/proc/self/mountinfo").ok().and_then(|s| parse_root_fstype(&s))
+}
+
+/// Parse a `neodesk-YYYYMMDD-HHMMSS-<reason>` directory name into a [`SnapshotInfo`].
+#[must_use]
+pub fn parse_neodesk_snapshot_name(name: &str) -> Option<SnapshotInfo> {
+    let rest = name.strip_prefix("neodesk-")?;
+    let bytes = rest.as_bytes();
+    if bytes.len() < 17 || bytes[8] != b'-' || bytes[15] != b'-' {
+        return None;
+    }
+    if !bytes[0..8].iter().all(u8::is_ascii_digit) || !bytes[9..15].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let reason = &rest[16..];
+    if reason.is_empty() {
+        return None;
+    }
+    let timestamp =
+        format!("{}-{}-{} {}:{}:{}", &rest[0..4], &rest[4..6], &rest[6..8], &rest[9..11], &rest[11..13], &rest[13..15]);
+    let description = match reason {
+        "pre-update" => "Automatic snapshot before system update".to_owned(),
+        "manual" => "Manual recovery snapshot".to_owned(),
+        other => format!("Recovery snapshot ({other})"),
+    };
+    Some(SnapshotInfo {
+        id: name.to_owned(),
+        source: SnapshotSource::NeoDesk,
+        timestamp: Some(timestamp),
+        description,
+        target: format!("@snapshots/{name}"),
+    })
+}
+
+/// List NeoDesk Btrfs snapshots from `dir` (default `/.snapshots`) without requiring root privileges.
+#[must_use]
+pub fn list_neodesk_snapshots_in(dir: &Path) -> Vec<SnapshotInfo> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut snaps: Vec<SnapshotInfo> = entries
+        .flatten()
+        .filter_map(|e| {
+            let ft = e.file_type().ok()?;
+            if !ft.is_dir() || ft.is_symlink() {
+                return None;
+            }
+            let name = e.file_name().to_str()?.to_owned();
+            parse_neodesk_snapshot_name(&name)
+        })
+        .collect();
+    snaps.sort_by(|a, b| b.id.cmp(&a.id));
+    snaps
+}
+
+/// List snapshots on demand via `/.snapshots` (NeoDesk native), `snapper`, or `btrfs subvolume list -s /`.
 ///
 /// # Errors
-/// Neither tool is available or the available tool returned an error.
+/// Neither NeoDesk snapshots nor external snapshot tooling could be read.
 pub fn list_snapshots() -> Result<Vec<SnapshotInfo>, String> {
-    if Path::new(SNAPPER).is_file() {
-        let out = Command::new(SNAPPER)
-            .args(["--jsonout", "list"])
-            .output()
-            .map_err(|err| format!("could not run snapper: {err}"))?;
-        if out.status.success() {
-            return parse_snapper_json(&String::from_utf8_lossy(&out.stdout));
-        }
+    let mut found = list_neodesk_snapshots_in(Path::new("/.snapshots"));
+    if Path::new(SNAPPER).is_file()
+        && let Ok(out) = Command::new(SNAPPER).args(["--jsonout", "list"]).output()
+        && out.status.success()
+        && let Ok(snapper_list) = parse_snapper_json(&String::from_utf8_lossy(&out.stdout))
+    {
+        found.extend(snapper_list);
+        return Ok(found);
+    }
+    if !found.is_empty() {
+        return Ok(found);
     }
     if Path::new(BTRFS).is_file() {
         let out = Command::new(BTRFS)
@@ -347,10 +426,13 @@ pub fn list_snapshots() -> Result<Vec<SnapshotInfo>, String> {
         if out.status.success() {
             return Ok(parse_btrfs_snapshots(&String::from_utf8_lossy(&out.stdout)));
         }
+        if root_filesystem_type().as_deref() == Some("btrfs") {
+            return Ok(Vec::new());
+        }
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if msg.is_empty() { "btrfs subvolume list failed".to_owned() } else { msg });
     }
-    Err("no snapshot manager (snapper or btrfs) available".to_owned())
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -466,5 +548,11 @@ mod tests {
         assert_eq!(btrfs_list[0].source, SnapshotSource::Btrfs);
         assert_eq!(btrfs_list[0].timestamp.as_deref(), Some("2026-12-06 11:20:00"));
         assert_eq!(btrfs_list[0].target, "@snapshots/42/snapshot");
+
+        let neo = parse_neodesk_snapshot_name("neodesk-20261218-034512-pre-update").expect("neodesk snap");
+        assert_eq!(neo.source, SnapshotSource::NeoDesk);
+        assert_eq!(neo.timestamp.as_deref(), Some("2026-12-18 03:45:12"));
+        assert!(neo.description.contains("before system update"));
+        assert_eq!(parse_root_fstype("29 1 0:26 /@ / rw - btrfs /dev/nvme0n1p2 rw\n").as_deref(), Some("btrfs"));
     }
 }

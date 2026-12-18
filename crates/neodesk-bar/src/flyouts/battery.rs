@@ -246,7 +246,21 @@ pub fn build(source: &Rc<Power>, awake: &Rc<KeepAwake>) -> Vec<Section> {
         .key("lid"),
     );
     let display = night_light_section(night_light_path().as_deref());
-    vec![modes, keep, display]
+    let mut sections = vec![modes, keep, display];
+    let peripherals = source.peripherals.borrow();
+    if !peripherals.is_empty() {
+        let mut dev_sec = Section::new("CONNECTED DEVICES", None);
+        for dev in peripherals.iter() {
+            let status =
+                if dev.charging { format!("{}% · Charging", dev.percentage) } else { format!("{}%", dev.percentage) };
+            dev_sec.items.push(
+                Item::new(cells(&[("name", &dev.name), ("detail", dev.kind), ("status", &status)]), None)
+                    .key(&format!("periph-{}", dev.path)),
+            );
+        }
+        sections.push(dev_sec);
+    }
+    sections
 }
 
 fn night_light_path() -> Option<PathBuf> {

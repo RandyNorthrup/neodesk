@@ -558,6 +558,161 @@ pub fn describe(device: &Device) -> (String, String, String) {
     ((if sink { "Output" } else { "Input" }).to_owned(), or(&device.description, name), String::new())
 }
 
+/// One selectable Bluetooth audio codec / profile reported by PipeWire (`pactl list cards`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BluetoothCodecOption {
+    /// `PulseAudio` / PipeWire card name (`bluez_card.AA_BB_CC_DD_EE_FF`).
+    pub card_name: String,
+    /// Human-readable device name (`Sony WH-1000XM5`).
+    pub device_name: String,
+    /// PipeWire card profile key (`a2dp-sink-ldac`, `a2dp-sink-aac`, `headset-head-unit-msbc`, …).
+    pub profile_name: String,
+    /// Friendly codec title (`LDAC`, `aptX HD`, `AAC`, `SBC-XQ`, `Headset Mic (mSBC)`).
+    pub label: String,
+    /// Short quality/use-case subtitle (`Hi-Res Audio`, `Low Latency`, `Hands-Free Call`, …).
+    pub quality: &'static str,
+    /// Whether this profile is currently active on the card.
+    pub active: bool,
+}
+
+/// Map a PipeWire/BlueZ5 card profile key to `(codec_label, quality_hint)`.
+#[must_use]
+pub fn friendly_bt_codec(profile_name: &str) -> Option<(&'static str, &'static str)> {
+    match profile_name {
+        "a2dp-sink-ldac" => Some(("LDAC", "Hi-Res Audio")),
+        "a2dp-sink-aptx_hd" => Some(("aptX HD", "Hi-Res Audio")),
+        "a2dp-sink-aptx" => Some(("aptX", "Low Latency")),
+        "a2dp-sink-aptx_ll" | "a2dp-sink-aptx_ll_duplex" => Some(("aptX LL", "Ultra-Low Latency")),
+        "a2dp-sink-aac" => Some(("AAC", "High Quality")),
+        "a2dp-sink-sbc_xq" => Some(("SBC-XQ", "High Bitrate")),
+        "a2dp-sink" | "a2dp-sink-sbc" => Some(("SBC", "Standard Audio")),
+        "headset-head-unit-msbc" | "headset-head-unit" => Some(("Headset Mic (mSBC)", "Hands-Free Call")),
+        "headset-head-unit-cvsd" => Some(("Headset Mic (CVSD)", "Voice Call")),
+        _ => None,
+    }
+}
+
+/// Parse `pactl list cards` stdout and extract every selectable Bluetooth audio codec profile.
+#[must_use]
+pub fn parse_bluetooth_card_codecs(stdout: &str) -> Vec<BluetoothCodecOption> {
+    let mut results = Vec::new();
+    let mut card_name = String::new();
+    let mut device_name = String::new();
+    let mut active_profile = String::new();
+    let mut profiles: Vec<(String, String, &'static str)> = Vec::new();
+    let mut in_profiles = false;
+
+    let flush = |card: &str,
+                 dev: &str,
+                 active: &str,
+                 profs: &[(String, String, &'static str)],
+                 out: &mut Vec<BluetoothCodecOption>| {
+        if !card.starts_with("bluez_card.") || profs.is_empty() {
+            return;
+        }
+        let clean_dev =
+            if dev.is_empty() { "Bluetooth Audio".to_owned() } else { neodesk_core::text::format_device_name(dev) };
+        for (prof, label, quality) in profs {
+            out.push(BluetoothCodecOption {
+                card_name: card.to_owned(),
+                device_name: clean_dev.clone(),
+                profile_name: prof.clone(),
+                label: label.clone(),
+                quality,
+                active: prof == active,
+            });
+        }
+    };
+
+    for raw in stdout.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("Card #") {
+            flush(&card_name, &device_name, &active_profile, &profiles, &mut results);
+            card_name.clear();
+            device_name.clear();
+            active_profile.clear();
+            profiles.clear();
+            in_profiles = false;
+            continue;
+        }
+        if let Some(name) = trimmed.strip_prefix("Name:") {
+            name.trim().clone_into(&mut card_name);
+            in_profiles = false;
+            continue;
+        }
+        if trimmed == "Profiles:" {
+            in_profiles = true;
+            continue;
+        }
+        if let Some(active) = trimmed.strip_prefix("Active Profile:") {
+            active.trim().clone_into(&mut active_profile);
+            in_profiles = false;
+            continue;
+        }
+        if trimmed == "Ports:" || trimmed == "Properties:" {
+            in_profiles = false;
+            continue;
+        }
+        if in_profiles {
+            if trimmed.contains("available: no") {
+                continue;
+            }
+            if let Some((key, _rest)) = trimmed.split_once(':') {
+                let key = key.trim();
+                if let Some((label, quality)) = friendly_bt_codec(key)
+                    && !profiles.iter().any(|(p, _, _)| p == key)
+                {
+                    profiles.push((key.to_owned(), label.to_owned(), quality));
+                }
+            }
+        } else if device_name.is_empty()
+            && (trimmed.starts_with("device.description =") || trimmed.starts_with("device.alias ="))
+            && let Some((_, val)) = trimmed.split_once('=')
+        {
+            val.trim().trim_matches('"').clone_into(&mut device_name);
+        }
+    }
+    flush(&card_name, &device_name, &active_profile, &profiles, &mut results);
+    results
+}
+
+/// Query currently connected Bluetooth audio devices and their selectable codecs via `pactl list cards`.
+#[must_use]
+pub fn list_bluetooth_codecs() -> Vec<BluetoothCodecOption> {
+    let Ok(out) = std::process::Command::new("/usr/bin/pactl").args(["list", "cards"]).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_bluetooth_card_codecs(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Switch a connected Bluetooth audio card (`bluez_card.*`) to `profile_name` (`a2dp-sink-ldac`, etc.).
+///
+/// # Errors
+/// Returns an error if the card/profile name is invalid or `pactl set-card-profile` fails.
+pub fn set_bluetooth_codec(card_name: &str, profile_name: &str) -> Result<(), String> {
+    let valid_token = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && !s.starts_with('-')
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
+    };
+    if !card_name.starts_with("bluez_card.") || !valid_token(card_name) || !valid_token(profile_name) {
+        return Err(format!("invalid Bluetooth card/profile '{card_name}' / '{profile_name}'"));
+    }
+    let out = std::process::Command::new("/usr/bin/pactl")
+        .args(["set-card-profile", card_name, profile_name])
+        .output()
+        .map_err(|err| format!("could not run pactl: {err}"))?;
+    if !out.status.success() {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if msg.is_empty() { "pactl set-card-profile failed".to_owned() } else { msg });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +776,34 @@ mod tests {
             ..Device::default()
         };
         assert_eq!(describe(&mixed), ("Output".to_owned(), "Test sink".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn parses_bluetooth_card_codecs_from_pactl_output() {
+        let sample = "\
+Card #12
+\tName: bluez_card.11_22_33_44_55_66
+\tProperties:
+\t\tdevice.description = \"Sony WH-1000XM5\"
+\tProfiles:
+\t\ta2dp-sink-ldac: High Fidelity Playback (A2DP Sink, codec LDAC) (sinks: 1, sources: 0, priority: 20, available: yes)
+\t\ta2dp-sink-aac: High Fidelity Playback (A2DP Sink, codec AAC) (sinks: 1, sources: 0, priority: 18, available: yes)
+\t\ta2dp-sink-aptx: High Fidelity Playback (A2DP Sink, codec aptX) (sinks: 1, sources: 0, priority: 17, available: no)
+\t\theadset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 2, available: yes)
+\tActive Profile: a2dp-sink-ldac
+Card #13
+\tName: alsa_card.pci-0000_00_1f.3
+\tProfiles:
+\t\toutput:analog-stereo: Analog Stereo (available: yes)
+\tActive Profile: output:analog-stereo
+";
+        let codecs = parse_bluetooth_card_codecs(sample);
+        assert_eq!(codecs.len(), 3);
+        assert_eq!(codecs[0].device_name, "Sony WH-1000XM5");
+        assert_eq!(codecs[0].label, "LDAC");
+        assert!(codecs[0].active);
+        assert_eq!(codecs[1].label, "AAC");
+        assert!(!codecs[1].active);
+        assert_eq!(codecs[2].label, "Headset Mic (mSBC)");
     }
 }

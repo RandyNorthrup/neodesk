@@ -13,6 +13,8 @@ BASIC
   Action 'Run Internet speed test' — Measures download, upload, ping and jitter over your active connection destructive=False
  Wi-Fi
   Toggle 'Wi-Fi'
+  Info 'Wi-Fi Hotspot'
+  Action 'Start or stop Wi-Fi Hotspot' — Shares this device's Internet connection with a WPA2 passphrase (view scannable QR code in the top-bar Wi-Fi menu) destructive=False
   Rows 'Networks' empty='No networks in range'
     · HomeNet | Connected | network-wireless-encrypted-symbolic | Forget (danger)
     · Library | Saved · 70% | network-wireless-encrypted-symbolic | Connect, Forget (danger)

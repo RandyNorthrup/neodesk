@@ -89,6 +89,41 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "xfsprogs",
     "f2fs-tools",
     "cups",
+    "cups-browsed",
+    "avahi",
+    "nss-mdns",
+    "sane",
+    "sane-airscan",
+    "gvfs",
+    "gvfs-mtp",
+    "gvfs-gphoto2",
+    "gvfs-afc",
+    "gvfs-smb",
+    "gvfs-dnssd",
+    "usbmuxd",
+    "libimobiledevice",
+    "ifuse",
+    "android-udev",
+    "android-tools",
+    "bolt",
+    "fwupd",
+    "usb_modeswitch",
+    "modemmanager",
+    "libfido2",
+    "pcsclite",
+    "ccid",
+    "libwacom",
+    "v4l-utils",
+    "ddcutil",
+    "iw",
+    "ethtool",
+    "wireless-regdb",
+    "wireguard-tools",
+    "bluez-obex",
+    "libldac",
+    "libfreeaptx",
+    "btrfs-progs",
+    "rsync",
     "udisks2",
     // Full-ISO dual-kernel, multilib gaming, and standalone emulator suite
     "linux-lts",
@@ -1297,6 +1332,12 @@ fn initialize_target_machine_and_services(root: &Path) {
         &[TARGET_MOUNT, "/usr/bin/usermod", "-aG", "video,input,seat,render", "greeter"],
         None,
     );
+    if let Ok(nss) = fs::read_to_string(root.join("etc/nsswitch.conf")) {
+        let updated = ensure_nsswitch_mdns(&nss);
+        if updated != nss {
+            let _ = fs::write(root.join("etc/nsswitch.conf"), updated);
+        }
+    }
     let _ = run_logged(
         "/usr/bin/arch-chroot",
         &[
@@ -1307,13 +1348,49 @@ fn initialize_target_machine_and_services(root: &Path) {
             "NetworkManager.service",
             "firewalld.service",
             "bluetooth.service",
+            "avahi-daemon.socket",
             "cups.socket",
+            "cups-browsed.service",
+            "pcscd.socket",
+            "ModemManager.service",
+            "bolt.service",
             "power-profiles-daemon.service",
             "scx_lavd.service",
             "seatd.service",
         ],
         None,
     );
+}
+
+/// Ensure `/etc/nsswitch.conf` resolves `.local` mDNS devices (`AirPrint`, `Mopria`, `NAS`, `AirPlay`) via `mdns_minimal`.
+#[must_use]
+pub fn ensure_nsswitch_mdns(text: &str) -> String {
+    if text.contains("mdns_minimal") {
+        return text.to_owned();
+    }
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("hosts:") {
+            if let Some(pos) = line.find("resolve") {
+                let mut patched = String::with_capacity(line.len() + 32);
+                patched.push_str(&line[..pos]);
+                patched.push_str("mdns_minimal [NOTFOUND=return] ");
+                patched.push_str(&line[pos..]);
+                lines.push(patched);
+            } else if let Some(pos) = line.find("dns") {
+                let mut patched = String::with_capacity(line.len() + 32);
+                patched.push_str(&line[..pos]);
+                patched.push_str("mdns_minimal [NOTFOUND=return] ");
+                patched.push_str(&line[pos..]);
+                lines.push(patched);
+            } else {
+                lines.push(format!("{line} mdns_minimal [NOTFOUND=return]"));
+            }
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    lines.join("\n") + "\n"
 }
 
 fn initialize_target_pacman_keyring(root: &Path) {
@@ -1651,6 +1728,14 @@ mod tests {
         assert!(online.contains(&"dolphin-emu"));
         assert!(online.contains(&"firefox"));
         assert_eq!(online.iter().filter(|&&p| p == "steam").count(), 1);
+    }
+
+    #[test]
+    fn configures_nsswitch_mdns_idempotently() {
+        let orig = "passwd: files systemd\nhosts: mymachines resolve [!UNAVAIL=return] files myhostname dns\n";
+        let patched = ensure_nsswitch_mdns(orig);
+        assert!(patched.contains("hosts: mymachines mdns_minimal [NOTFOUND=return] resolve"));
+        assert_eq!(ensure_nsswitch_mdns(&patched), patched);
     }
 
     #[test]

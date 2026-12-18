@@ -345,7 +345,7 @@ def test_opening_switching_and_closing(implementation: str, tmp_path: Path) -> N
     with session(tmp_path, IMPLEMENTATIONS[implementation]) as run:
         shell = run.shell
         open_page(shell, "privacy", "Web suggestions")
-        assert node(shell, "Search & privacy", ("label",)) is not None, "opens on the requested page"
+        assert node(shell, "Security & privacy", ("label",)) is not None, "opens on the requested page"
         assert shell.request("settings", page="privacy") == {"open": False}, "the same page again closes it"
         assert wait_for(lambda: node(shell, "Close Settings") is None)
         with pytest.raises(

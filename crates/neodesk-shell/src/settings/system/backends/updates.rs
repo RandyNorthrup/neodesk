@@ -18,6 +18,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use neodesk_core::{helper, paths};
+use neodesk_services::disks::{self, SnapshotInfo};
 use neodesk_services::updates::{self, INSTALLED_VERSION, UpdateChannel, UpdateItem, UpdateSource, UpdateSummary};
 
 use crate::settings::controls::{Res, SettingError};
@@ -137,6 +138,20 @@ pub trait UpdatesBackend {
     /// # Errors
     /// Terminal could not be started.
     fn launch_upgrade(&self) -> Res<String>;
+    /// Active root filesystem type (e.g. `"btrfs"`, `"ext4"`).
+    fn root_fstype(&self) -> Option<String>;
+    /// Saved Btrfs / Snapper recovery snapshots.
+    fn snapshots(&self) -> Vec<SnapshotInfo>;
+    /// Create a manual Btrfs recovery snapshot and sync Limine's boot rollback menu.
+    ///
+    /// # Errors
+    /// Polkit approval was cancelled or snapshot creation failed.
+    fn create_snapshot(&self) -> Res<String>;
+    /// Delete a saved NeoDesk Btrfs recovery snapshot by name and refresh Limine's boot menu.
+    ///
+    /// # Errors
+    /// Invalid snapshot name, Polkit cancellation, or deletion failure.
+    fn delete_snapshot(&self, name: &str) -> Res<String>;
 }
 
 /// Live NeoDesk + Arch Linux + Flatpak + LVFS updates backend with short TTL caching so
@@ -323,6 +338,50 @@ impl UpdatesBackend for ArchUpdatesBackend {
             .or_else(|_| Command::new("neodesk-terminal").args(["-e", "sudo", "pacman", "-Syu"]).spawn().map(|_| ()))
             .map_err(|err| SettingError(format!("could not open NeoDesk Terminal for system upgrade: {err}")))?;
         Ok("Opened NeoDesk Terminal to review and run system update".to_owned())
+    }
+
+    fn root_fstype(&self) -> Option<String> {
+        disks::root_filesystem_type()
+    }
+
+    fn snapshots(&self) -> Vec<SnapshotInfo> {
+        disks::list_snapshots().unwrap_or_default()
+    }
+
+    fn create_snapshot(&self) -> Res<String> {
+        let argv = vec!["snapshot-create".to_owned(), "manual".to_owned()];
+        match helper::run_status(&argv) {
+            Ok((0, out)) => {
+                let msg = out.trim();
+                Ok(if msg.is_empty() {
+                    "Created Btrfs recovery snapshot (hold Shift at boot to roll back)".to_owned()
+                } else {
+                    msg.to_owned()
+                })
+            }
+            Ok((code, detail)) => Err(SettingError(if detail.trim().is_empty() {
+                format!("Could not create recovery snapshot (exit {code})")
+            } else {
+                detail.trim().to_owned()
+            })),
+            Err(err) => Err(SettingError(err)),
+        }
+    }
+
+    fn delete_snapshot(&self, name: &str) -> Res<String> {
+        let argv = vec!["snapshot-delete".to_owned(), name.to_owned()];
+        match helper::run_status(&argv) {
+            Ok((0, out)) => {
+                let msg = out.trim();
+                Ok(if msg.is_empty() { format!("Deleted recovery snapshot {name}") } else { msg.to_owned() })
+            }
+            Ok((code, detail)) => Err(SettingError(if detail.trim().is_empty() {
+                format!("Could not delete snapshot {name} (exit {code})")
+            } else {
+                detail.trim().to_owned()
+            })),
+            Err(err) => Err(SettingError(err)),
+        }
     }
 }
 

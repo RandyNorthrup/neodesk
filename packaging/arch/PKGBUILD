@@ -1,7 +1,7 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
 pkgver=0.2.0
-pkgrel=7
+pkgrel=8
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -19,7 +19,12 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'wl-clipboard' 'networkmanager' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
-         'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
+         'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'btrfs-progs' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
+         'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
+         'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd'
+         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools'
+         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'ddcutil'
+         'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
          'libretro-mesen' 'libretro-nestopia' 'libretro-bsnes' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
          'libretro-mupen64plus-next' 'libretro-genesis-plus-gx' 'libretro-picodrive'
@@ -94,6 +99,8 @@ package() {
 	install -Dm644 data/systemd/neodesk-update-check.timer "$pkgdir/usr/lib/systemd/user/neodesk-update-check.timer"
 	install -Dm755 data/os/pacman/neodesk-update-check "$pkgdir/usr/lib/neodesk/neodesk-update-check"
 	install -Dm644 data/os/pacman/neodesk-mirrorlist "$pkgdir/etc/pacman.d/neodesk-mirrorlist"
+	install -Dm644 data/os/pacman/10-neodesk-pre-update-snapshot.hook \
+		"$pkgdir/usr/share/libalpm/hooks/10-neodesk-pre-update-snapshot.hook"
 	install -Dm644 data/systemd/80-neodesk.preset "$pkgdir/usr/lib/systemd/user-preset/80-neodesk.preset"
 	install -Dm644 data/autostart/neodesk-setup.desktop "$pkgdir/etc/xdg/autostart/neodesk-setup.desktop"
 	# File Explorer, resident (neodesk-explorer.service); `neodesk explorer` opens its windows, and runs it from the

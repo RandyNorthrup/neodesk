@@ -1,0 +1,9 @@
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Creating NeoDesk OS pre-update Btrfs recovery snapshot...
+When = PreTransaction
+Exec = /usr/lib/neodesk/neodesk-helper snapshot-create pre-update

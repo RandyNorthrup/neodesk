@@ -5,10 +5,11 @@
 
 use std::rc::Rc;
 
+use neodesk_services::disks::SnapshotSource;
 use neodesk_services::updates::UpdateChannel;
 
 use crate::settings::controls::build::{action, choice, info, rows};
-use crate::settings::controls::{PageSpec, Res, Row, Section, SettingError, get, set};
+use crate::settings::controls::{PageSpec, Res, Row, RowAction, Section, SettingError, get, set};
 use crate::settings::system::backends::updates::UpdatesBackend;
 
 /// System updates page bound to an [`UpdatesBackend`].
@@ -87,8 +88,50 @@ impl UpdatesPage {
             .collect())
     }
 
+    /// Rollback protection status based on whether `/` is on Btrfs.
+    #[must_use]
+    pub fn snapshot_status_text(&self) -> String {
+        match self.backend.root_fstype().as_deref() {
+            Some(fs) if fs.eq_ignore_ascii_case("btrfs") => {
+                "Active (Btrfs) — automatic snapshot before every update · hold Shift at boot to roll back".to_owned()
+            }
+            Some(other) => {
+                format!("Not active on {other} root — Btrfs installs enable automatic pre-update boot rollback")
+            }
+            None => "Btrfs rollback checks root filesystem automatically before updates".to_owned(),
+        }
+    }
+
+    /// Saved system snapshots with 1-click Delete on NeoDesk-managed snapshots.
+    #[must_use]
+    pub fn snapshot_rows(&self) -> Vec<Row> {
+        self.backend
+            .snapshots()
+            .into_iter()
+            .map(|snap| {
+                let title = snap
+                    .timestamp
+                    .as_deref()
+                    .map_or_else(|| snap.description.clone(), |ts| format!("{ts} — {}", snap.description));
+                let detail = match snap.source {
+                    SnapshotSource::NeoDesk => format!("Boot menu rollback · {}", snap.id),
+                    SnapshotSource::Snapper => format!("Snapper ({}) · #{}", snap.target, snap.id),
+                    SnapshotSource::Btrfs => format!("Btrfs subvolume · {}", snap.target),
+                };
+                let mut actions = Vec::new();
+                if snap.source == SnapshotSource::NeoDesk {
+                    let b = Rc::clone(&self.backend);
+                    let id = snap.id;
+                    actions.push(RowAction::new("Delete", move || b.delete_snapshot(&id)).destructive());
+                }
+                Row::new(&title, &detail, actions, "document-revert-symbolic")
+            })
+            .collect()
+    }
+
     /// Build the [`PageSpec`] for Settings.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
         let page = Rc::clone(self);
         let page_adv = Rc::clone(self);
@@ -102,6 +145,9 @@ impl UpdatesPage {
                 let p_list = Rc::clone(&page);
                 let p_chan = Rc::clone(&page);
                 let b_chan = Rc::clone(&page.backend);
+                let p_snap_status = Rc::clone(&page);
+                let b_snap_create = Rc::clone(&page.backend);
+                let p_snap_rows = Rc::clone(&page);
                 vec![
                     Section::new(
                         "One-click updates",
@@ -116,13 +162,22 @@ impl UpdatesPage {
                         ],
                     ),
                     Section::new(
-                        "Available updates",
-                        vec![rows(
-                            "Ready to install",
-                            get(move || p_list.update_rows()),
-                            "Everything is up to date — NeoDesk checks automatically in the background",
-                            "",
-                        )],
+                        "System snapshots & rollback",
+                        vec![
+                            info("Rollback protection", get(move || Ok(p_snap_status.snapshot_status_text()))),
+                            action(
+                                "Create recovery snapshot now",
+                                get(move || b_snap_create.create_snapshot().map(Some)),
+                                "Captures an instant bootable Btrfs system snapshot and adds it to the Limine boot menu",
+                                false,
+                            ),
+                            rows(
+                                "Saved recovery snapshots",
+                                get(move || Ok(p_snap_rows.snapshot_rows())),
+                                "No recovery snapshots yet — created automatically before every system update on Btrfs",
+                                "Hold Shift during startup to boot directly into any saved snapshot",
+                            ),
+                        ],
                     ),
                     Section::new(
                         "Update channel",
@@ -147,6 +202,15 @@ impl UpdatesPage {
                                 b_chan.set_update_channel(ch)
                             }),
                             "Stable delivers verified NeoDesk OS and security releases; Testing previews upcoming updates",
+                        )],
+                    ),
+                    Section::new(
+                        "Available updates",
+                        vec![rows(
+                            "Ready to install",
+                            get(move || p_list.update_rows()),
+                            "Everything is up to date — NeoDesk checks automatically in the background",
+                            "",
                         )],
                     ),
                 ]
@@ -177,6 +241,7 @@ impl UpdatesPage {
 mod tests {
     use std::cell::{Cell, RefCell};
 
+    use neodesk_services::disks::SnapshotInfo;
     use neodesk_services::updates::{RepoConfig, UpdateCategory, UpdateItem, UpdateSource, UpdateSummary};
 
     use super::*;
@@ -186,6 +251,7 @@ mod tests {
         channel: RefCell<UpdateChannel>,
         launched: Cell<bool>,
         installed_all: Cell<bool>,
+        snapshots: RefCell<Vec<SnapshotInfo>>,
     }
 
     impl UpdatesBackend for FakeUpdates {
@@ -215,6 +281,19 @@ mod tests {
             self.launched.set(true);
             Ok("launched".to_owned())
         }
+        fn root_fstype(&self) -> Option<String> {
+            Some("btrfs".to_owned())
+        }
+        fn snapshots(&self) -> Vec<SnapshotInfo> {
+            self.snapshots.borrow().clone()
+        }
+        fn create_snapshot(&self) -> Res<String> {
+            Ok("created snapshot".to_owned())
+        }
+        fn delete_snapshot(&self, name: &str) -> Res<String> {
+            self.snapshots.borrow_mut().retain(|s| s.id != name);
+            Ok(format!("deleted {name}"))
+        }
     }
 
     #[test]
@@ -239,10 +318,22 @@ mod tests {
             channel: RefCell::new(UpdateChannel::Stable),
             launched: Cell::new(false),
             installed_all: Cell::new(false),
+            snapshots: RefCell::new(vec![SnapshotInfo {
+                id: "neodesk-20261218-034512-pre-update".to_owned(),
+                source: SnapshotSource::NeoDesk,
+                timestamp: Some("2026-12-18 03:45:12".to_owned()),
+                description: "Automatic snapshot before system update".to_owned(),
+                target: "@snapshots/neodesk-20261218-034512-pre-update".to_owned(),
+            }]),
         });
         let page = UpdatesPage::new(Rc::clone(&fake) as Rc<dyn UpdatesBackend>);
         assert_eq!(page.status_text().expect("status"), "2 updates ready (1 NeoDesk OS · 1 Security)");
         assert_eq!(page.channel_value().expect("channel"), "stable");
+        assert!(page.snapshot_status_text().contains("Active (Btrfs)"));
+        let snaps = page.snapshot_rows();
+        assert_eq!(snaps.len(), 1);
+        assert_eq!(snaps[0].actions.len(), 1);
+        assert_eq!(snaps[0].actions[0].label, "Delete");
         let rows = page.update_rows().expect("rows");
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].title, "wine-neodesk");

@@ -48,7 +48,7 @@ PAGES = (
     ("default-apps", "Default apps"),
     ("wallpaper", "Wallpaper"),
     ("screenshots", "Screenshots"),
-    ("privacy", "Search & privacy"),
+    ("privacy", "Security & privacy"),
     ("about", "About"),
 )
 ENDS = 40  # wheel notches that reach the top of the longest page

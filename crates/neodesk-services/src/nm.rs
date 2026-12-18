@@ -92,6 +92,8 @@ const FREQ_MAX_6GHZ: i64 = 7115;
 pub const CONNECTIVITY_PORTAL: i64 = 2;
 /// Limited connectivity.
 pub const CONNECTIVITY_LIMITED: i64 = 3;
+/// Stable NetworkManager profile ID used by NeoDesk's 1-click Wi-Fi Hotspot.
+pub const HOTSPOT_PROFILE_ID: &str = "NeoDesk-Hotspot";
 
 /// The manager's properties the bar and the flyout follow (told when NetworkManager comes or goes).
 const MANAGER_PROPS: [&str; 6] =
@@ -1305,6 +1307,46 @@ impl Nm {
         dbus::call(&self.bus, (NM, profile, CONNECTION, "Delete"), &(), CALL_TIMEOUT).await.map(|_| ())
     }
 
+    /// Return the currently active Wi-Fi Hotspot (`mode == "ap"`), if any.
+    #[must_use]
+    pub fn active_hotspot(&self) -> Option<Active> {
+        self.active_connections().into_iter().find(|a| {
+            self.connection(&a.connection)
+                .is_some_and(|p| p.has_wireless() && p.wireless_mode().as_deref() == Some("ap"))
+        })
+    }
+
+    /// Create (replacing any prior `NeoDesk-Hotspot` profile) and start a WPA2-PSK shared Wi-Fi Hotspot.
+    ///
+    /// # Errors
+    /// Invalid SSID/passphrase or NetworkManager refused hotspot activation.
+    pub async fn start_hotspot(
+        &self,
+        ssid: &str,
+        password: &str,
+        device_path: &str,
+        interface: Option<&str>,
+    ) -> Result<Option<Active>, CallError> {
+        let settings = hotspot_settings(ssid, password, interface)?;
+        for existing in self.connections() {
+            if existing.id() == HOTSPOT_PROFILE_ID {
+                let _ = self.delete(&existing.path).await;
+            }
+        }
+        self.add_and_activate(settings, device_path, "/").await
+    }
+
+    /// Stop the currently active Wi-Fi Hotspot connection, if running.
+    ///
+    /// # Errors
+    /// NetworkManager refused deactivation.
+    pub async fn stop_hotspot(&self) -> Result<(), CallError> {
+        if let Some(active) = self.active_hotspot() {
+            self.deactivate(&active.path).await?;
+        }
+        Ok(())
+    }
+
     /// Replace a profile's settings (`Update2` with `flags`, as `nm_remote_connection_update2`); the cache follows
     /// when NetworkManager announces the profile updated.
     ///
@@ -1422,6 +1464,77 @@ pub fn extract_secret(secrets: &Settings) -> Option<String> {
     None
 }
 
+/// Generate a clean 10-character unambiguous WPA2 hotspot passphrase using OS entropy.
+#[must_use]
+pub fn default_hotspot_passphrase() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    let mut raw = [0_u8; 10];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = std::io::Read::read_exact(&mut f, &mut raw);
+    } else {
+        let nanos =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(42_u128, |d| d.as_nanos());
+        for (idx, b) in raw.iter_mut().enumerate() {
+            *b = ((nanos >> ((idx * 7) % 64)) & 0xff) as u8;
+        }
+    }
+    raw.into_iter().map(|b| char::from(ALPHABET[usize::from(b) % ALPHABET.len()])).collect()
+}
+
+/// Build NetworkManager `AddAndActivateConnection` settings for a WPA2-PSK shared Wi-Fi Hotspot.
+///
+/// # Errors
+/// Returns a [`CallError`] if `ssid` is empty / > 32 bytes or `password` is outside 8..=63 characters.
+pub fn hotspot_settings(
+    ssid: &str,
+    password: &str,
+    interface: Option<&str>,
+) -> Result<HashMap<String, HashMap<String, OwnedValue>>, CallError> {
+    let ssid_clean = ssid.trim();
+    if ssid_clean.is_empty() || ssid_clean.len() > 32 {
+        return Err(CallError { name: None, message: "Hotspot name must be between 1 and 32 characters".to_owned() });
+    }
+    let pw_len = password.chars().count();
+    if !(8..=63).contains(&pw_len) || password.chars().any(char::is_control) {
+        return Err(CallError {
+            name: None,
+            message: "Hotspot password must be 8 to 63 printable characters".to_owned(),
+        });
+    }
+    let to_val = |v: Value<'_>| v.try_to_owned().map_err(|e| CallError { name: None, message: e.to_string() });
+    let mut conn = HashMap::from([
+        ("id".to_owned(), to_val(Value::from(HOTSPOT_PROFILE_ID.to_owned()))?),
+        ("uuid".to_owned(), to_val(Value::from(glib::uuid_string_random().to_string()))?),
+        ("type".to_owned(), to_val(Value::from("802-11-wireless".to_owned()))?),
+        ("autoconnect".to_owned(), to_val(Value::from(false))?),
+        ("zone".to_owned(), to_val(Value::from(ZONE_PRIVATE.to_owned()))?),
+    ]);
+    if let Some(iface) = interface.filter(|s| !s.is_empty()) {
+        conn.insert("interface-name".to_owned(), to_val(Value::from(iface.to_owned()))?);
+    }
+    let wireless = HashMap::from([
+        ("ssid".to_owned(), to_val(Value::from(ssid_clean.as_bytes().to_vec()))?),
+        ("mode".to_owned(), to_val(Value::from("ap".to_owned()))?),
+        ("band".to_owned(), to_val(Value::from("bg".to_owned()))?),
+    ]);
+    let security = HashMap::from([
+        ("key-mgmt".to_owned(), to_val(Value::from("wpa-psk".to_owned()))?),
+        ("proto".to_owned(), to_val(Value::from(vec!["rsn".to_owned()]))?),
+        ("pairwise".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
+        ("group".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
+        ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
+    ]);
+    let ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    let ipv6 = HashMap::from([("method".to_owned(), to_val(Value::from("ignore".to_owned()))?)]);
+    Ok(HashMap::from([
+        ("connection".to_owned(), conn),
+        ("802-11-wireless".to_owned(), wireless),
+        ("802-11-wireless-security".to_owned(), security),
+        ("ipv4".to_owned(), ipv4),
+        ("ipv6".to_owned(), ipv6),
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1474,5 +1587,18 @@ mod tests {
         assert_eq!(hwaddr_aton("aa:bb:cc:dd:ee:ff"), Some(vec![0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]));
         assert_eq!(freq_to_channel(2437), 6);
         assert_eq!(freq_to_channel(5180), 36);
+    }
+
+    #[test]
+    fn hotspot_settings_validates_inputs_and_builds_ap_shared_profile() {
+        assert!(hotspot_settings("", "ValidPass123", None).is_err());
+        assert!(hotspot_settings("MyHotspot", "short", None).is_err());
+        let pw = default_hotspot_passphrase();
+        assert_eq!(pw.len(), 10);
+        let cfg = hotspot_settings("NeoDesk-Air", &pw, Some("wlan0")).expect("valid hotspot");
+        assert_eq!(dbus::value_string(&cfg["connection"]["id"]), HOTSPOT_PROFILE_ID);
+        assert_eq!(dbus::value_string(&cfg["802-11-wireless"]["mode"]), "ap");
+        assert_eq!(dbus::value_string(&cfg["ipv4"]["method"]), "shared");
+        assert_eq!(dbus::value_string(&cfg["802-11-wireless-security"]["psk"]), pw);
     }
 }

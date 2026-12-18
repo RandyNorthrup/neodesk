@@ -134,10 +134,27 @@ pub fn build(output: &Rc<Audio>) -> (Vec<Section>, Vec<Control>) {
         }
         part
     };
-    let sections = vec![
+    let mut sections = vec![
         section("OUTPUT", &outputs, out_default.as_ref(), "No Outputs Found"),
         section("INPUT", &inputs, in_default.as_ref(), "No Microphones Found"),
     ];
+    let bt_codecs = audio::list_bluetooth_codecs();
+    if !bt_codecs.is_empty() {
+        let mut codec_sec = Section::new("BLUETOOTH AUDIO CODEC", None);
+        for opt in bt_codecs {
+            let name = format!("{} · {}", opt.device_name, opt.label);
+            let status = if opt.active { "Active" } else { "" };
+            let row = cells(&[("name", &name), ("detail", opt.quality), ("volume", status)]);
+            let card = opt.card_name;
+            let profile = opt.profile_name;
+            let key = format!("bt-codec-{card}-{profile}");
+            let action: Action = Rc::new(move || {
+                let _ = audio::set_bluetooth_codec(&card, &profile);
+            });
+            codec_sec.items.push(Item::new(row, Some(action)).active(opt.active).key(&key));
+        }
+        sections.push(codec_sec);
+    }
     let mut controls = Vec::new();
     for (default, noun, icon, muted_icon) in [
         (out_default.as_ref(), "output", "audio-volume-high-symbolic", "audio-volume-muted-symbolic"),

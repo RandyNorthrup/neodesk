@@ -805,6 +805,18 @@ impl NetworkFlyout {
                 label: "Network info, password & QR…".into(),
                 action: self.act(NetworkFlyout::show_network_info),
             });
+            if self.current_adapter().is_some() {
+                let hotspot_label = if client.active_hotspot().is_some() {
+                    "Wi-Fi Hotspot active (QR & stop)…"
+                } else {
+                    "Share Internet via Wi-Fi Hotspot…"
+                };
+                others.push(Other {
+                    order: 2.2,
+                    label: hotspot_label.into(),
+                    action: self.act(NetworkFlyout::show_hotspot),
+                });
+            }
         } else if !active.is_empty() {
             others.push(Other {
                 order: 2.0,
@@ -1315,6 +1327,228 @@ impl NetworkFlyout {
         })
     }
 
+    fn show_hotspot(&self) {
+        if let Some(active) = self.0.client.active_hotspot() {
+            let profile_path = active.connection.clone();
+            let ssid = self
+                .0
+                .client
+                .connection(&profile_path)
+                .and_then(|p| p.wireless_ssid())
+                .map_or_else(|| active.id.clone(), |s| nm::ssid_to_utf8(&s));
+            let flyout = self.clone();
+            dbus::spawn(async move {
+                let password = flyout
+                    .0
+                    .client
+                    .get_secrets(&profile_path, "802-11-wireless-security")
+                    .await
+                    .ok()
+                    .and_then(|s| extract_secret(&s))
+                    .unwrap_or_default();
+                flyout.open_hotspot_active_card(&ssid, &password);
+            });
+            return;
+        }
+        let Some(adapter) = self.current_adapter() else {
+            self.say("No Wi-Fi adapter available for hotspot", "", true);
+            return;
+        };
+        self.open_hotspot_setup_card(&adapter);
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn open_hotspot_setup_card(&self, adapter: &Device) {
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        card.add_css_class("panel");
+        card.add_css_class("overlay-card");
+
+        let heading = gtk4::Label::builder().label("Wi-Fi Hotspot").xalign(0.0).build();
+        heading.add_css_class("title");
+        card.append(&heading);
+
+        let sub = gtk4::Label::builder()
+            .label(format!(
+                "Share this computer's Internet connection over {} with a scannable QR code.",
+                adapter.interface
+            ))
+            .xalign(0.0)
+            .wrap(true)
+            .build();
+        sub.add_css_class("setting-detail");
+        card.append(&sub);
+
+        let host = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "NeoDesk".to_owned());
+        let default_ssid = format!("NeoDesk-{host}");
+        let default_ssid: String = default_ssid.chars().take(32).collect();
+        let default_pw = nm::default_hotspot_passphrase();
+
+        let ssid_lbl = gtk4::Label::builder().label("Hotspot network name").xalign(0.0).build();
+        ssid_lbl.add_css_class("setting-label");
+        let ssid_entry = gtk4::Entry::builder().text(&default_ssid).placeholder_text("NeoDesk-Hotspot").build();
+        card.append(&ssid_lbl);
+        card.append(&ssid_entry);
+
+        let pw_lbl = gtk4::Label::builder().label("WPA2 password (8–63 characters)").xalign(0.0).build();
+        pw_lbl.add_css_class("setting-label");
+        let pw_entry = gtk4::Entry::builder().text(&default_pw).placeholder_text("Hotspot password").build();
+        card.append(&pw_lbl);
+        card.append(&pw_entry);
+
+        let error_label = gtk4::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        error_label.add_css_class("error");
+        card.append(&error_label);
+
+        let buttons =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+        let cancel_btn = gtk4::Button::with_label("Cancel");
+        cancel_btn.add_css_class("pill");
+        let start_btn = gtk4::Button::with_label("Start Hotspot");
+        start_btn.add_css_class("pill");
+        start_btn.add_css_class("primary");
+        buttons.append(&cancel_btn);
+        buttons.append(&start_btn);
+        card.append(&buttons);
+
+        let overlay = Flyout::new(&format!("{NAME}-hotspot"), self.0.anchor.clone(), frame::Align::Center, true);
+        let close_cancel = overlay.clone();
+        cancel_btn.connect_clicked(move |_| close_cancel.close(None));
+
+        let submit: Rc<dyn Fn()> = {
+            let flyout = self.clone();
+            let overlay = overlay.clone();
+            let device_path = adapter.path.clone();
+            let iface = adapter.interface.clone();
+            let ssid_entry = ssid_entry.clone();
+            let pw_entry = pw_entry.clone();
+            let error_label = error_label.clone();
+            let start_btn = start_btn.clone();
+            Rc::new(move || {
+                let ssid = ssid_entry.text().trim().to_owned();
+                let pw = pw_entry.text().to_string();
+                if let Err(err) = nm::hotspot_settings(&ssid, &pw, Some(&iface)) {
+                    error_label.set_label(&err.message);
+                    error_label.set_visible(true);
+                    return;
+                }
+                error_label.set_visible(false);
+                start_btn.set_sensitive(false);
+                start_btn.set_label("Starting…");
+                let flyout = flyout.clone();
+                let overlay = overlay.clone();
+                let device_path = device_path.clone();
+                let iface = iface.clone();
+                let error_label = error_label.clone();
+                let start_btn = start_btn.clone();
+                dbus::spawn(async move {
+                    match flyout.0.client.start_hotspot(&ssid, &pw, &device_path, Some(&iface)).await {
+                        Ok(_) => {
+                            overlay.close(None);
+                            flyout.say("Wi-Fi Hotspot started", &format!("Broadcasting {ssid}"), false);
+                            flyout.open_hotspot_active_card(&ssid, &pw);
+                        }
+                        Err(err) => {
+                            start_btn.set_sensitive(true);
+                            start_btn.set_label("Start Hotspot");
+                            error_label.set_label(&format!("Could not start hotspot: {}", err.message));
+                            error_label.set_visible(true);
+                        }
+                    }
+                });
+            })
+        };
+        let submit_click = Rc::clone(&submit);
+        start_btn.connect_clicked(move |_| submit_click());
+        let submit_enter = Rc::clone(&submit);
+        pw_entry.connect_activate(move |_| submit_enter());
+
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(card.upcast_ref(), None, Some(start_btn.upcast_ref()));
+    }
+
+    fn open_hotspot_active_card(&self, ssid: &str, password: &str) {
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        card.add_css_class("panel");
+        card.add_css_class("overlay-card");
+
+        let heading = gtk4::Label::builder().label("Wi-Fi Hotspot Active").xalign(0.0).build();
+        heading.add_css_class("title");
+        card.append(&heading);
+
+        let sub = gtk4::Label::builder()
+            .label("Scan with a phone or tablet camera to join automatically.")
+            .xalign(0.0)
+            .wrap(true)
+            .build();
+        sub.add_css_class("setting-detail");
+        card.append(&sub);
+
+        let pw_opt = (!password.is_empty()).then_some(password);
+        if let Some(qr_frame) = build_wifi_qr_card(ssid, pw_opt, "WPA2") {
+            card.append(&qr_frame);
+        }
+
+        let details = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        details.add_css_class("info-box");
+        for (k, v) in [("Network Name", ssid), ("Password", if password.is_empty() { "Open" } else { password })] {
+            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+            row.add_css_class("info");
+            let kl = gtk4::Label::builder().label(k).xalign(0.0).hexpand(true).build();
+            kl.add_css_class("info-label");
+            let vl = gtk4::Label::builder().label(v).xalign(1.0).selectable(true).can_focus(false).build();
+            vl.add_css_class("info-value");
+            row.append(&kl);
+            row.append(&vl);
+            details.append(&row);
+        }
+        card.append(&details);
+
+        let buttons =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+        if !password.is_empty() {
+            let copy_btn = gtk4::Button::with_label("Copy Password");
+            copy_btn.add_css_class("pill");
+            let pw_owned = password.to_owned();
+            copy_btn.connect_clicked(move |btn| {
+                let _ = neodesk_core::launching::copy_text(&pw_owned);
+                btn.set_label("Copied");
+            });
+            buttons.append(&copy_btn);
+        }
+        let stop_btn = gtk4::Button::with_label("Stop Hotspot");
+        stop_btn.add_css_class("pill");
+        stop_btn.add_css_class("destructive-action");
+        let close_btn = gtk4::Button::with_label("Close");
+        close_btn.add_css_class("pill");
+        close_btn.add_css_class("primary");
+        buttons.append(&stop_btn);
+        buttons.append(&close_btn);
+        card.append(&buttons);
+
+        let overlay = Flyout::new(&format!("{NAME}-hotspot"), self.0.anchor.clone(), frame::Align::Center, true);
+        let close_ov = overlay.clone();
+        close_btn.connect_clicked(move |_| close_ov.close(None));
+        let stop_ov = overlay.clone();
+        let flyout = self.clone();
+        stop_btn.connect_clicked(move |_| {
+            stop_ov.close(None);
+            let flyout = flyout.clone();
+            dbus::spawn(async move {
+                match flyout.0.client.stop_hotspot().await {
+                    Ok(()) => flyout.say("Wi-Fi Hotspot stopped", "", false),
+                    Err(err) => flyout.say("Could not stop hotspot", &err.message, true),
+                }
+            });
+        });
+
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(card.upcast_ref(), None, Some(close_btn.upcast_ref()));
+    }
+
     fn show_network_info(&self) {
         let Some(active_conn) = self.active_primary_connection() else {
             self.say("Not connected to a network", "", true);
@@ -1478,45 +1712,10 @@ impl NetworkFlyout {
                 Ok(None) => ("Open network (no password)".to_owned(), Some(None)),
                 Err(msg) => (format!("Could not read password: {msg}"), None),
             };
-            if let Some(pw_opt) = qr_password {
-                let payload = neodesk_services::qr::wifi_payload(&display_name, pw_opt.as_deref(), &sec_text);
-                if let Some(matrix) = neodesk_services::qr::encode(payload.as_bytes()) {
-                    let qr_frame = gtk4::Box::builder().halign(gtk4::Align::Center).build();
-                    qr_frame.add_css_class("qr-card");
-                    let qr_area = gtk4::DrawingArea::builder().content_width(184).content_height(184).build();
-                    qr_area
-                        .update_property(&[gtk4::accessible::Property::Label(&format!("QR code for {display_name}"))]);
-                    qr_area.set_draw_func(move |_, cr, width, height| {
-                        let quiet = 4_usize;
-                        let total = matrix.size + quiet * 2;
-                        #[allow(clippy::cast_precision_loss)]
-                        let cell = (f64::from(width.min(height)) / total as f64).floor().max(1.0);
-                        #[allow(clippy::cast_precision_loss)]
-                        let drawn = cell * total as f64;
-                        let ox = ((f64::from(width) - drawn) / 2.0).floor();
-                        let oy = ((f64::from(height) - drawn) / 2.0).floor();
-                        cr.set_antialias(cairo::Antialias::None);
-                        cr.set_source_rgb(1.0, 1.0, 1.0);
-                        let _ = cr.paint();
-                        cr.set_source_rgb(0.0, 0.0, 0.0);
-                        for y in 0..matrix.size {
-                            for x in 0..matrix.size {
-                                if matrix.get(x, y) {
-                                    #[allow(clippy::cast_precision_loss)]
-                                    cr.rectangle(
-                                        ox + (x + quiet) as f64 * cell,
-                                        oy + (y + quiet) as f64 * cell,
-                                        cell,
-                                        cell,
-                                    );
-                                }
-                            }
-                        }
-                        let _ = cr.fill();
-                    });
-                    qr_frame.append(&qr_area);
-                    card.append(&qr_frame);
-                }
+            if let Some(pw_opt) = qr_password
+                && let Some(qr_frame) = build_wifi_qr_card(&display_name, pw_opt.as_deref(), &sec_text)
+            {
+                card.append(&qr_frame);
             }
             let pw_lbl = gtk4::Label::builder().label("Wi-Fi Password").xalign(0.0).build();
             pw_lbl.add_css_class("setting-label");
@@ -1840,6 +2039,40 @@ impl NetworkFlyout {
         self.0.follow_up.replace(Some(menu.clone()));
         menu.open();
     }
+}
+
+fn build_wifi_qr_card(ssid: &str, password: Option<&str>, sec_text: &str) -> Option<gtk4::Box> {
+    let payload = neodesk_services::qr::wifi_payload(ssid, password, sec_text);
+    let matrix = neodesk_services::qr::encode(payload.as_bytes())?;
+    let qr_frame = gtk4::Box::builder().halign(gtk4::Align::Center).build();
+    qr_frame.add_css_class("qr-card");
+    let qr_area = gtk4::DrawingArea::builder().content_width(184).content_height(184).build();
+    qr_area.update_property(&[gtk4::accessible::Property::Label(&format!("QR code for {ssid}"))]);
+    qr_area.set_draw_func(move |_, cr, width, height| {
+        let quiet = 4_usize;
+        let total = matrix.size + quiet * 2;
+        #[allow(clippy::cast_precision_loss)]
+        let cell = (f64::from(width.min(height)) / total as f64).floor().max(1.0);
+        #[allow(clippy::cast_precision_loss)]
+        let drawn = cell * total as f64;
+        let ox = ((f64::from(width) - drawn) / 2.0).floor();
+        let oy = ((f64::from(height) - drawn) / 2.0).floor();
+        cr.set_antialias(cairo::Antialias::None);
+        cr.set_source_rgb(1.0, 1.0, 1.0);
+        let _ = cr.paint();
+        cr.set_source_rgb(0.0, 0.0, 0.0);
+        for y in 0..matrix.size {
+            for x in 0..matrix.size {
+                if matrix.get(x, y) {
+                    #[allow(clippy::cast_precision_loss)]
+                    cr.rectangle(ox + (x + quiet) as f64 * cell, oy + (y + quiet) as f64 * cell, cell, cell);
+                }
+            }
+        }
+        let _ = cr.fill();
+    });
+    qr_frame.append(&qr_area);
+    Some(qr_frame)
 }
 
 fn owned(value: &Value<'_>) -> OwnedValue {

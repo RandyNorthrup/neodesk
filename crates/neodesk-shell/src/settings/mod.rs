@@ -167,7 +167,13 @@ pub const PAGES: [PageInfo; 24] = [
     ),
     info("datetime", "Date & time", "preferences-system-time-symbolic", "System", "clock timezone ntp format calendar"),
     info("users", "Users & accounts", "system-users-symbolic", "System", "account password fingerprint avatar admin"),
-    info("privacy", "Search & privacy", "system-search-symbolic", "System", "index folders history"),
+    info(
+        "privacy",
+        "Security & privacy",
+        "security-high-symbolic",
+        "System",
+        "firewall dns flatpak permissions encryption secure boot index folders history",
+    ),
     info(
         "maintenance",
         "Storage & Diagnostics",

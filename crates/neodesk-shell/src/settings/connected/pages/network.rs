@@ -471,6 +471,25 @@ impl NetworkPage {
         self.service()?.start_speed_test(on_update)
     }
 
+    /// Current Wi-Fi Hotspot status line.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn hotspot_status_text(&self) -> Res<String> {
+        Ok(match self.service()?.active_hotspot_name() {
+            Some(ssid) => format!("Active — broadcasting '{ssid}' (open bar Wi-Fi menu for QR code)"),
+            None => "Off — share this computer's Internet connection over Wi-Fi".to_owned(),
+        })
+    }
+
+    /// Start or stop NeoDesk's shared Wi-Fi Hotspot.
+    ///
+    /// # Errors
+    /// No Wi-Fi adapter available or NetworkManager refused.
+    pub fn toggle_hotspot(&self) -> Res<String> {
+        self.service()?.toggle_hotspot()
+    }
+
     /// Basic settings.
     #[must_use]
     #[allow(clippy::too_many_lines)]
@@ -479,6 +498,7 @@ impl NetworkPage {
         let (on, switch, networks, wired, vpns, portal) = (p(), p(), p(), p(), p(), p());
         let (active_net, active_addr, prof_get, prof_set) = (p(), p(), p(), p());
         let (pw_info, pw_toggle, pw_copy, speed_info, speed_run) = (p(), p(), p(), p(), p());
+        let (hs_info, hs_toggle) = (p(), p());
         vec![
             Section::new(
                 "Current connection",
@@ -522,6 +542,13 @@ impl NetworkPage {
                         get(move || Ok(on.service()?.wifi_enabled())),
                         set(move |enabled| switch.service()?.set_wifi_enabled(enabled)),
                         "",
+                    ),
+                    info("Wi-Fi Hotspot", get(move || hs_info.hotspot_status_text())),
+                    action(
+                        "Start or stop Wi-Fi Hotspot",
+                        get(move || hs_toggle.toggle_hotspot().map(Some)),
+                        "Shares this device's Internet connection with a WPA2 passphrase (view scannable QR code in the top-bar Wi-Fi menu)",
+                        false,
                     ),
                     rows("Networks", get(move || networks.network_rows()), "No networks in range", ""),
                 ],

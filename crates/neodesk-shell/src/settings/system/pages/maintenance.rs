@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use neodesk_core::paths::XdgDirs;
+use neodesk_services::backup::{self, BackupDestination, BackupRecord};
 use neodesk_services::maintenance::{
     self, CleanupReport, DiagCheck, DiagSeverity, OptimizeStrategy, StorageVolume, format_bytes,
 };
@@ -57,6 +58,28 @@ pub trait MaintenanceBackend {
     /// # Errors
     /// Returns a user-facing error if repair fails.
     fn repair_drive(&self, device: &Path) -> Res<String>;
+    /// Mounted external drives or network shares available for incremental backups.
+    fn backup_destinations(&self) -> Vec<BackupDestination> {
+        Vec::new()
+    }
+    /// Completed backup snapshots found across currently mounted backup drives.
+    fn backup_records(&self) -> Vec<BackupRecord> {
+        Vec::new()
+    }
+    /// Run a deduplicated incremental backup of personal folders onto `destination`.
+    ///
+    /// # Errors
+    /// Destination unavailable or copy failed.
+    fn run_backup(&self, _destination: &Path) -> Res<String> {
+        Err(SettingError::new("backup is unavailable"))
+    }
+    /// Safely restore `backup_dir` into `~/Restored-Backup-<id>`.
+    ///
+    /// # Errors
+    /// Snapshot unreadable or restore failed.
+    fn restore_backup(&self, _backup_dir: &Path) -> Res<String> {
+        Err(SettingError::new("restore is unavailable"))
+    }
 }
 
 const CACHE_TTL: Duration = Duration::from_secs(5);
@@ -184,6 +207,29 @@ impl MaintenanceBackend for RealMaintenanceBackend {
         let res = maintenance::repair_volume(device).map_err(SettingError);
         self.invalidate();
         res
+    }
+
+    fn backup_destinations(&self) -> Vec<BackupDestination> {
+        backup::list_destinations()
+    }
+
+    fn backup_records(&self) -> Vec<BackupRecord> {
+        backup::list_all_mounted_backups()
+    }
+
+    fn run_backup(&self, destination: &Path) -> Res<String> {
+        let rec = backup::create_backup(&self.dirs.home, destination).map_err(SettingError)?;
+        Ok(format!(
+            "Backup {} complete ({} files · {} saved incrementally)",
+            rec.id,
+            rec.file_count,
+            format_bytes(rec.total_bytes)
+        ))
+    }
+
+    fn restore_backup(&self, backup_dir: &Path) -> Res<String> {
+        let restored = backup::restore_backup(backup_dir, &self.dirs.home).map_err(SettingError)?;
+        Ok(format!("Restored backup safely to {}", restored.display()))
     }
 }
 
@@ -313,6 +359,45 @@ impl MaintenancePage {
             .collect()
     }
 
+    fn backup_destination_rows(&self) -> Vec<Row> {
+        self.backend
+            .backup_destinations()
+            .into_iter()
+            .map(|dest| {
+                let detail = format!(
+                    "{} · {} free of {}",
+                    dest.path.display(),
+                    format_bytes(dest.free_bytes),
+                    format_bytes(dest.total_bytes)
+                );
+                let b = Rc::clone(&self.backend);
+                let path = dest.path;
+                let act = RowAction::new("Back up now", move || b.run_backup(&path));
+                Row::new(&dest.label, &detail, vec![act], "drive-removable-media-symbolic")
+            })
+            .collect()
+    }
+
+    fn backup_record_rows(&self) -> Vec<Row> {
+        self.backend
+            .backup_records()
+            .into_iter()
+            .map(|rec| {
+                let title = format!("{} ({})", rec.created_at, rec.hostname);
+                let detail = format!(
+                    "{} files · {} · {}",
+                    rec.file_count,
+                    format_bytes(rec.total_bytes),
+                    rec.folders.join(", ")
+                );
+                let b = Rc::clone(&self.backend);
+                let path = rec.path;
+                let act = RowAction::new("Restore", move || b.restore_backup(&path));
+                Row::new(&title, &detail, vec![act], "document-revert-symbolic")
+            })
+            .collect()
+    }
+
     /// Build the [`PageSpec`] for Settings.
     #[must_use]
     pub fn spec(self: &Rc<Self>) -> PageSpec {
@@ -327,8 +412,27 @@ impl MaintenancePage {
             let b_opt_all = Rc::clone(&page.backend);
             let p_opt_rows = Rc::clone(&page);
             let p_rep_rows = Rc::clone(&page);
+            let p_bak_dest = Rc::clone(&page);
+            let p_bak_recs = Rc::clone(&page);
 
             vec![
+                Section::new(
+                    "Personal file backup & restore",
+                    vec![
+                        rows(
+                            "Backup drives",
+                            get(move || Ok(p_bak_dest.backup_destination_rows())),
+                            "Connect an external USB drive or mount a network share to back up your Documents, Pictures, Videos, Music, Desktop & Downloads",
+                            "Uses fast deduplicated hardlink incremental snapshots — unchanged files take zero extra disk space",
+                        ),
+                        rows(
+                            "Saved backups",
+                            get(move || Ok(p_bak_recs.backup_record_rows())),
+                            "No saved backups found on currently connected drives",
+                            "Restore copies files safely into ~/Restored-Backup-<timestamp> without overwriting newer files",
+                        ),
+                    ],
+                ),
                 Section::new(
                     "Automatic OS troubleshooter",
                     vec![

@@ -1,9 +1,27 @@
-privacy — Search & privacy (system-search-symbolic)
+privacy — Security & privacy (security-high-symbolic)
 BASIC
+ System security
+  Info 'Security posture'
+  Info 'Firewall'
+  Action 'Enable firewall' — Turns on NeoDesk's host firewall (firewalld) to block unsolicited incoming network traffic destructive=False
+  Choice 'Default firewall zone' — Applied automatically to newly connected networks; per-network profiles live in Network settings
+    · 'public': Public (block incoming)
+    · 'home': Private / Home (local sharing)
+  Choice 'Encrypted Private DNS' — Encrypts system-wide DNS lookups via DNS-over-TLS so ISPs and public Wi-Fi cannot inspect or tamper with them
+    · 'auto': Automatic (network default)
+    · 'cloudflare': Cloudflare (1.1.1.1 DNS-over-TLS)
+    · 'quad9': Quad9 Security (9.9.9.9 DNS-over-TLS)
+    · 'adguard': AdGuard Privacy (DNS-over-TLS)
+  Info 'Disk encryption'
+  Info 'Boot & kernel'
+  Toggle 'SSH remote login server' — Keep off unless you remotely connect into this machine over SSH
  Launcher
   Toggle 'Web suggestions' — While on, what you type in the launcher is sent to Google to suggest searches
   Toggle 'Websites from browser history' — Read locally, only while the launcher is open
 ADVANCED
+ App permissions (Flatpak)
+  Rows 'Sandboxed applications' — Control each Flatpak app's access to your Home folder and network without extra tools empty='No Flatpak applications installed — install apps from the App Store to manage per-app sandbox permissions here'
+    · Firefox | org.mozilla.firefox · Home files: Allowed · Network: Allowed · Devices: Restricted | application-x-executable-symbolic | Block files, Block net
  File index
   Items 'Indexed folders' add='Add…' reorderable=False
   Text 'Add an indexed folder' placeholder='~/Projects'
