@@ -334,17 +334,8 @@ fn rusticl_enable_for_hardware(gpus: &[(String, String)], icd_files: &[String]) 
     if drivers.is_empty() { None } else { Some(drivers.join(",")) }
 }
 
-/// Auto-detect GPUs needing Mesa Rusticl `OpenCL` (`iris`/`radeonsi`/`nouveau`) when no native
-/// vendor `OpenCL` ICD handles the hardware.
-fn detect_rusticl_enable() -> Option<String> {
-    let mut icd_files = Vec::new();
-    if let Ok(entries) = fs::read_dir("/etc/OpenCL/vendors") {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                icd_files.push(name.to_owned());
-            }
-        }
-    }
+/// Detect PCI vendor/device pairs for all DRM cards present under `/sys/class/drm`.
+fn detect_drm_gpus() -> Vec<(String, String)> {
     let mut gpus = Vec::new();
     if let Ok(entries) = fs::read_dir("/sys/class/drm") {
         for entry in entries.flatten() {
@@ -363,16 +354,51 @@ fn detect_rusticl_enable() -> Option<String> {
             }
         }
     }
-    rusticl_enable_for_hardware(&gpus, &icd_files)
+    gpus
+}
+
+/// Auto-detect GPUs needing Mesa Rusticl `OpenCL` (`iris`/`radeonsi`/`nouveau`) when no native
+/// vendor `OpenCL` ICD handles the hardware.
+fn detect_rusticl_enable(gpus: &[(String, String)]) -> Option<String> {
+    let mut icd_files = Vec::new();
+    if let Ok(entries) = fs::read_dir("/etc/OpenCL/vendors") {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                icd_files.push(name.to_owned());
+            }
+        }
+    }
+    rusticl_enable_for_hardware(gpus, &icd_files)
+}
+
+/// Intel Gen8–Gen9.5 GPUs support `D3D_FEATURE_LEVEL_12_1` on Windows and Vulkan 1.4 / SM 6.8 on
+/// Mesa ANV, but `vkd3d-proton` caps them to `11_1` by default, causing D3D12 `12_0`+ apps such as
+/// Adobe Character Animator to fail GPU enumeration (`Feature level 0xc000 is not supported`).
+/// Request `12_1` automatically when an Intel Gen8–Gen9.5 GPU is the only GPU present.
+fn vkd3d_feature_level_for_hardware(gpus: &[(String, String)]) -> Option<&'static str> {
+    let has_gen8_to_gen95 = gpus
+        .iter()
+        .any(|(vendor, device)| vendor.trim().eq_ignore_ascii_case("0x8086") && is_intel_gen8_to_gen95(device));
+    let has_newer_or_discrete = gpus.iter().any(|(vendor, device)| {
+        let v = vendor.trim().to_ascii_lowercase();
+        v == "0x1002" || v == "0x10de" || (v == "0x8086" && !is_intel_gen8_to_gen95(device))
+    });
+    if has_gen8_to_gen95 && !has_newer_or_discrete { Some("12_1") } else { None }
 }
 
 fn is_adobe_dva_manifest(manifest: &AppManifest) -> bool {
-    const DVA_APPS: [&str; 5] = ["premiere", "audition", "media encoder", "after effects", "character animator"];
+    const DVA_APPS: [&str; 6] =
+        ["premiere", "audition", "media encoder", "after effects", "afterfx", "character animator"];
     let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
     haystacks.iter().any(|s| {
         let lower = s.to_ascii_lowercase();
         DVA_APPS.iter().any(|needle| lower.contains(needle))
     })
+}
+
+fn is_adobe_lightroom_manifest(manifest: &AppManifest) -> bool {
+    let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
+    haystacks.iter().any(|s| s.to_ascii_lowercase().contains("lightroom"))
 }
 
 fn is_creative_cloud_desktop_manifest(manifest: &AppManifest) -> bool {
@@ -398,16 +424,34 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
             env.insert(k, v);
         }
     }
+    let drm_gpus = detect_drm_gpus();
     if !env.contains_key("RUSTICL_ENABLE")
-        && let Some(rusticl) = detect_rusticl_enable()
+        && let Some(rusticl) = detect_rusticl_enable(&drm_gpus)
     {
         env.insert("RUSTICL_ENABLE".to_owned(), rusticl);
         // Ensure glibc returns freed Rusticl Clang/LLVM shader compilation arenas immediately to
         // the OS instead of retaining multi-GiB brk heaps on 8 GiB systems.
         env.entry("MALLOC_MMAP_THRESHOLD_".to_owned()).or_insert_with(|| "131072".to_owned());
     }
+    if let Some(fl) = vkd3d_feature_level_for_hardware(&drm_gpus) {
+        env.entry("VKD3D_FEATURE_LEVEL".to_owned()).or_insert_with(|| fl.to_owned());
+    }
+    if !env.contains_key("VKD3D_SHADER_CACHE_PATH") {
+        let cache_dir = pfx.parent().unwrap_or(pfx).join("vkd3d-cache");
+        let _ = fs::create_dir_all(&cache_dir);
+        env.insert("VKD3D_SHADER_CACHE_PATH".to_owned(), cache_dir.to_string_lossy().into_owned());
+    }
     if is_adobe_dva_manifest(manifest) {
         env.entry("NEUTRON_DISABLE_BTW".to_owned()).or_insert_with(|| "1".to_owned());
+    }
+    if is_adobe_lightroom_manifest(manifest) {
+        env.entry("NEUTRON_D2D_COLOR_MANAGEMENT".to_owned()).or_insert_with(|| "1".to_owned());
+    }
+    // `neodesk-comp` tiles full-workspace windows with outer gaps (e.g. 1268x788 in 1280x800) plus
+    // `Maximized` + `Tiled*`. Preserve `Maximized` so apps like Adobe InDesign / InCopy fill the
+    // tile cleanly instead of restoring down to a small saved `rcNormalPosition`.
+    if manifest.driver == GraphicsDriver::Wayland {
+        env.entry("NEUTRON_TILED_NOT_MAX".to_owned()).or_insert_with(|| "0".to_owned());
     }
     if is_creative_cloud_desktop_manifest(manifest) && env.get("DISPLAY").is_some_and(|d| !d.is_empty()) {
         // Creative Cloud Desktop's CEF 116 shell renders cleanly over 2x XWayland; keep Wayland
@@ -1275,6 +1319,15 @@ mod tests {
             rusticl_enable_for_hardware(&[("0x1002".to_owned(), "0x744c".to_owned())], &rusticl_only).as_deref(),
             Some("radeonsi")
         );
+        assert_eq!(vkd3d_feature_level_for_hardware(&[("0x8086".to_owned(), "0x87c0".to_owned())]), Some("12_1"));
+        assert_eq!(
+            vkd3d_feature_level_for_hardware(&[
+                ("0x8086".to_owned(), "0x87c0".to_owned()),
+                ("0x10de".to_owned(), "0x2684".to_owned()),
+            ]),
+            None
+        );
+        assert_eq!(vkd3d_feature_level_for_hardware(&[("0x8086".to_owned(), "0x56a0".to_owned())]), None);
 
         let ppro = AppManifest {
             app_id: "adobe-creative-cloud".to_owned(),
@@ -1285,6 +1338,7 @@ mod tests {
         assert!(is_adobe_dva_manifest(&ppro));
         let env = build_windows_env(&ppro, Path::new("/tmp/ppro-test"));
         assert_eq!(env.get("NEUTRON_DISABLE_BTW").map(String::as_str), Some("1"));
+        assert_eq!(env.get("NEUTRON_TILED_NOT_MAX").map(String::as_str), Some("0"));
 
         let ame = AppManifest {
             app_id: "adobe-creative-cloud".to_owned(),
@@ -1300,5 +1354,15 @@ mod tests {
             ..AppManifest::default()
         };
         assert!(is_creative_cloud_desktop_manifest(&ccd));
+        let lr = AppManifest {
+            app_id: "adobe-creative-cloud".to_owned(),
+            name: "Adobe Lightroom".to_owned(),
+            executable: "C:\\Program Files\\Adobe\\Adobe Lightroom CC\\lightroom.exe".to_owned(),
+            ..AppManifest::default()
+        };
+        assert!(is_adobe_lightroom_manifest(&lr));
+        let lr_env = build_windows_env(&lr, Path::new("/tmp/lr-test"));
+        assert_eq!(lr_env.get("NEUTRON_D2D_COLOR_MANAGEMENT").map(String::as_str), Some("1"));
+        assert_eq!(env.get("NEUTRON_D2D_COLOR_MANAGEMENT"), None);
     }
 }

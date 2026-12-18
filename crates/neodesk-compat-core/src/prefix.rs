@@ -389,6 +389,10 @@ pub fn build_launch_env_with_system(
     // download popups never appear while installed .NET/HTML support stays active automatically.
     let mut overrides = manifest.dll_overrides.clone();
     overrides.entry("winemenubuilder.exe".to_owned()).or_default();
+    // Prefer an app's bundled Microsoft D3DCompiler_47.dll (e.g. Adobe Dimension, Substance 3D,
+    // CEF/Electron, Unity/Unreal) over Wine's vkd3d-shader builtin which lacks HLSL SM5 intrinsics
+    // such as `reversebits()`, while falling back cleanly to builtin when unbundled.
+    overrides.entry("d3dcompiler_47".to_owned()).or_insert_with(|| "native,builtin".to_owned());
     if !local_mono {
         overrides.entry("mscoree".to_owned()).or_default();
     }
@@ -617,6 +621,7 @@ pub fn render_registry_patch_with_options(
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
     out.push_str("\"winemenubuilder.exe\"=\"\"\r\n");
     out.push_str("\"dcomp\"=-\r\n");
+    out.push_str("\"d3dcompiler_47\"=\"native,builtin\"\r\n");
     out.push_str("\"ole32\"=\"native,builtin\"\r\n");
     out.push_str("\"ole32_wine\"=\"native\"\r\n");
     out.push_str("\"sppc\"=\"native,builtin\"\r\n");
@@ -1107,11 +1112,17 @@ mod tests {
         assert_eq!(env.get("PROTON_USE_NTSYNC").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
         assert_eq!(env.get("GAMEID").map(String::as_str), Some("umu-battlenet"));
-        assert_eq!(env.get("WINEDLLOVERRIDES").map(String::as_str), Some("mscoree=;mshtml=;winemenubuilder.exe="));
+        assert_eq!(
+            env.get("WINEDLLOVERRIDES").map(String::as_str),
+            Some("d3dcompiler_47=native,builtin;mscoree=;mshtml=;winemenubuilder.exe=")
+        );
         assert_eq!(env.get("DISPLAY").map(String::as_str), Some(""));
 
         let local_env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), true, true, true);
-        assert_eq!(local_env.get("WINEDLLOVERRIDES").map(String::as_str), Some("winemenubuilder.exe="));
+        assert_eq!(
+            local_env.get("WINEDLLOVERRIDES").map(String::as_str),
+            Some("d3dcompiler_47=native,builtin;winemenubuilder.exe=")
+        );
 
         let fallback_env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), false, true, true);
         assert_eq!(fallback_env.get("WINEFSYNC").map(String::as_str), Some("1"));
