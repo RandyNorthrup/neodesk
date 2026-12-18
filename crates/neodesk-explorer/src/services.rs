@@ -246,7 +246,48 @@ impl Services {
         services.refresh_drives();
         Self::follow(&services);
         Self::follow_config(&services);
+        Self::follow_onedrive(&services);
         services
+    }
+
+    /// Current live Microsoft `OneDrive` sync status (`H86`).
+    #[must_use]
+    pub fn onedrive_status(&self) -> neodesk_services::onedrive::OneDriveStatus {
+        neodesk_services::onedrive::read_status(&self.dirs)
+    }
+
+    /// Canonical `file://` URI for the user's local `OneDrive` root (`~/OneDrive`).
+    #[must_use]
+    pub fn onedrive_uri(&self) -> String {
+        let root = neodesk_services::onedrive::load_config(&self.dirs).resolved_root(&self.dirs);
+        gio::File::for_path(root).uri().to_string()
+    }
+
+    /// Watch `$XDG_STATE_HOME/neodesk/onedrive-status.json` so Sidebar & Home sync badges refresh live.
+    fn follow_onedrive(this: &Rc<Self>) {
+        let state_file = neodesk_services::onedrive::status_path(&this.dirs);
+        if let Some(parent) = state_file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let Ok(watch) =
+            gio::File::for_path(state_file).monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        else {
+            return;
+        };
+        let weak = Rc::downgrade(this);
+        on_change(&watch, move |_, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint
+                    | gio::FileMonitorEvent::Created
+                    | gio::FileMonitorEvent::Renamed
+                    | gio::FileMonitorEvent::MovedIn
+            ) && let Some(services) = weak.upgrade()
+            {
+                services.notify(Change::Drives);
+            }
+        });
+        this.watches.borrow_mut().push(watch);
     }
 
     /// Follow the config file: a change made to it elsewhere (by hand, by NeoDesk's Settings or theme) is taken.

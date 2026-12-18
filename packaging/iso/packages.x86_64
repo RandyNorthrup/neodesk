@@ -58,6 +58,7 @@ gvfs-mtp
 gvfs-gphoto2
 gvfs-afc
 gvfs-smb
+rclone
 gvfs-dnssd
 usbmuxd
 libimobiledevice

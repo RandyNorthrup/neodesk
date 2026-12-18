@@ -307,6 +307,7 @@ configure_services() {
 			neodesk-indexer.service \
 			neodesk-explorer.service \
 			neodesk-office-update.timer \
+			neodesk-onedrive.timer \
 			neodesk-update-check.timer || true
 	fi
 }

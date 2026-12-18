@@ -104,6 +104,12 @@ impl sidebar::Host for ChooserWindow {
         }
     }
 
+    fn open_onedrive(&self, _new_tab: bool) {
+        let status = self.services.onedrive_status();
+        let _ = std::fs::create_dir_all(&status.local_root);
+        self.tab.navigate(Place::path(&status.local_root));
+    }
+
     fn entry_menu(&self, _entry: &Entry, _widget: &gtk::Widget, _x: f64, _y: f64) {}
     fn sidebar_menu(&self, _widget: &gtk::Widget, _x: f64, _y: f64) {}
     fn open_settings(&self) {}

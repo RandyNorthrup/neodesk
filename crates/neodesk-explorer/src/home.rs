@@ -285,22 +285,7 @@ impl HomePage {
         }
         self.cards.borrow_mut().clear();
         self.drive_meters.borrow_mut().clear();
-        let quick = flow(QUICK_PER_LINE, true);
-        for pin in services.pins.folders().unwrap_or_default() {
-            let file = gio::File::for_uri(&pin.uri);
-            let name = pin.label.clone().unwrap_or_else(|| {
-                file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned())
-            });
-            let button = quick_card(&crate::icons::of_folder(&pin.uri), &name, &file.parse_name());
-            let (weak, uri) = (Rc::downgrade(host), pin.uri.clone());
-            button.connect_clicked(move |_| {
-                if let Some(host) = weak.upgrade() {
-                    host.open(Place::Folder(uri.clone()), false);
-                }
-            });
-            with_menu(&self.cards, &button, Entry::Pinned(pin.uri.clone()), host);
-            append(&quick, &button);
-        }
+        let quick = build_quick_access_cards(&self.cards, services, host);
         let options = services.options().clone();
         if options.show_quick_access_widget {
             self.add_widget(
@@ -358,6 +343,7 @@ impl HomePage {
             append(&drive_cards, &button);
         }
         if options.show_drives_widget {
+            append_onedrive_card(&self.cards, &drive_cards, services, host);
             self.add_widget(
                 strings::DRIVES,
                 &drive_cards,
@@ -381,6 +367,53 @@ impl HomePage {
             );
         }
     }
+}
+
+fn build_quick_access_cards<H: Host>(cards: &Cards, services: &Rc<Services>, host: &Rc<H>) -> gtk::FlowBox {
+    let quick = flow(QUICK_PER_LINE, true);
+    for pin in services.pins.folders().unwrap_or_default() {
+        let file = gio::File::for_uri(&pin.uri);
+        let name = pin
+            .label
+            .clone()
+            .unwrap_or_else(|| file.basename().map_or_else(|| pin.uri.clone(), |b| b.to_string_lossy().into_owned()));
+        let button = quick_card(&crate::icons::of_folder(&pin.uri), &name, &file.parse_name());
+        let (weak, uri) = (Rc::downgrade(host), pin.uri.clone());
+        button.connect_clicked(move |_| {
+            if let Some(host) = weak.upgrade() {
+                host.open(Place::Folder(uri.clone()), false);
+            }
+        });
+        with_menu(cards, &button, Entry::Pinned(pin.uri.clone()), host);
+        append(&quick, &button);
+    }
+    quick
+}
+
+/// Append the native Microsoft `OneDrive` cloud drive card alongside local & network drives (`H86`).
+fn append_onedrive_card<H: Host>(cards: &Cards, drive_cards: &gtk::FlowBox, services: &Rc<Services>, host: &Rc<H>) {
+    let od = services.onedrive_status();
+    let od_icon = themed(&["neodesk-onedrive"]);
+    let (od_space, od_bar) = match (od.free_bytes, od.total_bytes) {
+        (Some(free), Some(total)) if od.connected && total > 0 => {
+            let (share, label, nearly_full) = usage_metrics(drives::Usage {
+                free,
+                total,
+                nearly_full: (total.saturating_sub(free) * 10) >= total * 9,
+            });
+            (format!("{} · {label}", od.message), Some((share, nearly_full)))
+        }
+        _ => (od.message.clone(), None),
+    };
+    let (od_button, _, _) = drive_card(&od_icon, &od.account_label, Some(&od_space), od_bar);
+    let weak_od = Rc::downgrade(host);
+    od_button.connect_clicked(move |_| {
+        if let Some(host) = weak_od.upgrade() {
+            host.open_onedrive(false);
+        }
+    });
+    with_menu(cards, &od_button, Entry::OneDrive, host);
+    append(drive_cards, &od_button);
 }
 
 /// A Favorite's line on Home (the file at `uri`: its icon, name and folder), opening it with its app.

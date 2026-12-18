@@ -3025,6 +3025,13 @@ impl sidebar::Host for Window {
         }
     }
 
+    fn open_onedrive(&self, new_tab: bool) {
+        let root = neodesk_services::onedrive::load_config(&self.services.dirs).resolved_root(&self.services.dirs);
+        let _ = std::fs::create_dir_all(&root);
+        let uri = gio::File::for_path(&root).uri().to_string();
+        self.open(Place::Folder(uri), new_tab);
+    }
+
     fn open_file(&self, uri: &str) {
         Window::open_file(self, uri);
     }
@@ -3214,6 +3221,13 @@ impl sidebar::Host for Window {
                 rest.append_item(&target(strings::REMOVE_FROM_FAVORITES, "win.entry-unfavorite", uri));
                 menu.append_section(None, &rest);
             }
+            Entry::OneDrive => {
+                let actions = gio::Menu::new();
+                actions.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.entry-open-onedrive-tab"));
+                actions.append(Some("Sync OneDrive Now"), Some("win.entry-sync-onedrive"));
+                actions.append(Some("Manage OneDrive Backup…"), Some("win.entry-manage-onedrive"));
+                menu.append_section(None, &actions);
+            }
             Entry::Home | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return,
         }
         self.ensure_entry_actions();
@@ -3229,6 +3243,11 @@ impl sidebar::Host for Window {
         };
         match entry {
             Entry::Home => return,
+            Entry::OneDrive => {
+                menu.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.entry-open-onedrive-tab"));
+                menu.append(Some("Sync OneDrive Now"), Some("win.entry-sync-onedrive"));
+                menu.append(Some("Manage OneDrive Backup…"), Some("win.entry-manage-onedrive"));
+            }
             Entry::Network => {
                 menu.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.entry-open-network-tab"));
                 menu.append(Some(strings::MAP_NETWORK_DRIVE), Some("win.map-network-drive"));
@@ -3421,6 +3440,33 @@ impl Window {
                     sidebar::Host::open(&*window, Place::Folder(uri), false);
                 }
             });
+        });
+        self.add_action("entry-open-onedrive-tab", |w| sidebar::Host::open_onedrive(w.as_ref(), true));
+        self.add_action("entry-sync-onedrive", |w| {
+            let dirs = w.services.dirs.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(neodesk_services::onedrive::sync_now(&dirs));
+            });
+            let weak = w.me.borrow().clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                let Ok(res) = rx.try_recv() else { return glib::ControlFlow::Continue };
+                if let Some(window) = weak.upgrade() {
+                    window.services.notify(Change::Drives);
+                    if let Err(err) = res {
+                        dialogs::tell(window.window.upcast_ref(), "Microsoft OneDrive", &err);
+                    }
+                }
+                glib::ControlFlow::Break
+            });
+        });
+        self.add_action("entry-manage-onedrive", |_w| {
+            let _ = std::process::Command::new("neodesk")
+                .args(["settings", "maintenance"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
         });
         self.add_action("entry-open-network-tab", |w| w.add_tab(Place::Network(None), false));
         self.add_action("entry-refresh-network", |w| {

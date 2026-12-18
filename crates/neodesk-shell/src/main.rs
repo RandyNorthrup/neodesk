@@ -35,6 +35,91 @@ fn osd_without_host(action: &str) -> ExitCode {
     }
 }
 
+fn write_line(to_stderr: bool, msg: &str) {
+    if to_stderr {
+        let mut stderr = std::io::stderr().lock();
+        let _ = std::io::Write::write_fmt(&mut stderr, format_args!("{msg}\n"));
+    } else {
+        let mut stdout = std::io::stdout().lock();
+        let _ = std::io::Write::write_fmt(&mut stdout, format_args!("{msg}\n"));
+    }
+}
+
+fn report_onedrive(
+    action: &str,
+    quiet: bool,
+    res: Result<neodesk_services::onedrive::OneDriveStatus, String>,
+) -> ExitCode {
+    match res {
+        Ok(status) => {
+            if !quiet {
+                write_line(false, &status.message);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            write_line(true, &format!("neodesk-shell: onedrive {action}: {err}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `neodesk-shell onedrive <status|sync|connect|disconnect|add-folder|remove-folder>`: headless CLI for
+/// Microsoft `OneDrive` sync (`neodesk-onedrive.service` & user/Settings commands) without starting GTK.
+fn onedrive_cli(args: &[String]) -> ExitCode {
+    let dirs = match paths::resolve() {
+        Ok(d) => d,
+        Err(err) => {
+            write_line(true, &format!("neodesk-shell: onedrive: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let sub = args.first().map_or("status", String::as_str);
+    let quiet = args.iter().any(|a| a == "--quiet" || a == "-q");
+    match sub {
+        "status" => {
+            if let Ok(json) = serde_json::to_string_pretty(&neodesk_services::onedrive::read_status(&dirs)) {
+                write_line(false, &json);
+            }
+            ExitCode::SUCCESS
+        }
+        "sync" => {
+            let cfg = neodesk_services::onedrive::load_config(&dirs);
+            if !neodesk_services::onedrive::is_remote_configured(&dirs, &cfg.remote_name) || !cfg.enabled {
+                if !quiet {
+                    write_line(false, "OneDrive is not connected or sync is paused.");
+                }
+                return ExitCode::SUCCESS;
+            }
+            report_onedrive("sync", quiet, neodesk_services::onedrive::sync_now(&dirs))
+        }
+        "connect" => report_onedrive("connect", false, neodesk_services::onedrive::connect_interactive(&dirs)),
+        "disconnect" => report_onedrive("disconnect", false, neodesk_services::onedrive::disconnect(&dirs)),
+        "add-folder" | "remove-folder" => {
+            let Some(folder) = args.get(1) else {
+                write_line(true, &format!("usage: neodesk-shell onedrive {sub} <folder>"));
+                return ExitCode::from(2);
+            };
+            let res = if sub == "add-folder" {
+                neodesk_services::onedrive::add_backup_folder(&dirs, folder)
+            } else {
+                neodesk_services::onedrive::remove_backup_folder(&dirs, folder)
+            };
+            match res {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    write_line(true, &format!("neodesk-shell: onedrive: {err}"));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        other => {
+            write_line(true, &format!("neodesk-shell: unknown onedrive action '{other}'"));
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     neodesk_shell::trace::process_started();
     neodesk_shell::memory::return_large_buffers(); // first, while this is the only thread
@@ -44,6 +129,9 @@ fn main() -> ExitCode {
         && command == "osd"
     {
         return osd_without_host(action);
+    }
+    if args.first().map(String::as_str) == Some("onedrive") {
+        return onedrive_cli(&args[1..]);
     }
     neodesk_shell::preload::gl_driver(); // beside the main thread's start-up (allocator settings are made above)
     let dirs = match paths::resolve() {

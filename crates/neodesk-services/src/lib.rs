@@ -24,6 +24,7 @@ pub mod network_shares;
 pub mod night_light;
 pub mod nm;
 pub mod notifications;
+pub mod onedrive;
 pub mod players;
 pub mod polkit;
 pub mod power_actions;

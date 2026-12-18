@@ -1,0 +1,10 @@
+[Unit]
+Description=NeoDesk Microsoft OneDrive Cloud Backup & Sync
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/neodesk-shell onedrive sync --quiet
+Nice=15
+IOSchedulingClass=idle

@@ -11,9 +11,10 @@ use neodesk_services::backup::{self, BackupDestination, BackupRecord};
 use neodesk_services::maintenance::{
     self, CleanupReport, CodecReport, DiagCheck, DiagSeverity, OptimizeStrategy, StorageVolume, format_bytes,
 };
+use neodesk_services::onedrive::{self, OneDriveConfig, OneDriveStatus, SyncState};
 
-use crate::settings::controls::build::{action, info, rows};
-use crate::settings::controls::{PageSpec, Res, Row, RowAction, Section, SettingError, get};
+use crate::settings::controls::build::{action, info, items, rows, text, toggle};
+use crate::settings::controls::{PageSpec, Res, Row, RowAction, Section, SettingError, get, set};
 
 /// Backend trait for Storage & Diagnostics so tests can inject deterministic data without touching system disks.
 pub trait MaintenanceBackend {
@@ -83,6 +84,49 @@ pub trait MaintenanceBackend {
     /// Snapshot unreadable or restore failed.
     fn restore_backup(&self, _backup_dir: &Path) -> Res<String> {
         Err(SettingError::new("restore is unavailable"))
+    }
+    /// Current Microsoft `OneDrive` configuration.
+    fn onedrive_config(&self) -> OneDriveConfig {
+        OneDriveConfig::default()
+    }
+    /// Live Microsoft `OneDrive` sync status.
+    fn onedrive_status(&self) -> OneDriveStatus {
+        OneDriveStatus::default()
+    }
+    /// Persist updated Microsoft `OneDrive` configuration (Known Folder toggles & extra folders).
+    ///
+    /// # Errors
+    /// Returns a user-facing error if saving config fails.
+    fn save_onedrive_config(&self, _cfg: &OneDriveConfig) -> Res<()> {
+        Ok(())
+    }
+    /// Launch interactive Microsoft / Entra ID `OneDrive` `OAuth` sign-in.
+    ///
+    /// # Errors
+    /// Returns a user-facing error if sign-in fails or was cancelled.
+    fn connect_onedrive(&self) -> Res<String> {
+        Err(SettingError::new("OneDrive is unavailable"))
+    }
+    /// Trigger an immediate `OneDrive` backup & sync cycle.
+    ///
+    /// # Errors
+    /// Returns a user-facing error if not connected or sync fails.
+    fn sync_onedrive(&self) -> Res<String> {
+        Err(SettingError::new("OneDrive is unavailable"))
+    }
+    /// Disconnect `OneDrive` without deleting local files.
+    ///
+    /// # Errors
+    /// Returns a user-facing error if disconnecting fails.
+    fn disconnect_onedrive(&self) -> Res<String> {
+        Err(SettingError::new("OneDrive is unavailable"))
+    }
+    /// Open the local `OneDrive` folder in File Explorer.
+    ///
+    /// # Errors
+    /// Returns a user-facing error if launching File Explorer fails.
+    fn open_onedrive_folder(&self) -> Res<String> {
+        Err(SettingError::new("OneDrive folder is unavailable"))
     }
 }
 
@@ -234,6 +278,49 @@ impl MaintenanceBackend for RealMaintenanceBackend {
     fn restore_backup(&self, backup_dir: &Path) -> Res<String> {
         let restored = backup::restore_backup(backup_dir, &self.dirs.home).map_err(SettingError)?;
         Ok(format!("Restored backup safely to {}", restored.display()))
+    }
+
+    fn onedrive_config(&self) -> OneDriveConfig {
+        onedrive::load_config(&self.dirs)
+    }
+
+    fn onedrive_status(&self) -> OneDriveStatus {
+        onedrive::read_status(&self.dirs)
+    }
+
+    fn save_onedrive_config(&self, cfg: &OneDriveConfig) -> Res<()> {
+        let mut clean = cfg.clone();
+        clean.extra_folders =
+            cfg.extra_folders.iter().filter_map(|f| onedrive::sanitize_extra_folder(&self.dirs.home, f)).collect();
+        onedrive::save_config(&self.dirs, &clean).map_err(SettingError)
+    }
+
+    fn connect_onedrive(&self) -> Res<String> {
+        let status = onedrive::connect_interactive(&self.dirs).map_err(SettingError)?;
+        Ok(status.message)
+    }
+
+    fn sync_onedrive(&self) -> Res<String> {
+        let status = onedrive::sync_now(&self.dirs).map_err(SettingError)?;
+        Ok(status.message)
+    }
+
+    fn disconnect_onedrive(&self) -> Res<String> {
+        let status = onedrive::disconnect(&self.dirs).map_err(SettingError)?;
+        Ok(status.message)
+    }
+
+    fn open_onedrive_folder(&self) -> Res<String> {
+        let root = onedrive::load_config(&self.dirs).resolved_root(&self.dirs);
+        let _ = std::fs::create_dir_all(&root);
+        std::process::Command::new("neodesk-explorer")
+            .arg(&root)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| SettingError(format!("open File Explorer: {e}")))?;
+        Ok(format!("Opened {}", root.display()))
     }
 }
 
@@ -402,6 +489,142 @@ impl MaintenancePage {
             .collect()
     }
 
+    fn onedrive_summary(&self) -> String {
+        let st = self.backend.onedrive_status();
+        let quota = match (st.free_bytes, st.total_bytes) {
+            (Some(free), Some(total)) if total > 0 => {
+                format!(" · {} free of {}", format_bytes(free), format_bytes(total))
+            }
+            _ => String::new(),
+        };
+        let state_label = match st.state {
+            SyncState::NotConnected => "Not signed in",
+            SyncState::UpToDate => "Up to date",
+            SyncState::Syncing => "Syncing…",
+            SyncState::Paused => "Paused",
+            SyncState::Error => "Needs attention",
+        };
+        if st.connected {
+            if st.message.to_ascii_lowercase().starts_with(&state_label.to_ascii_lowercase()) {
+                format!("{} · {}{quota}", st.account_label, st.message)
+            } else {
+                format!("{} ({state_label}) · {}{quota}", st.account_label, st.message)
+            }
+        } else {
+            format!("{state_label} — sign in with your Microsoft or Entra ID account to enable cloud backup")
+        }
+    }
+
+    fn onedrive_folder_toggle(
+        &self,
+        label: &str,
+        desc: &str,
+        read: fn(&OneDriveConfig) -> bool,
+        write: fn(&mut OneDriveConfig, bool),
+    ) -> crate::settings::controls::Control {
+        let b_get = Rc::clone(&self.backend);
+        let b_set = Rc::clone(&self.backend);
+        toggle(
+            label,
+            get(move || Ok(read(&b_get.onedrive_config()))),
+            set(move |v| {
+                let mut cfg = b_set.onedrive_config();
+                write(&mut cfg, v);
+                b_set.save_onedrive_config(&cfg)
+            }),
+            desc,
+        )
+    }
+
+    fn onedrive_section(self: &Rc<Self>) -> Section {
+        let p_sum = Rc::clone(self);
+        let b_conn = Rc::clone(&self.backend);
+        let b_sync = Rc::clone(&self.backend);
+        let b_open = Rc::clone(&self.backend);
+        let b_disc = Rc::clone(&self.backend);
+        let b_add_folder = Rc::clone(&self.backend);
+        let b_extra_get = Rc::clone(&self.backend);
+        let b_extra_set = Rc::clone(&self.backend);
+        Section::new(
+            "Microsoft OneDrive cloud backup",
+            vec![
+                info("OneDrive status", get(move || Ok(p_sum.onedrive_summary()))),
+                action(
+                    "Sign in with Microsoft OneDrive",
+                    get(move || b_conn.connect_onedrive().map(Some)),
+                    "Connects Personal Microsoft or Enterprise Microsoft 365 / Entra ID OneDrive and appears natively in File Explorer",
+                    false,
+                ),
+                action(
+                    "Sync OneDrive Now",
+                    get(move || b_sync.sync_onedrive().map(Some)),
+                    "Immediately backs up Desktop, Documents, Pictures, and selected folders to OneDrive",
+                    false,
+                ),
+                action(
+                    "Open OneDrive in File Explorer",
+                    get(move || b_open.open_onedrive_folder().map(Some)),
+                    "Browse your synced OneDrive files directly in File Explorer",
+                    false,
+                ),
+                self.onedrive_folder_toggle(
+                    "Back up Desktop",
+                    "Automatically back up ~/Desktop into OneDrive/Desktop",
+                    |c| c.backup_desktop,
+                    |c, v| c.backup_desktop = v,
+                ),
+                self.onedrive_folder_toggle(
+                    "Back up Documents",
+                    "Automatically back up ~/Documents into OneDrive/Documents",
+                    |c| c.backup_documents,
+                    |c, v| c.backup_documents = v,
+                ),
+                self.onedrive_folder_toggle(
+                    "Back up Pictures",
+                    "Automatically back up ~/Pictures into OneDrive/Pictures",
+                    |c| c.backup_pictures,
+                    |c, v| c.backup_pictures = v,
+                ),
+                text(
+                    "Add folder to OneDrive backup",
+                    get(|| Ok(String::new())),
+                    set(move |folder: String| {
+                        let trimmed = folder.trim();
+                        if trimmed.is_empty() {
+                            return Ok(());
+                        }
+                        let mut cfg = b_add_folder.onedrive_config();
+                        if !cfg.extra_folders.iter().any(|f| f.eq_ignore_ascii_case(trimmed)) {
+                            cfg.extra_folders.push(trimmed.to_owned());
+                            b_add_folder.save_onedrive_config(&cfg)?;
+                        }
+                        Ok(())
+                    }),
+                    "e.g. Music, Projects, Saved Games",
+                    "Type any Home folder name and press Enter to include it in OneDrive backup",
+                ),
+                items(
+                    "Additional backed-up folders",
+                    get(move || Ok(b_extra_get.onedrive_config().extra_folders)),
+                    set(move |folders| {
+                        let mut cfg = b_extra_set.onedrive_config();
+                        cfg.extra_folders = folders;
+                        b_extra_set.save_onedrive_config(&cfg)
+                    }),
+                    None,
+                    false,
+                    "Add any extra Home folders (e.g. Music, Saved Games, Projects) to sync with OneDrive",
+                ),
+                action(
+                    "Disconnect OneDrive",
+                    get(move || b_disc.disconnect_onedrive().map(Some)),
+                    "Signs out of OneDrive and stops background syncing without deleting any local files",
+                    true,
+                ),
+            ],
+        )
+    }
+
     fn backup_section(self: &Rc<Self>) -> Section {
         let p_bak_dest = Rc::clone(self);
         let p_bak_recs = Rc::clone(self);
@@ -457,6 +680,7 @@ impl MaintenancePage {
             let p_rep_rows = Rc::clone(&page);
 
             vec![
+                page.onedrive_section(),
                 page.backup_section(),
                 page.codecs_section(),
                 Section::new(

@@ -35,6 +35,8 @@ const ICON: i32 = 16;
 pub enum Entry {
     /// Home.
     Home,
+    /// Native Microsoft `OneDrive` cloud root (`H86`).
+    OneDrive,
     /// Native Network neighborhood (`H87`).
     Network,
     /// A pinned folder (its URI).
@@ -53,6 +55,8 @@ pub enum Entry {
 pub trait Host: 'static {
     /// Open `place` (in a new tab when asked: middle click, Ctrl+click).
     fn open(&self, place: Place, new_tab: bool);
+    /// Open `OneDrive` root (`~/OneDrive`), creating it if needed (`H86`).
+    fn open_onedrive(&self, new_tab: bool);
     /// Open a Favorite (a file) with its app.
     fn open_file(&self, uri: &str);
     /// Mount the drive at `index` and open it (DRV-02).
@@ -226,6 +230,7 @@ fn compact_row(icon: &gio::Icon, name: &str) -> gtk::ListBoxRow {
 fn open_entry(entry: Entry, host: &dyn Host, new_tab: bool) {
     match entry {
         Entry::Home => host.open(Place::Home, new_tab),
+        Entry::OneDrive => host.open_onedrive(new_tab),
         Entry::Network => host.open(Place::Network(None), new_tab),
         Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
         Entry::RecycleBin => host.open(Place::Folder(TRASH_URI.to_owned()), new_tab),
@@ -417,7 +422,7 @@ impl Sidebar {
                 }
                 Entry::Favorite(uri) => uri,
                 Entry::Drive(index) => sidebar.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone()?,
-                Entry::Home | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return None,
+                Entry::Home | Entry::OneDrive | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return None,
             };
             Some((vec![gio::File::for_uri(&uri)], row.upcast()))
         };
@@ -470,6 +475,7 @@ impl Sidebar {
     fn destination(&self, row: &gtk::ListBoxRow) -> Option<String> {
         match self.entry_at(row)? {
             Entry::Pinned(uri) => Some(uri),
+            Entry::OneDrive => Some(self.services.borrow().as_ref()?.onedrive_uri()),
             Entry::RecycleBin => Some(TRASH_URI.to_owned()),
             Entry::Drive(index) => self.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone(),
             Entry::Home | Entry::Network | Entry::Favorite(_) | Entry::Section(_) => None,
@@ -505,7 +511,7 @@ impl Sidebar {
                 }
                 Some(decision)
             }
-            (Entry::Pinned(_) | Entry::RecycleBin | Entry::Drive(_), _) => {
+            (Entry::Pinned(_) | Entry::OneDrive | Entry::RecycleBin | Entry::Drive(_), _) => {
                 let destination = self.destination(&row)?;
                 let file = gio::File::for_uri(&destination);
                 let name = row
@@ -684,6 +690,36 @@ impl Sidebar {
             add(compact_row(&home, strings::HOME), Some(Entry::Home));
         } else {
             add(row(&home, strings::HOME, None, 0), Some(Entry::Home));
+        }
+        // Native Microsoft OneDrive entry directly under Home with live sync badge (Windows 11 File Explorer parity, H86).
+        let od = services.onedrive_status();
+        let od_icon = themed(&["neodesk-onedrive"]);
+        let od_tip = if od.connected {
+            format!("{} — {}\n{}", od.account_label, od.message, od.local_root.display())
+        } else {
+            format!("{} — {}", od.account_label, od.message)
+        };
+        if compact {
+            add(compact_row(&od_icon, &od.account_label), Some(Entry::OneDrive));
+        } else {
+            let od_row = row(&od_icon, &od.account_label, Some(&od_tip), 0);
+            if let Some(content) = od_row.child().and_downcast::<gtk::Box>() {
+                if let Some(label) = content.last_child() {
+                    label.set_hexpand(true);
+                }
+                let badge_name = match od.state {
+                    neodesk_services::onedrive::SyncState::UpToDate => "explorer-status-available-filled-symbolic",
+                    neodesk_services::onedrive::SyncState::Syncing => "explorer-status-syncing-symbolic",
+                    neodesk_services::onedrive::SyncState::Error => "explorer-status-warning-symbolic",
+                    neodesk_services::onedrive::SyncState::NotConnected
+                    | neodesk_services::onedrive::SyncState::Paused => "explorer-status-cloud-symbolic",
+                };
+                let badge = gtk::Image::from_icon_name(badge_name);
+                badge.set_pixel_size(14);
+                badge.set_opacity(if od.connected { 0.92 } else { 0.55 });
+                content.append(&badge);
+            }
+            add(od_row, Some(Entry::OneDrive));
         }
         let sections = Self::shown_sections(services);
         let folded = services.sections.borrow().0.clone();
@@ -866,10 +902,12 @@ impl Sidebar {
 
     /// The item that is the shown place, if it has one.
     fn current_entry(&self) -> Option<Entry> {
+        let od_uri = self.services.borrow().as_ref().map(|s| s.onedrive_uri());
         match self.place.borrow().as_ref() {
             Some(Place::Home) => Some(Entry::Home),
             Some(Place::Network(_)) => Some(Entry::Network),
             Some(p) if p.is_trash() => Some(Entry::RecycleBin),
+            Some(Place::Folder(uri)) if od_uri.as_deref() == Some(uri.as_str()) => Some(Entry::OneDrive),
             Some(Place::Folder(uri)) => Some(Entry::Pinned(uri.clone())),
             Some(Place::Search { .. } | Place::Settings) | None => None,
         }

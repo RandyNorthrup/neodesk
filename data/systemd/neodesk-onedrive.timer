@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic Microsoft OneDrive Cloud Backup & Sync
+
+[Timer]
+OnStartupSec=60
+OnUnitActiveSec=5min
+Persistent=true
+Unit=neodesk-onedrive.service
+
+[Install]
+WantedBy=timers.target
