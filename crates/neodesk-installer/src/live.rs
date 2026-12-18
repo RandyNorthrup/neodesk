@@ -1158,6 +1158,28 @@ fn provision_target_users(root: &Path, account: &AccountSpec<'_>) -> Result<(), 
     Ok(())
 }
 
+/// Prefix denoting a verified Flathub Flatpak application ID inside optional installer selections
+/// (e.g. `"flatpak:com.google.Chrome"`).
+pub const FLATPAK_PKG_PREFIX: &str = "flatpak:";
+
+/// Partition `extra_packages` into `(pacman_packages, flatpak_app_ids)` cleanly so Flathub apps
+/// such as Google Chrome (`flatpak:com.google.Chrome`) are never passed to `pacman`.
+#[must_use]
+pub fn split_target_packages<'a>(extra_packages: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
+    let mut pacman = BTreeSet::new();
+    let mut flatpak = BTreeSet::new();
+    for &entry in extra_packages {
+        if let Some(app_id) = entry.strip_prefix(FLATPAK_PKG_PREFIX) {
+            if !app_id.is_empty() {
+                flatpak.insert(app_id);
+            }
+        } else if !entry.is_empty() {
+            pacman.insert(entry);
+        }
+    }
+    (pacman.into_iter().collect(), flatpak.into_iter().collect())
+}
+
 /// Resolve the deduplicated list of Arch packages to install into the target OS root
 /// (hardware GPU drivers, online-ISO full-OS completion packages when booted from the
 /// `< 2.0 GiB` Direct Online ISO, plus user-selected optional software bundles).
@@ -1167,11 +1189,12 @@ pub fn target_install_packages<'a>(
     is_online_iso: bool,
     extra_packages: &[&'a str],
 ) -> Vec<&'a str> {
+    let (pacman_extra, _) = split_target_packages(extra_packages);
     let mut pkgs: BTreeSet<&'a str> = gpu_driver_packages(gpus).into_iter().collect();
     if is_online_iso {
         pkgs.extend(ONLINE_COMPLETION_PACKAGES.iter().copied());
     }
-    pkgs.extend(extra_packages.iter().copied());
+    pkgs.extend(pacman_extra);
     pkgs.into_iter().collect()
 }
 
@@ -1238,9 +1261,10 @@ pub fn finalize_live_target(
     let is_online_iso = Path::new(ONLINE_ISO_MARKER).exists();
     let gpus = detect_gpus_in(Path::new("/sys/bus/pci/devices"));
     let has_nvidia = gpus.contains(&GpuVendor::Nvidia);
+    let (_, flatpak_apps) = split_target_packages(extra_packages);
     install_missing_target_packages(root, &gpus, is_online_iso, extra_packages, emit);
 
-    finalize_target_services_and_caches(root)?;
+    finalize_target_services_and_caches(root, &flatpak_apps, emit)?;
 
     emit(0.93, "Staging Linux kernels & building fast boot image (mkinitcpio)…");
     let staged_kernels = stage_target_kernels(root)?;
@@ -1418,7 +1442,11 @@ fn configure_target_bluetooth(root: &Path) {
     let _ = fs::write(&conf_path, out);
 }
 
-fn finalize_target_services_and_caches(root: &Path) -> Result<(), String> {
+fn finalize_target_services_and_caches(
+    root: &Path,
+    flatpak_apps: &[&str],
+    emit: &mut dyn FnMut(f64, &str),
+) -> Result<(), String> {
     install_target_pam_configs(root)?;
     configure_target_bluetooth(root);
     let _ = run_logged(
@@ -1458,6 +1486,13 @@ fn finalize_target_services_and_caches(root: &Path) -> Result<(), String> {
         ],
         None,
     );
+    if !flatpak_apps.is_empty() {
+        emit(0.92, &format!("Installing {} Flathub app(s) (e.g. Google Chrome)…", flatpak_apps.len()));
+        let mut argv =
+            vec![TARGET_MOUNT, "/usr/bin/flatpak", "install", "--system", "-y", "--noninteractive", "flathub"];
+        argv.extend(flatpak_apps.iter().copied());
+        let _ = run_logged("/usr/bin/arch-chroot", &argv, None);
+    }
     let _ = run_logged(
         "/usr/bin/arch-chroot",
         &[TARGET_MOUNT, "/usr/bin/update-desktop-database", "/usr/share/applications"],
@@ -1684,5 +1719,15 @@ Boot000A  NeoDesk OS\tHD(1,GPT,...)/File(\\EFI\\BOOT\\BOOTX64.EFI)
 
         // Second call is idempotent because an active Server line is now present.
         assert!(!ensure_target_arch_mirrorlist(root).expect("idempotent"));
+    }
+
+    #[test]
+    fn splits_pacman_and_flatpak_selected_packages() {
+        let (pacman, flatpak) = split_target_packages(&["chromium", "flatpak:com.google.Chrome", "firefox"]);
+        assert_eq!(pacman, vec!["chromium", "firefox"]);
+        assert_eq!(flatpak, vec!["com.google.Chrome"]);
+        let resolved = target_install_packages(&[], false, &["chromium", "flatpak:com.google.Chrome"]);
+        assert!(resolved.contains(&"chromium"));
+        assert!(!resolved.iter().any(|p| p.contains("flatpak:") || p.contains("com.google.Chrome")));
     }
 }

@@ -127,7 +127,7 @@ pub fn build_css(theme: &Theme) -> String {
 pub fn install_style(display: &gdk::Display, theme_name: &str) {
     gtk::Settings::for_display(display).set_gtk_entry_select_on_focus(false);
     let theme = theme_model::builtin(theme_name)
-        .or_else(|_| theme_model::builtin("rose-gold"))
+        .or_else(|_| theme_model::builtin("slate"))
         .unwrap_or_else(|_| fallback_theme());
     let provider = gtk::CssProvider::new();
     provider.load_from_string(&build_css(&theme));
@@ -135,7 +135,7 @@ pub fn install_style(display: &gdk::Display, theme_name: &str) {
 }
 
 fn fallback_theme() -> Theme {
-    theme_model::builtin("rose-gold").unwrap_or_else(|_| unreachable!("rose-gold is embedded at compile time"))
+    theme_model::builtin("slate").unwrap_or_else(|_| unreachable!("slate is embedded at compile time"))
 }
 
 fn read_hostname() -> String {

@@ -157,7 +157,7 @@ fn push_layer_elements<'a>(
     out: &mut Vec<DrmElement<'a>>,
     markers: &mut Vec<BlurMarker>,
 ) {
-    for layer in layer_map.layers_on(target).rev() {
+    for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: smithay::utils::Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();

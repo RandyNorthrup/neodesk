@@ -632,8 +632,51 @@ pub(crate) fn window_popup_under_on_output(
     None
 }
 
+/// Layer namespace for the NeoDesk Polkit administrator authentication modal, which must always
+/// stack above Settings and other `Layer::Overlay` sheets for rendering, pointer hits, and keyboard focus.
+const POLKIT_LAYER_NAMESPACE: &str = "neodesk-polkit";
+
+/// Return all mapped layer surfaces on `target` ordered strictly front-to-back (topmost first).
+///
+/// On `Layer::Overlay`, `neodesk-polkit` always precedes every other overlay so an authentication
+/// modal opened from Settings (which is itself a full-screen `Layer::Overlay`) is guaranteed to
+/// render on top, receive clicks, and keep exclusive keyboard focus even while Settings repaints.
+pub(crate) fn ordered_layers_front_to_back(
+    map: &smithay::desktop::LayerMap,
+    target: Layer,
+) -> Vec<&smithay::desktop::LayerSurface> {
+    let mut ordered: Vec<&smithay::desktop::LayerSurface> = map.layers_on(target).rev().collect();
+    if target == Layer::Overlay {
+        ordered.sort_by_key(|layer| i32::from(layer.namespace() != POLKIT_LAYER_NAMESPACE));
+    }
+    ordered
+}
+
+/// Return the single highest-priority mapped (`has_buffer`) layer surface requesting exclusive
+/// keyboard focus across `Layer::Overlay` (with `neodesk-polkit` highest) and `Layer::Top`.
+pub(crate) fn topmost_exclusive_layer(state: &NeoDeskComp) -> Option<WlSurface> {
+    for target in [Layer::Overlay, Layer::Top] {
+        for output in &state.outputs {
+            let map = layer_map_for_output(output);
+            for layer in ordered_layers_front_to_back(&map, target) {
+                if layer.cached_state().keyboard_interactivity != KeyboardInteractivity::Exclusive {
+                    continue;
+                }
+                let surface = layer.wl_surface();
+                let has_buffer =
+                    smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some())
+                        .unwrap_or(false);
+                if has_buffer {
+                    return Some(surface.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Hit-test a `wlr-layer-shell` layer (and its `xdg_popup`s) on the output containing `pos`, respecting
-/// each surface's input region.
+/// each surface's input region in strict front-to-back stacking order.
 pub(crate) fn layer_surface_under(
     state: &NeoDeskComp,
     pos: Point<f64, Logical>,
@@ -646,10 +689,10 @@ pub(crate) fn layer_surface_under(
         if !out_geo.to_f64().contains(pos) {
             continue;
         }
-        let local = pos - out_geo.loc.to_f64();
         let map = layer_map_for_output(output);
+        let ordered = ordered_layers_front_to_back(&map, target_layer);
         // Check layer popups first so a dropdown extending beyond the bar/panel still receives input.
-        for layer in map.layers_on(target_layer).rev() {
+        for layer in &ordered {
             if let Some(layer_geo) = map.layer_geometry(layer) {
                 let layer_origin = out_geo.loc + layer_geo.loc;
                 if let Some(hit) = popup_surface_under(layer.wl_surface(), layer_origin, pos) {
@@ -657,9 +700,10 @@ pub(crate) fn layer_surface_under(
                 }
             }
         }
-        if let Some(layer) = map.layer_under(target_layer, local)
-            && let Some(layer_geo) = map.layer_geometry(layer)
-        {
+        for layer in &ordered {
+            let Some(layer_geo) = map.layer_geometry(layer) else {
+                continue;
+            };
             let layer_origin = out_geo.loc + layer_geo.loc;
             if let Some((surf, surf_loc)) = layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL) {
                 return Some((surf, (layer_origin + surf_loc).to_f64()));
@@ -669,7 +713,8 @@ pub(crate) fn layer_surface_under(
     None
 }
 
-/// Hit-test a `wlr-layer-shell` layer (or its popups) and return its toplevel surface plus keyboard interactivity mode.
+/// Hit-test a `wlr-layer-shell` layer (or its popups) in strict front-to-back stacking order and return
+/// its toplevel surface plus keyboard interactivity mode.
 pub(crate) fn layer_focus_under(
     state: &NeoDeskComp,
     pos: Point<f64, Logical>,
@@ -682,9 +727,9 @@ pub(crate) fn layer_focus_under(
         if !out_geo.to_f64().contains(pos) {
             continue;
         }
-        let local = pos - out_geo.loc.to_f64();
         let map = layer_map_for_output(output);
-        for layer in map.layers_on(target_layer).rev() {
+        let ordered = ordered_layers_front_to_back(&map, target_layer);
+        for layer in &ordered {
             if let Some(layer_geo) = map.layer_geometry(layer) {
                 let layer_origin = out_geo.loc + layer_geo.loc;
                 if popup_surface_under(layer.wl_surface(), layer_origin, pos).is_some() {
@@ -692,9 +737,10 @@ pub(crate) fn layer_focus_under(
                 }
             }
         }
-        if let Some(layer) = map.layer_under(target_layer, local)
-            && let Some(layer_geo) = map.layer_geometry(layer)
-        {
+        for layer in &ordered {
+            let Some(layer_geo) = map.layer_geometry(layer) else {
+                continue;
+            };
             let layer_origin = out_geo.loc + layer_geo.loc;
             if layer.surface_under(pos - layer_origin.to_f64(), WindowSurfaceType::ALL).is_some() {
                 return Some((layer.wl_surface().clone(), layer.cached_state().keyboard_interactivity));

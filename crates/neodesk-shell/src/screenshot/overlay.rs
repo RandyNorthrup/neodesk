@@ -59,8 +59,7 @@ impl Colours {
     /// The current theme's (Rose Gold's before any theme is set).
     #[must_use]
     pub fn of_theme() -> Self {
-        let theme =
-            neodesk_services::theming::current().or_else(|| neodesk_core::theme::model::builtin("rose-gold").ok());
+        let theme = neodesk_services::theming::current().or_else(|| neodesk_core::theme::model::builtin("slate").ok());
         let rgba = |c: neodesk_core::theme::model::Rgb| {
             gdk::RGBA::new(f32::from(c.r) / 255.0, f32::from(c.g) / 255.0, f32::from(c.b) / 255.0, 1.0)
         };

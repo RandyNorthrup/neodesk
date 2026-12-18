@@ -66,6 +66,18 @@ impl PolkitModal {
             glib::Propagation::Proceed
         });
         modal.window.add_controller(keys);
+        let focus_widgets = Rc::clone(&modal.widgets);
+        modal.window.connect_is_active_notify(move |win| {
+            if win.is_active()
+                && let Some(w) = focus_widgets.borrow().as_ref()
+            {
+                if w.echo_on.get() {
+                    w.plain_entry.grab_focus();
+                } else {
+                    w.secret_entry.grab_focus();
+                }
+            }
+        });
         modal
     }
 
@@ -158,6 +170,7 @@ impl PolkitModal {
         sheet.set_vexpand(true);
         centre.append(&sheet);
 
+        self.window.set_default_widget(Some(&confirm));
         self.widgets.replace(Some(Widgets {
             prompt_label,
             secret_entry: secret_entry.clone(),
@@ -169,6 +182,10 @@ impl PolkitModal {
         self.window.set_child(Some(&centre));
         self.window.present();
         secret_entry.grab_focus();
+        let entry_idle = secret_entry;
+        glib::idle_add_local_once(move || {
+            entry_idle.grab_focus();
+        });
     }
 
     /// Update the modal in response to a live PAM event from `polkit-agent-helper-1`.

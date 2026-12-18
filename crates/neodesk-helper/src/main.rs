@@ -656,9 +656,49 @@ fn greeter_config(
     Ok(())
 }
 
-/// Synchronize `/etc/plymouth/plymouthd.conf` (instant shutdown/reboot theme) and rebuild initramfs
-/// (`plymouth-set-default-theme -R neodesk-<theme>`) so boot and shutdown animations always match
-/// the active NeoDesk color theme with `UseSimpledrm=1` enabled (preventing gray 3-dot text fallback).
+/// Update only the `theme = "..."` line in `/etc/neodesk/greeter.toml` (creating a clean default
+/// file if absent) so the native login screen stays synchronized with the active desktop theme.
+fn sync_greeter_theme(theme_key: &str, greeter_conf: &Path) -> Result<(), HelperError> {
+    if let Some(parent) = greeter_conf.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let updated = if let Ok(existing) = fs::read_to_string(greeter_conf) {
+        let mut saw_theme = false;
+        let mut lines: Vec<String> = existing
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("theme") && line.contains('=') {
+                    saw_theme = true;
+                    format!("theme = \"{theme_key}\"")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        if !saw_theme {
+            lines.push(format!("theme = \"{theme_key}\""));
+        }
+        lines.join("\n") + "\n"
+    } else {
+        format!(
+            "# NeoDesk native login screen configuration (/etc/neodesk/greeter.toml).\n\
+             theme = \"{theme_key}\"\n\
+             wallpaper = \"\"\n\
+             default_session = \"NeoDesk\"\n\
+             hide_users = false\n\
+             clock_24h = false\n"
+        )
+    };
+    let tmp = greeter_conf.with_extension("toml.tmp");
+    fs::write(&tmp, updated.as_bytes())?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, greeter_conf)?;
+    Ok(())
+}
+
+/// Synchronize `/etc/plymouth/plymouthd.conf` (instant shutdown/reboot theme), `/etc/neodesk/greeter.toml`
+/// (native login screen theme), and rebuild initramfs (`plymouth-set-default-theme -R neodesk-<theme>`)
+/// so boot, login, and shutdown animations always match the active NeoDesk color theme with `UseSimpledrm=1`.
 fn plymouth_theme(theme_key: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     let theme = builtin_theme(theme_key)?;
     let ply_name = format!("neodesk-{}", theme.key);
@@ -681,6 +721,7 @@ fn plymouth_theme(theme_key: &str, env: &mut Environment<'_>) -> Result<(), Help
     fs::write(&tmp, body.as_bytes())?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
     fs::rename(&tmp, &env.plymouth_conf)?;
+    let _ = sync_greeter_theme(&theme.key, &env.greeter_conf);
     // Rebuild initramfs so the next boot animation matches too (shutdown already reads plymouthd.conf directly).
     if Path::new(PLYMOUTH_SET_THEME).is_file() || env.use_mock_stdin_exec {
         let code = (env.run)(&[PLYMOUTH_SET_THEME, "-R", &ply_name]);
@@ -1543,6 +1584,8 @@ mod tests {
         assert!(conf.contains("Theme=neodesk-rose-gold\n"));
         assert!(conf.contains("UseSimpledrm=1\n"));
         assert!(conf.contains("UseSimpledrmNoLuks=1\n"));
+        let greeter = fs::read_to_string(&env.greeter_conf).expect("greeter.toml");
+        assert!(greeter.contains("theme = \"rose-gold\"\n"));
         assert_eq!(*calls.borrow(), vec![vec![PLYMOUTH_SET_THEME, "-R", "neodesk-rose-gold"]]);
     }
 

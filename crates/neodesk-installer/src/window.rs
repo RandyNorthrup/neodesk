@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Sand frosted-glass GTK 4 centered overlay installer for NeoDesk OS (`neodesk-installer`).
+//! Slate frosted-glass GTK 4 centered overlay installer for NeoDesk OS (`neodesk-installer`).
 //!
-//! Styled directly with the canonical Sand theme (`neodesk_core::theme::model::builtin("sand")`)
+//! Styled directly with the canonical Slate theme (`neodesk_core::theme::model::builtin("slate")`)
 //! using the exact same centred `.neodesk-glass` / `.neodesk-sheet` overlay presentation as Settings:
 //! - On compositors with `wlr-layer-shell` (Hyprland, `neodesk-comp`, Sway), renders as a transparent
 //!   `Layer::Overlay` surface with a subtle scrim over the desktop and a centred floating glass sheet.
 //! - On live ISO kiosk compositors without layer-shell (`cage`), renders the exact same centred floating
-//!   glass sheet over a warm dark Sand radial-gradient backdrop rather than stretching fullscreen.
+//!   glass sheet over a deep cool Slate radial-gradient backdrop rather than stretching fullscreen.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -52,7 +52,7 @@ window.neodesk-surface {
   background: rgba(0, 0, 0, 0.35);
 }
 .inst-live-backdrop {
-  background: radial-gradient(circle at 22% 14%, #2c2419 0%, #110e0a 78%);
+  background: radial-gradient(circle at 22% 14%, #1f2630 0%, #0b0e12 78%);
 }
 .neodesk-sheet.inst-sheet {
   padding: 24px 28px;
@@ -63,83 +63,83 @@ window.neodesk-surface {
   font-size: 9.5pt;
   font-weight: 700;
   letter-spacing: 0.10em;
-  color: #cdab7e;
+  color: #8a9db6;
 }
 .inst-pill {
   font-size: 8.5pt;
   font-weight: 600;
-  color: #cdab7e;
-  background: rgba(205, 171, 126, 0.14);
-  border: 1px solid rgba(205, 171, 126, 0.32);
+  color: #bfccdc;
+  background: rgba(138, 157, 182, 0.14);
+  border: 1px solid rgba(138, 157, 182, 0.32);
   border-radius: 999px;
   padding: 2px 10px;
 }
 .inst-heading {
   font-size: 20pt;
   font-weight: 700;
-  color: #f8f1e6;
+  color: #eef2f7;
 }
 .inst-sub {
   font-size: 10pt;
-  color: rgba(236, 220, 195, 0.78);
+  color: rgba(201, 211, 223, 0.78);
 }
 .inst-card,
 .neodesk-glass button.inst-card {
-  background: rgba(74, 62, 44, 0.34);
-  border: 1px solid rgba(205, 171, 126, 0.26);
+  background: rgba(31, 38, 48, 0.42);
+  border: 1px solid rgba(138, 157, 182, 0.26);
   border-radius: 14px;
   padding: 13px 16px;
-  color: #f8f1e6;
+  color: #eef2f7;
   box-shadow: none;
 }
 .neodesk-glass button.inst-card:hover {
-  background: rgba(205, 171, 126, 0.16);
-  border-color: rgba(205, 171, 126, 0.55);
+  background: rgba(138, 157, 182, 0.16);
+  border-color: rgba(138, 157, 182, 0.55);
 }
 .inst-card.selected,
 .neodesk-glass button.inst-card.selected {
-  background: rgba(205, 171, 126, 0.24);
-  border-color: #cdab7e;
-  color: #f8f1e6;
+  background: rgba(138, 157, 182, 0.24);
+  border-color: #8a9db6;
+  color: #eef2f7;
 }
 .inst-card label,
 .neodesk-glass button.inst-card label {
-  color: #f8f1e6;
+  color: #eef2f7;
 }
 .inst-card label.inst-sub,
 .neodesk-glass button.inst-card label.inst-sub {
-  color: rgba(236, 220, 195, 0.80);
+  color: rgba(201, 211, 223, 0.80);
 }
 .inst-warn {
   background: rgba(186, 118, 56, 0.20);
   border: 1px solid rgba(224, 176, 122, 0.55);
   border-radius: 12px;
   padding: 12px 16px;
-  color: #f8f1e6;
+  color: #eef2f7;
 }
 .inst-key {
   font-family: monospace;
   font-size: 11pt;
   font-weight: 700;
-  color: #f8f1e6;
-  background: rgba(17, 14, 10, 0.75);
-  border: 1px solid rgba(205, 171, 126, 0.45);
+  color: #eef2f7;
+  background: rgba(11, 14, 18, 0.75);
+  border: 1px solid rgba(138, 157, 182, 0.45);
   border-radius: 10px;
   padding: 10px 14px;
 }
 .neodesk-glass button.inst-primary {
-  background: #cdab7e;
-  color: #110e0a;
+  background: #8a9db6;
+  color: #0b0e12;
   font-weight: 700;
   border: none;
   border-radius: 11px;
   padding: 10px 22px;
   box-shadow: none;
 }
-.neodesk-glass button.inst-primary:hover { background: #e2caaa; }
+.neodesk-glass button.inst-primary:hover { background: #a8b9cf; }
 .neodesk-glass button.inst-danger {
   background: #c96b54;
-  color: #110e0a;
+  color: #0b0e12;
   font-weight: 700;
   border: none;
   border-radius: 11px;
@@ -147,9 +147,9 @@ window.neodesk-surface {
   box-shadow: none;
 }
 .neodesk-glass button.inst-secondary {
-  background: rgba(74, 62, 44, 0.45);
-  color: #f8f1e6;
-  border: 1px solid rgba(205, 171, 126, 0.32);
+  background: rgba(31, 38, 48, 0.55);
+  color: #eef2f7;
+  border: 1px solid rgba(138, 157, 182, 0.32);
   border-radius: 11px;
   padding: 9px 18px;
   box-shadow: none;
@@ -159,30 +159,30 @@ window.neodesk-surface {
   min-width: 30px;
   min-height: 30px;
   padding: 0;
-  background: rgba(236, 220, 195, 0.08);
-  border: 1px solid rgba(205, 171, 126, 0.22);
-  color: #f8f1e6;
+  background: rgba(201, 211, 223, 0.08);
+  border: 1px solid rgba(138, 157, 182, 0.22);
+  color: #eef2f7;
   box-shadow: none;
 }
 .neodesk-glass button.inst-close:hover {
-  background: rgba(205, 171, 126, 0.22);
+  background: rgba(138, 157, 182, 0.22);
 }
 progressbar.inst-progress trough {
   min-height: 8px;
   border-radius: 999px;
-  background: rgba(74, 62, 44, 0.55);
+  background: rgba(31, 38, 48, 0.65);
 }
 progressbar.inst-progress progress {
   min-height: 8px;
   border-radius: 999px;
-  background: #cdab7e;
+  background: #8a9db6;
 }
 .inst-page {
   padding-right: 16px;
 }
 .inst-dropdown {
-  background: rgba(17, 14, 10, 0.38);
-  border: 1px solid rgba(205, 171, 126, 0.20);
+  background: rgba(11, 14, 18, 0.38);
+  border: 1px solid rgba(138, 157, 182, 0.20);
   border-radius: 12px;
 }
 .neodesk-glass button.inst-dropdown-toggle {
@@ -190,64 +190,64 @@ progressbar.inst-progress progress {
   border: none;
   border-radius: 12px;
   padding: 10px 14px;
-  color: #f8f1e6;
+  color: #eef2f7;
   box-shadow: none;
 }
 .neodesk-glass button.inst-dropdown-toggle:hover {
-  background: rgba(205, 171, 126, 0.10);
+  background: rgba(138, 157, 182, 0.10);
 }
 .inst-dropdown-body {
   padding: 8px 14px 12px 14px;
-  border-top: 1px solid rgba(205, 171, 126, 0.14);
+  border-top: 1px solid rgba(138, 157, 182, 0.14);
 }
 .inst-count-pill {
   font-size: 8.5pt;
   font-weight: 600;
-  color: rgba(236, 220, 195, 0.72);
-  background: rgba(74, 62, 44, 0.45);
-  border: 1px solid rgba(205, 171, 126, 0.20);
+  color: rgba(201, 211, 223, 0.72);
+  background: rgba(31, 38, 48, 0.55);
+  border: 1px solid rgba(138, 157, 182, 0.20);
   border-radius: 999px;
   padding: 2px 9px;
 }
 .inst-count-pill.has-selection {
-  color: #110e0a;
-  background: #cdab7e;
-  border-color: #cdab7e;
+  color: #0b0e12;
+  background: #8a9db6;
+  border-color: #8a9db6;
 }
 .neodesk-glass button.inst-mini {
   font-size: 8.5pt;
   font-weight: 600;
-  color: #ecdcc3;
-  background: rgba(74, 62, 44, 0.40);
-  border: 1px solid rgba(205, 171, 126, 0.24);
+  color: #c9d3df;
+  background: rgba(31, 38, 48, 0.50);
+  border: 1px solid rgba(138, 157, 182, 0.24);
   border-radius: 8px;
   padding: 4px 10px;
   min-height: 0;
   box-shadow: none;
 }
 .neodesk-glass button.inst-mini:hover {
-  background: rgba(205, 171, 126, 0.20);
-  border-color: rgba(205, 171, 126, 0.50);
+  background: rgba(138, 157, 182, 0.20);
+  border-color: rgba(138, 157, 182, 0.50);
 }
 .inst-dropdown-body checkbutton {
-  color: #f8f1e6;
+  color: #eef2f7;
   padding: 4px 6px;
   border-radius: 8px;
 }
 .inst-dropdown-body checkbutton:hover {
-  background: rgba(205, 171, 126, 0.08);
+  background: rgba(138, 157, 182, 0.08);
 }
 .inst-dropdown-body checkbutton check {
-  background: rgba(17, 14, 10, 0.65);
-  border: 1px solid rgba(205, 171, 126, 0.45);
+  background: rgba(11, 14, 18, 0.65);
+  border: 1px solid rgba(138, 157, 182, 0.45);
   border-radius: 5px;
   min-width: 16px;
   min-height: 16px;
 }
 .inst-dropdown-body checkbutton check:checked {
-  background: #cdab7e;
-  border-color: #cdab7e;
-  color: #110e0a;
+  background: #8a9db6;
+  border-color: #8a9db6;
+  color: #0b0e12;
 }
 scrolledwindow.inst-scroll scrollbar.vertical {
   margin-left: 4px;
@@ -255,31 +255,31 @@ scrolledwindow.inst-scroll scrollbar.vertical {
 scrolledwindow.inst-scroll scrollbar slider {
   min-width: 6px;
   border-radius: 999px;
-  background: rgba(205, 171, 126, 0.32);
+  background: rgba(138, 157, 182, 0.32);
 }
 scrolledwindow.inst-scroll scrollbar slider:hover {
-  background: rgba(205, 171, 126, 0.58);
+  background: rgba(138, 157, 182, 0.58);
 }
 .inst-showcase-card {
-  background: linear-gradient(155deg, rgba(74, 62, 44, 0.40), rgba(30, 25, 18, 0.72));
-  border: 1px solid rgba(205, 171, 126, 0.34);
+  background: linear-gradient(155deg, rgba(52, 62, 76, 0.42), rgba(22, 27, 34, 0.78));
+  border: 1px solid rgba(138, 157, 182, 0.34);
   border-radius: 18px;
   padding: 20px 22px;
 }
 .inst-showcase-shot {
-  background: rgba(17, 14, 10, 0.78);
-  border: 1px solid rgba(205, 171, 126, 0.30);
+  background: rgba(11, 14, 18, 0.78);
+  border: 1px solid rgba(138, 157, 182, 0.30);
   border-radius: 12px;
   padding: 6px;
 }
 .inst-showcase-title {
   font-size: 16.5pt;
   font-weight: 700;
-  color: #f8f1e6;
+  color: #eef2f7;
 }
 .inst-showcase-body {
   font-size: 10pt;
-  color: rgba(236, 220, 195, 0.86);
+  color: rgba(201, 211, 223, 0.86);
 }
 .neodesk-glass button.inst-dot {
   min-width: 8px;
@@ -287,69 +287,69 @@ scrolledwindow.inst-scroll scrollbar slider:hover {
   padding: 0;
   border: none;
   border-radius: 999px;
-  background: rgba(205, 171, 126, 0.28);
+  background: rgba(138, 157, 182, 0.28);
   box-shadow: none;
 }
 .neodesk-glass button.inst-dot:hover {
-  background: rgba(205, 171, 126, 0.55);
+  background: rgba(138, 157, 182, 0.55);
 }
 .neodesk-glass button.inst-dot.active {
   min-width: 24px;
-  background: #cdab7e;
+  background: #8a9db6;
 }
 .neodesk-glass button.inst-seg {
   font-size: 9pt;
   font-weight: 600;
-  color: rgba(236, 220, 195, 0.85);
-  background: rgba(74, 62, 44, 0.42);
-  border: 1px solid rgba(205, 171, 126, 0.26);
+  color: rgba(201, 211, 223, 0.85);
+  background: rgba(31, 38, 48, 0.52);
+  border: 1px solid rgba(138, 157, 182, 0.26);
   border-radius: 10px;
   padding: 6px 14px;
   box-shadow: none;
 }
 .neodesk-glass button.inst-seg:hover {
-  background: rgba(205, 171, 126, 0.16);
+  background: rgba(138, 157, 182, 0.16);
 }
 .neodesk-glass button.inst-seg.active {
-  background: #cdab7e;
-  border-color: #cdab7e;
-  color: #110e0a;
+  background: #8a9db6;
+  border-color: #8a9db6;
+  color: #0b0e12;
 }
 .inst-resize-accent {
   font-size: 9.5pt;
   font-weight: 700;
-  color: #cdab7e;
+  color: #8a9db6;
 }
 scale.inst-scale trough {
   min-height: 7px;
   border-radius: 999px;
-  background: rgba(74, 62, 44, 0.55);
+  background: rgba(31, 38, 48, 0.65);
 }
 scale.inst-scale highlight {
   border-radius: 999px;
-  background: #cdab7e;
+  background: #8a9db6;
 }
 scale.inst-scale slider {
   min-width: 18px;
   min-height: 18px;
   border-radius: 999px;
-  background: #f8f1e6;
-  border: 2px solid #cdab7e;
+  background: #eef2f7;
+  border: 2px solid #8a9db6;
 }
 ";
 
-/// Render the combined canonical Sand theme glass CSS and installer overlay styles.
+/// Render the combined canonical Slate theme glass CSS and installer overlay styles.
 #[must_use]
-pub fn build_sand_overlay_css() -> String {
+pub fn build_slate_overlay_css() -> String {
     let look = AppearanceConfig::default();
     let blur = u32::try_from(look.glass_blur).unwrap_or(DEFAULT_BLUR_PX);
     let radius = u32::try_from(look.corner_radius).unwrap_or(DEFAULT_RADIUS_PX);
     let theme_css =
-        model::builtin("sand").map_or_default(|sand| neodesk_css::render(&sand, look.glass_opacity, blur, radius));
+        model::builtin("slate").map_or_default(|slate| neodesk_css::render(&slate, look.glass_opacity, blur, radius));
     format!("{theme_css}\n{OVERLAY_CSS}")
 }
 
-/// Options passed into the Sand GTK 4 installer overlay.
+/// Options passed into the Slate GTK 4 installer overlay.
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
     /// Synthetic safe demo mode (never touches real host block devices).
@@ -592,7 +592,7 @@ pub fn open_window(app: &gtk::Application, opts: WindowOptions) {
         settings.set_gtk_cursor_blink(false);
     }
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&build_sand_overlay_css());
+    provider.load_from_string(&build_slate_overlay_css());
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
@@ -1892,11 +1892,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sand_overlay_css_renders_canonical_glass_sheet_and_scrim() {
-        let css = build_sand_overlay_css();
+    fn slate_overlay_css_renders_canonical_glass_sheet_and_scrim() {
+        let css = build_slate_overlay_css();
         assert!(css.contains(".neodesk-glass"), "missing canonical .neodesk-glass rules");
         assert!(css.contains(".neodesk-scrim"), "missing Settings-style scrim");
         assert!(css.contains(".neodesk-sheet.inst-sheet"), "missing centred installer sheet rules");
-        assert!(css.contains("#cdab7e"), "missing canonical Sand gold accent");
+        assert!(css.contains("#8a9db6"), "missing canonical Slate accent");
     }
 }

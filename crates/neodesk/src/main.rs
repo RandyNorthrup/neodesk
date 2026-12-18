@@ -593,6 +593,9 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
             key.clone_into(&mut updated.appearance.theme);
             let _ = config::write(&updated, &dirs.config_file());
         }
+        if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env() {
+            let _ = comp.reload_config();
+        }
         let _ = neodesk_compat_core::prefix::sync_installed_app_palettes(dirs, &theme);
         if Path::new(theme_apply::HELPER).is_file() {
             let _ = Command::new(theme_apply::PKEXEC)

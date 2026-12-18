@@ -424,12 +424,9 @@ fn position_badge(ov: &MonitorOverlay, phase: f64) {
 }
 
 fn accent_rgb(theme_name: &str) -> (f64, f64, f64) {
-    theme_model::builtin(theme_name).or_else(|_| theme_model::builtin("rose-gold")).map_or(
-        (0.72, 0.43, 0.47),
-        |theme| {
-            (f64::from(theme.accent.r) / 255.0, f64::from(theme.accent.g) / 255.0, f64::from(theme.accent.b) / 255.0)
-        },
-    )
+    theme_model::builtin(theme_name).or_else(|_| theme_model::builtin("slate")).map_or((0.72, 0.43, 0.47), |theme| {
+        (f64::from(theme.accent.r) / 255.0, f64::from(theme.accent.g) / 255.0, f64::from(theme.accent.b) / 255.0)
+    })
 }
 
 /// Pure OLED-safe Cairo badge renderer: draws ONLY the compact drifting NeoDesk Arc Burst eclipse

@@ -1,5 +1,5 @@
 # NeoDesk native login screen configuration (/etc/neodesk/greeter.toml).
-theme = "rose-gold"
+theme = "slate"
 wallpaper = ""
 default_session = "NeoDesk"
 hide_users = false

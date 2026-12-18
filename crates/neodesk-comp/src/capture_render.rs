@@ -308,7 +308,7 @@ fn push_capture_layer_elements<R>(
     R: Renderer + ImportAll + ImportMem,
     <R as RendererSuper>::TextureId: Texture + Clone + 'static,
 {
-    for layer in layer_map.layers_on(target).rev() {
+    for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();

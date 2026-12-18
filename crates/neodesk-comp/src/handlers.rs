@@ -155,7 +155,7 @@ impl CompositorHandler for NeoDeskComp {
 
         // Arrange layer surfaces, send initial wlr-layer-shell configure, and recompute usable work area.
         let mut layers_changed = false;
-        let mut exclusive_layer: Option<WlSurface> = None;
+        let mut touched_layer = false;
         let mut release_layer_focus = false;
         let focused_id = self
             .seat
@@ -165,6 +165,7 @@ impl CompositorHandler for NeoDeskComp {
         for output in &self.outputs {
             let mut map = layer_map_for_output(output);
             if let Some(layer) = map.layer_for_surface(&root, WindowSurfaceType::TOPLEVEL).cloned() {
+                touched_layer = true;
                 let prev_zone = map.non_exclusive_zone();
                 map.arrange();
                 let next_zone = map.non_exclusive_zone();
@@ -195,12 +196,7 @@ impl CompositorHandler for NeoDeskComp {
                 let has_buffer =
                     smithay::backend::renderer::utils::with_renderer_surface_state(&root, |s| s.buffer().is_some())
                         .unwrap_or(false);
-                if has_buffer
-                    && matches!(layer.layer(), Layer::Overlay | Layer::Top)
-                    && interactivity == KeyboardInteractivity::Exclusive
-                {
-                    exclusive_layer = Some(layer.wl_surface().clone());
-                } else if (interactivity == KeyboardInteractivity::None || !has_buffer)
+                if (interactivity == KeyboardInteractivity::None || !has_buffer)
                     && focused_id.as_ref().is_some_and(|id| *id == root.id())
                 {
                     release_layer_focus = true;
@@ -210,15 +206,18 @@ impl CompositorHandler for NeoDeskComp {
         if layers_changed {
             self.relayout_workspace();
         }
-        if !self.is_locked() {
-            if let Some(layer_surface) = exclusive_layer
-                && let Some(keyboard) = self.seat.get_keyboard()
-            {
-                keyboard.set_focus(
-                    self,
-                    Some(KeyboardFocusTarget::Wayland(layer_surface)),
-                    SERIAL_COUNTER.next_serial(),
-                );
+        if !self.is_locked() && touched_layer {
+            // Always focus the single highest-priority mapped Exclusive layer (e.g. `neodesk-polkit`
+            // above `neodesk-settings`), so repaints on an underlying overlay can never steal keyboard focus.
+            if let Some(layer_surface) = crate::backend::topmost_exclusive_layer(self) {
+                let already_focused = focused_id.as_ref().is_some_and(|id| *id == layer_surface.id());
+                if !already_focused && let Some(keyboard) = self.seat.get_keyboard() {
+                    keyboard.set_focus(
+                        self,
+                        Some(KeyboardFocusTarget::Wayland(layer_surface)),
+                        SERIAL_COUNTER.next_serial(),
+                    );
+                }
             } else if release_layer_focus {
                 self.focus_top_on_active_workspace();
             }
@@ -447,7 +446,13 @@ impl WlrLayerShellHandler for NeoDeskComp {
             .and_then(|k| k.current_focus())
             .is_some_and(|focused| focused.wl_surface().is_some_and(|s| s.id() == destroyed_id));
         if had_focus && !self.is_locked() {
-            self.focus_top_on_active_workspace();
+            if let Some(next_layer) = crate::backend::topmost_exclusive_layer(self)
+                && let Some(keyboard) = self.seat.get_keyboard()
+            {
+                keyboard.set_focus(self, Some(KeyboardFocusTarget::Wayland(next_layer)), SERIAL_COUNTER.next_serial());
+            } else {
+                self.focus_top_on_active_workspace();
+            }
         }
         self.relayout_workspace();
         self.needs_redraw = true;

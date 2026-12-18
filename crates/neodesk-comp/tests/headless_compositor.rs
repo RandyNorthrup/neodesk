@@ -3694,3 +3694,269 @@ fn child_dialogs_float_centered_above_parent_without_splitting_tiles() -> TestRe
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[derive(Default)]
+struct OverlayFocusClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    seat: Option<wl_seat::WlSeat>,
+    layer_shell: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
+    vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
+    keyboard_focus: Option<wayland_client::backend::ObjectId>,
+    pointer_focus: Option<wayland_client::backend::ObjectId>,
+    configured: Vec<(wayland_client::backend::ObjectId, u32)>,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for OverlayFocusClient {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
+                "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
+                "wl_seat" => {
+                    let seat: wl_seat::WlSeat = registry.bind(name, version.min(7), qh, ());
+                    state.keyboard = Some(seat.get_keyboard(qh, ()));
+                    state.pointer = Some(seat.get_pointer(qh, ()));
+                    state.seat = Some(seat);
+                }
+                "zwlr_layer_shell_v1" => state.layer_shell = Some(registry.bind(name, version.min(4), qh, ())),
+                "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(registry.bind(name, version.min(2), qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_shm::WlShm, ()> for OverlayFocusClient {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_surface::WlSurface, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for OverlayFocusClient {
+    fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<zwlr_layer_shell_v1::ZwlrLayerShellV1, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &zwlr_layer_shell_v1::ZwlrLayerShellV1,
+        _: zwlr_layer_shell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: <ZwlrVirtualPointerManagerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrVirtualPointerV1, ()> for OverlayFocusClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: <ZwlrVirtualPointerV1 as Proxy>::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for OverlayFocusClient {
+    fn event(
+        state: &mut Self,
+        layer: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+        event: zwlr_layer_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+            layer.ack_configure(serial);
+            state.configured.push((layer.id(), serial));
+        }
+    }
+}
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for OverlayFocusClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => state.keyboard_focus = Some(surface.id()),
+            wl_keyboard::Event::Leave { surface, .. } if state.keyboard_focus.as_ref() == Some(&surface.id()) => {
+                state.keyboard_focus = None;
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<wl_pointer::WlPointer, ()> for OverlayFocusClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_pointer::Event::Enter { surface, .. } = event {
+            state.pointer_focus = Some(surface.id());
+        }
+    }
+}
+
+#[test]
+fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let runtime = dir.path().join("run");
+    let config_home = dir.path().join("config");
+    let state_home = dir.path().join("state");
+    let wayland_name = "wayland-neodesk-polkit-focus";
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue: EventQueue<OverlayFocusClient> = conn.new_event_queue();
+    let qh = queue.handle();
+    let _reg = conn.display().get_registry(&qh, ());
+    let mut st = OverlayFocusClient::default();
+    queue.roundtrip(&mut st)?;
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let ls = st.layer_shell.as_ref().ok_or("missing layer_shell")?.clone();
+    let vptr = st.vptr_mgr.as_ref().ok_or("missing vptr_mgr")?.create_virtual_pointer(None, &qh, ());
+
+    let make_buf =
+        |w: i32,
+         h: i32|
+         -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+            let f = tempfile::NamedTempFile::new()?;
+            let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+            f.as_file().set_len(u64::try_from(len)?)?;
+            let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), len, &qh, ());
+            let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+            Ok((f, pool, buf))
+        };
+
+    // 1. Open Settings full-screen Layer::Overlay with Exclusive keyboard interactivity.
+    let s_surf = comp.create_surface(&qh, ());
+    let s_layer =
+        ls.get_layer_surface(&s_surf, None, zwlr_layer_shell_v1::Layer::Overlay, "neodesk-settings".into(), &qh, ());
+    s_layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
+    s_layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    s_surf.commit();
+    queue.roundtrip(&mut st)?;
+    let (_sf, _sp, s_buf) = make_buf(1280, 800)?;
+    s_surf.attach(Some(&s_buf), 0, 0);
+    s_surf.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Settings overlay takes initial focus");
+
+    // 2. Open Polkit auth modal Layer::Overlay with Exclusive keyboard interactivity on top of Settings.
+    let p_surf = comp.create_surface(&qh, ());
+    let p_layer =
+        ls.get_layer_surface(&p_surf, None, zwlr_layer_shell_v1::Layer::Overlay, "neodesk-polkit".into(), &qh, ());
+    p_layer.set_anchor(zwlr_layer_surface_v1::Anchor::all());
+    p_layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    p_surf.commit();
+    queue.roundtrip(&mut st)?;
+    let (_pf, _pp, p_buf) = make_buf(1280, 800)?;
+    p_surf.attach(Some(&p_buf), 0, 0);
+    p_surf.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.keyboard_focus, Some(p_surf.id()), "Polkit modal must immediately take keyboard focus");
+
+    // 3. Settings repaints underneath (e.g. theme transition): MUST NOT steal keyboard focus from Polkit.
+    s_surf.damage_buffer(0, 0, 1280, 800);
+    s_surf.commit();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.keyboard_focus, Some(p_surf.id()), "Underlying Settings repaint must NEVER steal focus from Polkit");
+
+    // 4. Moving & clicking pointer in the center of the modal must hit Polkit (not Settings underneath) and keep focus.
+    vptr.motion_absolute(10, 640, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(20, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.button(30, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.pointer_focus, Some(p_surf.id()), "Pointer hit-test must land on topmost Polkit overlay");
+    assert_eq!(st.keyboard_focus, Some(p_surf.id()), "Clicking inside Polkit modal must keep keyboard focus on Polkit");
+
+    // 5. Closing Polkit modal cleanly restores keyboard focus back to Settings underneath.
+    p_layer.destroy();
+    p_surf.destroy();
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Closing Polkit modal restores focus to Settings");
+
+    vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

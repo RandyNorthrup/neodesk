@@ -366,6 +366,10 @@ impl Surface for HyprlandSurface {
     fn adopt(&self, ctx: &mut Context, current: &Theme) -> Result<(), SurfaceError> {
         let target = Self::target(ctx);
         if !target.exists() {
+            if ctx.runner.is_none() && std::env::var_os("NEODESK_COMP_SOCKET").is_some() {
+                // Native neodesk-comp reads its active theme directly from config.toml (no hyprland.lua).
+                return Ok(());
+            }
             return Err(SurfaceError(format!(
                 "{} does not exist; NeoDesk themes an existing Lua Hyprland config only",
                 target.display()
@@ -379,10 +383,16 @@ impl Surface for HyprlandSurface {
     }
 
     fn apply(&self, ctx: &mut Context, theme: &Theme) -> Result<(), SurfaceError> {
+        if ctx.runner.is_none() && !Self::target(ctx).exists() && std::env::var_os("NEODESK_COMP_SOCKET").is_some() {
+            return Ok(());
+        }
         write_atomic(&Self::table(ctx), &literals::lua_table(theme))
     }
 
     fn reload(&self, ctx: &mut Context) -> Result<(), SurfaceError> {
+        if ctx.runner.is_none() && !Self::target(ctx).exists() && std::env::var_os("NEODESK_COMP_SOCKET").is_some() {
+            return Ok(());
+        }
         ctx.run(&["hyprctl", "reload"], COMMAND_TIMEOUT_S).map(drop)
     }
 
@@ -648,6 +658,15 @@ impl Surface for SddmSurface {
     }
 
     fn apply(&self, ctx: &mut Context, theme: &Theme) -> Result<(), SurfaceError> {
+        // NeoDesk OS uses greetd + neodesk-greeter (synced passwordlessly alongside Plymouth by
+        // `neodesk-helper plymouth-theme`); skip legacy SDDM theming when SDDM is not installed.
+        if ctx.runner.is_none()
+            && !Path::new("/usr/bin/sddm").is_file()
+            && !Path::new("/usr/share/sddm/themes").is_dir()
+        {
+            ctx.record(self.name()).insert("current".to_owned(), Value::String(theme.key.clone()));
+            return Ok(());
+        }
         let adopted_from = ctx.recorded(self.name(), "adopted_from").map_or_else(|| theme.key.clone(), pyvalue::to_str);
         let result = ctx.run(&[PKEXEC, HELPER, "sddm-theme", &adopted_from, &theme.key], HELPER_TIMEOUT_S)?;
         if result.code != 0 {
@@ -665,6 +684,12 @@ impl Surface for SddmSurface {
     }
 
     fn restore(&self, ctx: &mut Context) -> Result<(), SurfaceError> {
+        if ctx.runner.is_none()
+            && !Path::new("/usr/bin/sddm").is_file()
+            && !Path::new("/usr/share/sddm/themes").is_dir()
+        {
+            return Ok(());
+        }
         let result = ctx.run(&[PKEXEC, HELPER, "sddm-restore"], HELPER_TIMEOUT_S)?;
         if result.code != 0 {
             return Err(SurfaceError(format!(

@@ -115,7 +115,7 @@ pub fn load(dirs: &XdgDirs) -> ResolvedLock {
     let lock_path = dirs.config_home.join("neodesk").join(CONFIG_FILE);
     let lock = LockConfig::read_file(&lock_path).unwrap_or_default();
     let theme = model::builtin(&desktop.appearance.theme)
-        .or_else(|_| model::builtin("rose-gold"))
+        .or_else(|_| model::builtin("slate"))
         .unwrap_or_else(|_| fallback_theme());
     let builtin_wp = theme::builtin_wallpaper_path(&theme.key);
     let backdrop = resolve_backdrop_with_builtin(&lock, &desktop, &theme, &dirs.home, builtin_wp.as_deref());
@@ -144,17 +144,17 @@ pub fn load(dirs: &XdgDirs) -> ResolvedLock {
 fn fallback_theme() -> Theme {
     let rgb = |r, g, b| model::Rgb { r, g, b };
     Theme {
-        key: "rose-gold".to_owned(),
-        name: "Rose Gold".to_owned(),
-        accent: rgb(0xb7, 0x6e, 0x79),
-        accent_text: rgb(0xd4, 0x89, 0x94),
-        light: rgb(0xe0, 0xbf, 0xb8),
-        hi: rgb(0x5a, 0x36, 0x3d),
-        deep: rgb(0x2a, 0x18, 0x1c),
-        base: rgb(0x1a, 0x10, 0x13),
-        bg: rgb(0x0d, 0x08, 0x09),
-        glass: rgb(0x12, 0x0b, 0x0d),
-        orb: [rgb(0xb7, 0x6e, 0x79), rgb(0xd4, 0x89, 0x94), rgb(0xe0, 0xbf, 0xb8), rgb(0x5a, 0x36, 0x3d)],
+        key: "slate".to_owned(),
+        name: "Slate".to_owned(),
+        accent: rgb(0x8a, 0x9d, 0xb6),
+        accent_text: rgb(0xbf, 0xcc, 0xdc),
+        light: rgb(0xc9, 0xd3, 0xdf),
+        hi: rgb(0xee, 0xf2, 0xf7),
+        deep: rgb(0x1f, 0x26, 0x30),
+        base: rgb(0x16, 0x1b, 0x22),
+        bg: rgb(0x0b, 0x0e, 0x12),
+        glass: rgb(0x34, 0x3e, 0x4c),
+        orb: [rgb(0x8e, 0xa6, 0xc8), rgb(0x6f, 0x84, 0xa8), rgb(0x8f, 0x8f, 0xe0), rgb(0xc3, 0xd0, 0xe2)],
     }
 }
 

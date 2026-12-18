@@ -36,7 +36,7 @@ pub struct GreeterConfig {
 impl Default for GreeterConfig {
     fn default() -> Self {
         Self {
-            theme: "rose-gold".to_owned(),
+            theme: "slate".to_owned(),
             wallpaper: String::new(),
             default_session: "NeoDesk".to_owned(),
             primary_monitor: String::new(),

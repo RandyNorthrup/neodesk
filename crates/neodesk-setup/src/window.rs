@@ -93,7 +93,7 @@ impl SetupWindow {
     /// Build and present the Setup & Data Restore Wizard window.
     pub fn open(app: &gtk::Application, restore_only: bool) {
         let provider = gtk::CssProvider::new();
-        apply_theme_css(&provider, "rose-gold");
+        apply_theme_css(&provider, "slate");
         if let Some(display) = gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
         }
@@ -263,6 +263,9 @@ impl SetupWindow {
                 self.error_lbl.set_label(&err);
                 return;
             }
+            if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env() {
+                let _ = comp.reload_config();
+            }
             let clock_fmt = if choices.clock_24h { "24h" } else { "12h" };
             let _ = std::process::Command::new("gsettings")
                 .args(["set", "org.gnome.desktop.interface", "clock-format", clock_fmt])
@@ -270,6 +273,14 @@ impl SetupWindow {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn();
+            if std::path::Path::new(helper::HELPER).is_file() {
+                let _ = std::process::Command::new(helper::PKEXEC)
+                    .args([helper::HELPER, "plymouth-theme", &choices.theme])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
         }
         let Some(plan) = self.restore.build_plan() else {
             self.restore.cleanup_untransferred();
@@ -460,7 +471,7 @@ fn build_step_appearance(state: &Rc<SetupWindow>) -> gtk::Box {
     let buttons: Rc<RefCell<Vec<(String, gtk::Button)>>> = Rc::new(RefCell::new(Vec::new()));
     for theme in themes {
         let btn = gtk::Button::builder().label(&theme.name).css_classes(["setup-theme-btn"]).build();
-        if theme.key == "rose-gold" {
+        if theme.key == "slate" {
             btn.add_css_class("selected");
         }
         buttons.borrow_mut().push((theme.key.clone(), btn.clone()));

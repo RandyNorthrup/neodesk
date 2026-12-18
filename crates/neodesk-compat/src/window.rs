@@ -179,7 +179,7 @@ window.neodesk-compat-win menubutton.compat-primary > button {
 
 fn load_theme_css(dirs: &XdgDirs) {
     let combined = format!("{CSS}\n{}", crate::hub::HUB_CSS);
-    let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "rose-gold".to_owned(), |c| c.appearance.theme);
+    let theme_name = config::load(&dirs.config_file()).map_or_else(|_| "slate".to_owned(), |c| c.appearance.theme);
     let themed_css =
         theme_model::builtin(&theme_name).and_then(|theme| recolour::recolour(&combined, &theme)).unwrap_or(combined);
     let provider = gtk::CssProvider::new();

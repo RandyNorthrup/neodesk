@@ -125,6 +125,12 @@ fn builtin(key: &str) -> Res<Theme> {
     model::builtin(key).map_err(failed)
 }
 
+fn reload_native_compositor() {
+    if let Some(comp) = NeoDeskComp::from_env() {
+        let _ = comp.reload_config();
+    }
+}
+
 /// The page's settings and their backends.
 pub struct Appearance {
     desktop: Rc<Desktop>,
@@ -178,7 +184,9 @@ impl Appearance {
     pub fn set_compositor_gap(&self, key: &str, value: f64) -> Res<()> {
         #[allow(clippy::cast_possible_truncation)] // the slider's step is one pixel
         let saved = ConfigValue::Int(value.trunc() as i64);
-        self.desktop.set_config("compositor", key, &saved)
+        self.desktop.set_config("compositor", key, &saved)?;
+        reload_native_compositor();
+        Ok(())
     }
 
     /// Game Mode, saved and told to the running native compositor at once.
@@ -201,6 +209,7 @@ impl Appearance {
         let theme = builtin(key)?;
         let previous = builtin(&self.appearance()?.theme)?;
         self.desktop.set_config("appearance", "theme", &ConfigValue::Str(key.to_owned()))?;
+        reload_native_compositor();
         (self.restyle)(theme.clone(), self.appearance()?);
         (self.apply_theme)(theme, previous);
         Ok(())
@@ -212,6 +221,7 @@ impl Appearance {
     /// Not a level, or it cannot be saved.
     pub fn set_animations(&self, level: &str) -> Res<()> {
         self.desktop.set_config("appearance", "animations", &ConfigValue::Str(level.to_owned()))?;
+        reload_native_compositor();
         self.interface.set_bool("enable-animations", level == "full")
     }
 
@@ -227,6 +237,7 @@ impl Appearance {
             ConfigValue::Int(value.trunc() as i64)
         };
         self.desktop.set_config("appearance", key, &saved)?;
+        reload_native_compositor();
         let look = self.appearance()?;
         (self.restyle)(builtin(&look.theme)?, look);
         Ok(())
@@ -688,9 +699,9 @@ pub(crate) mod tests {
         let (page, restyled, applied) = page(&desktop);
         let found = controls(&page.spec());
         let Some(Control::Choice(theme)) = found.get("Theme") else { panic!("no Theme") };
-        assert_eq!((theme.set)("slate".to_owned()), Ok(()));
-        assert_eq!(restyled.borrow().last(), Some(&("slate".to_owned(), 0.88)));
-        assert_eq!(applied.borrow().as_slice(), [("slate<rose-gold".to_owned(), 0.0)]);
+        assert_eq!((theme.set)("rose-gold".to_owned()), Ok(()));
+        assert_eq!(restyled.borrow().last(), Some(&("rose-gold".to_owned(), 0.88)));
+        assert_eq!(applied.borrow().as_slice(), [("rose-gold<slate".to_owned(), 0.0)]);
         let Some(Control::Slider(opacity)) = found.get("Glass opacity") else { panic!("no slider") };
         assert_eq!((opacity.set)(0.951), Ok(()));
         assert_eq!(desktop.load().map(|c| c.appearance.glass_opacity), Ok(0.95));

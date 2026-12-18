@@ -50,7 +50,7 @@ pub(crate) fn active_palette(dirs: &XdgDirs) -> Option<Win32Palette> {
     config::load(&dirs.config_file())
         .ok()
         .and_then(|cfg| theme_model::builtin(&cfg.appearance.theme).ok())
-        .or_else(|| theme_model::builtin("rose-gold").ok())
+        .or_else(|| theme_model::builtin("slate").ok())
         .map(|theme| Win32Palette::from_theme(&theme))
 }
 

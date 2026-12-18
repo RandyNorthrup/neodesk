@@ -321,7 +321,7 @@ impl Shell {
         let latency = Latency::default();
         let apps = Apps::new(); // read once here, again on a worker when they change; every surface shares them
         let theme =
-            model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("rose-gold")).map_err(|_| NoDisplay)?;
+            model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("slate")).map_err(|_| NoDisplay)?;
         let stylesheet = Stylesheet::new(theme.clone(), cfg.appearance.clone())?;
         crate::trace::startup("stylesheet");
         neodesk_services::theming::use_theme(theme.clone()); // the recreated surfaces (the key OSD) in the theme

@@ -187,6 +187,14 @@ pub fn apply_login_in_background(desktop: &Rc<Desktop>) -> ApplyLogin {
                 let previous = model::builtin(&settings.appearance.theme).map_err(|err| err.to_string())?;
                 let report = apply::apply_theme(&theme, &["sddm".to_owned()], &mut ctx, &previous)
                     .map_err(|err| err.to_string())?;
+                if Path::new(apply::HELPER).is_file() {
+                    let _ = std::process::Command::new(apply::PKEXEC)
+                        .args([apply::HELPER, "plymouth-theme", &theme.key])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status();
+                }
                 Ok(report.failed.into_iter().map(|(_, problem)| problem).collect())
             };
             // The Python reference let a failure before theming through to its thread, which printed it.
@@ -614,12 +622,12 @@ mod tests {
         let found = Found::of(s.page.advanced());
         let theme = found.choice("Login screen theme");
         assert_eq!((theme.get)().unwrap(), FOLLOW, "sddm is themed with the desktop by default");
-        (theme.set)("slate".to_owned()).unwrap();
+        (theme.set)("rose-gold".to_owned()).unwrap();
         assert!(!desktop.load().unwrap().appearance.themed_surfaces.contains(&"sddm".to_owned()));
         (theme.set)(FOLLOW.to_owned()).unwrap();
         let surfaces = desktop.load().unwrap().appearance.themed_surfaces;
         assert_eq!(surfaces.iter().filter(|s| *s == "sddm").count(), 1);
-        assert_eq!(*s.applied.borrow(), ["slate", "rose-gold"]);
+        assert_eq!(*s.applied.borrow(), ["rose-gold", "slate"]);
         assert_eq!(
             (theme.set)("neon".to_owned()),
             Err(SettingError::new("unknown theme 'neon' (known: rose-gold, slate, powder-blue, forest-green, sand)"))

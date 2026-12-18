@@ -17,8 +17,8 @@ use neodesk_core::theme::model::{self, Rgb};
 pub const WORKSPACE_TRANSITION_MS: u64 = 180;
 /// Window fade/open transition duration when `animations = "full"`.
 pub const WINDOW_TRANSITION_MS: u64 = 140;
-/// Fallback warm obsidian backdrop when config cannot be read.
-const DEFAULT_BACKDROP: [f32; 4] = [0.067, 0.055, 0.039, 1.0];
+/// Fallback dark Slate backdrop when config cannot be read (`#0b0e12`).
+const DEFAULT_BACKDROP: [f32; 4] = [0.043, 0.055, 0.071, 1.0];
 
 /// Motion tier matching `config.toml` `[appearance] animations`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +104,9 @@ impl EffectsState {
     /// Construct compositor visual parameters directly from a validated [`Config`].
     #[must_use]
     pub fn from_config(cfg: &Config) -> Self {
-        let theme = model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("sand")).ok();
+        let theme = model::builtin(&cfg.appearance.theme).or_else(|_| model::builtin("slate")).ok();
         let (backdrop_rgba, bg_bytes, accent_rgba, light_rgba) = theme
-            .map_or((DEFAULT_BACKDROP, [17, 14, 10], [0.804, 0.671, 0.494, 1.0], [0.878, 0.749, 0.722, 1.0]), |t| {
+            .map_or((DEFAULT_BACKDROP, [11, 14, 18], [0.541, 0.616, 0.714, 1.0], [0.788, 0.827, 0.875, 1.0]), |t| {
                 (rgb_to_rgba_f32(t.bg), [t.bg.r, t.bg.g, t.bg.b], rgb_to_rgba_f32(t.accent), rgb_to_rgba_f32(t.light))
             });
         Self {
@@ -184,11 +184,16 @@ mod tests {
 
     #[test]
     fn effects_state_derives_theme_colors_and_respects_reduced_motion() {
+        let default_effects = EffectsState::from_config(&Config::default());
+        assert_eq!(default_effects.backdrop_rgb8, [11, 14, 18], "default fresh-install theme must be Slate");
+        assert!(default_effects.accent_rgba[2] > default_effects.accent_rgba[0], "Slate accent is cool blue-slate");
+
         let mut cfg = Config::default();
         cfg.appearance.theme = "sand".to_owned();
         cfg.appearance.animations = "off".to_owned();
         let mut effects = EffectsState::from_config(&cfg);
         assert_eq!(effects.backdrop_rgb8, [17, 14, 10]);
+        assert!(effects.accent_rgba[0] > effects.accent_rgba[2], "Sand accent is warm gold");
         assert_eq!(effects.motion, MotionMode::Off);
 
         effects.start_workspace_slide(1.0);

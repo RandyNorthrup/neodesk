@@ -45,7 +45,7 @@ pub struct SetupChoices {
 impl Default for SetupChoices {
     fn default() -> Self {
         Self {
-            theme: "rose-gold".to_owned(),
+            theme: "slate".to_owned(),
             animations: "full".to_owned(),
             wallpaper: None,
             clock_24h: false,

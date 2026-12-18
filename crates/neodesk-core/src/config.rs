@@ -347,7 +347,7 @@ macro_rules! section {
 section! {
     /// `[appearance]`: how the desktop looks.
     AppearanceConfig = "appearance" {
-        theme: String = s("rose-gold"), Kind::Str(Some(THEME_NAMES)), "Desktop theme";
+        theme: String = s("slate"), Kind::Str(Some(THEME_NAMES)), "Desktop theme";
         animations: String = s("full"), Kind::Str(Some(ANIMATION_LEVELS)),
             "Animation level; 'reduced' and 'off' turn NeoDesk's animations off";
         glass_opacity: f64 = 0.88, Kind::Float(Some((Limit::Float(0.88), Limit::Float(1.0)))),

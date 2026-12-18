@@ -2186,14 +2186,15 @@ impl NeoDeskComp {
         match paths::resolve().ok().map(|dirs| config::load(&dirs.config_file())) {
             Some(Ok(cfg)) => {
                 self.gaps = crate::layout::Gaps::from_config(&cfg);
+                self.effects = EffectsState::from_config(&cfg);
                 if self.cursor_theme != cfg.compositor.cursor_theme || self.cursor_size != cfg.compositor.cursor_size {
                     self.cursor_theme = cfg.compositor.cursor_theme;
                     self.cursor_size = cfg.compositor.cursor_size;
                     self.cursor_generation = self.cursor_generation.wrapping_add(1);
                 }
-                self.effects = EffectsState::load_or_default();
                 self.set_game_mode(cfg.compositor.game_mode);
                 self.relayout_workspace();
+                self.needs_redraw = true;
                 Reply::Ok
             }
             Some(Err(err)) => Reply::Error { message: err.to_string() },

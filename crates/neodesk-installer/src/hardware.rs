@@ -252,10 +252,11 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
     AppBundle {
         id: "browsers",
         title: "Browsers & Communication",
-        summary: "Firefox, Chromium, Vivaldi, Tor Browser, Signal, Telegram, and Element",
+        summary: "Google Chrome, Chromium, Firefox, Vivaldi, Tor Browser, Signal, Telegram, and Element",
         packages: &[
-            "firefox",
+            "flatpak:com.google.Chrome",
             "chromium",
+            "firefox",
             "vivaldi",
             "torbrowser-launcher",
             "signal-desktop",
@@ -263,8 +264,9 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
             "element-desktop",
         ],
         apps: &[
-            AppOption { package: "firefox", label: "Firefox" },
+            AppOption { package: "flatpak:com.google.Chrome", label: "Google Chrome" },
             AppOption { package: "chromium", label: "Chromium" },
+            AppOption { package: "firefox", label: "Firefox" },
             AppOption { package: "vivaldi", label: "Vivaldi" },
             AppOption { package: "torbrowser-launcher", label: "Tor Browser" },
             AppOption { package: "signal-desktop", label: "Signal" },
@@ -581,6 +583,8 @@ mod tests {
         ]);
         let pkgs = collect_selected_packages(&picked);
         assert_eq!(pkgs, vec!["openai-codex", "ost-bin", "steam", "zed"]);
+        assert!(packages_for_bundle("browsers").contains(&"flatpak:com.google.Chrome"));
+        assert!(packages_for_bundle("browsers").contains(&"chromium"));
         assert!(packages_for_bundle("productivity").contains(&"ost-bin"));
         assert!(packages_for_bundle("devtools").contains(&"openai-codex"));
         assert!(packages_for_bundle("pentest").contains(&"nmap"));

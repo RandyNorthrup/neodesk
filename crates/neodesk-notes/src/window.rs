@@ -126,7 +126,7 @@ pub fn install_style(display: &gdk::Display) {
     let theme_name = paths::resolve()
         .ok()
         .and_then(|dirs| config::load(&dirs.config_file()).ok())
-        .map_or_else(|| "rose-gold".to_owned(), |c| c.appearance.theme);
+        .map_or_else(|| "slate".to_owned(), |c| c.appearance.theme);
     let css = theme_model::builtin(&theme_name)
         .and_then(|theme| recolour::recolour(CSS, &theme))
         .unwrap_or_else(|_| CSS.to_owned());

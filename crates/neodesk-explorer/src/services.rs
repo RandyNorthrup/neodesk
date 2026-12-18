@@ -563,7 +563,7 @@ impl Services {
     #[must_use]
     pub fn accent(&self) -> String {
         neodesk_core::theme::model::builtin(&self.config.borrow().appearance.theme)
-            .or_else(|_| neodesk_core::theme::model::builtin("rose-gold"))
+            .or_else(|_| neodesk_core::theme::model::builtin("slate"))
             .map_or_else(|_| "#0078D4".to_owned(), |theme| theme.accent.hex())
     }
 
