@@ -5,6 +5,8 @@ After=default.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/neodesk-compat --usbmux-bridge
+Nice=5
+MemoryHigh=64M
 Restart=on-failure
 RestartSec=3
 

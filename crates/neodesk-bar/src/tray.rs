@@ -12,6 +12,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -19,12 +20,15 @@ use std::time::Duration;
 use futures_channel::mpsc;
 use futures_util::StreamExt;
 use gtk4::prelude::*;
-use gtk4::{gdk, glib};
+use gtk4::{gdk, gio, glib};
 use indexmap::IndexMap;
+use neodesk_core::paths::{self, XdgDirs};
+use neodesk_services::{onedrive, tray_prefs};
 use zbus::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Structure, Value};
 
 use crate::dbus::{self, Subscription};
+use crate::flyouts::frame;
 use crate::traymenu::{self, Entry, Hooks, Icon, Mark, Toggle, TrayMenu};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -48,6 +52,8 @@ const NEEDS_ATTENTION: &str = "NeedsAttention";
 const PASSIVE: &str = "Passive";
 const BYTES_PER_PIXEL: usize = 4;
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
+/// Sentinel key passed to listeners when every bar view should recompute visible/hidden icons.
+const RELOAD_ALL: &str = "";
 /// DBusMenu toggle-state: 1 on, 0 off, -1 indeterminate.
 const TOGGLED: i64 = 1;
 const MIXED: i64 = -1;
@@ -83,6 +89,8 @@ impl Pixmap {
 pub struct Item {
     /// "bus-name/object/path", as the watcher lists it.
     pub key: String,
+    /// Stable application identifier (`StatusNotifierItem.Id` or built-in ID such as `neodesk.onedrive`).
+    pub id: String,
     /// Its bus name.
     pub bus_name: String,
     /// Its object path.
@@ -114,6 +122,18 @@ impl Item {
     #[must_use]
     pub fn shown(&self) -> bool {
         self.status != PASSIVE
+    }
+
+    /// Stable identifier used to persist bar visibility in `tray-visibility.toml`.
+    #[must_use]
+    pub fn canonical_id(&self) -> &str {
+        if !self.id.trim().is_empty() {
+            &self.id
+        } else if self.title.trim().is_empty() {
+            &self.key
+        } else {
+            &self.title
+        }
     }
 
     /// The icon to draw now: the attention icon while the item needs attention and has one.
@@ -251,6 +271,7 @@ fn pixmaps(list: Option<Vec<(i32, i32, Vec<u8>)>>) -> Vec<Pixmap> {
 fn item_from(key: &str, bus_name: &str, path: &str, reply: &zbus::Message) -> Option<Item> {
     let body = reply.body();
     if let Ok((typed,)) = body.deserialize::<(Typed,)>() {
+        let id = typed.id.clone().unwrap_or_default();
         let title = typed.title.filter(|t| !t.is_empty()).or(typed.id).unwrap_or_default();
         let tooltip = typed
             .tool_tip
@@ -260,6 +281,7 @@ fn item_from(key: &str, bus_name: &str, path: &str, reply: &zbus::Message) -> Op
         let menu = typed.menu.map_or_default(|m| m.to_string());
         return Some(Item {
             key: key.to_owned(),
+            id,
             bus_name: bus_name.to_owned(),
             path: path.to_owned(),
             title,
@@ -275,12 +297,13 @@ fn item_from(key: &str, bus_name: &str, path: &str, reply: &zbus::Message) -> Op
         });
     }
     let (props,) = body.deserialize::<(HashMap<String, OwnedValue>,)>().ok()?;
-    let title =
-        Some(string_of(props.get("Title"))).filter(|t| !t.is_empty()).unwrap_or_else(|| string_of(props.get("Id")));
+    let id = string_of(props.get("Id"));
+    let title = Some(string_of(props.get("Title"))).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone());
     let tooltip = Some(tooltip_of(props.get("ToolTip"))).filter(|t| !t.is_empty()).unwrap_or_else(|| title.clone());
     let menu = string_of(props.get("Menu"));
     Some(Item {
         key: key.to_owned(),
+        id,
         bus_name: bus_name.to_owned(),
         path: path.to_owned(),
         tooltip,
@@ -462,12 +485,16 @@ type ChangedList = RefCell<Vec<(u64, Changed)>>;
 
 struct TrayInner {
     bus: Option<Connection>,
+    dirs: Option<XdgDirs>,
     items: RefCell<IndexMap<String, Item>>,
+    builtin_onedrive: RefCell<Option<Item>>,
+    hidden: RefCell<Vec<String>>,
     listeners: ChangedList,
     next_listener: Cell<u64>,
     watcher: RefCell<Option<Watcher>>,
     followed: RefCell<IndexMap<String, Rc<Followed>>>,
     subscriptions: RefCell<Vec<Subscription>>,
+    monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 
 /// The items, kept current; [`Tray::widgets`] keeps a bar's icons in step with them.
@@ -478,15 +505,23 @@ impl Tray {
     /// Find or become the watcher on the session `bus` (None: no tray).
     #[must_use]
     pub fn new(bus: Option<Connection>) -> Self {
+        let dirs = paths::resolve().ok();
+        let hidden = dirs.as_ref().map_or_else(Vec::new, tray_prefs::load_hidden);
+        let builtin_onedrive = dirs.as_ref().and_then(builtin_onedrive_item);
         let tray = Self(Rc::new(TrayInner {
             bus: bus.clone(),
+            dirs,
             items: RefCell::new(IndexMap::new()),
+            builtin_onedrive: RefCell::new(builtin_onedrive),
+            hidden: RefCell::new(hidden),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
             watcher: RefCell::new(None),
             followed: RefCell::new(IndexMap::new()),
             subscriptions: RefCell::new(Vec::new()),
+            monitors: RefCell::new(Vec::new()),
         }));
+        tray.watch_local_state();
         let Some(bus) = bus else { return tray };
         let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
         let has_owner = glib::MainContext::default().block_on(async {
@@ -553,6 +588,75 @@ impl Tray {
         tray
     }
 
+    fn watch_local_state(&self) {
+        let Some(dirs) = self.0.dirs.as_ref() else { return };
+        let mut monitors = Vec::new();
+        for dir in [dirs.config_home.join("neodesk"), dirs.state_home.join("neodesk")] {
+            let file = gio::File::for_path(&dir);
+            if let Ok(mon) = file.monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
+                let weak = Rc::downgrade(&self.0);
+                mon.connect_changed(move |_, changed, _, _| {
+                    let relevant = changed.basename().is_some_and(|name| {
+                        matches!(name.to_str(), Some("tray-visibility.toml" | "onedrive.toml" | "onedrive-status.json"))
+                    });
+                    if relevant && let Some(inner) = weak.upgrade() {
+                        Tray(inner).reload_local_state();
+                    }
+                });
+                monitors.push(mon);
+            }
+        }
+        self.0.monitors.replace(monitors);
+    }
+
+    /// Re-read persisted tray visibility prefs and built-in `OneDrive` status from disk (`H137`).
+    pub fn reload_local_state(&self) {
+        let Some(dirs) = self.0.dirs.as_ref() else { return };
+        let new_hidden = tray_prefs::load_hidden(dirs);
+        let new_onedrive = builtin_onedrive_item(dirs);
+        let mut changed = false;
+        if *self.0.hidden.borrow() != new_hidden {
+            self.0.hidden.replace(new_hidden);
+            changed = true;
+        }
+        if *self.0.builtin_onedrive.borrow() != new_onedrive {
+            self.0.builtin_onedrive.replace(new_onedrive);
+            changed = true;
+        }
+        if changed {
+            self.notify(RELOAD_ALL);
+        }
+    }
+
+    /// Whether `item` is tucked into the bar's collapsible `▾` hidden-icons overflow (`H137`).
+    #[must_use]
+    pub fn is_hidden(&self, item: &Item) -> bool {
+        tray_prefs::is_hidden(&self.0.hidden.borrow(), item.canonical_id(), &item.title)
+    }
+
+    /// Pin or hide `item` in the bar overflow and persist immediately to `tray-visibility.toml` (`H137`).
+    pub fn set_hidden(&self, item: &Item, hide: bool) {
+        let updated = if let Some(dirs) = self.0.dirs.as_ref() {
+            match tray_prefs::set_hidden(dirs, item.canonical_id(), &item.title, hide) {
+                Ok(list) => list,
+                Err(err) => {
+                    crate::log::warn(&format!("tray-visibility.toml could not be saved: {err}"));
+                    return;
+                }
+            }
+        } else {
+            let mut list = self.0.hidden.borrow().clone();
+            let canonical = item.canonical_id();
+            list.retain(|e| !e.eq_ignore_ascii_case(canonical) && !e.eq_ignore_ascii_case(&item.title));
+            if hide && !canonical.is_empty() {
+                list.push(canonical.to_owned());
+            }
+            list
+        };
+        self.0.hidden.replace(updated);
+        self.notify(RELOAD_ALL);
+    }
+
     fn become_watcher(&self, bus: &Connection, known: IndexMap<String, String>) {
         let weak = Rc::downgrade(&self.0);
         let watcher = Watcher::new(
@@ -567,13 +671,33 @@ impl Tray {
         self.0.watcher.replace(Some(watcher));
     }
 
-    /// The items, in the order they came.
+    /// The items, in display order (built-in `OneDrive` backup indicator first when active, then SNI items).
     #[must_use]
     pub fn items(&self) -> Vec<Item> {
-        self.0.items.borrow().values().cloned().collect()
+        let mut out = Vec::new();
+        if let Some(od) = self.0.builtin_onedrive.borrow().clone() {
+            out.push(od);
+        }
+        out.extend(self.0.items.borrow().values().cloned());
+        out
+    }
+
+    /// Active (non-passive) items currently pinned directly onto the bar.
+    #[must_use]
+    pub fn visible_items(&self) -> Vec<Item> {
+        self.items().into_iter().filter(|item| item.shown() && !self.is_hidden(item)).collect()
+    }
+
+    /// Active (non-passive) items currently tucked into the bar's `▾` hidden-icons overflow (`H137`).
+    #[must_use]
+    pub fn hidden_items(&self) -> Vec<Item> {
+        self.items().into_iter().filter(|item| item.shown() && self.is_hidden(item)).collect()
     }
 
     fn item(&self, key: &str) -> Option<Item> {
+        if key == tray_prefs::ONEDRIVE_TRAY_ID {
+            return self.0.builtin_onedrive.borrow().clone();
+        }
         self.0.items.borrow().get(key).cloned()
     }
 
@@ -703,18 +827,14 @@ impl Tray {
         }
     }
 
-    /// Keep `tray_box` showing an icon per shown item, in the order the items came (one call per bar).
+    /// Keep `tray_box` showing an icon per shown item, plus a collapsible `▾` hidden-icons overflow popout (`H137`).
     pub fn widgets(&self, tray_box: &gtk4::Box) {
-        let view =
-            Rc::new(TrayView { tray: self.clone(), tray_box: tray_box.clone(), icons: RefCell::new(IndexMap::new()) });
+        let view = TrayView::new(self.clone(), tray_box.clone());
         let key = self.0.next_listener.get();
         self.0.next_listener.set(key + 1);
         let held = Rc::clone(&view);
         self.0.listeners.borrow_mut().push((key, Rc::new(move |changed| held.changed(changed))));
-        for item in self.0.items.borrow().keys().cloned().collect::<Vec<_>>() {
-            view.changed(&item);
-        }
-        view.fit();
+        view.sync_all();
         // The bar went (its monitor was unplugged): its row stops following the tray.
         let weak = Rc::downgrade(&self.0);
         tray_box.connect_destroy(move |_| {
@@ -724,8 +844,16 @@ impl Tray {
         });
     }
 
-    /// React to a click on `item`'s icon as Waybar did.
+    /// React to a click on `item`'s icon as Waybar did, with built-in `OneDrive` & fallback menu support (`H137`/`H138`).
     pub fn clicked(&self, item: &Item, widget: &gtk4::Widget, button: u32, x: f64, y: f64) {
+        if item.key == tray_prefs::ONEDRIVE_TRAY_ID {
+            if button == MIDDLE {
+                spawn_detached(&["neodesk-shell", "onedrive", "sync"]);
+            } else if let Some(dirs) = self.0.dirs.as_ref() {
+                popup_onedrive_menu(self, dirs, item, widget, x, y);
+            }
+            return;
+        }
         let Some(bus) = self.0.bus.clone() else { return };
         #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
         let at = (x.round_ties_even() as i32, y.round_ties_even() as i32);
@@ -739,7 +867,13 @@ impl Tray {
             call("SecondaryActivate");
         } else if button == RIGHT || (button == LEFT && item.item_is_menu) {
             if item.menu.is_empty() {
-                call("ContextMenu");
+                let (tray, item, widget) = (self.clone(), item.clone(), widget.clone());
+                let (name, path) = (item.bus_name.clone(), item.path.clone());
+                dbus::spawn(async move {
+                    if dbus::call(&bus, (&name, &path, ITEM, "ContextMenu"), &at, CALL_TIMEOUT).await.is_err() {
+                        popup_fallback_sni_menu(&tray, &item, &widget, x, y);
+                    }
+                });
             } else {
                 DBusMenu::popup(bus, item.bus_name.clone(), item.menu.clone(), widget.clone(), x, y);
             }
@@ -747,6 +881,179 @@ impl Tray {
             call("Activate");
         }
     }
+}
+
+// Built-in resident cloud & background services tray indicator (`H137` / `H138`) ------------------------------------
+
+fn spawn_detached(argv: &[&str]) {
+    let owned: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
+    let no_env: Option<&HashMap<String, String>> = None;
+    if let Err(err) = neodesk_core::launching::spawn(&owned, no_env) {
+        crate::log::warn(&format!("tray action `{}` failed: {err}", argv.join(" ")));
+    }
+}
+
+fn user_unit_active(unit: &str) -> bool {
+    Command::new("systemctl").args(["--user", "is-active", "--quiet", unit]).status().is_ok_and(|s| s.success())
+}
+
+fn builtin_onedrive_item(dirs: &XdgDirs) -> Option<Item> {
+    let cfg = onedrive::load_config(dirs);
+    let status = onedrive::read_status(dirs);
+    let local_root = cfg.resolved_root(dirs);
+    if !cfg.enabled && !status.connected && !local_root.is_dir() {
+        return None;
+    }
+    let label = cfg.display_label().to_owned();
+    let summary = onedrive_summary(&cfg, &status);
+    Some(Item {
+        key: tray_prefs::ONEDRIVE_TRAY_ID.to_owned(),
+        id: tray_prefs::ONEDRIVE_TRAY_ID.to_owned(),
+        bus_name: String::new(),
+        path: String::new(),
+        title: label.clone(),
+        tooltip: format!("{label} — {summary}\n{}", local_root.display()),
+        status: if status.state == onedrive::SyncState::Error {
+            NEEDS_ATTENTION.to_owned()
+        } else {
+            "Active".to_owned()
+        },
+        icon_name: "neodesk-onedrive".to_owned(),
+        icon_theme_path: String::new(),
+        pixmaps: Vec::new(),
+        attention_icon_name: "neodesk-onedrive".to_owned(),
+        attention_pixmaps: Vec::new(),
+        menu: String::new(),
+        item_is_menu: true,
+    })
+}
+
+fn onedrive_summary(cfg: &onedrive::OneDriveConfig, status: &onedrive::OneDriveStatus) -> String {
+    match status.state {
+        onedrive::SyncState::Syncing => "Syncing folders…".to_owned(),
+        onedrive::SyncState::Error => {
+            let short: String = status.message.chars().take(48).collect();
+            if short.is_empty() { "Sync error".to_owned() } else { format!("Sync issue: {short}") }
+        }
+        onedrive::SyncState::Paused => "Background sync paused".to_owned(),
+        onedrive::SyncState::UpToDate => {
+            if !cfg.enabled || !user_unit_active("neodesk-onedrive.timer") {
+                "Background sync paused".to_owned()
+            } else if status.files_synced > 0 {
+                format!("Up to date ({} files)", status.files_synced)
+            } else {
+                "Up to date".to_owned()
+            }
+        }
+        onedrive::SyncState::NotConnected => {
+            if status.connected {
+                "Connected & syncing".to_owned()
+            } else {
+                "Ready to sign in".to_owned()
+            }
+        }
+    }
+}
+
+fn popup_onedrive_menu(tray: &Tray, dirs: &XdgDirs, item: &Item, under: &gtk4::Widget, x: f64, _y: f64) {
+    let cfg = onedrive::load_config(dirs);
+    let status = onedrive::read_status(dirs);
+    let local_root = cfg.resolved_root(dirs);
+    let summary = onedrive_summary(&cfg, &status);
+    let timer_active = user_unit_active("neodesk-onedrive.timer");
+    let usbmux_active = user_unit_active("neodesk-usbmux-bridge.service");
+    let hidden = tray.is_hidden(item);
+
+    let bg_children = vec![
+        Entry::item(21, "Check Microsoft Office Updates"),
+        Entry::item(22, "Check Adobe Creative Cloud Updates"),
+        Entry::item(23, "System & App Updates…"),
+        Entry::separator(24),
+        Entry::item(25, if usbmux_active { "Apple USB Bridge: Active (Restart)" } else { "Apple USB Bridge: Start" }),
+    ];
+    let mut header = Entry::item(1, &format!("OneDrive — {summary}"));
+    header.enabled = false;
+    let mut bg_sub = Entry::item(20, "Background Services & Updaters");
+    bg_sub.children = Some(bg_children);
+
+    let entries = vec![
+        header,
+        Entry::separator(2),
+        Entry::item(10, "Open OneDrive Folder"),
+        Entry::item(11, "Sync OneDrive Now"),
+        Entry::item(12, if timer_active { "Pause Background Sync" } else { "Resume Background Sync" }),
+        Entry::separator(19),
+        bg_sub,
+        Entry::separator(29),
+        Entry::item(30, if hidden { "Show in bar" } else { "Hide in bar overflow" }),
+        Entry::item(31, "Cloud & Backup Settings…"),
+    ];
+
+    let tray_c = tray.clone();
+    let item_c = item.clone();
+    let folder = local_root.display().to_string();
+    let hooks = Rc::new(Hooks {
+        chosen: Box::new(move |id| match id {
+            10 => spawn_detached(&["neodesk-explorer", "--open", &folder]),
+            11 => spawn_detached(&["neodesk-shell", "onedrive", "sync"]),
+            12 => {
+                let verb = if timer_active { "stop" } else { "start" };
+                spawn_detached(&["systemctl", "--user", verb, "neodesk-onedrive.timer"]);
+                tray_c.reload_local_state();
+            }
+            21 => spawn_detached(&["neodesk-compat", "--update-office-all"]),
+            22 => spawn_detached(&["neodesk-compat", "--update-adobe-all"]),
+            23 => frame::open_settings("updates"),
+            25 => spawn_detached(&["systemctl", "--user", "restart", "neodesk-usbmux-bridge.service"]),
+            30 => tray_c.set_hidden(&item_c, !hidden),
+            31 => frame::open_settings("maintenance"),
+            _ => {}
+        }),
+        opened: Box::new(|_| {}),
+        closed: Box::new(|_| {}),
+    });
+    let anchor_y = f64::from(under.height().saturating_sub(1));
+    popup_ephemeral_menu(&entries, hooks, under, x, anchor_y);
+}
+
+fn popup_fallback_sni_menu(tray: &Tray, item: &Item, under: &gtk4::Widget, x: f64, y: f64) {
+    let hidden = tray.is_hidden(item);
+    let label = if item.title.is_empty() { "Open Application".to_owned() } else { format!("Open {}", item.title) };
+    let entries = vec![
+        Entry::item(1, &label),
+        Entry::separator(2),
+        Entry::item(3, if hidden { "Show in bar" } else { "Hide in bar overflow" }),
+    ];
+    let (tray_c, item_c, widget_c) = (tray.clone(), item.clone(), under.clone());
+    let hooks = Rc::new(Hooks {
+        chosen: Box::new(move |id| match id {
+            1 => tray_c.clicked(&item_c, &widget_c, LEFT, x, y),
+            3 => tray_c.set_hidden(&item_c, !hidden),
+            _ => {}
+        }),
+        opened: Box::new(|_| {}),
+        closed: Box::new(|_| {}),
+    });
+    let anchor_y = f64::from(under.height().saturating_sub(1));
+    popup_ephemeral_menu(&entries, hooks, under, x, anchor_y);
+}
+
+fn popup_ephemeral_menu(entries: &[Entry], hooks: Rc<Hooks>, under: &gtk4::Widget, x: f64, y: f64) {
+    let menu = TrayMenu::new(entries, hooks);
+    let popover = menu.popover().clone();
+    popover.set_parent(under);
+    popover.set_offset(0, 7);
+    let keep = RefCell::new(Some(menu.clone()));
+    popover.connect_closed(move |pop| {
+        keep.borrow_mut().take();
+        let pop = pop.clone();
+        glib::idle_add_local_once(move || {
+            if pop.parent().is_some() {
+                pop.unparent();
+            }
+        });
+    });
+    menu.popup_at(x, y);
 }
 
 // The icons ---------------------------------------------------------------------------------------------------------
@@ -826,21 +1133,103 @@ fn add_search_path(display: &gdk::Display, folder: &str) {
     }
 }
 
-/// A bar's row of tray icons, following the tray item by item.
+fn apply_item_picture(image: &gtk4::Image, item: &Item) {
+    let (name, pixmaps) = item.icon();
+    let pixmap = if name.is_empty() { best_pixmap(pixmaps, ICON_PX * image.scale_factor()).cloned() } else { None };
+    if !name.is_empty() {
+        if !item.icon_theme_path.is_empty() {
+            add_search_path(&image.display(), &item.icon_theme_path);
+        }
+        image.set_icon_name(Some(name));
+    } else if let Some(pixmap) = pixmap {
+        let stride = usize::try_from(pixmap.width).unwrap_or(0) * BYTES_PER_PIXEL;
+        let texture =
+            gdk::MemoryTexture::new(pixmap.width, pixmap.height, gdk::MemoryFormat::A8r8g8b8, &pixmap.data, stride);
+        image.set_paintable(Some(&texture));
+    } else {
+        image.clear();
+    }
+}
+
+/// A bar's row of tray icons plus collapsible `▾` hidden-icons overflow popout (`H137` / `H138`).
 struct TrayView {
     tray: Tray,
     tray_box: gtk4::Box,
+    overflow_btn: gtk4::Button,
+    overflow_label: gtk4::Label,
+    overflow_popover: RefCell<Option<gtk4::Popover>>,
     icons: RefCell<IndexMap<String, Rc<TrayIcon>>>,
 }
 
 impl TrayView {
-    /// The item `key` came, changed or went.
-    fn changed(&self, key: &str) {
+    fn new(tray: Tray, tray_box: gtk4::Box) -> Rc<Self> {
+        let overflow_label = gtk4::Label::new(Some("▾"));
+        let overflow_btn = gtk4::Button::builder()
+            .child(&overflow_label)
+            .css_classes(["tray-overflow-btn"])
+            .focusable(false)
+            .visible(false)
+            .build();
+        overflow_btn.update_property(&[gtk4::accessible::Property::Label("Hidden background apps")]);
+        tray_box.prepend(&overflow_btn);
+        let view = Rc::new(Self {
+            tray,
+            tray_box,
+            overflow_btn: overflow_btn.clone(),
+            overflow_label,
+            overflow_popover: RefCell::new(None),
+            icons: RefCell::new(IndexMap::new()),
+        });
+        let weak = Rc::downgrade(&view);
+        overflow_btn.connect_clicked(move |_| {
+            if let Some(view) = weak.upgrade() {
+                view.toggle_overflow();
+            }
+        });
+        view
+    }
+
+    /// Re-sync every visible icon and refresh the overflow popout if open.
+    fn sync_all(self: &Rc<Self>) {
+        let visible = self.tray.visible_items();
+        let wanted: Vec<String> = visible.iter().map(|i| i.key.clone()).collect();
+        let remove: Vec<String> = self.icons.borrow().keys().filter(|k| !wanted.contains(k)).cloned().collect();
+        for key in remove {
+            if let Some(icon) = self.icons.borrow_mut().shift_remove(&key) {
+                self.tray_box.remove(&icon.image);
+            }
+        }
+        let mut previous: gtk4::Widget = self.overflow_btn.clone().upcast();
+        for item in &visible {
+            let icon = if let Some(existing) = self.icons.borrow().get(&item.key).cloned() {
+                existing.show_item(item);
+                existing
+            } else {
+                let created = TrayIcon::new(&self.tray, item);
+                self.icons.borrow_mut().insert(item.key.clone(), Rc::clone(&created));
+                self.tray_box.insert_child_after(&created.image, Some(&previous));
+                created
+            };
+            previous = icon.image.clone().upcast();
+        }
+        self.fit();
+        if self.overflow_popover.borrow().as_ref().is_some_and(WidgetExt::is_visible) {
+            self.populate_overflow();
+        }
+    }
+
+    /// The item `key` came, changed or went (or `RELOAD_ALL` when visibility prefs changed).
+    fn changed(self: &Rc<Self>, key: &str) {
+        if key == RELOAD_ALL {
+            self.sync_all();
+            return;
+        }
         let item = self.tray.item(key);
         let icon = self.icons.borrow().get(key).cloned();
+        let show_in_bar = item.as_ref().is_some_and(|i| i.shown() && !self.tray.is_hidden(i));
         match (item, icon) {
-            (Some(item), Some(icon)) if item.shown() => icon.show_item(&item),
-            (Some(item), None) if item.shown() => {
+            (Some(item), Some(icon)) if show_in_bar => icon.show_item(&item),
+            (Some(item), None) if show_in_bar => {
                 let icon = TrayIcon::new(&self.tray, &item);
                 self.icons.borrow_mut().insert(key.to_owned(), icon);
                 self.place(key);
@@ -852,27 +1241,215 @@ impl TrayView {
             _ => {}
         }
         self.fit();
+        if self.overflow_popover.borrow().as_ref().is_some_and(WidgetExt::is_visible) {
+            self.populate_overflow();
+        }
     }
 
-    /// Keep the icons in the tray's order (the order the items registered), as Waybar did.
+    /// Keep visible icons ordered after the `▾` overflow chevron.
     fn place(&self, key: &str) {
         let icons = self.icons.borrow();
-        let mut previous: Option<gtk4::Widget> = None;
-        for other in self.tray.0.items.borrow().keys() {
-            if other == key {
+        let mut previous: gtk4::Widget = self.overflow_btn.clone().upcast();
+        for other in self.tray.visible_items() {
+            if other.key == key {
                 break;
             }
-            if let Some(icon) = icons.get(other) {
-                previous = Some(icon.image.clone().upcast());
+            if let Some(icon) = icons.get(&other.key) {
+                previous = icon.image.clone().upcast();
             }
         }
         if let Some(icon) = icons.get(key) {
-            self.tray_box.insert_child_after(&icon.image, previous.as_ref());
+            self.tray_box.insert_child_after(&icon.image, Some(&previous));
         }
     }
 
     fn fit(&self) {
-        self.tray_box.set_visible(!self.icons.borrow().is_empty());
+        let visible_count = self.icons.borrow().len();
+        let hidden_count = self.tray.hidden_items().len();
+        let any = visible_count > 0 || hidden_count > 0;
+        self.overflow_btn.set_visible(any);
+        let tip = if hidden_count > 0 {
+            format!(
+                "{hidden_count} hidden background app{} — click to view & manage",
+                if hidden_count == 1 { "" } else { "s" }
+            )
+        } else {
+            "Manage background tray icons".to_owned()
+        };
+        if self.overflow_btn.tooltip_text().as_deref() != Some(tip.as_str()) {
+            self.overflow_btn.set_tooltip_text(Some(&tip));
+        }
+        self.tray_box.set_visible(any);
+    }
+
+    fn toggle_overflow(self: &Rc<Self>) {
+        if let Some(pop) = self.overflow_popover.borrow().clone()
+            && pop.is_visible()
+        {
+            pop.popdown();
+            return;
+        }
+        let popover = gtk4::Popover::builder()
+            .has_arrow(false)
+            .autohide(true)
+            .position(gtk4::PositionType::Bottom)
+            .css_classes(["neodesk-tray-overflow"])
+            .build();
+        popover.set_parent(&self.overflow_btn);
+        let weak = Rc::downgrade(self);
+        popover.connect_closed(move |pop| {
+            if let Some(view) = weak.upgrade() {
+                view.overflow_label.set_text("▾");
+                view.overflow_btn.remove_css_class("open");
+                view.overflow_popover.replace(None);
+            }
+            let pop = pop.clone();
+            glib::idle_add_local_once(move || {
+                if pop.parent().is_some() {
+                    pop.unparent();
+                }
+            });
+        });
+        self.overflow_popover.replace(Some(popover.clone()));
+        self.populate_overflow();
+        self.overflow_label.set_text("▴");
+        self.overflow_btn.add_css_class("open");
+        popover.popup();
+    }
+
+    fn populate_overflow(self: &Rc<Self>) {
+        let Some(popover) = self.overflow_popover.borrow().clone() else { return };
+        let body = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let hidden = self.tray.hidden_items();
+        let visible = self.tray.visible_items();
+
+        if !hidden.is_empty() {
+            let hdr = gtk4::Label::builder()
+                .label("HIDDEN IN BAR")
+                .xalign(0.0)
+                .css_classes(["tray-overflow-section"])
+                .build();
+            body.append(&hdr);
+            for item in &hidden {
+                body.append(&self.overflow_row(item, true));
+            }
+        }
+        if !visible.is_empty() {
+            if !hidden.is_empty() {
+                body.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            }
+            let hdr =
+                gtk4::Label::builder().label("SHOWN IN BAR").xalign(0.0).css_classes(["tray-overflow-section"]).build();
+            body.append(&hdr);
+            for item in &visible {
+                body.append(&self.overflow_row(item, false));
+            }
+        }
+        body.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+        body.append(&self.overflow_footer());
+        popover.set_child(Some(&body));
+    }
+
+    fn overflow_row(self: &Rc<Self>, item: &Item, is_hidden: bool) -> gtk4::Box {
+        let row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .css_classes(["tray-overflow-row"])
+            .build();
+        let img = gtk4::Image::builder().pixel_size(ICON_PX).build();
+        apply_item_picture(&img, item);
+        row.append(&img);
+
+        let text_box = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(1).hexpand(true).build();
+        let title_text = if item.title.is_empty() { item.canonical_id() } else { &item.title };
+        let title = gtk4::Label::builder()
+            .label(title_text)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .max_width_chars(24)
+            .css_classes(["tray-overflow-title"])
+            .build();
+        text_box.append(&title);
+        if let Some(first_line) = item.tooltip.lines().next()
+            && !first_line.is_empty()
+            && first_line != title_text
+        {
+            let detail = gtk4::Label::builder()
+                .label(first_line)
+                .xalign(0.0)
+                .ellipsize(pango::EllipsizeMode::End)
+                .max_width_chars(30)
+                .css_classes(["tray-overflow-detail"])
+                .build();
+            text_box.append(&detail);
+        }
+        row.append(&text_box);
+
+        let click = gtk4::GestureClick::new();
+        click.set_button(0);
+        let (weak, item_c) = (Rc::downgrade(self), item.clone());
+        click.connect_pressed(move |gesture, _, _, _| {
+            let button = gesture.current_button();
+            if let Some(view) = weak.upgrade() {
+                if let Some(pop) = view.overflow_popover.borrow().clone() {
+                    pop.popdown();
+                }
+                let anchor: gtk4::Widget = view.overflow_btn.clone().upcast();
+                let y = f64::from(anchor.height());
+                let (tray, item) = (view.tray.clone(), item_c.clone());
+                glib::idle_add_local_once(move || {
+                    tray.clicked(&item, &anchor, button, 0.0, y);
+                });
+            }
+        });
+        text_box.add_controller(click);
+
+        let pin = gtk4::Button::builder()
+            .label(if is_hidden { "Show" } else { "Hide" })
+            .css_classes(["tray-pin-btn"])
+            .valign(gtk4::Align::Center)
+            .build();
+        let (tray_c, item_c) = (self.tray.clone(), item.clone());
+        pin.connect_clicked(move |_| {
+            tray_c.set_hidden(&item_c, !is_hidden);
+        });
+        row.append(&pin);
+        row
+    }
+
+    fn overflow_footer(self: &Rc<Self>) -> gtk4::Box {
+        let footer = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).build();
+        let updates = gtk4::Button::builder().label("Check Updates").css_classes(["tray-pin-btn"]).build();
+        let weak = Rc::downgrade(self);
+        updates.connect_clicked(move |_| {
+            if let Some(view) = weak.upgrade()
+                && let Some(pop) = view.overflow_popover.borrow().clone()
+            {
+                pop.popdown();
+            }
+            spawn_detached(&["neodesk-compat", "--update-office-all", "--quiet"]);
+            spawn_detached(&["neodesk-compat", "--update-adobe-all", "--quiet"]);
+            frame::open_settings("updates");
+        });
+        footer.append(&updates);
+
+        let settings = gtk4::Button::builder()
+            .label("Bar Settings…")
+            .css_classes(["tray-pin-btn"])
+            .hexpand(true)
+            .halign(gtk4::Align::End)
+            .build();
+        let weak = Rc::downgrade(self);
+        settings.connect_clicked(move |_| {
+            if let Some(view) = weak.upgrade()
+                && let Some(pop) = view.overflow_popover.borrow().clone()
+            {
+                pop.popdown();
+            }
+            frame::open_settings("bar");
+        });
+        footer.append(&settings);
+        footer
     }
 }
 
@@ -1238,5 +1815,51 @@ mod tests {
         let sub = parsed_entries[0].children.as_ref().expect("submenu children");
         assert_eq!(sub.len(), 1);
         assert_eq!(sub[0].label, "Save State");
+    }
+
+    #[test]
+    fn builtin_onedrive_and_hidden_overflow_filtering() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: td.path().join("home"),
+            config_home: td.path().join("config"),
+            data_home: td.path().join("data"),
+            state_home: td.path().join("state"),
+            cache_home: td.path().join("cache"),
+            runtime_dir: Some(td.path().join("run")),
+        };
+        // Clean sandbox without ~/OneDrive has no built-in tray item (empty tray stays hidden).
+        assert!(builtin_onedrive_item(&dirs).is_none());
+
+        std::fs::create_dir_all(dirs.home.join("OneDrive")).expect("mkdir OneDrive");
+        let od = builtin_onedrive_item(&dirs).expect("built-in OneDrive item");
+        assert_eq!(od.canonical_id(), tray_prefs::ONEDRIVE_TRAY_ID);
+        assert_eq!(od.icon_name, "neodesk-onedrive");
+        assert!(od.shown());
+
+        let tray = Tray(Rc::new(TrayInner {
+            bus: None,
+            dirs: Some(dirs.clone()),
+            items: RefCell::new(IndexMap::new()),
+            builtin_onedrive: RefCell::new(Some(od.clone())),
+            hidden: RefCell::new(Vec::new()),
+            listeners: RefCell::new(Vec::new()),
+            next_listener: Cell::new(0),
+            watcher: RefCell::new(None),
+            followed: RefCell::new(IndexMap::new()),
+            subscriptions: RefCell::new(Vec::new()),
+            monitors: RefCell::new(Vec::new()),
+        }));
+        assert_eq!(tray.visible_items().len(), 1);
+        assert_eq!(tray.hidden_items(), Vec::<Item>::new());
+
+        tray.set_hidden(&od, true);
+        assert_eq!(tray.visible_items(), Vec::<Item>::new());
+        assert_eq!(tray.hidden_items().len(), 1);
+        assert_eq!(tray_prefs::load_hidden(&dirs), vec![tray_prefs::ONEDRIVE_TRAY_ID.to_owned()]);
+
+        tray.set_hidden(&od, false);
+        assert_eq!(tray.visible_items().len(), 1);
+        assert_eq!(tray.hidden_items(), Vec::<Item>::new());
     }
 }

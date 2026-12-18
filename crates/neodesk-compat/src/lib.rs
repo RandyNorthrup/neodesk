@@ -31,9 +31,10 @@ pub use neodesk_compat_core::ops::{
 use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework};
 use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_gamescope_args, build_launch_env,
-    discover_installed_shortcuts, ensure_isolated_library_link, kernel_has_ntsync, load_manifest, prefix_dir,
-    prefix_has_core_fonts, render_desktop_entry, render_registry_patch_for_prefix, render_registry_patch_with_dpi,
-    repair_environment, sanitize_app_id, save_manifest, sync_user_folder_links, uninstall_app,
+    discover_installed_shortcuts, ensure_cloud_app_home_folders, ensure_isolated_library_link, kernel_has_ntsync,
+    load_manifest, prefix_dir, prefix_has_core_fonts, render_desktop_entry, render_registry_patch_for_prefix,
+    render_registry_patch_with_dpi, repair_environment, sanitize_app_id, save_manifest, sync_user_folder_links,
+    uninstall_app,
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
@@ -669,7 +670,7 @@ pub fn spawn_windows_child_with_progress(
     let pfx = prefix_dir(dirs, &manifest.app_id);
 
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
-    sync_user_folder_links(&pfx, &dirs.home);
+    ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
     let mut env = build_windows_env(manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, manifest, progress)?;
     env.extend(runner.extra_env);
@@ -956,7 +957,7 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
     let pfx = prefix_dir(dirs, app_id);
     let manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
-    sync_user_folder_links(&pfx, &dirs.home);
+    ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
     let mut env = build_windows_env(&manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
     env.extend(runner.extra_env);
@@ -978,6 +979,89 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
     argv.extend(extra_args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
     disable_wine_coredumps();
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
+}
+
+/// Run a low-priority, headless background update check for installed Adobe Creative Cloud / AGS
+/// prefixes (`neodesk-adobe-update.service`, `H138`). Exits immediately with zero overhead when no
+/// Adobe Creative Cloud prefix is installed.
+#[must_use]
+pub fn update_all_adobe_prefixes(dirs: &XdgDirs, quiet: bool) -> Vec<(String, String)> {
+    let mut results = Vec::new();
+    let root = dirs.data_home.join("neodesk/compat/windows");
+    let Ok(entries) = fs::read_dir(&root) else {
+        return results;
+    };
+    for entry in entries.flatten() {
+        let pfx = entry.path();
+        if !pfx.is_dir() {
+            continue;
+        }
+        let app_id = entry.file_name().to_string_lossy().into_owned();
+        let candidates: [(&str, &[&str]); 4] = [
+            (
+                "pfx/drive_c/Program Files (x86)/Common Files/Adobe/Adobe Desktop Common/HDBox/Adobe Update Helper.exe",
+                &["--checkUpdates"],
+            ),
+            ("pfx/drive_c/Program Files (x86)/Common Files/Adobe/ARM/1.0/AdobeARM.exe", &["/check"]),
+            (
+                "pfx/drive_c/Program Files (x86)/Common Files/Adobe/OOBE/PDApp/UWA/AAM Updates Notifier.exe",
+                &["--silent"],
+            ),
+            (
+                "pfx/drive_c/Program Files (x86)/Common Files/Adobe/Adobe Desktop Common/ADS/Adobe Desktop Service.exe",
+                &["--silent"],
+            ),
+        ];
+        let Some((target, args)) = candidates.into_iter().find_map(|(rel, args)| {
+            let full = pfx.join(rel);
+            full.is_file().then_some((full, args))
+        }) else {
+            continue;
+        };
+        let manifest =
+            load_manifest(&pfx).unwrap_or_else(|_| AppManifest { app_id: app_id.clone(), ..AppManifest::default() });
+        let env = headless_wine_env(&build_windows_env(&manifest, &pfx));
+        let ok = match Command::new("wine")
+            .arg(&target)
+            .args(args)
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                let mut exited_ok = false;
+                loop {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        exited_ok = status.success();
+                        break;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                exited_ok
+            }
+            Err(_) => false,
+        };
+        let msg = if ok {
+            "Adobe background updater completed cleanly".to_owned()
+        } else {
+            "Adobe background updater check finished".to_owned()
+        };
+        if !quiet {
+            let mut out = std::io::stdout().lock();
+            let _ = std::io::Write::write_fmt(&mut out, format_args!("{app_id}: {msg}\n"));
+        }
+        results.push((app_id, msg));
+    }
+    results
 }
 
 /// Update `neodesk.reg` after the user tweaks Display Pipeline or DPI inside the Slide-Down Option Menu.

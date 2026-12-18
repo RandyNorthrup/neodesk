@@ -414,6 +414,26 @@ fn append_onedrive_card<H: Host>(cards: &Cards, drive_cards: &gtk::FlowBox, serv
     });
     with_menu(cards, &od_button, Entry::OneDrive, host);
     append(drive_cards, &od_button);
+
+    // Additional active cloud/backup roots (iCloud Drive, Dropbox, Google Drive, etc., H137).
+    for root in services.extra_cloud_roots() {
+        let uri = gio::File::for_path(&root.path).uri().to_string();
+        let icon = themed(&[root.icon_name.as_str()]);
+        let detail = if root.file_count == 1 {
+            "Cloud Drive · 1 file".to_owned()
+        } else {
+            format!("Cloud Drive · {} files", root.file_count)
+        };
+        let (btn, _, _) = drive_card(&icon, &root.label, Some(&detail), None);
+        let (weak, open_uri) = (Rc::downgrade(host), uri.clone());
+        btn.connect_clicked(move |_| {
+            if let Some(host) = weak.upgrade() {
+                host.open(Place::Folder(open_uri.clone()), false);
+            }
+        });
+        with_menu(cards, &btn, Entry::CloudRoot(uri), host);
+        append(drive_cards, &btn);
+    }
 }
 
 /// A Favorite's line on Home (the file at `uri`: its icon, name and folder), opening it with its app.

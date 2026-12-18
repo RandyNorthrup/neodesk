@@ -8,3 +8,5 @@ Type=oneshot
 ExecStart=/usr/bin/neodesk-compat --update-office-all --quiet
 Nice=15
 IOSchedulingClass=idle
+CPUQuota=35%
+MemoryHigh=512M

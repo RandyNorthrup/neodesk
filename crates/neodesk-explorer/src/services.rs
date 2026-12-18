@@ -263,6 +263,12 @@ impl Services {
         gio::File::for_path(root).uri().to_string()
     }
 
+    /// Additional active cloud storage & backup roots present in `$HOME` (`iCloud Drive`, Dropbox, etc., `H137`).
+    #[must_use]
+    pub fn extra_cloud_roots(&self) -> Vec<neodesk_services::onedrive::CloudRoot> {
+        neodesk_services::onedrive::discover_extra_cloud_roots(&self.dirs.home)
+    }
+
     /// Watch `$XDG_STATE_HOME/neodesk/onedrive-status.json` so Sidebar & Home sync badges refresh live.
     fn follow_onedrive(this: &Rc<Self>) {
         let state_file = neodesk_services::onedrive::status_path(&this.dirs);

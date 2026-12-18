@@ -7,6 +7,7 @@ enable pipewire.socket
 enable pipewire-pulse.socket
 enable wireplumber.service
 enable neodesk-office-update.timer
+enable neodesk-adobe-update.timer
 enable neodesk-onedrive.timer
 enable neodesk-usbmux-bridge.service
 enable neodesk-update-check.timer

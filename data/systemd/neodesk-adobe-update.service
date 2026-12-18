@@ -1,0 +1,12 @@
+[Unit]
+Description=NeoDesk Automatic Adobe Creative Cloud Background Updater
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/neodesk-compat --update-adobe-all --quiet
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=35%
+MemoryHigh=512M

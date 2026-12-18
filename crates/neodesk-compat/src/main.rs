@@ -270,6 +270,14 @@ fn main() -> ExitCode {
                 }
             }
         }
+        ["--update-adobe-all" | "update-adobe-all", rest @ ..] => {
+            let quiet = rest.contains(&"--quiet");
+            let results = neodesk_compat::update_all_adobe_prefixes(&dirs, quiet);
+            if results.is_empty() && !quiet {
+                write_stdout("No Adobe Creative Cloud prefixes installed.");
+            }
+            return ExitCode::SUCCESS;
+        }
         ["--update-office-all" | "update-office-all", rest @ ..] => {
             let quiet = rest.contains(&"--quiet");
             let results = neodesk_compat::office_c2r::update_all_office_prefixes(&dirs, quiet, &mut |msg| {

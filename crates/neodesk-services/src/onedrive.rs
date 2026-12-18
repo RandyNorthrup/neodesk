@@ -133,6 +133,42 @@ pub struct BackupFolder {
     pub is_known_folder: bool,
 }
 
+/// An additional active cloud storage / backup root discovered in `$HOME` (`H137`), such as
+/// Apple `iCloud Drive`, Dropbox, Google Drive, Nextcloud, or Proton Drive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudRoot {
+    /// User-facing display name (e.g. `"iCloud Drive"`, `"Dropbox"`, `"Google Drive"`).
+    pub label: String,
+    /// Absolute path inside `$HOME`.
+    pub path: PathBuf,
+    /// Bespoke or theme icon name for File Explorer & Settings.
+    pub icon_name: String,
+    /// Count of regular files inside this cloud root (bounded depth).
+    pub file_count: u64,
+}
+
+/// Discover active non-`OneDrive` cloud storage & backup roots present in `home` (`H137`) so File
+/// Explorer automatically integrates `iCloud Drive`, Dropbox, Google Drive, Nextcloud, and Proton Drive.
+#[must_use]
+pub fn discover_extra_cloud_roots(home: &Path) -> Vec<CloudRoot> {
+    const PROVIDERS: [(&str, &str, &str); 5] = [
+        ("iCloudDrive", "iCloud Drive", "neodesk-icloud"),
+        ("Dropbox", "Dropbox", "folder-cloud"),
+        ("Google Drive", "Google Drive", "folder-cloud"),
+        ("Nextcloud", "Nextcloud", "folder-cloud"),
+        ("Proton Drive", "Proton Drive", "folder-cloud"),
+    ];
+    let mut out = Vec::new();
+    for (folder, label, icon) in PROVIDERS {
+        let path = home.join(folder);
+        if path.is_dir() {
+            let file_count = count_files(&path);
+            out.push(CloudRoot { label: label.to_owned(), path, icon_name: icon.to_owned(), file_count });
+        }
+    }
+    out
+}
+
 /// Cloud storage quota returned by `rclone about --json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CloudQuota {

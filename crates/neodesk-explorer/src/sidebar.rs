@@ -37,6 +37,8 @@ pub enum Entry {
     Home,
     /// Native Microsoft `OneDrive` cloud root (`H86`).
     OneDrive,
+    /// Additional active cloud storage / backup root (`iCloud Drive`, Dropbox, Google Drive, `H137`).
+    CloudRoot(String),
     /// Native Network neighborhood (`H87`).
     Network,
     /// A pinned folder (its URI).
@@ -231,8 +233,8 @@ fn open_entry(entry: Entry, host: &dyn Host, new_tab: bool) {
     match entry {
         Entry::Home => host.open(Place::Home, new_tab),
         Entry::OneDrive => host.open_onedrive(new_tab),
+        Entry::CloudRoot(uri) | Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
         Entry::Network => host.open(Place::Network(None), new_tab),
-        Entry::Pinned(uri) => host.open(Place::Folder(uri), new_tab),
         Entry::RecycleBin => host.open(Place::Folder(TRASH_URI.to_owned()), new_tab),
         Entry::Favorite(uri) => host.open_file(&uri),
         Entry::Drive(index) => host.mount_drive(index, new_tab),
@@ -422,7 +424,12 @@ impl Sidebar {
                 }
                 Entry::Favorite(uri) => uri,
                 Entry::Drive(index) => sidebar.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone()?,
-                Entry::Home | Entry::OneDrive | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return None,
+                Entry::Home
+                | Entry::OneDrive
+                | Entry::CloudRoot(_)
+                | Entry::Network
+                | Entry::RecycleBin
+                | Entry::Section(_) => return None,
             };
             Some((vec![gio::File::for_uri(&uri)], row.upcast()))
         };
@@ -474,8 +481,8 @@ impl Sidebar {
     /// The folder, drive root or Recycle Bin at `row`.
     fn destination(&self, row: &gtk::ListBoxRow) -> Option<String> {
         match self.entry_at(row)? {
-            Entry::Pinned(uri) => Some(uri),
             Entry::OneDrive => Some(self.services.borrow().as_ref()?.onedrive_uri()),
+            Entry::Pinned(uri) | Entry::CloudRoot(uri) => Some(uri),
             Entry::RecycleBin => Some(TRASH_URI.to_owned()),
             Entry::Drive(index) => self.services.borrow().as_ref()?.drives.borrow().get(index)?.root.clone(),
             Entry::Home | Entry::Network | Entry::Favorite(_) | Entry::Section(_) => None,
@@ -721,6 +728,18 @@ impl Sidebar {
             }
             add(od_row, Some(Entry::OneDrive));
         }
+        // Additional active cloud/backup roots (iCloud Drive, Dropbox, Google Drive, etc., H137).
+        for root in services.extra_cloud_roots() {
+            let uri = gio::File::for_path(&root.path).uri().to_string();
+            let icon = themed(&[root.icon_name.as_str()]);
+            let tip = format!("{} — {}\n{}", root.label, format_cloud_count(root.file_count), root.path.display());
+            if compact {
+                add(compact_row(&icon, &root.label), Some(Entry::CloudRoot(uri)));
+            } else {
+                let item = row(&icon, &root.label, Some(&tip), 0);
+                add(item, Some(Entry::CloudRoot(uri)));
+            }
+        }
         let sections = Self::shown_sections(services);
         let folded = services.sections.borrow().0.clone();
         // a section follows an open one when the section above it is shown and open (not while compact)
@@ -908,6 +927,13 @@ impl Sidebar {
             Some(Place::Network(_)) => Some(Entry::Network),
             Some(p) if p.is_trash() => Some(Entry::RecycleBin),
             Some(Place::Folder(uri)) if od_uri.as_deref() == Some(uri.as_str()) => Some(Entry::OneDrive),
+            Some(Place::Folder(uri))
+                if self.services.borrow().as_ref().is_some_and(|s| {
+                    s.extra_cloud_roots().iter().any(|r| gio::File::for_path(&r.path).uri().as_str() == uri.as_str())
+                }) =>
+            {
+                Some(Entry::CloudRoot(uri.clone()))
+            }
             Some(Place::Folder(uri)) => Some(Entry::Pinned(uri.clone())),
             Some(Place::Search { .. } | Place::Settings) | None => None,
         }
@@ -945,4 +971,8 @@ impl Sidebar {
             rows.swap_remove(at).grab_focus();
         }
     }
+}
+
+fn format_cloud_count(n: u64) -> String {
+    if n == 1 { "1 file".to_owned() } else { format!("{n} files") }
 }

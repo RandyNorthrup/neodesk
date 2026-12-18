@@ -7,3 +7,5 @@ Type=oneshot
 ExecStart=/usr/lib/neodesk/neodesk-update-check
 Nice=15
 IOSchedulingClass=idle
+CPUQuota=25%
+MemoryHigh=256M

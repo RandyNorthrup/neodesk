@@ -307,6 +307,7 @@ configure_services() {
 			neodesk-indexer.service \
 			neodesk-explorer.service \
 			neodesk-office-update.timer \
+			neodesk-adobe-update.timer \
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
 			neodesk-update-check.timer || true

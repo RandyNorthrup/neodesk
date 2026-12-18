@@ -3,9 +3,10 @@
 use std::rc::Rc;
 
 use neodesk_core::config::{BarConfig, Value as ConfigValue};
+use neodesk_services::tray_prefs;
 
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{choice, slider, text, toggle};
+use crate::settings::controls::build::{choice, items, slider, text, toggle};
 use crate::settings::controls::{PageSpec, Res, Section, SettingError, always, get, options, set};
 
 /// Preview wallpaper fit choices.
@@ -53,9 +54,23 @@ impl BarPage {
         self.desktop.set_config("bar", "preview_background", &ConfigValue::Str(trimmed.to_owned()))
     }
 
+    /// Add one background tray identifier into the bar's collapsible `^` hidden-icons overflow (`H137`).
+    ///
+    /// # Errors
+    /// The input is empty or `tray-visibility.toml` cannot be written.
+    pub fn add_hidden_tray_icon(&self, raw: &str) -> Res<()> {
+        let trimmed = neodesk_core::pyrepr::strip(raw);
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        tray_prefs::set_hidden(&self.desktop.dirs, trimmed, "", true).map_err(SettingError::new)?;
+        Ok(())
+    }
+
     fn basic(self: &Rc<Self>) -> Vec<Section> {
         let p = || Rc::clone(self);
-        let (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10) = (p(), p(), p(), p(), p(), p(), p(), p(), p(), p());
+        let (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13) =
+            (p(), p(), p(), p(), p(), p(), p(), p(), p(), p(), p(), p(), p());
         vec![
             Section {
                 title: "Top bar".to_owned(),
@@ -65,6 +80,28 @@ impl BarPage {
                     set(move |v| p2.desktop.set_config("bar", "enabled", &ConfigValue::Bool(v))),
                     "Replaces Waybar when enabled",
                 )],
+            },
+            Section {
+                title: "Background tray icons".to_owned(),
+                controls: vec![
+                    items(
+                        "Hidden bar icons",
+                        get(move || Ok(tray_prefs::load_hidden(&p11.desktop.dirs))),
+                        set(move |list: Vec<String>| {
+                            tray_prefs::save_hidden(&p12.desktop.dirs, &list).map_err(SettingError::new)
+                        }),
+                        None,
+                        false,
+                        "Running backup and background apps tucked into the bar's ▾ overflow popout (remove to pin back in the bar)",
+                    ),
+                    text(
+                        "Hide a tray icon",
+                        always(String::new),
+                        set(move |v: String| p13.add_hidden_tray_icon(&v)),
+                        "neodesk.onedrive or app name",
+                        "Type a tray app ID or title and press Enter to hide it inside the bar's overflow menu",
+                    ),
+                ],
             },
             Section {
                 title: "Workspace previews".to_owned(),
@@ -188,5 +225,8 @@ mod tests {
 
         change(&control(&spec, "Clock click"), "kitty").unwrap();
         assert_eq!(page.bar().unwrap().clock_click, "kitty");
+
+        change(&control(&spec, "Hide a tray icon"), tray_prefs::ONEDRIVE_TRAY_ID).unwrap();
+        assert_eq!(tray_prefs::load_hidden(&desktop.dirs), vec![tray_prefs::ONEDRIVE_TRAY_ID.to_owned()]);
     }
 }

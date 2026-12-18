@@ -291,9 +291,38 @@ pub fn ensure_isolated_library_link(prefix_path: &Path) -> std::io::Result<PathB
     Ok(lib)
 }
 
+/// Standard Windows user folders linked directly to Linux `$HOME` (`H137`).
+pub const STANDARD_USER_FOLDERS: [&str; 6] = ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"];
+
+/// Cloud storage & backup roots linked directly to Linux `$HOME` whenever present so Windows
+/// cloud/backup clients read & write the user's real directories instead of isolated stubs (`H137`).
+pub const CLOUD_USER_FOLDERS: [&str; 7] =
+    ["OneDrive", "iCloudDrive", "iCloudPhotos", "Dropbox", "Google Drive", "Nextcloud", "Proton Drive"];
+
+fn ensure_symlink_to_real(win_folder: &Path, real_dir: &Path) {
+    match win_folder.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => {}
+        Ok(meta) if meta.is_dir() => {
+            // Only replace if empty so we never clobber user files saved in an existing prefix.
+            if fs::read_dir(win_folder).is_ok_and(|mut it| it.next().is_none()) && fs::remove_dir(win_folder).is_ok() {
+                let _ = std::os::unix::fs::symlink(real_dir, win_folder);
+            }
+        }
+        Err(_) => {
+            if let Some(parent) = win_folder.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = std::os::unix::fs::symlink(real_dir, win_folder);
+        }
+        Ok(_) => {}
+    }
+}
+
 /// Seamlessly link standard Windows user folders (`Desktop`, `Documents`, `Downloads`, `Pictures`,
-/// `Music`, `Videos`) inside the prefix to the user's real Linux `$HOME` folders so Open/Save
-/// dialogs behave identically to Windows without clobbering existing data.
+/// `Music`, `Videos`) and active cloud/backup roots (`OneDrive`, `iCloudDrive`, `iCloudPhotos`,
+/// `Dropbox`, `Google Drive`, `Nextcloud`, `Proton Drive`) inside the prefix to the user's real
+/// Linux `$HOME` folders so Open/Save dialogs and always-running backup/cloud apps access the real
+/// user folders directly with zero isolated stub copies (`H137`).
 pub fn sync_user_folder_links(prefix_path: &Path, home: &Path) {
     let users_dir = prefix_path.join("pfx/drive_c/users");
     let username = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
@@ -305,29 +334,43 @@ pub fn sync_user_folder_links(prefix_path: &Path, home: &Path) {
         if fs::create_dir_all(&user_root).is_err() {
             continue;
         }
-        for folder in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {
+        for folder in STANDARD_USER_FOLDERS {
             let real_dir = home.join(folder);
             if !real_dir.is_dir() {
                 continue;
             }
-            let win_folder = user_root.join(folder);
-            match win_folder.symlink_metadata() {
-                Ok(meta) if meta.file_type().is_symlink() => {}
-                Ok(meta) if meta.is_dir() => {
-                    // Only replace if empty so we never clobber user files saved in an existing prefix.
-                    if fs::read_dir(&win_folder).is_ok_and(|mut it| it.next().is_none())
-                        && fs::remove_dir(&win_folder).is_ok()
-                    {
-                        let _ = std::os::unix::fs::symlink(&real_dir, &win_folder);
-                    }
-                }
-                Err(_) => {
-                    let _ = std::os::unix::fs::symlink(&real_dir, &win_folder);
-                }
-                Ok(_) => {}
+            ensure_symlink_to_real(&user_root.join(folder), &real_dir);
+        }
+        for cloud in CLOUD_USER_FOLDERS {
+            let real_dir = home.join(cloud);
+            if !real_dir.is_dir() {
+                continue;
             }
+            ensure_symlink_to_real(&user_root.join(cloud), &real_dir);
+        }
+        // Apple iCloud Photos default location (`Pictures\iCloud Photos`) -> real `~/Pictures/iCloud Photos`.
+        let real_icloud_photos = home.join("Pictures").join("iCloud Photos");
+        if real_icloud_photos.is_dir() {
+            ensure_symlink_to_real(&user_root.join("Pictures").join("iCloud Photos"), &real_icloud_photos);
         }
     }
+}
+
+/// Pre-create and symlink real `$HOME` cloud root folders for known cloud/backup apps (`apple-icloud`,
+/// `onedrive`, `dropbox`, `google-drive`) before first launch so the app never traps files in a prefix stub.
+pub fn ensure_cloud_app_home_folders(prefix_path: &Path, home: &Path, app_id: &str) {
+    let lower = app_id.to_ascii_lowercase();
+    if lower.contains("icloud") {
+        let _ = fs::create_dir_all(home.join("iCloudDrive"));
+        let _ = fs::create_dir_all(home.join("Pictures").join("iCloud Photos"));
+    } else if lower.contains("onedrive") {
+        let _ = fs::create_dir_all(home.join("OneDrive"));
+    } else if lower.contains("dropbox") {
+        let _ = fs::create_dir_all(home.join("Dropbox"));
+    } else if lower.contains("google-drive") || lower.contains("googledrive") {
+        let _ = fs::create_dir_all(home.join("Google Drive"));
+    }
+    sync_user_folder_links(prefix_path, home);
 }
 
 /// Non-destructively repair an app or game launcher's runtime environment (`pfx/`) while
@@ -1261,5 +1304,31 @@ mod tests {
         assert_eq!(fs::read(&saved_game).expect("game file survives repair"), b"100GB-game-data");
         assert!(pfx_root.join("pfx/drive_c/Games/Diablo IV/Data.pak").is_file());
         assert!(pfx_root.join("manifest.toml").is_file());
+    }
+
+    #[test]
+    fn cloud_app_home_folders_link_directly_to_real_user_directories() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let home = td.path().join("home");
+        let pfx = td.path().join("icloud-pfx");
+        for std_dir in STANDARD_USER_FOLDERS {
+            fs::create_dir_all(home.join(std_dir)).expect("mkdir std dir");
+        }
+        fs::create_dir_all(home.join("OneDrive")).expect("mkdir onedrive");
+
+        ensure_cloud_app_home_folders(&pfx, &home, "apple-icloud");
+
+        let user = std::env::var("USER").unwrap_or_else(|_| "user".to_owned());
+        let win_user = pfx.join("pfx/drive_c/users").join(user);
+        // Writing through the Windows prefix iCloudDrive path must land directly in real $HOME/iCloudDrive.
+        let win_file = win_user.join("iCloudDrive/budget.xlsx");
+        fs::write(&win_file, b"real-cloud-file").expect("write through symlink");
+        assert_eq!(fs::read(home.join("iCloudDrive/budget.xlsx")).expect("read real home"), b"real-cloud-file");
+        // iCloud Photos and OneDrive are linked directly to real $HOME as well.
+        assert!(
+            win_user.join("Pictures/iCloud Photos").symlink_metadata().expect("icloud photos").file_type().is_symlink()
+        );
+        assert!(win_user.join("OneDrive").symlink_metadata().expect("onedrive").file_type().is_symlink());
+        assert!(win_user.join("Documents").symlink_metadata().expect("documents").file_type().is_symlink());
     }
 }

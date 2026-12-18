@@ -33,5 +33,6 @@ pub mod security;
 pub mod speedtest;
 pub mod theming;
 pub mod timers;
+pub mod tray_prefs;
 pub mod udisks;
 pub mod updates;

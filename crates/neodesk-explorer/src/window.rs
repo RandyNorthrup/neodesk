@@ -3228,6 +3228,12 @@ impl sidebar::Host for Window {
                 actions.append(Some("Manage OneDrive Backup…"), Some("win.entry-manage-onedrive"));
                 menu.append_section(None, &actions);
             }
+            Entry::CloudRoot(uri) => {
+                let actions = gio::Menu::new();
+                actions.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
+                actions.append(Some("Cloud & Backup Settings…"), Some("win.entry-manage-onedrive"));
+                menu.append_section(None, &actions);
+            }
             Entry::Home | Entry::Network | Entry::RecycleBin | Entry::Section(_) => return,
         }
         self.ensure_entry_actions();
@@ -3247,6 +3253,10 @@ impl sidebar::Host for Window {
                 menu.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.entry-open-onedrive-tab"));
                 menu.append(Some("Sync OneDrive Now"), Some("win.entry-sync-onedrive"));
                 menu.append(Some("Manage OneDrive Backup…"), Some("win.entry-manage-onedrive"));
+            }
+            Entry::CloudRoot(uri) => {
+                menu.append_item(&target(strings::OPEN_IN_NEW_TAB, "win.entry-new-tab", uri));
+                menu.append(Some("Cloud & Backup Settings…"), Some("win.entry-manage-onedrive"));
             }
             Entry::Network => {
                 menu.append(Some(strings::OPEN_IN_NEW_TAB), Some("win.entry-open-network-tab"));
