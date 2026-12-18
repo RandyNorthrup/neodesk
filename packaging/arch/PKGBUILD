@@ -195,6 +195,10 @@ package() {
 		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
 	install -Dm644 data/applications/org.neodesk.Games.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Games.desktop"
+	install -Dm644 data/applications/neodesk-mimeapps.list \
+		"$pkgdir/usr/share/applications/neodesk-mimeapps.list"
+	install -Dm644 data/applications/neodesk-mimeapps.list \
+		"$pkgdir/usr/share/applications/neodesk-mimeapps.list"
 	install -Dm644 data/compat/modules-load-neodesk-compat.conf \
 		"$pkgdir/usr/lib/modules-load.d/neodesk-compat.conf"
 	install -Dm644 data/compat/binfmt-neodesk-win32.conf \
