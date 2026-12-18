@@ -1,12 +1,5 @@
 network — Network (network-wireless-symbolic)
 BASIC
- Wi-Fi
-  Toggle 'Wi-Fi'
-  Rows 'Networks' empty='No networks in range'
-    · HomeNet | Connected | network-wireless-encrypted-symbolic | Forget (danger)
-    · Library | Saved · 70% | network-wireless-encrypted-symbolic | Connect, Forget (danger)
-    · Cafe Secure | Secured · 60% | network-wireless-encrypted-symbolic | Connect (secret) [Password]
-    · Cafe Free | Open · 50% | network-wireless-symbolic | Connect
  Current connection
   Info 'Active network'
   Info 'IP & DNS'
@@ -18,6 +11,13 @@ BASIC
   Action 'Copy Wi-Fi password' — Copies the current Wi-Fi network's passphrase to the clipboard destructive=False
   Info 'Internet speed'
   Action 'Run Internet speed test' — Measures download, upload, ping and jitter over your active connection destructive=False
+ Wi-Fi
+  Toggle 'Wi-Fi'
+  Rows 'Networks' empty='No networks in range'
+    · HomeNet | Connected | network-wireless-encrypted-symbolic | Forget (danger)
+    · Library | Saved · 70% | network-wireless-encrypted-symbolic | Connect, Forget (danger)
+    · Cafe Secure | Secured · 60% | network-wireless-encrypted-symbolic | Connect (secret) [Password]
+    · Cafe Free | Open · 50% | network-wireless-symbolic | Connect
  Wired
   Rows 'Wired connections' empty='No wired adapter'
     · eth0 | Cable unplugged | network-wired-symbolic | 

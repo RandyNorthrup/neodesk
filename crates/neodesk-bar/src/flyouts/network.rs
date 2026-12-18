@@ -1390,7 +1390,7 @@ impl NetworkFlyout {
             row.add_css_class("info");
             let k = gtk4::Label::builder().label(label_txt).xalign(0.0).hexpand(true).build();
             k.add_css_class("info-label");
-            let v = gtk4::Label::builder().label(value_txt).xalign(1.0).selectable(true).build();
+            let v = gtk4::Label::builder().label(value_txt).xalign(1.0).selectable(true).can_focus(false).build();
             v.add_css_class("info-value");
             row.append(&k);
             row.append(&v);
@@ -1483,7 +1483,7 @@ impl NetworkFlyout {
                 if let Some(matrix) = neodesk_services::qr::encode(payload.as_bytes()) {
                     let qr_frame = gtk4::Box::builder().halign(gtk4::Align::Center).build();
                     qr_frame.add_css_class("qr-card");
-                    let qr_area = gtk4::DrawingArea::builder().content_width(220).content_height(220).build();
+                    let qr_area = gtk4::DrawingArea::builder().content_width(184).content_height(184).build();
                     qr_area
                         .update_property(&[gtk4::accessible::Property::Label(&format!("QR code for {display_name}"))]);
                     qr_area.set_draw_func(move |_, cr, width, height| {

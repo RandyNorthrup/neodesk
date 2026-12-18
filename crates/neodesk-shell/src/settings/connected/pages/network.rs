@@ -481,18 +481,6 @@ impl NetworkPage {
         let (pw_info, pw_toggle, pw_copy, speed_info, speed_run) = (p(), p(), p(), p(), p());
         vec![
             Section::new(
-                "Wi-Fi",
-                vec![
-                    toggle(
-                        "Wi-Fi",
-                        get(move || Ok(on.service()?.wifi_enabled())),
-                        set(move |enabled| switch.service()?.set_wifi_enabled(enabled)),
-                        "",
-                    ),
-                    rows("Networks", get(move || networks.network_rows()), "No networks in range", ""),
-                ],
-            ),
-            Section::new(
                 "Current connection",
                 vec![
                     info("Active network", get(move || active_net.active_network_text())),
@@ -524,6 +512,18 @@ impl NetworkPage {
                         "Measures download, upload, ping and jitter over your active connection",
                         false,
                     ),
+                ],
+            ),
+            Section::new(
+                "Wi-Fi",
+                vec![
+                    toggle(
+                        "Wi-Fi",
+                        get(move || Ok(on.service()?.wifi_enabled())),
+                        set(move |enabled| switch.service()?.set_wifi_enabled(enabled)),
+                        "",
+                    ),
+                    rows("Networks", get(move || networks.network_rows()), "No networks in range", ""),
                 ],
             ),
             Section::new(

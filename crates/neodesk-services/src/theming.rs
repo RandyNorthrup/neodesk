@@ -127,7 +127,7 @@ window.dropdown .now-playing { background: rgba(255, 255, 255, 0.05); border: 1p
 window.dropdown .now-playing-app { font-size: 8.5pt; font-weight: bold; letter-spacing: 0.6px; color: #b76e79; }
 window.dropdown .now-playing-title { font-size: 10.5pt; font-weight: bold; color: #f0d4cf; }
 window.dropdown .now-playing-artist { font-size: 9pt; color: rgba(224, 191, 184, 0.72); }
-window.dropdown .qr-card { background: #ffffff; border: 2px solid #ffffff; border-radius: 14px; padding: 14px;
+window.dropdown .qr-card { background: #ffffff; border: 1px solid #ffffff; border-radius: 12px; padding: 8px;
                            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42); }
 window.dropdown .scrim { background: rgba(0, 0, 0, 0.58); }
 window.dropdown .overlay-card { background: linear-gradient(170deg, rgba(56, 34, 40, 0.97) 0%, rgba(20, 12, 14, 0.98) 50%,
