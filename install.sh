@@ -175,7 +175,8 @@ configure_multilib_and_32bit() {
 	enable_multilib_repo
 	sudo pacman -S --noconfirm --needed \
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk \
-		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools cups udisks2 \
+		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
+		dkms usbutils libgphoto2 gphoto2 dfu-util libmbim libqmi evdi-dkms displaylink \
 		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
 		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
 		lib32-gnutls lib32-libpulse lib32-pipewire \
@@ -264,6 +265,9 @@ configure_services() {
 		bolt.service \
 		power-profiles-daemon.service \
 		seatd.service >/dev/null 2>&1 || true
+	if [ -f /usr/lib/systemd/system/displaylink.service ]; then
+		sudo systemctl enable displaylink.service >/dev/null 2>&1 || true
+	fi
 
 	if [ "$KEEP_DM" -eq 0 ] && [ -f /usr/share/neodesk/greetd.toml ]; then
 		if [ -f /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.before-neodesk ]; then

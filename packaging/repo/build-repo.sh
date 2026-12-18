@@ -84,6 +84,17 @@ if [ "${NEODESK_BUILD_MESA:-0}" = "1" ]; then
 	)
 fi
 
+if [ "${NEODESK_BUILD_DISPLAYLINK:-1}" = "1" ]; then
+	for dl_pkg in evdi-dkms displaylink; do
+		echo "==> Building ${dl_pkg} Arch package for DisplayLink USB-C/USB3 dock plug-and-play..."
+		git clone --depth=1 "https://aur.archlinux.org/${dl_pkg}.git" "$work/$dl_pkg"
+		(
+			cd "$work/$dl_pkg"
+			makepkg --nodeps --noconfirm
+		)
+	done
+fi
+
 echo "==> Resolving latest RandyNorthrup/ost release for ost-bin..."
 ost_tag="$(curl -fsSL https://api.github.com/repos/RandyNorthrup/ost/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
 if [[ ! "$ost_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
@@ -117,6 +128,12 @@ if [ -d "$work/wine-neodesk" ]; then
 fi
 if [ -d "$work/opencl-mesa-neodesk" ]; then
 	cp "$work"/opencl-mesa-neodesk/opencl-mesa-neodesk-*.pkg.tar.zst "$out_dir/"
+fi
+if [ -d "$work/evdi-dkms" ]; then
+	cp "$work"/evdi-dkms/evdi-dkms-[0-9]*.pkg.tar.zst "$out_dir/"
+fi
+if [ -d "$work/displaylink" ]; then
+	cp "$work"/displaylink/displaylink-[0-9]*.pkg.tar.zst "$out_dir/"
 fi
 
 echo "==> Indexing [neodesk] Pacman repository database..."

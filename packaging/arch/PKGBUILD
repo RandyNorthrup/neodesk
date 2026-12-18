@@ -25,7 +25,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
          'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools'
-         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'ddcutil'
+         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'dkms' 'usbutils' 'dfu-util'
          'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
          'libretro-mesen' 'libretro-nestopia' 'libretro-bsnes' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
@@ -197,8 +197,6 @@ package() {
 		"$pkgdir/usr/share/applications/org.neodesk.Games.desktop"
 	install -Dm644 data/applications/neodesk-mimeapps.list \
 		"$pkgdir/usr/share/applications/neodesk-mimeapps.list"
-	install -Dm644 data/applications/neodesk-mimeapps.list \
-		"$pkgdir/usr/share/applications/neodesk-mimeapps.list"
 	install -Dm644 data/compat/modules-load-neodesk-compat.conf \
 		"$pkgdir/usr/lib/modules-load.d/neodesk-compat.conf"
 	install -Dm644 data/compat/binfmt-neodesk-win32.conf \
@@ -223,6 +221,8 @@ package() {
 	install -Dm644 data/os/sysctl/99-neodesk-gaming.conf "$pkgdir/usr/lib/sysctl.d/99-neodesk-gaming.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"
+	install -Dm644 data/os/modprobe/neodesk-rtlsdr-blacklist.conf \
+		"$pkgdir/usr/lib/modprobe.d/neodesk-rtlsdr-blacklist.conf"
 	install -Dm644 data/os/fontconfig/60-neodesk-windows-fonts.conf "$pkgdir/etc/fonts/conf.d/60-neodesk-windows-fonts.conf"
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"

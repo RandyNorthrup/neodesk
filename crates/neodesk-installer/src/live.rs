@@ -122,12 +122,21 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "fwupd",
     "usb_modeswitch",
     "modemmanager",
+    "libmbim",
+    "libqmi",
     "libfido2",
     "pcsclite",
     "ccid",
     "libwacom",
     "v4l-utils",
+    "libgphoto2",
+    "gphoto2",
     "ddcutil",
+    "dkms",
+    "usbutils",
+    "dfu-util",
+    "evdi-dkms",
+    "displaylink",
     "iw",
     "ethtool",
     "wireless-regdb",
@@ -1373,6 +1382,13 @@ fn initialize_target_machine_and_services(root: &Path) {
         ],
         None,
     );
+    if root.join("usr/lib/systemd/system/displaylink.service").is_file() {
+        let _ = run_logged(
+            "/usr/bin/arch-chroot",
+            &[TARGET_MOUNT, "/usr/bin/systemctl", "enable", "displaylink.service"],
+            None,
+        );
+    }
 }
 
 /// Ensure `/etc/nsswitch.conf` resolves `.local` mDNS devices (`AirPrint`, `Mopria`, `NAS`, `AirPlay`) via `mdns_minimal`.

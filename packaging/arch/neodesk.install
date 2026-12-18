@@ -26,6 +26,9 @@ post_install() {
 			bolt.service \
 			power-profiles-daemon.service \
 			seatd.service >/dev/null 2>&1 || true
+		if [ -f /usr/lib/systemd/system/displaylink.service ]; then
+			systemctl enable displaylink.service >/dev/null 2>&1 || true
+		fi
 		modprobe ntsync >/dev/null 2>&1 || true
 		modprobe snd-seq >/dev/null 2>&1 || true
 		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
