@@ -1055,14 +1055,14 @@ window.explorer-properties-window button.text-button.suggested-action:active {
 window.explorer-dialog headerbar {
   background: transparent;
   box-shadow: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--DividerStrokeColorDefaultBrush);
   color: var(--TextFillColorPrimary);
 }
 
 window.explorer-dialog entry,
 window.explorer-dialog passwordentry {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--TextControlBackground);
+  border: 1px solid var(--ControlStrokeColorDefaultBrush);
   border-radius: 6px;
   padding: 4px 10px;
   min-height: 32px;
@@ -1779,7 +1779,7 @@ window.explorer .explorer-status-badge > label:backdrop {
   padding: 5px 14px;
   border-radius: var(--home-card-radius);
   background: var(--home-card-background);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--ControlStrokeColorDefaultBrush);
 }
 
 .explorer-net-btn:hover {

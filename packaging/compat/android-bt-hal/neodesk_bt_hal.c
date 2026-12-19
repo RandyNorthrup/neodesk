@@ -475,10 +475,11 @@ static int connect_hci_bridge_socket(void) {
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    if (strlen(g_sock_path) >= sizeof(addr.sun_path)) {
+    size_t sock_len = strlen(g_sock_path);
+    if (sock_len >= sizeof(addr.sun_path)) {
         return -1;
     }
-    strcpy(addr.sun_path, g_sock_path);
+    memcpy(addr.sun_path, g_sock_path, sock_len + 1);
 
     for (int attempt = 0; attempt < 50; attempt++) {
         int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);

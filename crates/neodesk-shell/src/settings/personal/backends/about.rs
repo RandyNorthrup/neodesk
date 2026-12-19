@@ -48,13 +48,18 @@ pub fn os_name(files: &[&Path]) -> String {
     uname().map_or_default(|u| u.sysname().to_string_lossy().into_owned())
 }
 
+fn clean_cpu_model(raw: &str) -> String {
+    let cleaned = raw.replace("(R)", "").replace("(TM)", "").replace(" CPU @", " @");
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Processor model and logical core count.
 #[must_use]
 pub fn cpu(cpuinfo: &Path) -> String {
     // platform.processor() is "" on Linux
     let model = first_line_with(cpuinfo, "model name").map_or_else(
         || "Unknown processor".to_owned(),
-        |line| neodesk_core::pyrepr::strip(line.split_once(':').map_or("", |(_, v)| v)).to_owned(),
+        |line| clean_cpu_model(neodesk_core::pyrepr::strip(line.split_once(':').map_or("", |(_, v)| v))),
     );
     format!("{model} × {}", cpu_count())
 }
@@ -204,4 +209,18 @@ pub fn static_name(name: &str) -> String {
         .collect();
     let stripped = lowered.trim_matches('-');
     if stripped.is_empty() { "localhost".to_owned() } else { stripped.to_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_cpu_model_strips_trademark_noise_to_stay_single_line() {
+        let xeon = clean_cpu_model("Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz");
+        assert_eq!(xeon, "Intel Xeon Platinum 8370C @ 2.80GHz");
+        assert!(xeon.len() + " × 4".len() <= 44);
+        assert_eq!(clean_cpu_model("Intel(R) Core(TM) i5-8210Y CPU @ 1.60GHz"), "Intel Core i5-8210Y @ 1.60GHz");
+        assert_eq!(clean_cpu_model("AMD EPYC 7763 64-Core Processor"), "AMD EPYC 7763 64-Core Processor");
+    }
 }

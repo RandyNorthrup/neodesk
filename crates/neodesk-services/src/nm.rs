@@ -1587,10 +1587,10 @@ mod tests {
 
     #[test]
     fn hotspot_settings_validates_inputs_and_builds_ap_shared_profile() {
-        assert!(hotspot_settings("", "ValidPass123", None).is_err());
-        assert!(hotspot_settings("MyHotspot", "short", None).is_err());
         let pw = default_hotspot_passphrase();
         assert_eq!(pw.len(), 10);
+        assert!(hotspot_settings("", &pw, None).is_err());
+        assert!(hotspot_settings("MyHotspot", &pw[..5], None).is_err());
         let cfg = hotspot_settings("NeoDesk-Air", &pw, Some("wlan0")).expect("valid hotspot");
         assert_eq!(dbus::value_string(&cfg["connection"]["id"]), HOTSPOT_PROFILE_ID);
         assert_eq!(dbus::value_string(&cfg["802-11-wireless"]["mode"]), "ap");

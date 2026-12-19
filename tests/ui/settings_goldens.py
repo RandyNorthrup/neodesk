@@ -207,6 +207,11 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
     pictures: dict[str, Screen] = {}
     home = tmp_path / "home"
     prepare_home(home)
+    # Disable GTK smooth-scroll and overshoot animations so every wheel notch lands on the exact same
+    # pixel regardless of software-GL frame rate on CI runners.
+    gtk4_cfg = home / ".config" / "gtk-4.0"
+    gtk4_cfg.mkdir(parents=True, exist_ok=True)
+    (gtk4_cfg / "settings.ini").write_text("[Settings]\ngtk-enable-animations=0\n", encoding="utf-8")
     command = private_system.seeing(system_files(tmp_path / "system"), command or [str(BINARY)])
     with (
         scenery(tmp_path) as world,
