@@ -696,10 +696,14 @@ pub fn spawn_windows_child_with_progress(
 
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
     ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
-    let mut env = build_windows_env(manifest, &pfx);
-    let runner = provision::ensure_windows_runtime(dirs, manifest, progress)?;
+    let mut normalized_manifest = manifest.clone();
+    office_c2r::normalize_office_dll_overrides(&pfx, &mut normalized_manifest);
+    refresh_neodesk_reg_if_changed(dirs, &pfx, &normalized_manifest);
+    let mut env = build_windows_env(&normalized_manifest, &pfx);
+    let runner = provision::ensure_windows_runtime(dirs, &normalized_manifest, progress)?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
+    office_c2r::sync_office_vreg_if_needed(&pfx, &env, progress);
     let mut verbs = manifest.runtime_verbs.clone();
     if manifest.is_game && manifest.enable_dxvk && !verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")) {
         verbs.push("dxvk".to_owned());
@@ -1006,13 +1010,16 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
 /// Returns an error if the manifest cannot be loaded or the runtime binary cannot be spawned.
 pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: &[String]) -> Result<(), String> {
     let pfx = prefix_dir(dirs, app_id);
-    let manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
+    let mut manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
     ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
     ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
+    office_c2r::normalize_office_dll_overrides(&pfx, &mut manifest);
+    refresh_neodesk_reg_if_changed(dirs, &pfx, &manifest);
     let mut env = build_windows_env(&manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, &mut |_| {});
+    office_c2r::sync_office_vreg_if_needed(&pfx, &env, &mut |_| {});
     provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, &mut |_| {});
     if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
@@ -1069,6 +1076,10 @@ pub fn update_all_adobe_prefixes(dirs: &XdgDirs, quiet: bool) -> Vec<(String, St
         }) else {
             continue;
         };
+        let wine_pfx = pfx.join("pfx");
+        if any_wine_process_in_prefix(&wine_pfx) {
+            continue;
+        }
         let manifest =
             load_manifest(&pfx).unwrap_or_else(|_| AppManifest { app_id: app_id.clone(), ..AppManifest::default() });
         let env = headless_wine_env(&build_windows_env(&manifest, &pfx));
@@ -1097,6 +1108,16 @@ pub fn update_all_adobe_prefixes(dirs: &XdgDirs, quiet: bool) -> Vec<(String, St
                     }
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }
+                if binary_in_path("wineserver") {
+                    let _ = Command::new("wineserver")
+                        .arg("-k")
+                        .env_clear()
+                        .envs(&env)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
                 exited_ok
             }
             Err(_) => false,
@@ -1113,6 +1134,26 @@ pub fn update_all_adobe_prefixes(dirs: &XdgDirs, quiet: bool) -> Vec<(String, St
         results.push((app_id, msg));
     }
     results
+}
+
+pub(crate) fn any_wine_process_in_prefix(wine_pfx: &Path) -> bool {
+    let target_pfx = wine_pfx.to_string_lossy();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        if let Ok(env_bytes) = fs::read(entry.path().join("environ")) {
+            let env_str = String::from_utf8_lossy(&env_bytes);
+            if env_str.split('\0').any(|kv| kv.strip_prefix("WINEPREFIX=").is_some_and(|v| v == target_pfx.as_ref())) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Update `neodesk.reg` after the user tweaks Display Pipeline or DPI inside the Slide-Down Option Menu.
@@ -1138,6 +1179,20 @@ pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path, max_size: Option<
     let info = pe::inspect_path(exe_path).map_err(|err| err.to_string())?;
     let icon = info.best_icon.ok_or_else(|| "no embedded icon found".to_owned())?;
     write_icon_as_png(&icon, out_path, max_size)
+}
+
+/// Regenerate `neodesk.reg` automatically whenever NeoDesk OS updates the base compatibility
+/// registry policy (e.g., `WebView2` `AdditionalBrowserArguments`, `dcomp` overrides, theme palette)
+/// so existing app prefixes stay up to date transparently on next launch.
+fn refresh_neodesk_reg_if_changed(dirs: &XdgDirs, pfx: &Path, manifest: &AppManifest) {
+    let reg_path = pfx.join("neodesk.reg");
+    let desired = render_registry_patch_for_prefix(pfx, manifest.driver, active_palette(dirs), manifest.dpi);
+    if fs::read_to_string(&reg_path).ok().as_deref() == Some(desired.as_str()) {
+        return;
+    }
+    if fs::write(&reg_path, desired).is_ok() {
+        let _ = fs::remove_file(pfx.join(".reg-applied"));
+    }
 }
 
 pub(crate) fn sync_registry_if_needed(
@@ -1202,6 +1257,7 @@ pub(crate) fn sync_registry_if_needed(
     // Always run regedit headlessly (no DISPLAY/WAYLAND_DISPLAY) with Mono/Gecko/winemenubuilder
     // disabled so no internal configuration window can ever appear on screen, and pass a Z:\ path
     // because regedit rejects leading-slash Unix paths.
+    let had_running = any_wine_process_in_prefix(&pfx.join("pfx"));
     let applied = Command::new("wine")
         .args(["regedit", "/s"])
         .arg(unix_to_wine_path(&reg.to_string_lossy()))
@@ -1212,7 +1268,23 @@ pub(crate) fn sync_registry_if_needed(
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
-    run_wineserver_wait(&headless);
+    // Re-apply Office-specific registry policy after refreshing generic neodesk.reg so
+    // Microsoft 365 keeps its global win10 version, ClearType font smoothing, and OneAuth keys.
+    let office_reg = pfx.join("office_c2r.reg");
+    if applied && office_reg.is_file() {
+        let _ = Command::new("wine")
+            .args(["regedit", "/s"])
+            .arg(unix_to_wine_path(&office_reg.to_string_lossy()))
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    if !had_running {
+        run_wineserver_wait(&headless);
+    }
     if applied {
         let _ = fs::write(&stamp, b"ok\n");
     }

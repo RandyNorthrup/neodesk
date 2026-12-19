@@ -742,7 +742,7 @@ pub fn render_office_registry_patch(product_id: &str, dpi: u32, is_modern_win10_
 
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
     out.push_str("\"*msxml6\"=\"native,builtin\"\r\n");
-    out.push_str("\"*gdiplus\"=\"native\"\r\n");
+    out.push_str("\"*gdiplus\"=\"native,builtin\"\r\n");
     out.push_str("\"riched20\"=\"native,builtin\"\r\n");
     out.push_str("\"vcruntime140\"=\"native,builtin\"\r\n");
     out.push_str("\"vcruntime140_1\"=\"native,builtin\"\r\n");
@@ -835,7 +835,9 @@ fn emit_vreg_nk_recursive(
     });
     parts.push(key_name);
 
-    if val_count > 0 && val_list_off != 0xffff_ffff && parts.len() >= 4 && parts[1].eq_ignore_ascii_case("REGISTRY") {
+    let is_empty_leaf = val_count == 0 && subkey_count == 0;
+    let has_values = val_count > 0 && val_list_off != 0xffff_ffff;
+    if (has_values || is_empty_leaf) && parts.len() >= 4 && parts[1].eq_ignore_ascii_case("REGISTRY") {
         let (is_user, rest): (Option<bool>, &[String]) = if parts[2].eq_ignore_ascii_case("MACHINE") {
             (Some(false), &parts[3..])
         } else if parts[2].eq_ignore_ascii_case("USER") {
@@ -847,16 +849,17 @@ fn emit_vreg_nk_recursive(
 
         if let Some(to_user) = is_user
             && !rest.is_empty()
-            && let Some(vlist) = cell_slice(data, hbin_base, val_list_off)
         {
             let subpath = rest.iter().map(|p| escape_reg_str(&expand_appv_tokens(p))).collect::<Vec<_>>().join("\\\\");
             let mut entries = String::new();
-            let count = val_count.min(vlist.len() / 4);
-            for i in 0..count {
-                let vk_off = read_u32_le(vlist, i * 4) as usize;
-                emit_vk_wine_native(data, hbin_base, vk_off, &mut entries);
+            if has_values && let Some(vlist) = cell_slice(data, hbin_base, val_list_off) {
+                let count = val_count.min(vlist.len() / 4);
+                for i in 0..count {
+                    let vk_off = read_u32_le(vlist, i * 4) as usize;
+                    emit_vk_wine_native(data, hbin_base, vk_off, &mut entries);
+                }
             }
-            if !entries.is_empty() {
+            if !entries.is_empty() || is_empty_leaf {
                 let dst = if to_user { &mut out.user_reg } else { &mut out.system_reg };
                 let _ = write!(dst, "\n[{subpath}] 1700000000\n#time=1da000000000000\n{entries}");
                 out.keys_written += 1;
@@ -981,8 +984,36 @@ fn emit_vk_wine_native(data: &[u8], hbin_base: usize, vk_off: usize, out: &mut S
             }
             out.push('\n');
         }
+        7 => {
+            let items = decode_appv_multi_sz(payload);
+            let _ = write!(out, "{lhs}=str(7):\"");
+            for item in items {
+                let _ = write!(out, "{}\\0", escape_reg_str(&item));
+            }
+            out.push_str("\"\n");
+        }
+        11 => {
+            let _ = write!(out, "{lhs}=hex(b):");
+            for (i, b) in payload.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let _ = write!(out, "{b:02x}");
+            }
+            out.push('\n');
+        }
         _ => {}
     }
+}
+
+fn decode_appv_multi_sz(payload: &[u8]) -> Vec<String> {
+    let raw = decode_utf16le(payload);
+    let normalized = raw.replace("#~#\0", "\0").replace("#~#", "\0");
+    let trimmed = normalized.trim_end_matches('\0');
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    trimmed.split('\0').map(expand_appv_tokens).collect()
 }
 
 /// Parse a generic Windows Registry Binary Hive (`regf`) into a Wine `regedit`-compatible `.reg`
@@ -1401,5 +1432,118 @@ mod tests {
         assert!(ver_reg.contains("\"VersionToReport\"=\"16.0.18623.20156\""));
         assert!(ver_reg.contains("\"UpdatesEnabled\"=\"True\""));
         assert!(ver_reg.contains(OFFICE_CDN_CURRENT_CHANNEL_GUID));
+    }
+
+    #[test]
+    fn decodes_appv_multi_sz_and_emits_wine_native_type_7_and_11() {
+        let single: Vec<u8> =
+            "zn=BV3!!!!4!!!!MKKSkAceFiles>.-%OJK5#~#\0\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode_appv_multi_sz(&single), vec!["zn=BV3!!!!4!!!!MKKSkAceFiles>.-%OJK5"]);
+
+        let multi_hash: Vec<u8> = "Microsoft\\Office\\16.0\\Outlook#~#LastUILanguage#~#\0\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(decode_appv_multi_sz(&multi_hash), vec!["Microsoft\\Office\\16.0\\Outlook", "LastUILanguage"]);
+
+        let multi_nul: Vec<u8> = "[{AppVPackageRoot}]\\Office16#~#\0HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies#~#\0\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            decode_appv_multi_sz(&multi_nul),
+            vec!["C:\\Program Files\\Microsoft Office\\root\\Office16", "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies"]
+        );
+
+        // Build a synthetic App-V vreg hive under ROOT\REGISTRY\MACHINE\Software\Test with a REG_MULTI_SZ (type 7)
+        // and REG_QWORD (type 11) value and confirm parse_vreg_hive_to_wine_parts emits both cleanly.
+        let mut hive = vec![0u8; 0x3000];
+        hive[0..4].copy_from_slice(b"regf");
+        hive[0x24..0x28].copy_from_slice(&0x20u32.to_le_bytes());
+        hive[0x1000..0x1004].copy_from_slice(b"hbin");
+        hive[0x1008..0x100c].copy_from_slice(&0x2000u32.to_le_bytes());
+
+        let write_nk = |buf: &mut [u8], rel: usize, name: &str, sub_list: Option<u32>, val_list: Option<(u32, u32)>| {
+            let abs = 0x1000 + rel;
+            let nb = name.as_bytes();
+            let cell_sz = i32::try_from((4 + 76 + nb.len() + 7) & !7).expect("cell_sz");
+            buf[abs..abs + 4].copy_from_slice(&(-cell_sz).to_le_bytes());
+            buf[abs + 4..abs + 6].copy_from_slice(b"nk");
+            buf[abs + 6..abs + 8].copy_from_slice(&0x0020u16.to_le_bytes());
+            if let Some(sl) = sub_list {
+                buf[abs + 4 + 20..abs + 4 + 24].copy_from_slice(&1u32.to_le_bytes());
+                buf[abs + 4 + 28..abs + 4 + 32].copy_from_slice(&sl.to_le_bytes());
+            } else {
+                buf[abs + 4 + 28..abs + 4 + 32].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+            }
+            if let Some((vc, vl)) = val_list {
+                buf[abs + 4 + 36..abs + 4 + 40].copy_from_slice(&vc.to_le_bytes());
+                buf[abs + 4 + 40..abs + 4 + 44].copy_from_slice(&vl.to_le_bytes());
+            } else {
+                buf[abs + 4 + 40..abs + 4 + 44].copy_from_slice(&0xffff_ffffu32.to_le_bytes());
+            }
+            let nb_len = u16::try_from(nb.len()).expect("nb_len");
+            buf[abs + 4 + 72..abs + 4 + 74].copy_from_slice(&nb_len.to_le_bytes());
+            buf[abs + 4 + 76..abs + 4 + 76 + nb.len()].copy_from_slice(nb);
+        };
+        let write_lf = |buf: &mut [u8], rel: usize, child_nk: u32| {
+            let abs = 0x1000 + rel;
+            buf[abs..abs + 4].copy_from_slice(&(-16i32).to_le_bytes());
+            buf[abs + 4..abs + 6].copy_from_slice(b"lf");
+            buf[abs + 6..abs + 8].copy_from_slice(&1u16.to_le_bytes());
+            buf[abs + 8..abs + 12].copy_from_slice(&child_nk.to_le_bytes());
+        };
+
+        write_nk(&mut hive, 0x20, "ROOT", Some(0x90), None);
+        write_lf(&mut hive, 0x90, 0x100);
+        write_nk(&mut hive, 0x100, "REGISTRY", Some(0x180), None);
+        write_lf(&mut hive, 0x180, 0x200);
+        write_nk(&mut hive, 0x200, "MACHINE", Some(0x280), None);
+        write_lf(&mut hive, 0x280, 0x300);
+        write_nk(&mut hive, 0x300, "Software", Some(0x380), Some((2, 0x400)));
+        write_lf(&mut hive, 0x380, 0x700);
+        write_nk(&mut hive, 0x700, "NoRepairNeeded", None, None);
+
+        // Value list at 0x400: [0x420, 0x460]
+        hive[0x1400..0x1404].copy_from_slice(&(-16i32).to_le_bytes());
+        hive[0x1404..0x1408].copy_from_slice(&0x420u32.to_le_bytes());
+        hive[0x1408..0x140c].copy_from_slice(&0x460u32.to_le_bytes());
+
+        // Multi-SZ payload at 0x500
+        let multi_cell_sz = -i32::try_from((4 + multi_hash.len() + 7) & !7).expect("multi_cell_sz");
+        hive[0x1500..0x1504].copy_from_slice(&multi_cell_sz.to_le_bytes());
+        hive[0x1504..0x1504 + multi_hash.len()].copy_from_slice(&multi_hash);
+
+        // VK 1 at 0x420: "Ace" (REG_MULTI_SZ)
+        hive[0x1420..0x1424].copy_from_slice(&(-32i32).to_le_bytes());
+        hive[0x1424..0x1426].copy_from_slice(b"vk");
+        hive[0x1426..0x1428].copy_from_slice(&3u16.to_le_bytes());
+        let multi_len = u32::try_from(multi_hash.len()).expect("multi_len");
+        hive[0x1428..0x142c].copy_from_slice(&multi_len.to_le_bytes());
+        hive[0x142c..0x1430].copy_from_slice(&0x500u32.to_le_bytes());
+        hive[0x1430..0x1434].copy_from_slice(&7u32.to_le_bytes());
+        hive[0x1434..0x1436].copy_from_slice(&1u16.to_le_bytes());
+        hive[0x1438..0x143b].copy_from_slice(b"Ace");
+
+        // QWORD payload at 0x600
+        hive[0x1600..0x1604].copy_from_slice(&(-16i32).to_le_bytes());
+        hive[0x1604..0x160c].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
+
+        // VK 2 at 0x460: "Stamp" (REG_QWORD)
+        hive[0x1460..0x1464].copy_from_slice(&(-32i32).to_le_bytes());
+        hive[0x1464..0x1466].copy_from_slice(b"vk");
+        hive[0x1466..0x1468].copy_from_slice(&5u16.to_le_bytes());
+        hive[0x1468..0x146c].copy_from_slice(&8u32.to_le_bytes());
+        hive[0x146c..0x1470].copy_from_slice(&0x600u32.to_le_bytes());
+        hive[0x1470..0x1474].copy_from_slice(&11u32.to_le_bytes());
+        hive[0x1474..0x1476].copy_from_slice(&1u16.to_le_bytes());
+        hive[0x1478..0x147d].copy_from_slice(b"Stamp");
+
+        let parsed = parse_vreg_hive_to_wine_parts(&hive).expect("parse vreg");
+        assert!(
+            parsed.system_reg.contains("\"Ace\"=str(7):\"Microsoft\\\\Office\\\\16.0\\\\Outlook\\0LastUILanguage\\0\"")
+        );
+        assert!(parsed.system_reg.contains("\"Stamp\"=hex(b):08,07,06,05,04,03,02,01"));
+        assert!(parsed.system_reg.contains("[Software\\\\NoRepairNeeded] 1700000000"));
     }
 }

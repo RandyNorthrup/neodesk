@@ -10,3 +10,4 @@ Nice=15
 IOSchedulingClass=idle
 CPUQuota=35%
 MemoryHigh=512M
+TimeoutStopSec=5

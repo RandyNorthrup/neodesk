@@ -58,6 +58,7 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-onedrive.service",
             "neodesk-update-check.service",
             "neodesk-usbmux-bridge.service",
+            "neodesk-vr-bridge.service",
             "neodesk-warm.service",
             "scx_lavd.service",
         ]

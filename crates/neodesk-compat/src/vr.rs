@@ -332,16 +332,14 @@ fn query_adb_devices() -> Vec<AdbHeadset> {
                 .stderr(Stdio::null())
                 .output()
                 .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default();
+                .map_or_default(|o| String::from_utf8_lossy(&o.stdout).into_owned());
             let fwd = Command::new("adb")
                 .args(["-s", &dev.serial, "forward", "--list"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
                 .output()
                 .ok()
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default();
+                .map_or_default(|o| String::from_utf8_lossy(&o.stdout).into_owned());
             dev.usb_tunnels_active = rev.contains("tcp:9757") || fwd.contains("tcp:9943");
         }
     }
@@ -540,8 +538,7 @@ pub fn parse_openvr_external_drivers(raw: &str) -> Vec<String> {
     };
     val.get("external_drivers")
         .and_then(serde_json::Value::as_array)
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default()
+        .map_or_default(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
 }
 
 /// Register an `OpenVR` external driver directory cleanly inside `openvrpaths.vrpath` (idempotent).
@@ -652,7 +649,7 @@ pub fn detect_vr_environment(dirs: &XdgDirs) -> VrEnvironmentReport {
         || dirs.data_home.join("Steam/steamapps/common/SteamVR/bin/vrstartup.sh").is_file();
     let vrpath_file = dirs.config_home.join("openvr/openvrpaths.vrpath");
     let openvr_external_drivers =
-        fs::read_to_string(&vrpath_file).ok().map(|raw| parse_openvr_external_drivers(&raw)).unwrap_or_default();
+        fs::read_to_string(&vrpath_file).ok().map_or_default(|raw| parse_openvr_external_drivers(&raw));
     let wivrn = detect_wivrn_status();
     let alvr = detect_alvr_status(dirs);
     let riftlift = detect_riftlift_status(dirs);

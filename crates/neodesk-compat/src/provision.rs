@@ -741,10 +741,16 @@ fn install_webview2_if_needed<S: std::hash::BuildHasher>(
     if !dest.is_file() && curl_download(WEBVIEW2_X64_URL, &dest).is_err() {
         return;
     }
-    // Edge WebView2 standalone installer needs an active display session (X11 or Wayland) to run
-    // its silent self-extractor cleanly; inherit env (not DISPLAY="") with winemenubuilder disabled.
+    // Edge WebView2 standalone installer is a 32-bit PE32 bootstrapper that needs an active
+    // display session (Wayland or X11) AND clean Wine builtin DLL overrides so app-specific
+    // 64-bit-only overrides (e.g. `ole32=native` or DXVK) never prevent it from running.
+    let had_running = crate::any_wine_process_in_prefix(&wine_root);
     let mut wv_env: HashMap<String, String> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    if !wv_env.contains_key("DISPLAY") && Path::new("/tmp/.X11-unix/X0").exists() {
+    wv_env.insert("WINEDLLOVERRIDES".to_owned(), "winemenubuilder.exe=d;mscoree=d;mshtml=d".to_owned());
+    if !wv_env.contains_key("WAYLAND_DISPLAY")
+        && !wv_env.contains_key("DISPLAY")
+        && Path::new("/tmp/.X11-unix/X0").exists()
+    {
         wv_env.insert("DISPLAY".to_owned(), ":0".to_owned());
     }
     let _ = Command::new("wine")
@@ -756,7 +762,7 @@ fn install_webview2_if_needed<S: std::hash::BuildHasher>(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let headless = crate::headless_wine_env(env);
+    let headless = crate::headless_wine_env(&wv_env);
     for svc in ["edgeupdate", "edgeupdatem"] {
         let _ = Command::new("wine")
             .args([
@@ -778,15 +784,27 @@ fn install_webview2_if_needed<S: std::hash::BuildHasher>(
             .stderr(Stdio::null())
             .status();
     }
-    // Shut down any lingering MicrosoftEdgeUpdate.exe /c background service left by the installer.
-    let _ = Command::new("wineserver")
-        .arg("-k")
-        .env_clear()
-        .envs(&headless)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    // Shut down any lingering MicrosoftEdgeUpdate.exe /c background service left by the installer
+    // without terminating any user app that was already active in the same prefix.
+    if had_running {
+        let _ = Command::new("wine")
+            .args(["taskkill", "/F", "/IM", "MicrosoftEdgeUpdate.exe"])
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    } else {
+        let _ = Command::new("wineserver")
+            .arg("-k")
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 fn is_wine_builtin_dll(path: &Path) -> bool {

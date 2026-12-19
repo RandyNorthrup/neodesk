@@ -11,7 +11,7 @@
 //!
 //! Zero VMs, zero RDP, zero `unsafe` code, zero cracked/fake licensing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -546,6 +546,77 @@ fn materialize_office_vfs_and_shims(office_dir: &Path, drive_c: &Path, i640_dir:
     }
 }
 
+const OFFICE_VREG_STAMP: &str = ".office-vreg-v3";
+
+/// Upgrade legacy Office `dll_overrides` that used `"native"` without `,builtin` fallback.
+/// Our MS365 `ole32.dll` and `sppc.dll` shims are 64-bit (`system32`), while `syswow64` holds
+/// 32-bit Wine builtins; `"native"` alone prevented 32-bit helpers (including the Microsoft Edge
+/// `WebView2` runtime installer) from loading `ole32.dll` inside Office prefixes.
+pub(crate) fn normalize_office_dll_overrides(pfx: &Path, manifest: &mut AppManifest) {
+    const FALLBACK_DLLS: [&str; 6] = ["ole32", "sppc", "gdiplus", "d3d11", "dxgi", "d3d10core"];
+    if !pfx.join("office_c2r_state.json").is_file() {
+        return;
+    }
+    let mut changed = false;
+    for dll in FALLBACK_DLLS {
+        if manifest.dll_overrides.get(dll).is_some_and(|v| v.eq_ignore_ascii_case("native")) {
+            manifest.dll_overrides.insert(dll.to_owned(), "native,builtin".to_owned());
+            changed = true;
+        }
+    }
+    if changed && let Ok(mut persisted) = neodesk_compat_core::prefix::load_manifest(pfx) {
+        let mut disk_changed = false;
+        for dll in FALLBACK_DLLS {
+            if persisted.dll_overrides.get(dll).is_some_and(|v| v.eq_ignore_ascii_case("native")) {
+                persisted.dll_overrides.insert(dll.to_owned(), "native,builtin".to_owned());
+                disk_changed = true;
+            }
+        }
+        if disk_changed {
+            let _ = save_manifest(pfx, &persisted);
+        }
+    }
+}
+
+/// One-time automatic migration for existing Office/Microsoft 365 prefixes installed before
+/// `REG_MULTI_SZ` (`Software\Classes\Installer\Components\*`, `Software\Clients\Mail\Microsoft Outlook`)
+/// vreg extraction was enabled. Runs HKLM-only merge when idle so sign-in & activation stay untouched.
+pub(crate) fn sync_office_vreg_if_needed<S: std::hash::BuildHasher>(
+    pfx: &Path,
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) {
+    if !pfx.join("office_c2r_state.json").is_file() || pfx.join(OFFICE_VREG_STAMP).is_file() {
+        return;
+    }
+    let wine_pfx = pfx.join("pfx");
+    let office_dir = wine_pfx.join("drive_c/Program Files/Microsoft Office");
+    if !office_dir.join("root/vreg").is_dir() || any_office_app_running_in_prefix(&wine_pfx) {
+        return;
+    }
+    progress("Refreshing Office component registry…");
+    let headless = headless_wine_env(env);
+    run_wineserver_wait(&headless);
+    if merge_office_vreg_hives_opts(&office_dir, &wine_pfx, false) > 0 {
+        // Clear any stale Access/Outlook crash-resiliency lock left over from missing MSI components.
+        for key in [
+            "HKCU\\Software\\Microsoft\\Office\\16.0\\Access\\Resiliency\\StartupItems",
+            "HKCU\\Software\\Microsoft\\Office\\16.0\\Outlook\\Resiliency\\StartupItems",
+        ] {
+            let _ = Command::new("wine")
+                .args(["reg", "delete", key, "/f"])
+                .env_clear()
+                .envs(&headless)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        run_wineserver_wait(&headless);
+        let _ = fs::write(pfx.join(OFFICE_VREG_STAMP), "3\n");
+    }
+}
+
 fn merge_office_vreg_hives(office_dir: &Path, wine_pfx: &Path) -> usize {
     merge_office_vreg_hives_opts(office_dir, wine_pfx, true)
 }
@@ -657,18 +728,18 @@ pub fn install_office_c2r_with_progress(
     let office16 = office_dir.join("root/Office16");
 
     let mut dll_overrides = BTreeMap::new();
-    dll_overrides.insert("ole32".to_owned(), "native".to_owned());
-    dll_overrides.insert("sppc".to_owned(), "native".to_owned());
+    dll_overrides.insert("ole32".to_owned(), "native,builtin".to_owned());
+    dll_overrides.insert("sppc".to_owned(), "native,builtin".to_owned());
     dll_overrides.insert("msxml6".to_owned(), "native,builtin".to_owned());
-    dll_overrides.insert("gdiplus".to_owned(), "native".to_owned());
+    dll_overrides.insert("gdiplus".to_owned(), "native,builtin".to_owned());
     dll_overrides.insert("riched20".to_owned(), "native,builtin".to_owned());
     dll_overrides.insert("vcruntime140".to_owned(), "native,builtin".to_owned());
     dll_overrides.insert("vcruntime140_1".to_owned(), "native,builtin".to_owned());
     dll_overrides.insert("msvcp140".to_owned(), "native,builtin".to_owned());
     dll_overrides.insert("concrt140".to_owned(), "native,builtin".to_owned());
-    dll_overrides.insert("d3d11".to_owned(), "native".to_owned());
-    dll_overrides.insert("dxgi".to_owned(), "native".to_owned());
-    dll_overrides.insert("d3d10core".to_owned(), "native".to_owned());
+    dll_overrides.insert("d3d11".to_owned(), "native,builtin".to_owned());
+    dll_overrides.insert("dxgi".to_owned(), "native,builtin".to_owned());
+    dll_overrides.insert("d3d10core".to_owned(), "native,builtin".to_owned());
 
     let mut manifest = AppManifest {
         app_id: app_id.clone(),
@@ -758,6 +829,7 @@ pub fn install_office_c2r_with_progress(
     let headless = headless_wine_env(&env);
     run_wineserver_wait(&headless);
     let _merged_keys = merge_office_vreg_hives(&office_dir, &wine_pfx);
+    let _ = fs::write(pfx.join(OFFICE_VREG_STAMP), "3\n");
 
     // 6. Apply DXVK, MSXML6, GDI+, Microsoft Edge WebView2, universal shims, and Office registry patch.
     provision::stage_universal_shims_and_fonts(&pfx);
@@ -1134,6 +1206,7 @@ pub fn check_and_update_office_prefix(
 
     // Merge ONLY HKLM vreg updates (include_user_reg = false) so sign-in & activation stay untouched.
     let _ = merge_office_vreg_hives_opts(&office_dir, &wine_pfx, false);
+    let _ = fs::write(pfx.join(OFFICE_VREG_STAMP), "3\n");
 
     let ver_reg_path = pfx.join("office_c2r_update.reg");
     let ver_reg = render_office_update_version_reg(&downloaded_ver, &state.channel_guid, state.auto_updates_enabled);

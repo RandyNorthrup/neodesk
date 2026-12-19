@@ -33,13 +33,12 @@ use neodesk_compat_core::recipes::{GAME_LAUNCHERS, GameLauncherSpec};
 use neodesk_core::launching;
 use neodesk_core::paths::XdgDirs;
 
-use crate::barmenu::{self, BarMenuSession};
 use crate::runners::{self, AvailableRelease};
 use crate::script_runner;
 use crate::window::{self, OpenMode};
 use crate::{
     add_local_game, capability_badges, discover_games, install_runtime_component_for_app, list_installed_apps,
-    repair_installed_app, save_windows_settings, spawn_windows_child, toggle_game_favorite, uninstall_installed_app,
+    repair_installed_app, save_windows_settings, toggle_game_favorite, uninstall_installed_app,
 };
 
 const HUB_WIDTH: i32 = 1040;
@@ -715,15 +714,13 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
             let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
             let app_ref = ctx.app.clone();
             let launch_dirs = ctx.dirs.clone();
-            let manifest_clone = item.clone();
+            let app_id_launch = item.app_id.clone();
             launch_btn.connect_clicked(move |_| {
-                if let Ok(child) = spawn_windows_child(&launch_dirs, &manifest_clone) {
-                    barmenu::attach_to_bar_menu(
-                        &app_ref,
-                        &launch_dirs,
-                        BarMenuSession::Windows { manifest: manifest_clone.clone(), child },
-                    );
-                }
+                window::open_mode(
+                    &app_ref,
+                    launch_dirs.clone(),
+                    OpenMode::LaunchInstalled { app_id: app_id_launch.clone(), extra_args: Vec::new() },
+                );
             });
 
             row.append(&cfg_btn);
