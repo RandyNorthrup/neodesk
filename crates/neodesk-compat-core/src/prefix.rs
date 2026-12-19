@@ -541,6 +541,12 @@ pub fn build_launch_env_with_system(
         // Defense-in-depth for pure-WoW64 32-bit processes/installers: Neutron's a16-rdrnolk
         // SKIP_LOADER_INIT reader thread skips Wow64LdrpInitialize on 32-bit winewayland.drv.
         env.insert("NEUTRON_WAYLAND_READER_NOLOCK".to_owned(), "0".to_owned());
+        // Required by wine-neodesk's cross-process DirectComposition WebView2 bridge so DXVK's
+        // `CreateSwapChainForComposition` succeeds for embedded `msedgewebview2.exe` hosts
+        // (Microsoft 365 OneAuth sign-in, Adobe Creative Cloud, FL Studio, etc.).
+        if uses_dxvk {
+            env.insert("DXVK_CONFIG".to_owned(), "dxgi.enableDummyCompositionSwapchain = True".to_owned());
+        }
         if manifest.engine == WindowsEngine::GeProton {
             env.insert("PROTON_ENABLE_WAYLAND".to_owned(), "1".to_owned());
         }
@@ -716,30 +722,41 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"amfrt64\"=\"native\"\r\n");
     out.push_str("\"appxdeploymentclient\"=\"\"\r\n");
     out.push_str("\"hvsimanagementapi\"=\"\"\r\n\r\n");
-    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\r\n");
-    out.push_str("\"Version\"=\"win7\"\r\n\r\n");
-    // Disable DirectComposition ONLY inside embedded Chromium/WebView2 hosts (never globally,
-    // because Adobe Photoshop/Illustrator/Premiere/After Effects load dcomp.dll natively).
-    out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n");
-    out.push_str("\"dcomp\"=\"\"\r\n\r\n");
+    if driver == GraphicsDriver::Wayland {
+        // On native Wayland, wine-neodesk's DirectComposition bridge presents cross-process Edge
+        // WebView2 surfaces directly into their host window (`OneAuthWebView2Browser`, Adobe
+        // Creative Cloud, FL Studio, etc.). Keep `msedgewebview2.exe` on native Win10+ with
+        // `dcomp` enabled and only disable Chromium's Wine-incompatible OS sandbox.
+        out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\r\n");
+        out.push_str("\"Version\"=-\r\n\r\n");
+        out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n");
+        out.push_str("\"dcomp\"=-\r\n\r\n");
+    } else {
+        out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe]\r\n");
+        out.push_str("\"Version\"=\"win7\"\r\n\r\n");
+        // Disable DirectComposition ONLY inside embedded Chromium/WebView2 hosts on legacy X11.
+        out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n");
+        out.push_str("\"dcomp\"=\"\"\r\n\r\n");
+    }
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Creative Cloud.exe\\DllOverrides]\r\n");
     out.push_str("\"dcomp\"=\"\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\Creative Cloud UI Helper.exe\\DllOverrides]\r\n");
     out.push_str("\"dcomp\"=\"\"\r\n");
     out.push_str("\"d3d11\"=\"builtin\"\r\n");
     out.push_str("\"dxgi\"=\"builtin\"\r\n\r\n");
-    // Ensure Microsoft Edge WebView2 renders via windowed software compositing on all apps
-    // (Adobe Creative Cloud 2026, Microsoft 365, Teams, QuickBooks, iCloud) rather than hanging on
-    // unimplemented DirectComposition / sandboxed GPU child processes.
+    // Configure Microsoft Edge WebView2 browser arguments per display backend: Wayland uses
+    // wine-neodesk's DirectComposition bridge (`--no-sandbox` only); legacy X11 falls back to
+    // windowed software compositing.
+    let wv_args = if driver == GraphicsDriver::Wayland {
+        "--no-sandbox"
+    } else {
+        "--no-sandbox --disable-gpu --disable-gpu-compositing --disable-direct-composition"
+    };
     for wv_key in [
         "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
         "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
     ] {
-        let _ = write!(
-            out,
-            "[{wv_key}]\r\n\
-             \"*\"=\"--no-sandbox --disable-gpu --disable-gpu-compositing --disable-direct-composition\"\r\n\r\n"
-        );
+        let _ = write!(out, "[{wv_key}]\r\n\"*\"=\"{wv_args}\"\r\n\r\n");
     }
     // Ensure Adobe Acrobat DC launches directly without Windows AppContainer Protected Mode warning
     // dialogs (NeoDesk already isolates each Windows app in its own prefix/sandbox).
@@ -1268,11 +1285,24 @@ mod tests {
         assert!(reg.contains("\"Graphics\"=\"wayland\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
         assert!(reg.contains("\"libmfx64-gen\"=\"native\""));
+        assert!(reg.contains("AppDefaults\\msedgewebview2.exe]\r\n\"Version\"=-"));
+        assert!(reg.contains("AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n\"dcomp\"=-"));
+        assert!(reg.contains("AdditionalBrowserArguments]\r\n\"*\"=\"--no-sandbox\""));
         assert!(reg.contains("AppDefaults\\Creative Cloud UI Helper.exe\\DllOverrides"));
         assert!(reg.contains("\"bEnableAppContainer\"=dword:00000000"));
         assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
         assert!(reg.contains("\"LogPixels\"=dword:000000c0"));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));
+
+        let x11_reg = render_registry_patch_with_dpi(GraphicsDriver::X11, None, 96);
+        assert!(x11_reg.contains("AppDefaults\\msedgewebview2.exe]\r\n\"Version\"=\"win7\""));
+        assert!(x11_reg.contains("AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n\"dcomp\"=\"\""));
+        assert!(x11_reg.contains("--disable-direct-composition"));
+
+        let mut dxvk_manifest = manifest.clone();
+        dxvk_manifest.runtime_verbs.push("dxvk".to_owned());
+        let wl_env = build_launch_env(&dxvk_manifest, &pfx, true);
+        assert_eq!(wl_env.get("DXVK_CONFIG").map(String::as_str), Some("dxgi.enableDummyCompositionSwapchain = True"));
 
         let core_reg = render_registry_patch_with_options(GraphicsDriver::Wayland, None, 192, true);
         assert!(core_reg.contains("\"Arial\"=-"));
