@@ -477,8 +477,7 @@ pub fn list_flatpak_app_permissions() -> Vec<FlatpakAppPerm> {
                 .output()
                 .ok()
                 .filter(|o| o.status.success())
-                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                .unwrap_or_default();
+                .map_or_default(|o| String::from_utf8_lossy(&o.stdout).into_owned());
             let (has_home, has_network, has_devices) = parse_flatpak_permissions(&perms_text);
             let has_overrides = overrides_dir.as_ref().is_some_and(|d| d.join(&app_id).is_file());
             FlatpakAppPerm { app_id, name, has_home, has_network, has_devices, has_overrides }

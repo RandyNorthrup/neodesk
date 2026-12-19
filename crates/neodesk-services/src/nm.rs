@@ -1165,10 +1165,7 @@ impl Nm {
         let ip4_path = {
             let p = dbus::string(&active_props, "Ip4Config");
             if p.is_empty() || p == "/" {
-                dev_path
-                    .and_then(|dp| self.props(dp, DEVICE))
-                    .map(|d| dbus::string(&d, "Ip4Config"))
-                    .unwrap_or_default()
+                dev_path.and_then(|dp| self.props(dp, DEVICE)).map_or_default(|d| dbus::string(&d, "Ip4Config"))
             } else {
                 p
             }
@@ -1182,10 +1179,7 @@ impl Nm {
         let ip6_path = {
             let p = dbus::string(&active_props, "Ip6Config");
             if p.is_empty() || p == "/" {
-                dev_path
-                    .and_then(|dp| self.props(dp, DEVICE))
-                    .map(|d| dbus::string(&d, "Ip6Config"))
-                    .unwrap_or_default()
+                dev_path.and_then(|dp| self.props(dp, DEVICE)).map_or_default(|d| dbus::string(&d, "Ip6Config"))
             } else {
                 p
             }

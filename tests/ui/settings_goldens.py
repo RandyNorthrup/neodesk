@@ -51,7 +51,6 @@ PAGES = (
     ("privacy", "Security & privacy"),
     ("about", "About"),
 )
-ENDS = 40  # wheel notches that reach the top of the longest page
 NOTCH_S = 0.05  # more than a frame (60 Hz) between two wheel notches
 STEP = 5  # wheel notches between two pictures of one page (each moves it by less than its height)
 MOST_STEPS = 12  # the longest page is photographed in fewer steps
@@ -64,6 +63,9 @@ SHEET_LEFT = 120  # the sheet's left edge: (1280 - 1040) / 2
 # The places of values that come from this computer rather than the scenery: (x, y, width, height) by scene.
 # Controls whose values come from this computer (its backlights, its clock), wherever a page shows them.
 FROM_THIS_COMPUTER = {("Brightness", "slider"), ("Keyboard backlight", "slider"), ("Date and time", "text")}
+# Only these pages contain controls matching FROM_THIS_COMPUTER; walking the full AT-SPI tree on every other
+# scene adds hundreds of D-Bus round-trips on software-rendered CI runners without matching anything.
+DYNAMIC_VALUE_PAGES = frozenset({"display", "keyboard", "datetime"})
 PADDING_PX = 50
 # The page's overlay scrollbar: GTK shows it for a while after a scroll and sometimes leaves it shown; where the page
 # is scrolled to is in the rest of the picture.
@@ -73,10 +75,10 @@ MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     # Host root filesystem type (ext4/btrfs/overlay), Secure Boot & Kernel Lockdown depend on the runner kernel.
     "updates": [(600, 315, 540, 56)],
     "updates-1": [(600, 222, 540, 56)],
-    "privacy": [(600, 185, 540, 62), (600, 490, 540, 95)],
-    "privacy-1": [(600, 355, 540, 95)],
-    "privacy-advanced": [(600, 185, 540, 62), (600, 490, 540, 95)],
-    "privacy-advanced-1": [(600, 138, 540, 82)],
+    "privacy": [(600, 182, 540, 34), (600, 472, 540, 80)],
+    "privacy-1": [(600, 352, 540, 80)],
+    "privacy-advanced": [(600, 182, 540, 34), (600, 472, 540, 80)],
+    "privacy-advanced-1": [(600, 138, 540, 74)],
 }
 
 
@@ -106,7 +108,6 @@ def _open(page: str, title: str) -> Callable[[Shell], None]:
         shell.request("settings", page=page)
         # The page's heading as well as its row in the sidebar (the native page is shown once it has been read)
         wait_for(lambda: len(shell.showing(title, "label")) > 1)
-        _scroll(shell, -ENDS)  # the page keeps the place the previous one was scrolled to: back to its top
 
     return act
 
@@ -122,7 +123,6 @@ def _advanced(title: str) -> Callable[[Shell], None]:
         assert wait_for(lambda: bool(shell.showing(name))), f"{name} is there"
         assert shell.act(name), f"{name} opens"
         assert wait_for(expanded), f"{name} opened"
-        _scroll(shell, -ENDS)  # from the top again, now with the Advanced settings
 
     return act
 
@@ -152,12 +152,14 @@ def still(shell: Shell) -> Screen:
     return previous
 
 
-def machine_values(shell: Shell) -> list[tuple[int, int, int, int]]:
+def machine_values(shell: Shell, scene_name: str = "") -> list[tuple[int, int, int, int]]:
     """Where the controls showing this computer's own values are (:data:`FROM_THIS_COMPUTER`), with room around them.
 
     GTK's accessible positions leave out the containers' padding (up to :data:`PADDING_PX` here), so each box is
     grown by that much down and to the right; both implementations report the same positions for the same widgets.
     """
+    if scene_name and scene_name.split("-", maxsplit=1)[0] not in DYNAMIC_VALUE_PAGES:
+        return []
     boxes = []
     for node in shell.tree():
         if node["showing"] and (node["name"], node["role"]) in FROM_THIS_COMPUTER:
@@ -220,18 +222,24 @@ def capture(tmp_path: Path, command: list[str] | None) -> dict[str, Screen]:
         shell.pointer(*PARK)
         wait_for(lambda: bool(shell.showing("NeoDesk dock", "button")))
         _seed_notifications(shell)
+        scrolled_steps = 0
         for scene in scenes():
             scene.act(shell)
+            if scene.name.endswith("-advanced") and scrolled_steps > 0:
+                _scroll(shell, -((scrolled_steps + 1) * STEP))
+            scrolled_steps = 0
             shot = still(shell)
-            pictures[scene.name] = masked(shot, scene.name, machine_values(shell))
+            pictures[scene.name] = masked(shot, scene.name, machine_values(shell, scene.name))
             for step in range(1, MOST_STEPS + 1):
                 _scroll(shell, STEP)
                 following = still(shell)
-                if at_the_end(shot, following, scene.name, machine_values(shell)):
+                found = machine_values(shell, scene.name)
+                if at_the_end(shot, following, scene.name, found):
                     break
+                scrolled_steps = step
                 shot = following
                 name = f"{scene.name}-{step}"
-                pictures[name] = masked(shot, name, machine_values(shell))
+                pictures[name] = masked(shot, name, found)
     return pictures
 
 

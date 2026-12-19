@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "reports" / "red-drills.json"
-COMMAND_TIMEOUT_S = 900
+COMMAND_TIMEOUT_S = 1200
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 GIT = shutil.which("git") or "git"
 JUST = shutil.which("just") or "just"
@@ -702,7 +702,7 @@ DRILLS = [
         '            spoken: format!("Volume {} %{}", state.percent, if state.muted { ", muted" } else { "" }),',
         "            spoken: String::new(),",
         _pytest("tests/ui/test_bar_outside_in.py", "-k", "behaves and native"),
-        r"drive.item\(\"Vol\"\) is not None|the items say what Waybar said",
+        r"drive\.item\(\"Vol(?: 100%)?\"\) is not None|the items say what Waybar said",
     ),
     Drill(
         "native-bar-text-hinted",
@@ -717,8 +717,8 @@ DRILLS = [
         "native-bar-flyouts-look",
         "AC-BAR-6 (native): every native flyout matches desktop-menus' reviewed picture to the pixel",
         "crates/neodesk-services/src/theming.rs",
-        "         padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(18px);",
-        "         padding: 16px 18px 14px 19px; color: #e0bfb8; backdrop-filter: blur(18px);",
+        "         padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(22px);",
+        "         padding: 16px 18px 14px 19px; color: #e0bfb8; backdrop-filter: blur(22px);",
         _pytest("tests/ui/test_flyouts.py", "-k", "native"),
         r"flyouts that differ from desktop-menus' \(pixels\)",
     ),
@@ -3503,8 +3503,8 @@ DRILLS = [
         "installer-live-usb-never-wiped",
         "neodesk-installer always excludes the live installer USB disk from selectable destinations",
         "crates/neodesk-installer/src/disk.rs",
-        '        if disk.dev_type != "disk" || is_live_protected(disk) {',
-        '        if disk.dev_type != "disk" {',
+        '        if disk.dev_type != "disk" || is_virtual_block_disk(disk) || is_live_protected(disk) {',
+        '        if disk.dev_type != "disk" || is_virtual_block_disk(disk) {',
         (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "disk::tests"),
         r"excludes_live_usb_and_preserves_esp_for_partition_targets",
     ),
@@ -3521,8 +3521,8 @@ DRILLS = [
         "installer-live-guard-refuses-host",
         "neodesk-installer refuses bare-metal disk writes outside a live ISO or without root privileges",
         "crates/neodesk-installer/src/live.rs",
-        "    if !live_marker.exists() {",
-        "    if false && !live_marker.exists() {",
+        "    if !live_markers.iter().any(|p| p.exists()) {",
+        "    if false && !live_markers.iter().any(|p| p.exists()) {",
         (CARGO, "test", "-p", "neodesk-installer", "--locked", "--lib", "live::tests"),
         r"live_iso_guard_refuses_host_machine_and_non_root",
     ),

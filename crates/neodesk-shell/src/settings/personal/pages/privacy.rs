@@ -184,11 +184,10 @@ impl Privacy {
     pub fn security_score_text(&self) -> String {
         let p = self.security.posture();
         let score = p.score();
-        let warnings = p.warnings();
-        if warnings.is_empty() {
-            format!("{score} / 100 — All core protections active")
-        } else {
-            format!("{score} / 100 — {}", warnings.join(" · "))
+        match p.warnings().len() {
+            0 => format!("{score} / 100 — All core protections active"),
+            1 => format!("{score} / 100 — 1 recommendation below"),
+            n => format!("{score} / 100 — {n} recommendations below"),
         }
     }
 
@@ -207,9 +206,9 @@ impl Privacy {
     #[must_use]
     pub fn encryption_status_text(&self) -> String {
         if self.security.posture().luks_encrypted {
-            "Protected — LUKS full-disk encryption detected".to_owned()
+            "LUKS full-disk encryption active".to_owned()
         } else {
-            "Standard unencrypted volume (LUKS encryption available during OS install)".to_owned()
+            "Unencrypted (LUKS available at install)".to_owned()
         }
     }
 
@@ -218,15 +217,15 @@ impl Privacy {
     pub fn boot_security_text(&self) -> String {
         let p = self.security.posture();
         let sb = match p.secure_boot {
-            SecureBootState::Enabled => "Secure Boot: Enabled",
+            SecureBootState::Enabled => "Secure Boot: On",
             SecureBootState::Disabled => "Secure Boot: Off",
-            SecureBootState::Unsupported => "Secure Boot: Unsupported",
+            SecureBootState::Unsupported => "Secure Boot: N/A",
         };
         let ld = match p.lockdown {
-            LockdownMode::Integrity => "Kernel Lockdown: Integrity",
-            LockdownMode::Confidentiality => "Kernel Lockdown: Confidentiality",
-            LockdownMode::None => "Kernel Lockdown: Off",
-            LockdownMode::Unknown => "Kernel Lockdown: Standard",
+            LockdownMode::Integrity => "Lockdown: Integrity",
+            LockdownMode::Confidentiality => "Lockdown: Confidential",
+            LockdownMode::None => "Lockdown: Off",
+            LockdownMode::Unknown => "Lockdown: Standard",
         };
         format!("{sb} · {ld}")
     }
