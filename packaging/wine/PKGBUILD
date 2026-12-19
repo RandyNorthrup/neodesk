@@ -11,8 +11,9 @@
 #   and Wayland wp_viewport out_of_buffer + pure-WoW64 reader-thread fixes)
 pkgname=wine-neodesk
 _neutron_ver=11.10-256
+_wineasio_ver=1.3.0
 pkgver=11.10.256
-pkgrel=4
+pkgrel=5
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -60,6 +61,7 @@ makedepends=(
 	'ocl-icd'
 	'pcsclite'
 	'perl'
+	'pipewire-jack'
 	'python'
 	'sane'
 	'sdl2'
@@ -87,6 +89,7 @@ optdepends=(
 	'libusb'
 	'opencl-mesa'
 	'pcsclite'
+	'pipewire-jack'
 	'sane'
 	'sdl2'
 	'v4l-utils'
@@ -102,11 +105,13 @@ source=(
 	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}-source.tar.xz"
 	"https://github.com/Nico-LaFoucate/neutron-wine/releases/download/v${_neutron_ver}/neutron-wine-${_neutron_ver}.tar.xz"
 	"EmojiOneColor.otf::https://raw.githubusercontent.com/adobe-fonts/emojione-color/master/EmojiOneColor.otf"
+	"https://github.com/wineasio/wineasio/releases/download/v${_wineasio_ver}/wineasio-${_wineasio_ver}.tar.gz"
 )
 sha256sums=(
 	'defd0e2dd694a52c3961ba6fef97d850cd49e5b8f89d66404493f8eee1348438'
 	'da2185ccda49dfed2088b8e0b2a5c9c7382d0e9afd725113493392a87382d0cc'
 	'e9ec7cee76c09ac8d70b1e54ad3f44ae2d472a3441cec3ca4f34ef00b2a0b377'
+	'f8bf74c871233f65e5befecc7b4f2629f2566f84e951e363af0ad51eae516a4c'
 )
 
 prepare() {
@@ -183,7 +188,8 @@ PY
 		21-winewayland-wow64-reader-thread.patch \
 		22-d2d1-push-layer-stencil-params.patch \
 		23-ntdll-declspec-align-clang.patch \
-		24-win32u-scaled-surface-layered-alpha.patch; do
+		24-win32u-scaled-surface-layered-alpha.patch \
+		25-ntdll-wow64-laa-default-and-top-guard.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
@@ -244,6 +250,22 @@ package() {
 	# requiring vector emoji outlines (e.g. Adobe CoolType script 0x21) work out of the box.
 	if [ -f "$srcdir/EmojiOneColor.otf" ]; then
 		install -Dm644 "$srcdir/EmojiOneColor.otf" "$pkgdir/usr/share/fonts/neodesk-emoji/EmojiOneColor.otf"
+	fi
+
+	# Build & install WineASIO (LGPL-2.1+ ASIO-to-PipeWire-JACK bridge) using the freshly built Wine headers & tools.
+	if [ -d "$srcdir/wineasio-${_wineasio_ver}" ]; then
+		pushd "$srcdir/wineasio-${_wineasio_ver}" >/dev/null
+		PATH="$pkgdir/usr/bin:$PATH" \
+			make 64 \
+			WINEBUILD="$pkgdir/usr/bin/winebuild" \
+			WINECC="$pkgdir/usr/bin/winegcc" \
+			INCLUDE_PATH="-I. -I$pkgdir/usr/include/wine -I$pkgdir/usr/include/wine/windows"
+		install -Dm644 build64/wineasio64.dll "$pkgdir/usr/lib/wine/x86_64-windows/wineasio64.dll"
+		install -Dm755 build64/wineasio64.dll.so "$pkgdir/usr/lib/wine/x86_64-unix/wineasio64.dll.so"
+		ln -sf wineasio64.dll.so "$pkgdir/usr/lib/wine/x86_64-unix/wineasio.dll.so"
+		ln -sf wineasio64.dll.so "$pkgdir/usr/lib/wine/x86_64-unix/wineasio64.so"
+		install -Dm644 COPYING.LIB "$pkgdir/usr/share/licenses/$pkgname/LICENSE.wineasio-LGPL-2.1"
+		popd >/dev/null
 	fi
 
 	# Build & install version-matched NeoDesk universal Windows shims (ole32/ole32_wine/sppc/UIA/AppV/OfficeC2RClient).
