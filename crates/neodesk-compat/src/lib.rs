@@ -11,6 +11,8 @@
 
 pub mod android;
 pub mod barmenu;
+pub mod ble_bridge;
+pub mod browser_compat;
 pub mod clickonce;
 pub mod hub;
 pub mod office_c2r;

@@ -1049,6 +1049,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_install_arm(translator, env)?;
             Ok(EXIT_OK)
         }
+        ["android-enable-bluetooth"] => {
+            android_ops::android_enable_bluetooth(env)?;
+            Ok(EXIT_OK)
+        }
         ["android-install-splits", staging_dir] => {
             android_ops::android_install_splits(staging_dir, env)?;
             Ok(EXIT_OK)

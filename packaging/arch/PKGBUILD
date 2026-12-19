@@ -47,7 +47,7 @@ optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packagi
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
             'libfvde: optional legacy macOS CoreStorage FileVault migration support (AUR)'
             'gimp: Edit in GIMP in the image viewer')
-makedepends=('rust' 'python' 'openssl')
+makedepends=('rust')
 # Local and CI builds use a `git archive` tarball placed next to this file (packaging/arch/check-in-container.sh);
 # release builds download the tagged tarball and replace SKIP with its checksum (TASK-M11-RELEASE).
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -66,6 +66,10 @@ build() {
 	if [ "$target_dir" != "target" ]; then
 		ln -sfn "$target_dir" target
 	fi
+	# Static native Android 13 HIDL Bluetooth 1.1 HAL for Waydroid BLE passthrough (H139).
+	gcc -std=c11 -O2 -s -Wall -Wextra -Werror -static -pthread \
+		packaging/compat/android-bt-hal/neodesk_bt_hal.c \
+		-o target/android.hardware.bluetooth@1.1-service.neodesk
 }
 
 package() {
@@ -105,6 +109,7 @@ package() {
 	install -Dm644 data/systemd/neodesk-onedrive.service "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.service"
 	install -Dm644 data/systemd/neodesk-onedrive.timer "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.timer"
 	install -Dm644 data/systemd/neodesk-usbmux-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-usbmux-bridge.service"
+	install -Dm644 data/systemd/neodesk-ble-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-ble-bridge.service"
 	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
 	install -Dm644 data/systemd/neodesk-update-check.timer "$pkgdir/usr/lib/systemd/user/neodesk-update-check.timer"
 	install -Dm755 data/os/pacman/neodesk-update-check "$pkgdir/usr/lib/neodesk/neodesk-update-check"
@@ -191,6 +196,8 @@ package() {
 	install -Dm644 data/wayland-sessions/neodesk.desktop "$pkgdir/usr/share/wayland-sessions/neodesk.desktop"
 	# Native Windows App & Console ROM Runner (`neodesk compat`) + kernel ntsync, MZ & ROM binfmt_misc, MIME types, thumbnails & ROM icons.
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
+	install -Dm755 target/android.hardware.bluetooth@1.1-service.neodesk \
+		"$pkgdir/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Compat.desktop"
 	install -Dm644 data/applications/org.neodesk.Games.desktop \
@@ -254,9 +261,8 @@ package() {
 	install -Dm644 packaging/iso/airootfs/etc/plymouth/plymouthd.conf \
 		"$pkgdir/usr/share/neodesk/os/plymouthd.conf"
 	# Native Chromium/Chrome/Brave MV3 extension so Windows-gated vendor portals (Adobe, etc.) serve Windows installers directly.
-	python3 packaging/browser/install-browser-compat.py \
-		--src data/browser/windows-download-compat \
-		--root "$pkgdir"
+	target/release/neodesk-compat --install-browser-compat \
+		data/browser/windows-download-compat "$pkgdir"
 	_install_licences "$pkgdir"
 }
 

@@ -51,6 +51,7 @@ fn every_packaged_service_unit_is_described() {
         vec![
             "neodesk-adobe-update.service",
             "neodesk-bar.service",
+            "neodesk-ble-bridge.service",
             "neodesk-explorer.service",
             "neodesk-indexer.service",
             "neodesk-office-update.service",

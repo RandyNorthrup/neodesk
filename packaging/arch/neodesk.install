@@ -9,6 +9,7 @@ post_install() {
 			neodesk-adobe-update.timer \
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
+			neodesk-ble-bridge.service \
 			neodesk-update-check.timer \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
@@ -90,6 +91,7 @@ pre_remove() {
 			neodesk-adobe-update.timer \
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
+			neodesk-ble-bridge.service \
 			neodesk-update-check.timer >/dev/null 2>&1 || true
 	fi
 }

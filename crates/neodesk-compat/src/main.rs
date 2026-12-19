@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -97,6 +97,92 @@ fn main() -> ExitCode {
             match neodesk_compat::usbmux::probe_usbmux_plist(neodesk_compat::usbmux::DEFAULT_TCP_ADDR, "ReadBUID") {
                 Ok(xml) => {
                     write_stdout(&xml);
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--install-browser-compat", src, root] => {
+            match neodesk_compat::browser_compat::install_browser_compat(Path::new(src), Path::new(root)) {
+                Ok((ext_id, version)) => {
+                    write_stdout(&format!(
+                        "Installed NeoDesk Windows Download Compatibility CRX3: id={ext_id} version={version}"
+                    ));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--ble-bridge"] => {
+            let sock = neodesk_compat::ble_bridge::default_socket_path();
+            match neodesk_compat::ble_bridge::run_ble_bridge(&sock) {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--ble-bridge", sock] => match neodesk_compat::ble_bridge::run_ble_bridge(Path::new(sock)) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--ble-scan"] => {
+            let devs = neodesk_compat::ble_bridge::scan_ble_devices(4);
+            if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::ble_bridge::devices_to_json(&devs)) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--ble-scan", secs] => {
+            let seconds = secs.parse::<u64>().unwrap_or(4);
+            let devs = neodesk_compat::ble_bridge::scan_ble_devices(seconds);
+            if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::ble_bridge::devices_to_json(&devs)) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--ble-probe", mac] => match neodesk_compat::ble_bridge::probe_ble_device(mac, None) {
+            Ok(report) => {
+                if let Ok(json) =
+                    serde_json::to_string_pretty(&neodesk_compat::ble_bridge::probe_report_to_json(&report))
+                {
+                    write_stdout(&json);
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--ble-probe", mac, addr_type] => {
+            let kind = match *addr_type {
+                "public" => Some(neodesk_compat_core::ble_hci::BleAddrType::Public),
+                "random" => Some(neodesk_compat_core::ble_hci::BleAddrType::Random),
+                other => {
+                    write_stderr(&format!(
+                        "neodesk-compat: unknown BLE address type '{other}' (expected public|random)"
+                    ));
+                    return ExitCode::FAILURE;
+                }
+            };
+            match neodesk_compat::ble_bridge::probe_ble_device(mac, kind) {
+                Ok(report) => {
+                    if let Ok(json) =
+                        serde_json::to_string_pretty(&neodesk_compat::ble_bridge::probe_report_to_json(&report))
+                    {
+                        write_stdout(&json);
+                    }
                     return ExitCode::SUCCESS;
                 }
                 Err(err) => {

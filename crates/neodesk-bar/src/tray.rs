@@ -962,6 +962,7 @@ fn popup_onedrive_menu(tray: &Tray, dirs: &XdgDirs, item: &Item, under: &gtk4::W
     let summary = onedrive_summary(&cfg, &status);
     let timer_active = user_unit_active("neodesk-onedrive.timer");
     let usbmux_active = user_unit_active("neodesk-usbmux-bridge.service");
+    let ble_active = user_unit_active("neodesk-ble-bridge.service");
     let hidden = tray.is_hidden(item);
 
     let bg_children = vec![
@@ -970,6 +971,10 @@ fn popup_onedrive_menu(tray: &Tray, dirs: &XdgDirs, item: &Item, under: &gtk4::W
         Entry::item(23, "System & App Updates…"),
         Entry::separator(24),
         Entry::item(25, if usbmux_active { "Apple USB Bridge: Active (Restart)" } else { "Apple USB Bridge: Start" }),
+        Entry::item(
+            26,
+            if ble_active { "Android Bluetooth Bridge: Active (Restart)" } else { "Android Bluetooth Bridge: Start" },
+        ),
     ];
     let mut header = Entry::item(1, &format!("OneDrive — {summary}"));
     header.enabled = false;
@@ -1005,6 +1010,7 @@ fn popup_onedrive_menu(tray: &Tray, dirs: &XdgDirs, item: &Item, under: &gtk4::W
             22 => spawn_detached(&["neodesk-compat", "--update-adobe-all"]),
             23 => frame::open_settings("updates"),
             25 => spawn_detached(&["systemctl", "--user", "restart", "neodesk-usbmux-bridge.service"]),
+            26 => spawn_detached(&["systemctl", "--user", "restart", "neodesk-ble-bridge.service"]),
             30 => tray_c.set_hidden(&item_c, !hidden),
             31 => frame::open_settings("maintenance"),
             _ => {}

@@ -316,6 +316,7 @@ configure_services() {
 			neodesk-adobe-update.timer \
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
+			neodesk-ble-bridge.service \
 			neodesk-update-check.timer || true
 	fi
 }

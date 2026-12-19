@@ -30,6 +30,14 @@ pub fn is_container_initialized() -> bool {
     Path::new("/var/lib/waydroid/images/system.img").is_file()
 }
 
+/// Whether NeoDesk's native host-safe Android 13 Bluetooth/BLE passthrough overlay is installed.
+#[must_use]
+pub fn is_bluetooth_passthrough_installed() -> bool {
+    Path::new("/var/lib/waydroid/overlay/vendor/bin/hw/android.hardware.bluetooth@1.1-service.neodesk").is_file()
+        && Path::new("/var/lib/waydroid/overlay/system/apex/com.android.btservices/app/Bluetooth/Bluetooth.apk")
+            .is_file()
+}
+
 /// Whether an ARM64/ARM32 binary translator (`libhoudini` or `libndk`) is installed in the overlay.
 #[must_use]
 pub fn is_arm_translator_installed() -> bool {
@@ -127,6 +135,14 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
         on_status("Enabling ARM64 hardware compatibility…");
         run_helper(&["android-install-arm", arg])?;
     }
+    if !is_bluetooth_passthrough_installed()
+        && Path::new("/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk").is_file()
+    {
+        on_status("Enabling native Bluetooth & BLE hardware passthrough…");
+        let _ = run_helper(&["android-enable-bluetooth"]);
+    }
+    // Ensure the per-user host-safe BLE HCI bridge daemon is active before Android boots.
+    let _ = Command::new("/usr/bin/systemctl").args(["--user", "start", "neodesk-ble-bridge.service"]).status();
     if !container_service_active() {
         on_status("Starting background runtime service…");
         run_helper(&["android-start"])?;

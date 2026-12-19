@@ -1,0 +1,15 @@
+[Unit]
+Description=NeoDesk Android BLE Bridge (Waydroid Android 13 HCI <-> Host BlueZ & Kernel L2CAP ATT)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/neodesk-compat --ble-bridge
+Nice=10
+CPUQuota=15%
+MemoryHigh=48M
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

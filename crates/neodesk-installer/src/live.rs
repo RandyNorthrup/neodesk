@@ -1442,8 +1442,7 @@ fn install_missing_target_packages(
     if !pkgs.is_empty() {
         let installed: BTreeSet<String> =
             run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
-                .map(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect())
-                .unwrap_or_default();
+                .map_or_default(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect());
         let missing: Vec<&str> = pkgs.into_iter().filter(|p| !installed.contains(*p)).collect();
         if missing.is_empty() {
             log_line("All hardware & requested packages are already installed offline; skipping pacman network sync.");
@@ -1568,6 +1567,10 @@ fn finalize_target_services_and_caches(
             "neodesk-indexer.service",
             "neodesk-explorer.service",
             "neodesk-office-update.timer",
+            "neodesk-adobe-update.timer",
+            "neodesk-onedrive.timer",
+            "neodesk-usbmux-bridge.service",
+            "neodesk-ble-bridge.service",
             "neodesk-update-check.timer",
             "gnome-keyring-daemon.socket",
             "pipewire.socket",
