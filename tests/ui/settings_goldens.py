@@ -67,9 +67,11 @@ FROM_THIS_COMPUTER = {("Brightness", "slider"), ("Keyboard backlight", "slider")
 # scene adds hundreds of D-Bus round-trips on software-rendered CI runners without matching anything.
 DYNAMIC_VALUE_PAGES = frozenset({"display", "keyboard", "datetime"})
 PADDING_PX = 50
-# The page's overlay scrollbar: GTK shows it for a while after a scroll and sometimes leaves it shown; where the page
-# is scrolled to is in the rest of the picture.
-SCROLLBAR = (1146, 100, 14, 620)
+# The overlay scrollbars (content pane and sidebar): GTK shows each for ~1.5 s after a scroll or page switch and
+# sometimes leaves it shown while the rest of the frame is already still; where each pane is scrolled to is in the
+# rest of the picture.
+SCROLLBAR = (1146, 100, 14, 622)
+SIDEBAR_SCROLLBAR = (357, 145, 9, 588)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 125), (VALUES[0], 400, VALUES[1] - VALUES[0], 295)],
     # Host root filesystem type (ext4/btrfs/overlay), Secure Boot & Kernel Lockdown depend on the runner kernel.
@@ -170,7 +172,7 @@ def machine_values(shell: Shell, scene_name: str = "") -> list[tuple[int, int, i
 
 def masked(screen: Screen, scene: str, found: list[tuple[int, int, int, int]] | None = None) -> Screen:
     """``screen`` with the places of :data:`MASKS` and ``found`` blanked (black)."""
-    boxes = [SCROLLBAR, *MASKS.get(scene, []), *(found or [])]
+    boxes = [SCROLLBAR, SIDEBAR_SCROLLBAR, *MASKS.get(scene, []), *(found or [])]
     if not boxes:
         return screen
     pixels = bytearray(screen.pixels)

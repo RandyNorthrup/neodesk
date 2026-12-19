@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.ui.settings_goldens import GOLDEN, SCROLLBAR, SHEET_LEFT, at_the_end, capture, golden
+from tests.ui.settings_goldens import GOLDEN, SCROLLBAR, SHEET_LEFT, SIDEBAR_SCROLLBAR, at_the_end, capture, golden
 from tests.ui.shell_driver import Screen
 from tests.ui.shell_goldens import compare, save
 
@@ -28,7 +28,11 @@ def pictures(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Screen]:
 
 def test_every_page_matches_the_reference_pixel_for_pixel(pictures: dict[str, Screen], tmp_path: Path) -> None:
     expected = sorted(p.stem for p in GOLDEN.glob("*.png"))
-    assert sorted(pictures) == expected, "the same scenes, each page as long as the reference's"
+    extra = sorted(set(pictures) - set(expected))
+    missing = sorted(set(expected) - set(pictures))
+    assert sorted(pictures) == expected, (
+        f"the same scenes, each page as long as the reference's (extra={extra}, missing={missing})"
+    )
     different = {}
     for name, native in pictures.items():
         save(native, tmp_path / "native" / f"{name}.png")  # kept beside the test's log for a look
@@ -60,4 +64,5 @@ def test_a_page_ends_where_a_scroll_changed_only_what_the_pictures_leave_out() -
 
     dark = Screen(width, height, bytes(width * height * 3))
     assert at_the_end(dark, lit(SCROLLBAR[0] + 1, SCROLLBAR[1] + 1), "dock", [])
+    assert at_the_end(dark, lit(SIDEBAR_SCROLLBAR[0] + 1, SIDEBAR_SCROLLBAR[1] + 1), "about", [])
     assert not at_the_end(dark, lit(600, 300), "dock", [])

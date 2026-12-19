@@ -200,6 +200,11 @@ fn copy_tree_fallback(src: &Path, dst: &Path, prev: Option<&Path>) -> Result<(),
                 continue;
             }
             fs::copy(&src_path, &dst_path).map_err(|e| format!("copy {}: {e}", src_path.display()))?;
+            if let Ok(mtime) = meta.modified()
+                && let Ok(dst_file) = fs::File::open(&dst_path)
+            {
+                let _ = dst_file.set_modified(mtime);
+            }
         }
     }
     Ok(())
@@ -426,6 +431,24 @@ mod tests {
             fs::read_to_string(restored.join("Documents/report.txt")).expect("restored doc"),
             "quarterly report v1"
         );
+    }
+
+    #[test]
+    fn copy_tree_fallback_preserves_mtime_and_deduplicates_via_hardlinks() {
+        let src = tempfile::tempdir().expect("src");
+        let snap1 = tempfile::tempdir().expect("snap1");
+        let snap2 = tempfile::tempdir().expect("snap2");
+        let file = src.path().join("notes.txt");
+        fs::write(&file, "unchanged backup payload").expect("write");
+        let past = SystemTime::now().checked_sub(std::time::Duration::from_secs(120)).expect("past timestamp");
+        fs::File::open(&file).expect("open").set_modified(past).expect("set past mtime");
+
+        copy_tree_fallback(src.path(), snap1.path(), None).expect("snap1");
+        copy_tree_fallback(src.path(), snap2.path(), Some(snap1.path())).expect("snap2");
+
+        let ino1 = fs::metadata(snap1.path().join("notes.txt")).expect("m1").ino();
+        let ino2 = fs::metadata(snap2.path().join("notes.txt")).expect("m2").ino();
+        assert_eq!(ino1, ino2, "fallback backup must preserve mtime and hardlink unchanged files");
     }
 
     #[test]
