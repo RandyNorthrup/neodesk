@@ -2021,6 +2021,14 @@ fn export_env_pairs(pairs: &[(&'static str, String)]) {
     }
 }
 
+/// Build the ordered list of per-unit `systemctl --user` invocations so a single missing or masked
+/// unit can never atomically abort starting the rest of the NeoDesk desktop session (bar, dock,
+/// wallpaper, File Explorer, and file indexer).
+#[must_use]
+fn session_unit_commands(action: &'static str, units: &[&'static str]) -> Vec<Vec<&'static str>> {
+    units.iter().map(|unit| vec!["--user", "--no-block", action, *unit]).collect()
+}
+
 fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
     let mut pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
     if std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().is_none_or(|v| v.is_empty())
@@ -2031,29 +2039,50 @@ fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Pat
     }
     export_env_pairs(&pairs);
 
-    let mut start = Command::new("systemctl");
-    start.args(["--user", "--no-block", "start"]).args(SESSION_USER_SERVICES);
-    for (k, v) in &pairs {
-        start.env(k, v);
-    }
-    let _ = start.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    // Start each session unit independently on a short-lived worker thread so one missing/failed
+    // unit never prevents `neodesk-warm.service` (dock/wallpaper/overlays), `neodesk-bar.service`,
+    // or `neodesk-explorer.service` from launching, and any systemd error is logged to the journal.
+    let commands = session_unit_commands("start", &SESSION_USER_SERVICES);
+    let _ = std::thread::Builder::new().name("neodesk-session-start".to_owned()).spawn(move || {
+        for args in commands {
+            let unit = args.last().copied().unwrap_or_default();
+            let mut cmd = Command::new("systemctl");
+            cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null());
+            for (k, v) in &pairs {
+                cmd.env(k, v);
+            }
+            match cmd.output() {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let detail = stderr.trim();
+                    let msg = if detail.is_empty() {
+                        format!("neodesk-comp: failed to start {unit}: {}\n", out.status)
+                    } else {
+                        format!("neodesk-comp: failed to start {unit}: {detail}\n")
+                    };
+                    let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+                }
+                Err(err) => {
+                    let msg = format!("neodesk-comp: could not run systemctl for {unit}: {err}\n");
+                    let _ = std::io::Write::write_all(&mut std::io::stderr(), msg.as_bytes());
+                }
+            }
+        }
+    });
 }
 
 fn stop_bare_metal_session_services() {
-    let _ = Command::new("systemctl")
-        .args([
-            "--user",
-            "--no-block",
-            "stop",
-            "neodesk-session.target",
-            "neodesk-warm.service",
-            "neodesk-bar.service",
-            "neodesk-explorer.service",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    const STOP_UNITS: [&str; 4] =
+        ["neodesk-session.target", "neodesk-warm.service", "neodesk-bar.service", "neodesk-explorer.service"];
+    for args in session_unit_commands("stop", &STOP_UNITS) {
+        let _ = Command::new("systemctl")
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 fn start_drm_session_clients(
@@ -2349,5 +2378,11 @@ mod tests {
         assert_eq!(SESSION_USER_SERVICES.len(), 5);
         assert!(SESSION_USER_SERVICES.contains(&"neodesk-session.target"));
         assert!(SESSION_USER_SERVICES.contains(&"neodesk-bar.service"));
+
+        let cmds = session_unit_commands("start", &SESSION_USER_SERVICES);
+        assert_eq!(cmds.len(), SESSION_USER_SERVICES.len());
+        assert_eq!(cmds[0], vec!["--user", "--no-block", "start", "neodesk-session.target"]);
+        assert_eq!(cmds[1], vec!["--user", "--no-block", "start", "neodesk-warm.service"]);
+        assert_eq!(cmds[2], vec!["--user", "--no-block", "start", "neodesk-bar.service"]);
     }
 }

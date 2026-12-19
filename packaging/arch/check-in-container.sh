@@ -43,7 +43,10 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	neodesk --help | grep -q "NeoDesk"
 	neodesk store --help | grep -q "App Store"
 	HOME=/tmp/h XDG_RUNTIME_DIR=/tmp neodesk config check
+	test -f /usr/lib/systemd/user/neodesk-session.target
 	test -f /usr/lib/systemd/user/neodesk-warm.service
+	test -f /usr/lib/systemd/user/neodesk-bar.service
+	test -f /usr/lib/systemd/user/neodesk-explorer.service
 	test -f /usr/lib/systemd/user-preset/80-neodesk.preset
 	test -f /etc/xdg/autostart/neodesk-setup.desktop
 	test -x /usr/bin/neodesk-store

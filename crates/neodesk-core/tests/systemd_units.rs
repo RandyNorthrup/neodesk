@@ -113,7 +113,8 @@ fn systemd_analyze_accepts_every_packaged_unit() {
     let runtime = tempfile::Builder::new().prefix("nd-sd-").tempdir_in("/tmp").expect("runtime tempdir");
     for entry in fs::read_dir(units_dir()).expect("read units") {
         let path = entry.expect("entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("service") {
+        let ext = path.extension().and_then(|e| e.to_str());
+        if !matches!(ext, Some("service" | "target")) {
             continue;
         }
         let name = path.file_name().expect("file_name").to_string_lossy().into_owned();
@@ -136,6 +137,22 @@ fn systemd_analyze_accepts_every_packaged_unit() {
             cmd.arg("verify").arg(&copy).env("XDG_RUNTIME_DIR", runtime.path()).output().expect("run systemd-analyze");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{name}: systemd-analyze verify failed: {stderr}");
+    }
+}
+
+#[test]
+fn every_packaged_systemd_unit_is_installed_by_pkgbuild() {
+    let pkgbuild_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/arch/PKGBUILD");
+    let pkgbuild = fs::read_to_string(&pkgbuild_path).expect("read packaging/arch/PKGBUILD");
+    for entry in fs::read_dir(units_dir()).expect("read data/systemd") {
+        let path = entry.expect("entry").path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        assert!(
+            pkgbuild.contains(&format!("data/systemd/{name}")),
+            "packaging/arch/PKGBUILD must install data/systemd/{name}"
+        );
     }
 }
 
