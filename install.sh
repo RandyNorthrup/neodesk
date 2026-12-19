@@ -268,6 +268,11 @@ configure_services() {
 	if [ -f /usr/lib/systemd/system/displaylink.service ]; then
 		sudo systemctl enable displaylink.service >/dev/null 2>&1 || true
 	fi
+	if command -v firewall-cmd >/dev/null 2>&1; then
+		sudo firewall-cmd --reload >/dev/null 2>&1 || true
+		sudo firewall-cmd --permanent --add-service=neodesk-pcvr >/dev/null 2>&1 || true
+		sudo firewall-cmd --reload >/dev/null 2>&1 || true
+	fi
 
 	if [ "$KEEP_DM" -eq 0 ] && [ -f /usr/share/neodesk/greetd.toml ]; then
 		if [ -f /etc/greetd/config.toml ] && [ ! -f /etc/greetd/config.toml.before-neodesk ]; then
@@ -317,6 +322,7 @@ configure_services() {
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
+			neodesk-vr-bridge.service \
 			neodesk-update-check.timer || true
 	fi
 }

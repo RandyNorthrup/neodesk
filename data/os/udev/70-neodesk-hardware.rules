@@ -81,14 +81,16 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1bbb", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="1bbb", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="33d2", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="33d2", TAG+="uaccess"
-# Bigscreen Beyond, Meta/Oculus Quest & Rift, HTC Vive, Pico XR
+# Bigscreen Beyond, Meta/Oculus Quest & Rift (USB 3.20 Link XRSP + ADB + HID, autosuspend disabled), Valve, HTC Vive, Pico XR
 KERNEL=="hidraw*", ATTRS{idVendor}=="35bd", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="35bd", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="35bd", TAG+="uaccess", ATTR{power/control}="on"
 KERNEL=="hidraw*", ATTRS{idVendor}=="2833", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2833", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2833", TAG+="uaccess", ATTR{power/control}="on"
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", TAG+="uaccess", ATTR{power/control}="on"
 KERNEL=="hidraw*", ATTRS{idVendor}=="0bb4", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0bb4", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2d40", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bb4", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2d40", TAG+="uaccess", ATTR{power/control}="on"
 
 # ============================================================================
 # 3. Stream Deck, Broadcast Mixers, Studio Audio, DJ & MIDI Hardware

@@ -1571,6 +1571,7 @@ fn finalize_target_services_and_caches(
             "neodesk-onedrive.timer",
             "neodesk-usbmux-bridge.service",
             "neodesk-ble-bridge.service",
+            "neodesk-vr-bridge.service",
             "neodesk-update-check.timer",
             "gnome-keyring-daemon.socket",
             "pipewire.socket",

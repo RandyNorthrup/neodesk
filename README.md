@@ -170,7 +170,7 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
 
 ### Certified Windows, Cloud &amp; Pro Apps (Bare-Metal Native, Zero VMs)
 
-NeoDesk OS runs mainstream Windows, Apple, and cloud applications **natively on 2× Retina Wayland** with zero virtual machines, zero RDP, and real hardware &amp; folder passthrough — see the full **[38+ App Certified Showcase Gallery](docs/wiki/Certified-Apps-Showcase.md)**:
+NeoDesk OS runs mainstream Windows, Apple, Pro Audio/Video, PCVR, and cloud applications **natively on 2× Retina Wayland** with zero virtual machines, zero RDP, and real hardware &amp; folder passthrough — see the full **[45-App Certified Showcase Gallery](docs/wiki/Certified-Apps-Showcase.md)**:
 
 <table>
   <tr>
@@ -201,6 +201,26 @@ NeoDesk OS runs mainstream Windows, Apple, and cloud applications **natively on 
     <td width="50%" align="center">
       <img src="docs/media/showcase/mtgo.png" alt="Magic: The Gathering Online (MTGO) Native on NeoDesk OS" width="100%"><br>
       <sub><strong>Magic: The Gathering Online (MTGO)</strong> — Native pure-Rust ClickOnce engine, <code>.NET 4.8</code> WPF &amp; 2× Retina Wayland</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/ableton-live-12.png" alt="Ableton Live 12 Lite with PipeWire-JACK WineASIO and Akai MPK mini 3 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Ableton Live 12 Lite (ASIO + MIDI)</strong> — Live <code>WineASIO 1.3.0</code> (48 kHz / 128 samples / 10 ms) &amp; Akai MPK mini 3</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/resolume-arena-7.png" alt="Resolume Arena 7 with OpenGL 4.6 DXV 3.0 and Logitech C920 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Resolume Arena 7 (Live Visuals)</strong> — OpenGL 4.6 DXV 3.0, Logitech C920 webcam &amp; MIDI hardware</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/vr-quest2-pcvr.png" alt="NeoDesk Games VR and Spatial Link with Live Meta Quest 2 USB 3.20" width="100%"><br>
+      <sub><strong>VR &amp; Spatial Link (Meta Quest 2)</strong> — Live 5 Gbps USB 3.20 Link, WiVRn OpenXR, ALVR SteamVR &amp; RiftLift Oculus library</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/showcase/microsoft-office-2021.png" alt="Microsoft Office ProPlus 2021 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft Office ProPlus 2021</strong> — Zero-touch pure-Rust Click-to-Run <code>.img</code> deployment on 2× Retina Wayland</sub>
     </td>
   </tr>
   <tr>

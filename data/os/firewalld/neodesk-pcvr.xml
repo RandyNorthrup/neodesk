@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>NeoDesk PCVR Link</short>
+  <description>Local network &amp; USB Link streaming ports for WiVRn (OpenXR), ALVR (SteamVR), and Valve Steam Link VR headsets (Meta Quest, Pico).</description>
+  <port protocol="tcp" port="9757"/>
+  <port protocol="udp" port="9757"/>
+  <port protocol="tcp" port="9943"/>
+  <port protocol="tcp" port="9944"/>
+  <port protocol="udp" port="9944"/>
+  <port protocol="udp" port="10400"/>
+  <port protocol="udp" port="27031-27036"/>
+  <port protocol="tcp" port="27036"/>
+</service>

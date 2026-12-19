@@ -1,0 +1,14 @@
+[Unit]
+Description=NeoDesk PCVR USB Link Bridge (Meta Quest / OpenXR / SteamVR ADB USB Tunnel)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/neodesk-compat --vr-bridge
+Nice=5
+MemoryHigh=64M
+Restart=on-failure
+RestartSec=4
+
+[Install]
+WantedBy=default.target

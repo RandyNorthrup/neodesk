@@ -59,6 +59,7 @@ enum HubSection {
     InstallScripts,
     Runners,
     Firmware,
+    VrHeadsets,
 }
 
 impl HubSection {
@@ -76,6 +77,7 @@ impl HubSection {
             Self::InstallScripts => "Install Games & Storefronts",
             Self::Runners => "Runners & Runtimes",
             Self::Firmware => "Consoles & Firmware",
+            Self::VrHeadsets => "VR & Spatial Link",
         }
     }
 }
@@ -179,14 +181,24 @@ impl HubCtx {
             HubSection::InstallScripts => build_install_scripts_pane(self).upcast(),
             HubSection::Runners => build_runners_pane(self).upcast(),
             HubSection::Firmware => window::build_systems_firmware_tab(&self.window, &self.dirs).upcast(),
+            HubSection::VrHeadsets => build_vr_headsets_pane(self).upcast(),
         };
         self.content_host.append(&view);
     }
 }
 
 /// Open the full native NeoDesk Games Hub window (built-in replacement for external Lutris).
-#[allow(clippy::too_many_lines)] // composes sidebar, toolbar, and main library pane in one window
 pub fn open_games_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
+    open_games_hub_at(app, dirs, HubSection::AllGames);
+}
+
+/// Open NeoDesk Games Hub directly on the VR & Spatial Link control pane.
+pub fn open_vr_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
+    open_games_hub_at(app, dirs, HubSection::VrHeadsets);
+}
+
+#[allow(clippy::too_many_lines)] // composes sidebar, toolbar, and main library pane in one window
+fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: HubSection) {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("NeoDesk Games")
@@ -262,6 +274,7 @@ pub fn open_games_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
                 (HubSection::InstallScripts, "Install & Scripts"),
                 (HubSection::Runners, "Runners & Runtimes"),
                 (HubSection::Firmware, "Consoles & Firmware"),
+                (HubSection::VrHeadsets, "VR & Spatial"),
             ],
         ),
     ];
@@ -300,7 +313,10 @@ pub fn open_games_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
         search.connect_search_changed(move |entry| {
             *c.query.borrow_mut() = entry.text().to_string();
             let active = *c.section.borrow();
-            if !matches!(active, HubSection::InstallScripts | HubSection::Runners | HubSection::Firmware) {
+            if !matches!(
+                active,
+                HubSection::InstallScripts | HubSection::Runners | HubSection::Firmware | HubSection::VrHeadsets
+            ) {
                 c.rebuild_content();
             }
         });
@@ -334,7 +350,7 @@ pub fn open_games_hub_window(app: &gtk::Application, dirs: &XdgDirs) {
     outer.append(&main_col);
 
     window.set_child(Some(&outer));
-    ctx.select(HubSection::AllGames);
+    ctx.select(initial_section);
     window.present();
 }
 
@@ -1917,4 +1933,318 @@ fn show_info_dialog(app: &gtk::Application, parent: &gtk::ApplicationWindow, tit
     root.append(&ok);
     win.set_child(Some(&root));
     win.present();
+}
+
+#[allow(clippy::too_many_lines)] // composes live USB VR hardware status + WiVRn / ALVR / RiftLift cards
+fn build_vr_headsets_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
+    let report = crate::vr::detect_vr_environment(&ctx.dirs);
+    let vbox = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+
+    // Header
+    let hdr_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).build();
+    let hdr_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    hdr_col.append(
+        &gtk::Label::builder()
+            .label("VR & Spatial Link")
+            .halign(gtk::Align::Start)
+            .css_classes(["compat-title"])
+            .build(),
+    );
+    hdr_col.append(
+        &gtk::Label::builder()
+            .label("Native 5 Gbps USB Link & Wi-Fi PCVR for Steam, SteamVR, OpenXR, and Oculus / Meta Rift libraries")
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+    let sync_btn = gtk::Button::builder().label("Sync USB Link").valign(gtk::Align::Center).build();
+    {
+        let c = ctx.clone();
+        sync_btn.connect_clicked(move |_| match crate::vr::sync_usb_link_tunnels() {
+            Ok(n) => {
+                c.rebuild_content();
+                let msg = if n > 0 {
+                    format!("Configured USB Link tunnels (WiVRn 9757 + ALVR 9943/9944) on {n} headset(s).")
+                } else {
+                    "No ADB-authorized headset detected yet. If your Quest is in XRSP mode, enable Developer Mode → USB Debugging for wired ADB Link, or connect over 5 GHz Wi-Fi via WiVRn / ALVR / Steam Link.".to_owned()
+                };
+                show_info_dialog(&c.app, &c.window, "USB Link Status", &msg);
+            }
+            Err(err) => show_info_dialog(&c.app, &c.window, "USB Link Error", &err),
+        });
+    }
+    hdr_row.append(&hdr_col);
+    hdr_row.append(&sync_btn);
+    vbox.append(&hdr_row);
+
+    // Connected USB VR Hardware card
+    let hw_card =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["compat-card"]).build();
+    hw_card.append(
+        &gtk::Label::builder()
+            .label("Connected VR Hardware")
+            .halign(gtk::Align::Start)
+            .css_classes(["hub-card-title"])
+            .build(),
+    );
+    if report.usb_headsets.is_empty() {
+        hw_card.append(
+            &gtk::Label::builder()
+                .label("No USB VR headset detected right now. Plug in a Meta Quest 2/3/Pro, Valve Index, HTC Vive, Pico, or Bigscreen Beyond and click Refresh.")
+                .halign(gtk::Align::Start)
+                .wrap(true)
+                .css_classes(["compat-subtitle"])
+                .build(),
+        );
+    } else {
+        for h in &report.usb_headsets {
+            let row = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
+            let title = format!("{}  ({}:{})", h.model, h.vendor_id, h.product_id);
+            row.append(
+                &gtk::Label::builder().label(&title).halign(gtk::Align::Start).css_classes(["hub-card-title"]).build(),
+            );
+
+            let pills = gtk::FlowBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .column_spacing(6)
+                .row_spacing(4)
+                .build();
+            let speed_label = if h.speed_mbps >= 5000 {
+                format!("USB 3.20 · {} Gbps SuperSpeed", h.speed_mbps / 1000)
+            } else if h.speed_mbps > 0 {
+                format!("USB {} Mbps", h.speed_mbps)
+            } else {
+                "USB Connected".to_owned()
+            };
+            pills.insert(&gtk::Label::builder().label(&speed_label).css_classes(["compat-chip"]).build(), -1);
+            pills.insert(&gtk::Label::builder().label(h.mode.label()).css_classes(["compat-chip"]).build(), -1);
+            let rw_label = if h.has_rw_access { "Direct USB R/W Ready" } else { "USB Permissions Pending" };
+            pills.insert(&gtk::Label::builder().label(rw_label).css_classes(["compat-chip"]).build(), -1);
+            if h.power_control == "on" {
+                pills.insert(&gtk::Label::builder().label("Autosuspend Off").css_classes(["compat-chip"]).build(), -1);
+            }
+            row.append(&pills);
+
+            if !h.interfaces.is_empty() {
+                let ifaces = format!("Active USB Interfaces: {}", h.interfaces.join("  •  "));
+                row.append(
+                    &gtk::Label::builder()
+                        .label(&ifaces)
+                        .halign(gtk::Align::Start)
+                        .wrap(true)
+                        .css_classes(["compat-subtitle"])
+                        .build(),
+                );
+            }
+            if h.mode == crate::vr::HeadsetUsbMode::QuestLinkXrsp && report.adb_devices.is_empty() {
+                row.append(
+                    &gtk::Label::builder()
+                        .label("Headset is linked at 5 Gbps in XRSP mode. Enable Developer Mode → USB Debugging on the Quest for automatic wired ADB Link with WiVRn & ALVR, or pair instantly over 5 GHz Wi-Fi.")
+                        .halign(gtk::Align::Start)
+                        .wrap(true)
+                        .css_classes(["compat-subtitle"])
+                        .build(),
+                );
+            }
+            hw_card.append(&row);
+        }
+    }
+
+    // System PCVR Readiness chips
+    let sys_chips =
+        gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(6).row_spacing(4).build();
+    let chip_data = [
+        (report.openxr_loader_installed, "OpenXR 1.1 Ready", "OpenXR Missing"),
+        (report.adb_available, "ADB USB Link Ready", "ADB Missing"),
+        (report.steam_installed, "Steam Installed", "Steam Not Installed"),
+        (report.avahi_active, "mDNS Discovery Active", "Avahi Inactive"),
+        (report.pcvr_firewall_service_installed, "PCVR Firewall Configured", "Firewall Default"),
+    ];
+    for (ok, yes_lbl, no_lbl) in chip_data {
+        sys_chips.insert(
+            &gtk::Label::builder().label(if ok { yes_lbl } else { no_lbl }).css_classes(["compat-chip"]).build(),
+            -1,
+        );
+    }
+    if let Some(ref rt) = report.active_openxr_runtime {
+        let rt_name = if rt.to_ascii_lowercase().contains("wivrn") {
+            "Active OpenXR: WiVRn"
+        } else if rt.to_ascii_lowercase().contains("steam") {
+            "Active OpenXR: SteamVR"
+        } else {
+            "Active OpenXR: Configured"
+        };
+        sys_chips.insert(&gtk::Label::builder().label(rt_name).css_classes(["compat-chip"]).build(), -1);
+    }
+    hw_card.append(&sys_chips);
+    vbox.append(&hw_card);
+
+    // Status feedback line for background installs
+    let status_lbl = gtk::Label::builder()
+        .label("")
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .css_classes(["compat-subtitle"])
+        .visible(false)
+        .build();
+    vbox.append(&status_lbl);
+
+    // Card 1: WiVRn (Native OpenXR + xrizer + OpenComposite for Steam & OpenXR games)
+    vbox.append(&build_vr_runtime_card(
+        ctx,
+        "WiVRn — Native OpenXR USB & Wi-Fi Link",
+        "Recommended for SteamVR & OpenXR games. Includes Monado OpenXR, xrizer & OpenComposite for direct low-latency Quest streaming over USB Link or Wi-Fi.",
+        &report.wivrn,
+        "wivrn",
+        &status_lbl,
+    ));
+
+    // Card 2: ALVR (Official SteamVR USB & Wi-Fi Link Driver)
+    vbox.append(&build_vr_runtime_card(
+        ctx,
+        "ALVR — Valve SteamVR USB & Wi-Fi Driver",
+        "Plugs directly into Valve SteamVR (openvrpaths.vrpath) for full SteamVR dashboard, overlays, and wired ADB Link (ports 9943/9944) or Wi-Fi streaming.",
+        &report.alvr,
+        "alvr",
+        &status_lbl,
+    ));
+
+    // Card 3: RiftLift (Oculus / Meta Rift PCVR Store & LibOVR Runner)
+    vbox.append(&build_vr_runtime_card(
+        ctx,
+        "RiftLift — Oculus / Meta Rift PCVR Library",
+        "Sign into your Meta account to download and play your Oculus Rift PCVR library natively via WiVRn OpenXR or SteamVR (with optional Steam shortcuts).",
+        &report.riftlift,
+        "riftlift",
+        &status_lbl,
+    ));
+
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&vbox).vexpand(true).build()
+}
+
+#[allow(clippy::too_many_lines)] // builds cohesive runtime status card with background install progress
+fn build_vr_runtime_card(
+    ctx: &HubCtx,
+    title: &str,
+    description: &str,
+    status: &crate::vr::VrComponentStatus,
+    slug: &'static str,
+    status_lbl: &gtk::Label,
+) -> gtk::Box {
+    let card =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).css_classes(["compat-card"]).build();
+    let left = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).build();
+    let state_tag = match (&status.installed, &status.version) {
+        (true, Some(ver)) => format!("{title}  •  Ready ({ver})"),
+        (true, None) => format!("{title}  •  Ready"),
+        (false, _) => format!("{title}  •  Available"),
+    };
+    left.append(
+        &gtk::Label::builder().label(&state_tag).halign(gtk::Align::Start).css_classes(["hub-card-title"]).build(),
+    );
+    left.append(
+        &gtk::Label::builder()
+            .label(description)
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .css_classes(["compat-subtitle"])
+            .build(),
+    );
+
+    let actions =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).valign(gtk::Align::Center).build();
+    if status.installed {
+        if slug == "wivrn" {
+            let rt_btn = gtk::Button::builder().label("Set Active OpenXR").build();
+            let c = ctx.clone();
+            rt_btn.connect_clicked(move |_| {
+                match crate::vr::switch_openxr_runtime(&c.dirs, crate::vr::OpenXrTarget::WiVRn) {
+                    Ok(_) => {
+                        c.rebuild_content();
+                        show_info_dialog(
+                            &c.app,
+                            &c.window,
+                            "OpenXR Runtime Updated",
+                            "WiVRn is now your active OpenXR runtime.",
+                        );
+                    }
+                    Err(err) => show_info_dialog(&c.app, &c.window, "OpenXR Error", &err),
+                }
+            });
+            actions.append(&rt_btn);
+        }
+        let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
+        let c = ctx.clone();
+        launch_btn.connect_clicked(move |_| {
+            let res = match slug {
+                "wivrn" => crate::vr::launch_wivrn(&c.dirs),
+                "alvr" => crate::vr::launch_alvr(&c.dirs),
+                "riftlift" => crate::vr::launch_riftlift(&c.dirs),
+                _ => Err("Unknown VR runtime".to_owned()),
+            };
+            if let Err(err) = res {
+                show_info_dialog(&c.app, &c.window, "Launch Failed", &err);
+            }
+        });
+        actions.append(&launch_btn);
+    } else {
+        let inst_btn = gtk::Button::builder().label("Install").css_classes(["compat-primary"]).build();
+        let c = ctx.clone();
+        let lbl = status_lbl.clone();
+        inst_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            btn.set_label("Installing…");
+            lbl.set_visible(true);
+            lbl.set_label("Preparing installation…");
+            let dirs = c.dirs.clone();
+            let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+            std::thread::spawn(move || {
+                let mut emit = |msg: &str| {
+                    let _ = tx.send(Ok(msg.to_owned()));
+                };
+                let res = match slug {
+                    "wivrn" => crate::vr::install_wivrn(&dirs, &mut emit),
+                    "alvr" => crate::vr::install_alvr(&dirs, &mut emit).map(|_| ()),
+                    "riftlift" => crate::vr::install_riftlift(&dirs, &mut emit).map(|_| ()),
+                    _ => Err("Unknown VR component".to_owned()),
+                };
+                match res {
+                    Ok(()) => {
+                        let _ = tx.send(Ok("__DONE__".to_owned()));
+                    }
+                    Err(err) => {
+                        let _ = tx.send(Err(err));
+                    }
+                }
+            });
+            let c2 = c.clone();
+            let lbl2 = lbl.clone();
+            let btn2 = btn.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+                while let Ok(msg) = rx.try_recv() {
+                    match msg {
+                        Ok(text) if text == "__DONE__" => {
+                            lbl2.set_visible(false);
+                            c2.rebuild_content();
+                            return glib::ControlFlow::Break;
+                        }
+                        Ok(text) => lbl2.set_label(&text),
+                        Err(err) => {
+                            btn2.set_sensitive(true);
+                            btn2.set_label("Install");
+                            lbl2.set_label(&format!("Install error: {err}"));
+                            return glib::ControlFlow::Break;
+                        }
+                    }
+                }
+                glib::ControlFlow::Continue
+            });
+        });
+        actions.append(&inst_btn);
+    }
+
+    card.append(&left);
+    card.append(&actions);
+    card
 }

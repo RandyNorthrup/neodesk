@@ -31,12 +31,51 @@ NeoDesk OS includes a pure-Rust Microsoft Click-to-Run engine (`.img`/`.exe` off
   </tr>
   <tr>
     <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/microsoft-office-2021.png" alt="Microsoft Office ProPlus 2021 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Microsoft Office ProPlus 2021</strong> — Zero-touch pure-Rust <code>udisks2</code> loop-mount + C2R deployment (all 7 Office apps) on 2× Retina Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/samsung-smart-switch.png" alt="Samsung Smart Switch PC on NeoDesk OS" width="100%"><br>
+      <sub><strong>Samsung Smart Switch PC</strong> — Native 2× Retina Wayland, live USB enumeration, self-updater &amp; real <code>~/Documents</code> backup folder</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/explorer-cloud-drives.png" alt="Unified Cloud Drives in NeoDesk File Explorer" width="100%"><br>
       <sub><strong>Native File Explorer Cloud Drives</strong> — Built-in <code>OneDrive</code> &amp; <code>iCloud Drive</code> in Sidebar and Home → Drives</sub>
     </td>
     <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/settings-onedrive.png" alt="NeoDesk Settings OneDrive Known Folder Backup" width="100%"><br>
       <sub><strong>Settings → OneDrive Backup</strong> — Known Folders (Desktop, Documents, Pictures) &amp; selective folder backup</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Pro Audio, Live Visuals &amp; PCVR / Spatial Hardware Passthrough
+
+Certified bare-metal against live physical hardware attached directly to NeoDesk OS: **Akai MPK mini 3** USB MIDI controller, **Logitech HD Pro Webcam C920**, **Apple FaceTime HD Camera**, **Jabra Link 380**, **Apple iPhone**, and **Meta Quest 2** over 5 Gbps USB 3.20 Link.
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/ableton-live-12.png" alt="Ableton Live 12.3.5 Lite with PipeWire-JACK WineASIO and Akai MPK mini 3 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Ableton Live 12.3.5 Lite</strong> — Live PipeWire-JACK <code>WineASIO 1.3.0</code> (48 kHz / 128 samples / 10.0 ms overall latency) &amp; live Akai MPK mini 3 MIDI</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/resolume-arena-7.png" alt="Resolume Arena 7.21.3 with OpenGL 4.6 DXV 3.0 and Logitech C920 on NeoDesk OS" width="100%"><br>
+      <sub><strong>Resolume Arena 7.21.3</strong> — Live OpenGL 4.6 DXV 3.0 compositing, DirectShow <code>HD Pro Webcam C920</code> + FaceTime HD capture &amp; MIDI</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/vr-quest2-pcvr.png" alt="NeoDesk Games VR and Spatial Link with Connected Meta Quest 2 USB 3.20" width="100%"><br>
+      <sub><strong>NeoDesk VR &amp; Spatial Link</strong> — Live connected <code>Meta Quest 2 (2833:5010, USB 3.20 5 Gbps)</code> with WiVRn OpenXR, ALVR SteamVR &amp; RiftLift</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/riftlift-oculus.png" alt="RiftLift Oculus and Meta Rift PCVR Library on NeoDesk OS" width="100%"><br>
+      <sub><strong>RiftLift (Oculus / Meta Rift PCVR)</strong> — SHA-256 verified native Linux runner for Oculus Rift games over OpenXR &amp; SteamVR</sub>
     </td>
   </tr>
 </table>

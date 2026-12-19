@@ -10,6 +10,7 @@ post_install() {
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
+			neodesk-vr-bridge.service \
 			neodesk-update-check.timer \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
@@ -35,6 +36,9 @@ post_install() {
 		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 		if command -v udevadm >/dev/null 2>&1; then
 			udevadm control --reload-rules >/dev/null 2>&1 || true
+		fi
+		if command -v firewall-offline-cmd >/dev/null 2>&1; then
+			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
 		fi
 	fi
 	if command -v fc-cache >/dev/null 2>&1; then
@@ -92,6 +96,7 @@ pre_remove() {
 			neodesk-onedrive.timer \
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
+			neodesk-vr-bridge.service \
 			neodesk-update-check.timer >/dev/null 2>&1 || true
 	fi
 }

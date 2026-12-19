@@ -901,10 +901,46 @@ fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
     }
 }
 
+fn install_wineasio_if_needed<S: std::hash::BuildHasher>(
+    pfx: &Path,
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) {
+    let wine_pfx = wine_prefix_dir(pfx);
+    let sys32 = wine_pfx.join("drive_c/windows/system32");
+    let src_dll = Path::new("/usr/lib/wine/x86_64-windows/wineasio64.dll");
+    let dst_dll = sys32.join("wineasio64.dll");
+    let stamp = pfx.join(".wineasio-installed");
+    if !src_dll.is_file() {
+        return;
+    }
+    if stamp.exists() && dst_dll.is_file() {
+        return;
+    }
+    progress("Configuring low-latency PipeWire ASIO audio driver…");
+    if fs::create_dir_all(&sys32).is_err() || fs::copy(src_dll, &dst_dll).is_err() {
+        return;
+    }
+    let headless = crate::headless_wine_env(env);
+    let ok = Command::new("wine")
+        .args(["regsvr32", "/s", "wineasio64.dll"])
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    crate::run_wineserver_wait(&headless);
+    if ok {
+        let _ = fs::write(&stamp, b"ok\n");
+    }
+}
+
 /// Apply all required runtime components (`RuntimePlan.runtime_verbs`) to `pfx`:
 /// - DirectX graphics (`dxvk`, `vkd3d`) are staged directly from cached official releases.
-/// - Modern `.NET Desktop Runtime` (`dotnetdesktop6..10`) and `vcrun2022` are installed headlessly
-///   from cached official Microsoft installers with zero user prompts.
+/// - Modern `.NET Desktop Runtime` (`dotnetdesktop6..10`), `vcrun2022`, and `wineasio` are
+///   installed headlessly with zero user prompts.
 /// - Classic `.NET Framework` (`dotnet48`) uses local system `wine-mono` automatically unless a
 ///   curated profile explicitly overrides `mscoree=native`.
 /// - Any remaining specialized libraries are applied silently via headless `winetricks -q`.
@@ -927,6 +963,8 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
             install_vcrun2022_if_needed(dirs, pfx, env, progress);
         } else if verb.eq_ignore_ascii_case("webview2") {
             install_webview2_if_needed(dirs, pfx, env, progress);
+        } else if verb.eq_ignore_ascii_case("wineasio") {
+            install_wineasio_if_needed(pfx, env, progress);
         }
     }
 
@@ -942,6 +980,7 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
                 || v.eq_ignore_ascii_case("vkd3d-proton")
                 || v.eq_ignore_ascii_case("vcrun2022")
                 || v.eq_ignore_ascii_case("webview2")
+                || v.eq_ignore_ascii_case("wineasio")
                 || parse_dotnet_desktop_major(v).is_some()
                 || (local_mono_covers_dotnet48 && v.eq_ignore_ascii_case("dotnet48"))
                 || (has_system_fonts && v.eq_ignore_ascii_case("corefonts")))

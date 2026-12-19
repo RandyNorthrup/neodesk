@@ -20,6 +20,7 @@ pub mod provision;
 pub mod runners;
 pub mod script_runner;
 pub mod usbmux;
+pub mod vr;
 pub mod window;
 
 use std::collections::{BTreeMap, HashMap};
@@ -419,6 +420,22 @@ fn is_quickbooks_manifest(manifest: &AppManifest) -> bool {
     })
 }
 
+fn is_ableton_manifest(manifest: &AppManifest) -> bool {
+    let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
+    haystacks.iter().any(|s| {
+        let lower = s.to_ascii_lowercase();
+        lower.contains("ableton") || lower.contains("live 11") || lower.contains("live 12")
+    })
+}
+
+fn is_samsung_smart_switch_manifest(manifest: &AppManifest) -> bool {
+    let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
+    haystacks.iter().any(|s| {
+        let lower = s.to_ascii_lowercase();
+        lower.contains("smart switch") || lower.contains("smartswitch") || lower.contains("smart.switch")
+    })
+}
+
 pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
     let launch_env = build_launch_env(manifest, pfx, kernel_has_ntsync());
     let mut env: HashMap<String, String> = std::env::vars().collect();
@@ -464,8 +481,13 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
     // 160x31 taskbar-proxy owner (`WS_MINIMIZE`). Disable Neutron owned-subsurface attachment so
     // the visible QuickBooks window stays an independent centered xdg_toplevel instead of being
     // clipped away with the minimized owner (`H95`).
-    if is_quickbooks_manifest(manifest) {
+    if is_quickbooks_manifest(manifest) || is_ableton_manifest(manifest) || is_samsung_smart_switch_manifest(manifest) {
         env.entry("NEUTRON_OWNED_SUBSURFACE".to_owned()).or_insert_with(|| "0".to_owned());
+    }
+    if is_ableton_manifest(manifest) {
+        // Avoid WineD3D OpenGL's 2x HiDPI bottom-half viewport shift on Ableton Live 12; Vulkan
+        // WineD3D lets Ableton fall back cleanly to crisp 2x native HiDPI rendering.
+        env.entry("WINE_D3D_CONFIG".to_owned()).or_insert_with(|| "renderer=vulkan".to_owned());
     }
     // `neodesk-comp` tiles full-workspace windows with outer gaps (e.g. 1268x788 in 1280x800) plus
     // `Maximized` + `Tiled*`. Preserve `Maximized` so apps like Adobe InDesign / InCopy fill the
@@ -716,6 +738,18 @@ pub fn spawn_windows_child_with_progress(
         argv.push(unix_to_wine_path(&manifest.executable));
     } else {
         argv.push(manifest.executable.clone());
+        // Resolume Arena/Avenue's WS_EX_LAYERED splash window waits for a second WM_PAINT after
+        // UpdateLayeredWindow that Wine suppresses; pass `--nosplash` so the OpenGL studio launches
+        // immediately when invoked via shortcut or executable (`H90`).
+        let exe_lower = manifest.executable.to_ascii_lowercase();
+        let is_resolume_app = (exe_lower.ends_with("\\arena.exe")
+            || exe_lower.ends_with("/arena.exe")
+            || exe_lower.ends_with("\\avenue.exe")
+            || exe_lower.ends_with("/avenue.exe"))
+            && exe_lower.contains("resolume");
+        if is_resolume_app && !manifest.args.iter().any(|a| a.eq_ignore_ascii_case("--nosplash")) {
+            argv.push("--nosplash".to_owned());
+        }
     }
     argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
 
@@ -1390,9 +1424,14 @@ mod tests {
 
         let manifest =
             install_windows_app(&dirs, &inspected, "Ableton Live 12", recipe.engine, recipe.driver).expect("install");
-        assert_eq!(manifest.dll_overrides.get("wineasio64").map(String::as_str), Some("native"));
-        assert_eq!(manifest.dll_overrides.get("d3d11").map(String::as_str), Some("native,builtin"));
+        assert_eq!(manifest.dll_overrides.get("wineasio64").map(String::as_str), Some("builtin"));
+        assert_eq!(manifest.dll_overrides.get("d3d11").map(String::as_str), Some("builtin"));
+        assert_eq!(manifest.dll_overrides.get("dxgi").map(String::as_str), Some("builtin"));
         assert!(manifest.realtime_audio);
+        let env = build_windows_env(&manifest, &prefix_dir(&dirs, &manifest.app_id));
+        assert_eq!(env.get("NEUTRON_OWNED_SUBSURFACE").map(String::as_str), Some("0"));
+        assert_eq!(env.get("WINE_D3D_CONFIG").map(String::as_str), Some("renderer=vulkan"));
+        assert_eq!(env.get("WINE_LARGE_ADDRESS_AWARE").map(String::as_str), Some("0"));
     }
 
     #[test]

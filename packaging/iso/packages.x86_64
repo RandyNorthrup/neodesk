@@ -70,6 +70,8 @@ libimobiledevice
 ifuse
 android-udev
 android-tools
+openxr
+steam-devices
 bolt
 fwupd
 usb_modeswitch

@@ -24,7 +24,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'udftools' 'btrfs-progs' 'smartmontools' 'pacman-contrib' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
-         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools'
+         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'openxr'
          'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'dkms' 'usbutils' 'dfu-util'
          'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
@@ -110,6 +110,7 @@ package() {
 	install -Dm644 data/systemd/neodesk-onedrive.timer "$pkgdir/usr/lib/systemd/user/neodesk-onedrive.timer"
 	install -Dm644 data/systemd/neodesk-usbmux-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-usbmux-bridge.service"
 	install -Dm644 data/systemd/neodesk-ble-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-ble-bridge.service"
+	install -Dm644 data/systemd/neodesk-vr-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-vr-bridge.service"
 	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
 	install -Dm644 data/systemd/neodesk-update-check.timer "$pkgdir/usr/lib/systemd/user/neodesk-update-check.timer"
 	install -Dm755 data/os/pacman/neodesk-update-check "$pkgdir/usr/lib/neodesk/neodesk-update-check"
@@ -227,6 +228,7 @@ package() {
 	install -Dm644 data/os/sysctl/20-neodesk-quiet.conf "$pkgdir/usr/lib/sysctl.d/20-neodesk-quiet.conf"
 	install -Dm644 data/os/sysctl/99-neodesk-gaming.conf "$pkgdir/usr/lib/sysctl.d/99-neodesk-gaming.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
+	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"
 	install -Dm644 data/os/modprobe/neodesk-rtlsdr-blacklist.conf \
 		"$pkgdir/usr/lib/modprobe.d/neodesk-rtlsdr-blacklist.conf"

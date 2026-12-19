@@ -194,6 +194,8 @@ fn load_theme_css(dirs: &XdgDirs) {
 pub enum OpenMode {
     /// Open the full frosted-glass NeoDesk Games Hub (replaces external Lutris).
     Hub,
+    /// Open NeoDesk Games Hub directly on the VR & Spatial Link hardware/runtime pane (`--vr-hub`).
+    VrHub,
     /// Seamless 1-click native Windows / Console ROM execution (runs immediately with Slide-Down Option Menu!).
     NativeOpen(PathBuf),
     /// Open the interactive Installer / Advanced Options card explicitly (`--configure <FILE>`).
@@ -227,6 +229,7 @@ pub fn open_mode(app: &gtk::Application, dirs: XdgDirs, mode: OpenMode) {
     load_theme_css(&dirs);
     match mode {
         OpenMode::Hub => crate::hub::open_games_hub_window(app, &dirs),
+        OpenMode::VrHub => crate::hub::open_vr_hub_window(app, &dirs),
         OpenMode::Configure(path) => open_configure_window(app, dirs, &path),
         OpenMode::LaunchInstalled { app_id, extra_args } => {
             let pfx = neodesk_compat_core::prefix::prefix_dir(&dirs, &app_id);

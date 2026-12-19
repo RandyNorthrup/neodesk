@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -105,6 +105,17 @@ fn main() -> ExitCode {
                 }
             }
         }
+        ["--vr-bridge"] => neodesk_compat::vr::run_vr_bridge_loop(),
+        ["--vr-link"] => match neodesk_compat::vr::sync_usb_link_tunnels() {
+            Ok(n) => {
+                write_stdout(&format!("Synced PCVR USB Link ADB tunnels for {n} authorized headset(s)."));
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
         ["--install-browser-compat", src, root] => {
             match neodesk_compat::browser_compat::install_browser_compat(Path::new(src), Path::new(root)) {
                 Ok((ext_id, version)) => {
@@ -465,6 +476,55 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--vr-status" | "vr-status"] => {
+            let report = neodesk_compat::vr::detect_vr_environment(&dirs);
+            if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::vr::vr_report_to_json(&report)) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
+        ["--vr-install" | "vr-install", target] => {
+            let mut progress = |msg: &str| write_stdout(msg);
+            let res: Result<(), String> = match *target {
+                "wivrn" => neodesk_compat::vr::install_wivrn(&dirs, &mut progress),
+                "alvr" => neodesk_compat::vr::install_alvr(&dirs, &mut progress).map(|_| ()),
+                "riftlift" => neodesk_compat::vr::install_riftlift(&dirs, &mut progress).map(|_| ()),
+                "all" => neodesk_compat::vr::install_wivrn(&dirs, &mut progress)
+                    .and_then(|()| neodesk_compat::vr::install_alvr(&dirs, &mut progress).map(|_| ()))
+                    .and_then(|()| neodesk_compat::vr::install_riftlift(&dirs, &mut progress).map(|_| ())),
+                other => Err(format!("unknown VR component '{other}' (expected wivrn, alvr, riftlift, or all)")),
+            };
+            match res {
+                Ok(()) => return ExitCode::SUCCESS,
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--vr-runtime" | "vr-runtime", target] => {
+            let rt = match *target {
+                "wivrn" => neodesk_compat::vr::OpenXrTarget::WiVRn,
+                "steamvr" => neodesk_compat::vr::OpenXrTarget::SteamVr,
+                other => {
+                    write_stderr(&format!(
+                        "neodesk-compat: unknown OpenXR runtime '{other}' (expected wivrn or steamvr)"
+                    ));
+                    return ExitCode::FAILURE;
+                }
+            };
+            match neodesk_compat::vr::switch_openxr_runtime(&dirs, rt) {
+                Ok(path) => {
+                    write_stdout(&format!("Active OpenXR runtime set to {}", path.display()));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--vr-hub" | "vr-hub"] => window::OpenMode::VrHub,
         ["--configure" | "configure", file] => window::OpenMode::Configure(PathBuf::from(file)),
         [file] => window::OpenMode::NativeOpen(PathBuf::from(file)),
         _ => window::OpenMode::Hub,

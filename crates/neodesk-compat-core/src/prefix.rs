@@ -418,6 +418,7 @@ pub fn build_launch_env(manifest: &AppManifest, prefix_path: &Path, has_ntsync: 
 
 /// Build launch environment variables with explicit system Mono/Gecko availability flags.
 #[must_use]
+#[allow(clippy::too_many_lines)] // cohesive Wine/DXVK/VKD3D/Audio/LAA launch environment builder
 pub fn build_launch_env_with_system(
     manifest: &AppManifest,
     prefix_path: &Path,
@@ -454,13 +455,31 @@ pub fn build_launch_env_with_system(
     if uses_native_dotnet {
         overrides.entry("ole32".to_owned()).or_insert_with(|| "builtin".to_owned());
     }
-    // Whenever DXVK is enabled via runtime_verbs or explicit dxgi/d3d11 overrides, wire the full
-    // DXVK DLL set (`d3d9`, `d3d10core`, `d3d11`, `dxgi` = `native,builtin`) so WPF/Direct3D apps
-    // never silently fall back to WineD3D software rendering or mix Wine's builtin d3d10core with
-    // DXVK's dxgi.dll.
+    // Whenever Visual C++ 2015-2022 Runtime (`vcrun2022`) is provisioned, prefer the installed
+    // native Microsoft CRT/STL DLLs so Wine's builtin `msvcp140` never shadows native
+    // concurrency/condition-variable primitives (e.g. JUCE / Resolume Arena 7).
+    if manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("vcrun2022")) {
+        for dll in [
+            "concrt140",
+            "msvcp140",
+            "msvcp140_1",
+            "msvcp140_2",
+            "msvcp140_atomic_wait",
+            "vcruntime140",
+            "vcruntime140_1",
+        ] {
+            overrides.entry(dll.to_owned()).or_insert_with(|| "native,builtin".to_owned());
+        }
+    }
+    // Whenever DXVK is enabled via runtime_verbs or explicit native dxgi/d3d11 overrides, wire the
+    // full DXVK DLL set (`d3d9`, `d3d10core`, `d3d11`, `dxgi` = `native,builtin`) so WPF/Direct3D
+    // apps never silently fall back to WineD3D software rendering or mix Wine's builtin d3d10core
+    // with DXVK's dxgi.dll. Respect explicit `"builtin"` overrides (e.g. Ableton Live, which calls
+    // `dxgi.dll.DXGID3D10CreateDevice` not exported by DXVK).
+    let wants_native_dx = |dll: &str| overrides.get(dll).is_some_and(|mode| mode.contains("native"));
     let uses_dxvk = manifest.enable_dxvk
-        && (overrides.contains_key("dxgi")
-            || overrides.contains_key("d3d11")
+        && (wants_native_dx("dxgi")
+            || wants_native_dx("d3d11")
             || manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")));
     if uses_dxvk {
         overrides.entry("d3d9".to_owned()).or_insert_with(|| "native,builtin".to_owned());
@@ -471,6 +490,13 @@ pub fn build_launch_env_with_system(
     let override_spec: String =
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
     env.insert("WINEDLLOVERRIDES".to_owned(), override_spec);
+
+    // Respect PE `IMAGE_FILE_LARGE_ADDRESS_AWARE` on non-game desktop apps & installers (e.g.
+    // 32-bit Inno Setup 6.4+ / Delphi FastMM4) so TkG LAA builds never force 4 GiB top-down
+    // virtual allocations onto non-LAA 32-bit binaries.
+    if !manifest.is_game {
+        env.insert("WINE_LARGE_ADDRESS_AWARE".to_owned(), "0".to_owned());
+    }
 
     if has_ntsync && manifest.enable_ntsync {
         env.insert("WINE_NTSYNC".to_owned(), "1".to_owned());
