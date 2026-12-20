@@ -22,6 +22,7 @@ neodesk-pam = { path = "../neodesk-pam" }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Fullscreen frosted-glass GTK 4 login screen for `neodesk-greeter`, matching the classic NeoDesk SDDM theme layout
-//! with the clock, compact login card, Touch ID status banner, and power pills cleanly centered on screen.
+//! Fullscreen frosted-glass GTK 4 login screen for `neodesk-greeter`, matching `neodesk-lock` 1:1 with the same
+//! minimalist centered clock, glowing frosted-glass card, single-pill password/PIN input, top-right battery pill,
+//! slide-up on-screen keyboard, understated bottom power pills, and hardware-gated Touch ID / fingerprint detection.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -16,45 +17,44 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell as _};
+use neodesk_core::biometric::{
+    BiometricKind, BiometricStatus, T2_SEP_LOCKED_MESSAGE, TOUCHID_STATUS_PATH, classify_biometric_kind,
+    greeter_biometric_prompt, greeter_empty_password_error, greeter_placeholder, read_dmi_vendor,
+    read_touchid_status_locked,
+};
 use neodesk_core::compositor::{PrimaryCandidate, choose_primary_monitor};
 use neodesk_core::theme::model::{self as theme_model, Theme};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::protocol::GreetdClient;
 use crate::sessions::{GreeterConfig, SessionEntry, UserAccount, discover_system_sessions, discover_system_users};
 
 const CLOCK_POLL_MS: u64 = 1000;
+const BATTERY_POLL_TICKS: u32 = 30;
 const TOUCHID_POLL_MS: u64 = 3000;
 const RESULT_POLL_MS: u64 = 40;
-const CARD_WIDTH: i32 = 286;
-const TOUCHID_STATUS_PATH: &str = "/run/touchid-status";
+const CARD_WIDTH: i32 = 272;
+const INPUT_RADIUS: i64 = 12;
+const CAPSLOCK_COLOR: &str = "#e8c27f";
+const FAIL_COLOR: &str = "#e8737c";
 
+const FPRINT_BUS: &str = "net.reactivated.Fprint";
+const FPRINT_MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
+const FPRINT_MANAGER: &str = "net.reactivated.Fprint.Manager";
+const FPRINT_DEVICE: &str = "net.reactivated.Fprint.Device";
+const DBUS_PROPS: &str = "org.freedesktop.DBus.Properties";
+
+/// Frosted-glass stylesheet synchronized 1:1 with `neodesk-lock`.
 const GREETER_CSS_TEMPLATE: &str = r#"
 window.greeter-app { background-color: @BG@; color: @HI@; }
 window.greeter-app *, window.greeter-app *:focus, window.greeter-app *:focus-visible, window.greeter-app *:focus-within {
     outline: none; outline-width: 0; -gtk-icon-shadow: none;
 }
-.greeter-scrim { background: radial-gradient(circle at 50% 48%, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.44) 100%); }
-.greeter-topbar {
-    min-height: 38px; padding: 0 12px;
-    background: linear-gradient(90deg, @ACCENT@ 0%, @LIGHT@ 50%, @ACCENT@ 100%);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
-}
-.greeter-topbar-label { color: @DEEP@; font-size: 13px; font-weight: 600; }
-.greeter-session-drop button {
-    min-height: 26px; padding: 2px 10px; border-radius: 6px;
-    background: @DEEP@; color: @HI@; border: 1px solid rgba(@LIGHT_RGB@, 0.28);
-    font-size: 12.5px; font-weight: 500; box-shadow: none;
-}
-.greeter-session-drop button:hover { background: @BASE@; border-color: @LIGHT@; }
-.greeter-session-drop popover contents {
-    background: rgba(@BG_RGB@, 0.96); color: @HI@; border: 1px solid @ACCENT@; border-radius: 8px; padding: 4px;
-}
-.greeter-session-drop popover listview row { padding: 5px 10px; border-radius: 5px; color: @HI@; }
-.greeter-session-drop popover listview row:hover,
-.greeter-session-drop popover listview row:selected { background: rgba(@ACCENT_RGB@, 0.28); color: @HI@; }
+.greeter-builtin-backdrop { background-color: #000000; }
+.greeter-scrim { background: radial-gradient(circle at 50% 48%, rgba(0, 0, 0, 0.14) 0%, rgba(0, 0, 0, 0.48) 100%); }
 .greeter-clock {
-    font-size: 68px; font-weight: 700; color: @LIGHT@; letter-spacing: -0.5px;
-    font-feature-settings: "tnum"; text-shadow: 0 3px 18px rgba(0, 0, 0, 0.55);
+    font-size: 68px; font-weight: 700; letter-spacing: -0.5px; font-feature-settings: "tnum";
+    color: @LIGHT@; text-shadow: 0 3px 18px rgba(0, 0, 0, 0.55);
 }
 .greeter-date {
     font-size: 18px; font-weight: 500; color: rgba(@LIGHT_RGB@, 0.88); margin-bottom: 22px;
@@ -65,47 +65,70 @@ window.greeter-app *, window.greeter-app *:focus, window.greeter-app *:focus-vis
     box-shadow: 0 0 0 2px rgba(@ACCENT_RGB@, 0.24), 0 0 14px rgba(@ACCENT_RGB@, 0.30),
                 0 0 30px rgba(@ACCENT_RGB@, 0.16), 0 14px 36px rgba(0, 0, 0, 0.52);
 }
-.greeter-host { font-size: 17px; font-weight: 700; color: @LIGHT@; margin-bottom: 2px; }
-.greeter-builtin-backdrop { background-color: #000000; }
-entry.greeter-entry, passwordentry.greeter-entry {
-    min-height: 32px; padding: 0 10px; border-radius: 8px;
+button.greeter-user-chip {
+    background: transparent; border: none; box-shadow: none; padding: 0 6px 2px 6px; min-height: 0;
+    color: @LIGHT@; font-size: 13px; font-weight: 600; letter-spacing: 0.2px;
+}
+button.greeter-user-chip:hover { color: @HI@; }
+entry.greeter-input {
+    min-width: 244px; min-height: 36px; padding: 0 12px; border-radius: @RADIUS@px;
     background-color: @BASE@; background-image: none; color: @HI@; caret-color: @LIGHT@;
-    font-size: 12.5px; border: 1px solid rgba(@ACCENT_RGB@, 0.48); box-shadow: none;
-    transition: border-color 120ms ease;
+    font-size: 13.5px; font-weight: 500; border: 1.5px solid @ACCENT@; box-shadow: none;
+    transition: border-color 140ms ease;
 }
-entry.greeter-entry:hover, passwordentry.greeter-entry:hover { border-color: rgba(@LIGHT_RGB@, 0.72); }
-entry.greeter-entry:focus-within, passwordentry.greeter-entry:focus-within {
-    border-color: @ACCENT@; box-shadow: inset 0 0 0 1px rgba(@ACCENT_RGB@, 0.35);
+entry.greeter-input text { background: transparent; color: @HI@; caret-color: @LIGHT@; }
+entry.greeter-input text selection { background-color: rgba(@ACCENT_RGB@, 0.36); color: @HI@; }
+entry.greeter-input text placeholder { color: rgba(@LIGHT_RGB@, 0.56); }
+entry.greeter-input image { color: rgba(@LIGHT_RGB@, 0.72); background: transparent; border: none; box-shadow: none; }
+entry.greeter-input image:hover { color: @HI@; }
+entry.greeter-input.checking { border-color: @LIGHT@; }
+entry.greeter-input.capslock { border-color: @CAPSLOCK@; }
+entry.greeter-input.failed { border-color: @FAIL@; }
+.greeter-status { font-size: 12.5px; font-weight: 500; color: @LIGHT@; margin-top: 2px; }
+.greeter-status.failed { color: @FAIL@; }
+.greeter-status.capslock { color: @CAPSLOCK@; }
+.greeter-pill {
+    background: rgba(@BG_RGB@, 0.84); border: 1px solid rgba(@ACCENT_RGB@, 0.45);
+    border-radius: 999px; padding: 6px 14px; color: @LIGHT@; font-size: 12px; font-weight: 600;
 }
-entry.greeter-entry text, passwordentry.greeter-entry text { background: transparent; color: @HI@; caret-color: @LIGHT@; }
-entry.greeter-entry text selection, passwordentry.greeter-entry text selection { background-color: rgba(@ACCENT_RGB@, 0.36); color: @HI@; }
-entry.greeter-entry text placeholder, passwordentry.greeter-entry text placeholder { color: rgba(@LIGHT_RGB@, 0.52); }
-passwordentry.greeter-entry image { color: rgba(@LIGHT_RGB@, 0.65); background: transparent; border: none; box-shadow: none; }
-passwordentry.greeter-entry image:hover { color: @LIGHT@; }
-button.greeter-submit {
-    min-height: 32px; padding: 0 12px; border-radius: 7px; border: none;
-    background-image: linear-gradient(90deg, @ACCENT@ 0%, @LIGHT@ 50%, @ACCENT@ 100%);
-    background-color: @ACCENT@; color: @DEEP@; font-weight: 700; font-size: 12.5px; box-shadow: none;
+.greeter-session-drop button {
+    min-height: 28px; padding: 4px 12px; border-radius: 999px;
+    background: rgba(@BG_RGB@, 0.84); color: @LIGHT@; border: 1px solid rgba(@ACCENT_RGB@, 0.45);
+    font-size: 12px; font-weight: 600; box-shadow: none;
 }
-button.greeter-submit:hover { filter: brightness(1.06); }
-button.greeter-submit:active { filter: brightness(0.95); }
-button.greeter-submit:disabled { opacity: 0.48; }
-.greeter-status { font-size: 12px; color: @LIGHT@; margin-top: 2px; }
-.greeter-status.error { color: #f59ba3; font-weight: 600; }
-.greeter-caps { font-size: 11px; font-weight: 600; color: #e8c27f; }
+.greeter-session-drop button:hover { background: rgba(@ACCENT_RGB@, 0.28); color: @HI@; border-color: @ACCENT@; }
+.greeter-session-drop popover contents {
+    background: rgba(@BG_RGB@, 0.96); color: @HI@; border: 1px solid @ACCENT@; border-radius: 10px; padding: 4px;
+}
+.greeter-session-drop popover listview row { padding: 5px 10px; border-radius: 6px; color: @HI@; }
+.greeter-session-drop popover listview row:hover,
+.greeter-session-drop popover listview row:selected { background: rgba(@ACCENT_RGB@, 0.28); color: @HI@; }
+button.greeter-osk-toggle {
+    background: rgba(@BG_RGB@, 0.86); border: 1px solid rgba(@ACCENT_RGB@, 0.50);
+    border-radius: 999px; color: @LIGHT@; padding: 6px 12px; font-size: 12px; box-shadow: none;
+}
+button.greeter-osk-toggle:hover { background: rgba(@ACCENT_RGB@, 0.30); }
+.greeter-keypad {
+    background: rgba(@BG_RGB@, 0.94); border: 1.5px solid rgba(@ACCENT_RGB@, 0.45);
+    border-radius: 16px; padding: 10px 12px;
+}
+button.greeter-key {
+    background: rgba(255, 255, 255, 0.08); color: @HI@; border: 1px solid rgba(@ACCENT_RGB@, 0.25);
+    border-radius: 8px; min-width: 34px; min-height: 34px; padding: 0 8px; font-weight: 600; box-shadow: none;
+}
+button.greeter-key:hover { background: rgba(@ACCENT_RGB@, 0.32); }
 .greeter-touchid-banner {
     background: rgba(@BG_RGB@, 0.94); border: 1px solid @ACCENT@; border-radius: 14px;
     padding: 10px 14px; margin-top: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 }
 .greeter-touchid-text { color: @LIGHT@; font-size: 12.5px; }
-.greeter-power-bar { margin-top: 20px; }
 button.greeter-power-btn {
-    min-width: 104px; min-height: 32px; padding: 0 14px; border-radius: 16px;
-    background-color: rgba(@BG_RGB@, 0.90); background-image: none; color: @LIGHT@;
-    border: 1px solid @ACCENT@; font-size: 12.5px; font-weight: 500; box-shadow: none;
-    transition: background-color 120ms ease, color 120ms ease;
+    min-width: 88px; min-height: 30px; padding: 4px 14px; border-radius: 999px;
+    background-color: rgba(@BG_RGB@, 0.84); background-image: none; color: @LIGHT@;
+    border: 1px solid rgba(@ACCENT_RGB@, 0.45); font-size: 12px; font-weight: 600; box-shadow: none;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-button.greeter-power-btn:hover { background-color: @ACCENT@; color: @DEEP@; }
+button.greeter-power-btn:hover { background-color: rgba(@ACCENT_RGB@, 0.30); color: @HI@; border-color: @ACCENT@; }
 "#;
 
 /// Build theme-matched CSS for the greeter from the active NeoDesk [`Theme`].
@@ -117,10 +140,12 @@ pub fn build_css(theme: &Theme) -> String {
         .replace("@LIGHT@", &theme.light.hex())
         .replace("@LIGHT_RGB@", &theme.light.triplet())
         .replace("@HI@", &theme.hi.hex())
-        .replace("@DEEP@", &theme.deep.hex())
         .replace("@BASE@", &theme.base.hex())
         .replace("@BG@", &theme.bg.hex())
         .replace("@BG_RGB@", &theme.bg.triplet())
+        .replace("@RADIUS@", &INPUT_RADIUS.to_string())
+        .replace("@CAPSLOCK@", CAPSLOCK_COLOR)
+        .replace("@FAIL@", FAIL_COLOR)
 }
 
 /// Install the active NeoDesk theme CSS on `display` and disable GTK's automatic entry text selection on focus.
@@ -138,12 +163,74 @@ fn fallback_theme() -> Theme {
     theme_model::builtin("slate").unwrap_or_else(|_| unreachable!("slate is embedded at compile time"))
 }
 
-fn read_hostname() -> String {
-    fs::read_to_string("/etc/hostname").map_or_default(|s| s.trim().to_owned())
+/// Read compact battery percentage & charging state directly from `power_supply` sysfs (matching `neodesk-lock`).
+#[must_use]
+pub fn read_battery_pill(power_supply: &Path) -> Option<String> {
+    let entries = fs::read_dir(power_supply).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let kind = fs::read_to_string(p.join("type")).unwrap_or_default();
+        if kind.trim() != "Battery" {
+            continue;
+        }
+        let cap = fs::read_to_string(p.join("capacity")).ok()?;
+        let pct = cap.trim().parse::<u8>().ok()?;
+        let status = fs::read_to_string(p.join("status")).unwrap_or_default();
+        let bolt = if status.trim() == "Charging" { "\u{26a1} " } else { "" };
+        return Some(format!("{bolt}{pct}%"));
+    }
+    None
 }
 
-fn touchid_is_locked() -> bool {
-    fs::read_to_string(TOUCHID_STATUS_PATH).is_ok_and(|s| s.trim() == "locked")
+async fn connect_system_bus() -> zbus::Result<zbus::Connection> {
+    use std::os::unix::net::UnixStream;
+    use zbus::address::transport::{Transport, UnixSocket};
+
+    let address = zbus::Address::system()?;
+    if let Transport::Unix(unix) = address.transport()
+        && let UnixSocket::File(path) = unix.path()
+    {
+        let stream = UnixStream::connect(path).map_err(|err| zbus::Error::InputOutput(std::sync::Arc::new(err)))?;
+        return zbus::connection::Builder::async_io_unix_stream(stream).build().await;
+    }
+    zbus::connection::Builder::address(address)?.build().await
+}
+
+/// Probe `fprintd` over System D-Bus without WirePlumber so Touch ID / fingerprint hints are shown strictly when a
+/// real sensor exists on the machine and `username` has enrolled fingers.
+async fn probe_user_biometric(username: &str) -> BiometricStatus {
+    let Ok(bus) = connect_system_bus().await else {
+        return BiometricStatus::none();
+    };
+    let Ok(dev_msg) =
+        bus.call_method(Some(FPRINT_BUS), FPRINT_MANAGER_PATH, Some(FPRINT_MANAGER), "GetDefaultDevice", &()).await
+    else {
+        return BiometricStatus::none();
+    };
+    let Ok((device_path,)) = dev_msg.body().deserialize::<(OwnedObjectPath,)>() else {
+        return BiometricStatus::none();
+    };
+    let device = device_path.to_string();
+    let name = bus
+        .call_method(Some(FPRINT_BUS), device.as_str(), Some(DBUS_PROPS), "Get", &(FPRINT_DEVICE, "name"))
+        .await
+        .ok()
+        .and_then(|m| m.body().deserialize::<(OwnedValue,)>().ok())
+        .and_then(|(v,)| String::try_from(v).ok())
+        .unwrap_or_default();
+    let t2_path = Path::new(TOUCHID_STATUS_PATH);
+    let kind = classify_biometric_kind(&name, &read_dmi_vendor(), t2_path.exists());
+    let enrolled = if username.trim().is_empty() {
+        false
+    } else {
+        bus.call_method(Some(FPRINT_BUS), device.as_str(), Some(FPRINT_DEVICE), "ListEnrolledFingers", &(username,))
+            .await
+            .ok()
+            .and_then(|m| m.body().deserialize::<(Vec<String>,)>().ok())
+            .is_some_and(|(fingers,)| !fingers.is_empty())
+    };
+    let t2_sep_locked = matches!(kind, BiometricKind::TouchId) && read_touchid_status_locked(t2_path);
+    BiometricStatus { device_present: true, kind, enrolled, t2_sep_locked }
 }
 
 /// Top-level fullscreen NeoDesk Greeter window controller.
@@ -156,14 +243,19 @@ pub struct GreeterWindow {
     socket: Option<PathBuf>,
     sessions: Vec<SessionEntry>,
     busy: Cell<bool>,
-    touchid_locked: Cell<bool>,
+    caps_lock: Cell<bool>,
+    failed: Cell<bool>,
+    biometric: Cell<BiometricStatus>,
+    probe_gen: Cell<u64>,
+    clock_ticks: Cell<u32>,
 
+    user_chip: gtk::Button,
     user_entry: gtk::Entry,
     session_drop: gtk::DropDown,
-    password_entry: gtk::PasswordEntry,
-    submit_btn: gtk::Button,
+    password_entry: gtk::Entry,
     status_lbl: gtk::Label,
     touchid_banner: gtk::Box,
+    battery_label: Option<gtk::Label>,
 }
 
 fn monitor_candidates(display: &gdk::Display, preferred: &str) -> (Vec<gdk::Monitor>, Option<gdk::Monitor>) {
@@ -236,13 +328,121 @@ fn build_secondary_backdrop_window(
     win
 }
 
+fn build_touch_keypad(user_entry: &gtk::Entry, password_entry: &gtk::Entry) -> gtk::Revealer {
+    let rows: [&[&str]; 4] = [
+        &["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        &["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        &["a", "s", "d", "f", "g", "h", "j", "k", "l", "\u{232b}"],
+        &["z", "x", "c", "v", "b", "n", "m", "Space", "\u{21b5}"],
+    ];
+    let outer = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk::Align::Center)
+        .css_classes(["greeter-keypad"])
+        .build();
+    for row in rows {
+        let rbox =
+            gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(5).halign(gtk::Align::Center).build();
+        for &label in row {
+            let btn = gtk::Button::builder().label(label).css_classes(["greeter-key"]).focusable(false).build();
+            let u = user_entry.clone();
+            let p = password_entry.clone();
+            btn.connect_clicked(move |_| {
+                let target = if WidgetExt::is_visible(&u) && u.has_focus() { &u } else { &p };
+                match label {
+                    "\u{232b}" => {
+                        let mut text = target.text().to_string();
+                        text.pop();
+                        target.set_text(&text);
+                        target.set_position(-1);
+                    }
+                    "\u{21b5}" => {
+                        target.emit_activate();
+                    }
+                    "Space" => {
+                        let mut text = target.text().to_string();
+                        text.push(' ');
+                        target.set_text(&text);
+                        target.set_position(-1);
+                    }
+                    ch => {
+                        let mut text = target.text().to_string();
+                        text.push_str(ch);
+                        target.set_text(&text);
+                        target.set_position(-1);
+                    }
+                }
+            });
+            rbox.append(&btn);
+        }
+        outer.append(&rbox);
+    }
+    gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideUp)
+        .reveal_child(false)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::End)
+        .margin_bottom(64)
+        .child(&outer)
+        .build()
+}
+
+fn attach_greeter_accessories(
+    overlay: &gtk::Overlay,
+    cfg: &GreeterConfig,
+    sessions: &[SessionEntry],
+    user_entry: &gtk::Entry,
+    password_entry: &gtk::Entry,
+) -> (gtk::DropDown, Option<gtk::Label>) {
+    let session_drop = build_session_pill(cfg, sessions);
+    if sessions.len() > 1 {
+        overlay.add_overlay(&session_drop);
+    }
+
+    let battery_label = read_battery_pill(Path::new("/sys/class/power_supply")).map(|bat_text| {
+        let pill = gtk::Label::builder()
+            .label(&bat_text)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Start)
+            .margin_top(20)
+            .margin_end(24)
+            .css_classes(["greeter-pill"])
+            .can_focus(false)
+            .build();
+        overlay.add_overlay(&pill);
+        pill
+    });
+
+    overlay.add_overlay(&build_power_bar());
+
+    let keypad_rev = build_touch_keypad(user_entry, password_entry);
+    overlay.add_overlay(&keypad_rev);
+    let osk_btn = gtk::Button::builder()
+        .icon_name("input-keyboard-symbolic")
+        .tooltip_text("On-Screen Keyboard")
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .margin_end(24)
+        .margin_bottom(20)
+        .focusable(false)
+        .css_classes(["greeter-osk-toggle"])
+        .build();
+    osk_btn.update_property(&[gtk::accessible::Property::Label("Toggle Login Screen Keyboard")]);
+    let rev_clone = keypad_rev.clone();
+    osk_btn.connect_clicked(move |_| {
+        rev_clone.set_reveal_child(!rev_clone.reveals_child());
+    });
+    overlay.add_overlay(&osk_btn);
+    (session_drop, battery_label)
+}
+
 impl GreeterWindow {
     /// Build and present the fullscreen login window on the primary display, plus clean wallpaper backdrops on
     /// every secondary monitor when the compositor supports `wlr-layer-shell`.
     pub fn open(app: &gtk::Application, cfg: &GreeterConfig, socket: Option<PathBuf>) {
         let users = discover_system_users();
         let sessions = discover_system_sessions();
-        let locked = touchid_is_locked();
         let use_layer_shell = gtk4_layer_shell::is_supported();
         let primary = gdk::Display::default().and_then(|d| monitor_candidates(&d, &cfg.primary_monitor).1);
 
@@ -267,35 +467,27 @@ impl GreeterWindow {
         scrim.add_css_class("greeter-scrim");
         scrim.set_hexpand(true);
         scrim.set_vexpand(true);
-
-        let (topbar, session_drop) = build_topbar(cfg, &sessions);
-        scrim.append(&topbar);
+        overlay.add_overlay(&scrim);
 
         let center = gtk::Box::new(gtk::Orientation::Vertical, 0);
         center.set_halign(gtk::Align::Center);
         center.set_valign(gtk::Align::Center);
-        center.set_vexpand(true);
+        center.set_spacing(4);
 
         let clock_lbl = gtk::Label::builder().css_classes(["greeter-clock"]).can_focus(false).build();
         let date_lbl = gtk::Label::builder().css_classes(["greeter-date"]).can_focus(false).build();
         update_clock(&clock_lbl, &date_lbl, cfg.clock_24h);
-        let (c_lbl, d_lbl, use_24h) = (clock_lbl.clone(), date_lbl.clone(), cfg.clock_24h);
-        glib::timeout_add_local(Duration::from_millis(CLOCK_POLL_MS), move || {
-            update_clock(&c_lbl, &d_lbl, use_24h);
-            glib::ControlFlow::Continue
-        });
 
-        let card = build_login_card(cfg, &users, locked);
-        let touchid_banner = build_touchid_banner(locked);
-
+        let card = build_login_card(cfg, &users);
+        let touchid_banner = build_touchid_banner(false);
         center.append(&clock_lbl);
         center.append(&date_lbl);
         center.append(&card.container);
         center.append(&touchid_banner);
-        center.append(&build_power_bar());
+        overlay.add_overlay(&center);
 
-        scrim.append(&center);
-        overlay.add_overlay(&scrim);
+        let (session_drop, battery_label) =
+            attach_greeter_accessories(&overlay, cfg, &sessions, &card.user_entry, &card.password_entry);
         window.set_child(Some(&overlay));
 
         let state = Rc::new(Self {
@@ -307,17 +499,24 @@ impl GreeterWindow {
             socket,
             sessions,
             busy: Cell::new(false),
-            touchid_locked: Cell::new(locked),
+            caps_lock: Cell::new(false),
+            failed: Cell::new(false),
+            biometric: Cell::new(BiometricStatus::none()),
+            probe_gen: Cell::new(0),
+            clock_ticks: Cell::new(0),
+            user_chip: card.user_chip,
             user_entry: card.user_entry,
             session_drop,
             password_entry: card.password_entry,
-            submit_btn: card.submit_btn,
             status_lbl: card.status_lbl,
             touchid_banner,
+            battery_label,
         });
-        state.wire_signals(&card.caps_lbl);
-        state.refresh_pin_placeholder();
-        state.poll_touchid();
+
+        state.start_timers(clock_lbl, date_lbl, cfg.clock_24h);
+        state.wire_signals();
+        state.refresh_input_state();
+        state.spawn_biometric_probe();
         state.window.present();
         if use_layer_shell {
             state.sync_monitors();
@@ -331,7 +530,6 @@ impl GreeterWindow {
             }
         }
 
-        // Focus username only when blank (e.g. hide_users = true); otherwise focus password immediately.
         if state.user_entry.text().trim().is_empty() {
             state.user_entry.grab_focus();
         } else {
@@ -339,6 +537,24 @@ impl GreeterWindow {
             state.user_entry.set_position(-1);
             state.password_entry.grab_focus();
         }
+    }
+
+    fn start_timers(self: &Rc<Self>, clock_lbl: gtk::Label, date_lbl: gtk::Label, use_24h: bool) {
+        let weak_clock = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(CLOCK_POLL_MS), move || {
+            let Some(ctrl) = weak_clock.upgrade() else { return glib::ControlFlow::Break };
+            update_clock(&clock_lbl, &date_lbl, use_24h);
+            let ticks = ctrl.clock_ticks.get().wrapping_add(1);
+            ctrl.clock_ticks.set(ticks);
+            if ticks.is_multiple_of(BATTERY_POLL_TICKS)
+                && let (Some(label), Some(text)) =
+                    (&ctrl.battery_label, read_battery_pill(Path::new("/sys/class/power_supply")))
+            {
+                label.set_text(&text);
+            }
+            glib::ControlFlow::Continue
+        });
+        self.poll_touchid_lockout();
     }
 
     /// Re-pin the primary login window and rebuild clean wallpaper-only backdrops for all secondary monitors.
@@ -374,21 +590,49 @@ impl GreeterWindow {
         self.app.quit();
     }
 
-    fn wire_signals(self: &Rc<Self>, caps_lbl: &gtk::Label) {
-        let pw = self.password_entry.clone();
+    fn wire_signals(self: &Rc<Self>) {
+        let s_chip = Rc::clone(self);
+        self.user_chip.connect_clicked(move |_| {
+            let show_entry = !WidgetExt::is_visible(&s_chip.user_entry);
+            s_chip.user_entry.set_visible(show_entry);
+            if show_entry {
+                s_chip.user_entry.grab_focus();
+                s_chip.user_entry.set_position(-1);
+            } else {
+                s_chip.password_entry.grab_focus();
+            }
+        });
+
+        let s_user_act = Rc::clone(self);
         self.user_entry.connect_activate(move |_| {
-            pw.grab_focus();
+            let u = s_user_act.selected_username();
+            if !u.is_empty() {
+                s_user_act.user_chip.set_label(&u);
+                s_user_act.user_chip.set_visible(true);
+                s_user_act.user_entry.set_visible(false);
+            }
+            s_user_act.password_entry.grab_focus();
         });
 
         let s_user = Rc::clone(self);
         self.user_entry.connect_changed(move |_| {
-            s_user.refresh_pin_placeholder();
+            let u = s_user.selected_username();
+            if !u.is_empty() {
+                s_user.user_chip.set_label(&u);
+            }
+            s_user.biometric.set(BiometricStatus::none());
+            s_user.refresh_input_state();
+            s_user.spawn_biometric_probe();
         });
 
         let s_pw = Rc::clone(self);
         self.password_entry.connect_changed(move |entry| {
             if s_pw.busy.get() {
                 return;
+            }
+            if s_pw.failed.replace(false) {
+                s_pw.set_status("", false);
+                s_pw.refresh_ring_classes();
             }
             let text = entry.text().to_string();
             let username = s_pw.selected_username();
@@ -398,21 +642,42 @@ impl GreeterWindow {
             }
         });
 
-        let s_submit = Rc::clone(self);
-        self.submit_btn.connect_clicked(move |_| s_submit.begin_login());
+        let s_icon = Rc::clone(self);
+        self.password_entry.connect_icon_press(move |_, pos| {
+            if pos == gtk::EntryIconPosition::Secondary {
+                s_icon.begin_login();
+            }
+        });
 
         let s_activate = Rc::clone(self);
         self.password_entry.connect_activate(move |_| s_activate.begin_login());
 
+        if let Some(display) = gdk::Display::default()
+            && let Some(seat) = display.default_seat()
+            && let Some(keyboard) = seat.keyboard()
+        {
+            self.caps_lock.set(keyboard.is_caps_locked());
+            let weak_caps = Rc::downgrade(self);
+            keyboard.connect_caps_lock_state_notify(move |kb| {
+                if let Some(ctrl) = weak_caps.upgrade() {
+                    ctrl.caps_lock.set(kb.is_caps_locked());
+                    ctrl.refresh_ring_classes();
+                }
+            });
+        }
+
         let keys = gtk::EventControllerKey::new();
         let s_key = Rc::clone(self);
-        let caps = caps_lbl.clone();
         keys.connect_key_pressed(move |_, key, _, mods| {
             let locked = mods.contains(gdk::ModifierType::LOCK_MASK);
-            caps.set_visible(locked);
+            if s_key.caps_lock.replace(locked) != locked {
+                s_key.refresh_ring_classes();
+            }
             if key == gdk::Key::Escape {
                 s_key.password_entry.set_text("");
+                s_key.failed.set(false);
                 s_key.set_status("", false);
+                s_key.refresh_ring_classes();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -420,24 +685,73 @@ impl GreeterWindow {
         self.window.add_controller(keys);
     }
 
-    fn poll_touchid(self: &Rc<Self>) {
+    fn spawn_biometric_probe(self: &Rc<Self>) {
+        let generation = self.probe_gen.get().wrapping_add(1);
+        self.probe_gen.set(generation);
+        let username = self.selected_username();
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let status = probe_user_biometric(&username).await;
+            if let Some(ctrl) = weak.upgrade()
+                && ctrl.probe_gen.get() == generation
+            {
+                ctrl.biometric.set(status);
+                ctrl.refresh_input_state();
+            }
+        });
+    }
+
+    fn poll_touchid_lockout(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_millis(TOUCHID_POLL_MS), move || {
-            let Some(state) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let locked = touchid_is_locked();
-            if state.touchid_locked.replace(locked) != locked {
-                state.touchid_banner.set_visible(locked);
-                state.refresh_pin_placeholder();
+            let Some(ctrl) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let mut status = ctrl.biometric.get();
+            if status.device_present && matches!(status.kind, BiometricKind::TouchId) {
+                let locked = read_touchid_status_locked(Path::new(TOUCHID_STATUS_PATH));
+                if status.t2_sep_locked != locked {
+                    status.t2_sep_locked = locked;
+                    ctrl.biometric.set(status);
+                    ctrl.refresh_input_state();
+                }
             }
             glib::ControlFlow::Continue
         });
     }
 
-    fn refresh_pin_placeholder(&self) {
+    fn user_has_pin(&self) -> bool {
         let username = self.selected_username();
-        let has_pin = neodesk_pam::pin::read_system_pin_meta(&username).is_some_and(|m| m.enabled);
-        self.password_entry
-            .set_placeholder_text(Some(password_placeholder_with_pin(self.touchid_locked.get(), has_pin)));
+        neodesk_pam::pin::read_system_pin_meta(&username).is_some_and(|m| m.enabled)
+    }
+
+    fn refresh_input_state(&self) {
+        let status = self.biometric.get();
+        let has_pin = self.user_has_pin();
+        self.password_entry.set_placeholder_text(Some(greeter_placeholder(status, has_pin, self.busy.get())));
+        self.touchid_banner.set_visible(status.show_t2_lockout());
+        self.refresh_ring_classes();
+    }
+
+    fn refresh_ring_classes(&self) {
+        for cls in ["checking", "capslock", "failed"] {
+            self.password_entry.remove_css_class(cls);
+            self.status_lbl.remove_css_class(cls);
+        }
+        if self.busy.get() {
+            self.password_entry.add_css_class("checking");
+        } else if self.failed.get() {
+            self.password_entry.add_css_class("failed");
+            self.status_lbl.add_css_class("failed");
+        } else if self.caps_lock.get() {
+            self.password_entry.add_css_class("capslock");
+            self.status_lbl.add_css_class("capslock");
+            if self.status_lbl.label().is_empty() {
+                self.status_lbl.set_label("Caps Lock is on");
+                self.status_lbl.set_visible(true);
+            }
+        } else if self.status_lbl.label() == "Caps Lock is on" {
+            self.status_lbl.set_label("");
+            self.status_lbl.set_visible(false);
+        }
     }
 
     fn selected_username(&self) -> String {
@@ -454,21 +768,19 @@ impl GreeterWindow {
     }
 
     fn set_status(&self, text: &str, is_error: bool) {
+        self.failed.set(is_error);
         self.status_lbl.set_label(text);
         self.status_lbl.set_visible(!text.is_empty());
-        if is_error {
-            self.status_lbl.add_css_class("error");
-        } else {
-            self.status_lbl.remove_css_class("error");
-        }
+        self.refresh_ring_classes();
     }
 
     fn set_busy(&self, busy: bool) {
         self.busy.set(busy);
         self.user_entry.set_sensitive(!busy);
+        self.user_chip.set_sensitive(!busy);
         self.password_entry.set_sensitive(!busy);
-        self.submit_btn.set_sensitive(!busy);
         self.session_drop.set_sensitive(!busy);
+        self.refresh_input_state();
     }
 
     fn begin_login(self: &Rc<Self>) {
@@ -477,13 +789,15 @@ impl GreeterWindow {
         }
         let username = self.selected_username();
         if username.is_empty() {
+            self.user_entry.set_visible(true);
             self.set_status("Enter a username", true);
             self.user_entry.grab_focus();
             return;
         }
         let password = self.password_entry.text().to_string();
-        if password.is_empty() && self.touchid_locked.get() {
-            self.set_status("Touch ID is locked. Enter your password.", true);
+        let bio = self.biometric.get();
+        if password.is_empty() && !bio.can_authenticate() {
+            self.set_status(greeter_empty_password_error(bio, self.user_has_pin()), true);
             self.password_entry.grab_focus();
             return;
         }
@@ -501,7 +815,7 @@ impl GreeterWindow {
         ];
 
         self.set_busy(true);
-        self.set_status(if password.is_empty() { "Touch the Touch ID sensor…" } else { "Logging in…" }, false);
+        self.set_status(if password.is_empty() { greeter_biometric_prompt(bio.kind) } else { "Checking…" }, false);
 
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
         thread::spawn(move || {
@@ -533,19 +847,6 @@ impl GreeterWindow {
     }
 }
 
-fn password_placeholder(touchid_locked: bool) -> &'static str {
-    password_placeholder_with_pin(touchid_locked, false)
-}
-
-fn password_placeholder_with_pin(touchid_locked: bool, has_pin: bool) -> &'static str {
-    match (touchid_locked, has_pin) {
-        (true, true) => "PIN or password (Touch ID locked)",
-        (true, false) => "Password (Touch ID locked)",
-        (false, true) => "PIN, password, or Enter for Touch ID",
-        (false, false) => "Password, or Enter for Touch ID",
-    }
-}
-
 fn build_backdrop(wallpaper: &str) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
     let path = Path::new(wallpaper);
@@ -571,92 +872,88 @@ fn build_backdrop(wallpaper: &str) -> gtk::Overlay {
     overlay
 }
 
-fn build_topbar(cfg: &GreeterConfig, sessions: &[SessionEntry]) -> (gtk::Box, gtk::DropDown) {
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    bar.add_css_class("greeter-topbar");
-    bar.set_hexpand(true);
-    bar.set_valign(gtk::Align::Start);
-
-    let lbl = gtk::Label::builder().label("Session").css_classes(["greeter-topbar-label"]).can_focus(false).build();
+fn build_session_pill(cfg: &GreeterConfig, sessions: &[SessionEntry]) -> gtk::DropDown {
     let session_names: Vec<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
     let session_drop = gtk::DropDown::new(Some(gtk::StringList::new(&session_names)), gtk::Expression::NONE);
     session_drop.add_css_class("greeter-session-drop");
-    session_drop.set_valign(gtk::Align::Center);
+    session_drop.set_halign(gtk::Align::Start);
+    session_drop.set_valign(gtk::Align::Start);
+    session_drop.set_margin_top(20);
+    session_drop.set_margin_start(24);
     session_drop.set_can_focus(false);
     if let Some(pos) = sessions.iter().position(|s| s.name.eq_ignore_ascii_case(&cfg.default_session)) {
         session_drop.set_selected(u32::try_from(pos).unwrap_or(0));
     }
     session_drop.update_property(&[gtk::accessible::Property::Label("Desktop session")]);
-
-    bar.append(&lbl);
-    bar.append(&session_drop);
-    (bar, session_drop)
+    session_drop
 }
 
 struct CardParts {
     container: gtk::Box,
+    user_chip: gtk::Button,
     user_entry: gtk::Entry,
-    password_entry: gtk::PasswordEntry,
-    submit_btn: gtk::Button,
+    password_entry: gtk::Entry,
     status_lbl: gtk::Label,
-    caps_lbl: gtk::Label,
 }
 
-fn build_login_card(cfg: &GreeterConfig, users: &[UserAccount], touchid_locked: bool) -> CardParts {
-    let card = gtk::Box::new(gtk::Orientation::Vertical, 9);
+fn build_login_card(cfg: &GreeterConfig, users: &[UserAccount]) -> CardParts {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
     card.set_width_request(CARD_WIDTH);
     card.set_halign(gtk::Align::Center);
     card.add_css_class("greeter-card");
 
-    let host = read_hostname();
-    if !host.is_empty() {
-        let host_lbl = gtk::Label::builder()
-            .label(&host)
-            .halign(gtk::Align::Center)
-            .css_classes(["greeter-host"])
-            .can_focus(false)
-            .build();
-        card.append(&host_lbl);
-    }
-
     let initial_user =
         if cfg.hide_users { String::new() } else { users.first().map_or_else(String::new, |u| u.username.clone()) };
-    let user_entry =
-        gtk::Entry::builder().text(&initial_user).placeholder_text("Username").css_classes(["greeter-entry"]).build();
+    let show_user_entry = initial_user.is_empty();
+
+    let user_chip = gtk::Button::builder()
+        .label(&initial_user)
+        .tooltip_text("Click to switch user")
+        .halign(gtk::Align::Center)
+        .visible(!show_user_entry)
+        .focusable(false)
+        .css_classes(["greeter-user-chip"])
+        .build();
+    card.append(&user_chip);
+
+    let user_entry = gtk::Entry::builder()
+        .text(&initial_user)
+        .placeholder_text("Username")
+        .hexpand(true)
+        .height_request(36)
+        .visible(show_user_entry)
+        .css_classes(["greeter-input"])
+        .build();
+    EntryExt::set_alignment(&user_entry, 0.5);
     user_entry.update_property(&[gtk::accessible::Property::Label("Username")]);
     card.append(&user_entry);
 
-    let password_entry = gtk::PasswordEntry::builder()
-        .placeholder_text(password_placeholder(touchid_locked))
-        .show_peek_icon(true)
-        .css_classes(["greeter-entry"])
+    let password_entry = gtk::Entry::builder()
+        .visibility(false)
+        .input_purpose(gtk::InputPurpose::Password)
+        .placeholder_text("Password")
+        .hexpand(true)
+        .height_request(36)
+        .secondary_icon_name("go-next-symbolic")
+        .secondary_icon_tooltip_text("Log in")
+        .css_classes(["greeter-input"])
         .build();
+    EntryExt::set_alignment(&password_entry, 0.5);
     password_entry.update_property(&[gtk::accessible::Property::Label("Password")]);
     card.append(&password_entry);
-
-    let caps_lbl = gtk::Label::builder()
-        .label("Caps Lock Is On")
-        .halign(gtk::Align::Center)
-        .visible(false)
-        .can_focus(false)
-        .css_classes(["greeter-caps"])
-        .build();
-    card.append(&caps_lbl);
-
-    let submit_btn = gtk::Button::builder().label("Log In").css_classes(["greeter-submit"]).build();
-    card.append(&submit_btn);
 
     let status_lbl = gtk::Label::builder()
         .halign(gtk::Align::Center)
         .justify(gtk::Justification::Center)
         .wrap(true)
+        .max_width_chars(34)
         .visible(false)
         .can_focus(false)
         .css_classes(["greeter-status"])
         .build();
     card.append(&status_lbl);
 
-    CardParts { container: card, user_entry, password_entry, submit_btn, status_lbl, caps_lbl }
+    CardParts { container: card, user_chip, user_entry, password_entry, status_lbl }
 }
 
 fn build_touchid_banner(visible: bool) -> gtk::Box {
@@ -667,10 +964,7 @@ fn build_touchid_banner(visible: bool) -> gtk::Box {
     banner.set_visible(visible);
 
     let text = gtk::Label::builder()
-        .label(
-            "Touch ID is locked after a power loss. Log in with your password, then log into macOS once to turn it \
-             back on.",
-        )
+        .label(T2_SEP_LOCKED_MESSAGE)
         .halign(gtk::Align::Center)
         .justify(gtk::Justification::Center)
         .wrap(true)
@@ -685,7 +979,8 @@ fn build_touchid_banner(visible: bool) -> gtk::Box {
 fn build_power_bar() -> gtk::Box {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     bar.set_halign(gtk::Align::Center);
-    bar.add_css_class("greeter-power-bar");
+    bar.set_valign(gtk::Align::End);
+    bar.set_margin_bottom(20);
 
     for (label, verb) in [("Shut down", "poweroff"), ("Restart", "reboot"), ("Sleep", "suspend")] {
         let btn = gtk::Button::builder().label(label).can_focus(false).css_classes(["greeter-power-btn"]).build();
@@ -705,5 +1000,37 @@ fn update_clock(clock_lbl: &gtk::Label, date_lbl: &gtk::Label, clock_24h: bool) 
     }
     if let Ok(d) = now.format("%A, %B %-d") {
         date_lbl.set_label(d.as_str());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn greeter_css_matches_lock_screen_card_and_replaces_all_tokens() {
+        let theme = theme_model::builtin("slate").expect("slate theme");
+        let css = build_css(&theme);
+        assert!(!css.contains('@'), "all CSS placeholders must be substituted");
+        assert!(css.contains("border: 2px solid"));
+        assert!(css.contains("font-size: 68px"));
+        assert!(css.contains("entry.greeter-input.failed"));
+        assert!(!css.contains(".greeter-topbar"), "legacy solid topbar must be removed");
+    }
+
+    #[test]
+    fn read_battery_pill_parses_charging_and_discharging() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(read_battery_pill(dir.path()), None);
+
+        let bat = dir.path().join("BAT0");
+        fs::create_dir(&bat).expect("mkdir");
+        fs::write(bat.join("type"), "Battery\n").expect("type");
+        fs::write(bat.join("capacity"), "84\n").expect("cap");
+        fs::write(bat.join("status"), "Discharging\n").expect("status");
+        assert_eq!(read_battery_pill(dir.path()).as_deref(), Some("84%"));
+
+        fs::write(bat.join("status"), "Charging\n").expect("charging");
+        assert_eq!(read_battery_pill(dir.path()).as_deref(), Some("\u{26a1} 84%"));
     }
 }

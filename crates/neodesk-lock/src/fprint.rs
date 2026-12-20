@@ -5,24 +5,28 @@
 //! plus Apple T2 SEP lockout detection.
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
+use neodesk_core::biometric::{
+    BiometricKind, TOUCHID_STATUS_PATH, classify_biometric_kind, is_apple_hardware, read_dmi_vendor,
+};
 use neodesk_services::dbus::{self, Subscription};
 use zbus::Connection;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 const FPRINT_BUS: &str = "net.reactivated.Fprint";
 const FPRINT_MANAGER_PATH: &str = "/net/reactivated/Fprint/Manager";
 const FPRINT_MANAGER: &str = "net.reactivated.Fprint.Manager";
 const FPRINT_DEVICE: &str = "net.reactivated.Fprint.Device";
+const DBUS_PROPS: &str = "org.freedesktop.DBus.Properties";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 const RETRY_DELAY: Duration = Duration::from_millis(600);
 
 /// Notice shown when Apple T2 SEP keeps Touch ID locked until a macOS password login.
-pub const T2_SEP_LOCKED_MESSAGE: &str =
-    "Touch ID is locked. Use your password, then log into macOS once to re-enable it.";
+pub const T2_SEP_LOCKED_MESSAGE: &str = neodesk_core::biometric::T2_SEP_LOCKED_MESSAGE;
 
 /// Parsed outcome of a `net.reactivated.Fprint.Device::VerifyStatus` signal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,9 +77,12 @@ pub fn parse_t2_sep_locked(journal_output: &str) -> bool {
     false
 }
 
-/// Query current boot's `t2-touchid` journal entries (returns `false` on non-T2 machines or missing `journalctl`).
+/// Query current boot's `t2-touchid` journal entries (returns `false` on non-Apple machines or missing `journalctl`).
 #[must_use]
 pub fn check_t2_sep_locked() -> bool {
+    if !is_apple_hardware() {
+        return false;
+    }
     let Ok(out) = Command::new("journalctl").args(["-t", "t2-touchid", "-b", "-r", "-o", "cat", "--no-pager"]).output()
     else {
         return false;
@@ -89,8 +96,8 @@ pub fn check_t2_sep_locked() -> bool {
 /// Events emitted by [`FprintVerifier`] to the lock UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FprintEvent {
-    /// Enrolled fingerprint sensor is claimed and listening (`"Touch ID or password"`).
-    Ready,
+    /// Enrolled biometric sensor is claimed and listening (`Touch ID` on Apple hardware, `Fingerprint` otherwise).
+    Ready(BiometricKind),
     /// Sensor matched the user.
     Matched,
     /// Temporary mismatch or scan retry hint.
@@ -219,7 +226,18 @@ impl FprintVerifier {
 
         if dbus::call(&bus, (FPRINT_BUS, &device, FPRINT_DEVICE, "VerifyStart"), &("any",), CALL_TIMEOUT).await.is_ok()
         {
-            (self.on_event)(FprintEvent::Ready);
+            let name = dbus::call_for::<_, (OwnedValue,)>(
+                &bus,
+                (FPRINT_BUS, &device, DBUS_PROPS, "Get"),
+                &(FPRINT_DEVICE, "name"),
+                CALL_TIMEOUT,
+            )
+            .await
+            .ok()
+            .and_then(|(v,)| String::try_from(v).ok())
+            .unwrap_or_default();
+            let kind = classify_biometric_kind(&name, &read_dmi_vendor(), Path::new(TOUCHID_STATUS_PATH).exists());
+            (self.on_event)(FprintEvent::Ready(kind));
         } else {
             self.stop();
             (self.on_event)(FprintEvent::Unavailable(None));

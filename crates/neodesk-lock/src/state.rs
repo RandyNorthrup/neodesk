@@ -3,6 +3,7 @@
 
 //! Pure state machine governing `neodesk-lock` authentication flow, border ring styling and status text.
 
+use neodesk_core::biometric::{BiometricKind, BiometricStatus, lock_placeholder};
 use neodesk_pam::pin::{self, PinMeta};
 
 use crate::fprint::{FprintEvent, T2_SEP_LOCKED_MESSAGE};
@@ -56,11 +57,10 @@ enum AuthPhase {
 
 /// Pure lock-screen presentation & authentication state machine.
 #[derive(Debug, Clone)]
-#[allow(clippy::struct_excessive_bools)] // independent lock UI presentation flags (caps, fprint, T2 SEP, password-only)
 pub struct LockState {
     phase: AuthPhase,
     caps_lock: bool,
-    fprint_ready: bool,
+    fprint_kind: BiometricKind,
     t2_sep_locked: bool,
     pin_meta: Option<PinMeta>,
     password_mode: bool,
@@ -80,7 +80,7 @@ impl LockState {
         Self {
             phase: AuthPhase::Ready,
             caps_lock: false,
-            fprint_ready: false,
+            fprint_kind: BiometricKind::None,
             t2_sep_locked,
             pin_meta,
             password_mode: false,
@@ -123,15 +123,14 @@ impl LockState {
     #[must_use]
     pub const fn placeholder(&self) -> &'static str {
         let pin_active = matches!(self.pin_meta, Some(m) if m.enabled) && !self.password_mode;
-        if matches!(self.phase, AuthPhase::Checking) {
-            "Checking…"
-        } else if self.fprint_ready && !self.t2_sep_locked {
-            if pin_active { "Touch ID, PIN or password" } else { "Touch ID or password" }
-        } else if pin_active {
-            "PIN or password"
-        } else {
-            "Password"
-        }
+        let ready = self.fprint_kind.is_present();
+        let status = BiometricStatus {
+            device_present: ready,
+            kind: self.fprint_kind,
+            enrolled: ready,
+            t2_sep_locked: self.t2_sep_locked,
+        };
+        lock_placeholder(status, pin_active, matches!(self.phase, AuthPhase::Checking))
     }
 
     /// Visual border ring state around the input field.
@@ -200,8 +199,8 @@ impl LockState {
                 self.caps_lock = on;
                 Vec::new()
             }
-            LockEvent::Fprint(FprintEvent::Ready) => {
-                self.fprint_ready = true;
+            LockEvent::Fprint(FprintEvent::Ready(kind)) => {
+                self.fprint_kind = kind;
                 Vec::new()
             }
             LockEvent::Fprint(FprintEvent::Hint(msg)) => {
@@ -210,7 +209,7 @@ impl LockState {
                 Vec::new()
             }
             LockEvent::Fprint(FprintEvent::Unavailable(reason)) => {
-                self.fprint_ready = false;
+                self.fprint_kind = BiometricKind::None;
                 if let Some(msg) = reason {
                     self.feedback = msg;
                 }
@@ -262,18 +261,22 @@ mod tests {
     #[test]
     fn touch_id_match_unlocks_even_without_password_and_respects_t2_sep_lock() {
         let mut state = LockState::new(true);
-        state.handle(LockEvent::Fprint(FprintEvent::Ready));
+        state.handle(LockEvent::Fprint(FprintEvent::Ready(BiometricKind::TouchId)));
         assert_eq!(state.placeholder(), "Password");
         assert_eq!(state.status_text(), T2_SEP_LOCKED_MESSAGE);
 
         let mut unlocked_t2 = LockState::new(false);
-        unlocked_t2.handle(LockEvent::Fprint(FprintEvent::Ready));
+        unlocked_t2.handle(LockEvent::Fprint(FprintEvent::Ready(BiometricKind::TouchId)));
         assert_eq!(unlocked_t2.placeholder(), "Touch ID or password");
         assert_eq!(
             unlocked_t2.handle(LockEvent::Fprint(FprintEvent::Matched)),
             vec![LockEffect::ClearInput, LockEffect::Unlock]
         );
         assert!(unlocked_t2.is_unlocked());
+
+        let mut generic_fp = LockState::new(false);
+        generic_fp.handle(LockEvent::Fprint(FprintEvent::Ready(BiometricKind::Fingerprint)));
+        assert_eq!(generic_fp.placeholder(), "Fingerprint or password");
     }
 
     #[test]
@@ -297,7 +300,7 @@ mod tests {
         assert!(state.should_auto_submit_pin("1234"));
         assert!(!state.should_auto_submit_pin("abcd"));
 
-        state.handle(LockEvent::Fprint(FprintEvent::Ready));
+        state.handle(LockEvent::Fprint(FprintEvent::Ready(BiometricKind::TouchId)));
         assert_eq!(state.placeholder(), "Touch ID, PIN or password");
 
         state.set_password_mode(true);

@@ -5,6 +5,7 @@
 //! desktop entries, launching and the compositor. Every NeoDesk binary builds on it.
 
 pub mod appmenu;
+pub mod biometric;
 pub mod compositor;
 pub mod config;
 pub mod config_watch;

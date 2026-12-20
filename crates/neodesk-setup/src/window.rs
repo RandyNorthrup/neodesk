@@ -562,11 +562,16 @@ fn build_step_time_display(state: &Rc<SetupWindow>) -> gtk::Box {
 }
 
 fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
+    let bio_kind = neodesk_services::fprint::probe_device_kind_blocking();
+    let subtitle = match bio_kind {
+        neodesk_core::biometric::BiometricKind::TouchId => "Configure automatic idle locking and Touch ID unlock.",
+        neodesk_core::biometric::BiometricKind::Fingerprint => {
+            "Configure automatic idle locking and fingerprint unlock."
+        }
+        neodesk_core::biometric::BiometricKind::None => "Configure automatic idle locking.",
+    };
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    page.append(&step_header(
-        "Security & Lock Screen",
-        "Configure automatic idle locking and Touch ID / fingerprint unlock.",
-    ));
+    page.append(&step_header("Security & Lock Screen", subtitle));
 
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.add_css_class("setup-row");
@@ -586,10 +591,14 @@ fn build_step_security(state: &Rc<SetupWindow>) -> gtk::Box {
     row.append(&drop);
     page.append(&row);
 
-    let s2 = Rc::clone(state);
-    page.append(&toggle_row("Enable Fingerprint / Touch ID on Lock Screen", true, move |on| {
-        s2.choices.borrow_mut().fingerprint = on;
-    }));
+    if let Some(label) = bio_kind.label() {
+        let s2 = Rc::clone(state);
+        page.append(&toggle_row(&format!("Enable {label} on Lock Screen"), true, move |on| {
+            s2.choices.borrow_mut().fingerprint = on;
+        }));
+    } else {
+        state.choices.borrow_mut().fingerprint = false;
+    }
     page
 }
 
