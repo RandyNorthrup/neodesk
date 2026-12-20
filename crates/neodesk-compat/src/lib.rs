@@ -991,6 +991,26 @@ pub fn spawn_windows_child_with_progress(
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
     office_c2r::sync_office_vreg_if_needed(&pfx, &env, progress);
     let mut verbs = manifest.runtime_verbs.clone();
+    // Self-heal pre-existing winget/choco prefixes whose primary PE requires .NET 6–10 Desktop
+    // Runtime (`H163`), gated by a one-time stamp so warm launches add zero extra I/O.
+    let dotnet_dir = pfx.join("pfx/drive_c/Program Files/dotnet");
+    let dotnet_checked = pfx.join(".dotnet-checked");
+    if !dotnet_dir.exists()
+        && !dotnet_checked.exists()
+        && !verbs.iter().any(|v| v.to_ascii_lowercase().starts_with("dotnetdesktop"))
+    {
+        let target_exe = Path::new(&manifest.executable);
+        if target_exe.is_file()
+            && let Ok(info) = pe::inspect_path(target_exe)
+            && let Some(major) = info.dotnet_desktop_major
+        {
+            let verb = format!("dotnetdesktop{major}");
+            verbs.push(verb.clone());
+            normalized_manifest.runtime_verbs.push(verb);
+            let _ = save_manifest(&pfx, &normalized_manifest);
+        }
+        let _ = fs::write(&dotnet_checked, b"1\n");
+    }
     if manifest.is_game && manifest.enable_dxvk && !verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")) {
         verbs.push("dxvk".to_owned());
     }

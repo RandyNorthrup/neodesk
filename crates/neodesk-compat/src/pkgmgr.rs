@@ -611,7 +611,7 @@ fn pick_primary_executable(
                     // Dual GUI+CLI suites (e.g. 7-Zip `7zFM.exe` + `7z.exe`, WinRAR) should
                     // register their Start Menu GUI application as the primary app entry while
                     // keeping CLI shims wired via `explicit_bins`.
-                    rank += 60;
+                    rank += 140;
                 } else if cmd_stems.is_empty() {
                     rank += 30;
                 }
@@ -939,6 +939,22 @@ fn finalize_pkg_registration(
     manifest.executable = primary_exe.to_string_lossy().into_owned();
     manifest.working_dir = primary_exe.parent().map(Path::to_path_buf);
     manifest.source = Some(source.as_str().to_owned());
+
+    // Wire zero-config modern .NET 6–10 Desktop & WebView2 runtimes detected on the installed
+    // primary executable so winget/choco apps (e.g. HandBrake .NET 10) never prompt for runtimes.
+    if let Some(info) = pe_info.as_ref() {
+        if let Some(major) = info.dotnet_desktop_major {
+            let verb = format!("dotnetdesktop{major}");
+            if !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case(&verb)) {
+                manifest.runtime_verbs.push(verb);
+            }
+        }
+        if info.imported_dlls.iter().any(|d| d == "webview2loader.dll")
+            && !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("webview2"))
+        {
+            manifest.runtime_verbs.push("webview2".to_owned());
+        }
+    }
 
     if let Some(icon) = pe_info.as_ref().and_then(|p| p.best_icon.as_ref())
         && let Ok(icon_path) = write_extracted_icon(dirs, &manifest.app_id, icon)
