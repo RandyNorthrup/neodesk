@@ -15,6 +15,7 @@
 //! clipboard only. Nothing runs between keys: the capture thread waits in `poll`, and the frozen pictures are let go
 //! as soon as the capture is saved or cancelled.
 
+pub mod annotate;
 pub mod boost;
 pub mod gpu;
 pub mod keys;
@@ -253,11 +254,23 @@ impl Screenshots {
                 }
             }),
         });
-        let (open, discard) = (Rc::downgrade(&self.0), Rc::downgrade(&self.0));
+        let (open, annotate_weak, discard) = (Rc::downgrade(&self.0), Rc::downgrade(&self.0), Rc::downgrade(&self.0));
         self.0.thumbnail.set_hooks(ThumbnailHooks {
             open: Box::new(move |path| {
                 if open.upgrade().is_some() {
                     open_file(path);
+                }
+            }),
+            annotate: Box::new(move |path| {
+                if let Some(inner) = annotate_weak.upgrade() {
+                    let shots = Self(inner);
+                    let shots_cb = shots.clone();
+                    annotate::open_editor(
+                        path,
+                        Rc::new(move |saved_path, png| {
+                            shots_cb.offer_clipboard(saved_path, png);
+                        }),
+                    );
                 }
             }),
             discard: Box::new(move |path| {
@@ -720,8 +733,7 @@ impl Screenshots {
         });
     }
 
-    fn saved(&self, path: &Path, png: glib::Bytes, small: &Pixels, monitor: Option<&str>) {
-        self.note_saved(path);
+    fn offer_clipboard(&self, path: &Path, png: glib::Bytes) {
         let id = self.0.next_offer.get();
         self.0.next_offer.set(id + 1);
         let offered = self.client().as_ref().map(|client| client.offer(id, save::PNG_MIME, png));
@@ -732,6 +744,11 @@ impl Screenshots {
             Some(Err(problem)) => warn(&problem),
             None => warn("the picture is not on the clipboard: no connection to the compositor"),
         }
+    }
+
+    fn saved(&self, path: &Path, png: glib::Bytes, small: &Pixels, monitor: Option<&str>) {
+        self.note_saved(path);
+        self.offer_clipboard(path, png);
         let monitor = monitor.and_then(crate::ui::layer::monitor_named);
         self.0.thumbnail.show(small, path, monitor.as_ref());
     }

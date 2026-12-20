@@ -38,12 +38,18 @@ const CSS: &str = "
 window.neodesk-screenshot-thumbnail { background: transparent; }
 .neodesk-screenshot-thumbnail-frame { border-radius: 12px; padding: 6px; }
 .neodesk-screenshot-thumbnail-frame picture { border-radius: 7px; }
+.neodesk-glass button.neodesk-screenshot-annotate-btn {
+  margin-top: 6px; min-height: 24px; padding: 2px 10px; border-radius: 8px;
+  font-size: 11.5px; font-weight: 600;
+}
 ";
 
 /// What the thumbnail asks of its owner.
 pub struct Hooks {
     /// Open the file (clicked).
     pub open: Box<dyn Fn(&Path)>,
+    /// Open the inline Annotate & Crop editor for a PNG screenshot.
+    pub annotate: Box<dyn Fn(&Path)>,
     /// Discard the file (swiped away).
     pub discard: Box<dyn Fn(&Path)>,
 }
@@ -51,6 +57,7 @@ pub struct Hooks {
 struct Inner {
     window: gtk::Window,
     picture: ThumbPicture,
+    annotate_btn: gtk::Button,
     texture: RefCell<Option<gdk::Texture>>,
     path: RefCell<Option<PathBuf>>,
     timer: RefCell<Option<glib::SourceId>>,
@@ -75,16 +82,25 @@ impl Thumbnail {
         layer::init(&window, NAMESPACE, Layer::Overlay, KeyboardMode::None);
         layer::anchor(&window, &[Edge::Right, Edge::Bottom], &[(Edge::Right, MARGIN), (Edge::Bottom, MARGIN)]);
         let picture = ThumbPicture::new(MAX_WIDTH, MAX_HEIGHT); // exactly its picture's size, set when it shows
+        let i18n = neodesk_core::i18n::current_strings();
+        let annotate_btn = gtk::Button::builder()
+            .label(i18n.screenshot_annotate)
+            .focusable(false)
+            .can_focus(false)
+            .css_classes(["neodesk-screenshot-annotate-btn"])
+            .build();
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("neodesk-glass");
         frame.add_css_class("neodesk-screenshot-thumbnail-frame");
         frame.append(&picture);
+        frame.append(&annotate_btn);
         // a button for assistive technology: activating it opens the file
         frame.set_accessible_role(gtk::AccessibleRole::Button);
         window.set_child(Some(&frame));
         let thumbnail = Self(Rc::new(Inner {
             window,
             picture,
+            annotate_btn: annotate_btn.clone(),
             texture: RefCell::new(None),
             path: RefCell::new(None),
             timer: RefCell::new(None),
@@ -93,6 +109,12 @@ impl Thumbnail {
             hooks: RefCell::new(None),
             _style: style,
         }));
+        let weak_ann = Rc::downgrade(&thumbnail.0);
+        annotate_btn.connect_clicked(move |_| {
+            if let Some(inner) = weak_ann.upgrade() {
+                Self(inner).annotate();
+            }
+        });
         thumbnail.wire(&frame);
         thumbnail
     }
@@ -214,6 +236,8 @@ impl Thumbnail {
                 Some("Drag it into an app; swipe it to the right to delete it"),
             );
         }
+        let is_png = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        self.0.annotate_btn.set_visible(is_png);
         self.0.path.replace(Some(path.to_path_buf()));
         self.0.swiped.set(0.0);
         layer::set_monitor(&self.0.window, monitor);
@@ -265,6 +289,14 @@ impl Thumbnail {
         self.hide();
         if let Some(hooks) = self.0.hooks.borrow().as_ref() {
             (hooks.open)(&path);
+        }
+    }
+
+    fn annotate(&self) {
+        let Some(path) = self.path() else { return };
+        self.hide();
+        if let Some(hooks) = self.0.hooks.borrow().as_ref() {
+            (hooks.annotate)(&path);
         }
     }
 
