@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PowerShell
+GenericName=Cross-Platform Command Shell
+Comment=Microsoft PowerShell 7 inside NeoDesk frosted-glass Terminal
+Exec=neodesk terminal -e /usr/bin/pwsh -NoLogo
+Icon=org.neodesk.PowerShell
+Terminal=false
+Categories=System;TerminalEmulator;Development;
+Keywords=pwsh;powershell;ps1;shell;terminal;cmd;script;
+MimeType=text/x-powershell;application/x-powershell;
+StartupWMClass=org.neodesk.Terminal

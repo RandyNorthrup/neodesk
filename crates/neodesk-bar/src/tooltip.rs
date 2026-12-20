@@ -56,7 +56,7 @@ window.neodesk-bar-tooltip { background: transparent; }
   background: linear-gradient(170deg, rgba(74, 44, 51, 0.94) 0%, rgba(20, 12, 14, 0.95) 45%,
                                       rgba(13, 8, 9, 0.97) 100%);
   border: 1px solid rgba(224, 191, 184, 0.36); border-radius: 14px; padding: 9px;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);
   backdrop-filter: blur(22px);
 }
 .bar-tooltip > label { font-family: \"DejaVu Sans\"; font-size: 12px; color: #e0bfb8; padding: 4px; }

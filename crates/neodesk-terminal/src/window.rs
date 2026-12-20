@@ -415,6 +415,20 @@ pub struct TerminalWindow {
     reload_timer: Cell<Option<glib::SourceId>>,
 }
 
+fn build_powershell_tab_button() -> Option<gtk::Button> {
+    Path::new("/usr/bin/pwsh").is_file().then(|| {
+        let btn = gtk::Button::builder()
+            .label("PS>")
+            .has_frame(false)
+            .valign(gtk::Align::Center)
+            .tooltip_text("New PowerShell Tab (Ctrl+Shift+P)")
+            .build();
+        btn.add_css_class("term-win-btn");
+        btn.update_property(&[gtk::accessible::Property::Label("New PowerShell Tab")]);
+        btn
+    })
+}
+
 impl TerminalWindow {
     /// Open a frosted-glass terminal window (optionally running `command` inside `initial_cwd`).
     #[must_use]
@@ -463,6 +477,8 @@ impl TerminalWindow {
         new_tab.add_css_class("term-win-btn");
         new_tab.update_property(&[gtk::accessible::Property::Label("New Terminal Tab")]);
 
+        let pwsh_tab = build_powershell_tab_button();
+
         let max_btn = gtk::Button::builder()
             .label("□")
             .has_frame(false)
@@ -485,6 +501,9 @@ impl TerminalWindow {
         title_bar.append(&title_label);
         title_bar.append(&tab_strip);
         title_bar.append(&spacer);
+        if let Some(btn) = &pwsh_tab {
+            title_bar.append(btn);
+        }
         title_bar.append(&new_tab);
         title_bar.append(&max_btn);
         title_bar.append(&close_win_btn);
@@ -523,7 +542,7 @@ impl TerminalWindow {
             reload_timer: Cell::new(None),
         });
 
-        this.wire(&new_tab, &max_btn, &close_win_btn, &search_prev, &search_next, &search_close);
+        this.wire(&new_tab, pwsh_tab.as_ref(), &max_btn, &close_win_btn, &search_prev, &search_next, &search_close);
         this.wire_app_menu();
         this.watch_theme_config();
         this.add_tab_with_command(true);
@@ -536,6 +555,7 @@ impl TerminalWindow {
     fn wire(
         self: &Rc<Self>,
         new_tab: &gtk::Button,
+        pwsh_tab: Option<&gtk::Button>,
         max_btn: &gtk::Button,
         close_win_btn: &gtk::Button,
         search_prev: &gtk::Button,
@@ -548,6 +568,14 @@ impl TerminalWindow {
                 this.add_tab_with_command(false);
             }
         });
+        if let Some(btn) = pwsh_tab {
+            let w = Rc::downgrade(self);
+            btn.connect_clicked(move |_| {
+                if let Some(this) = w.upgrade() {
+                    this.add_powershell_tab();
+                }
+            });
+        }
         let w = Rc::downgrade(self);
         max_btn.connect_clicked(move |_| {
             if let Some(this) = w.upgrade() {
@@ -740,8 +768,27 @@ impl TerminalWindow {
         self.tabs.borrow().get(idx).cloned()
     }
 
-    #[allow(clippy::too_many_lines)] // tab widget creation + async PTY stream wiring
     fn add_tab_with_command(self: &Rc<Self>, use_startup_command: bool) {
+        let cmd = if use_startup_command { self.command.as_deref() } else { None };
+        self.add_tab_with_explicit_command(cmd, use_startup_command);
+    }
+
+    fn add_powershell_tab(self: &Rc<Self>) {
+        if Path::new("/usr/bin/pwsh").is_file() {
+            let cmd = ["/usr/bin/pwsh".to_owned(), "-NoLogo".to_owned()];
+            self.add_tab_with_explicit_command(Some(&cmd), false);
+        } else {
+            self.add_tab_with_command(false);
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // tab widget creation + async PTY stream wiring
+    fn add_tab_with_explicit_command(self: &Rc<Self>, explicit_cmd: Option<&[String]>, is_startup: bool) {
+        let is_pwsh = explicit_cmd.and_then(|c| c.first()).is_some_and(|bin| {
+            let name = Path::new(bin).file_name().and_then(|n| n.to_str()).unwrap_or(bin.as_str());
+            matches!(name, "pwsh" | "powershell")
+        });
+        let initial_title = if is_pwsh { "PowerShell" } else { "Terminal" };
         let area = gtk::DrawingArea::builder()
             .hexpand(true)
             .vexpand(true)
@@ -753,7 +800,7 @@ impl TerminalWindow {
         let tab_pill = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         tab_pill.add_css_class("term-tab-pill");
         let tab_label = gtk::Label::builder()
-            .label("Terminal")
+            .label(initial_title)
             .ellipsize(pango::EllipsizeMode::End)
             .max_width_chars(22)
             .single_line_mode(true)
@@ -780,7 +827,7 @@ impl TerminalWindow {
             cell_size: Cell::new((8.5, 17.0)),
             cell_font_pt: Cell::new(0),
             backdrop_cache: RefCell::new(None),
-            last_title: RefCell::new("Terminal".to_owned()),
+            last_title: RefCell::new(initial_title.to_owned()),
             selection: Cell::new(None),
             dragging: Cell::new(false),
             drag_moved: Cell::new(false),
@@ -829,16 +876,14 @@ impl TerminalWindow {
             }
         });
 
-        let inherited_cwd = if use_startup_command {
+        let inherited_cwd = if is_startup {
             self.initial_cwd.clone()
         } else {
             self.current_tab()
                 .and_then(|t| t.pty.borrow().as_ref().and_then(PtySession::current_cwd))
                 .or_else(|| self.initial_cwd.clone())
         };
-        let cmd_slice = if use_startup_command { self.command.as_deref() } else { None };
-
-        match PtySession::spawn(80, 24, cmd_slice, inherited_cwd.as_deref()) {
+        match PtySession::spawn(80, 24, explicit_cmd, inherited_cwd.as_deref()) {
             Ok((pty, mut rx)) => {
                 tab.pty.replace(Some(pty));
                 let tab_rx = Rc::downgrade(&tab);
@@ -1394,6 +1439,10 @@ impl TerminalWindow {
             match key {
                 gdk::Key::T | gdk::Key::t => {
                     self.add_tab_with_command(false);
+                    return true;
+                }
+                gdk::Key::P | gdk::Key::p if Path::new("/usr/bin/pwsh").is_file() => {
+                    self.add_powershell_tab();
                     return true;
                 }
                 gdk::Key::W | gdk::Key::w => {

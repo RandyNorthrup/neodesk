@@ -126,9 +126,10 @@ notebook > header tab:checked { color: #{{accent_text~hi:0.63}}; box-shadow: ins
 notebook > stack:not(:only-child) { background: #{{bg}}; }
 
 /* ── menus, popovers, tooltips ────────────────────────────────────────────────────────────────────────── */
+window.popup, .csd.popup, decoration.popup { background-color: transparent; }
 menu, .menu, .context-menu, popover, popover.background {
   background: #{{base}}; color: #{{light}}; border: 1px solid rgba({{accent_rgb}}, 0.35); }
-menu, .menu, .context-menu { border-radius: 10px; padding: 4px 0; }
+menu, .menu, .context-menu { border-radius: 10px; padding: 4px 0; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 popover, popover.background { border-radius: 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
 menu menuitem, .menu menuitem { padding: 5px 12px; color: #{{light}}; }
 menu menuitem:hover, .menu menuitem:hover, popover modelbutton:hover {

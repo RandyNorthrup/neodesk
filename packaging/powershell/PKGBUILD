@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+# Official Microsoft PowerShell 7 runtime packaged natively for NeoDesk OS (`H149`).
+pkgname=powershell-neodesk
+pkgver=7.7.1
+pkgrel=1
+pkgdesc="Cross-platform Microsoft PowerShell 7 shell & scripting engine integrated into NeoDesk OS"
+arch=('x86_64')
+url="https://github.com/PowerShell/PowerShell"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'icu' 'krb5' 'openssl' 'zlib')
+optdepends=('neodesk: NeoDesk Terminal, File Explorer, and drive-letter PSDrive integration')
+provides=('powershell' 'pwsh')
+conflicts=('powershell' 'powershell-bin')
+options=('!strip' '!debug' 'staticlibs')
+install=powershell-neodesk.install
+noextract=("powershell-${pkgver}-linux-x64.tar.gz")
+source=("powershell-${pkgver}-linux-x64.tar.gz::https://github.com/PowerShell/PowerShell/releases/download/v${pkgver}/powershell-${pkgver}-linux-x64.tar.gz")
+sha256sums=('a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb')
+
+package() {
+	install -d "$pkgdir/opt/microsoft/powershell/7" "$pkgdir/usr/bin"
+	# Extract tarball directly into the PowerShell 7 installation directory without leaving archive clutter in $srcdir.
+	tar -xzf "$srcdir/powershell-${pkgver}-linux-x64.tar.gz" -C "$pkgdir/opt/microsoft/powershell/7"
+	chmod 755 "$pkgdir/opt/microsoft/powershell/7/pwsh"
+	ln -s /opt/microsoft/powershell/7/pwsh "$pkgdir/usr/bin/pwsh"
+	ln -s /opt/microsoft/powershell/7/pwsh "$pkgdir/usr/bin/powershell"
+	if [ -f "$pkgdir/opt/microsoft/powershell/7/LICENSE.txt" ]; then
+		install -Dm644 "$pkgdir/opt/microsoft/powershell/7/LICENSE.txt" \
+			"$pkgdir/usr/share/licenses/$pkgname/LICENSE.txt"
+	fi
+}

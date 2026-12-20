@@ -13,7 +13,7 @@ pkgname=wine-neodesk
 _neutron_ver=11.10-256
 _wineasio_ver=1.3.0
 pkgver=11.10.256
-pkgrel=6
+pkgrel=7
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -191,7 +191,8 @@ PY
 		24-win32u-scaled-surface-layered-alpha.patch \
 		25-ntdll-wow64-laa-default-and-top-guard.patch \
 		26-msi-query-feature-state-registry-keypath.patch \
-		27-windows-web-json-collections-and-stringify.patch; do
+		27-windows-web-json-collections-and-stringify.patch \
+		28-winewayland-suppress-detached-office-shadow.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

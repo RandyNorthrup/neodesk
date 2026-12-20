@@ -134,6 +134,35 @@ install_win11_icons() {
 	sudo pacman -U --noconfirm "$icon_work"/win11-icon-theme-neodesk-*.pkg.tar.zst
 }
 
+install_powershell() {
+	if command -v pwsh >/dev/null 2>&1; then
+		if [ -f /usr/share/neodesk/os/neodesk-profile.ps1 ] && [ -d /opt/microsoft/powershell/7 ]; then
+			sudo install -Dm644 /usr/share/neodesk/os/neodesk-profile.ps1 /opt/microsoft/powershell/7/profile.ps1
+		fi
+		return 0
+	fi
+	echo "==> Installing Microsoft PowerShell 7 (pwsh)..."
+	if sudo pacman -S --noconfirm --needed powershell-neodesk >/dev/null 2>&1; then
+		if [ -f /usr/share/neodesk/os/neodesk-profile.ps1 ] && [ -d /opt/microsoft/powershell/7 ]; then
+			sudo install -Dm644 /usr/share/neodesk/os/neodesk-profile.ps1 /opt/microsoft/powershell/7/profile.ps1
+		fi
+		return 0
+	fi
+	local ps_work="$WORK/powershell"
+	mkdir -p "$ps_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/powershell/PKGBUILD" ]; then
+		cp "$SCRIPT_DIR/packaging/powershell/PKGBUILD" "$SCRIPT_DIR/packaging/powershell/powershell-neodesk.install" "$ps_work/"
+	else
+		curl -fsSL -o "$ps_work/PKGBUILD" "${RAW_BASE}/packaging/powershell/PKGBUILD"
+		curl -fsSL -o "$ps_work/powershell-neodesk.install" "${RAW_BASE}/packaging/powershell/powershell-neodesk.install"
+	fi
+	(cd "$ps_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$ps_work"/powershell-neodesk-*.pkg.tar.zst
+	if [ -f /usr/share/neodesk/os/neodesk-profile.ps1 ] && [ -d /opt/microsoft/powershell/7 ]; then
+		sudo install -Dm644 /usr/share/neodesk/os/neodesk-profile.ps1 /opt/microsoft/powershell/7/profile.ps1
+	fi
+}
+
 enable_multilib_repo() {
 	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
 		echo "==> Enabling Arch [multilib] repository for 32-bit Windows & Vulkan support..."
@@ -339,6 +368,7 @@ fi
 
 configure_multilib_and_32bit
 install_win11_icons
+install_powershell
 configure_services
 
 echo "==> Verifying installation..."

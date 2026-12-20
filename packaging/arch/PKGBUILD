@@ -40,6 +40,7 @@ backup=('etc/pam.d/neodesk-lock' 'etc/pam.d/neodesk-passwd-check' 'etc/neodesk/g
         'etc/ssh/ssh_config.d/90-neodesk-pqc.conf' 'etc/ssh/sshd_config.d/90-neodesk-pqc.conf')
 # Only non-official AUR packages or optional third-party editors remain here.
 optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packaging/win11-icons)'
+            'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
             'waydroid: native Android 13 container runtime for .apk/.xapk/.apkm/.apks packages'
             'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'
@@ -188,10 +189,12 @@ package() {
 	install -Dm755 target/release/neodesk-edit "$pkgdir/usr/bin/neodesk-edit"
 	install -Dm644 data/applications/org.neodesk.TextEditor.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.TextEditor.desktop"
-	# Native frosted-glass Terminal (`neodesk terminal`).
+	# Native frosted-glass Terminal (`neodesk terminal`) & PowerShell 7 integration (`H149`).
 	install -Dm755 target/release/neodesk-terminal "$pkgdir/usr/bin/neodesk-terminal"
 	install -Dm644 data/applications/org.neodesk.Terminal.desktop \
 		"$pkgdir/usr/share/applications/org.neodesk.Terminal.desktop"
+	install -Dm644 data/applications/org.neodesk.PowerShell.desktop \
+		"$pkgdir/usr/share/applications/org.neodesk.PowerShell.desktop"
 	# Native pure-Rust Wayland compositor (`neodesk comp`) + Wayland session entry for greeters.
 	install -Dm755 target/release/neodesk-comp "$pkgdir/usr/bin/neodesk-comp"
 	install -Dm644 data/wayland-sessions/neodesk.desktop "$pkgdir/usr/share/wayland-sessions/neodesk.desktop"
@@ -221,6 +224,8 @@ package() {
 		"$pkgdir/usr/share/mime/packages/neodesk-android.xml"
 	install -Dm644 data/mime/neodesk-windows-docs.xml \
 		"$pkgdir/usr/share/mime/packages/neodesk-windows-docs.xml"
+	install -Dm644 data/mime/neodesk-powershell.xml \
+		"$pkgdir/usr/share/mime/packages/neodesk-powershell.xml"
 	install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes" \
 		data/icons/hicolor/scalable/mimetypes/neodesk-rom-*.svg
 	# NeoDesk OS bare-metal installer (`neodesk-installer`), performance/gaming/CNSA 2.0 PQC tuning, Sand Plymouth & Limine configs.
@@ -237,6 +242,7 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"
+	install -Dm644 data/os/powershell/neodesk-profile.ps1 "$pkgdir/usr/share/neodesk/os/neodesk-profile.ps1"
 	install -Dm644 data/os/udisks2/mount_options.conf "$pkgdir/etc/udisks2/mount_options.conf"
 	install -Dm644 data/os/xdg/user-dirs.defaults "$pkgdir/usr/share/neodesk/os/user-dirs.defaults"
 	install -Dm644 data/os/skel/.config/gtk-3.0/settings.ini "$pkgdir/etc/skel/.config/gtk-3.0/settings.ini"

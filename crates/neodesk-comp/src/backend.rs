@@ -309,10 +309,11 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
     // with `default_feedback` (render node dev_id) so Vulkan & OpenGL clients run zero-copy on GPU hardware.
     let mut capture_renderer = HeadlessCaptureRenderer::Uninit;
     if std::env::var("NEODESK_HEADLESS_GPU").is_ok_and(|v| v == "1") {
-        if let Some((renderer, node)) = hardware_gpu_renderer() {
+        if let Some((mut renderer, node)) = hardware_gpu_renderer() {
             advertise_dmabuf(&mut state, &renderer, node);
-            capture_renderer = HeadlessCaptureRenderer::Ready(Box::new(renderer));
-        } else if let Some(renderer) = ensure_software_renderer(&mut capture_renderer) {
+            let blur_shaders = crate::blur::BlurShaders::compile(&mut renderer).ok();
+            capture_renderer = HeadlessCaptureRenderer::Ready { renderer: Box::new(renderer), blur_shaders };
+        } else if let Some((renderer, _)) = ensure_software_renderer(&mut capture_renderer) {
             advertise_dmabuf(&mut state, renderer, None);
         }
     }
@@ -387,7 +388,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         }
         if !state.protocols.pending_captures.is_empty() {
             match ensure_software_renderer(&mut capture_renderer) {
-                Some(renderer) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
+                Some((renderer, _)) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
                 None => {
                     crate::capture_render::fail_pending_captures(&mut state, "no capture renderer on headless backend");
                 }
@@ -396,8 +397,13 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         }
         if !state.protocols.pending_screencopies.is_empty() {
             match ensure_software_renderer(&mut capture_renderer) {
-                Some(renderer) => {
-                    crate::capture_render::fulfill_pending_screencopies(&mut state, renderer, Some(&mut cursor_cache));
+                Some((renderer, blur_shaders)) => {
+                    crate::capture_render::fulfill_pending_screencopies(
+                        &mut state,
+                        renderer,
+                        blur_shaders,
+                        Some(&mut cursor_cache),
+                    );
                 }
                 None => {
                     crate::capture_render::fail_pending_screencopies(
@@ -427,21 +433,24 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
 
 enum HeadlessCaptureRenderer {
     Uninit,
-    Ready(Box<GlesRenderer>),
+    Ready { renderer: Box<GlesRenderer>, blur_shaders: Option<crate::blur::BlurShaders> },
     Unavailable,
 }
 
-fn ensure_software_renderer(slot: &mut HeadlessCaptureRenderer) -> Option<&mut GlesRenderer> {
+fn ensure_software_renderer(
+    slot: &mut HeadlessCaptureRenderer,
+) -> Option<(&mut GlesRenderer, Option<&crate::blur::BlurShaders>)> {
     if matches!(slot, HeadlessCaptureRenderer::Uninit) {
-        *slot = if let Some(renderer) = software_renderer() {
-            HeadlessCaptureRenderer::Ready(Box::new(renderer))
+        *slot = if let Some(mut renderer) = software_renderer() {
+            let blur_shaders = crate::blur::BlurShaders::compile(&mut renderer).ok();
+            HeadlessCaptureRenderer::Ready { renderer: Box::new(renderer), blur_shaders }
         } else {
             crate::log_line("headless: no EGL device can host a capture renderer; captures and screenshots will fail");
             HeadlessCaptureRenderer::Unavailable
         };
     }
     match slot {
-        HeadlessCaptureRenderer::Ready(renderer) => Some(renderer),
+        HeadlessCaptureRenderer::Ready { renderer, blur_shaders } => Some((renderer, blur_shaders.as_ref())),
         HeadlessCaptureRenderer::Uninit | HeadlessCaptureRenderer::Unavailable => None,
     }
 }
@@ -1142,7 +1151,8 @@ fn render_nested_frame(
         crate::capture_render::fulfill_pending_captures(state, renderer);
     }
     if !state.protocols.pending_screencopies.is_empty() {
-        crate::capture_render::fulfill_pending_screencopies(state, renderer, Some(cursor_cache));
+        let blur_shaders = crate::blur::BlurShaders::compile(renderer).ok();
+        crate::capture_render::fulfill_pending_screencopies(state, renderer, blur_shaders.as_ref(), Some(cursor_cache));
     }
     if state.is_locked() {
         // Atomic lock screen guarantee: NEVER render normal desktop windows while locked.

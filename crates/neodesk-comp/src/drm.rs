@@ -115,12 +115,7 @@ pub fn choose_output_scale(width: i32, _height: i32, phys_size_mm: Option<(u32, 
     1.0
 }
 
-/// Where a frosted-glass backdrop goes: under the elements pushed before `index`, clipped to `rects`.
-struct BlurMarker {
-    index: usize,
-    surface: ObjectId,
-    rects: Vec<Rectangle<i32, Physical>>,
-}
+use crate::blur::{BlurMarker, layer_uses_fullscreen_glass_blur};
 
 /// Push one surface tree at `origin` (output physical pixels) and, when it asks for blur, a marker under it.
 fn push_surface_tree<'a>(
@@ -131,6 +126,7 @@ fn push_surface_tree<'a>(
     out: &mut Vec<DrmElement<'a>>,
     markers: &mut Vec<BlurMarker>,
 ) {
+    let start = out.len();
     out.extend(
         render_elements_from_surface_tree(renderer, surface, origin, scale, 1.0, Kind::Unspecified)
             .into_iter()
@@ -142,37 +138,9 @@ fn push_surface_tree<'a>(
             Rectangle::new(origin + r.loc.to_physical_precise_round(scale), r.size.to_physical_precise_round(scale))
         })
         .collect();
-    if !rects.is_empty() {
-        markers.push(BlurMarker { index: out.len(), surface: surface.id(), rects });
+    if !rects.is_empty() && out.len() > start {
+        markers.push(BlurMarker { start, index: out.len(), surface: surface.id(), rects, masked: true });
     }
-}
-
-/// Full-screen scrim overlay namespaces that cover the whole output (no rounded outer corners) and
-/// should always receive compositor Dual-Kawase backdrop blur even if the toolkit did not attach
-/// `ext_background_effect_v1` directly to the scrim backdrop.
-fn layer_uses_fullscreen_glass_blur(namespace: &str) -> bool {
-    if namespace.ends_with("-catcher") || namespace.ends_with("-backdrop") {
-        return false;
-    }
-    matches!(
-        namespace,
-        "neodesk-settings"
-            | "neodesk-launcher"
-            | "neodesk-polkit"
-            | "window-switcher"
-            | "neodesk-clipboard"
-            | "neodesk-emoji"
-            | "neodesk-prompt"
-            | "neodesk-all-apps"
-            | "neodesk-installer"
-            | "neodesk-overview"
-            | "neodesk-help-overlay"
-            | "wifi-menu-password"
-            | "wifi-menu-connect"
-            | "wifi-menu-hidden"
-            | "wifi-menu-info"
-            | "wifi-menu-speedtest"
-    )
 }
 
 /// Append all mapped layer surfaces (and their popups) on `target` in physical coordinates to `out`, recording
@@ -196,26 +164,35 @@ fn push_layer_elements<'a>(
             push_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
         }
         let before = markers.len();
+        let surf_start = out.len();
         push_surface_tree(surface, origin, scale, renderer, out, markers);
-        if fullscreen_blur && markers.len() == before {
-            let lsize = geo.size.to_physical_precise_round(scale);
-            if lsize.w > 0 && lsize.h > 0 {
-                markers.push(BlurMarker {
-                    index: out.len(),
-                    surface: surface.id(),
-                    rects: vec![Rectangle::new(origin, lsize)],
-                });
+        if fullscreen_blur {
+            if let Some(m) = markers.get_mut(before) {
+                m.masked = false;
+            } else {
+                let lsize = geo.size.to_physical_precise_round(scale);
+                if lsize.w > 0 && lsize.h > 0 {
+                    markers.push(BlurMarker {
+                        start: surf_start,
+                        index: out.len(),
+                        surface: surface.id(),
+                        rects: vec![Rectangle::new(origin, lsize)],
+                        masked: false,
+                    });
+                }
             }
         }
     }
 }
 
-/// A surface's cached blurred backdrop, rebuilt only when what lies behind it changes.
+/// A surface's cached blurred backdrop, rebuilt only when what lies behind or on top of it changes.
 pub(crate) struct BlurCacheEntry {
     id: Id,
     commit: CommitCounter,
-    area: Rectangle<i32, Physical>,
-    signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)>,
+    bbox: Rectangle<i32, Physical>,
+    masked: bool,
+    bg_signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)>,
+    fg_signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)>,
     texture: smithay::backend::renderer::gles::GlesTexture,
 }
 
@@ -233,51 +210,96 @@ fn apply_blur<'a>(
     cache: &mut HashMap<ObjectId, BlurCacheEntry>,
     renderer: &mut DrmRenderer<'a>,
 ) {
+    let output_rect = Rectangle::from_size(output_size);
     for marker in markers.into_iter().rev() {
-        let Some(bbox) = marker.rects.iter().copied().reduce(Rectangle::merge) else { continue };
+        let Some(raw_bbox) = marker.rects.iter().copied().reduce(Rectangle::merge) else { continue };
+        let Some(bbox) = raw_bbox.intersection(output_rect) else { continue };
         let pad = crate::blur::BLUR_REACH_PX;
         let grown = Rectangle::new(
             (bbox.loc.x - pad, bbox.loc.y - pad).into(),
             (bbox.size.w + 2 * pad, bbox.size.h + 2 * pad).into(),
         );
-        let Some(area) = grown.intersection(Rectangle::from_size(output_size)) else { continue };
+        let Some(area) = grown.intersection(output_rect) else { continue };
         let scale_f = Scale::from(scale);
-        let signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)> = elements[marker.index..]
+        let bg_signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)> = elements[marker.index..]
             .iter()
             .map(|e| (e.id().clone(), e.current_commit(), e.geometry(scale_f)))
             .filter(|(_, _, geo)| geo.overlaps(area))
             .collect();
-        let reusable = cache.get(&marker.surface).is_some_and(|c| c.area == area && c.signature == signature);
+        let fg_signature: Vec<(Id, CommitCounter, Rectangle<i32, Physical>)> = if marker.masked {
+            elements[marker.start..marker.index]
+                .iter()
+                .map(|e| (e.id().clone(), e.current_commit(), e.geometry(scale_f)))
+                .filter(|(_, _, geo)| geo.overlaps(bbox))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let reusable = cache.get(&marker.surface).is_some_and(|c| {
+            c.bbox == bbox
+                && c.masked == marker.masked
+                && c.bg_signature == bg_signature
+                && c.fg_signature == fg_signature
+        });
         if !reusable {
-            let backdrop = render_backdrop(&elements[marker.index..], area, scale, clear, shaders, renderer);
-            match backdrop {
-                Some(texture) => {
-                    let entry = cache.entry(marker.surface.clone()).or_insert_with(|| BlurCacheEntry {
-                        id: Id::new(),
-                        commit: CommitCounter::default(),
-                        area,
-                        signature: Vec::new(),
-                        texture: texture.clone(),
-                    });
-                    entry.commit.increment();
-                    entry.area = area;
-                    entry.signature = signature;
-                    entry.texture = texture;
-                }
-                None => continue,
-            }
+            let Some(blurred) = render_backdrop(&elements[marker.index..], area, scale, clear, shaders, renderer)
+            else {
+                continue;
+            };
+            let fg_mask = if marker.masked && marker.start < marker.index {
+                render_foreground_mask(&elements[marker.start..marker.index], bbox, scale, renderer)
+            } else {
+                None
+            };
+            let Ok(texture) =
+                crate::blur::finish_blur(renderer.as_mut(), &shaders.blur, &blurred, area, bbox, fg_mask.as_ref())
+            else {
+                continue;
+            };
+            let entry = cache.entry(marker.surface.clone()).or_insert_with(|| BlurCacheEntry {
+                id: Id::new(),
+                commit: CommitCounter::default(),
+                bbox,
+                masked: marker.masked,
+                bg_signature: Vec::new(),
+                fg_signature: Vec::new(),
+                texture: texture.clone(),
+            });
+            entry.commit.increment();
+            entry.bbox = bbox;
+            entry.masked = marker.masked;
+            entry.bg_signature = bg_signature;
+            entry.fg_signature = fg_signature;
+            entry.texture = texture;
         }
         let Some(entry) = cache.get(&marker.surface) else { continue };
-        let blur = crate::blur::BlurElement::new(
-            entry.id.clone(),
-            entry.commit,
-            entry.texture.clone(),
-            area,
-            &marker.rects,
-            &shaders.blur,
-        );
+        let blur =
+            crate::blur::BlurElement::new(entry.id.clone(), entry.commit, entry.texture.clone(), bbox, &marker.rects);
         elements.insert(marker.index, DrmElement::Blur(blur));
     }
+}
+
+/// Render `foreground` (output-positioned elements of one blurred surface) inside `bbox` over transparent black
+/// so [`crate::blur::finish_blur`] can mask blur strictly to opaque/frosted card pixels and leave rounded corners
+/// and translucent CSS drop shadows completely unobstructed.
+fn render_foreground_mask<'a>(
+    foreground: &[DrmElement<'a>],
+    bbox: Rectangle<i32, Physical>,
+    scale: f64,
+    renderer: &mut DrmRenderer<'a>,
+) -> Option<smithay::backend::renderer::gles::GlesTexture> {
+    let relocated: Vec<RelocateRenderElement<&DrmElement<'a>>> = foreground
+        .iter()
+        .map(|e| RelocateRenderElement::from_element(e, (-bbox.loc.x, -bbox.loc.y), Relocate::Relative))
+        .collect();
+    let mut texture: smithay::backend::renderer::gles::GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, (bbox.size.w, bbox.size.h).into()).ok()?;
+    {
+        let mut framebuffer = renderer.bind(&mut texture).ok()?;
+        let mut tracker = OutputDamageTracker::new(bbox.size, scale, Transform::Normal);
+        tracker.render_output(renderer, &mut framebuffer, 0, &relocated, Color32F::TRANSPARENT).ok()?;
+    }
+    Some(texture)
 }
 
 /// Render `behind` (output-positioned elements) inside `area` offscreen, then blur it.
@@ -502,12 +524,18 @@ fn build_output_elements<'a>(
         }
         let managed = state.windows.iter().find(|m| m.window == *window);
         let fullscreen = managed.is_some_and(|m| m.fullscreen);
+        let undecorated_popup = managed.is_some_and(crate::state::ManagedWindow::is_undecorated_popup);
         let tile_clip = managed.filter(|m| !m.fullscreen).and_then(|m| m.tile_rect);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
-        let look = shaders.filter(|_| !fullscreen && !state.game_mode.enabled && !address.is_empty()).map(|shaders| {
-            WindowLook { shaders, focused, accent: state.effects.accent_rgba, light: state.effects.light_rgba }
-        });
+        let look = shaders
+            .filter(|_| !fullscreen && !undecorated_popup && !state.game_mode.enabled && !address.is_empty())
+            .map(|shaders| WindowLook {
+                shaders,
+                focused,
+                accent: state.effects.accent_rgba,
+                light: state.effects.light_rgba,
+            });
         push_window_elements(
             window,
             &address,

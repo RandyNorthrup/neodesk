@@ -91,7 +91,7 @@ macro_rules! panel_glass {
                                      rgba(13, 8, 9, 0.97) 100%);
          border: 1px solid rgba(224, 191, 184, 0.34); border-top: none; border-radius: 0 0 20px 20px;
          padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(22px);
-         box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);"
+         box-shadow: inset 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px rgba(183, 110, 121, 0.35);"
     };
 }
 

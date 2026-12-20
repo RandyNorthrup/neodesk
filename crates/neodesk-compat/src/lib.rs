@@ -1456,10 +1456,7 @@ fn sync_office_reg_dpi(pfx: &Path, effective_dpi: u32) -> bool {
             updated.push_str(raw_line);
         }
     }
-    if changed && fs::write(&office_reg, updated).is_ok() {
-        return true;
-    }
-    false
+    changed && fs::write(&office_reg, updated).is_ok()
 }
 
 /// Update `neodesk.reg` after the user tweaks Display Pipeline or DPI inside the Slide-Down Option Menu.

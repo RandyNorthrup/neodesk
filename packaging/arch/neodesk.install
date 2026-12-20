@@ -52,6 +52,13 @@ post_install() {
 	if [ -f /usr/share/neodesk/os/user-dirs.defaults ]; then
 		install -Dm644 /usr/share/neodesk/os/user-dirs.defaults /etc/xdg/user-dirs.defaults >/dev/null 2>&1 || true
 	fi
+	if [ -f /usr/share/neodesk/os/neodesk-profile.ps1 ] && [ -d /opt/microsoft/powershell/7 ]; then
+		install -Dm644 /usr/share/neodesk/os/neodesk-profile.ps1 /opt/microsoft/powershell/7/profile.ps1 >/dev/null 2>&1 || true
+	fi
+	if [ -x /usr/bin/pwsh ] && [ -f /etc/shells ]; then
+		grep -qx '/usr/bin/pwsh' /etc/shells || printf '/usr/bin/pwsh\n' >>/etc/shells
+		grep -qx '/bin/pwsh' /etc/shells || printf '/bin/pwsh\n' >>/etc/shells
+	fi
 	if command -v update-mime-database >/dev/null 2>&1; then
 		update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 	fi

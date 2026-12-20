@@ -67,3 +67,7 @@ application/x-cbm-rom=org.neodesk.Compat.desktop
 application/x-amiga-disk-format=org.neodesk.Compat.desktop
 application/x-dos-rom=org.neodesk.Compat.desktop
 application/x-scummvm-rom=org.neodesk.Compat.desktop
+
+# Microsoft PowerShell 7 scripts & modules (safe edit by default; explicit Run with PowerShell in File Explorer)
+text/x-powershell=org.neodesk.TextEditor.desktop
+application/x-powershell=org.neodesk.TextEditor.desktop

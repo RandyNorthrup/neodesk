@@ -42,6 +42,11 @@ mkdir -p "$work/win11-icons"
 cp "$root/packaging/win11-icons/PKGBUILD" "$work/win11-icons/"
 (cd "$work/win11-icons" && makepkg --syncdeps --noconfirm)
 
+echo "==> Building powershell-neodesk Arch package..."
+mkdir -p "$work/powershell"
+cp "$root/packaging/powershell/PKGBUILD" "$root/packaging/powershell/powershell-neodesk.install" "$work/powershell/"
+(cd "$work/powershell" && makepkg --syncdeps --noconfirm)
+
 if [ -f "$root/packaging/repo/neodesk-keyring/neodesk.gpg" ] || [ -n "${NEODESK_GPG_KEY:-}" ]; then
 	echo "==> Building neodesk-keyring Arch package..."
 	mkdir -p "$work/neodesk-keyring"
@@ -119,6 +124,7 @@ mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
+cp "$work"/powershell/powershell-neodesk-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/neodesk-keyring" ]; then
 	cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
 fi

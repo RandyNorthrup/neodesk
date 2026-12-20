@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Original Windows 11 Fluent-style icon for PowerShell on NeoDesk OS -->
+  <defs>
+    <linearGradient id="ps_bg" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#2B7DE9"/>
+      <stop offset="55%" stop-color="#0E4B9E"/>
+      <stop offset="100%" stop-color="#08285A"/>
+    </linearGradient>
+    <linearGradient id="ps_top" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#58A6FF"/>
+      <stop offset="100%" stop-color="#2B7DE9"/>
+    </linearGradient>
+    <linearGradient id="ps_glyph" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCEBFF"/>
+    </linearGradient>
+  </defs>
+  <!-- Slanted-feel Fluent rounded PowerShell console tile -->
+  <rect x="6" y="10" width="52" height="44" rx="7" fill="url(#ps_bg)"/>
+  <!-- Subtle top window highlight bar -->
+  <path d="M13,10 H51 C54.9,10 58,13.1 58,17 V18.5 H6 V17 C6,13.1 9.1,10 13,10 Z" fill="url(#ps_top)" fill-opacity="0.45"/>
+  <path d="M13,10.8 H51 C54.4,10.8 57.2,13.6 57.2,17" fill="none" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="0.9"/>
+  <!-- Iconic bold PowerShell chevron prompt -->
+  <path d="M17.5,24.5 L31,34.5 L17.5,44.5" fill="none" stroke="url(#ps_glyph)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- PowerShell horizontal cursor bar -->
+  <rect x="33" y="40.5" width="15" height="4.6" rx="2.3" fill="#7CC4FF"/>
+</svg>

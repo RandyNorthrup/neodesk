@@ -225,6 +225,11 @@ impl CompositorHandler for NeoDeskComp {
 
         self.needs_redraw = true;
     }
+
+    fn destroyed(&mut self, _surface: &WlSurface) {
+        self.popups.cleanup();
+        self.needs_redraw = true;
+    }
 }
 
 impl XdgShellHandler for NeoDeskComp {
@@ -257,6 +262,11 @@ impl XdgShellHandler for NeoDeskComp {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.remove_window_by_toplevel(&surface);
         self.prune_closed_windows();
+    }
+
+    fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        self.popups.cleanup();
+        self.needs_redraw = true;
     }
 
     fn parent_changed(&mut self, surface: ToplevelSurface) {

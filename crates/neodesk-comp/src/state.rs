@@ -326,6 +326,29 @@ impl ManagedWindow {
         false
     }
 
+    /// True when this window is a popup, tooltip, menu, notification, splash overlay, or thin
+    /// (`<= 4 px`) auxiliary shadow/border helper whose own alpha/drop-shadow geometry must be
+    /// composited verbatim without a compositor border, glow, or rounded clip around its bounds.
+    #[must_use]
+    pub fn is_undecorated_popup(&self) -> bool {
+        if self.is_auxiliary_tiny() {
+            return true;
+        }
+        self.window.x11_surface().is_some_and(|x11| {
+            matches!(
+                x11.window_type(),
+                Some(
+                    smithay::xwayland::xwm::WmWindowType::Splash
+                        | smithay::xwayland::xwm::WmWindowType::Menu
+                        | smithay::xwayland::xwm::WmWindowType::PopupMenu
+                        | smithay::xwayland::xwm::WmWindowType::DropdownMenu
+                        | smithay::xwayland::xwm::WmWindowType::Tooltip
+                        | smithay::xwayland::xwm::WmWindowType::Notification
+                )
+            )
+        })
+    }
+
     /// Export as NeoDesk's wire window representation.
     #[must_use]
     pub fn to_wire(&self, pid: Option<u32>, monitor: String, frame: Option<Rectangle<i32, Logical>>) -> WireWindow {

@@ -1,0 +1,102 @@
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -2222,6 +2222,8 @@
+  */
+ void wayland_surface_clear_role(struct wayland_surface *surface)
+ {
++    struct wayland_surface *subsurface_parent_to_commit = NULL;
++
+     TRACE("surface=%p\n", surface);
+     neutron_zorder_changed();   /* NEUTRON zgen: the owned-subsurface set may change */
+ 
+@@ -2320,6 +2322,17 @@
+     case WAYLAND_SURFACE_ROLE_SUBSURFACE:
+         if (surface->wl_subsurface)
+         {
++            struct wayland_win_data *parent_data;
++
++            if (surface->toplevel_hwnd &&
++                (parent_data = wayland_win_data_get_nolock(surface->toplevel_hwnd)) &&
++                parent_data->wayland_surface &&
++                parent_data->wayland_surface != surface &&
++                parent_data->wayland_surface->wl_surface == surface->subsurface_parent &&
++                parent_data->wayland_surface->neutron_wl_committed)
++            {
++                subsurface_parent_to_commit = parent_data->wayland_surface;
++            }
+             wl_subsurface_destroy(surface->wl_subsurface);
+             surface->wl_subsurface = NULL;
+         }
+@@ -2367,6 +2380,9 @@
+     surface->buffer_width = 0;
+     surface->buffer_height = 0;
+ 
++    if (subsurface_parent_to_commit)
++        neutron_surface_commit(subsurface_parent_to_commit);
++
+     wl_display_flush(process_wayland.wl_display);
+ }
+ 
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -1246,6 +1246,42 @@
+     return on;
+ }
+ 
++/* Suppress detached Win32 fake-shadow border strips (e.g. Microsoft Office's
++ * MSO_BORDEREFFECT_WINDOW_CLASS) which rely on global Windows desktop coordinates
++ * to surround an Office window with 4px drop-shadow strips. Under Wayland, unowned
++ * strips become detached xdg_toplevels (e.g. 638x4 parked at (0, 30)), while owned
++ * strips become wl_subsurfaces that can remain offset across a surviving window when
++ * a sibling Office window closes and the layout changes. Kill switch:
++ * NEUTRON_SUPPRESS_BORDER_SHADOW=0. */
++static BOOL neutron_suppress_border_shadow(void)
++{
++    static int on = -1;
++    if (on < 0) on = neutron_gate("NEUTRON_SUPPRESS_BORDER_SHADOW", TRUE);
++    return on;
++}
++
++static BOOL is_detached_border_shadow_window(HWND hwnd)
++{
++    static const WCHAR border_class[] = {
++        'M','S','O','_','B','O','R','D','E','R','E','F','F','E','C','T','_',
++        'W','I','N','D','O','W','_','C','L','A','S','S'
++    };
++    WCHAR buf[64];
++    UNICODE_STRING name = { 0, sizeof(buf), buf };
++    int i, len;
++
++    if (!neutron_suppress_border_shadow()) return FALSE;
++    len = NtUserGetClassName(hwnd, FALSE, &name);
++    if (len != ARRAY_SIZE(border_class)) return FALSE;
++    for (i = 0; i < len; i++)
++    {
++        WCHAR c = buf[i];
++        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
++        if (c != border_class[i]) return FALSE;
++    }
++    return TRUE;
++}
++
+ static BOOL wayland_win_data_create_wayland_surface(struct wayland_win_data *data,
+                                                     struct wayland_surface *toplevel_surface,
+                                                     struct wayland_surface *owner_surface,
+@@ -1261,7 +1297,8 @@
+     TRACE("hwnd=%p\n", data->hwnd);
+ 
+     visible = ((style & WS_VISIBLE) == WS_VISIBLE) &&
+-               (!(exstyle & WS_EX_LAYERED) || data->layered_attribs_set);
++               (!(exstyle & WS_EX_LAYERED) || data->layered_attribs_set) &&
++               !is_detached_border_shadow_window(data->hwnd);
+ 
+     if (!visible) role = WAYLAND_SURFACE_ROLE_NONE;
+     /* NEUTRON tray-popup-layer: a tray menu stays one while it is shown; a new one needs a fresh tray click */
+@@ -2622,6 +2659,7 @@
+ 
+         if (data->wayland_surface)
+         {
++            neutron_detach_subsurfaces_of(data->wayland_surface->wl_surface, data->hwnd);
+             wayland_surface_destroy(data->wayland_surface);
+             data->wayland_surface = NULL;
+         }

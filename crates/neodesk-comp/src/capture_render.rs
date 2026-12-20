@@ -16,16 +16,20 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
-use smithay::backend::renderer::element::{AsRenderElements, Kind, RenderElement};
-use smithay::backend::renderer::gles::GlesTexture;
+use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
+use smithay::backend::renderer::element::{AsRenderElements, Id, Kind, RenderElement};
+use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{
-    Color32F, ExportMem, ImportAll, ImportMem, Offscreen, Renderer, RendererSuper, Texture, TextureMapping,
+    Bind, Color32F, ExportMem, ImportAll, Offscreen, Renderer, RendererSuper, Texture, TextureMapping,
 };
 use smithay::desktop::{PopupManager, layer_map_for_output};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::output::Output;
 use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::protocol::{wl_output, wl_shm};
 use smithay::utils::{Buffer as BufferCoord, Physical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::seat::WaylandFocus;
@@ -35,15 +39,17 @@ use wayland_protocols::ext::image_copy_capture::v1::server::ext_image_copy_captu
 use wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::Flags as ScreencopyFlags;
 
 use crate::backend::surface_cursor_hotspot;
+use crate::blur::{BlurElement, BlurMarker, BlurShaders, layer_uses_fullscreen_glass_blur};
 use crate::cursor::CursorThemeCache;
 use crate::protocols::{PendingCapture, PendingScreencopy};
 use crate::state::NeoDeskComp;
 
 smithay::backend::renderer::element::render_elements! {
     /// Composite element enum rendered offscreen for headless and nested output screencopies.
-    CaptureOutputElement<R> where R: ImportAll + ImportMem;
-    Surface = WaylandSurfaceRenderElement<R>,
-    Cursor = MemoryRenderBufferRenderElement<R>,
+    CaptureOutputElement<=GlesRenderer>;
+    Surface = WaylandSurfaceRenderElement<GlesRenderer>,
+    Cursor = MemoryRenderBufferRenderElement<GlesRenderer>,
+    Blur = BlurElement,
 }
 
 /// Immediately refuse every queued window capture and output screencopy when the session is locked.
@@ -146,14 +152,12 @@ pub(crate) fn fulfill_output_screencopies_with_elements<R, E>(
 
 /// Complete every queued `zwlr_screencopy_frame_v1` on headless and nested backends using `renderer`.
 /// Requests for unknown or powered-off outputs fail immediately; none is ever left unanswered.
-pub(crate) fn fulfill_pending_screencopies<R>(
+pub(crate) fn fulfill_pending_screencopies(
     state: &mut NeoDeskComp,
-    renderer: &mut R,
+    renderer: &mut GlesRenderer,
+    blur_shaders: Option<&BlurShaders>,
     mut cursor_cache: Option<&mut CursorThemeCache>,
-) where
-    R: Renderer + ImportAll + ImportMem + Offscreen<GlesTexture> + ExportMem,
-    <R as RendererSuper>::TextureId: Texture + Clone + Send + 'static,
-{
+) {
     if fail_if_locked(state) {
         return;
     }
@@ -187,8 +191,15 @@ pub(crate) fn fulfill_pending_screencopies<R>(
         }
         let want_cursor = group.iter().any(|p| p.overlay_cursor);
         let (_, _, scale) = state.render_target_for_output(&output);
-        let (elements, cursor_count) =
-            build_capture_output_elements(state, &output, renderer, want_cursor, cursor_cache.as_deref_mut());
+        let (elements, cursor_count) = build_capture_output_elements(
+            state,
+            &output,
+            renderer,
+            blur_shaders,
+            clear,
+            want_cursor,
+            cursor_cache.as_deref_mut(),
+        );
         let cursor_end = cursor_count.min(elements.len());
         let (with_cursor, without_cursor): (Vec<_>, Vec<_>) = group.into_iter().partition(|p| p.overlay_cursor);
         if !without_cursor.is_empty() {
@@ -201,20 +212,20 @@ pub(crate) fn fulfill_pending_screencopies<R>(
 }
 
 /// Build the front-to-back render elements for `output` on headless/nested backends (cursor, Overlay/Top layers,
-/// windows overlapping `output`, Bottom/Background layers). Returns `(elements, cursor_count)`.
-fn build_capture_output_elements<R>(
+/// windows overlapping `output`, Bottom/Background layers, plus frosted-glass backdrop blur matching bare-metal DRM).
+/// Returns `(elements, cursor_count)`.
+fn build_capture_output_elements(
     state: &NeoDeskComp,
     output: &Output,
-    renderer: &mut R,
+    renderer: &mut GlesRenderer,
+    blur_shaders: Option<&BlurShaders>,
+    clear: Color32F,
     include_cursor: bool,
     cursor_cache: Option<&mut CursorThemeCache>,
-) -> (Vec<CaptureOutputElement<R>>, usize)
-where
-    R: Renderer + ImportAll + ImportMem,
-    <R as RendererSuper>::TextureId: Texture + Clone + Send + 'static,
-{
+) -> (Vec<CaptureOutputElement>, usize) {
     let (render_output, out_geo, scale) = state.render_target_for_output(output);
-    let mut elements: Vec<CaptureOutputElement<R>> = Vec::new();
+    let mut elements: Vec<CaptureOutputElement> = Vec::new();
+    let mut markers: Vec<BlurMarker> = Vec::new();
 
     if include_cursor && out_geo.to_f64().contains(state.pointer_location) {
         let local = state.pointer_location - out_geo.loc.to_f64();
@@ -247,8 +258,8 @@ where
 
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_capture_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut elements);
-        push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements);
+        push_capture_layer_elements(&layer_map, Layer::Overlay, scale, renderer, &mut elements, &mut markers);
+        push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements, &mut markers);
     }
 
     for window in state.space.elements().rev() {
@@ -291,47 +302,143 @@ where
 
     {
         let layer_map = layer_map_for_output(&render_output);
-        push_capture_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut elements);
-        push_capture_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut elements);
+        push_capture_layer_elements(&layer_map, Layer::Bottom, scale, renderer, &mut elements, &mut markers);
+        push_capture_layer_elements(&layer_map, Layer::Background, scale, renderer, &mut elements, &mut markers);
+    }
+
+    if let Some(shaders) = blur_shaders
+        && !state.game_mode.enabled
+        && !markers.is_empty()
+        && let Some(mode) = output.current_mode()
+    {
+        apply_capture_blur(&mut elements, markers, mode.size, scale, clear, shaders, renderer);
     }
 
     (elements, cursor_count)
 }
 
-fn push_capture_layer_elements<R>(
+fn push_capture_surface_tree(
+    surface: &WlSurface,
+    origin: Point<i32, Physical>,
+    scale: f64,
+    renderer: &mut GlesRenderer,
+    out: &mut Vec<CaptureOutputElement>,
+    markers: &mut Vec<BlurMarker>,
+) {
+    let start = out.len();
+    out.extend(
+        render_elements_from_surface_tree(renderer, surface, origin, scale, 1.0, Kind::Unspecified)
+            .into_iter()
+            .map(CaptureOutputElement::Surface),
+    );
+    let rects: Vec<Rectangle<i32, Physical>> = crate::blur::blur_rects(surface)
+        .into_iter()
+        .map(|r| {
+            Rectangle::new(origin + r.loc.to_physical_precise_round(scale), r.size.to_physical_precise_round(scale))
+        })
+        .collect();
+    if !rects.is_empty() && out.len() > start {
+        markers.push(BlurMarker { start, index: out.len(), surface: surface.id(), rects, masked: true });
+    }
+}
+
+fn push_capture_layer_elements(
     layer_map: &smithay::desktop::LayerMap,
     target: Layer,
     scale: f64,
-    renderer: &mut R,
-    out: &mut Vec<CaptureOutputElement<R>>,
-) where
-    R: Renderer + ImportAll + ImportMem,
-    <R as RendererSuper>::TextureId: Texture + Clone + 'static,
-{
+    renderer: &mut GlesRenderer,
+    out: &mut Vec<CaptureOutputElement>,
+    markers: &mut Vec<BlurMarker>,
+) {
     for layer in crate::backend::ordered_layers_front_to_back(layer_map, target) {
         let Some(geo) = layer_map.layer_geometry(layer) else { continue };
         let origin: Point<i32, Physical> = geo.loc.to_physical_precise_round(scale);
         let surface = layer.wl_surface();
+        let fullscreen_blur = layer_uses_fullscreen_glass_blur(layer.namespace());
         for (popup, popup_offset) in PopupManager::popups_for_surface(surface) {
             let offset: Point<i32, Physical> = (popup_offset - popup.geometry().loc).to_physical_precise_round(scale);
-            out.extend(
-                render_elements_from_surface_tree(
-                    renderer,
-                    popup.wl_surface(),
-                    origin + offset,
-                    scale,
-                    1.0,
-                    Kind::Unspecified,
-                )
-                .into_iter()
-                .map(CaptureOutputElement::Surface),
-            );
+            push_capture_surface_tree(popup.wl_surface(), origin + offset, scale, renderer, out, markers);
         }
-        out.extend(
-            render_elements_from_surface_tree(renderer, surface, origin, scale, 1.0, Kind::Unspecified)
-                .into_iter()
-                .map(CaptureOutputElement::Surface),
+        let before = markers.len();
+        let surf_start = out.len();
+        push_capture_surface_tree(surface, origin, scale, renderer, out, markers);
+        if fullscreen_blur {
+            if let Some(m) = markers.get_mut(before) {
+                m.masked = false;
+            } else {
+                let lsize = geo.size.to_physical_precise_round(scale);
+                if lsize.w > 0 && lsize.h > 0 {
+                    markers.push(BlurMarker {
+                        start: surf_start,
+                        index: out.len(),
+                        surface: surface.id(),
+                        rects: vec![Rectangle::new(origin, lsize)],
+                        masked: false,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Insert Dual-Kawase blurred backdrops under every surface in `markers` using the exact same
+/// `blur::kawase` + `blur::finish_blur` foreground-alpha-masked pipeline as bare-metal DRM.
+fn apply_capture_blur(
+    elements: &mut Vec<CaptureOutputElement>,
+    markers: Vec<BlurMarker>,
+    output_size: Size<i32, Physical>,
+    scale: f64,
+    clear: Color32F,
+    shaders: &BlurShaders,
+    renderer: &mut GlesRenderer,
+) {
+    let output_rect = Rectangle::from_size(output_size);
+    for marker in markers.into_iter().rev() {
+        let Some(raw_bbox) = marker.rects.iter().copied().reduce(Rectangle::merge) else { continue };
+        let Some(bbox) = raw_bbox.intersection(output_rect) else { continue };
+        let pad = crate::blur::BLUR_REACH_PX;
+        let grown = Rectangle::new(
+            (bbox.loc.x - pad, bbox.loc.y - pad).into(),
+            (bbox.size.w + 2 * pad, bbox.size.h + 2 * pad).into(),
         );
+        let Some(area) = grown.intersection(output_rect) else { continue };
+        let behind: Vec<RelocateRenderElement<&CaptureOutputElement>> = elements[marker.index..]
+            .iter()
+            .map(|e| RelocateRenderElement::from_element(e, (-area.loc.x, -area.loc.y), Relocate::Relative))
+            .collect();
+        let Ok(mut bg_tex) = renderer.create_buffer(Fourcc::Abgr8888, (area.size.w, area.size.h).into()) else {
+            continue;
+        };
+        let rendered_bg = renderer.bind(&mut bg_tex).is_ok_and(|mut fb| {
+            let mut tracker = OutputDamageTracker::new(area.size, scale, Transform::Normal);
+            tracker.render_output(renderer, &mut fb, 0, &behind, clear).is_ok()
+        });
+        if !rendered_bg {
+            continue;
+        }
+        let Ok(blurred) = crate::blur::kawase(renderer, shaders, bg_tex, area.size) else {
+            continue;
+        };
+        let fg_mask = if marker.masked && marker.start < marker.index {
+            let foreground: Vec<RelocateRenderElement<&CaptureOutputElement>> = elements[marker.start..marker.index]
+                .iter()
+                .map(|e| RelocateRenderElement::from_element(e, (-bbox.loc.x, -bbox.loc.y), Relocate::Relative))
+                .collect();
+            renderer.create_buffer(Fourcc::Abgr8888, (bbox.size.w, bbox.size.h).into()).ok().and_then(|mut fg_tex| {
+                let ok = renderer.bind(&mut fg_tex).is_ok_and(|mut fb| {
+                    let mut tracker = OutputDamageTracker::new(bbox.size, scale, Transform::Normal);
+                    tracker.render_output(renderer, &mut fb, 0, &foreground, Color32F::TRANSPARENT).is_ok()
+                });
+                ok.then_some(fg_tex)
+            })
+        } else {
+            None
+        };
+        let Ok(texture) = crate::blur::finish_blur(renderer, shaders, &blurred, area, bbox, fg_mask.as_ref()) else {
+            continue;
+        };
+        let blur = BlurElement::new(Id::new(), CommitCounter::default(), texture, bbox, &marker.rects);
+        elements.insert(marker.index, CaptureOutputElement::Blur(blur));
     }
 }
 

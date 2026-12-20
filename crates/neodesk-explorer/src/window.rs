@@ -889,6 +889,14 @@ impl Window {
         let pastable = self.pastable.get(); // App.AppModel.IsPasteEnabled
         self.enable("paste-to-selection", pastable && folder_shown && (selected.is_empty() || one_folder));
         self.enable("open-terminal", folder_shown && (selected.is_empty() || selected.iter().any(|i| i.is_dir)));
+        let has_pwsh = std::path::Path::new("/usr/bin/pwsh").is_file();
+        self.enable(
+            "open-powershell",
+            has_pwsh && folder_shown && (selected.is_empty() || selected.iter().any(|i| i.is_dir)),
+        );
+        let one_ps1 =
+            matches!(selected.as_slice(), [item] if !item.is_dir && item.name.to_ascii_lowercase().ends_with(".ps1"));
+        self.enable("run-powershell", has_pwsh && on_items && one_ps1);
         self.enable("rename", on_items && selected.len() == 1 && !place.is_trash());
         self.enable("properties", any || matches!(place, Place::Folder(_)));
         self.enable("restore", place.is_trash() && any);
@@ -1614,6 +1622,58 @@ impl Window {
         }
     }
 
+    /// Open Microsoft PowerShell 7 inside NeoDesk Terminal in the selected folder (or current folder).
+    fn open_powershell(&self) {
+        let Some(tab) = self.tab() else { return };
+        let selected = tab.selected();
+        let folder = if selected.is_empty() {
+            tab.place().file().and_then(|f| f.path())
+        } else {
+            selected
+                .iter()
+                .find(|i| i.is_dir)
+                .and_then(|i| Location::from_uri(i.target_uri.as_ref().unwrap_or(&i.uri)).path())
+        };
+        if let Some(folder) = folder {
+            let argv = vec![
+                "neodesk".to_owned(),
+                "terminal".to_owned(),
+                "--cwd".to_owned(),
+                folder.to_string_lossy().into_owned(),
+                "-e".to_owned(),
+                "/usr/bin/pwsh".to_owned(),
+                "-NoLogo".to_owned(),
+            ];
+            if let Err(err) = launching::spawn_in(&argv, &folder) {
+                dialogs::tell(self.window.upcast_ref(), strings::OPEN_IN_POWERSHELL, &err.to_string());
+            }
+        }
+    }
+
+    /// Execute the selected `.ps1` script inside an interactive PowerShell 7 NeoDesk Terminal window.
+    fn run_powershell_script(&self) {
+        let Some(tab) = self.tab() else { return };
+        let selected = tab.selected();
+        let Some(item) = selected.first() else { return };
+        let Some(path) = Location::from_uri(item.target_uri.as_ref().unwrap_or(&item.uri)).path() else { return };
+        let parent = path.parent().unwrap_or_else(|| std::path::Path::new("/"));
+        let argv = vec![
+            "neodesk".to_owned(),
+            "terminal".to_owned(),
+            "--cwd".to_owned(),
+            parent.to_string_lossy().into_owned(),
+            "-e".to_owned(),
+            "/usr/bin/pwsh".to_owned(),
+            "-NoLogo".to_owned(),
+            "-NoExit".to_owned(),
+            "-File".to_owned(),
+            path.to_string_lossy().into_owned(),
+        ];
+        if let Err(err) = launching::spawn_in(&argv, parent) {
+            dialogs::tell(self.window.upcast_ref(), strings::RUN_WITH_POWERSHELL, &err.to_string());
+        }
+    }
+
     // ── Menus ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// The context menu for the selection (or the folder itself) (CTX-01, CTX-02).
@@ -1661,7 +1721,7 @@ impl Window {
                 menu.append_section(None, &section(&[(strings::COPY_PATH, "win.copy-path"), pin]));
                 // ContentPageContextFlyoutFactory: Open in Terminal when every item selected is a folder
                 if tab.selected().iter().all(|i| i.is_dir) {
-                    menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
+                    append_folder_shell_section(&menu);
                 }
             }
             None if place.is_trash() => {
@@ -1708,7 +1768,7 @@ impl Window {
                 edit.append(Some(strings::REDO), Some("win.redo"));
                 edit.append_item(&submenu(strings::NEW, &icons::layered("New.Item"), &new));
                 menu.append_section(None, &edit);
-                menu.append_section(None, &section(&[(strings::OPEN_IN_TERMINAL, "win.open-terminal")]));
+                append_folder_shell_section(&menu);
             }
         }
         popup(&menu, widget, Some((x, y)), Opening::AtOnce); // FastContextFlyout
@@ -2145,6 +2205,8 @@ impl Window {
         self.add_action("toggle-theme", |w| w.services.toggle_palette());
         self.add_action("toggle-sidebar", |w| w.toggle_sidebar());
         self.add_action("open-terminal", |w| w.open_terminal());
+        self.add_action("open-powershell", |w| w.open_powershell());
+        self.add_action("run-powershell", |w| w.run_powershell_script());
         self.add_action("context-menu", |w| {
             // a sidebar item or a card of Home with the keyboard has its own menu
             if let Some(focus) = GtkWindowExt::focus(&w.window) {
@@ -2754,6 +2816,15 @@ fn build_split_paned(pages: &gtk::Stack) -> gtk::Paned {
     split
 }
 
+fn append_folder_shell_section(menu: &gio::Menu) {
+    let part = gio::Menu::new();
+    if std::path::Path::new("/usr/bin/pwsh").is_file() {
+        part.append(Some(strings::OPEN_IN_POWERSHELL), Some("win.open-powershell"));
+    }
+    part.append(Some(strings::OPEN_IN_TERMINAL), Some("win.open-terminal"));
+    menu.append_section(None, &part);
+}
+
 fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items: &[Rc<Item>]) {
     let local_paths: Vec<std::path::PathBuf> =
         selected_items.iter().filter_map(|i| Location::from_uri(&i.uri).path()).collect();
@@ -2768,6 +2839,12 @@ fn append_item_superpower_sections(menu: &gio::Menu, item: &Item, selected_items
         has_tools = true;
     }
     if local_paths.len() == 1 && local_paths[0].is_file() {
+        if std::path::Path::new("/usr/bin/pwsh").is_file()
+            && local_paths[0].extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ps1"))
+        {
+            tools.append(Some(strings::RUN_WITH_POWERSHELL), Some("win.run-powershell"));
+            has_tools = true;
+        }
         if neodesk_core::drives::is_mountable_disk_image(&local_paths[0]) {
             tools.append(Some("Mount"), Some("win.mount-image"));
             has_tools = true;

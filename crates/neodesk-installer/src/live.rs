@@ -92,6 +92,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "libretro-mame",
     "libretro-scummvm",
     "wine-neodesk",
+    "powershell-neodesk",
     "wine-mono",
     "wine-gecko",
     "winetricks",
