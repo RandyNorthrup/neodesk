@@ -37,8 +37,8 @@ use neodesk_compat_core::prefix::{
     AppManifest, GraphicsDriver, Win32Palette, WindowsEngine, build_gamescope_args, build_launch_env,
     discover_installed_shortcuts, ensure_cloud_app_home_folders, ensure_isolated_library_link, kernel_has_ntsync,
     load_manifest, prefix_dir, prefix_has_core_fonts, render_desktop_entry, render_registry_patch_for_prefix,
-    render_registry_patch_with_dpi, repair_environment, sanitize_app_id, save_manifest, sync_user_folder_links,
-    uninstall_app,
+    render_registry_patch_with_dpi, repair_environment, resolve_effective_dpi, sanitize_app_id, save_manifest,
+    sync_user_folder_links, uninstall_app,
 };
 use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
@@ -197,7 +197,7 @@ pub fn install_windows_app(
         working_dir: Some(app_bin_dir),
         is_game,
         realtime_audio,
-        dpi,
+        dpi: 0,
         ..AppManifest::default()
     };
 
@@ -271,7 +271,7 @@ pub fn prepare_portable_app(dirs: &XdgDirs, inspection: &FileInspection) -> Resu
         working_dir,
         is_game: plan.is_game,
         realtime_audio: plan.realtime_audio,
-        dpi,
+        dpi: 0,
         ..AppManifest::default()
     };
     save_manifest(&pfx_root, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
@@ -471,6 +471,30 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         let _ = fs::create_dir_all(&cache_dir);
         env.insert("VKD3D_SHADER_CACHE_PATH".to_owned(), cache_dir.to_string_lossy().into_owned());
     }
+    if manifest.enable_dxvk && !env.contains_key("DXVK_STATE_CACHE_PATH") {
+        let cache_dir = pfx.parent().unwrap_or(pfx).join("dxvk-cache");
+        let _ = fs::create_dir_all(&cache_dir);
+        env.insert("DXVK_STATE_CACHE_PATH".to_owned(), cache_dir.to_string_lossy().into_owned());
+    }
+    env.entry("MESA_SHADER_CACHE_MAX_SIZE".to_owned()).or_insert_with(|| "4G".to_owned());
+    // On compact systems (<= 4 logical CPUs), cap per-device DXVK shader compiler threads to 1
+    // for non-game desktop apps (e.g. Microsoft Outlook/Office, which create multiple D3D11
+    // devices) so background pipeline compilation never starves interactive UI threads.
+    let low_core_host = std::thread::available_parallelism().is_ok_and(|n| n.get() <= 4);
+    if low_core_host && !manifest.is_game && manifest.enable_dxvk {
+        match env.get_mut("DXVK_CONFIG") {
+            Some(existing) if !existing.contains("dxvk.numCompilerThreads") => {
+                if !existing.is_empty() && !existing.trim_end().ends_with(';') {
+                    existing.push_str("; ");
+                }
+                existing.push_str("dxvk.numCompilerThreads = 1");
+            }
+            None => {
+                env.insert("DXVK_CONFIG".to_owned(), "dxvk.numCompilerThreads = 1".to_owned());
+            }
+            _ => {}
+        }
+    }
     if is_adobe_dva_manifest(manifest) {
         env.entry("NEUTRON_DISABLE_BTW".to_owned()).or_insert_with(|| "1".to_owned());
     }
@@ -488,12 +512,6 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         // Avoid WineD3D OpenGL's 2x HiDPI bottom-half viewport shift on Ableton Live 12; Vulkan
         // WineD3D lets Ableton fall back cleanly to crisp 2x native HiDPI rendering.
         env.entry("WINE_D3D_CONFIG".to_owned()).or_insert_with(|| "renderer=vulkan".to_owned());
-    }
-    // `neodesk-comp` tiles full-workspace windows with outer gaps (e.g. 1268x788 in 1280x800) plus
-    // `Maximized` + `Tiled*`. Preserve `Maximized` so apps like Adobe InDesign / InCopy fill the
-    // tile cleanly instead of restoring down to a small saved `rcNormalPosition`.
-    if manifest.driver == GraphicsDriver::Wayland {
-        env.entry("NEUTRON_TILED_NOT_MAX".to_owned()).or_insert_with(|| "0".to_owned());
     }
     if is_creative_cloud_desktop_manifest(manifest) && env.get("DISPLAY").is_some_and(|d| !d.is_empty()) {
         // Creative Cloud Desktop's CEF 116 shell renders cleanly over 2x XWayland; keep Wayland
@@ -562,6 +580,250 @@ pub fn manifest_for_exe_in_prefix(
 
 const WINESERVER_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 const WINESERVER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+const WINESERVER_KEEPALIVE_SECS: &str = "20";
+const MIN_BASE_PREFIX_FREE_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+
+/// Shared pre-initialized golden Wine base prefix (`$XDG_DATA_HOME/neodesk/compat/.base-prefix`)
+/// cloned via `cp -a --reflink=auto` when provisioning any new Windows app so setup skips the
+/// 15–20 s `wineboot --init` step (`H146`).
+#[must_use]
+pub fn base_prefix_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.data_home.join(neodesk_core::paths::APP_NAME).join("compat/.base-prefix")
+}
+
+fn mtime_nanos(path: &Path) -> u128 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos())
+}
+
+fn base_prefix_fingerprint() -> String {
+    let inf = Path::new("/usr/share/wine/wine.inf");
+    let inf_len = fs::metadata(inf).map_or(0, |m| m.len());
+    let inf_mt = mtime_nanos(inf);
+    let mono = u8::from(neodesk_compat_core::prefix::has_local_wine_mono());
+    let shim = Path::new("/usr/share/neodesk/compat/shims/neodesk_compat_shim.dll");
+    let shim_len = fs::metadata(shim).map_or(0, |m| m.len());
+    let shim_mt = mtime_nanos(shim);
+    format!("v2|inf:{inf_len}:{inf_mt}|mono:{mono}|shim:{shim_len}:{shim_mt}")
+}
+
+fn has_enough_disk_for_base_prefix(parent: &Path) -> bool {
+    let check_dir = if parent.is_dir() { parent } else { parent.parent().unwrap_or_else(|| Path::new("/")) };
+    nix::sys::statvfs::statvfs(check_dir).is_ok_and(|st| {
+        #[allow(clippy::unnecessary_cast)]
+        let avail = (st.blocks_available() as u64).saturating_mul(st.fragment_size() as u64);
+        avail >= MIN_BASE_PREFIX_FREE_BYTES
+    })
+}
+
+fn base_dir_for_prefix(pfx: &Path) -> Option<PathBuf> {
+    let windows_dir = pfx.parent()?;
+    if windows_dir.file_name().and_then(|n| n.to_str()) != Some("windows") {
+        return None;
+    }
+    Some(windows_dir.parent()?.join(".base-prefix"))
+}
+
+fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
+    base_dir: &Path,
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) -> bool {
+    let stamp = base_dir.join(".template-stamp");
+    let wanted = base_prefix_fingerprint();
+    if base_dir.join("pfx/system.reg").is_file()
+        && base_dir.join("pfx/.update-timestamp").is_file()
+        && fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == wanted)
+    {
+        return true;
+    }
+    let Some(parent) = base_dir.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() || !has_enough_disk_for_base_prefix(parent) {
+        return false;
+    }
+    progress("Preparing fast Windows base template…");
+    let tmp_base = parent.join(format!(".base-prefix.tmp.{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_base);
+    let tmp_wine_pfx = tmp_base.join("pfx");
+    if fs::create_dir_all(&tmp_wine_pfx).is_err() {
+        return false;
+    }
+    let mut boot_env = headless_wineboot_env(env);
+    boot_env.insert("WINEPREFIX".to_owned(), tmp_wine_pfx.to_string_lossy().into_owned());
+    let boot_bin = if binary_in_path("wineboot") { "wineboot" } else { "wine" };
+    let mut cmd = Command::new(boot_bin);
+    if boot_bin == "wine" {
+        cmd.arg("wineboot");
+    }
+    let booted = cmd
+        .arg("--init")
+        .env_clear()
+        .envs(&boot_env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    run_wineserver_wait(&boot_env);
+    if !booted || !tmp_wine_pfx.join("system.reg").is_file() {
+        let _ = fs::remove_dir_all(&tmp_base);
+        return false;
+    }
+    provision::stage_universal_shims_and_fonts(&tmp_base);
+    // Pre-apply NeoDesk's default Wayland + active theme + active DPI registry policy directly
+    // into `.base-prefix` ONCE so cloned prefixes whose `neodesk.reg` matches skip the 4.5 s
+    // `regedit /s` + `wineserver -w` pass completely (`H146`).
+    let palette = neodesk_core::paths::resolve().ok().and_then(|d| active_palette(&d));
+    let base_reg = render_registry_patch_for_prefix(&tmp_base, GraphicsDriver::Wayland, palette, primary_monitor_dpi());
+    let base_reg_path = tmp_base.join("neodesk.reg");
+    if fs::write(&base_reg_path, &base_reg).is_ok() {
+        let mut reg_env = headless_wine_env(env);
+        reg_env.insert("WINEPREFIX".to_owned(), tmp_wine_pfx.to_string_lossy().into_owned());
+        let ok = Command::new("wine")
+            .args(["regedit", "/s"])
+            .arg(unix_to_wine_path(&base_reg_path.to_string_lossy()))
+            .env_clear()
+            .envs(&reg_env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        run_wineserver_wait(&reg_env);
+        if !ok {
+            let _ = fs::remove_file(&base_reg_path);
+        }
+    }
+    let _ = fs::write(tmp_base.join(".template-stamp"), format!("{wanted}\n"));
+
+    if base_dir.exists() {
+        let old = parent.join(format!(".base-prefix.old.{}", std::process::id()));
+        let _ = fs::remove_dir_all(&old);
+        if fs::rename(base_dir, &old).is_ok() {
+            let _ = fs::remove_dir_all(&old);
+        }
+    }
+    if fs::rename(&tmp_base, base_dir).is_err() {
+        let _ = fs::remove_dir_all(&tmp_base);
+        return base_dir.join("pfx/system.reg").is_file();
+    }
+    true
+}
+
+fn clone_base_prefix_into<S: std::hash::BuildHasher>(
+    pfx: &Path,
+    base_dir: &Path,
+    env: &HashMap<String, String, S>,
+) -> bool {
+    let dst_pfx = pfx.join("pfx");
+    if dst_pfx.join("system.reg").is_file()
+        || dst_pfx.join("drive_c/Program Files").is_dir()
+        || dst_pfx.join("drive_c/Program Files (x86)").is_dir()
+    {
+        return false;
+    }
+    let src_pfx = base_dir.join("pfx");
+    if !src_pfx.join("system.reg").is_file() {
+        return false;
+    }
+    let staging = pfx.join(format!(".pfx-clone.{}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    let copied = Command::new("cp")
+        .args(["-a", "--reflink=auto"])
+        .arg(&src_pfx)
+        .arg(&staging)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !copied || !staging.join("system.reg").is_file() {
+        let _ = fs::remove_dir_all(&staging);
+        return false;
+    }
+    if dst_pfx.exists() && fs::remove_dir_all(&dst_pfx).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        return false;
+    }
+    if fs::rename(&staging, &dst_pfx).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+        return false;
+    }
+    let _ = ensure_isolated_library_link(pfx);
+    if let Some(home) = env.get("HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(PathBuf::from)) {
+        sync_user_folder_links(pfx, &home);
+        if let Some(app_id) = pfx.file_name().and_then(|n| n.to_str()) {
+            ensure_cloud_app_home_folders(pfx, &home, app_id);
+        }
+    }
+    // If `.base-prefix` already applied the exact same `neodesk.reg` bytes, mark `.reg-applied`
+    // immediately so the new app skips a redundant `regedit /s` + `wineserver -w` cycle.
+    let base_reg = fs::read(base_dir.join("neodesk.reg")).ok();
+    let app_reg = fs::read(pfx.join("neodesk.reg")).ok();
+    if let (Some(b), Some(a)) = (base_reg, app_reg)
+        && b == a
+    {
+        let _ = fs::write(pfx.join(".reg-applied"), b"ok\n");
+    } else {
+        let _ = fs::remove_file(pfx.join(".reg-applied"));
+    }
+    true
+}
+
+/// Pre-warm the shared golden Windows base prefix template (`neodesk-compat --warm-base-prefix`)
+/// so every subsequent Windows `.exe`/`.msi` installation clones cleanly in milliseconds (`H146`).
+///
+/// # Errors
+/// Returns an error if Wine is unavailable or the template could not be initialized.
+pub fn warm_base_prefix(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) -> Result<PathBuf, String> {
+    if !binary_in_path("wine") && !binary_in_path("wineboot") {
+        return Err("Windows runtime (wine) is not installed".to_owned());
+    }
+    let base_dir = base_prefix_dir(dirs);
+    let env: HashMap<String, String> = std::env::vars().collect();
+    if ensure_base_prefix_template(&base_dir, &env, progress) {
+        Ok(base_dir)
+    } else {
+        Err("could not initialize Windows base prefix template (check free disk space)".to_owned())
+    }
+}
+
+/// Keep a prefix's `wineserver` warm for 20 s after the last interactive window closes (0.0% idle
+/// CPU) so re-launching apps or switching across multi-app suites (Word/Excel/Outlook/Adobe)
+/// skips cold registry parsing and runs ~30× faster (`H146`).
+fn warm_wineserver_keepalive<S: std::hash::BuildHasher>(pfx: &Path, env: &HashMap<String, String, S>) {
+    if !binary_in_path("wineserver") || any_wine_process_in_prefix(&pfx.join("pfx")) {
+        return;
+    }
+    let _ = Command::new("wineserver")
+        .args(["-p", WINESERVER_KEEPALIVE_SECS])
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Cleanly terminate any resident keepalive `wineserver` for `pfx` before destructive repair/uninstall.
+fn stop_prefix_wineserver(pfx: &Path) {
+    let wine_pfx = pfx.join("pfx");
+    if !wine_pfx.is_dir() || !binary_in_path("wineserver") {
+        return;
+    }
+    let _ = Command::new("wineserver")
+        .arg("-k")
+        .env("WINEPREFIX", &wine_pfx)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
 
 pub(crate) fn run_wineserver_wait<S: std::hash::BuildHasher>(env: &HashMap<String, String, S>) {
     if !binary_in_path("wineserver") {
@@ -769,6 +1031,9 @@ pub fn spawn_windows_child_with_progress(
     }
     if manifest.is_game && manifest.enable_gamemode {
         set_compositor_game_mode(true);
+    }
+    if !runner.is_umu && !is_msi && !is_batch {
+        warm_wineserver_keepalive(&pfx, &env);
     }
     disable_wine_coredumps();
     cmd.stdin(Stdio::null())
@@ -1035,6 +1300,9 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
     argv.push(manifest.executable);
     argv.extend(manifest.args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
     argv.extend(extra_args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
+    if !runner.is_umu {
+        warm_wineserver_keepalive(&pfx, &env);
+    }
     disable_wine_coredumps();
     launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
 }
@@ -1156,15 +1424,57 @@ pub(crate) fn any_wine_process_in_prefix(wine_pfx: &Path) -> bool {
     false
 }
 
+/// Keep `office_c2r.reg`'s `LogPixels` and `FontSmoothingType` in sync with `effective_dpi` while
+/// preserving all other Click-to-Run and identity settings verbatim.
+fn sync_office_reg_dpi(pfx: &Path, effective_dpi: u32) -> bool {
+    let office_reg = pfx.join("office_c2r.reg");
+    let Ok(existing) = fs::read_to_string(&office_reg) else {
+        return false;
+    };
+    let clean_dpi = effective_dpi.clamp(96, 288);
+    let desired_dpi_line = format!("\"LogPixels\"=dword:{clean_dpi:08x}");
+    let smoothing_type = if clean_dpi >= 144 { 1_u32 } else { 2_u32 };
+    let desired_smooth_line = format!("\"FontSmoothingType\"=dword:{smoothing_type:08x}");
+    let mut updated = String::with_capacity(existing.len());
+    let mut changed = false;
+    for raw_line in existing.split_inclusive('\n') {
+        let trimmed = raw_line.trim_end_matches(['\r', '\n']);
+        let ending = &raw_line[trimmed.len()..];
+        if trimmed.starts_with("\"LogPixels\"=dword:") {
+            if trimmed != desired_dpi_line {
+                changed = true;
+            }
+            updated.push_str(&desired_dpi_line);
+            updated.push_str(ending);
+        } else if trimmed.starts_with("\"FontSmoothingType\"=dword:") {
+            if trimmed != desired_smooth_line {
+                changed = true;
+            }
+            updated.push_str(&desired_smooth_line);
+            updated.push_str(ending);
+        } else {
+            updated.push_str(raw_line);
+        }
+    }
+    if changed && fs::write(&office_reg, updated).is_ok() {
+        return true;
+    }
+    false
+}
+
 /// Update `neodesk.reg` after the user tweaks Display Pipeline or DPI inside the Slide-Down Option Menu.
 ///
 /// # Errors
 /// Returns a descriptive error on filesystem failure.
 pub fn save_windows_settings(dirs: &XdgDirs, manifest: &AppManifest) -> Result<(), String> {
     let pfx = prefix_dir(dirs, &manifest.app_id);
-    let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, active_palette(dirs), manifest.dpi);
+    let effective_dpi = resolve_effective_dpi(manifest.dpi, primary_monitor_dpi());
+    let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, active_palette(dirs), effective_dpi);
     fs::write(pfx.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    let _ = sync_office_reg_dpi(&pfx, effective_dpi);
     let _ = fs::remove_file(pfx.join(".reg-applied"));
+    let _ = fs::remove_file(pfx.join("pfx/.neutron-maximized-inset"));
+    let _ = fs::remove_file(pfx.join("pfx/.neutron-popup-area"));
     save_manifest(&pfx, manifest).map_err(|err| format!("save manifest.toml: {err}"))
 }
 
@@ -1181,17 +1491,22 @@ pub fn extract_exe_thumbnail(exe_path: &Path, out_path: &Path, max_size: Option<
     write_icon_as_png(&icon, out_path, max_size)
 }
 
-/// Regenerate `neodesk.reg` automatically whenever NeoDesk OS updates the base compatibility
-/// registry policy (e.g., `WebView2` `AdditionalBrowserArguments`, `dcomp` overrides, theme palette)
-/// so existing app prefixes stay up to date transparently on next launch.
+/// Regenerate `neodesk.reg` (and sync `office_c2r.reg` DPI/font smoothing) automatically whenever
+/// NeoDesk OS updates the base compatibility registry policy or the active display scale changes
+/// so existing app prefixes stay crisp and up to date transparently on next launch.
 fn refresh_neodesk_reg_if_changed(dirs: &XdgDirs, pfx: &Path, manifest: &AppManifest) {
+    let effective_dpi = resolve_effective_dpi(manifest.dpi, primary_monitor_dpi());
     let reg_path = pfx.join("neodesk.reg");
-    let desired = render_registry_patch_for_prefix(pfx, manifest.driver, active_palette(dirs), manifest.dpi);
-    if fs::read_to_string(&reg_path).ok().as_deref() == Some(desired.as_str()) {
+    let desired = render_registry_patch_for_prefix(pfx, manifest.driver, active_palette(dirs), effective_dpi);
+    let neodesk_changed = fs::read_to_string(&reg_path).ok().as_deref() != Some(desired.as_str());
+    let office_changed = sync_office_reg_dpi(pfx, effective_dpi);
+    if !neodesk_changed && !office_changed {
         return;
     }
-    if fs::write(&reg_path, desired).is_ok() {
+    if !neodesk_changed || fs::write(&reg_path, desired).is_ok() {
         let _ = fs::remove_file(pfx.join(".reg-applied"));
+        let _ = fs::remove_file(pfx.join("pfx/.neutron-maximized-inset"));
+        let _ = fs::remove_file(pfx.join("pfx/.neutron-popup-area"));
     }
 }
 
@@ -1204,25 +1519,31 @@ pub(crate) fn sync_registry_if_needed(
     let headless = headless_wine_env(env);
     if !is_umu && prefix_needs_headless_boot(pfx) {
         progress("Preparing application environment…");
-        let boot_env = headless_wineboot_env(env);
         let fresh = !pfx.join("pfx/system.reg").is_file();
-        let boot_arg = if fresh { "--init" } else { "-u" };
-        let boot_bin = if binary_in_path("wineboot") { "wineboot" } else { "wine" };
-        let mut cmd = Command::new(boot_bin);
-        if boot_bin == "wine" {
-            cmd.arg("wineboot");
+        let cloned = fresh
+            && base_dir_for_prefix(pfx).is_some_and(|base_dir| {
+                ensure_base_prefix_template(&base_dir, env, progress) && clone_base_prefix_into(pfx, &base_dir, env)
+            });
+        if !cloned {
+            let boot_env = headless_wineboot_env(env);
+            let boot_arg = if fresh { "--init" } else { "-u" };
+            let boot_bin = if binary_in_path("wineboot") { "wineboot" } else { "wine" };
+            let mut cmd = Command::new(boot_bin);
+            if boot_bin == "wine" {
+                cmd.arg("wineboot");
+            }
+            let _ = cmd
+                .arg(boot_arg)
+                .env_clear()
+                .envs(&boot_env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            run_wineserver_wait(&boot_env);
+            // Force registry re-application after a fresh or upgraded prefix boot.
+            let _ = fs::remove_file(pfx.join(".reg-applied"));
         }
-        let _ = cmd
-            .arg(boot_arg)
-            .env_clear()
-            .envs(&boot_env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        run_wineserver_wait(&boot_env);
-        // Force registry re-application after a fresh or upgraded prefix boot.
-        let _ = fs::remove_file(pfx.join(".reg-applied"));
     }
 
     // Stage NeoDesk OS universal compatibility shims (Direct2D 1.1+ effects, DirectWrite Selawik/
@@ -1300,6 +1621,7 @@ pub fn repair_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
     if !pfx.exists() {
         return Err(format!("unknown installed app '{app_id}'"));
     }
+    stop_prefix_wineserver(&pfx);
     repair_environment(&pfx).map(|_| ()).map_err(|err| format!("repair '{app_id}' failed: {err}"))
 }
 
@@ -1312,6 +1634,7 @@ pub fn uninstall_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), Strin
     if !pfx.exists() {
         return Err(format!("unknown Windows app '{app_id}'"));
     }
+    stop_prefix_wineserver(&pfx);
     uninstall_app(&pfx).map_err(|err| format!("uninstall '{app_id}' failed: {err}"))
 }
 
@@ -1572,7 +1895,9 @@ mod tests {
         assert!(is_adobe_dva_manifest(&ppro));
         let env = build_windows_env(&ppro, Path::new("/tmp/ppro-test"));
         assert_eq!(env.get("NEUTRON_DISABLE_BTW").map(String::as_str), Some("1"));
-        assert_eq!(env.get("NEUTRON_TILED_NOT_MAX").map(String::as_str), Some("0"));
+        assert_eq!(env.get("NEUTRON_TILED_NOT_MAX"), None);
+        assert!(env.contains_key("DXVK_STATE_CACHE_PATH"));
+        assert_eq!(env.get("MESA_SHADER_CACHE_MAX_SIZE").map(String::as_str), Some("4G"));
 
         let ame = AppManifest {
             app_id: "adobe-creative-cloud".to_owned(),
@@ -1608,5 +1933,69 @@ mod tests {
         assert!(is_quickbooks_manifest(&qb));
         let qb_env = build_windows_env(&qb, Path::new("/tmp/qb-test"));
         assert_eq!(qb_env.get("NEUTRON_OWNED_SUBSURFACE").map(String::as_str), Some("0"));
+    }
+
+    #[test]
+    fn sync_office_reg_dpi_updates_logpixels_and_smoothing_in_place() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let reg_path = td.path().join("office_c2r.reg");
+        fs::write(
+            &reg_path,
+            "Windows Registry Editor Version 5.00\r\n\r\n\
+             [HKEY_CURRENT_USER\\Software\\Wine]\r\n\"Version\"=\"win10\"\r\n\r\n\
+             [HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n\
+             \"LogPixels\"=dword:00000090\r\n\
+             \"FontSmoothingType\"=dword:00000002\r\n\r\n\
+             [HKEY_CURRENT_USER\\Software\\Wine\\Fonts]\r\n\
+             \"LogPixels\"=dword:00000090\r\n",
+        )
+        .expect("write office_c2r.reg");
+
+        assert!(sync_office_reg_dpi(td.path(), 192));
+        let text = fs::read_to_string(&reg_path).expect("read updated");
+        assert!(text.contains("\"Version\"=\"win10\""));
+        assert!(text.contains("\"LogPixels\"=dword:000000c0"));
+        assert!(text.contains("\"FontSmoothingType\"=dword:00000001"));
+        assert!(!text.contains("\"LogPixels\"=dword:00000090"));
+        // Idempotent on second call.
+        assert!(!sync_office_reg_dpi(td.path(), 192));
+        // Switching down to 96 DPI restores ClearType (2).
+        assert!(sync_office_reg_dpi(td.path(), 96));
+        let text96 = fs::read_to_string(&reg_path).expect("read 96");
+        assert!(text96.contains("\"LogPixels\"=dword:00000060"));
+        assert!(text96.contains("\"FontSmoothingType\"=dword:00000002"));
+    }
+
+    #[test]
+    fn golden_base_prefix_clones_cleanly_and_preserves_existing_program_files() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let home = td.path().join("home");
+        fs::create_dir_all(home.join("Documents")).expect("docs");
+        let compat_root = td.path().join("compat");
+        let base_dir = compat_root.join(".base-prefix");
+        fs::create_dir_all(base_dir.join("pfx/drive_c/windows/system32")).expect("base sys32");
+        fs::write(base_dir.join("pfx/system.reg"), b"WINE REGISTRY Version 2\n").expect("sysreg");
+        fs::write(base_dir.join("pfx/.update-timestamp"), b"123\n").expect("ts");
+        fs::write(base_dir.join("pfx/.shims-fonts-staged"), b"v1\n").expect("stamp");
+        fs::write(base_dir.join("neodesk.reg"), b"Windows Registry Editor Version 5.00\r\n").expect("base reg");
+
+        let app_pfx = compat_root.join("windows/demo-app");
+        fs::create_dir_all(app_pfx.join("pfx/drive_c")).expect("skeleton");
+        fs::write(app_pfx.join("neodesk.reg"), b"Windows Registry Editor Version 5.00\r\n").expect("app reg");
+        assert_eq!(base_dir_for_prefix(&app_pfx), Some(base_dir.clone()));
+
+        let mut env = HashMap::new();
+        env.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+        assert!(clone_base_prefix_into(&app_pfx, &base_dir, &env));
+        assert!(app_pfx.join("pfx/system.reg").is_file());
+        assert!(app_pfx.join("pfx/.shims-fonts-staged").is_file());
+        assert!(app_pfx.join(".reg-applied").is_file(), "matching neodesk.reg must skip redundant regedit");
+        assert!(app_pfx.join("pfx/drive_c/Games").symlink_metadata().is_ok());
+
+        // Refuses to overwrite a prefix that already has pre-extracted Program Files.
+        let populated = compat_root.join("windows/pre-extracted");
+        fs::create_dir_all(populated.join("pfx/drive_c/Program Files/App")).expect("progfiles");
+        assert!(!clone_base_prefix_into(&populated, &base_dir, &env));
+        assert!(populated.join("pfx/drive_c/Program Files/App").is_dir());
     }
 }

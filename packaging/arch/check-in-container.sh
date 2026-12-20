@@ -48,6 +48,8 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -f /usr/lib/systemd/user/neodesk-bar.service
 	test -f /usr/lib/systemd/user/neodesk-explorer.service
 	test -f /usr/lib/systemd/user-preset/80-neodesk.preset
+	test -f /usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules
+	grep -q "kernel.split_lock_mitigate = 0" /usr/lib/sysctl.d/99-neodesk-gaming.conf
 	test -f /etc/xdg/autostart/neodesk-setup.desktop
 	test -x /usr/bin/neodesk-store
 	test -x /usr/bin/neodesk-compat

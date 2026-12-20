@@ -115,6 +115,7 @@ const WIN_QUIT: i32 = 505;
 
 const WIN_DRV_WAYLAND: i32 = 601;
 const WIN_DRV_X11: i32 = 602;
+const WIN_DPI_AUTO: i32 = 610;
 const WIN_DPI_100: i32 = 611;
 const WIN_DPI_125: i32 = 612;
 const WIN_DPI_150: i32 = 613;
@@ -684,6 +685,7 @@ fn build_windows_menu_tree(manifest: &AppManifest) -> Node {
                 62,
                 "App Scaling",
                 vec![
+                    Node::radio(WIN_DPI_AUTO, "Auto (Match Display)", manifest.dpi == 0),
                     Node::radio(WIN_DPI_100, "100%", manifest.dpi == 96),
                     Node::radio(WIN_DPI_125, "125%", manifest.dpi == 120),
                     Node::radio(WIN_DPI_150, "150%", manifest.dpi == 144),
@@ -947,6 +949,7 @@ fn handle_menu_click(state: &mut SessionState, conn: &gio::DBusConnection, item_
                 }
                 WIN_DRV_WAYLAND => manifest.driver = GraphicsDriver::Wayland,
                 WIN_DRV_X11 => manifest.driver = GraphicsDriver::X11,
+                WIN_DPI_AUTO => manifest.dpi = 0,
                 WIN_DPI_100 => manifest.dpi = 96,
                 WIN_DPI_125 => manifest.dpi = 120,
                 WIN_DPI_150 => manifest.dpi = 144,

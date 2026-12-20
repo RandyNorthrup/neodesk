@@ -234,6 +234,7 @@ struct ProtoClient {
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     configure_count: u32,
     last_configure_size: (i32, i32),
+    last_configure_states: Vec<u32>,
     close_count: u32,
     locked_count: u32,
     lock_surface_configure_count: u32,
@@ -358,8 +359,10 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for ProtoClient {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } => {
+            xdg_toplevel::Event::Configure { width, height, states } => {
                 state.last_configure_size = (width, height);
+                state.last_configure_states =
+                    states.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes).collect();
             }
             xdg_toplevel::Event::Close => {
                 state.close_count += 1;
@@ -3956,6 +3959,89 @@ fn polkit_overlay_keeps_keyboard_and_pointer_focus_over_settings_overlay() -> Te
     assert_eq!(st.keyboard_focus, Some(s_surf.id()), "Closing Polkit modal restores focus to Settings");
 
     vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn tiled_window_maximize_request_stays_in_gapped_tile_without_maximized_state() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let runtime = dir.path().join("run");
+    let config_home = dir.path().join("config");
+    let state_home = dir.path().join("state");
+    let wayland_name = "wayland-neodesk-tiled-max";
+    let (mut guard, control_sock, _events_sock) =
+        spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+
+    let surf = comp.create_surface(&qh, ());
+    let xdg_surf = wm.get_xdg_surface(&surf, &qh, ());
+    let toplevel = xdg_surf.get_toplevel(&qh, ());
+    toplevel.set_title("Outlook".to_owned());
+    toplevel.set_app_id("outlook.exe".to_owned());
+    // Simulate a Win32/Office app opening with WS_MAXIMIZE -> xdg_toplevel.set_maximized().
+    toplevel.set_maximized();
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+    assert!(st.configure_count >= 1, "expected initial configure");
+    assert_eq!(
+        st.last_configure_size,
+        (1268, 788),
+        "must stay inside gapped tile (1268x788), never un-gapped 1280x800"
+    );
+    let max_state = xdg_toplevel::State::Maximized as u32;
+    let tiled_left = xdg_toplevel::State::TiledLeft as u32;
+    assert!(
+        !st.last_configure_states.contains(&max_state),
+        "tiled window must NOT receive Maximized state (causes Win32 WS_MAXIMIZE overhang): {:?}",
+        st.last_configure_states
+    );
+    assert!(
+        st.last_configure_states.contains(&tiled_left),
+        "tiled window must carry TILED_* state: {:?}",
+        st.last_configure_states
+    );
+
+    // Attach matching 1268x788 buffer and request maximize again after map: must reply with configure
+    // and still keep exact gapped tile dimensions without Maximized state.
+    let f = tempfile::NamedTempFile::new()?;
+    let (w, h) = st.last_configure_size;
+    let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+    f.as_file().set_len(u64::try_from(len)?)?;
+    let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), len, &qh, ());
+    let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+    surf.attach(Some(&buf), 0, 0);
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    let before_count = st.configure_count;
+    toplevel.set_maximized();
+    queue.roundtrip(&mut st)?;
+    assert!(st.configure_count > before_count, "post-map set_maximized must always send a configure reply");
+    assert_eq!(st.last_configure_size, (1268, 788), "post-map set_maximized must keep exact tile size 1268x788");
+    assert!(
+        !st.last_configure_states.contains(&max_state),
+        "post-map set_maximized must NOT set Maximized on a tiled window: {:?}",
+        st.last_configure_states
+    );
+    assert_eq!(frame_of(&client, "Outlook")?, (6, 6, 1268, 788));
+
+    toplevel.destroy();
+    xdg_surf.destroy();
+    surf.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

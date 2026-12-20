@@ -1,11 +1,11 @@
 [Unit]
-Description=NeoDesk Game Mode sched_ext BPF Latency Scheduler (scx_lavd)
+Description=NeoDesk Latency-Criticality sched_ext BPF Scheduler (scx_lavd)
 ConditionPathExists=/sys/kernel/sched_ext/state
 After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/scx_lavd --performance --log-level warn
+ExecStart=/usr/bin/scx_lavd --autopilot --log-level warn
 Restart=on-failure
 RestartSec=2
 LimitMEMLOCK=infinity

@@ -64,23 +64,15 @@ impl Drop for MountedLoopGuard {
     }
 }
 
-/// Detect whether the active display uses `HiDPI` (`>= 1.5x`) via `monitors.json` so Office renders
-/// crisp 144 DPI typography on Retina/4K panels and 96 DPI on standard 1080p panels.
-fn detect_office_dpi(dirs: &XdgDirs) -> u32 {
-    let monitors_path = dirs.config_home.join("neodesk/monitors.json");
-    if let Ok(text) = fs::read_to_string(&monitors_path)
-        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
-        && let Some(arr) = val.as_array()
-    {
-        for m in arr {
-            let enabled = m.get("enabled").and_then(serde_json::Value::as_bool).unwrap_or(true);
-            let scale = m.get("scale").and_then(serde_json::Value::as_f64).unwrap_or(1.0);
-            if enabled && scale >= 1.5 {
-                return 144;
-            }
-        }
-    }
-    144
+/// Marker file recording that a legacy Office prefix's hardcoded `dpi = 144` has been migrated
+/// to automatic display-scale matching (`dpi = 0`, resolving to `192` on `2×` Retina / `96` on `1×`).
+const OFFICE_DPI_AUTO_STAMP: &str = ".office-dpi-auto-v1";
+
+/// Detect the active primary display DPI (`96 * scale`, e.g. `192` on `2×` Retina panels and `96`
+/// on `1×` 1080p panels) so Office renders at native 1:1 display scale with zero fractional blur or
+/// System-DPI vs Per-Monitor-DPI mismatch.
+fn detect_office_dpi() -> u32 {
+    crate::primary_monitor_dpi()
 }
 
 fn mount_or_extract_disk_image(
@@ -576,6 +568,22 @@ pub(crate) fn normalize_office_dll_overrides(pfx: &Path, manifest: &mut AppManif
             let _ = save_manifest(pfx, &persisted);
         }
     }
+    // One-time migration for legacy Office prefixes created when `detect_office_dpi` hardcoded
+    // `144` (150%): switch to `dpi = 0` (Auto) so Office matches the live display scale 1:1
+    // (192 DPI on 2x Retina, 96 DPI on 1x), while honoring any explicit choice made later.
+    let dpi_stamp = pfx.join(OFFICE_DPI_AUTO_STAMP);
+    if !dpi_stamp.is_file() {
+        if manifest.dpi == 144 {
+            manifest.dpi = 0;
+            if let Ok(mut persisted) = neodesk_compat_core::prefix::load_manifest(pfx)
+                && persisted.dpi == 144
+            {
+                persisted.dpi = 0;
+                let _ = save_manifest(pfx, &persisted);
+            }
+        }
+        let _ = fs::write(&dpi_stamp, b"1\n");
+    }
 }
 
 /// One-time automatic migration for existing Office/Microsoft 365 prefixes installed before
@@ -721,7 +729,7 @@ pub fn install_office_c2r_with_progress(
         }
     };
 
-    let dpi = detect_office_dpi(dirs);
+    let dpi = detect_office_dpi();
     let wine_pfx = pfx.join("pfx");
     let drive_c = wine_pfx.join("drive_c");
     let office_dir = drive_c.join("Program Files/Microsoft Office");
@@ -748,7 +756,7 @@ pub fn install_office_c2r_with_progress(
         args: vec!["/q".to_owned()],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
-        dpi,
+        dpi: 0,
         dll_overrides,
         runtime_verbs: vec!["dxvk".to_owned(), "msxml6".to_owned(), "gdiplus".to_owned(), "webview2".to_owned()],
         working_dir: Some(office16.clone()),
@@ -758,6 +766,7 @@ pub fn install_office_c2r_with_progress(
 
     let neodesk_reg = render_registry_patch_with_dpi(manifest.driver, active_palette(dirs), dpi);
     fs::write(pfx.join("neodesk.reg"), neodesk_reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+    let _ = fs::write(pfx.join(OFFICE_DPI_AUTO_STAMP), b"1\n");
     save_manifest(&pfx, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
 
     let mut env = build_windows_env(&manifest, &pfx);

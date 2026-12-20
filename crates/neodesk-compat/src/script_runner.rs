@@ -211,7 +211,9 @@ pub fn execute_install_script<S: std::hash::BuildHasher>(
     };
 
     if !is_native_linux {
-        let reg = render_registry_patch_with_dpi(manifest.driver, crate::active_palette(dirs), manifest.dpi);
+        let effective_dpi =
+            neodesk_compat_core::prefix::resolve_effective_dpi(manifest.dpi, crate::primary_monitor_dpi());
+        let reg = render_registry_patch_with_dpi(manifest.driver, crate::active_palette(dirs), effective_dpi);
         fs::write(pfx_root.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
     }
 

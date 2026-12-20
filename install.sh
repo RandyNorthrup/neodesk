@@ -246,7 +246,9 @@ configure_services() {
 	configure_neodesk_update_repo
 	sudo modprobe ntsync >/dev/null 2>&1 || true
 	sudo modprobe snd-seq >/dev/null 2>&1 || true
+	sudo sysctl --system >/dev/null 2>&1 || true
 	sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+	sudo udevadm trigger --subsystem-match=block --action=change >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
@@ -264,6 +266,7 @@ configure_services() {
 		ModemManager.service \
 		bolt.service \
 		power-profiles-daemon.service \
+		scx_lavd.service \
 		seatd.service >/dev/null 2>&1 || true
 	if [ -f /usr/lib/systemd/system/displaylink.service ]; then
 		sudo systemctl enable displaylink.service >/dev/null 2>&1 || true

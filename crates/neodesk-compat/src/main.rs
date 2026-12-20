@@ -39,7 +39,7 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
             return ExitCode::SUCCESS;
         }
@@ -278,6 +278,16 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
+        ["--warm-base-prefix"] => match neodesk_compat::warm_base_prefix(&dirs, &mut |msg| write_stdout(msg)) {
+            Ok(path) => {
+                write_stdout(&format!("Windows base prefix template ready: {}", path.display()));
+                return ExitCode::SUCCESS;
+            }
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: {err}"));
+                return ExitCode::FAILURE;
+            }
+        },
         ["--install-script" | "install-script", file] => window::OpenMode::RunScript(PathBuf::from(file)),
         ["--install-storefront" | "install-storefront", slug] => {
             window::OpenMode::InstallStorefront((*slug).to_owned())

@@ -180,6 +180,8 @@ pub struct ManagedWindow {
     pub close_requested_at: Option<Instant>,
     /// Synchronized target location held until the client commits the matching resized buffer.
     pub pending_tile_loc: Option<PendingTileLocation>,
+    /// Assigned tiled cell in global logical coordinates (`None` for floating/auxiliary windows).
+    pub tile_rect: Option<Rectangle<i32, Logical>>,
 }
 
 impl ManagedWindow {
@@ -1909,6 +1911,7 @@ impl NeoDeskComp {
             close_attempts: 0,
             close_requested_at: None,
             pending_tile_loc: None,
+            tile_rect: None,
         };
         managed.initial_class = managed.app_id();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
@@ -2798,14 +2801,14 @@ impl NeoDeskComp {
                 continue;
             };
             let geo = window.geometry();
-            let is_tiled = self
-                .windows
-                .iter()
-                .find(|m| m.window == *window)
-                .is_some_and(|m| !m.fullscreen && !self.window_is_floating_child(m));
-            if is_tiled && geo.size.w > 0 && geo.size.h > 0 && !Rectangle::new(win_loc, geo.size).to_f64().contains(pos)
-            {
-                continue;
+            let managed_match = self.windows.iter().find(|m| m.window == *window);
+            let is_tiled = managed_match.is_some_and(|m| !m.fullscreen && !self.window_is_floating_child(m));
+            if is_tiled {
+                let hit_rect =
+                    managed_match.and_then(|m| m.tile_rect).unwrap_or_else(|| Rectangle::new(win_loc, geo.size));
+                if hit_rect.size.w > 0 && hit_rect.size.h > 0 && !hit_rect.to_f64().contains(pos) {
+                    continue;
+                }
             }
             let render_loc = win_loc - geo.loc;
             if window.surface_under(pos - render_loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL).is_some() {
@@ -2902,6 +2905,7 @@ impl NeoDeskComp {
         let tree = self.dwindle.entry(workspace.to_owned()).or_default();
         let cells = crate::layout::reconcile(tree, &tiled, focused.as_deref(), area, self.gaps);
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
+        let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
         for managed in self.windows.iter().filter(|m| m.is_visible() && m.workspace == workspace) {
             if !managed.fullscreen && !managed.is_auxiliary_tiny() && self.window_is_floating_child(managed) {
@@ -2958,6 +2962,7 @@ impl NeoDeskComp {
                     toplevel.with_pending_state(|state| {
                         state.size = send_explicit.then(|| Size::from((clamped_w.max(1), clamped_h.max(1))));
                         state.bounds = Some(area.size);
+                        state.states.unset(xdg_toplevel::State::Maximized);
                         for edge in TILED_STATES {
                             state.states.unset(edge);
                         }
@@ -2979,9 +2984,11 @@ impl NeoDeskComp {
                         (w, h).into(),
                     );
                     self.space.map_element(managed.window.clone(), target_rect.loc, false);
+                    let _ = x11.set_maximized(false);
                     let _ = x11.configure(target_rect);
                 }
                 pending_updates.push((managed.address.clone(), None));
+                tile_rects.push((managed.address.clone(), None));
                 floating_children.push((managed.focus_rank, managed.window.clone()));
                 continue;
             }
@@ -2993,6 +3000,7 @@ impl NeoDeskComp {
             let Some((rect, tiled_state)) = placed else {
                 self.space.map_element(managed.window.clone(), area.loc, false);
                 pending_updates.push((managed.address.clone(), None));
+                tile_rects.push((managed.address.clone(), None));
                 if let Some(toplevel) = managed.window.toplevel() {
                     let initial_done = with_states(toplevel.wl_surface(), |states| {
                         states
@@ -3003,6 +3011,7 @@ impl NeoDeskComp {
                     });
                     toplevel.with_pending_state(|state| {
                         state.size = None;
+                        state.states.unset(xdg_toplevel::State::Maximized);
                         for edge in TILED_STATES {
                             state.states.unset(edge);
                         }
@@ -3037,9 +3046,13 @@ impl NeoDeskComp {
                     && current_size.w > 0
                     && current_size.h > 0
                     && current_size != target_size;
+                // Tiled windows carry `TILED_*` (never `Maximized`) with the exact tile dimensions so
+                // native Wayland and Wine/Win32 apps size strictly inside their tile cell without
+                // entering `WS_MAXIMIZE` border-overhang mode or spilling past the screen edges.
                 toplevel.with_pending_state(|state| {
                     state.size = Some(target_size);
                     state.bounds = Some(area.size);
+                    state.states.unset(xdg_toplevel::State::Maximized);
                     for edge in TILED_STATES {
                         if tiled_state && !constrained {
                             state.states.set(edge);
@@ -3049,6 +3062,7 @@ impl NeoDeskComp {
                     }
                 });
                 let configured_serial = if initial_done { toplevel.send_pending_configure() } else { None };
+                tile_rects.push((managed.address.clone(), Some(Rectangle::new(place_loc, target_size))));
                 if defer_relocate && let Some(serial) = configured_serial {
                     // Hold the window at its existing origin until the client commits the matching resized
                     // buffer so exclusive-zone changes (e.g. top slide-down menu) swap atomically with zero jump.
@@ -3086,6 +3100,8 @@ impl NeoDeskComp {
                     .unwrap_or(rect);
                 self.space.map_element(managed.window.clone(), target_rect.loc, false);
                 pending_updates.push((managed.address.clone(), None));
+                tile_rects.push((managed.address.clone(), Some(target_rect)));
+                let _ = x11.set_maximized(false);
                 let _ = x11.configure(target_rect);
             }
         }
@@ -3101,6 +3117,11 @@ impl NeoDeskComp {
         for (addr, pending) in pending_updates {
             if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
                 m.pending_tile_loc = pending;
+            }
+        }
+        for (addr, tile_rect) in tile_rects {
+            if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
+                m.tile_rect = tile_rect;
             }
         }
         self.needs_redraw = true;

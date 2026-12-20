@@ -324,6 +324,7 @@ fn push_window_elements<'a>(
     window: &Window,
     address: &str,
     win_loc: smithay::utils::Point<i32, smithay::utils::Logical>,
+    tile_clip: Option<Rectangle<i32, smithay::utils::Logical>>,
     out_geo: Rectangle<i32, smithay::utils::Logical>,
     scale: f64,
     look: Option<&WindowLook<'_>>,
@@ -352,8 +353,15 @@ fn push_window_elements<'a>(
         out.extend(surfaces.into_iter().map(DrmElement::Surface));
         return;
     };
-    let content_loc: smithay::utils::Point<i32, Physical> = (win_loc - out_geo.loc).to_physical_precise_round(scale);
-    let content_size = geo.size.to_f64().to_physical(scale).to_i32_round();
+    // Clamp the rendered clip & decoration box strictly to the window's assigned tile cell (when
+    // tiled) and output bounds so no client surface or DXVK/DComp subsurface can ever overflow
+    // off-screen or bleed into adjacent tiles, while keeping smaller fixed dialogs at their natural size.
+    let raw_logical = Rectangle::new(win_loc, geo.size);
+    let clamped_tile = tile_clip.and_then(|tile| raw_logical.intersection(tile)).unwrap_or(raw_logical);
+    let content_logical = clamped_tile.intersection(out_geo).unwrap_or(clamped_tile);
+    let content_loc: smithay::utils::Point<i32, Physical> =
+        (content_logical.loc - out_geo.loc).to_physical_precise_round(scale);
+    let content_size = content_logical.size.to_f64().to_physical(scale).to_i32_round();
     let content = Rectangle::new(content_loc, content_size);
     #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
     let radius = (f64::from(crate::layout::ROUNDING) * scale) as f32;
@@ -494,6 +502,7 @@ fn build_output_elements<'a>(
         }
         let managed = state.windows.iter().find(|m| m.window == *window);
         let fullscreen = managed.is_some_and(|m| m.fullscreen);
+        let tile_clip = managed.filter(|m| !m.fullscreen).and_then(|m| m.tile_rect);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
         let look = shaders.filter(|_| !fullscreen && !state.game_mode.enabled && !address.is_empty()).map(|shaders| {
@@ -503,6 +512,7 @@ fn build_output_elements<'a>(
             window,
             &address,
             win_loc,
+            tile_clip,
             out_geo,
             scale,
             look.as_ref(),

@@ -227,6 +227,7 @@ package() {
 	install -Dm755 target/release/neodesk-installer "$pkgdir/usr/bin/neodesk-installer"
 	install -Dm644 data/os/sysctl/20-neodesk-quiet.conf "$pkgdir/usr/lib/sysctl.d/20-neodesk-quiet.conf"
 	install -Dm644 data/os/sysctl/99-neodesk-gaming.conf "$pkgdir/usr/lib/sysctl.d/99-neodesk-gaming.conf"
+	install -Dm644 data/os/udev/60-neodesk-ioschedulers.rules "$pkgdir/usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"

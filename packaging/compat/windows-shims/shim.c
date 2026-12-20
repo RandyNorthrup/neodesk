@@ -415,13 +415,15 @@ static lang_statics lang_statics_obj = { &lang_statics_vtbl };
 
 static void resolve_winrt(void)
 {
+    pGetProcAddress gpa;
     if (real_RoGetActivationFactory) return;
     HMODULE cb = GetModuleHandleA("combase.dll");
     if (!cb) cb = LoadLibraryA("combase.dll");
     if (!cb) return;
-    p_WindowsGetStringRawBuffer = (pWindowsGetStringRawBuffer)real_GetProcAddress(cb, "WindowsGetStringRawBuffer");
-    p_WindowsCreateString = (pWindowsCreateString)real_GetProcAddress(cb, "WindowsCreateString");
-    real_RoGetActivationFactory = (pRoGetActivationFactory)real_GetProcAddress(cb, "RoGetActivationFactory");
+    gpa = real_GetProcAddress ? real_GetProcAddress : GetProcAddress;
+    p_WindowsGetStringRawBuffer = (pWindowsGetStringRawBuffer)gpa(cb, "WindowsGetStringRawBuffer");
+    p_WindowsCreateString = (pWindowsCreateString)gpa(cb, "WindowsCreateString");
+    real_RoGetActivationFactory = (pRoGetActivationFactory)gpa(cb, "RoGetActivationFactory");
 }
 
 /* Windows.Data.Json.JsonObject statics (Parse/TryParse). Wine's windows.web has JsonValue statics
@@ -2243,6 +2245,9 @@ static void note_module(HMODULE h, const char *modname)
 
 static void patch_module(HMODULE h, const char *modname)
 {
+    if (modname && (ieq(modname, "ole32.dll") || ieq(modname, "neodesk_compat_shim.dll") ||
+                    ieq(modname, "neodesk_office_shim.dll") || ieq(modname, "ms365shim.dll")))
+        return;
     BYTE *base = (BYTE *)h;
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
@@ -2442,13 +2447,15 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
-        if (other_instance_active(inst)) { OutputDebugStringA("ms365 ole32 shim: second instance, passive"); return TRUE; }
-        /* capture the genuine entry points before any import slot is rewritten */
+        /* Always capture genuine kernel32 entry points even for the passive second instance:
+         * combase.dll calls DllGetActivationFactory() on neodesk_compat_shim.dll when ole32.dll
+         * is already the active instance, and resolve_winrt() needs real_GetProcAddress. */
         HMODULE k32 = GetModuleHandleA("kernel32.dll");
         real_GetProcAddress = (pGetProcAddress)GetProcAddress(k32, "GetProcAddress");
         real_GetModuleBaseNameA = (pGetModuleBaseNameA_t)GetProcAddress(k32, "K32GetModuleBaseNameA");
         real_GetDllDirectoryA = (pGetDllDirectoryA)GetProcAddress(k32, "GetDllDirectoryA");
         real_GetDllDirectoryW = (pGetDllDirectoryW)GetProcAddress(k32, "GetDllDirectoryW");
+        if (other_instance_active(inst)) { OutputDebugStringA("ms365 ole32 shim: second instance, passive"); return TRUE; }
         GetEnvironmentVariableA("MS365_TRACE_MODULE", g_trace_mod_name, sizeof(g_trace_mod_name));
         HMODULE ntdll = GetModuleHandleA("ntdll.dll");
         pLdrRegisterDllNotification reg = ntdll ? (pLdrRegisterDllNotification)GetProcAddress(ntdll, "LdrRegisterDllNotification") : NULL;

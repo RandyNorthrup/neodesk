@@ -222,9 +222,8 @@ impl XwmHandler for NeoDeskComp {
     }
 
     fn maximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {
-        let _ = surface.set_maximized(true);
-        let _ = surface.configure(self.usable_work_area());
-        self.needs_redraw = true;
+        let _ = surface.set_maximized(false);
+        self.relayout_workspace();
     }
 
     fn unmaximize_request(&mut self, _xwm: XwmId, surface: X11Surface) {

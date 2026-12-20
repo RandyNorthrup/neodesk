@@ -162,7 +162,8 @@ pub struct AppManifest {
     /// Enable Gamescope HDR output passthrough.
     #[serde(default)]
     pub gamescope_hdr: bool,
-    /// Configured Win32 `LogPixels` DPI (`96` = 100%, `120` = 125%, `144` = 150%, `192` = 200%).
+    /// Configured Win32 `LogPixels` DPI (`0` = auto-match active display scale, `96` = 100%,
+    /// `120` = 125%, `144` = 150%, `192` = 200%).
     #[serde(default = "default_dpi")]
     pub dpi: u32,
     /// Additional `.desktop` shortcuts created by multi-app installers (cleaned up atomically).
@@ -234,6 +235,14 @@ pub struct DiscoveredShortcut {
     pub args: Vec<String>,
     /// Optional resolved host working directory.
     pub working_dir: Option<PathBuf>,
+}
+
+/// Resolve the effective Win32 `LogPixels` DPI for a prefix: `manifest_dpi == 0` follows the
+/// active display scale (`monitor_dpi`, e.g. `192` on a `2×` Retina screen, `96` on `1×`), while
+/// any non-zero value honors the user's explicit scaling override from the Bar menu.
+#[must_use]
+pub fn resolve_effective_dpi(manifest_dpi: u32, monitor_dpi: u32) -> u32 {
+    if manifest_dpi == 0 { monitor_dpi.clamp(96, 288) } else { manifest_dpi.clamp(96, 288) }
 }
 
 /// Sanitize a human app name into a safe, portable lowercase `app_id` slug.
@@ -790,7 +799,24 @@ pub fn render_registry_patch_with_options(
     let smoothing_type = if clean_dpi >= 144 { 1_u32 } else { 2_u32 };
     let _ = write!(out, "\"FontSmoothingType\"=dword:{smoothing_type:08x}\r\n");
     out.push_str("\"FontSmoothingGamma\"=dword:00000578\r\n");
-    out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n\r\n");
+    out.push_str("\"FontSmoothingOrientation\"=dword:00000001\r\n");
+    // Beat native Windows UI snappiness: eliminate Windows' legacy 400 ms menu hover delay and
+    // sluggish minimize/restore animations, and tighten hung-app shutdown timeouts (`H146`).
+    out.push_str("\"MenuShowDelay\"=\"0\"\r\n");
+    out.push_str("\"DragFullWindows\"=\"1\"\r\n");
+    out.push_str("\"HungAppTimeout\"=\"5000\"\r\n");
+    out.push_str("\"WaitToKillAppTimeout\"=\"3000\"\r\n\r\n");
+    out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]\r\n");
+    out.push_str("\"MinAnimate\"=\"0\"\r\n\r\n");
+    // Disable Windows Error Reporting dumps & CEIP telemetry probes so apps never stall on WER
+    // uploads or background diagnostics (`H146`).
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Windows Error Reporting]\r\n");
+    out.push_str("\"Disabled\"=dword:00000001\r\n");
+    out.push_str("\"DontShowUI\"=dword:00000001\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Policies\\Microsoft\\Windows\\DataCollection]\r\n");
+    out.push_str("\"AllowTelemetry\"=dword:00000000\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\SQMClient\\Windows]\r\n");
+    out.push_str("\"CEIPEnable\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Fonts]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
     out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]\r\n");
@@ -1139,6 +1165,18 @@ pub fn load_manifest(prefix_path: &Path) -> std::io::Result<AppManifest> {
     toml::from_str(&raw).map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))
 }
 
+fn parse_existing_reg_dpi(reg_path: &Path) -> Option<u32> {
+    let text = fs::read_to_string(reg_path).ok()?;
+    for line in text.lines() {
+        if let Some(hex) = line.trim().strip_prefix("\"LogPixels\"=dword:")
+            && let Ok(val) = u32::from_str_radix(hex.trim(), 16)
+        {
+            return Some(val.clamp(96, 288));
+        }
+    }
+    None
+}
+
 /// Re-sync `neodesk.reg` for every installed application under `dirs` so switching NeoDesk themes
 /// immediately updates installed app palettes on their next launch.
 #[must_use]
@@ -1154,7 +1192,12 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
         if pfx.is_dir()
             && let Ok(manifest) = load_manifest(&pfx)
         {
-            let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, Some(palette), manifest.dpi);
+            let dpi = if manifest.dpi == 0 {
+                parse_existing_reg_dpi(&pfx.join("neodesk.reg")).unwrap_or(96)
+            } else {
+                manifest.dpi
+            };
+            let reg = render_registry_patch_for_prefix(&pfx, manifest.driver, Some(palette), dpi);
             if fs::write(pfx.join("neodesk.reg"), reg).is_ok() {
                 updated += 1;
             }
@@ -1282,6 +1325,10 @@ mod tests {
         assert!(reg.contains("\"CurrentBuildNumber\"=\"26100\""));
         assert!(reg.contains("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\""));
         assert!(reg.contains("\"Arial\"=\"Liberation Sans\""));
+        assert!(reg.contains("\"MenuShowDelay\"=\"0\""));
+        assert!(reg.contains("\"MinAnimate\"=\"0\""));
+        assert!(reg.contains("\"AllowTelemetry\"=dword:00000000"));
+        assert!(reg.contains("\"Disabled\"=dword:00000001"));
         assert!(reg.contains("\"Graphics\"=\"wayland\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
         assert!(reg.contains("\"libmfx64-gen\"=\"native\""));
@@ -1421,5 +1468,15 @@ mod tests {
         );
         assert!(win_user.join("OneDrive").symlink_metadata().expect("onedrive").file_type().is_symlink());
         assert!(win_user.join("Documents").symlink_metadata().expect("documents").file_type().is_symlink());
+    }
+
+    #[test]
+    fn resolves_auto_and_explicit_dpi_with_clamping() {
+        assert_eq!(resolve_effective_dpi(0, 192), 192);
+        assert_eq!(resolve_effective_dpi(0, 96), 96);
+        assert_eq!(resolve_effective_dpi(0, 48), 96);
+        assert_eq!(resolve_effective_dpi(0, 400), 288);
+        assert_eq!(resolve_effective_dpi(144, 192), 144);
+        assert_eq!(resolve_effective_dpi(192, 96), 192);
     }
 }

@@ -654,21 +654,64 @@ fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progr
 
 const WEBVIEW2_X64_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
 
+const SHIM_DLLS: [&str; 5] = ["ole32.dll", "ole32_wine.dll", "neodesk_compat_shim.dll", "sppc.dll", "neodesk_uia.dll"];
+
+fn file_mtime_token(path: &Path) -> u128 {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// Compute a lightweight fingerprint for `/usr/share/neodesk/compat/shims` and `/usr/lib/wine/neutron`
+/// so warm launches skip scanning 8 system font directories (~100+ `stat` syscalls) whenever
+/// NeoDesk shims and bridges have not changed (`H146`).
+fn shims_and_fonts_fingerprint(shim_dir: &Path, neutron_unix: &Path) -> String {
+    let mut fp = String::from("v1");
+    for dll in SHIM_DLLS {
+        let p = shim_dir.join(dll);
+        let len = fs::metadata(&p).map_or(0, |m| m.len());
+        let mt = file_mtime_token(&p);
+        let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|{dll}:{len}:{mt}"));
+    }
+    let _ = std::fmt::Write::write_fmt(&mut fp, format_args!("|n:{}", file_mtime_token(neutron_unix)));
+    fp
+}
+
 /// Stage NeoDesk OS universal Windows compatibility shims (`ole32.dll`, `ole32_wine.dll`,
 /// `neodesk_compat_shim.dll`, `sppc.dll`, `neodesk_uia.dll`) and metric-compatible UI/document
 /// fonts (`Selawik`, `Carlito`, `Caladea`, `Liberation`) into `pfx`.
 ///
-/// Idempotent and fast: only copies files when missing or size differs, giving every Windows app
-/// on NeoDesk OS (Office, Adobe Creative Cloud, WPF, `WinUI`, Electron, games) native Direct2D 1.1+
-/// effects, DirectWrite Selawik/Carlito typography, `WinRT` statics, and UIA support automatically.
+/// Idempotent and fast: uses a `.shims-fonts-staged` mtime/size fingerprint inside `pfx/pfx/` so
+/// warm launches and cloned base prefixes skip redundant directory walks in `< 0.1 ms`, while any
+/// upgraded shim DLL still propagates automatically on the very next launch.
 pub fn stage_universal_shims_and_fonts(pfx: &Path) {
+    stage_universal_shims_and_fonts_with_roots(
+        pfx,
+        Path::new("/usr/share/neodesk/compat/shims"),
+        Path::new("/usr/lib/wine"),
+    );
+}
+
+pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &Path, system_wine_lib: &Path) {
     let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
     let sys32 = wine_root.join("drive_c/windows/system32");
     let fonts_dst = wine_root.join("drive_c/windows/Fonts");
+    let stamp = wine_root.join(".shims-fonts-staged");
+    let neutron_unix = system_wine_lib.join("neutron/x86_64-unix");
+    let fingerprint = shims_and_fonts_fingerprint(shim_dir, &neutron_unix);
 
-    let shim_dir = Path::new("/usr/share/neodesk/compat/shims");
+    if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == fingerprint)
+        && (!shim_dir.join("neodesk_compat_shim.dll").is_file() || sys32.join("neodesk_compat_shim.dll").is_file())
+        && (!Path::new("/usr/share/fonts/neodesk-selawik/selawk.ttf").is_file()
+            || fonts_dst.join("selawk.ttf").is_file())
+    {
+        return;
+    }
+
     if shim_dir.is_dir() && fs::create_dir_all(&sys32).is_ok() {
-        for dll in ["ole32.dll", "ole32_wine.dll", "neodesk_compat_shim.dll", "sppc.dll", "neodesk_uia.dll"] {
+        for dll in SHIM_DLLS {
             let src = shim_dir.join(dll);
             let dst = sys32.join(dll);
             if src.is_file() && needs_copy(&src, &dst) {
@@ -678,7 +721,7 @@ pub fn stage_universal_shims_and_fonts(pfx: &Path) {
         }
     }
 
-    stage_gpu_video_bridges_with_root(&wine_root, Path::new("/usr/lib/wine"));
+    stage_gpu_video_bridges_with_root(&wine_root, system_wine_lib);
 
     if fs::create_dir_all(&fonts_dst).is_ok() {
         for font_dir in [
@@ -707,6 +750,7 @@ pub fn stage_universal_shims_and_fonts(pfx: &Path) {
             }
         }
     }
+    let _ = fs::write(&stamp, format!("{fingerprint}\n"));
 }
 
 fn needs_copy(src: &Path, dst: &Path) -> bool {
@@ -719,7 +763,13 @@ fn needs_copy(src: &Path, dst: &Path) -> bool {
     if d_meta.file_type().is_symlink() {
         return true;
     }
-    s_meta.len() != d_meta.len()
+    if s_meta.len() != d_meta.len() {
+        return true;
+    }
+    match (s_meta.modified(), d_meta.modified()) {
+        (Ok(s_t), Ok(d_t)) => s_t > d_t,
+        _ => false,
+    }
 }
 
 fn install_webview2_if_needed<S: std::hash::BuildHasher>(
@@ -867,6 +917,71 @@ fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bo
     copied > 0
 }
 
+const VCRUN2022_REGISTRY_PATCH: &str = "Windows Registry Editor Version 5.00\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]\r\n\
+\"Installed\"=dword:00000001\r\n\
+\"Major\"=dword:0000000e\r\n\
+\"Minor\"=dword:0000002a\r\n\
+\"Bld\"=dword:000086ca\r\n\
+\"Version\"=\"v14.42.34433.00\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86]\r\n\
+\"Installed\"=dword:00000001\r\n\
+\"Major\"=dword:0000000e\r\n\
+\"Minor\"=dword:0000002a\r\n\
+\"Bld\"=dword:000086ca\r\n\
+\"Version\"=\"v14.42.34433.00\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86]\r\n\
+\"Installed\"=dword:00000001\r\n\
+\"Major\"=dword:0000000e\r\n\
+\"Minor\"=dword:0000002a\r\n\
+\"Bld\"=dword:000086ca\r\n\
+\"Version\"=\"v14.42.34433.00\"\r\n";
+
+fn copy_all_dlls_in_dir(src_dir: &Path, dst_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(src_dir) else {
+        return 0;
+    };
+    if fs::create_dir_all(dst_dir).is_err() {
+        return 0;
+    }
+    let mut copied = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file()
+            && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+            && let Some(name) = path.file_name()
+        {
+            let dst = dst_dir.join(name);
+            if needs_copy(&path, &dst) {
+                let _ = fs::remove_file(&dst);
+                if fs::copy(&path, &dst).is_ok() {
+                    copied += 1;
+                }
+            } else {
+                copied += 1;
+            }
+        }
+    }
+    copied
+}
+
+fn ensure_vcredist_extracted_cache(dirs: &XdgDirs, url: &str, exe_name: &str, arch_tag: &str) -> Option<PathBuf> {
+    let cache_dir = runners_dir(dirs).join("vcredist/extracted").join(arch_tag);
+    if !is_wine_builtin_dll(&cache_dir.join("msvcp140.dll")) {
+        return Some(cache_dir);
+    }
+    let installer = runners_dir(dirs).join("vcredist").join(exe_name);
+    if !installer.is_file() && curl_download(url, &installer).is_err() {
+        return None;
+    }
+    if extract_vcredist_dlls_via_cabextract(&installer, &cache_dir)
+        && !is_wine_builtin_dll(&cache_dir.join("msvcp140.dll"))
+    {
+        return Some(cache_dir);
+    }
+    None
+}
+
 fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
     dirs: &XdgDirs,
     pfx: &Path,
@@ -884,14 +999,24 @@ fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
     if stamp.exists() && !need_x64 && !need_x86 {
         return;
     }
-    progress("Installing Microsoft Visual C++ Runtime…");
+    progress("Preparing Microsoft Visual C++ Runtime…");
     let headless = crate::headless_wine_env(env);
     let mut ok = true;
-    for (url, name, dest_dir, needed) in [
-        (VCREDIST_X64_URL, "vc_redist.x64.exe", &sys32, need_x64 || !stamp.exists()),
-        (VCREDIST_X86_URL, "vc_redist.x86.exe", &syswow64, need_x86 || !stamp.exists()),
+    let mut fast_staged = false;
+    for (url, name, arch_tag, dest_dir, needed) in [
+        (VCREDIST_X64_URL, "vc_redist.x64.exe", "x64", &sys32, need_x64 || !stamp.exists()),
+        (VCREDIST_X86_URL, "vc_redist.x86.exe", "x86", &syswow64, need_x86 || !stamp.exists()),
     ] {
         if !needed {
+            continue;
+        }
+        // Fast path (`H146`): extract the signed Microsoft CAB DLLs once into a shared host cache
+        // and stage them directly (~15 ms instead of ~35 s running two WiX/MSI setup bootstrappers).
+        if let Some(cached) = ensure_vcredist_extracted_cache(dirs, url, name, arch_tag)
+            && copy_all_dlls_in_dir(&cached, dest_dir) > 0
+            && !is_wine_builtin_dll(&dest_dir.join("msvcp140.dll"))
+        {
+            fast_staged = true;
             continue;
         }
         let dest = runners_dir(dirs).join("vcredist").join(name);
@@ -912,6 +1037,24 @@ fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
         crate::run_wineserver_wait(&headless);
         if !installed || is_wine_builtin_dll(&dest_dir.join("msvcp140.dll")) {
             ok &= extract_vcredist_dlls_via_cabextract(&dest, dest_dir);
+        }
+    }
+    if fast_staged && binary_in_path("wine") {
+        let vc_reg = pfx.join("vcrun2022.reg");
+        if fs::write(&vc_reg, VCRUN2022_REGISTRY_PATCH).is_ok() {
+            let had_running = crate::any_wine_process_in_prefix(&wine_pfx);
+            let _ = Command::new("wine")
+                .args(["regedit", "/s"])
+                .arg(crate::unix_to_wine_path(&vc_reg.to_string_lossy()))
+                .env_clear()
+                .envs(&headless)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            if !had_running {
+                crate::run_wineserver_wait(&headless);
+            }
         }
     }
     if ok && !is_wine_builtin_dll(&sys32.join("msvcp140.dll")) && !is_wine_builtin_dll(&syswow64.join("msvcp140.dll")) {
@@ -1515,5 +1658,64 @@ mod tests {
         fs::write(p9.join("proton"), b"#!/bin/sh\n").expect("p9 bin");
         fs::write(p10.join("proton"), b"#!/bin/sh\n").expect("p10 bin");
         assert_eq!(find_ge_proton_dir(&dirs), Some(p10));
+    }
+
+    #[test]
+    fn needs_copy_detects_newer_mtime_with_identical_pe_size() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src = tmp.path().join("src.dll");
+        let dst = tmp.path().join("dst.dll");
+        fs::write(&dst, b"aaaa").expect("write dst");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&src, b"bbbb").expect("write src");
+        assert!(needs_copy(&src, &dst), "same-size newer shim DLL must overwrite stale prefix copy");
+        fs::copy(&src, &dst).expect("copy");
+        assert!(!needs_copy(&src, &dst), "up-to-date identical copy must not re-copy");
+    }
+
+    #[test]
+    fn shims_staging_stamp_skips_unchanged_and_re_stages_when_shim_updates() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let shims = tmp.path().join("shims");
+        let wine_lib = tmp.path().join("wine");
+        let pfx = tmp.path().join("app");
+        fs::create_dir_all(&shims).expect("shims");
+        fs::create_dir_all(&wine_lib).expect("wine");
+        fs::create_dir_all(pfx.join("pfx/drive_c/windows/system32")).expect("sys32");
+        fs::write(shims.join("neodesk_compat_shim.dll"), b"v1-shim-bytes").expect("v1");
+
+        stage_universal_shims_and_fonts_with_roots(&pfx, &shims, &wine_lib);
+        assert_eq!(
+            fs::read(pfx.join("pfx/drive_c/windows/system32/neodesk_compat_shim.dll")).expect("read v1"),
+            b"v1-shim-bytes"
+        );
+        assert!(pfx.join("pfx/.shims-fonts-staged").is_file());
+
+        // Upgrading a shim DLL (even with a newer mtime and different size) invalidates the stamp.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(shims.join("neodesk_compat_shim.dll"), b"v2-upgraded-shim").expect("v2");
+        stage_universal_shims_and_fonts_with_roots(&pfx, &shims, &wine_lib);
+        assert_eq!(
+            fs::read(pfx.join("pfx/drive_c/windows/system32/neodesk_compat_shim.dll")).expect("read v2"),
+            b"v2-upgraded-shim"
+        );
+    }
+
+    #[test]
+    fn cached_vcredist_copy_stages_signed_dlls_fast_and_ignores_non_dlls() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let src = tmp.path().join("vcredist-x64");
+        let dst = tmp.path().join("system32");
+        fs::create_dir_all(&src).expect("src");
+        let fake_native = vec![0x4d_u8; 128];
+        fs::write(src.join("msvcp140.dll"), &fake_native).expect("msvcp140");
+        fs::write(src.join("vcruntime140.dll"), &fake_native).expect("vcruntime140");
+        fs::write(src.join("readme.txt"), b"ignore").expect("txt");
+
+        assert_eq!(copy_all_dlls_in_dir(&src, &dst), 2);
+        assert!(!is_wine_builtin_dll(&dst.join("msvcp140.dll")));
+        assert!(!dst.join("readme.txt").exists());
+        assert!(VCRUN2022_REGISTRY_PATCH.contains("VC\\Runtimes\\x64"));
+        assert!(VCRUN2022_REGISTRY_PATCH.contains("WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86"));
     }
 }
