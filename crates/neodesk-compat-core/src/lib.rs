@@ -26,6 +26,7 @@ pub mod lnk;
 pub mod office_c2r;
 pub mod ops;
 pub mod pe;
+pub mod pkgmgr;
 pub mod prefix;
 pub mod recipes;
 pub mod rom;

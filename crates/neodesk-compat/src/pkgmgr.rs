@@ -1,0 +1,2606 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
+//! Native NeoDesk OS `winget` (Windows Package Manager) and `choco` (`Chocolatey`) runtime engines.
+//!
+//! Dispatched seamlessly via multicall symlinks (`/usr/bin/winget -> neodesk-compat`,
+//! `/usr/bin/choco -> neodesk-compat`) as well as `neodesk-compat --winget ...` /
+//! `neodesk-compat --choco ...` and native Win32 PE shims (`C:\Windows\System32\{winget,choco}.exe`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework, Subsystem};
+use neodesk_compat_core::pkgmgr::{
+    CHOCO_API_BASE_URL, ChocoPackageInfo, ChocoPlan, InstalledPackage, PackageLedger, PkgSource,
+    ResolvedWingetInstaller, WINGET_SOURCE_MSIX_URL, WingetInstallerType, choco_dep_to_runtime_verb, compat_bin_dir,
+    default_silent_switches, is_ignorable_choco_dep, package_app_id, package_ledger_path, parse_choco_atom_feed,
+    parse_nuspec, parse_winget_locale, parse_winget_manifest, select_best_winget_installer, split_windows_args,
+    winget_manifest_urls,
+};
+use neodesk_compat_core::prefix::{
+    AppManifest, GraphicsDriver, WindowsEngine, discover_installed_shortcuts, ensure_isolated_library_link, prefix_dir,
+    render_desktop_entry, render_registry_patch_with_dpi, sanitize_app_id, save_manifest, sync_user_folder_links,
+};
+use neodesk_core::paths::{self, XdgDirs};
+use rusqlite::{Connection, OpenFlags};
+
+use crate::{
+    active_palette, build_windows_env, disable_wine_coredumps, headless_wine_env, primary_monitor_dpi, provision,
+    run_wineserver_wait, stop_prefix_wineserver, sync_registry_if_needed, uninstall_installed_app, unix_to_wine_path,
+    write_extracted_icon,
+};
+
+/// Reported `winget --version` string compatible with scripts parsing `vX.Y.Z`.
+pub const WINGET_VERSION: &str = "v1.10.340-neodesk";
+/// Reported `choco --version` string compatible with scripts parsing `X.Y.Z`.
+pub const CHOCO_VERSION: &str = "2.4.1-neodesk";
+
+const WINGET_INDEX_TTL_SECS: u64 = 24 * 60 * 60;
+const INSTALLER_TIMEOUT: Duration = Duration::from_secs(150);
+const PWSH_TIMEOUT: Duration = Duration::from_secs(180);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+const SYSTEM_CHOCO_HELPERS: &str = "/usr/share/neodesk/os/neodesk-choco-helpers.psm1";
+
+fn out_line(text: &str) {
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+fn err_line(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
+fn epoch_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn winget_cache_dir(dirs: &XdgDirs) -> PathBuf {
+    dirs.cache_home.join(paths::APP_NAME).join("winget")
+}
+
+fn winget_index_path(dirs: &XdgDirs) -> PathBuf {
+    winget_cache_dir(dirs).join("index.db")
+}
+
+fn pkgmgr_temp_dir(dirs: &XdgDirs, label: &str) -> Result<PathBuf, String> {
+    let base = dirs.cache_home.join(paths::APP_NAME).join("pkgmgr-tmp");
+    let clean = sanitize_app_id(label);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    let dir = base.join(format!("{clean}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|err| format!("create temp dir {}: {err}", dir.display()))?;
+    Ok(dir)
+}
+
+/// RAII temp directory cleanup so installer payloads never accumulate on disk.
+struct TempWorkDir(PathBuf);
+
+impl Drop for TempWorkDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn url_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn curl_fetch_text(url: &str, accept: Option<&str>) -> Result<String, String> {
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.args([
+        "-fsSL",
+        "--retry",
+        "2",
+        "--retry-delay",
+        "1",
+        "--connect-timeout",
+        "15",
+        "--max-time",
+        "45",
+        "-A",
+        "NeoDesk-PkgMgr/1.0",
+    ]);
+    if let Some(hdr) = accept {
+        cmd.args(["-H", &format!("Accept: {hdr}")]);
+    }
+    let output = cmd.arg(url).stdin(Stdio::null()).output().map_err(|err| format!("spawn curl for {url}: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("HTTP fetch failed for {url}: {}", stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
+    }
+    let ua = if url.contains("chocolatey.org") { "Chocolatey Command Line" } else { "NeoDesk-PkgMgr/1.0" };
+    let output = Command::new("/usr/bin/curl")
+        .args([
+            "-fsSL",
+            "--retry",
+            "3",
+            "--retry-delay",
+            "1",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "300",
+            "-A",
+            ua,
+            "-o",
+        ])
+        .arg(dest)
+        .arg(url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("spawn curl for {url}: {err}"))?;
+    if !output.status.success() || !dest.is_file() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("download failed for {url}: {}", stderr.trim()));
+    }
+    Ok(())
+}
+
+fn compute_sha256_hex(path: &Path) -> Result<String, String> {
+    let out = Command::new("/usr/bin/sha256sum")
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("run sha256sum: {err}"))?;
+    if !out.status.success() {
+        return Err(format!("sha256sum failed on {}", path.display()));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split_whitespace().next().map(str::to_ascii_lowercase).ok_or_else(|| "empty sha256sum output".to_owned())
+}
+
+fn extract_archive_into(archive: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| format!("create extract dir {}: {err}", dest.display()))?;
+    let is_7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z") || e.eq_ignore_ascii_case("exe"));
+
+    if is_7z
+        && Path::new("/usr/bin/7z").is_file()
+        && Command::new("/usr/bin/7z")
+            .args(["x", "-y", &format!("-o{}", dest.display())])
+            .arg(archive)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    if Path::new("/usr/bin/bsdtar").is_file()
+        && Command::new("/usr/bin/bsdtar")
+            .args(["-xf"])
+            .arg(archive)
+            .args(["-C"])
+            .arg(dest)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    if Path::new("/usr/bin/unzip").is_file()
+        && Command::new("/usr/bin/unzip")
+            .args(["-oq"])
+            .arg(archive)
+            .args(["-d"])
+            .arg(dest)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    if Path::new("/usr/bin/7z").is_file()
+        && Command::new("/usr/bin/7z")
+            .args(["x", "-y", &format!("-o{}", dest.display())])
+            .arg(archive)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+    Err(format!("could not extract archive {}", archive.display()))
+}
+
+fn filename_from_url(url: &str, fallback: &str) -> String {
+    let base = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
+    let mut parts = base.rsplit('/');
+    let mut raw = parts.next().unwrap_or("");
+    if raw.eq_ignore_ascii_case("download")
+        && let Some(prev) = parts.next()
+        && !prev.is_empty()
+    {
+        raw = prev;
+    }
+    let cleaned: String =
+        raw.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')).collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." { fallback.to_owned() } else { cleaned }
+}
+
+/// Download or refresh the official Microsoft `winget` SQLite catalog (`source2.msix -> index.db`).
+///
+/// # Errors
+/// Returns an error if downloading or extracting `source2.msix` fails.
+pub fn ensure_winget_index(dirs: &XdgDirs, force_refresh: bool) -> Result<PathBuf, String> {
+    let db_path = winget_index_path(dirs);
+    if !force_refresh
+        && db_path.is_file()
+        && let Ok(meta) = fs::metadata(&db_path)
+        && meta.len() > 65_536
+        && let Ok(modified) = meta.modified()
+        && modified.elapsed().is_ok_and(|age| age.as_secs() < WINGET_INDEX_TTL_SECS)
+    {
+        return Ok(db_path);
+    }
+
+    let cache_dir = winget_cache_dir(dirs);
+    fs::create_dir_all(&cache_dir).map_err(|err| format!("create {}: {err}", cache_dir.display()))?;
+    let work = TempWorkDir(pkgmgr_temp_dir(dirs, "winget-source")?);
+    let msix_path = work.0.join("source2.msix");
+    let extract_dir = work.0.join("msix");
+
+    curl_download_file(WINGET_SOURCE_MSIX_URL, &msix_path)?;
+    extract_archive_into(&msix_path, &extract_dir)?;
+
+    let extracted_db = extract_dir.join("Public/index.db");
+    if !extracted_db.is_file() {
+        return Err("source2.msix did not contain Public/index.db".to_owned());
+    }
+
+    // Validate SQLite readability before atomically replacing cache.
+    let conn = Connection::open_with_flags(&extracted_db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|err| format!("open winget index.db: {err}"))?;
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM packages", [], |r| r.get(0))
+        .map_err(|err| format!("validate winget index.db: {err}"))?;
+    drop(conn);
+    if count < 100 {
+        return Err(format!("winget index.db appears corrupt (only {count} packages)"));
+    }
+
+    let tmp_db = cache_dir.join(format!("index.db.tmp.{}", std::process::id()));
+    fs::copy(&extracted_db, &tmp_db).map_err(|err| format!("stage index.db: {err}"))?;
+    fs::rename(&tmp_db, &db_path).map_err(|err| {
+        let _ = fs::remove_file(&tmp_db);
+        format!("commit index.db: {err}")
+    })?;
+    Ok(db_path)
+}
+
+/// One search result row from the local `winget` SQLite catalog.
+#[derive(Debug, Clone)]
+pub struct WingetSearchHit {
+    /// Canonical `PackageIdentifier`.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Latest catalog version.
+    pub version: String,
+    /// Optional short moniker.
+    pub moniker: String,
+    /// Matched reason (e.g. `Tag: editor`, `Command: jq`, or empty for name/id).
+    pub matched: String,
+}
+
+fn search_winget_catalog(db_path: &Path, query: &str, limit: usize) -> Result<Vec<WingetSearchHit>, String> {
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|err| format!("open winget catalog: {err}"))?;
+    let q = query.trim();
+    let like_pat = format!("%{q}%");
+    let prefix_pat = format!("{q}%");
+
+    let sql = "
+        SELECT p.id, p.name, p.latest_version, COALESCE(p.moniker, ''),
+               CASE
+                   WHEN LOWER(p.id) = LOWER(?1) THEN 0
+                   WHEN LOWER(COALESCE(p.moniker, '')) = LOWER(?1) THEN 1
+                   WHEN LOWER(p.name) = LOWER(?1) THEN 2
+                   WHEN LOWER(p.id) LIKE LOWER(?2) THEN 3
+                   WHEN LOWER(p.name) LIKE LOWER(?2) THEN 4
+                   ELSE 5
+               END AS rank_ord
+        FROM packages p
+        WHERE p.id LIKE ?3 COLLATE NOCASE
+           OR p.name LIKE ?3 COLLATE NOCASE
+           OR COALESCE(p.moniker, '') LIKE ?3 COLLATE NOCASE
+           OR p.rowid IN (
+                SELECT tm.package FROM tags2 t JOIN tags2_map tm ON tm.tag = t.rowid
+                WHERE t.tag LIKE ?3 COLLATE NOCASE
+           )
+           OR p.rowid IN (
+                SELECT cm.package FROM commands2 c JOIN commands2_map cm ON cm.command = c.rowid
+                WHERE c.command LIKE ?3 COLLATE NOCASE
+           )
+        ORDER BY rank_ord ASC, LENGTH(p.id) ASC, p.id ASC
+        LIMIT ?4
+    ";
+
+    let mut stmt = conn.prepare(sql).map_err(|err| format!("prepare winget query: {err}"))?;
+    #[allow(clippy::cast_possible_wrap)]
+    let limit_i64 = limit.clamp(1, 500) as i64;
+    let rows = stmt
+        .query_map((q, &prefix_pat, &like_pat, limit_i64), |r| {
+            Ok(WingetSearchHit {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                version: r.get(2)?,
+                moniker: r.get(3)?,
+                matched: String::new(),
+            })
+        })
+        .map_err(|err| format!("run winget query: {err}"))?;
+
+    let mut hits = Vec::new();
+    for row in rows.flatten() {
+        hits.push(row);
+    }
+    Ok(hits)
+}
+
+fn resolve_winget_hit(db_path: &Path, query: &str, exact: bool) -> Result<WingetSearchHit, String> {
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|err| format!("open winget catalog: {err}"))?;
+    let q = query.trim();
+
+    // 1. Exact case-insensitive PackageIdentifier, Moniker, or PackageName match.
+    let exact_sql = "
+        SELECT id, name, latest_version, COALESCE(moniker, '')
+        FROM packages
+        WHERE LOWER(id) = LOWER(?1)
+           OR LOWER(COALESCE(moniker, '')) = LOWER(?1)
+           OR LOWER(name) = LOWER(?1)
+        ORDER BY CASE
+            WHEN LOWER(id) = LOWER(?1) THEN 0
+            WHEN LOWER(COALESCE(moniker, '')) = LOWER(?1) THEN 1
+            ELSE 2
+        END
+        LIMIT 1
+    ";
+    if let Ok(hit) = conn.query_row(exact_sql, [q], |r| {
+        Ok(WingetSearchHit {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            version: r.get(2)?,
+            moniker: r.get(3)?,
+            matched: String::new(),
+        })
+    }) {
+        return Ok(hit);
+    }
+
+    if exact {
+        return Err(format!("No package found matching exact query '{q}'"));
+    }
+
+    let hits = search_winget_catalog(db_path, q, 5)?;
+    hits.into_iter().next().ok_or_else(|| format!("No package found matching '{q}'"))
+}
+
+fn fetch_winget_manifest_and_locale(
+    id: &str,
+    version: &str,
+) -> Result<(neodesk_compat_core::pkgmgr::WingetManifest, neodesk_compat_core::pkgmgr::WingetLocale), String> {
+    let urls = winget_manifest_urls(id, version);
+    let yaml = curl_fetch_text(&urls.installer_yaml, None)
+        .or_else(|_| curl_fetch_text(&urls.singleton_yaml, None))
+        .map_err(|err| format!("fetch winget manifest for {id} {version}: {err}"))?;
+    let manifest = parse_winget_manifest(&yaml);
+    let locale = curl_fetch_text(&urls.locale_yaml, None).map(|raw| parse_winget_locale(&raw)).unwrap_or_default();
+    Ok((manifest, locale))
+}
+
+fn prepare_isolated_pkg_prefix(
+    dirs: &XdgDirs,
+    app_id: &str,
+    display_name: &str,
+    runtime_verbs: &[String],
+) -> Result<(PathBuf, AppManifest, HashMap<String, String>), String> {
+    let pfx = prefix_dir(dirs, app_id);
+    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
+    sync_user_folder_links(&pfx, &dirs.home);
+    let dpi = primary_monitor_dpi();
+    let reg = render_registry_patch_with_dpi(GraphicsDriver::Wayland, active_palette(dirs), dpi);
+    fs::write(pfx.join("neodesk.reg"), reg).map_err(|err| format!("write neodesk.reg: {err}"))?;
+
+    let manifest = AppManifest {
+        app_id: app_id.to_owned(),
+        name: display_name.to_owned(),
+        executable: String::new(),
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        runtime_verbs: runtime_verbs.to_vec(),
+        dpi: 0,
+        ..AppManifest::default()
+    };
+    let mut env = build_windows_env(&manifest, &pfx);
+    let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
+    env.extend(runner.extra_env);
+    sync_registry_if_needed(&pfx, &env, runner.is_umu, &mut |_| {});
+    if !runtime_verbs.is_empty() {
+        provision::apply_runtime_components(dirs, &pfx, runtime_verbs, &env, &mut |_| {});
+    }
+    Ok((pfx, manifest, env))
+}
+
+fn snapshot_prefix_exes(pfx: &Path) -> BTreeMap<PathBuf, u64> {
+    let mut found = BTreeMap::new();
+    let drive_c = pfx.join("pfx/drive_c");
+    let mut roots = vec![
+        drive_c.join("Program Files"),
+        drive_c.join("Program Files (x86)"),
+        drive_c.join("tools"),
+        drive_c.join("ProgramData"),
+    ];
+    let users_dir = drive_c.join("users");
+    if let Ok(entries) = fs::read_dir(&users_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                roots.push(p.join("AppData/Local"));
+                roots.push(p.join("AppData/Roaming"));
+            }
+        }
+    }
+    for root in roots {
+        walk_exes(&root, 0, 6, &mut found);
+    }
+    found
+}
+
+fn walk_exes(dir: &Path, depth: usize, max_depth: usize, out: &mut BTreeMap<PathBuf, u64>) {
+    if depth > max_depth || !dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                let low = name.to_ascii_lowercase();
+                if matches!(
+                    low.as_str(),
+                    "temp" | "tmp" | "package cache" | "winsxs" | "assembly" | "cache" | "windows" | "common files"
+                ) && depth <= 1
+                {
+                    continue;
+                }
+            }
+            walk_exes(&path, depth + 1, max_depth, out);
+        } else if meta.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+            out.insert(path, meta.len());
+        }
+    }
+}
+
+fn is_noise_executable(path: &Path) -> bool {
+    const NOISE_PREFIXES: [&str; 12] = [
+        "unins",
+        "uninstall",
+        "uninst",
+        "setup",
+        "update",
+        "updater",
+        "crash",
+        "createdump",
+        "vc_redist",
+        "vcredist",
+        "elevate",
+        "dxsetup",
+    ];
+    const NOISE_SUBSTRS: [&str; 6] = ["uninst", "crashpad", "crashreporter", "squirrel", "helper", "installer"];
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if stem.is_empty() {
+        return true;
+    }
+    if NOISE_PREFIXES.iter().any(|p| stem.starts_with(p)) {
+        return true;
+    }
+    NOISE_SUBSTRS.iter().any(|s| stem.contains(s))
+}
+
+fn is_ignored_by_choco(exe: &Path) -> bool {
+    let mut ignore = exe.as_os_str().to_os_string();
+    ignore.push(".ignore");
+    PathBuf::from(ignore).is_file()
+}
+
+#[derive(Debug, Clone)]
+struct DiscoveredCandidate {
+    path: PathBuf,
+    from_shortcut: bool,
+    from_explicit: bool,
+}
+
+fn pick_primary_executable(
+    candidates: &[DiscoveredCandidate],
+    pkg_id: &str,
+    pkg_name: &str,
+    commands: &[String],
+) -> Option<PathBuf> {
+    let base_pkg = pkg_id
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches(".portable")
+        .trim_end_matches(".install")
+        .trim_end_matches(".commandline")
+        .trim_end_matches(".tool")
+        .trim_end_matches(".app")
+        .to_owned();
+    let id_tail = base_pkg.rsplit(['.', '-', '_']).next().unwrap_or(&base_pkg).to_owned();
+    let base_clean: String = base_pkg.chars().filter(char::is_ascii_alphanumeric).collect();
+    let name_clean: String =
+        pkg_name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let cmd_stems: HashSet<String> = commands
+        .iter()
+        .map(|c| c.trim().trim_end_matches(".exe").to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let non_noise: Vec<&DiscoveredCandidate> = candidates
+        .iter()
+        .filter(|c| c.path.is_file() && !is_ignored_by_choco(&c.path) && !is_noise_executable(&c.path))
+        .collect();
+    let pool: Vec<&DiscoveredCandidate> = if non_noise.is_empty() {
+        candidates.iter().filter(|c| c.path.is_file() && !is_ignored_by_choco(&c.path)).collect()
+    } else {
+        non_noise
+    };
+
+    let mut best: Option<(i32, PathBuf)> = None;
+    for cand in pool {
+        let stem = cand.path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        let stem_clean: String = stem.chars().filter(char::is_ascii_alphanumeric).collect();
+        let mut rank: i32 = 0;
+
+        if cand.from_explicit {
+            rank += 140;
+        }
+        if cand.from_shortcut {
+            rank += 100;
+        }
+        if cmd_stems.contains(&stem) {
+            rank += 110;
+        }
+        if !id_tail.is_empty() && (stem == id_tail || stem_clean == id_tail || stem_clean == base_clean) {
+            rank += 160;
+        } else if !name_clean.is_empty()
+            && (stem_clean == name_clean || name_clean.contains(&stem_clean))
+            && stem_clean.len() >= 2
+        {
+            rank += 70;
+        }
+
+        if let Ok(info) = pe::inspect_path(&cand.path) {
+            rank += 40;
+            if matches!(info.binary_kind, BinaryKind::Installer(_)) {
+                rank -= 500;
+            }
+            if info.subsystem == Subsystem::Gui && cmd_stems.is_empty() {
+                rank += 30;
+            }
+            if info.best_icon.is_some() {
+                rank += 10;
+            }
+        }
+
+        // Prefer shallower paths (e.g. `App/app.exe` over `App/resources/sub/tool.exe`).
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        let depth_penalty = (cand.path.components().count() as i32) * 3;
+        rank -= depth_penalty;
+
+        if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+            best = Some((rank, cand.path.clone()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn wait_child_with_timeout(child: &mut std::process::Child, timeout: Duration) -> Result<i32, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code().unwrap_or(-1)),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("process timed out after {}s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(POLL_INTERVAL),
+            Err(err) => return Err(format!("wait error: {err}")),
+        }
+    }
+}
+
+fn installer_wine_env<S: std::hash::BuildHasher>(env: &HashMap<String, String, S>) -> HashMap<String, String> {
+    // Win32 silent installers (Inno Setup /VERYSILENT, NSIS /S, WiX Burn /quiet, WinRAR /S)
+    // create hidden message windows and abort under Wine's `nodrv` when no display driver is
+    // available. Preserve `WAYLAND_DISPLAY` (so `winewayland.drv` loads silently without flashing
+    // X11 dialogs) while keeping `WINEDEBUG=-all` and `winemenubuilder.exe=` disabled.
+    let mut out = headless_wine_env(env);
+    if let Ok(wd) = std::env::var("WAYLAND_DISPLAY")
+        && !wd.is_empty()
+    {
+        out.insert("WAYLAND_DISPLAY".to_owned(), wd);
+    }
+    out
+}
+
+struct EphemeralHeadlessDisplay {
+    child: std::process::Child,
+    socket_name: String,
+    ipc_path: PathBuf,
+}
+
+impl EphemeralHeadlessDisplay {
+    fn start_if_needed(env: &mut HashMap<String, String>) -> Option<Self> {
+        if env.get("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) || !Path::new("/usr/bin/neodesk-comp").is_file() {
+            return None;
+        }
+        let runtime = env
+            .get("XDG_RUNTIME_DIR")
+            .cloned()
+            .or_else(|| std::env::var("XDG_RUNTIME_DIR").ok())
+            .filter(|s| !s.is_empty())?;
+        let sock_name = format!("neodesk-pkginst-{}", std::process::id());
+        let ipc_path = PathBuf::from(&runtime).join(format!("{sock_name}.ipc"));
+        let sock_file = PathBuf::from(&runtime).join(&sock_name);
+        let _ = fs::remove_file(&ipc_path);
+        let child = Command::new("/usr/bin/neodesk-comp")
+            .args([
+                "--headless",
+                "--width",
+                "1280",
+                "--height",
+                "800",
+                "--scale",
+                "1",
+                "--socket",
+                &sock_name,
+                "--ipc-socket",
+            ])
+            .arg(&ipc_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            if sock_file.exists() {
+                env.insert("WAYLAND_DISPLAY".to_owned(), sock_name.clone());
+                return Some(Self { child, socket_name: sock_name, ipc_path });
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Some(Self { child, socket_name: sock_name, ipc_path })
+    }
+}
+
+impl Drop for EphemeralHeadlessDisplay {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = fs::remove_file(&self.ipc_path);
+        if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
+            let _ = fs::remove_file(Path::new(&rt).join(&self.socket_name));
+        }
+    }
+}
+
+fn try_extract_inno_setup(installer_path: &Path, target_dir: &Path) -> bool {
+    if !Path::new("/usr/bin/innoextract").is_file() {
+        return false;
+    }
+    let stage = target_dir.with_extension(format!("inno.{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    if fs::create_dir_all(&stage).is_err() {
+        return false;
+    }
+    let ok = Command::new("/usr/bin/innoextract")
+        .args(["-s", "-d"])
+        .arg(&stage)
+        .arg(installer_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        let _ = fs::remove_dir_all(&stage);
+        return false;
+    }
+    let payload_src = if stage.join("app").is_dir() { stage.join("app") } else { stage.clone() };
+    let mut exes = BTreeMap::new();
+    walk_exes(&payload_src, 0, 5, &mut exes);
+    if exes.is_empty() {
+        let _ = fs::remove_dir_all(&stage);
+        return false;
+    }
+    let copied = copy_dir_recursive(&payload_src, target_dir).is_ok();
+    let _ = fs::remove_dir_all(&stage);
+    copied
+}
+
+fn run_silent_installer_in_prefix(
+    pfx: &Path,
+    env: &HashMap<String, String>,
+    installer_path: &Path,
+    inst_type: &WingetInstallerType,
+    switches: &[String],
+    valid_exit_codes: &[i32],
+) -> Result<i32, String> {
+    let mut inst_env = installer_wine_env(env);
+    let _ephemeral_display = EphemeralHeadlessDisplay::start_if_needed(&mut inst_env);
+    let is_msi = matches!(inst_type, WingetInstallerType::Msi | WingetInstallerType::Wix)
+        || installer_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+
+    let mut effective_switches = switches.to_vec();
+    if !is_msi && effective_switches.is_empty() {
+        if let Ok(pe_info) = pe::inspect_path(installer_path) {
+            effective_switches = match pe_info.binary_kind {
+                BinaryKind::Installer(InstallerFramework::InnoSetup) => {
+                    default_silent_switches(&WingetInstallerType::Inno)
+                }
+                BinaryKind::Installer(InstallerFramework::Nsis) => {
+                    default_silent_switches(&WingetInstallerType::Nullsoft)
+                }
+                BinaryKind::Installer(InstallerFramework::WixBurn) => {
+                    default_silent_switches(&WingetInstallerType::Burn)
+                }
+                BinaryKind::Installer(InstallerFramework::Squirrel) => vec!["--silent".to_owned()],
+                _ => default_silent_switches(inst_type),
+            };
+        } else {
+            effective_switches = default_silent_switches(inst_type);
+        }
+    }
+
+    let mut cmd = Command::new("/usr/bin/wine");
+    if is_msi {
+        cmd.args(["msiexec", "/i"]).arg(unix_to_wine_path(&installer_path.to_string_lossy()));
+        if effective_switches.is_empty() {
+            cmd.args(["/qn", "/norestart", "ALLUSERS=1"]);
+        } else {
+            // Strip any redundant `/i <file>` prefix if Chocolatey script included it.
+            for sw in &effective_switches {
+                if !sw.eq_ignore_ascii_case("/i") && !sw.to_ascii_lowercase().ends_with(".msi") {
+                    cmd.arg(sw);
+                }
+            }
+            if !effective_switches.iter().any(|s| s.to_ascii_lowercase().starts_with("/q")) {
+                cmd.arg("/qn");
+            }
+            if !effective_switches.iter().any(|s| s.eq_ignore_ascii_case("/norestart")) {
+                cmd.arg("/norestart");
+            }
+        }
+    } else {
+        cmd.arg(installer_path);
+        cmd.args(&effective_switches);
+    }
+
+    if let Some(parent) = installer_path.parent() {
+        cmd.current_dir(parent);
+    }
+    disable_wine_coredumps();
+    let mut child = cmd
+        .env_clear()
+        .envs(&inst_env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("spawn installer {}: {err}", installer_path.display()))?;
+
+    let code = wait_child_with_timeout(&mut child, INSTALLER_TIMEOUT);
+    run_wineserver_wait(&inst_env);
+    stop_prefix_wineserver(pfx);
+
+    let exit_code = code?;
+    let accepted = if valid_exit_codes.is_empty() { &[0, 3010, 1641][..] } else { valid_exit_codes };
+    if !accepted.contains(&exit_code) {
+        return Ok(exit_code);
+    }
+    Ok(exit_code)
+}
+
+fn sanitize_shim_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches(".exe").trim_end_matches(".EXE");
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let clean: String =
+        trimmed.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+')).collect();
+    if clean.is_empty() || clean.starts_with('.') { None } else { Some(clean) }
+}
+
+fn create_cli_shim(dirs: &XdgDirs, cmd_name: &str, pfx: &Path, exe_path: &Path, tag: &str) -> Option<String> {
+    let clean = sanitize_shim_name(cmd_name)?;
+    let bin_dir = compat_bin_dir(dirs);
+    fs::create_dir_all(&bin_dir).ok()?;
+    let shim_path = bin_dir.join(&clean);
+    let wine_pfx = pfx.join("pfx");
+    let escape_sq = |s: &str| s.replace('\'', "'\\''");
+    let script = format!(
+        "#!/bin/sh\n# NeoDesk OS managed Windows CLI shim ({tag})\nexport WINEPREFIX='{}'\nexport WINEDEBUG=\"${{WINEDEBUG:--all}}\"\nexport NEODESK_FAST_DIRCACHE=\"${{NEODESK_FAST_DIRCACHE:-1}}\"\nexport NEODESK_FAST_REGCACHE=\"${{NEODESK_FAST_REGCACHE:-1}}\"\nexport NEODESK_VIRTUAL_THP=\"${{NEODESK_VIRTUAL_THP:-1}}\"\nexec /usr/bin/wine '{}' \"$@\"\n",
+        escape_sq(&wine_pfx.to_string_lossy()),
+        escape_sq(&exe_path.to_string_lossy()),
+    );
+    fs::write(&shim_path, script).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&shim_path, fs::Permissions::from_mode(0o755));
+    }
+    Some(clean)
+}
+
+fn remove_cli_shims(dirs: &XdgDirs, commands: &[String]) {
+    let bin_dir = compat_bin_dir(dirs);
+    for cmd in commands {
+        if let Some(clean) = sanitize_shim_name(cmd) {
+            let p = bin_dir.join(clean);
+            if p.is_file()
+                && fs::read_to_string(&p).is_ok_and(|content| content.contains("# NeoDesk OS managed Windows CLI shim"))
+            {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|err| format!("create {}: {err}", dst.display()))?;
+    let entries = fs::read_dir(src).map_err(|err| format!("read {}: {err}", src.display()))?;
+    for entry in entries.flatten() {
+        let s = entry.path();
+        let d = dst.join(entry.file_name());
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            copy_dir_recursive(&s, &d)?;
+        } else if meta.is_file() {
+            fs::copy(&s, &d).map_err(|err| format!("copy {} -> {}: {err}", s.display(), d.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_pkg_registration(
+    dirs: &XdgDirs,
+    source: PkgSource,
+    pkg_id: &str,
+    display_name: &str,
+    version: &str,
+    installer_type: &str,
+    pfx: &Path,
+    mut manifest: AppManifest,
+    primary_exe: &Path,
+    explicit_bins: &[(String, PathBuf)],
+    checksum_verified: bool,
+    source_url: Option<String>,
+) -> Result<InstalledPackage, String> {
+    let pe_info = pe::inspect_path(primary_exe).ok();
+    let subsystem = match pe_info.as_ref().map(|p| p.subsystem) {
+        Some(Subsystem::Gui) => "gui",
+        Some(Subsystem::Console) => "console",
+        _ => "other",
+    };
+
+    let mut clean_name = display_name.trim().to_owned();
+    if clean_name.is_empty() {
+        clean_name = pe_info
+            .as_ref()
+            .and_then(|p| p.version.best_display_name())
+            .map_or_else(|| pkg_id.to_owned(), str::to_owned);
+    }
+
+    manifest.name.clone_from(&clean_name);
+    manifest.executable = primary_exe.to_string_lossy().into_owned();
+    manifest.working_dir = primary_exe.parent().map(Path::to_path_buf);
+    manifest.source = Some(source.as_str().to_owned());
+
+    if let Some(icon) = pe_info.as_ref().and_then(|p| p.best_icon.as_ref())
+        && let Ok(icon_path) = write_extracted_icon(dirs, &manifest.app_id, icon)
+    {
+        manifest.icon_path = Some(icon_path);
+    }
+
+    // Only emit a desktop launcher entry for graphical desktop apps so installing hundreds of
+    // console/CLI tools never clutters the graphical application launcher.
+    if subsystem == "gui" {
+        let apps_dir = dirs.data_home.join("applications");
+        let _ = fs::create_dir_all(&apps_dir);
+        let desktop_path = apps_dir.join(format!("neodesk-win-{}.desktop", manifest.app_id));
+        if fs::write(&desktop_path, render_desktop_entry(&manifest)).is_ok() {
+            manifest.desktop_entry = Some(desktop_path);
+        }
+    }
+
+    save_manifest(pfx, &manifest).map_err(|err| format!("save manifest.toml: {err}"))?;
+
+    // Install native CLI wrapper shims for declared commands and console executables.
+    let tag = format!("{}:{pkg_id}", source.as_str());
+    let mut created_cmds: BTreeSet<String> = BTreeSet::new();
+    for (cmd_name, bin_path) in explicit_bins {
+        if bin_path.is_file()
+            && let Some(c) = create_cli_shim(dirs, cmd_name, pfx, bin_path, &tag)
+        {
+            created_cmds.insert(c);
+        }
+    }
+    if subsystem == "console"
+        && let Some(stem) = primary_exe.file_stem().and_then(|s| s.to_str())
+        && let Some(c) = create_cli_shim(dirs, stem, pfx, primary_exe, &tag)
+    {
+        created_cmds.insert(c);
+    }
+
+    let record = InstalledPackage {
+        source,
+        id: pkg_id.to_owned(),
+        name: clean_name,
+        version: version.to_owned(),
+        app_id: manifest.app_id,
+        executable: primary_exe.to_string_lossy().into_owned(),
+        subsystem: subsystem.to_owned(),
+        installer_type: installer_type.to_owned(),
+        commands: created_cmds.into_iter().collect(),
+        installed_epoch: epoch_now(),
+        checksum_verified,
+        source_url,
+    };
+
+    let ledger_path = package_ledger_path(dirs);
+    let mut ledger = PackageLedger::load(&ledger_path)?;
+    ledger.upsert(record.clone());
+    ledger.save(&ledger_path)?;
+    Ok(record)
+}
+
+fn find_relative_file_ci(root: &Path, rel: &str) -> Option<PathBuf> {
+    let normalized = rel.replace('\\', "/");
+    let direct = root.join(&normalized);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let needle_parts: Vec<String> =
+        normalized.split('/').filter(|p| !p.is_empty() && *p != ".").map(str::to_ascii_lowercase).collect();
+    if needle_parts.is_empty() {
+        return None;
+    }
+    let mut cur = root.to_path_buf();
+    for part in &needle_parts {
+        let mut next = None;
+        if let Ok(entries) = fs::read_dir(&cur) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().eq_ignore_ascii_case(part) {
+                    next = Some(entry.path());
+                    break;
+                }
+            }
+        }
+        cur = next?;
+    }
+    cur.is_file().then_some(cur)
+}
+
+fn find_appx_manifest_executable(extract_dir: &Path) -> Option<PathBuf> {
+    let manifest_path = find_relative_file_ci(extract_dir, "AppxManifest.xml")?;
+    let xml = fs::read_to_string(&manifest_path).ok()?;
+    let pos = xml.find("Executable=\"")?;
+    let rest = &xml[pos + "Executable=\"".len()..];
+    let end = rest.find('"')?;
+    find_relative_file_ci(extract_dir, &rest[..end])
+}
+
+/// Install a `winget` package end-to-end into an isolated NeoDesk OS Windows prefix.
+///
+/// # Errors
+/// Returns a descriptive error on catalog, network, checksum, or installation failure.
+#[allow(clippy::too_many_lines)]
+pub fn install_winget_package(
+    dirs: &XdgDirs,
+    query: &str,
+    requested_version: Option<&str>,
+    preferred_arch: Option<&str>,
+    exact: bool,
+    override_args: Option<&str>,
+) -> Result<InstalledPackage, String> {
+    let db_path = ensure_winget_index(dirs, false)?;
+    let hit = resolve_winget_hit(&db_path, query, exact)?;
+    let version = requested_version.unwrap_or(&hit.version).trim().to_owned();
+    let (manifest_yaml, locale) = fetch_winget_manifest_and_locale(&hit.id, &version)?;
+    let resolved = select_best_winget_installer(&manifest_yaml, preferred_arch)
+        .ok_or_else(|| format!("no x86_64/x86 installer entry found for {} {}", hit.id, version))?;
+
+    let display_name =
+        locale.package_name.clone().or_else(|| manifest_yaml.package_name.clone()).unwrap_or_else(|| hit.name.clone());
+
+    let app_id = package_app_id(PkgSource::Winget, &hit.id);
+    let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
+
+    let default_fname = match resolved.installer_type {
+        WingetInstallerType::Msi | WingetInstallerType::Wix => format!("{app_id}.msi"),
+        WingetInstallerType::Zip => format!("{app_id}.zip"),
+        WingetInstallerType::Msix => format!("{app_id}.msix"),
+        _ => format!("{app_id}.exe"),
+    };
+    let dl_name = filename_from_url(&resolved.installer_url, &default_fname);
+    let dl_path = work.0.join(&dl_name);
+
+    out_line(&format!("Downloading {display_name} ({}) v{version}...", hit.id));
+    curl_download_file(&resolved.installer_url, &dl_path)?;
+
+    let mut checksum_verified = false;
+    if !resolved.installer_sha256.is_empty() {
+        let actual = compute_sha256_hex(&dl_path)?;
+        if actual != resolved.installer_sha256 {
+            return Err(format!(
+                "SHA-256 mismatch for {}: expected {}, got {actual}",
+                hit.id, resolved.installer_sha256
+            ));
+        }
+        checksum_verified = true;
+    }
+
+    let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, &display_name, &[])?;
+    let install_res = install_winget_payload(
+        dirs,
+        &hit.id,
+        &display_name,
+        &version,
+        &resolved,
+        &dl_path,
+        &work.0,
+        &pfx,
+        app_manifest,
+        &env,
+        override_args,
+        checksum_verified,
+    );
+    if install_res.is_err() {
+        let _ = uninstall_installed_app(dirs, &app_id);
+    }
+    install_res
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn install_winget_payload(
+    dirs: &XdgDirs,
+    pkg_id: &str,
+    display_name: &str,
+    version: &str,
+    resolved: &ResolvedWingetInstaller,
+    dl_path: &Path,
+    work_dir: &Path,
+    pfx: &Path,
+    app_manifest: AppManifest,
+    env: &HashMap<String, String>,
+    override_args: Option<&str>,
+    checksum_verified: bool,
+) -> Result<InstalledPackage, String> {
+    let before = snapshot_prefix_exes(pfx);
+    let mut explicit_candidates: Vec<DiscoveredCandidate> = Vec::new();
+    let mut explicit_bins: Vec<(String, PathBuf)> = Vec::new();
+
+    match resolved.installer_type {
+        WingetInstallerType::Portable => {
+            let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(pkg_id));
+            fs::create_dir_all(&target_dir).map_err(|err| format!("create portable dir: {err}"))?;
+            let bin_name = resolved.commands.first().map_or_else(
+                || dl_path.file_name().and_then(|n| n.to_str()).unwrap_or("app.exe").to_owned(),
+                |c| {
+                    if Path::new(c).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                        c.clone()
+                    } else {
+                        format!("{c}.exe")
+                    }
+                },
+            );
+            let dest = target_dir.join(&bin_name);
+            fs::copy(dl_path, &dest).map_err(|err| format!("copy portable exe: {err}"))?;
+            explicit_candidates.push(DiscoveredCandidate {
+                path: dest.clone(),
+                from_shortcut: false,
+                from_explicit: true,
+            });
+            for cmd in &resolved.commands {
+                explicit_bins.push((cmd.clone(), dest.clone()));
+            }
+        }
+        WingetInstallerType::Zip => {
+            let nested_is_installer =
+                resolved.nested_installer_type.as_ref().is_some_and(WingetInstallerType::is_installer);
+            if nested_is_installer {
+                let unpack = work_dir.join("zip-installer");
+                extract_archive_into(dl_path, &unpack)?;
+                let nested_path = resolved
+                    .nested_files
+                    .iter()
+                    .find_map(|nf| find_relative_file_ci(&unpack, &nf.relative_file_path))
+                    .or_else(|| {
+                        let mut exes = BTreeMap::new();
+                        walk_exes(&unpack, 0, 5, &mut exes);
+                        exes.into_keys().next()
+                    })
+                    .or_else(|| find_first_with_ext(&unpack, "msi"))
+                    .ok_or_else(|| format!("zip archive for {pkg_id} contained no nested installer"))?;
+                let nested_kind = resolved.nested_installer_type.as_ref().unwrap_or(&WingetInstallerType::Exe);
+                let switches = build_winget_switches(resolved, nested_kind, override_args);
+                let _ = run_silent_installer_in_prefix(pfx, env, &nested_path, nested_kind, &switches, &[])?;
+            } else {
+                let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(pkg_id));
+                extract_archive_into(dl_path, &target_dir)?;
+                for nf in &resolved.nested_files {
+                    if let Some(found) = find_relative_file_ci(&target_dir, &nf.relative_file_path) {
+                        explicit_candidates.push(DiscoveredCandidate {
+                            path: found.clone(),
+                            from_shortcut: false,
+                            from_explicit: true,
+                        });
+                        if let Some(alias) = &nf.portable_command_alias {
+                            explicit_bins.push((alias.clone(), found));
+                        }
+                    }
+                }
+                if explicit_candidates.is_empty() {
+                    let mut exes = BTreeMap::new();
+                    walk_exes(&target_dir, 0, 6, &mut exes);
+                    for p in exes.into_keys() {
+                        explicit_candidates.push(DiscoveredCandidate {
+                            path: p,
+                            from_shortcut: false,
+                            from_explicit: false,
+                        });
+                    }
+                }
+            }
+        }
+        WingetInstallerType::Msix => {
+            let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(pkg_id));
+            extract_archive_into(dl_path, &target_dir)?;
+            if let Some(exe) = find_appx_manifest_executable(&target_dir) {
+                explicit_candidates.push(DiscoveredCandidate { path: exe, from_shortcut: false, from_explicit: true });
+            }
+        }
+        _ => {
+            let is_inno = resolved.installer_type == WingetInstallerType::Inno
+                || pe::inspect_path(dl_path)
+                    .is_ok_and(|info| matches!(info.binary_kind, BinaryKind::Installer(InstallerFramework::InnoSetup)));
+            let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(pkg_id));
+
+            // Fast, 100% deterministic Inno Setup extraction path (`innoextract` < 50 ms) with
+            // automatic fallback to live silent Wine execution when encrypted/custom.
+            let inno_done = is_inno && try_extract_inno_setup(dl_path, &target_dir);
+            if !inno_done {
+                let switches = build_winget_switches(resolved, &resolved.installer_type, override_args);
+                let exit_code =
+                    run_silent_installer_in_prefix(pfx, env, dl_path, &resolved.installer_type, &switches, &[])?;
+
+                let after_check = snapshot_prefix_exes(pfx);
+                let installed_any = after_check.keys().any(|p| !before.contains_key(p));
+                if !installed_any {
+                    // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS) via `7z x`.
+                    if extract_archive_into(dl_path, &target_dir).is_ok() {
+                        let mut exes = BTreeMap::new();
+                        walk_exes(&target_dir, 0, 5, &mut exes);
+                        for p in exes.into_keys() {
+                            explicit_candidates.push(DiscoveredCandidate {
+                                path: p,
+                                from_shortcut: false,
+                                from_explicit: false,
+                            });
+                        }
+                    } else if exit_code != 0 && switches != vec!["/S"] {
+                        let _ = run_silent_installer_in_prefix(
+                            pfx,
+                            env,
+                            dl_path,
+                            &WingetInstallerType::Nullsoft,
+                            &["/S".to_owned()],
+                            &[],
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Merge shortcuts + pre/post diff + explicit candidates.
+    let mut candidates = explicit_candidates;
+    for sc in discover_installed_shortcuts(pfx) {
+        candidates.push(DiscoveredCandidate { path: sc.executable, from_shortcut: true, from_explicit: false });
+    }
+    let after = snapshot_prefix_exes(pfx);
+    for (path, size) in &after {
+        if before.get(path) != Some(size) {
+            candidates.push(DiscoveredCandidate { path: path.clone(), from_shortcut: false, from_explicit: false });
+        }
+    }
+
+    let primary_exe = pick_primary_executable(&candidates, pkg_id, display_name, &resolved.commands)
+        .ok_or_else(|| format!("installer for {pkg_id} completed but no Windows executable was found in prefix"))?;
+
+    for cmd in &resolved.commands {
+        if !explicit_bins.iter().any(|(c, _)| c.eq_ignore_ascii_case(cmd)) {
+            let matched = candidates
+                .iter()
+                .find(|cand| {
+                    cand.path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|st| st.eq_ignore_ascii_case(cmd.trim_end_matches(".exe")))
+                })
+                .map_or_else(|| primary_exe.clone(), |c| c.path.clone());
+            explicit_bins.push((cmd.clone(), matched));
+        }
+    }
+
+    finalize_pkg_registration(
+        dirs,
+        PkgSource::Winget,
+        pkg_id,
+        display_name,
+        version,
+        resolved.installer_type.as_str(),
+        pfx,
+        app_manifest,
+        &primary_exe,
+        &explicit_bins,
+        checksum_verified,
+        Some(resolved.installer_url.clone()),
+    )
+}
+
+fn find_first_with_ext(dir: &Path, ext: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+            return Some(p);
+        }
+        if p.is_dir()
+            && let Some(hit) = find_first_with_ext(&p, ext)
+        {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn build_winget_switches(
+    resolved: &ResolvedWingetInstaller,
+    inst_type: &WingetInstallerType,
+    override_args: Option<&str>,
+) -> Vec<String> {
+    if let Some(ovr) = override_args
+        && !ovr.trim().is_empty()
+    {
+        return split_windows_args(ovr);
+    }
+    let mut out = if let Some(silent) = resolved.switches.silent.as_deref() {
+        split_windows_args(silent)
+    } else if let Some(swp) = resolved.switches.silent_with_progress.as_deref() {
+        split_windows_args(swp)
+    } else {
+        default_silent_switches(inst_type)
+    };
+    if let Some(custom) = resolved.switches.custom.as_deref() {
+        out.extend(split_windows_args(custom));
+    }
+    out
+}
+
+fn resolve_choco_helper_module() -> Result<PathBuf, String> {
+    let system = Path::new(SYSTEM_CHOCO_HELPERS);
+    if system.is_file() {
+        return Ok(system.to_path_buf());
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let dev = cwd.join("data/os/powershell/neodesk-choco-helpers.psm1");
+        if dev.is_file() {
+            return Ok(dev);
+        }
+    }
+    let manifest_dev =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/os/powershell/neodesk-choco-helpers.psm1");
+    if manifest_dev.is_file() {
+        return Ok(manifest_dev);
+    }
+    Err(format!("Chocolatey PowerShell helper module not found at {SYSTEM_CHOCO_HELPERS}"))
+}
+
+/// Query Chocolatey Community Repository `OData` v2 API for matching packages.
+///
+/// # Errors
+/// Returns an error if the network fetch fails.
+pub fn search_choco_packages(query: &str, exact: bool, limit: usize) -> Result<Vec<ChocoPackageInfo>, String> {
+    let q = query.trim();
+    let top = limit.clamp(1, 100);
+    let url = if exact {
+        let escaped = q.replace('\'', "''");
+        format!(
+            "{CHOCO_API_BASE_URL}/Packages()?$filter=tolower(Id)%20eq%20'{}'%20and%20IsLatestVersion&$top={top}",
+            url_encode_query(&escaped.to_ascii_lowercase())
+        )
+    } else if q.is_empty() {
+        format!("{CHOCO_API_BASE_URL}/Packages()?$filter=IsLatestVersion&$orderby=DownloadCount%20desc&$top={top}")
+    } else {
+        let escaped = q.replace('\'', "''");
+        format!(
+            "{CHOCO_API_BASE_URL}/Search()?$filter=IsLatestVersion&searchTerm='{}'&targetFramework=''&includePrerelease=false&$orderby=DownloadCount%20desc&$top={top}",
+            url_encode_query(&escaped)
+        )
+    };
+    let xml = curl_fetch_text(&url, Some("application/atom+xml, application/xml"))?;
+    Ok(parse_choco_atom_feed(&xml))
+}
+
+fn find_file_ci_recursive(dir: &Path, target_name: &str, depth: usize) -> Option<PathBuf> {
+    if depth > 4 || !dir.is_dir() {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(target_name)) {
+            return Some(p);
+        }
+        if p.is_dir()
+            && let Some(hit) = find_file_ci_recursive(&p, target_name, depth + 1)
+        {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn find_nuspec_in_dir(dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("nuspec")) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+struct ChocoExecState {
+    candidates: Vec<DiscoveredCandidate>,
+    explicit_bins: Vec<(String, PathBuf)>,
+    installer_type: String,
+    checksum_verified: bool,
+    source_url: Option<String>,
+    runtime_verbs: Vec<String>,
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn execute_choco_nupkg_recursive(
+    dirs: &XdgDirs,
+    pkg_id: &str,
+    version: Option<&str>,
+    params: &str,
+    pfx: &Path,
+    env: &HashMap<String, String>,
+    work_root: &Path,
+    visited: &mut HashSet<String>,
+    depth: usize,
+    state: &mut ChocoExecState,
+) -> Result<ChocoPackageInfo, String> {
+    if depth > 3 {
+        return Err(format!("Chocolatey dependency recursion limit exceeded at '{pkg_id}'"));
+    }
+    let key = pkg_id.to_ascii_lowercase();
+    if !visited.insert(key) {
+        return Ok(ChocoPackageInfo { id: pkg_id.to_owned(), ..ChocoPackageInfo::default() });
+    }
+
+    let nupkg_url = match version.filter(|v| !v.trim().is_empty()) {
+        Some(v) => format!("{CHOCO_API_BASE_URL}/package/{}/{}", url_encode_query(pkg_id), url_encode_query(v)),
+        None => format!("{CHOCO_API_BASE_URL}/package/{}", url_encode_query(pkg_id)),
+    };
+    let step_dir = work_root.join(format!("pkg-{depth}-{}", sanitize_app_id(pkg_id)));
+    fs::create_dir_all(&step_dir).map_err(|err| format!("create {}: {err}", step_dir.display()))?;
+    let nupkg_file = step_dir.join(format!("{}.nupkg", sanitize_app_id(pkg_id)));
+    let unpack_dir = step_dir.join("unpacked");
+
+    out_line(&format!("Downloading Chocolatey package '{pkg_id}'..."));
+    curl_download_file(&nupkg_url, &nupkg_file)?;
+    extract_archive_into(&nupkg_file, &unpack_dir)?;
+
+    let nuspec_path = find_nuspec_in_dir(&unpack_dir)
+        .ok_or_else(|| format!("Chocolatey package '{pkg_id}' missing .nuspec manifest"))?;
+    let nuspec_xml = fs::read_to_string(&nuspec_path).map_err(|err| format!("read nuspec: {err}"))?;
+    let info = parse_nuspec(&nuspec_xml)?;
+    if state.source_url.is_none() {
+        state.source_url = Some(nupkg_url);
+    }
+
+    // Collect runtime verbs from declared Chocolatey runtime dependencies (e.g. vcredist140, dotnet48).
+    for dep in &info.dependencies {
+        if let Some(verb) = choco_dep_to_runtime_verb(&dep.id)
+            && !state.runtime_verbs.iter().any(|v| v == verb)
+        {
+            state.runtime_verbs.push(verb.to_owned());
+        }
+    }
+    if !state.runtime_verbs.is_empty() {
+        provision::apply_runtime_components(dirs, pfx, &state.runtime_verbs, env, &mut |_| {});
+    }
+
+    let install_ps1 = find_file_ci_recursive(&unpack_dir, "chocolateyInstall.ps1", 0);
+    let tools_dir = find_subdir_ci(&unpack_dir, "tools");
+    let mut embedded_exes = BTreeMap::new();
+    if let Some(ref td) = tools_dir {
+        walk_exes(td, 0, 4, &mut embedded_exes);
+    }
+    let embedded_msi = tools_dir.as_ref().and_then(|td| find_first_with_ext(td, "msi"));
+
+    // Detect meta-packages (e.g. `7zip` -> `7zip.install`, `putty` -> `putty.portable`).
+    let is_meta = install_ps1.is_none() && embedded_exes.is_empty() && embedded_msi.is_none();
+    if is_meta {
+        let mut real_deps: Vec<&str> =
+            info.dependencies.iter().map(|d| d.id.as_str()).filter(|id| !is_ignorable_choco_dep(id)).collect();
+        // Prioritize `<pkg>.install` or `<pkg>.portable` first.
+        real_deps.sort_by_key(|dep| {
+            let low = dep.to_ascii_lowercase();
+            let base = pkg_id.to_ascii_lowercase();
+            if low == format!("{base}.portable") {
+                0
+            } else if low == format!("{base}.install") {
+                1
+            } else {
+                2
+            }
+        });
+        if real_deps.is_empty() {
+            return Err(format!("Chocolatey meta-package '{pkg_id}' has no installable script or payload"));
+        }
+        for dep_id in real_deps {
+            let _ = execute_choco_nupkg_recursive(
+                dirs,
+                dep_id,
+                None,
+                params,
+                pfx,
+                env,
+                work_root,
+                visited,
+                depth + 1,
+                state,
+            )?;
+        }
+        return Ok(info);
+    }
+
+    // Stage extracted package tools folder inside prefix so portable packages that unpack into
+    // `$PSScriptRoot` (or embed `.exe`s directly in `tools/`) persist after temp cleanup!
+    let persistent_pkg_dir = pfx.join("pfx/drive_c/tools").join(sanitize_app_id(&info.id));
+    fs::create_dir_all(&persistent_pkg_dir).map_err(|err| format!("create tools dir: {err}"))?;
+    copy_dir_recursive(&unpack_dir, &persistent_pkg_dir)?;
+
+    let staged_ps1 = find_file_ci_recursive(&persistent_pkg_dir, "chocolateyInstall.ps1", 0);
+    let staged_tools = find_subdir_ci(&persistent_pkg_dir, "tools");
+
+    let ran_ps1 = staged_ps1.is_some();
+    if let Some(ps1_path) = staged_ps1 {
+        let helper_psm1 = resolve_choco_helper_module()?;
+        let plan_path = step_dir.join("plan.json");
+        let ps_tmp = step_dir.join("ps-temp");
+        fs::create_dir_all(&ps_tmp).map_err(|err| format!("create ps-temp: {err}"))?;
+        let drive_c = pfx.join("pfx/drive_c");
+        let tools_root = drive_c.join("tools");
+        let _ = fs::create_dir_all(&tools_root);
+
+        let escape_ps = |s: &str| s.replace('\'', "''");
+        let ps_command = format!(
+            "$ErrorActionPreference = 'Stop'; $packageName = $env:chocolateyPackageName; $packageVersion = $env:chocolateyPackageVersion; $packageFolder = $env:chocolateyPackageFolder; Import-Module '{}' -DisableNameChecking -Force; Set-Location '{}'; & '{}'",
+            escape_ps(&helper_psm1.to_string_lossy()),
+            escape_ps(&ps1_path.parent().unwrap_or(&persistent_pkg_dir).to_string_lossy()),
+            escape_ps(&ps1_path.to_string_lossy()),
+        );
+
+        let mut ps_env = installer_wine_env(env);
+        let _ephemeral_display = EphemeralHeadlessDisplay::start_if_needed(&mut ps_env);
+        let mut child = Command::new("/usr/bin/pwsh")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_command])
+            .env("NEODESK_CHOCO_PLAN_OUT", &plan_path)
+            .env("NEODESK_DRIVE_C", &drive_c)
+            .env("NEODESK_WINEPREFIX", pfx.join("pfx"))
+            .env("WAYLAND_DISPLAY", ps_env.get("WAYLAND_DISPLAY").map_or("", String::as_str))
+            .env("ChocolateyInstall", &tools_root)
+            .env("chocolateyInstall", &tools_root)
+            .env("ChocolateyToolsLocation", &tools_root)
+            .env("chocolateyToolsLocation", &tools_root)
+            .env("chocolateyPackageFolder", &persistent_pkg_dir)
+            .env("ChocolateyPackageFolder", &persistent_pkg_dir)
+            .env("chocolateyPackageName", &info.id)
+            .env("ChocolateyPackageName", &info.id)
+            .env("chocolateyPackageVersion", &info.version)
+            .env("ChocolateyPackageVersion", &info.version)
+            .env("chocolateyPackageParameters", params)
+            .env("ChocolateyPackageParameters", params)
+            .env("TEMP", &ps_tmp)
+            .env("TMP", &ps_tmp)
+            .env("ProgramFiles", drive_c.join("Program Files"))
+            .env("ProgramFiles(x86)", drive_c.join("Program Files (x86)"))
+            .env("ProgramData", drive_c.join("ProgramData"))
+            .env("ALLUSERSPROFILE", drive_c.join("ProgramData"))
+            .env("PUBLIC", drive_c.join("users/Public"))
+            .env("SystemRoot", drive_c.join("windows"))
+            .env("WINDIR", drive_c.join("windows"))
+            .env("LOCALAPPDATA", drive_c.join("users/steamuser/AppData/Local"))
+            .env("APPDATA", drive_c.join("users/steamuser/AppData/Roaming"))
+            .env("USERPROFILE", drive_c.join("users/steamuser"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("launch pwsh for {}: {err}", info.id))?;
+
+        let ps_rc = wait_child_with_timeout(&mut child, PWSH_TIMEOUT)?;
+        let ps_output = child.wait_with_output().ok();
+        let plan: ChocoPlan = if plan_path.is_file() {
+            fs::read_to_string(&plan_path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        } else {
+            ChocoPlan::default()
+        };
+
+        if ps_rc != 0 && plan.actions.is_empty() {
+            let stderr =
+                ps_output.as_ref().map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned()).unwrap_or_default();
+            return Err(format!(
+                "chocolateyInstall.ps1 failed for {} (exit {ps_rc}): {}",
+                info.id,
+                stderr.lines().take(3).collect::<Vec<_>>().join(" | ")
+            ));
+        }
+
+        for action in &plan.actions {
+            if action.checksum_verified {
+                state.checksum_verified = true;
+            }
+            if let Some(ref u) = action.url {
+                state.source_url = Some(u.clone());
+            }
+            match action.kind.as_str() {
+                "installed_inline" => {
+                    let ft = action.file_type.as_deref().unwrap_or("exe");
+                    let kind = WingetInstallerType::parse(ft);
+                    kind.as_str().clone_into(&mut state.installer_type);
+                    stop_prefix_wineserver(pfx);
+                }
+                "install_package" | "install_local" | "process" => {
+                    if let Some(ref fp) = action.file_path {
+                        let installer = Path::new(fp);
+                        if installer.is_file() {
+                            let ft = action.file_type.as_deref().unwrap_or("exe");
+                            let kind = WingetInstallerType::parse(ft);
+                            kind.as_str().clone_into(&mut state.installer_type);
+                            let switches = action.silent_args.as_deref().map(split_windows_args).unwrap_or_default();
+                            let _ = run_silent_installer_in_prefix(
+                                pfx,
+                                env,
+                                installer,
+                                &kind,
+                                &switches,
+                                &action.valid_exit_codes,
+                            )?;
+                        }
+                    }
+                }
+                "zip_extracted" => {
+                    if state.installer_type.is_empty() {
+                        "zip".clone_into(&mut state.installer_type);
+                    }
+                    if let Some(ref dst) = action.destination {
+                        let mut exes = BTreeMap::new();
+                        walk_exes(Path::new(dst), 0, 5, &mut exes);
+                        for p in exes.into_keys() {
+                            state.candidates.push(DiscoveredCandidate {
+                                path: p,
+                                from_shortcut: false,
+                                from_explicit: false,
+                            });
+                        }
+                    }
+                }
+                "bin_file" => {
+                    if let Some(ref fp) = action.file_path {
+                        let p = PathBuf::from(fp);
+                        if p.is_file() {
+                            let name = action
+                                .name
+                                .clone()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| p.file_stem().and_then(|s| s.to_str()).map(str::to_owned))
+                                .unwrap_or_else(|| info.id.clone());
+                            state.explicit_bins.push((name, p.clone()));
+                            state.candidates.push(DiscoveredCandidate {
+                                path: p,
+                                from_shortcut: false,
+                                from_explicit: true,
+                            });
+                        }
+                    }
+                }
+                "shortcut" => {
+                    if let Some(ref fp) = action.file_path {
+                        let p = PathBuf::from(fp);
+                        if p.is_file() {
+                            state.candidates.push(DiscoveredCandidate {
+                                path: p,
+                                from_shortcut: true,
+                                from_explicit: true,
+                            });
+                        }
+                    }
+                }
+                "web_file" => {
+                    if let Some(ref fp) = action.file_path {
+                        let p = PathBuf::from(fp);
+                        if p.is_file()
+                            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                            && p.starts_with(pfx)
+                        {
+                            if state.installer_type.is_empty() {
+                                "portable".clone_into(&mut state.installer_type);
+                            }
+                            state.candidates.push(DiscoveredCandidate {
+                                path: p,
+                                from_shortcut: false,
+                                from_explicit: true,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Also include any embedded `.exe` binaries shipped directly inside the `.nupkg`'s `tools/` folder!
+    if let Some(ref td) = staged_tools {
+        let mut exes = BTreeMap::new();
+        walk_exes(td, 0, 4, &mut exes);
+        let single_exe = exes.len() == 1;
+        for p in exes.into_keys() {
+            if is_ignored_by_choco(&p) {
+                continue;
+            }
+            if ran_ps1 && pe::inspect_path(&p).is_ok_and(|pi| matches!(pi.binary_kind, BinaryKind::Installer(_))) {
+                continue;
+            }
+            if state.installer_type.is_empty() {
+                "portable".clone_into(&mut state.installer_type);
+            }
+            // If an exe has no `.gui` sidecar and is a console tool, register as CLI shim.
+            let mut gui_sidecar = p.as_os_str().to_os_string();
+            gui_sidecar.push(".gui");
+            let is_gui_sidecar = PathBuf::from(gui_sidecar).is_file();
+            if !is_gui_sidecar
+                && pe::inspect_path(&p).is_ok_and(|pi| pi.subsystem == Subsystem::Console)
+                && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+            {
+                state.explicit_bins.push((stem.to_owned(), p.clone()));
+            }
+            state.candidates.push(DiscoveredCandidate { path: p, from_shortcut: false, from_explicit: single_exe });
+        }
+    }
+
+    // Remove the temporary `.ps1` installers or embedded `.msi` setup archives if they aren't needed,
+    // keeping portable binaries intact in `drive_c/tools/<pkg>`.
+    Ok(info)
+}
+
+fn find_subdir_ci(dir: &Path, name: &str) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Install a Chocolatey package end-to-end into an isolated NeoDesk OS Windows prefix.
+///
+/// # Errors
+/// Returns a descriptive error if fetching, PowerShell script execution, or installation fails.
+pub fn install_choco_package(
+    dirs: &XdgDirs,
+    pkg_id: &str,
+    version: Option<&str>,
+    params: &str,
+) -> Result<InstalledPackage, String> {
+    let clean_id = pkg_id.trim();
+    if clean_id.is_empty() {
+        return Err("package ID cannot be empty".to_owned());
+    }
+    let app_id = package_app_id(PkgSource::Choco, clean_id);
+    let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
+
+    let (pfx, app_manifest, env) = prepare_isolated_pkg_prefix(dirs, &app_id, clean_id, &[])?;
+    let before = snapshot_prefix_exes(&pfx);
+    let mut visited = HashSet::new();
+    let mut state = ChocoExecState::default();
+
+    let exec_res = execute_choco_nupkg_recursive(
+        dirs,
+        clean_id,
+        version,
+        params,
+        &pfx,
+        &env,
+        &work.0,
+        &mut visited,
+        0,
+        &mut state,
+    );
+    let info = match exec_res {
+        Ok(i) => i,
+        Err(err) => {
+            let _ = uninstall_installed_app(dirs, &app_id);
+            return Err(err);
+        }
+    };
+
+    for sc in discover_installed_shortcuts(&pfx) {
+        state.candidates.push(DiscoveredCandidate { path: sc.executable, from_shortcut: true, from_explicit: false });
+    }
+    let after = snapshot_prefix_exes(&pfx);
+    for (path, size) in &after {
+        if before.get(path) != Some(size) {
+            state.candidates.push(DiscoveredCandidate {
+                path: path.clone(),
+                from_shortcut: false,
+                from_explicit: false,
+            });
+        }
+    }
+
+    let cmd_names: Vec<String> = state.explicit_bins.iter().map(|(c, _)| c.clone()).collect();
+    let display_name = if info.title.is_empty() { info.id.clone() } else { info.title.clone() };
+    let Some(primary_exe) = pick_primary_executable(&state.candidates, &info.id, &display_name, &cmd_names) else {
+        let _ = uninstall_installed_app(dirs, &app_id);
+        return Err(format!("Chocolatey package '{}' completed but no Windows executable was found", info.id));
+    };
+
+    let inst_type = if state.installer_type.is_empty() { "portable" } else { state.installer_type.as_str() };
+    let res = finalize_pkg_registration(
+        dirs,
+        PkgSource::Choco,
+        &info.id,
+        &display_name,
+        &info.version,
+        inst_type,
+        &pfx,
+        app_manifest,
+        &primary_exe,
+        &state.explicit_bins,
+        state.checksum_verified,
+        state.source_url,
+    );
+    if res.is_err() {
+        let _ = uninstall_installed_app(dirs, &app_id);
+    }
+    res
+}
+
+/// Atomically uninstall a managed `winget` or `choco` package, removing its isolated prefix,
+/// `.desktop` file, extracted icon, CLI shims, and `packages.toml` record.
+///
+/// # Errors
+/// Returns an error if the package is not installed or removal fails.
+pub fn uninstall_managed_package(dirs: &XdgDirs, source: PkgSource, query: &str) -> Result<InstalledPackage, String> {
+    let ledger_path = package_ledger_path(dirs);
+    let mut ledger = PackageLedger::load(&ledger_path)?;
+    let removed = ledger
+        .remove(source, query)
+        .ok_or_else(|| format!("no installed {} package matching '{query}'", source.as_str()))?;
+    remove_cli_shims(dirs, &removed.commands);
+    let _ = uninstall_installed_app(dirs, &removed.app_id);
+    ledger.save(&ledger_path)?;
+    Ok(removed)
+}
+
+fn truncate_col(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        s.to_owned()
+    } else if max > 1 {
+        let mut out: String = chars[..max - 1].iter().collect();
+        out.push('…');
+        out
+    } else {
+        chars[..max].iter().collect()
+    }
+}
+
+/// Native `winget` CLI entrypoint (`/usr/bin/winget` or `neodesk-compat --winget`).
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn run_winget_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.first().copied() {
+        None | Some("-h" | "--help" | "help") => {
+            out_line(&format!("NeoDesk Windows Package Manager (winget) {WINGET_VERSION}"));
+            out_line("Usage: winget <command> [options]");
+            out_line("");
+            out_line("Commands:");
+            out_line("  search <query>     Search the official Microsoft winget catalog");
+            out_line("  show <id>          Show manifest metadata for a package");
+            out_line("  install <id>       Download, verify SHA-256, and install into an isolated prefix");
+            out_line("  list [query]       List installed winget packages");
+            out_line("  upgrade [id|--all] Upgrade installed winget packages");
+            out_line("  uninstall <id>     Atomically remove an installed winget package");
+            out_line("  source list|update Inspect or refresh the local winget catalog");
+            out_line("  --version | --info Print version or environment diagnostics");
+            ExitCode::SUCCESS
+        }
+        Some("-v" | "--version") => {
+            out_line(WINGET_VERSION);
+            ExitCode::SUCCESS
+        }
+        Some("--info") => {
+            out_line(&format!("Windows Package Manager {WINGET_VERSION}"));
+            out_line("OS: NeoDesk OS (Linux x86_64 + Wine 11 Wayland)");
+            out_line("Architecture: X64");
+            out_line(&format!("Catalog: {}", winget_index_path(dirs).display()));
+            out_line(&format!("Ledger:  {}", package_ledger_path(dirs).display()));
+            out_line(&format!("Shims:   {}", compat_bin_dir(dirs).display()));
+            ExitCode::SUCCESS
+        }
+        Some("source") => {
+            if words.get(1).copied() == Some("update") {
+                match ensure_winget_index(dirs, true) {
+                    Ok(p) => {
+                        out_line(&format!("Updated winget source catalog: {}", p.display()));
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        err_line(&format!("winget: {err}"));
+                        ExitCode::FAILURE
+                    }
+                }
+            } else {
+                out_line("Name    Argument                                          Explicit");
+                out_line("------------------------------------------------------------------");
+                out_line(&format!("winget  {WINGET_SOURCE_MSIX_URL}  false"));
+                ExitCode::SUCCESS
+            }
+        }
+        Some("search" | "find") => run_winget_search(dirs, &args[1..]),
+        Some("show") => run_winget_show(dirs, &args[1..]),
+        Some("install" | "add") => run_winget_install(dirs, &args[1..]),
+        Some("list" | "ls") => run_winget_list(dirs, &args[1..]),
+        Some("upgrade" | "update") => run_winget_upgrade(dirs, &args[1..]),
+        Some("uninstall" | "remove" | "rm") => run_winget_uninstall(dirs, &args[1..]),
+        Some(other) => {
+            err_line(&format!("winget: unrecognized command '{other}' (run `winget --help`)"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_winget_search(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let mut query_parts = Vec::new();
+    let mut limit: usize = 25;
+    let mut json_out = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-n" | "--count" if i + 1 < args.len() => {
+                limit = args[i + 1].parse().unwrap_or(25);
+                i += 2;
+            }
+            "--id" | "--name" | "--moniker" | "--tag" | "-q" | "--query" if i + 1 < args.len() => {
+                query_parts.push(args[i + 1].clone());
+                i += 2;
+            }
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                query_parts.push(pos.to_owned());
+                i += 1;
+            }
+        }
+    }
+    let query = query_parts.join(" ");
+    let db_path = match ensure_winget_index(dirs, false) {
+        Ok(p) => p,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let hits = match search_winget_catalog(&db_path, &query, limit) {
+        Ok(h) => h,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    if json_out {
+        let rows: Vec<serde_json::Value> = hits
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "id": h.id,
+                    "name": h.name,
+                    "version": h.version,
+                    "moniker": h.moniker,
+                    "source": "winget",
+                })
+            })
+            .collect();
+        if let Ok(text) = serde_json::to_string_pretty(&rows) {
+            out_line(&text);
+        }
+        return ExitCode::SUCCESS;
+    }
+    if hits.is_empty() {
+        out_line("No package found matching input criteria.");
+        return ExitCode::FAILURE;
+    }
+    out_line(&format!("{:<34} {:<36} {:<16} Source", "Name", "Id", "Version"));
+    out_line(&"-".repeat(94));
+    for h in hits {
+        out_line(&format!(
+            "{:<34} {:<36} {:<16} winget",
+            truncate_col(&h.name, 33),
+            truncate_col(&h.id, 35),
+            truncate_col(&h.version, 15),
+        ));
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_winget_show(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let mut query = String::new();
+    let mut version: Option<String> = None;
+    let mut exact = false;
+    let mut json_out = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" | "-q" | "--query" | "--name" if i + 1 < args.len() => {
+                query.clone_from(&args[i + 1]);
+                i += 2;
+            }
+            "-v" | "--version" if i + 1 < args.len() => {
+                version = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "-e" | "--exact" => {
+                exact = true;
+                i += 1;
+            }
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                if query.is_empty() {
+                    pos.clone_into(&mut query);
+                }
+                i += 1;
+            }
+        }
+    }
+    if query.is_empty() {
+        err_line("winget show: missing package query or --id");
+        return ExitCode::FAILURE;
+    }
+    let db_path = match ensure_winget_index(dirs, false) {
+        Ok(p) => p,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let hit = match resolve_winget_hit(&db_path, &query, exact) {
+        Ok(h) => h,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let ver = version.as_deref().unwrap_or(&hit.version);
+    let (manifest, locale) = match fetch_winget_manifest_and_locale(&hit.id, ver) {
+        Ok(pair) => pair,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let best = select_best_winget_installer(&manifest, None);
+    if json_out {
+        let payload = serde_json::json!({
+            "id": hit.id,
+            "name": locale.package_name.as_deref().unwrap_or(&hit.name),
+            "version": ver,
+            "publisher": locale.publisher,
+            "description": locale.short_description,
+            "license": locale.license,
+            "homepage": locale.package_url,
+            "installer": best,
+        });
+        if let Ok(text) = serde_json::to_string_pretty(&payload) {
+            out_line(&text);
+        }
+        return ExitCode::SUCCESS;
+    }
+    out_line(&format!("Found {} [{}]", locale.package_name.as_deref().unwrap_or(&hit.name), hit.id));
+    out_line(&format!("Version:     {ver}"));
+    if let Some(pub_name) = &locale.publisher {
+        out_line(&format!("Publisher:   {pub_name}"));
+    }
+    if let Some(desc) = &locale.short_description {
+        out_line(&format!("Description: {desc}"));
+    }
+    if let Some(url) = &locale.package_url {
+        out_line(&format!("Homepage:    {url}"));
+    }
+    if let Some(lic) = &locale.license {
+        out_line(&format!("License:     {lic}"));
+    }
+    if let Some(inst) = best {
+        out_line(&format!("Installer:   {} ({})", inst.installer_type.as_str(), inst.architecture));
+        out_line(&format!("Download:    {}", inst.installer_url));
+        out_line(&format!("SHA256:      {}", inst.installer_sha256));
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_winget_install(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let mut query = String::new();
+    let mut version: Option<String> = None;
+    let mut arch: Option<String> = None;
+    let mut override_args: Option<String> = None;
+    let mut exact = false;
+    let mut json_out = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" | "-q" | "--query" | "--name" | "--moniker" if i + 1 < args.len() => {
+                query.clone_from(&args[i + 1]);
+                i += 2;
+            }
+            "-v" | "--version" if i + 1 < args.len() => {
+                version = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "-a" | "--architecture" if i + 1 < args.len() => {
+                arch = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--override" if i + 1 < args.len() => {
+                override_args = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "-l" | "--location" | "-s" | "--source" | "--scope" | "--locale" if i + 1 < args.len() => {
+                i += 2;
+            }
+            "-e" | "--exact" => {
+                exact = true;
+                i += 1;
+            }
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                if query.is_empty() {
+                    pos.clone_into(&mut query);
+                }
+                i += 1;
+            }
+        }
+    }
+    if query.is_empty() {
+        err_line("winget install: missing package ID or query");
+        return ExitCode::FAILURE;
+    }
+    match install_winget_package(dirs, &query, version.as_deref(), arch.as_deref(), exact, override_args.as_deref()) {
+        Ok(pkg) => {
+            if json_out {
+                if let Ok(text) = serde_json::to_string_pretty(&pkg) {
+                    out_line(&text);
+                }
+            } else {
+                out_line(&format!(
+                    "Successfully installed {} [{}] v{} -> {} ({}, sha256={})",
+                    pkg.name,
+                    pkg.id,
+                    pkg.version,
+                    pkg.executable,
+                    pkg.subsystem,
+                    if pkg.checksum_verified { "verified" } else { "unverified" },
+                ));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            err_line(&format!("winget install failed: {err}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_winget_list(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let mut filter = String::new();
+    let mut json_out = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" | "-q" | "--query" | "--name" if i + 1 < args.len() => {
+                filter.clone_from(&args[i + 1]);
+                i += 2;
+            }
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                if filter.is_empty() {
+                    pos.clone_into(&mut filter);
+                }
+                i += 1;
+            }
+        }
+    }
+    let ledger = match PackageLedger::load(&package_ledger_path(dirs)) {
+        Ok(l) => l,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let q_low = filter.to_ascii_lowercase();
+    let rows: Vec<&InstalledPackage> = ledger
+        .list(Some(PkgSource::Winget))
+        .into_iter()
+        .filter(|p| {
+            q_low.is_empty()
+                || p.id.to_ascii_lowercase().contains(&q_low)
+                || p.name.to_ascii_lowercase().contains(&q_low)
+        })
+        .collect();
+    if json_out {
+        if let Ok(text) = serde_json::to_string_pretty(&rows) {
+            out_line(&text);
+        }
+        return ExitCode::SUCCESS;
+    }
+    out_line(&format!("{:<30} {:<34} {:<14} Type", "Name", "Id", "Version"));
+    out_line(&"-".repeat(88));
+    for p in rows {
+        out_line(&format!(
+            "{:<30} {:<34} {:<14} {}",
+            truncate_col(&p.name, 29),
+            truncate_col(&p.id, 33),
+            truncate_col(&p.version, 13),
+            p.installer_type
+        ));
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_winget_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let upgrade_all = args.iter().any(|a| a == "--all" || a == "-r");
+    let target = args.iter().find(|a| !a.starts_with('-')).map(String::as_str);
+    let db_path = match ensure_winget_index(dirs, false) {
+        Ok(p) => p,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let ledger = match PackageLedger::load(&package_ledger_path(dirs)) {
+        Ok(l) => l,
+        Err(err) => {
+            err_line(&format!("winget: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let installed: Vec<InstalledPackage> = ledger
+        .list(Some(PkgSource::Winget))
+        .into_iter()
+        .filter(|p| target.is_none_or(|t| p.id.eq_ignore_ascii_case(t) || p.name.eq_ignore_ascii_case(t)))
+        .cloned()
+        .collect();
+
+    let mut pending = Vec::new();
+    for pkg in &installed {
+        if let Ok(hit) = resolve_winget_hit(&db_path, &pkg.id, true)
+            && hit.version != pkg.version
+        {
+            pending.push((pkg.clone(), hit.version));
+        }
+    }
+
+    if !upgrade_all && target.is_none() {
+        if pending.is_empty() {
+            out_line("No installed winget packages have available upgrades.");
+        } else {
+            out_line(&format!("{:<30} {:<34} {:<14} Available", "Name", "Id", "Version"));
+            out_line(&"-".repeat(92));
+            for (pkg, avail) in pending {
+                out_line(&format!(
+                    "{:<30} {:<34} {:<14} {avail}",
+                    truncate_col(&pkg.name, 29),
+                    truncate_col(&pkg.id, 33),
+                    truncate_col(&pkg.version, 13),
+                ));
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let mut had_err = false;
+    for (pkg, avail) in pending {
+        out_line(&format!("Upgrading {} ({} -> {avail})...", pkg.id, pkg.version));
+        if let Err(err) = install_winget_package(dirs, &pkg.id, Some(&avail), None, true, None) {
+            err_line(&format!("winget upgrade {}: {err}", pkg.id));
+            had_err = true;
+        }
+    }
+    if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn run_winget_uninstall(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let mut query = String::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" | "-q" | "--query" | "--name" if i + 1 < args.len() => {
+                query.clone_from(&args[i + 1]);
+                i += 2;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                if query.is_empty() {
+                    pos.clone_into(&mut query);
+                }
+                i += 1;
+            }
+        }
+    }
+    if query.is_empty() {
+        err_line("winget uninstall: missing package ID");
+        return ExitCode::FAILURE;
+    }
+    match uninstall_managed_package(dirs, PkgSource::Winget, &query) {
+        Ok(pkg) => {
+            out_line(&format!("Successfully uninstalled {} [{}] v{}", pkg.name, pkg.id, pkg.version));
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            err_line(&format!("winget uninstall failed: {err}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Native `choco` (`Chocolatey`) CLI entrypoint (`/usr/bin/choco` or `neodesk-compat --choco`).
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn run_choco_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.first().copied() {
+        None | Some("-h" | "--help" | "-?" | "help") => {
+            out_line(&format!("NeoDesk Chocolatey Package Manager (choco) v{CHOCO_VERSION}"));
+            out_line("Usage: choco <command> [options]");
+            out_line("");
+            out_line("Commands:");
+            out_line("  search <query>     Search Chocolatey Community Repository (OData v2)");
+            out_line("  info <id>          Display package metadata, tags & dependencies");
+            out_line("  install <id...>    Download .nupkg, execute install script via pwsh & Wine");
+            out_line("  list [query]       List locally installed Chocolatey packages");
+            out_line("  upgrade <id|all>   Upgrade installed Chocolatey packages");
+            out_line("  uninstall <id...>  Atomically remove installed Chocolatey packages");
+            out_line("  --version          Print Chocolatey version");
+            ExitCode::SUCCESS
+        }
+        Some("-v" | "--version") => {
+            out_line(CHOCO_VERSION);
+            ExitCode::SUCCESS
+        }
+        Some("search" | "find") => run_choco_search(&args[1..]),
+        Some("info") => run_choco_info(&args[1..]),
+        Some("install" | "cinst") => run_choco_install(dirs, &args[1..]),
+        Some("list" | "clist") => run_choco_list(dirs, &args[1..]),
+        Some("upgrade" | "cup") => run_choco_upgrade(dirs, &args[1..]),
+        Some("uninstall" | "cuninst") => run_choco_uninstall(dirs, &args[1..]),
+        Some(other) => {
+            err_line(&format!("choco: unrecognized command '{other}' (run `choco --help`)"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_choco_search(args: &[String]) -> ExitCode {
+    let mut query_parts = Vec::new();
+    let mut exact = false;
+    let mut limit: usize = 25;
+    let mut json_out = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-e" | "--exact" => {
+                exact = true;
+                i += 1;
+            }
+            "--page-size" | "-n" if i + 1 < args.len() => {
+                limit = args[i + 1].parse().unwrap_or(25);
+                i += 2;
+            }
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                query_parts.push(pos.to_owned());
+                i += 1;
+            }
+        }
+    }
+    let query = query_parts.join(" ");
+    match search_choco_packages(&query, exact, limit) {
+        Ok(pkgs) => {
+            if json_out {
+                if let Ok(text) = serde_json::to_string_pretty(&pkgs) {
+                    out_line(&text);
+                }
+                return ExitCode::SUCCESS;
+            }
+            for p in &pkgs {
+                out_line(&format!("{} {} - {}", p.id, p.version, truncate_col(&p.summary, 70)));
+            }
+            out_line(&format!("{} packages found.", pkgs.len()));
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            err_line(&format!("choco search failed: {err}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_choco_info(args: &[String]) -> ExitCode {
+    let json_out = args.iter().any(|a| a == "--json");
+    let Some(id) = args.iter().find(|a| !a.starts_with('-')) else {
+        err_line("choco info: missing package ID");
+        return ExitCode::FAILURE;
+    };
+    match search_choco_packages(id, true, 1) {
+        Ok(pkgs) if !pkgs.is_empty() => {
+            let p = &pkgs[0];
+            if json_out {
+                if let Ok(text) = serde_json::to_string_pretty(p) {
+                    out_line(&text);
+                }
+                return ExitCode::SUCCESS;
+            }
+            out_line(&format!("{} {}", p.id, p.version));
+            out_line(&format!(" Title:     {}", p.title));
+            if !p.authors.is_empty() {
+                out_line(&format!(" Authors:   {}", p.authors));
+            }
+            if !p.summary.is_empty() {
+                out_line(&format!(" Summary:   {}", p.summary));
+            }
+            if !p.tags.is_empty() {
+                out_line(&format!(" Tags:      {}", p.tags.join(" ")));
+            }
+            out_line(&format!(" Downloads: {}", p.download_count));
+            if !p.dependencies.is_empty() {
+                let deps: Vec<String> = p.dependencies.iter().map(|d| d.id.clone()).collect();
+                out_line(&format!(" Depends:   {}", deps.join(", ")));
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(_) => {
+            err_line(&format!("choco info: package '{id}' not found"));
+            ExitCode::FAILURE
+        }
+        Err(err) => {
+            err_line(&format!("choco info failed: {err}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_choco_install(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let mut pkgs = Vec::new();
+    let mut version: Option<String> = None;
+    let mut params = String::new();
+    let mut json_out = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--version" if i + 1 < args.len() => {
+                version = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--params" | "--package-parameters" if i + 1 < args.len() => {
+                params.clone_from(&args[i + 1]);
+                i += 2;
+            }
+            "-s" | "--source" if i + 1 < args.len() => i += 2,
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            flag if flag.starts_with('-') => i += 1,
+            pos => {
+                pkgs.push(pos.to_owned());
+                i += 1;
+            }
+        }
+    }
+    if pkgs.is_empty() {
+        err_line("choco install: missing package name(s)");
+        return ExitCode::FAILURE;
+    }
+    let mut installed = Vec::new();
+    let mut had_err = false;
+    for id in &pkgs {
+        match install_choco_package(dirs, id, version.as_deref(), &params) {
+            Ok(pkg) => {
+                if !json_out {
+                    out_line(&format!(
+                        "Chocolatey installed {} v{} -> {} ({}, checksum={})",
+                        pkg.id,
+                        pkg.version,
+                        pkg.executable,
+                        pkg.subsystem,
+                        if pkg.checksum_verified { "verified" } else { "nupkg" },
+                    ));
+                }
+                installed.push(pkg);
+            }
+            Err(err) => {
+                err_line(&format!("choco install {id} failed: {err}"));
+                had_err = true;
+            }
+        }
+    }
+    if json_out && let Ok(text) = serde_json::to_string_pretty(&installed) {
+        out_line(&text);
+    }
+    if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn run_choco_list(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let json_out = args.iter().any(|a| a == "--json");
+    let filter = args.iter().find(|a| !a.starts_with('-')).map_or("", String::as_str).to_ascii_lowercase();
+    let ledger = match PackageLedger::load(&package_ledger_path(dirs)) {
+        Ok(l) => l,
+        Err(err) => {
+            err_line(&format!("choco: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let rows: Vec<&InstalledPackage> = ledger
+        .list(Some(PkgSource::Choco))
+        .into_iter()
+        .filter(|p| {
+            filter.is_empty()
+                || p.id.to_ascii_lowercase().contains(&filter)
+                || p.name.to_ascii_lowercase().contains(&filter)
+        })
+        .collect();
+    if json_out {
+        if let Ok(text) = serde_json::to_string_pretty(&rows) {
+            out_line(&text);
+        }
+        return ExitCode::SUCCESS;
+    }
+    for p in &rows {
+        out_line(&format!("{} {}", p.id, p.version));
+    }
+    out_line(&format!("{} packages installed.", rows.len()));
+    ExitCode::SUCCESS
+}
+
+fn run_choco_upgrade(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let targets: Vec<&str> = args.iter().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
+    let ledger = match PackageLedger::load(&package_ledger_path(dirs)) {
+        Ok(l) => l,
+        Err(err) => {
+            err_line(&format!("choco: {err}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    let all = targets.is_empty() || targets.iter().any(|t| t.eq_ignore_ascii_case("all"));
+    let to_check: Vec<InstalledPackage> = ledger
+        .list(Some(PkgSource::Choco))
+        .into_iter()
+        .filter(|p| all || targets.iter().any(|t| p.id.eq_ignore_ascii_case(t)))
+        .cloned()
+        .collect();
+
+    let mut had_err = false;
+    for pkg in to_check {
+        match search_choco_packages(&pkg.id, true, 1) {
+            Ok(found) if found.first().is_some_and(|f| f.version != pkg.version) => {
+                let next_ver = &found[0].version;
+                out_line(&format!("Upgrading {} ({} -> {next_ver})...", pkg.id, pkg.version));
+                if let Err(err) = install_choco_package(dirs, &pkg.id, Some(next_ver), "") {
+                    err_line(&format!("choco upgrade {}: {err}", pkg.id));
+                    had_err = true;
+                }
+            }
+            Ok(_) => out_line(&format!("{} v{} is up to date.", pkg.id, pkg.version)),
+            Err(err) => {
+                err_line(&format!("choco upgrade {}: {err}", pkg.id));
+                had_err = true;
+            }
+        }
+    }
+    if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn run_choco_uninstall(dirs: &XdgDirs, args: &[String]) -> ExitCode {
+    let pkgs: Vec<&str> = args.iter().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
+    if pkgs.is_empty() {
+        err_line("choco uninstall: missing package name(s)");
+        return ExitCode::FAILURE;
+    }
+    let mut had_err = false;
+    for id in pkgs {
+        match uninstall_managed_package(dirs, PkgSource::Choco, id) {
+            Ok(pkg) => out_line(&format!("Chocolatey uninstalled {} v{}", pkg.id, pkg.version)),
+            Err(err) => {
+                err_line(&format!("choco uninstall {id} failed: {err}"));
+                had_err = true;
+            }
+        }
+    }
+    if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}

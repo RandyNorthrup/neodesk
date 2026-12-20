@@ -11,6 +11,7 @@
 - **[On-Screen Keyboard & Emoji](On-Screen-Keyboard-and-Emoji)**
 - **[Native Apps](Native-Apps)**
 - **[Certified Windows & Pro Apps Showcase](Certified-Apps-Showcase)**
+- **[Certified 500 Apps (`winget` & `choco`)](Certified-500-Apps)**
 
 #### Customization & System
 - **[Theming & Glass Design](Theming-and-Glass-Design)**

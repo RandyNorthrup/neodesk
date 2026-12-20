@@ -654,7 +654,15 @@ fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progr
 
 const WEBVIEW2_X64_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
 
-const SHIM_DLLS: [&str; 5] = ["ole32.dll", "ole32_wine.dll", "neodesk_compat_shim.dll", "sppc.dll", "neodesk_uia.dll"];
+const SHIM_DLLS: [&str; 7] = [
+    "ole32.dll",
+    "ole32_wine.dll",
+    "neodesk_compat_shim.dll",
+    "sppc.dll",
+    "neodesk_uia.dll",
+    "winget.exe",
+    "choco.exe",
+];
 
 fn file_mtime_token(path: &Path) -> u128 {
     fs::metadata(path)

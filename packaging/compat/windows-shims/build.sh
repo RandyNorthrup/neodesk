@@ -249,7 +249,20 @@ clang "${CFLAGS[@]}" -c "$SCRIPT_DIR/office_c2r_client.c" -o "$TMP_BUILD/office_
     "$TMP_BUILD/office_c2r_client.obj" \
     "$TMP_BUILD/c2r_kernel32.lib" "$TMP_BUILD/advapi32.lib" >/dev/null
 
+# 8. Compile native Win32 console PE32+ package manager bridges (`winget.exe` & `choco.exe`)
+clang "${CFLAGS[@]}" -DPKGMGR_TARGET_WINGET -c "$SCRIPT_DIR/pkgmgr_bridge.c" -o "$TMP_BUILD/winget_bridge.obj"
+"$LLD_LINK" /subsystem:console /nodefaultlib /entry:wmainCRTStartup \
+    /out:"$OUT_DIR/winget.exe" \
+    "$TMP_BUILD/winget_bridge.obj" \
+    "$TMP_BUILD/c2r_kernel32.lib" >/dev/null
+
+clang "${CFLAGS[@]}" -DPKGMGR_TARGET_CHOCO -c "$SCRIPT_DIR/pkgmgr_bridge.c" -o "$TMP_BUILD/choco_bridge.obj"
+"$LLD_LINK" /subsystem:console /nodefaultlib /entry:wmainCRTStartup \
+    /out:"$OUT_DIR/choco.exe" \
+    "$TMP_BUILD/choco_bridge.obj" \
+    "$TMP_BUILD/c2r_kernel32.lib" >/dev/null
+
 rm -f "$OUT_DIR"/*.lib "$OUT_DIR"/*.exp
 chmod 644 "$OUT_DIR"/*.dll
-chmod 755 "$OUT_DIR/OfficeC2RClient.exe"
-ls -lh "$OUT_DIR"/*.dll "$OUT_DIR/OfficeC2RClient.exe"
+chmod 755 "$OUT_DIR/OfficeC2RClient.exe" "$OUT_DIR/winget.exe" "$OUT_DIR/choco.exe"
+ls -lh "$OUT_DIR"/*.dll "$OUT_DIR/OfficeC2RClient.exe" "$OUT_DIR/winget.exe" "$OUT_DIR/choco.exe"

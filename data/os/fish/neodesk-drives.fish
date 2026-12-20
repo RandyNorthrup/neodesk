@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: MIT
 # NeoDesk OS native Windows-style drive-letter support for Fish shell (/etc/fish/conf.d/neodesk-drives.fish).
 
+# Expose Windows CLI tools installed via `winget` / `choco` directly on PATH.
+set -l __nd_compat_bin (test -n "$XDG_DATA_HOME"; and echo "$XDG_DATA_HOME"; or echo "$HOME/.local/share")"/neodesk/compat/bin"
+if test -d "$__nd_compat_bin"; and not contains -- "$__nd_compat_bin" $PATH
+    set -gx PATH $PATH "$__nd_compat_bin"
+end
+
 if status is-interactive
     function __neodesk_drive_root --argument-names letter
         set -l dir (test -n "$XDG_RUNTIME_DIR"; and echo "$XDG_RUNTIME_DIR"; or echo "/run/user/"(id -u))"/neodesk/drives"

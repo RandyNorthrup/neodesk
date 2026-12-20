@@ -5,6 +5,13 @@
 
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
+# Expose Windows CLI tools installed via `winget` / `choco` directly on PATH.
+$__ndDataHome = if ($env:XDG_DATA_HOME) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
+$__ndCompatBin = Join-Path $__ndDataHome 'neodesk/compat/bin'
+if ((Test-Path -LiteralPath $__ndCompatBin) -and -not (($env:PATH -split ':') -contains $__ndCompatBin)) {
+    $env:PATH = "${env:PATH}:${__ndCompatBin}"
+}
+
 function Sync-NeoDeskDrives {
     <#
     .SYNOPSIS

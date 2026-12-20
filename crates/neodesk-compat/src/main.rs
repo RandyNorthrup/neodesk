@@ -31,7 +31,41 @@ fn write_stderr(text: &str) {
 #[allow(clippy::too_many_lines)] // top-level CLI subcommand dispatch
 fn main() -> ExitCode {
     let _ = neodesk_core::memory::return_large_buffers();
+    let argv0 = std::env::args().next().unwrap_or_default();
+    let argv0_name = Path::new(&argv0).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // Native multicall dispatch for `/usr/bin/winget`, `/usr/bin/choco`, and explicit
+    // `neodesk-compat --winget ...` / `neodesk-compat --choco ...`.
+    let pkgmgr_mode = if argv0_name.eq_ignore_ascii_case("winget") || argv0_name.eq_ignore_ascii_case("winget.exe") {
+        Some((true, args.as_slice()))
+    } else if argv0_name.eq_ignore_ascii_case("choco")
+        || argv0_name.eq_ignore_ascii_case("choco.exe")
+        || argv0_name.eq_ignore_ascii_case("chocolatey")
+    {
+        Some((false, args.as_slice()))
+    } else if args.first().is_some_and(|a| a == "--winget") {
+        Some((true, &args[1..]))
+    } else if args.first().is_some_and(|a| a == "--choco") {
+        Some((false, &args[1..]))
+    } else {
+        None
+    };
+    if let Some((is_winget, sub_args)) = pkgmgr_mode {
+        let dirs = match paths::resolve() {
+            Ok(d) => d,
+            Err(err) => {
+                write_stderr(&format!("neodesk-compat: XDG path error: {err}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        return if is_winget {
+            neodesk_compat::pkgmgr::run_winget_cli(&dirs, sub_args)
+        } else {
+            neodesk_compat::pkgmgr::run_choco_cli(&dirs, sub_args)
+        };
+    }
+
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Handle stateless/sandboxed CLI commands BEFORE resolving XDG paths so thumbnailers running

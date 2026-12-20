@@ -16,6 +16,7 @@ pub mod browser_compat;
 pub mod clickonce;
 pub mod hub;
 pub mod office_c2r;
+pub mod pkgmgr;
 pub mod provision;
 pub mod runners;
 pub mod script_runner;
@@ -832,7 +833,7 @@ fn warm_wineserver_keepalive<S: std::hash::BuildHasher>(pfx: &Path, env: &HashMa
 }
 
 /// Cleanly terminate any resident keepalive `wineserver` for `pfx` before destructive repair/uninstall.
-fn stop_prefix_wineserver(pfx: &Path) {
+pub(crate) fn stop_prefix_wineserver(pfx: &Path) {
     let wine_pfx = pfx.join("pfx");
     if !wine_pfx.is_dir() || !binary_in_path("wineserver") {
         return;

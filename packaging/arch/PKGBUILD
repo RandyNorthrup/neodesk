@@ -1,7 +1,7 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
 pkgver=0.2.0
-pkgrel=10
+pkgrel=11
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -201,8 +201,10 @@ package() {
 	# Native pure-Rust Wayland compositor (`neodesk comp`) + Wayland session entry for greeters.
 	install -Dm755 target/release/neodesk-comp "$pkgdir/usr/bin/neodesk-comp"
 	install -Dm644 data/wayland-sessions/neodesk.desktop "$pkgdir/usr/share/wayland-sessions/neodesk.desktop"
-	# Native Windows App & Console ROM Runner (`neodesk compat`) + kernel ntsync, MZ & ROM binfmt_misc, MIME types, thumbnails & ROM icons.
+	# Native Windows App & Console ROM Runner (`neodesk compat`) + native `winget` & `choco` package managers + kernel ntsync, MZ & ROM binfmt_misc, MIME types, thumbnails & ROM icons.
 	install -Dm755 target/release/neodesk-compat "$pkgdir/usr/bin/neodesk-compat"
+	ln -sf neodesk-compat "$pkgdir/usr/bin/winget"
+	ln -sf neodesk-compat "$pkgdir/usr/bin/choco"
 	install -Dm755 target/android.hardware.bluetooth@1.1-service.neodesk \
 		"$pkgdir/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk"
 	install -Dm644 data/applications/org.neodesk.Compat.desktop \
@@ -250,6 +252,7 @@ package() {
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"
 	install -Dm644 data/os/fish/neodesk-drives.fish "$pkgdir/etc/fish/conf.d/neodesk-drives.fish"
 	install -Dm644 data/os/powershell/neodesk-profile.ps1 "$pkgdir/usr/share/neodesk/os/neodesk-profile.ps1"
+	install -Dm644 data/os/powershell/neodesk-choco-helpers.psm1 "$pkgdir/usr/share/neodesk/os/neodesk-choco-helpers.psm1"
 	install -Dm644 data/os/udisks2/mount_options.conf "$pkgdir/etc/udisks2/mount_options.conf"
 	install -Dm644 data/os/xdg/user-dirs.defaults "$pkgdir/usr/share/neodesk/os/user-dirs.defaults"
 	install -Dm644 data/os/skel/.config/gtk-3.0/settings.ini "$pkgdir/etc/skel/.config/gtk-3.0/settings.ini"

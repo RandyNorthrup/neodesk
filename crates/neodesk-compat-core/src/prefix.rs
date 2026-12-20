@@ -808,6 +808,10 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"WaitToKillAppTimeout\"=\"3000\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]\r\n");
     out.push_str("\"MinAnimate\"=\"0\"\r\n\r\n");
+    // Seed Windows 10/11 User Profile language list so wxWidgets apps (VisualBoyAdvance-M,
+    // Audacity, FileZilla, KiCad, etc.) never display a missing `International\User Profile` dialog.
+    out.push_str("[HKEY_CURRENT_USER\\Control Panel\\International\\User Profile]\r\n");
+    out.push_str("\"Languages\"=hex(7):65,00,6e,00,2d,00,55,00,53,00,00,00,00,00\r\n\r\n");
     // Disable Windows Error Reporting dumps & CEIP telemetry probes so apps never stall on WER
     // uploads or background diagnostics (`H146`).
     out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Windows Error Reporting]\r\n");
@@ -1206,6 +1210,34 @@ pub fn sync_installed_app_palettes(dirs: &XdgDirs, theme: &theme_model::Theme) -
     updated
 }
 
+#[cfg(unix)]
+fn make_tree_writable_no_follow(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_dir() {
+        let mode = meta.permissions().mode();
+        if mode & 0o700 != 0o700 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700));
+        }
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                make_tree_writable_no_follow(&entry.path());
+            }
+        }
+    } else if meta.is_file() {
+        let mode = meta.permissions().mode();
+        if mode & 0o200 == 0 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o200));
+        }
+    }
+}
+
 /// Atomically uninstall an isolated Windows app: deletes its tracked `.desktop` files, extracted
 /// icons, and entire isolated prefix folder with zero leftover clutter.
 ///
@@ -1226,8 +1258,15 @@ pub fn uninstall_app(prefix_path: &Path) -> std::io::Result<()> {
             let _ = fs::remove_file(extra_icon);
         }
     }
-    if prefix_path.exists() {
-        fs::remove_dir_all(prefix_path)?;
+    if prefix_path.exists()
+        && let Err(err) = fs::remove_dir_all(prefix_path)
+    {
+        #[cfg(unix)]
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            make_tree_writable_no_follow(prefix_path);
+            return fs::remove_dir_all(prefix_path);
+        }
+        return Err(err);
     }
     Ok(())
 }
