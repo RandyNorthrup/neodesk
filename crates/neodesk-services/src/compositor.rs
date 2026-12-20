@@ -245,8 +245,11 @@ impl NeoDeskClient {
 fn read_neodesk_events(comp: Weak<NeoDeskClientInner>, lines: &gio::DataInputStream) {
     let stream = lines.clone();
     lines.read_line_utf8_async(glib::Priority::DEFAULT, gio::Cancellable::NONE, move |result| {
-        let Ok(Some(line)) = result else { return };
         let Some(inner) = comp.upgrade() else { return };
+        let Ok(Some(line)) = result else {
+            inner.events.replace(None);
+            return;
+        };
         if let Ok(event) = serde_json::from_str::<CompEvent>(line.trim()) {
             let listeners: Vec<NeoDeskListener> = inner.listeners.borrow().clone();
             for listener in listeners {

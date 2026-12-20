@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use gio::prelude::*;
 use glib::Variant;
+use gtk::prelude::GtkApplicationExt as _;
 use neodesk_compat_core::prefix::{AppManifest, GraphicsDriver, WindowsEngine, prefix_dir};
 use neodesk_compat_core::rom::{
     self, AspectRatio, ControllerProfile, RomLaunchPlan, RomSettings, VideoFilter, VsyncMode,
@@ -1020,6 +1021,7 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
     {
         let st_dbus = Rc::clone(&state);
         let guard_dbus = Rc::clone(&hold_guard);
+        let app_dbus = app.clone();
         let reg = conn.register_object(DBUSMENU_PATH, &iface_info).method_call(
             move |conn, _sender, _obj, _iface, method, params, invocation| match method {
                 "GetLayout" => {
@@ -1046,6 +1048,9 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
                                 set_compositor_game_mode(false);
                             }
                             guard_dbus.borrow_mut().take();
+                            if app_dbus.windows().is_empty() {
+                                app_dbus.quit();
+                            }
                         }
                     }
                 }
@@ -1061,6 +1066,7 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
 
     // Monitor child process gently (500 ms interval) and release hold guard cleanly on exit.
     let reg_holder = Rc::new(RefCell::new(reg_id_opt));
+    let app_exit = app.clone();
     glib::timeout_add_local(Duration::from_millis(500), move || {
         let exited = {
             let mut st = state.borrow_mut();
@@ -1078,6 +1084,9 @@ pub fn attach_to_bar_menu(app: &gtk::Application, dirs: &XdgDirs, session: BarMe
                 set_compositor_game_mode(false);
             }
             hold_guard.borrow_mut().take();
+            if app_exit.windows().is_empty() {
+                app_exit.quit();
+            }
             return glib::ControlFlow::Break;
         }
         glib::ControlFlow::Continue

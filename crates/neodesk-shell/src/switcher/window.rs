@@ -310,6 +310,10 @@ struct Inner {
     chromes: RefCell<Option<Chromes>>,
     /// A window label's height, by what it shows and its style's icon size.
     label_heights: RefCell<HashMap<LabelKey, i32>>,
+    /// Retained native compositor event subscription so `build_ahead` receives live window events.
+    neodesk_comp: RefCell<Option<services_compositor::NeoDeskClient>>,
+    /// Retained legacy Hyprland event subscription when running outside `neodesk-comp`.
+    hyprland_events: RefCell<Option<services_compositor::Hyprland>>,
 }
 
 /// What a built view shows: the view, the windows (each label), the ones the filter leaves, the problem, and the
@@ -393,6 +397,8 @@ impl Switcher {
                 search,
                 chromes: RefCell::new(None),
                 label_heights: RefCell::new(HashMap::new()),
+                neodesk_comp: RefCell::new(None),
+                hyprland_events: RefCell::new(None),
             }),
         };
         switcher.connect();
@@ -767,6 +773,7 @@ impl Switcher {
                     Self::with(&weak, Self::build_ahead);
                 }
             }));
+            self.inner.neodesk_comp.replace(Some(comp));
             self.build_ahead();
             return;
         }
@@ -776,6 +783,7 @@ impl Switcher {
         let hyprland = services_compositor::Hyprland::new(folder, "the switcher reads the windows when it opens");
         let weak = Rc::downgrade(&self.inner);
         hyprland.watch(Rc::new(move || Self::with(&weak, Self::build_ahead)), &WINDOW_EVENTS);
+        self.inner.hyprland_events.replace(Some(hyprland));
         self.build_ahead();
     }
 

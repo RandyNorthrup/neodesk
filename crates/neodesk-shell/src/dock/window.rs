@@ -256,6 +256,8 @@ struct State {
     sheet_radius: i32,
     forced_monitor: Option<String>,
     placed_monitor: Option<String>,
+    /// Retained native compositor event subscription so `WindowOpened` / `WindowClosed` stay live.
+    neodesk_comp: Option<neodesk_services::compositor::NeoDeskClient>,
 }
 
 struct Inner {
@@ -377,6 +379,7 @@ impl Dock {
                 sheet_radius: 24,
                 forced_monitor: None,
                 placed_monitor: None,
+                neodesk_comp: None,
             }),
             sight: RefCell::new(None),
             provider,
@@ -804,6 +807,7 @@ impl Dock {
 
     /// Follow the open windows from native `neodesk-comp` events (no Hyprland required).
     pub fn follow_neodesk_comp(&self, comp: &neodesk_services::compositor::NeoDeskClient) {
+        self.inner.state.borrow_mut().neodesk_comp = Some(comp.clone());
         let weak = self.weak();
         comp.listen(Rc::new(move |event| {
             if matches!(
@@ -1284,6 +1288,9 @@ impl Dock {
         if self.inner.state.borrow().is_open {
             return;
         }
+        // Always refresh open windows right before bursting so the arc & running badges never
+        // show a stale app even if a compositor event stream reconnected while resting.
+        self.windows_changed();
         self.inner.state.borrow_mut().is_open = true;
         layer::set_layer(&self.inner.window, Layer::Overlay); // above the catcher
         self.look_again(); // over a fullscreen window now

@@ -454,13 +454,24 @@ fn build_preparing_window(
     (window, status)
 }
 
+fn dismiss_preparing_window(
+    app: &gtk::Application,
+    slot: &std::cell::RefCell<Option<(gtk::ApplicationWindow, gtk::Label)>>,
+) {
+    if let Some((window, _)) = slot.borrow_mut().take() {
+        app.remove_window(&window);
+        window.destroy();
+    }
+}
+
 fn launch_windows_with_progress(
     app: &gtk::Application,
     dirs: XdgDirs,
     manifest: neodesk_compat_core::prefix::AppManifest,
 ) {
     let title = format!("Starting {}", manifest.name);
-    let (window, status_lbl) = build_preparing_window(app, &title, "Preparing application environment…");
+    let prep: std::rc::Rc<std::cell::RefCell<Option<(gtk::ApplicationWindow, gtk::Label)>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
     let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
     let (tx, rx) = std::sync::mpsc::channel();
     let dirs_bg = dirs.clone();
@@ -474,20 +485,19 @@ fn launch_windows_with_progress(
     });
 
     let app_ref = app.clone();
-    let shown = std::rc::Rc::new(std::cell::Cell::new(false));
     let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
     glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         let mut finished = false;
         while let Ok(ev) = rx.try_recv() {
             match ev {
                 LaunchEvent::Progress(msg) => {
-                    status_lbl.set_label(&msg);
-                    if !shown.replace(true) {
-                        window.present();
-                    }
+                    let mut slot = prep.borrow_mut();
+                    let (win, lbl) = slot.get_or_insert_with(|| build_preparing_window(&app_ref, &title, &msg));
+                    lbl.set_label(&msg);
+                    win.present();
                 }
                 LaunchEvent::Done(Ok(child)) => {
-                    window.close();
+                    dismiss_preparing_window(&app_ref, &prep);
                     barmenu::attach_to_bar_menu(
                         &app_ref,
                         &dirs,
@@ -497,7 +507,7 @@ fn launch_windows_with_progress(
                     finished = true;
                 }
                 LaunchEvent::Done(Err(err)) => {
-                    window.close();
+                    dismiss_preparing_window(&app_ref, &prep);
                     show_error_window(&app_ref, &format!("Could Not Start {}", manifest.name), &err);
                     hold_guard.borrow_mut().take();
                     finished = true;
@@ -509,8 +519,10 @@ fn launch_windows_with_progress(
         }
         let n = ticks.get().saturating_add(1);
         ticks.set(n);
-        if n >= 3 && !shown.replace(true) {
-            window.present();
+        if n >= 3 && prep.borrow().is_none() {
+            let (win, lbl) = build_preparing_window(&app_ref, &title, "Preparing application environment…");
+            win.present();
+            prep.borrow_mut().replace((win, lbl));
         }
         glib::ControlFlow::Continue
     });
@@ -521,7 +533,9 @@ fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &Rom
     let _ = rom::save_rom_settings(dirs, &settings);
     let spec = rom::system_spec(rom_info.system);
     let title = format!("Starting {}", rom_info.display_name);
-    let (window, status_lbl) = build_preparing_window(app, &title, &format!("Preparing {} support…", spec.name));
+    let default_subtitle = format!("Preparing {} support…", spec.name);
+    let prep: std::rc::Rc<std::cell::RefCell<Option<(gtk::ApplicationWindow, gtk::Label)>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
     let hold_guard = std::rc::Rc::new(std::cell::RefCell::new(Some(app.hold())));
     let (tx, rx) = std::sync::mpsc::channel();
     let dirs_bg = dirs.clone();
@@ -537,20 +551,19 @@ fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &Rom
     let app_ref = app.clone();
     let dirs_done = dirs.clone();
     let rom_name = rom_info.display_name.clone();
-    let shown = std::rc::Rc::new(std::cell::Cell::new(false));
     let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
     glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
         let mut finished = false;
         while let Ok(ev) = rx.try_recv() {
             match ev {
                 LaunchEvent::Progress(msg) => {
-                    status_lbl.set_label(&msg);
-                    if !shown.replace(true) {
-                        window.present();
-                    }
+                    let mut slot = prep.borrow_mut();
+                    let (win, lbl) = slot.get_or_insert_with(|| build_preparing_window(&app_ref, &title, &msg));
+                    lbl.set_label(&msg);
+                    win.present();
                 }
                 LaunchEvent::Done(Ok((child, plan))) => {
-                    window.close();
+                    dismiss_preparing_window(&app_ref, &prep);
                     barmenu::attach_to_bar_menu(
                         &app_ref,
                         &dirs_done,
@@ -560,7 +573,7 @@ fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &Rom
                     finished = true;
                 }
                 LaunchEvent::Done(Err(err)) => {
-                    window.close();
+                    dismiss_preparing_window(&app_ref, &prep);
                     show_error_window(&app_ref, &format!("Could Not Start {rom_name}"), &err);
                     hold_guard.borrow_mut().take();
                     finished = true;
@@ -572,8 +585,10 @@ fn launch_rom_with_drawer(app: &gtk::Application, dirs: &XdgDirs, rom_info: &Rom
         }
         let n = ticks.get().saturating_add(1);
         ticks.set(n);
-        if n >= 3 && !shown.replace(true) {
-            window.present();
+        if n >= 3 && prep.borrow().is_none() {
+            let (win, lbl) = build_preparing_window(&app_ref, &title, &default_subtitle);
+            win.present();
+            prep.borrow_mut().replace((win, lbl));
         }
         glib::ControlFlow::Continue
     });

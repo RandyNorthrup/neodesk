@@ -777,6 +777,12 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"bEnableAppContainer\"=dword:00000000\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\r\n");
     out.push_str("\"ShowCrashDialog\"=dword:00000000\r\n\r\n");
+    // Disable automatic post-mortem `winedbg --auto` spawning so shutdown exceptions never leave
+    // orphaned headless `wine winedbg` processes running after a Windows app exits (`H159`).
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug]\r\n");
+    out.push_str("\"Auto\"=\"0\"\r\n\"Debugger\"=\"\"\r\n\r\n");
+    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug]\r\n");
+    out.push_str("\"Auto\"=\"0\"\r\n\"Debugger\"=\"\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]\r\n");
     out.push_str("\"Decorated\"=\"Y\"\r\n\"Managed\"=\"Y\"\r\n\r\n");
     // Enable direct Linux hidraw / SDL passthrough for USB MIDI controllers, Stream Decks,
@@ -1377,6 +1383,7 @@ mod tests {
         assert!(reg.contains("AppDefaults\\Creative Cloud UI Helper.exe\\DllOverrides"));
         assert!(reg.contains("\"bEnableAppContainer\"=dword:00000000"));
         assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
+        assert!(reg.contains("Windows NT\\CurrentVersion\\AeDebug]\r\n\"Auto\"=\"0\"\r\n\"Debugger\"=\"\""));
         assert!(reg.contains("\"LogPixels\"=dword:000000c0"));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));
 
