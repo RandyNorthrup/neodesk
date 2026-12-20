@@ -29,7 +29,8 @@ use neodesk_core::paths::XdgDirs;
 use neodesk_services::compositor::Outputs;
 
 use super::layout::{
-    KeyAction, KeySpec, KeyboardDensity, KeyboardFormFactor, KeyboardState, Layer, canonical_evdev_for_highlight,
+    AlphaLayout, KeyAction, KeySpec, KeyboardDensity, KeyboardFormFactor, KeyboardState, Layer,
+    canonical_evdev_for_highlight,
 };
 use super::virtual_kb::VirtualKeyboard;
 use crate::emoji::catalog::{Category, RecentStore, SkinTone, find_by_glyph, render_glyph, search};
@@ -494,6 +495,9 @@ struct Inner {
     mod_badge: gtk::Label,
     layer_box: gtk::Box,
     layer_buttons: Vec<(Layer, gtk::Button)>,
+    layout_button: gtk::MenuButton,
+    layout_popover: gtk::Popover,
+    layout_items: Vec<(AlphaLayout, gtk::Button)>,
     flip_button: gtk::Button,
     position_button: gtk::MenuButton,
     position_popover: gtk::Popover,
@@ -560,6 +564,9 @@ struct GripWidgets {
     mod_badge: gtk::Label,
     layer_box: gtk::Box,
     layer_buttons: Vec<(Layer, gtk::Button)>,
+    layout_button: gtk::MenuButton,
+    layout_popover: gtk::Popover,
+    layout_items: Vec<(AlphaLayout, gtk::Button)>,
     flip_button: gtk::Button,
     position_button: gtk::MenuButton,
     position_popover: gtk::Popover,
@@ -582,6 +589,40 @@ struct EmojiFaceWidgets {
     space_btn: gtk::Button,
     bs_btn: gtk::Button,
     enter_btn: gtk::Button,
+}
+
+fn build_layout_picker(
+    initial_layout: AlphaLayout,
+) -> (gtk::MenuButton, gtk::Popover, Vec<(AlphaLayout, gtk::Button)>) {
+    let i18n = neodesk_core::i18n::current_strings();
+    let menu_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .css_classes(["neodesk-osk-pos-menu"])
+        .build();
+    let mut items = Vec::with_capacity(AlphaLayout::ALL.len());
+    for layout in AlphaLayout::ALL {
+        let mut classes = vec!["neodesk-osk-pos-item"];
+        if layout == initial_layout {
+            classes.push("neodesk-osk-active");
+        }
+        let item =
+            gtk::Button::builder().label(layout.label()).can_focus(false).focusable(false).css_classes(classes).build();
+        item.update_property(&[gtk::accessible::Property::Label(&format!("Keyboard Layout {}", layout.label()))]);
+        menu_box.append(&item);
+        items.push((layout, item));
+    }
+    let popover = gtk::Popover::builder().child(&menu_box).autohide(true).build();
+    let button = gtk::MenuButton::builder()
+        .label(initial_layout.label())
+        .popover(&popover)
+        .tooltip_text(i18n.osk_layout_tooltip)
+        .can_focus(false)
+        .focusable(false)
+        .css_classes(["neodesk-osk-chrome-btn"])
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label("Keyboard Layout")]);
+    (button, popover, items)
 }
 
 fn build_position_picker(
@@ -715,12 +756,31 @@ fn apply_layer_position(window: &gtk::Window, pos: OskStartPosition, spec: OskPl
     }
 }
 
-fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
+fn build_layer_buttons() -> (gtk::Box, Vec<(Layer, gtk::Button)>) {
+    let layer_box =
+        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).valign(gtk::Align::Center).build();
+    let mut layer_buttons = Vec::with_capacity(3);
+    for layer in [Layer::Letters, Layer::Symbols, Layer::Function] {
+        let btn = gtk::Button::builder()
+            .label(layer.label())
+            .can_focus(false)
+            .focusable(false)
+            .css_classes(["neodesk-osk-chrome-btn"])
+            .build();
+        btn.update_property(&[gtk::accessible::Property::Label(&format!("{} Layer", layer.label()))]);
+        layer_box.append(&btn);
+        layer_buttons.push((layer, btn));
+    }
+    (layer_box, layer_buttons)
+}
+
+fn build_grip_bar(initial_position: OskStartPosition, initial_layout: AlphaLayout) -> GripWidgets {
+    let i18n = neodesk_core::i18n::current_strings();
     let grip = gtk::CenterBox::builder().hexpand(true).css_classes(["neodesk-osk-grip"]).build();
     let left_group =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).valign(gtk::Align::Center).build();
     let title_label = gtk::Label::builder()
-        .label("On-Screen Keyboard")
+        .label(i18n.osk_title)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .width_chars(1)
         .css_classes(["neodesk-osk-title"])
@@ -738,31 +798,20 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
 
     let center_group =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).valign(gtk::Align::Center).build();
-    let layer_box =
-        gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).valign(gtk::Align::Center).build();
-    let mut layer_buttons = Vec::with_capacity(3);
-    for layer in [Layer::Letters, Layer::Symbols, Layer::Function] {
-        let btn = gtk::Button::builder()
-            .label(layer.label())
-            .can_focus(false)
-            .focusable(false)
-            .css_classes(["neodesk-osk-chrome-btn"])
-            .build();
-        btn.update_property(&[gtk::accessible::Property::Label(&format!("{} Layer", layer.label()))]);
-        layer_box.append(&btn);
-        layer_buttons.push((layer, btn));
-    }
+    let (layer_box, layer_buttons) = build_layer_buttons();
     center_group.append(&layer_box);
     grip.set_center_widget(Some(&center_group));
 
     let right_group =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).valign(gtk::Align::Center).build();
-    let flip_button = build_chrome_button("Emoji", "Flip to Emoji & Symbol Keyboard", "Flip to Emoji Keyboard");
+    let (layout_button, layout_popover, layout_items) = build_layout_picker(initial_layout);
+    let flip_button =
+        build_chrome_button(i18n.osk_emoji_btn, "Flip to Emoji & Symbol Keyboard", "Flip to Emoji Keyboard");
 
     let (position_button, position_popover, position_items) = build_position_picker(initial_position);
 
     let float_button = gtk::ToggleButton::builder()
-        .label("Float")
+        .label(i18n.osk_float_btn)
         .active(initial_position == OskStartPosition::Floating)
         .tooltip_text("Toggle Floating or Tiled in Workspace")
         .can_focus(false)
@@ -771,18 +820,22 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
         .build();
     float_button.update_property(&[gtk::accessible::Property::Label("Toggle Floating Window")]);
 
-    let dock_button =
-        build_chrome_button("Dock", "Snap Keyboard to Default Starting Position", "Dock Keyboard to Default Position");
+    let dock_button = build_chrome_button(
+        i18n.osk_dock_btn,
+        "Snap Keyboard to Default Starting Position",
+        "Dock Keyboard to Default Position",
+    );
 
     let close_button = gtk::Button::builder()
         .icon_name("window-close-symbolic")
-        .tooltip_text("Hide Keyboard (Super+Ctrl+K)")
+        .tooltip_text(i18n.osk_hide_tooltip)
         .can_focus(false)
         .focusable(false)
         .css_classes(["neodesk-osk-chrome-btn"])
         .build();
     close_button.update_property(&[gtk::accessible::Property::Label("Hide Keyboard")]);
 
+    right_group.append(&layout_button);
     right_group.append(&flip_button);
     right_group.append(&position_button);
     right_group.append(&float_button);
@@ -810,6 +863,9 @@ fn build_grip_bar(initial_position: OskStartPosition) -> GripWidgets {
         mod_badge,
         layer_box,
         layer_buttons,
+        layout_button,
+        layout_popover,
+        layout_items,
         flip_button,
         position_button,
         position_popover,
@@ -839,7 +895,8 @@ impl OnScreenKeyboard {
 
         let state_dir = dirs.state_dir();
         let initial_position = load_start_position(&state_dir);
-        let grip = build_grip_bar(initial_position);
+        let initial_layout = load_alpha_layout(&state_dir);
+        let grip = build_grip_bar(initial_position, initial_layout);
         shell.append(&grip.header);
 
         let keys_grid = gtk::Grid::builder()
@@ -874,6 +931,9 @@ impl OnScreenKeyboard {
                 mod_badge: grip.mod_badge,
                 layer_box: grip.layer_box,
                 layer_buttons: grip.layer_buttons,
+                layout_button: grip.layout_button,
+                layout_popover: grip.layout_popover,
+                layout_items: grip.layout_items,
                 flip_button: grip.flip_button,
                 position_button: grip.position_button,
                 position_popover: grip.position_popover,
@@ -898,7 +958,7 @@ impl OnScreenKeyboard {
                 emoji_cols: Cell::new(14),
                 category: Cell::new(initial_cat),
                 tone: Cell::new(SkinTone::Default),
-                state: RefCell::new(KeyboardState::default()),
+                state: RefCell::new(KeyboardState { alpha_layout: initial_layout, ..KeyboardState::default() }),
                 vkb: RefCell::new(None),
                 outputs,
                 repeat_delay: RefCell::new(None),
@@ -962,10 +1022,32 @@ impl OnScreenKeyboard {
         self.inner.start_position.get()
     }
 
+    /// Configured alphabetic layout (`QWERTY`, `AZERTY`, `QWERTZ`, `Dvorak`, or `Colemak`).
+    #[must_use]
+    pub fn alpha_layout(&self) -> AlphaLayout {
+        self.inner.state.borrow().alpha_layout
+    }
+
+    /// Switch alphabetic layout live, persist it to `keyboard.json`, and redraw keys immediately.
+    pub fn set_alpha_layout(&self, layout: AlphaLayout) {
+        self.inner.state.borrow_mut().alpha_layout = layout;
+        save_keyboard_state(&self.inner.state_dir, self.start_position(), layout);
+        self.inner.layout_button.set_label(layout.label());
+        for &(item_layout, ref btn) in &self.inner.layout_items {
+            if item_layout == layout {
+                btn.add_css_class("neodesk-osk-active");
+            } else {
+                btn.remove_css_class("neodesk-osk-active");
+            }
+        }
+        self.inner.status_label.set_label(&format!("Layout: {}", layout.label()));
+        self.rebuild_keys();
+    }
+
     /// Persist a new default starting position and, if currently open, snap straight into it.
     pub fn set_start_position(&self, pos: OskStartPosition) {
         self.inner.start_position.set(pos);
-        save_start_position(&self.inner.state_dir, pos);
+        save_keyboard_state(&self.inner.state_dir, pos, self.alpha_layout());
         self.inner.position_button.set_label(pos.label());
         for &(item_pos, ref btn) in &self.inner.position_items {
             if item_pos == pos {
@@ -1650,6 +1732,16 @@ impl OnScreenKeyboard {
             });
         });
 
+        for &(layout, ref btn) in &self.inner.layout_items {
+            let weak = Rc::downgrade(&self.inner);
+            btn.connect_clicked(move |_| {
+                Self::with(&weak, |this| {
+                    this.inner.layout_popover.popdown();
+                    this.set_alpha_layout(layout);
+                });
+            });
+        }
+
         for &(pos, ref btn) in &self.inner.position_items {
             let weak = Rc::downgrade(&self.inner);
             btn.connect_clicked(move |_| {
@@ -2256,18 +2348,37 @@ fn load_start_position(state_dir: &Path) -> OskStartPosition {
     })
 }
 
-fn save_start_position(state_dir: &Path, pos: OskStartPosition) {
+fn load_alpha_layout(state_dir: &Path) -> AlphaLayout {
+    let path = state_dir.join(STATE_FILE);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return AlphaLayout::Qwerty;
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return AlphaLayout::Qwerty;
+    };
+    let Some(name) = parsed.get("alpha_layout").and_then(serde_json::Value::as_str) else {
+        return AlphaLayout::Qwerty;
+    };
+    AlphaLayout::parse(name).unwrap_or(AlphaLayout::Qwerty)
+}
+
+fn save_keyboard_state(state_dir: &Path, pos: OskStartPosition, layout: AlphaLayout) {
     if let Err(err) = fs::create_dir_all(state_dir) {
         glib::g_warning!("neodesk-shell", "could not create keyboard state dir {}: {err}", state_dir.display());
         return;
     }
     let path = state_dir.join(STATE_FILE);
     let tmp = state_dir.join(format!("{STATE_FILE}.tmp"));
-    let payload = format!("{{\"start_position\":\"{}\"}}\n", pos.as_str());
+    let payload = format!("{{\"start_position\":\"{}\",\"alpha_layout\":\"{}\"}}\n", pos.as_str(), layout.as_str());
     if let Err(err) = fs::write(&tmp, payload).and_then(|()| fs::rename(&tmp, &path)) {
         let _ = fs::remove_file(&tmp);
-        glib::g_warning!("neodesk-shell", "could not persist keyboard start_position to {}: {err}", path.display());
+        glib::g_warning!("neodesk-shell", "could not persist keyboard state to {}: {err}", path.display());
     }
+}
+
+#[cfg(test)]
+fn save_start_position(state_dir: &Path, pos: OskStartPosition) {
+    save_keyboard_state(state_dir, pos, load_alpha_layout(state_dir));
 }
 
 fn is_inside_button(root: &impl IsA<gtk::Widget>, x: f64, y: f64) -> bool {

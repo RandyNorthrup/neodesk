@@ -88,6 +88,65 @@ impl KeyboardDensity {
     }
 }
 
+/// Active alphabetic keyboard layout (physical US evdev keycodes matched per key so tapping any character types
+/// that exact character on the standard US virtual keyboard keymap).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlphaLayout {
+    /// Standard US QWERTY layout.
+    #[default]
+    Qwerty,
+    /// French AZERTY layout.
+    Azerty,
+    /// German / Central European QWERTZ layout.
+    Qwertz,
+    /// Dvorak Simplified Keyboard layout.
+    Dvorak,
+    /// Colemak ergonomic layout.
+    Colemak,
+}
+
+impl AlphaLayout {
+    /// All supported layouts in picker display order.
+    pub const ALL: [Self; 5] = [Self::Qwerty, Self::Azerty, Self::Qwertz, Self::Dvorak, Self::Colemak];
+
+    /// Short display label shown in the OSK layout picker.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Qwerty => "QWERTY",
+            Self::Azerty => "AZERTY",
+            Self::Qwertz => "QWERTZ",
+            Self::Dvorak => "Dvorak",
+            Self::Colemak => "Colemak",
+        }
+    }
+
+    /// Stable lowercase identifier persisted in `keyboard.json`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Qwerty => "qwerty",
+            Self::Azerty => "azerty",
+            Self::Qwertz => "qwertz",
+            Self::Dvorak => "dvorak",
+            Self::Colemak => "colemak",
+        }
+    }
+
+    /// Parse a persisted layout name (case-insensitive).
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "qwerty" => Some(Self::Qwerty),
+            "azerty" => Some(Self::Azerty),
+            "qwertz" => Some(Self::Qwertz),
+            "dvorak" => Some(Self::Dvorak),
+            "colemak" => Some(Self::Colemak),
+            _ => None,
+        }
+    }
+}
+
 /// Active keyboard layer on the front face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layer {
@@ -392,6 +451,196 @@ pub const LETTER_ROWS: [&[KeySpec]; 5] = [
     BOTTOM_LETTERS,
 ];
 
+/// Full desktop 5-row AZERTY + number row layout (each row sums to [`ROW_UNITS`]).
+pub const AZERTY_LETTER_ROWS: [&[KeySpec]; 5] = [
+    LETTER_ROWS[0],
+    &[
+        sp(15, "Tab", "Tab", 15, false),
+        letter(30, "a", "Key a"),
+        letter(44, "z", "Key z"),
+        letter(18, "e", "Key e"),
+        letter(19, "r", "Key r"),
+        letter(20, "t", "Key t"),
+        letter(21, "y", "Key y"),
+        letter(22, "u", "Key u"),
+        letter(23, "i", "Key i"),
+        letter(24, "o", "Key o"),
+        letter(25, "p", "Key p"),
+        dual(26, "[", "{", "Left bracket", 11),
+        dual(27, "]", "}", "Right bracket", 11),
+        dual(43, "\\", "|", "Backslash", 13),
+    ],
+    &[
+        KeySpec::CapsLock(18),
+        letter(16, "q", "Key q"),
+        letter(31, "s", "Key s"),
+        letter(32, "d", "Key d"),
+        letter(33, "f", "Key f"),
+        letter(34, "g", "Key g"),
+        letter(35, "h", "Key h"),
+        letter(36, "j", "Key j"),
+        letter(37, "k", "Key k"),
+        letter(38, "l", "Key l"),
+        letter(50, "m", "Key m"),
+        dual(40, "'", "\"", "Apostrophe", 12),
+        enter(20),
+    ],
+    &[
+        KeySpec::Shift(23),
+        letter(17, "w", "Key w"),
+        letter(45, "x", "Key x"),
+        letter(46, "c", "Key c"),
+        letter(47, "v", "Key v"),
+        letter(48, "b", "Key b"),
+        letter(49, "n", "Key n"),
+        dual(51, ",", "<", "Comma", 11),
+        dual(39, ";", ":", "Semicolon", 11),
+        dual(52, ".", ">", "Period", 11),
+        dual(53, "/", "?", "Slash", 10),
+        KeySpec::Shift(24),
+    ],
+    BOTTOM_LETTERS,
+];
+
+/// Full desktop 5-row QWERTZ + number row layout (each row sums to [`ROW_UNITS`]).
+pub const QWERTZ_LETTER_ROWS: [&[KeySpec]; 5] = [
+    LETTER_ROWS[0],
+    &[
+        sp(15, "Tab", "Tab", 15, false),
+        letter(16, "q", "Key q"),
+        letter(17, "w", "Key w"),
+        letter(18, "e", "Key e"),
+        letter(19, "r", "Key r"),
+        letter(20, "t", "Key t"),
+        letter(44, "z", "Key z"),
+        letter(22, "u", "Key u"),
+        letter(23, "i", "Key i"),
+        letter(24, "o", "Key o"),
+        letter(25, "p", "Key p"),
+        dual(26, "[", "{", "Left bracket", 11),
+        dual(27, "]", "}", "Right bracket", 11),
+        dual(43, "\\", "|", "Backslash", 13),
+    ],
+    LETTER_ROWS[2],
+    &[
+        KeySpec::Shift(23),
+        letter(21, "y", "Key y"),
+        letter(45, "x", "Key x"),
+        letter(46, "c", "Key c"),
+        letter(47, "v", "Key v"),
+        letter(48, "b", "Key b"),
+        letter(49, "n", "Key n"),
+        letter(50, "m", "Key m"),
+        dual(51, ",", "<", "Comma", 11),
+        dual(52, ".", ">", "Period", 11),
+        dual(53, "/", "?", "Slash", 11),
+        KeySpec::Shift(24),
+    ],
+    BOTTOM_LETTERS,
+];
+
+/// Full desktop 5-row Dvorak Simplified Keyboard layout (each row sums to [`ROW_UNITS`]).
+pub const DVORAK_LETTER_ROWS: [&[KeySpec]; 5] = [
+    LETTER_ROWS[0],
+    &[
+        sp(15, "Tab", "Tab", 15, false),
+        dual(40, "'", "\"", "Apostrophe", 10),
+        dual(51, ",", "<", "Comma", 10),
+        dual(52, ".", ">", "Period", 10),
+        letter(25, "p", "Key p"),
+        letter(21, "y", "Key y"),
+        letter(33, "f", "Key f"),
+        letter(34, "g", "Key g"),
+        letter(46, "c", "Key c"),
+        letter(19, "r", "Key r"),
+        letter(38, "l", "Key l"),
+        dual(53, "/", "?", "Slash", 11),
+        dual(13, "=", "+", "Equals", 11),
+        dual(43, "\\", "|", "Backslash", 13),
+    ],
+    &[
+        KeySpec::CapsLock(18),
+        letter(30, "a", "Key a"),
+        letter(24, "o", "Key o"),
+        letter(18, "e", "Key e"),
+        letter(22, "u", "Key u"),
+        letter(23, "i", "Key i"),
+        letter(32, "d", "Key d"),
+        letter(35, "h", "Key h"),
+        letter(20, "t", "Key t"),
+        letter(49, "n", "Key n"),
+        letter(31, "s", "Key s"),
+        dual(12, "-", "_", "Hyphen", 12),
+        enter(20),
+    ],
+    &[
+        KeySpec::Shift(23),
+        dual(39, ";", ":", "Semicolon", 11),
+        letter(16, "q", "Key q"),
+        letter(36, "j", "Key j"),
+        letter(37, "k", "Key k"),
+        letter(45, "x", "Key x"),
+        letter(48, "b", "Key b"),
+        letter(50, "m", "Key m"),
+        letter(17, "w", "Key w"),
+        letter(47, "v", "Key v"),
+        letter(44, "z", "Key z"),
+        KeySpec::Shift(26),
+    ],
+    BOTTOM_LETTERS,
+];
+
+/// Full desktop 5-row Colemak ergonomic layout (each row sums to [`ROW_UNITS`]).
+pub const COLEMAK_LETTER_ROWS: [&[KeySpec]; 5] = [
+    LETTER_ROWS[0],
+    &[
+        sp(15, "Tab", "Tab", 15, false),
+        letter(16, "q", "Key q"),
+        letter(17, "w", "Key w"),
+        letter(33, "f", "Key f"),
+        letter(25, "p", "Key p"),
+        letter(34, "g", "Key g"),
+        letter(36, "j", "Key j"),
+        letter(38, "l", "Key l"),
+        letter(22, "u", "Key u"),
+        letter(21, "y", "Key y"),
+        dual(39, ";", ":", "Semicolon", 10),
+        dual(26, "[", "{", "Left bracket", 11),
+        dual(27, "]", "}", "Right bracket", 11),
+        dual(43, "\\", "|", "Backslash", 13),
+    ],
+    &[
+        KeySpec::CapsLock(18),
+        letter(30, "a", "Key a"),
+        letter(19, "r", "Key r"),
+        letter(31, "s", "Key s"),
+        letter(20, "t", "Key t"),
+        letter(32, "d", "Key d"),
+        letter(35, "h", "Key h"),
+        letter(49, "n", "Key n"),
+        letter(18, "e", "Key e"),
+        letter(23, "i", "Key i"),
+        letter(24, "o", "Key o"),
+        dual(40, "'", "\"", "Apostrophe", 12),
+        enter(20),
+    ],
+    &[
+        KeySpec::Shift(23),
+        letter(44, "z", "Key z"),
+        letter(45, "x", "Key x"),
+        letter(46, "c", "Key c"),
+        letter(47, "v", "Key v"),
+        letter(48, "b", "Key b"),
+        letter(37, "k", "Key k"),
+        letter(50, "m", "Key m"),
+        dual(51, ",", "<", "Comma", 11),
+        dual(52, ".", ">", "Period", 11),
+        dual(53, "/", "?", "Slash", 11),
+        KeySpec::Shift(24),
+    ],
+    BOTTOM_LETTERS,
+];
+
 /// Extended punctuation symbols + calculator-style right-side numpad (each row sums to [`ROW_UNITS`]).
 pub const SYMBOL_ROWS: [&[KeySpec]; 5] = [
     &[
@@ -603,6 +852,188 @@ pub const PORTRAIT_TALL_LETTER_ROWS: [&[KeySpec]; 6] = [
     PORTRAIT_DESKTOP_UTILITY,
 ];
 
+const PORTRAIT_AZERTY_ROW_1: &[KeySpec] = &[
+    letter(30, "a", "Key a"),
+    letter(44, "z", "Key z"),
+    letter(18, "e", "Key e"),
+    letter(19, "r", "Key r"),
+    letter(20, "t", "Key t"),
+    letter(21, "y", "Key y"),
+    letter(22, "u", "Key u"),
+    letter(23, "i", "Key i"),
+    letter(24, "o", "Key o"),
+    letter(25, "p", "Key p"),
+];
+const PORTRAIT_AZERTY_ROW_2: &[KeySpec] = &[
+    letter(16, "q", "Key q"),
+    letter(31, "s", "Key s"),
+    letter(32, "d", "Key d"),
+    letter(33, "f", "Key f"),
+    letter(34, "g", "Key g"),
+    letter(35, "h", "Key h"),
+    letter(36, "j", "Key j"),
+    letter(37, "k", "Key k"),
+    letter(38, "l", "Key l"),
+    letter(50, "m", "Key m"),
+];
+const PORTRAIT_AZERTY_ROW_3: &[KeySpec] = &[
+    KeySpec::Shift(15),
+    letter(17, "w", "Key w"),
+    letter(45, "x", "Key x"),
+    letter(46, "c", "Key c"),
+    letter(47, "v", "Key v"),
+    letter(48, "b", "Key b"),
+    letter(49, "n", "Key n"),
+    dual(40, "'", "\"", "Apostrophe", 10),
+    sp(14, "⌫", "Backspace", 15, true),
+];
+/// Compact 5-row portrait AZERTY layout.
+pub const PORTRAIT_AZERTY_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_DIGITS_ROW, PORTRAIT_AZERTY_ROW_1, PORTRAIT_AZERTY_ROW_2, PORTRAIT_AZERTY_ROW_3, PORTRAIT_BOTTOM];
+/// Tall 6-row portrait AZERTY layout.
+pub const PORTRAIT_TALL_AZERTY_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_DIGITS_ROW,
+    PORTRAIT_AZERTY_ROW_1,
+    PORTRAIT_AZERTY_ROW_2,
+    PORTRAIT_AZERTY_ROW_3,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_DESKTOP_UTILITY,
+];
+
+const PORTRAIT_QWERTZ_ROW_1: &[KeySpec] = &[
+    letter(16, "q", "Key q"),
+    letter(17, "w", "Key w"),
+    letter(18, "e", "Key e"),
+    letter(19, "r", "Key r"),
+    letter(20, "t", "Key t"),
+    letter(44, "z", "Key z"),
+    letter(22, "u", "Key u"),
+    letter(23, "i", "Key i"),
+    letter(24, "o", "Key o"),
+    letter(25, "p", "Key p"),
+];
+const PORTRAIT_QWERTZ_ROW_3: &[KeySpec] = &[
+    KeySpec::Shift(15),
+    letter(21, "y", "Key y"),
+    letter(45, "x", "Key x"),
+    letter(46, "c", "Key c"),
+    letter(47, "v", "Key v"),
+    letter(48, "b", "Key b"),
+    letter(49, "n", "Key n"),
+    letter(50, "m", "Key m"),
+    sp(14, "⌫", "Backspace", 15, true),
+];
+/// Compact 5-row portrait QWERTZ layout.
+pub const PORTRAIT_QWERTZ_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_DIGITS_ROW, PORTRAIT_QWERTZ_ROW_1, PORTRAIT_HOME_ROW, PORTRAIT_QWERTZ_ROW_3, PORTRAIT_BOTTOM];
+/// Tall 6-row portrait QWERTZ layout.
+pub const PORTRAIT_TALL_QWERTZ_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_DIGITS_ROW,
+    PORTRAIT_QWERTZ_ROW_1,
+    PORTRAIT_HOME_ROW,
+    PORTRAIT_QWERTZ_ROW_3,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_DESKTOP_UTILITY,
+];
+
+const PORTRAIT_DVORAK_ROW_1: &[KeySpec] = &[
+    dual(40, "'", "\"", "Apostrophe", 10),
+    dual(51, ",", "<", "Comma", 10),
+    dual(52, ".", ">", "Period", 10),
+    letter(25, "p", "Key p"),
+    letter(21, "y", "Key y"),
+    letter(33, "f", "Key f"),
+    letter(34, "g", "Key g"),
+    letter(46, "c", "Key c"),
+    letter(19, "r", "Key r"),
+    letter(38, "l", "Key l"),
+];
+const PORTRAIT_DVORAK_ROW_2: &[KeySpec] = &[
+    letter(30, "a", "Key a"),
+    letter(24, "o", "Key o"),
+    letter(18, "e", "Key e"),
+    letter(22, "u", "Key u"),
+    letter(23, "i", "Key i"),
+    letter(32, "d", "Key d"),
+    letter(35, "h", "Key h"),
+    letter(20, "t", "Key t"),
+    letter(49, "n", "Key n"),
+    letter(31, "s", "Key s"),
+];
+const PORTRAIT_DVORAK_ROW_3: &[KeySpec] = &[
+    KeySpec::Shift(11),
+    KeySpec::Char { code: 16, shifted: false, label: "q", shifted_label: None, accessible: "Key q", weight: 9 },
+    KeySpec::Char { code: 36, shifted: false, label: "j", shifted_label: None, accessible: "Key j", weight: 9 },
+    KeySpec::Char { code: 37, shifted: false, label: "k", shifted_label: None, accessible: "Key k", weight: 9 },
+    KeySpec::Char { code: 45, shifted: false, label: "x", shifted_label: None, accessible: "Key x", weight: 9 },
+    KeySpec::Char { code: 48, shifted: false, label: "b", shifted_label: None, accessible: "Key b", weight: 9 },
+    KeySpec::Char { code: 50, shifted: false, label: "m", shifted_label: None, accessible: "Key m", weight: 9 },
+    KeySpec::Char { code: 17, shifted: false, label: "w", shifted_label: None, accessible: "Key w", weight: 9 },
+    KeySpec::Char { code: 47, shifted: false, label: "v", shifted_label: None, accessible: "Key v", weight: 9 },
+    KeySpec::Char { code: 44, shifted: false, label: "z", shifted_label: None, accessible: "Key z", weight: 9 },
+    sp(14, "⌫", "Backspace", 8, true),
+];
+/// Compact 5-row portrait Dvorak layout.
+pub const PORTRAIT_DVORAK_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_DIGITS_ROW, PORTRAIT_DVORAK_ROW_1, PORTRAIT_DVORAK_ROW_2, PORTRAIT_DVORAK_ROW_3, PORTRAIT_BOTTOM];
+/// Tall 6-row portrait Dvorak layout.
+pub const PORTRAIT_TALL_DVORAK_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_DIGITS_ROW,
+    PORTRAIT_DVORAK_ROW_1,
+    PORTRAIT_DVORAK_ROW_2,
+    PORTRAIT_DVORAK_ROW_3,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_DESKTOP_UTILITY,
+];
+
+const PORTRAIT_COLEMAK_ROW_1: &[KeySpec] = &[
+    letter(16, "q", "Key q"),
+    letter(17, "w", "Key w"),
+    letter(33, "f", "Key f"),
+    letter(25, "p", "Key p"),
+    letter(34, "g", "Key g"),
+    letter(36, "j", "Key j"),
+    letter(38, "l", "Key l"),
+    letter(22, "u", "Key u"),
+    letter(21, "y", "Key y"),
+    dual(39, ";", ":", "Semicolon", 10),
+];
+const PORTRAIT_COLEMAK_ROW_2: &[KeySpec] = &[
+    letter(30, "a", "Key a"),
+    letter(19, "r", "Key r"),
+    letter(31, "s", "Key s"),
+    letter(20, "t", "Key t"),
+    letter(32, "d", "Key d"),
+    letter(35, "h", "Key h"),
+    letter(49, "n", "Key n"),
+    letter(18, "e", "Key e"),
+    letter(23, "i", "Key i"),
+    letter(24, "o", "Key o"),
+];
+const PORTRAIT_COLEMAK_ROW_3: &[KeySpec] = &[
+    KeySpec::Shift(15),
+    letter(44, "z", "Key z"),
+    letter(45, "x", "Key x"),
+    letter(46, "c", "Key c"),
+    letter(47, "v", "Key v"),
+    letter(48, "b", "Key b"),
+    letter(37, "k", "Key k"),
+    letter(50, "m", "Key m"),
+    sp(14, "⌫", "Backspace", 15, true),
+];
+/// Compact 5-row portrait Colemak layout.
+pub const PORTRAIT_COLEMAK_ROWS: [&[KeySpec]; 5] =
+    [PORTRAIT_DIGITS_ROW, PORTRAIT_COLEMAK_ROW_1, PORTRAIT_COLEMAK_ROW_2, PORTRAIT_COLEMAK_ROW_3, PORTRAIT_BOTTOM];
+/// Tall 6-row portrait Colemak layout.
+pub const PORTRAIT_TALL_COLEMAK_ROWS: [&[KeySpec]; 6] = [
+    PORTRAIT_DIGITS_ROW,
+    PORTRAIT_COLEMAK_ROW_1,
+    PORTRAIT_COLEMAK_ROW_2,
+    PORTRAIT_COLEMAK_ROW_3,
+    PORTRAIT_BOTTOM,
+    PORTRAIT_DESKTOP_UTILITY,
+];
+
 const PORTRAIT_SYM_ROW_1: &[KeySpec] = &[
     sym(2, true, "!", "Exclamation mark", 10),
     sym(3, true, "@", "At sign", 10),
@@ -718,6 +1149,8 @@ pub const PORTRAIT_TALL_FUNCTION_ROWS: [&[KeySpec]; 6] = [
 /// Stateful on-screen keyboard controller.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct KeyboardState {
+    /// Active alphabetic key layout (`QWERTY`, `AZERTY`, `QWERTZ`, `Dvorak`, `Colemak`).
+    pub alpha_layout: AlphaLayout,
     /// Active key layer (`Letters`, `Symbols`, or `Function`).
     pub layer: Layer,
     /// Current Shift / Caps Lock mode.
@@ -735,7 +1168,13 @@ impl KeyboardState {
     #[must_use]
     pub const fn rows(&self) -> [&'static [KeySpec]; 5] {
         match self.layer {
-            Layer::Letters => LETTER_ROWS,
+            Layer::Letters => match self.alpha_layout {
+                AlphaLayout::Qwerty => LETTER_ROWS,
+                AlphaLayout::Azerty => AZERTY_LETTER_ROWS,
+                AlphaLayout::Qwertz => QWERTZ_LETTER_ROWS,
+                AlphaLayout::Dvorak => DVORAK_LETTER_ROWS,
+                AlphaLayout::Colemak => COLEMAK_LETTER_ROWS,
+            },
             Layer::Symbols => SYMBOL_ROWS,
             Layer::Function => FUNCTION_ROWS,
         }
@@ -745,13 +1184,31 @@ impl KeyboardState {
     #[must_use]
     pub const fn rows_for(&self, form: KeyboardFormFactor) -> &'static [&'static [KeySpec]] {
         match (form, self.layer) {
-            (KeyboardFormFactor::Landscape, Layer::Letters) => &LETTER_ROWS,
+            (KeyboardFormFactor::Landscape, Layer::Letters) => match self.alpha_layout {
+                AlphaLayout::Qwerty => &LETTER_ROWS,
+                AlphaLayout::Azerty => &AZERTY_LETTER_ROWS,
+                AlphaLayout::Qwertz => &QWERTZ_LETTER_ROWS,
+                AlphaLayout::Dvorak => &DVORAK_LETTER_ROWS,
+                AlphaLayout::Colemak => &COLEMAK_LETTER_ROWS,
+            },
             (KeyboardFormFactor::Landscape, Layer::Symbols) => &SYMBOL_ROWS,
             (KeyboardFormFactor::Landscape, Layer::Function) => &FUNCTION_ROWS,
-            (KeyboardFormFactor::Portrait, Layer::Letters) => &PORTRAIT_LETTER_ROWS,
+            (KeyboardFormFactor::Portrait, Layer::Letters) => match self.alpha_layout {
+                AlphaLayout::Qwerty => &PORTRAIT_LETTER_ROWS,
+                AlphaLayout::Azerty => &PORTRAIT_AZERTY_ROWS,
+                AlphaLayout::Qwertz => &PORTRAIT_QWERTZ_ROWS,
+                AlphaLayout::Dvorak => &PORTRAIT_DVORAK_ROWS,
+                AlphaLayout::Colemak => &PORTRAIT_COLEMAK_ROWS,
+            },
             (KeyboardFormFactor::Portrait, Layer::Symbols) => &PORTRAIT_SYMBOL_ROWS,
             (KeyboardFormFactor::Portrait, Layer::Function) => &PORTRAIT_FUNCTION_ROWS,
-            (KeyboardFormFactor::PortraitTall, Layer::Letters) => &PORTRAIT_TALL_LETTER_ROWS,
+            (KeyboardFormFactor::PortraitTall, Layer::Letters) => match self.alpha_layout {
+                AlphaLayout::Qwerty => &PORTRAIT_TALL_LETTER_ROWS,
+                AlphaLayout::Azerty => &PORTRAIT_TALL_AZERTY_ROWS,
+                AlphaLayout::Qwertz => &PORTRAIT_TALL_QWERTZ_ROWS,
+                AlphaLayout::Dvorak => &PORTRAIT_TALL_DVORAK_ROWS,
+                AlphaLayout::Colemak => &PORTRAIT_TALL_COLEMAK_ROWS,
+            },
             (KeyboardFormFactor::PortraitTall, Layer::Symbols) => &PORTRAIT_TALL_SYMBOL_ROWS,
             (KeyboardFormFactor::PortraitTall, Layer::Function) => &PORTRAIT_TALL_FUNCTION_ROWS,
         }
@@ -1041,15 +1498,52 @@ mod tests {
 
     #[test]
     fn all_rows_across_every_layer_sum_to_row_units() {
-        for (name, rows) in [("Letters", LETTER_ROWS), ("Symbols", SYMBOL_ROWS), ("Function", FUNCTION_ROWS)] {
+        for layout in AlphaLayout::ALL {
+            let kb = KeyboardState { alpha_layout: layout, ..KeyboardState::default() };
+            for (idx, row) in kb.rows().iter().enumerate() {
+                let total: i32 = row.iter().map(|spec| spec.weight()).sum();
+                assert_eq!(total, ROW_UNITS, "{layout:?} landscape row {idx} must sum to {ROW_UNITS}, got {total}");
+            }
+            for form in [KeyboardFormFactor::Portrait, KeyboardFormFactor::PortraitTall] {
+                for (idx, row) in kb.rows_for(form).iter().enumerate() {
+                    let total: i32 = row.iter().map(|spec| spec.weight()).sum();
+                    assert_eq!(
+                        total, PORTRAIT_ROW_UNITS,
+                        "{layout:?} {form:?} row {idx} must sum to {PORTRAIT_ROW_UNITS}, got {total}"
+                    );
+                }
+            }
+            assert_eq!(AlphaLayout::parse(layout.as_str()), Some(layout));
+        }
+        assert_eq!(AlphaLayout::parse("unknown"), None);
+
+        // Verify AZERTY / QWERTZ / Dvorak / Colemak emit exact US evdev codes for their primary letters.
+        let mut azerty = KeyboardState { alpha_layout: AlphaLayout::Azerty, ..KeyboardState::default() };
+        assert_eq!(azerty.display_label(azerty.rows()[1][1]), "a");
+        assert_eq!(azerty.press(azerty.rows()[1][1]), KeyAction::Send { code: 30, modifiers: 0 });
+        assert_eq!(azerty.display_label(azerty.rows()[1][2]), "z");
+        assert_eq!(azerty.press(azerty.rows()[1][2]), KeyAction::Send { code: 44, modifiers: 0 });
+
+        let qwertz = KeyboardState { alpha_layout: AlphaLayout::Qwertz, ..KeyboardState::default() };
+        assert_eq!(qwertz.display_label(qwertz.rows()[1][6]), "z");
+        assert_eq!(qwertz.display_label(qwertz.rows()[3][1]), "y");
+
+        let dvorak = KeyboardState { alpha_layout: AlphaLayout::Dvorak, ..KeyboardState::default() };
+        assert_eq!(dvorak.display_label(dvorak.rows()[2][1]), "a");
+        assert_eq!(dvorak.display_label(dvorak.rows()[2][2]), "o");
+        assert_eq!(dvorak.display_label(dvorak.rows()[2][3]), "e");
+
+        let colemak = KeyboardState { alpha_layout: AlphaLayout::Colemak, ..KeyboardState::default() };
+        assert_eq!(colemak.display_label(colemak.rows()[1][3]), "f");
+        assert_eq!(colemak.display_label(colemak.rows()[2][2]), "r");
+
+        for (name, rows) in [("Symbols", SYMBOL_ROWS), ("Function", FUNCTION_ROWS)] {
             for (idx, row) in rows.iter().enumerate() {
                 let total: i32 = row.iter().map(|spec| spec.weight()).sum();
                 assert_eq!(total, ROW_UNITS, "{name} row {idx} must sum to {ROW_UNITS}, got {total}");
             }
         }
         for (name, rows) in [
-            ("Portrait Letters", &PORTRAIT_LETTER_ROWS[..]),
-            ("Portrait Tall Letters", &PORTRAIT_TALL_LETTER_ROWS[..]),
             ("Portrait Symbols", &PORTRAIT_SYMBOL_ROWS[..]),
             ("Portrait Tall Symbols", &PORTRAIT_TALL_SYMBOL_ROWS[..]),
             ("Portrait Function", &PORTRAIT_FUNCTION_ROWS[..]),
