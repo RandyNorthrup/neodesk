@@ -234,3 +234,82 @@ Installed from genuine Creative Cloud Desktop licensing using NeoDesk's 100% cle
     </td>
   </tr>
 </table>
+
+---
+
+## Multi-Hardware Desktop, Studio, Engineering &amp; Package Manager Showcase (`winget` + `choco` on Intel Iris Xe)
+
+Installed directly via NeoDesk OS's native **`winget`** and **`choco` (PowerShell 7.7.1)** package managers on a second bare-metal test laptop (**Lenovo ThinkPad L14 Gen 2 — Intel Core i5-1135G7 / Intel TigerLake Iris Xe**), with zero manual runtime setup and every capture visually audited error-free:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/audacity-4.png" alt="Audacity 4.0 Qt6 Quick Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Audacity 4.0</strong> — Full Qt6 Quick GPU studio UI via native <code>QSG_RHI_BACKEND=opengl</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/reaper-daw.png" alt="REAPER v7.86 DAW Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>REAPER v7.86 DAW</strong> — Multitrack audio studio running bare-metal on Intel Iris Xe Wayland</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/handbrake.png" alt="HandBrake .NET 10 WPF Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>HandBrake (<code>.NET 10.0</code> WPF)</strong> — Zero-config auto-provisioned Microsoft <code>.NET 10</code> Desktop Runtime via <code>winget</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/ltspice.png" alt="Analog Devices LTspice 26.2.1 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Analog Devices LTspice 26.2.1</strong> — Electronic circuit simulator &amp; waveform engine</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/qbittorrent.png" alt="qBittorrent v5.3.1 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>qBittorrent v5.3.1</strong> — Native Qt6 client with live DHT peer discovery</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/db-browser-sqlite.png" alt="DB Browser for SQLite Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>DB Browser for SQLite</strong> — Crisp Qt6 database studio with zero <code>EnableNonClientDpiScaling</code> dialogs</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/sublime-text-4.png" alt="Sublime Text 4 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Sublime Text 4</strong> — Hardware-accelerated code editor on pure native Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/heidisql.png" alt="HeidiSQL 12.23 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>HeidiSQL 12.23</strong> — Full SQL client with compositor-clamped Delphi dialogs</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/hxd-hex-editor.png" alt="HxD Hex Editor Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>HxD Hex Editor</strong> — Binary &amp; disk inspector with live Data Inspector panel</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/foobar2000.png" alt="foobar2000 v2.26.4 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>foobar2000 v2.26.4</strong> — Audiophile music library &amp; playback suite</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/sumatrapdf.png" alt="SumatraPDF 3.6.1 x64 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>SumatraPDF 3.6.1 x64</strong> — Automatic portable-ZIP extraction &amp; native icon wiring via <code>winget</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/7zip-fm.png" alt="7-Zip File Manager Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>7-Zip File Manager</strong> — Automatic GUI primary entry (<code>7zFM.exe</code>) alongside <code>7z</code> CLI shim</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/peazip.png" alt="PeaZip via Chocolatey showing real C: NVMe and D: USB flash drive on NeoDesk OS" width="100%"><br>
+      <sub><strong>PeaZip (<code>choco</code> + PowerShell 7.7.1)</strong> — Live <code>C:</code> NVMe &amp; real automounted <code>D:</code> USB drive visible natively</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/hwmonitor.png" alt="CPUID HWMonitor reading real ThinkPad hardware telemetry on NeoDesk OS" width="100%"><br>
+      <sub><strong>CPUID HWMonitor</strong> — Live <code>Intel Core i5-1135G7</code>, RAM, NVMe &amp; network interface telemetry</sub>
+    </td>
+  </tr>
+</table>

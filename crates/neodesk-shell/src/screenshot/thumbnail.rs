@@ -153,7 +153,7 @@ impl Thumbnail {
                 Self(inner).open();
             }
         });
-        frame.add_controller(click);
+        self.0.picture.add_controller(click);
         let drag = gtk::DragSource::new();
         drag.set_actions(gdk::DragAction::COPY);
         let weak = Rc::downgrade(&self.0);
@@ -172,7 +172,7 @@ impl Thumbnail {
                 Self(inner).hide(); // dropped into an app: it has done its job
             }
         });
-        frame.add_controller(drag);
+        self.0.picture.add_controller(drag);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::HORIZONTAL);
         let weak = Rc::downgrade(&self.0);
         scroll.connect_scroll(move |_, dx, _| {

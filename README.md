@@ -171,7 +171,7 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
 
 ### Certified Windows, Cloud &amp; Pro Apps (Bare-Metal Native, Zero VMs)
 
-NeoDesk OS runs mainstream Windows, Apple, Pro Audio/Video, PCVR, and cloud applications **natively on 2× Retina Wayland** with zero virtual machines, zero RDP, and real hardware &amp; folder passthrough — see the full **[45-App Certified Showcase Gallery](docs/wiki/Certified-Apps-Showcase.md)**:
+NeoDesk OS runs mainstream Windows, Apple, Pro Audio/Video, PCVR, and cloud applications **natively on Wayland** (verified across both 2× Retina Intel UHD and Intel TigerLake Iris Xe hardware) with zero virtual machines, zero RDP, and real hardware &amp; folder passthrough — see the full **[53-App Certified Showcase Gallery](docs/wiki/Certified-Apps-Showcase.md)**:
 
 <table>
   <tr>

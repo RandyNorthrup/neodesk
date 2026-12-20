@@ -27,10 +27,10 @@ const CSS: &str = "
   margin-bottom: 8px;
 }
 .neodesk-glass .neodesk-annotate-btn {
-  min-height: 28px;
-  padding: 3px 10px;
+  min-height: 26px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 .neodesk-glass .neodesk-annotate-btn:checked,
@@ -41,8 +41,8 @@ const CSS: &str = "
   font-weight: 700;
 }
 .neodesk-glass .neodesk-annotate-swatch {
-  min-width: 22px;
-  min-height: 22px;
+  min-width: 20px;
+  min-height: 20px;
   padding: 0;
   border-radius: 999px;
   border: 2px solid transparent;
@@ -506,7 +506,7 @@ fn build_toolbar(
     let i18n = neodesk_core::i18n::current_strings();
     let bar = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
+        .spacing(4)
         .css_classes(["neodesk-annotate-bar"])
         .build();
 
@@ -541,6 +541,8 @@ fn build_toolbar(
     for (idx, color) in SWATCHES.into_iter().enumerate() {
         let btn = gtk::ToggleButton::builder()
             .active(idx == 0)
+            .valign(gtk::Align::Center)
+            .halign(gtk::Align::Center)
             .css_classes(["neodesk-annotate-swatch", &format!("neodesk-annotate-swatch-{idx}")])
             .build();
         if let Some(h) = &sw_head {
