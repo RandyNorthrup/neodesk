@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Calendar and reminders cloud sync shared by Settings (`neodesk-shell`) and the Clock flyout (`neodesk-bar`).
 //!
 //! Supported providers:

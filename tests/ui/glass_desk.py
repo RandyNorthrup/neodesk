@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The whole desktop on the owner's compositor over a light, detailed wallpaper, for the glass audit.
 
 ``desk`` starts a nested Hyprland (``tests/ui/hyprland_nest.py``: the owner's blur, scale 2), the native desktop

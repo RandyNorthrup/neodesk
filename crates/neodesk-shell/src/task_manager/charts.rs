@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Frosted-glass Cairo charts for the Task Manager Performance view.
 //!
 //! Draws smooth translucent area/line graphs (matching NeoDesk's current accent theme), mini sparkline thumbnails for

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's Settings and the look it follows (round 5B: SET-*, KEY-34, SB-15, Q8, THEME-02/04/10, SET-APP-02).
 
 Settings is driven as a user drives it (Ctrl+, the sidebar's Settings, its cards through the accessibility tree, the

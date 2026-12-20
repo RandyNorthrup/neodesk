@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native bar's sources in the integration tests, driven with the same steps as the Python ones.
 
 ``examples/probe.rs`` (never installed) runs one native source against the test's mocks and prints its state as a JSON

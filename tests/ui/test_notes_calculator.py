@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end headless Sway UI tests for NeoDesk Notes (``neodesk-notes``) and Calculator (``neodesk-calculator``)."""
 
 from __future__ import annotations

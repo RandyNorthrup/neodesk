@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! End-to-end pure-Rust unit & integration coverage for `neodesk-compat-core`:
 //! - `ops`: `inspect_file` (PE32+, MSI, LNK, `ClickOnce`, APK, BAT, ROM), `list_installed_apps`,
 //!   `discover_games` (Steam, Heroic/Legendary, Lutris, Bottles, Prism Launcher, native games, ROMs),

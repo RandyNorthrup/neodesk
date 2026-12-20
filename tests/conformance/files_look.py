@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Read Files' XAML and WinUI 3's theme resources as WinUI would, and say what each element looks like.
 
 A small, static model of WinUI's resource system, enough to turn XAML into concrete looks without running it:

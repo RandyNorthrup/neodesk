@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Following the config file: the running process applies hand edits (and other processes' saves, Settings' among
 //! them) at once.
 //!

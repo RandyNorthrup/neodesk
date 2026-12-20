@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Run CI's container jobs here on the current commit: their pinned image, their environment and their own steps, in
 # order, each job (and each combination of its matrix) in a fresh container, one after another. The steps are read
 # from .github/workflows/ci.yml and run as written (each with the shell it names); the checkout step is the current

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings → Storage & Diagnostics (`H71`): 1-click Automatic Self-Healing OS Troubleshooter,
 //! Disk Cleanup, Intelligent SSD TRIM / HDD Defrag Optimizer + SMART Health, and All-Filesystem Scan & Repair.
 

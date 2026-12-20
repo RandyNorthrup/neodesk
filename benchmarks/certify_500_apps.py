@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end 500+ Windows app certification harness for NeoDesk OS `winget` & `choco`.
 
 Installs, verifies real execution (live headless Wayland `neodesk-comp` window mapping +

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `Super+Ctrl+K` toggles NeoDesk's native On-Screen Keyboard (`neodesk keyboard toggle`).
 
 use neodesk_core::compositor::hyprland_settings::{Bind, Store};

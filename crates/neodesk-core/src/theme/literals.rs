@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Turn the theme's colour literals in a config file into references NeoDesk can re-render.
 //!
 //! "Adopting" a file means finding every place it spells one of the current theme's colours and replacing it with a

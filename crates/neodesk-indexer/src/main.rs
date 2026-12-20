@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `neodesk-indexer`: runs, queries or rebuilds the file index, as `neodesk indexer ACTION [WORDS]` does (the
 //! `neodesk` command starts this program for it), with the same output, messages and exit codes.
 

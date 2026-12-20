@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # NeoDesk one-command turnkey installer for Arch Linux.
 #
 # Installs the complete NeoDesk desktop environment in a single run:

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Two faces of one card; [`FlipCard::flip`] turns the card edge-on, swaps the face and turns it back.
 //!
 //! The turn is drawn by the card itself, one step per display frame: the face narrows about its vertical centre line

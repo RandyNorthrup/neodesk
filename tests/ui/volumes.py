@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The owner's volumes, made synthetically in a test home, for measuring the surfaces at the size they are used.
 
 Measured on the owner's machine (2026-11-22): two Chrome profiles whose history the launcher reads (Default with

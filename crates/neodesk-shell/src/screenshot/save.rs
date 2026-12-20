@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Where captures go and how they are written: `Screenshots` in the Pictures folder, named for the moment of the
 //! key as macOS names them (`Screenshot 2026-11-23 at 10.57.40.png`), as PNG.
 

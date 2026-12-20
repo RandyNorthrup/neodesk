@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NetworkManager for Settings: Wi-Fi, wired, VPN and the per-connection settings the Network page shows
 //! (`neodesk.settings.backends.network`).
 //!

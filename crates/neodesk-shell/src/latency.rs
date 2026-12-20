@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Key-to-screen latency: from the key press to the first frame of the surface it opens.
 //!
 //! A key runs a `neodesk` command; the command sends the moment its process started (the kernel's record, on the

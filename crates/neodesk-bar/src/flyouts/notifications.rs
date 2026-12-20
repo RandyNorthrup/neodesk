@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Notification Centre flyout hanging under the bar's bell icon.
 //!
 //! Built on [`super::frame::Menu`] so it shares the bar flyouts' frosted glass, theme recolouring, search filter,

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Power and battery: UPower (battery), power-profiles-daemon, logind (buttons), keep awake and the helper
 //! (`neodesk.settings.backends.power`).
 //!

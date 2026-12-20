@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Write File Explorer's icons as GTK symbolic SVGs: Files' ThemedIcons and Windows 11's caption glyphs (THEME-05/06).
 
 **ThemedIcons.** Files draws its own icons with ``ThemedIcon`` (``src/Files.App.Controls/ThemedIcon/``, MIT): each

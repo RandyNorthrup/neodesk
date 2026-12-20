@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Opening things the way the desktop expects.
 //!
 //! Apps and files start in their own systemd scope with the defaults from mimeapps.list; files can be revealed in

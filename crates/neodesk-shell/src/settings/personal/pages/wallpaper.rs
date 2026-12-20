@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Wallpaper page: image or colour and fit; per-monitor images, slideshow, lock and login images
 //! (`neodesk.settings.pages.wallpaper_page`, with the choosing half of `neodesk.settings.backends.wallpaper`).
 

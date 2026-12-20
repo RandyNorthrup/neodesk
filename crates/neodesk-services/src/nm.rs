@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NetworkManager for the bar, its network flyout and Settings: NetworkManager's objects, cached and kept current by its own
 //! signals, as libnm's `NMClient` kept them for the Python bar.
 //!

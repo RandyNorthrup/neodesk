@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Where the resting desktop process spends its CPU: per thread, with one output or two, optionally under perf.
 
 ``python -m tests.ui.idle_probe [--outputs 1|2] [--seconds S] [--perf FILE] [--build debug|release]`` starts the

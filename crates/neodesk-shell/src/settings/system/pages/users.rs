@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings → Users & accounts: current account details and local human accounts on this machine.
 
 use std::process::{Command, Stdio};

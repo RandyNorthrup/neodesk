@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The dock's motion, as pure functions of time: the burst that opens the arc and the transition from the arc to
 //! the All applications sheet and back.
 //!

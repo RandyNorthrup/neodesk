@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! How long the compositor takes to copy the screen, by every way a client can ask for it.
 //!
 //! `copy_probe [ROUNDS]` copies the first output into buffers that are dropped at once (nothing is saved, shown or put

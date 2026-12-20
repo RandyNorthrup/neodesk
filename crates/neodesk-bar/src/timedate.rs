@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The clock flyout's source: systemd-timedated over D-Bus (what timedatectl talks to), without starting a program
 //! (`neodesk.bar.timedate`).
 //!

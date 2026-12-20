@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! A virtual pointer in the test's headless Sway, for the UI tests only (never installed): the headless compositor
 //! has no input device, so the tests move and click through `zwlr_virtual_pointer_v1`, as a person's mouse would.
 //!

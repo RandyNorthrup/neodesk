@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's Fluent tokens convert the look spec's XAML values to CSS exactly (make_files_style.py).
 
 The conversions are checked on values written here from XAML's and CSS's own definitions (Thickness is

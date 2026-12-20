@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The states in which the dock's orb cannot be seen, on the nested Hyprland, and what the process says of the orb.
 
 For its test (``test_shell_orb_unseen.py``) and its measurement (``orb_unseen_measure.py``), with the desktop process

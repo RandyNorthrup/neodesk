@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Build NeoDesk OS universal x86_64 Windows compatibility shims cleanly from source
 # using host clang (--target=x86_64-pc-windows-msvc) + lld-link + Wine headers.
 # Zero mingw cross-compiler required.

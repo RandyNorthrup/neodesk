@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Sound devices, their volumes and the defaults, through WirePlumber in this process (what `wpctl` itself uses)
 //! (`neodesk.bar.audio`).
 //!

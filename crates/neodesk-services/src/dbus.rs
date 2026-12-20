@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! D-Bus for the desktop's programs (zbus), run on a GLib main loop: the bar's sources and Settings' NetworkManager.
 //!
 //! zbus reads and writes the buses on its own thread; every call and every signal handler here runs as a task on the

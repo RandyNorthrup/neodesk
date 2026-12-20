@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Backlights (the screen, the keyboard): read from sysfs, set through logind, no root needed at the seat
 //! (`neodesk.settings.backends.backlight`).
 

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Each translated file's sources really are what its header says: there, at the pinned commit, under that licence.
 
 ``tests/explorer_provenance.py`` checks the headers against the licences' rules; this checks the headers against

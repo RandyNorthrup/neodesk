@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! CSS written in Rose Gold, in another theme's colours: the bar's, its flyouts' and the warm host's recreations'.
 //!
 //! They were recreated in Rose Gold, so Rose Gold shows exactly what the owner's Waybar and desktop-menus showed. For

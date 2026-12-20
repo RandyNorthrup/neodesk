@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The media players the media keys control, over MPRIS on the session bus (the interface playerctl uses)
 //! (`neodesk.osd.players`).
 //!

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's cargo-deny and cargo-mutants set-up holds what the crate depends on and tests.
 
 cargo-deny and cargo-mutants are not installed on the reference machine yet (``just deny-explorer`` and

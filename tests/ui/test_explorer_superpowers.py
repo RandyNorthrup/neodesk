@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer superpowers: Spacebar Quick Look (text & image) and Dual-Pane Split View (Ctrl+Shift+E)."""
 
 import struct

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! IP addresses as Python's `ipaddress` reads and writes them (what the Network page validates typed addresses
 //! with), and as glibc's `inet_ntop` writes them (what libnm hands NetworkManager and reads back).
 

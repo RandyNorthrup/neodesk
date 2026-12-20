@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A Wayland proxy that binds each global at no more than the version the compositor offers.
 
 Hyprland 0.57's Wayland backend binds ``xdg_wm_base`` at version 6 whatever its host offers, and the test's headless

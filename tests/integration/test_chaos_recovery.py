@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Automated chaos recovery drills for NeoDesk core daemons (AC-CHAOS-1).
 
 Exercises real native binaries (``neodesk-comp``, ``neodesk-shell``, ``neodesk-bar``,

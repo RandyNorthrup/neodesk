@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The launcher surface: a glass search pill a fifth of the way down the screen that grows results as you type.
 //!
 //! Enter opens the selection with its default app; Ctrl+Enter shows a file in the file manager or copies a link;

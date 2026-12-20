@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
 //! Native Rust port of `tests/unit/test_migrate*.py` (AC-MIG-1, AC-MIG-2): verifies byte-identical
 //! rollback, refusal to overwrite existing backups, refusal to roll back over conflicting manual edits,
 //! Waybar-to-NeoDesk bar takeover, and prototype desktop retirement.

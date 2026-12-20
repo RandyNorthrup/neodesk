@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Screenshots and screen recording (docs/native/screenshots.md), in the macOS style.
 //!
 //! A key (`neodesk screenshot ACTION`) freezes the screen: every output is copied at once, as it is at that moment

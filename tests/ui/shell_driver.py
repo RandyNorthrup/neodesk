@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Drive the native desktop process (neodesk-shell) from outside, as a user and the desktop do.
 
 The same driver runs the Python warm host (the reference) where a scenario compares the two.

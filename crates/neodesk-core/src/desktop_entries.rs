@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Installed applications, from their desktop entries (the same list every menu and app grid shows).
 //!
 //! GIO reads them, as it did for the Python implementation: the XDG data folders in order, desktop file ids

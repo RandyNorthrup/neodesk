@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::print_stdout)] // test helpers; the child reports on stdout
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::print_stdout)] // test helpers; the child reports on stdout
 //! The native desktop entries list the same apps, names, ids, groups, icons and window-class keys as the Python
 //! reference did through GIO, for every environment in `tests/conformance/desktop_entries_cases.json` (made by
 //! `tests/conformance/make_desktop_entries_cases.py` from the fixture folders in `tests/fixtures/desktop-entries`).

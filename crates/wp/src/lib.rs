@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Safe bindings for the part of WirePlumber 0.5 (libwireplumber) the bar's sound source uses: a connection to
 //! PipeWire, its modules, an object manager following the audio nodes, and the default-nodes and mixer plugins.
 //!

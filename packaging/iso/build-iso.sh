@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Build a bootable NeoDesk OS hybrid UEFI + Legacy BIOS ISO with zero GRUB, zero boot menu,
 # zero kernel text, Sand Plymouth animation, and direct boot into neodesk-installer.
 #

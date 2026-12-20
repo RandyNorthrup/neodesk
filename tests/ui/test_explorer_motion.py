@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """THEME-08: File Explorer's menus open as Files' ``MenuFlyout``s do, WinUI's timings, reduced motion honoured.
 
 WinUI (microsoft-ui-xaml 1b5b1a0, the release Files 802ee68 builds on) gives a ``MenuFlyout`` whose

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end tests for NeoDesk's native idle manager against a private mocked ``org.freedesktop.login1``.
 
 Verifies that ``neodesk-shell`` reads ``$XDG_CONFIG_HOME/neodesk/idle.toml``, acquires a real kernel fd sleep delay

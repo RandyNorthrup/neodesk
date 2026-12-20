@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! GTK 4 + `ext-session-lock-v1` fullscreen multi-monitor lock UI.
 
 use std::cell::{Cell, RefCell};

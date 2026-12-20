@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end headless Sway UI test for the Sand-themed NeoDesk OS Installer (``neodesk-installer``)."""
 
 from __future__ import annotations

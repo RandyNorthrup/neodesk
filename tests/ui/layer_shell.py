@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Typed access to gtk4-layer-shell, the only NeoDesk module that touches the untyped library.
 
 gtk4-layer-shell has no type stubs, so this module is the typed boundary around it. The library must be loaded

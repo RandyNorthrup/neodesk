@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Facts about this computer for the About page (from /proc, /sys, os-release and systemd-hostnamed)
 //! (`neodesk.settings.backends.about`).
 

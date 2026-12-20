@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Fail unless the unit tests kill at least the configured share of mutants; write reports/mutation.json."""
 
 import json

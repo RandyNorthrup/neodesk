@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Power page: battery, power mode, keep awake, lid, idle timers; buttons, low battery, charge limit
 //! (`neodesk.settings.pages.power`).
 

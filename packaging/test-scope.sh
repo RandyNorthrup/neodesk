@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Run a test command (pytest, cargo test, mutmut, the red drills) in one private test session (tests/sandbox.py) and
 # in a PID namespace of its own. When the command ends, however it ends (a timeout, Ctrl-C, SIGKILL, a mutation
 # worker's CPU limit), the kernel kills every process it started: nothing a test started can outlive the run, and

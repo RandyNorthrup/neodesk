@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Measure the resting desktop process with its orb seen and in each state it cannot be seen.
 
 ``python -m tests.ui.orb_unseen_measure [--seconds S] [--build debug|release]`` starts the native desktop process on

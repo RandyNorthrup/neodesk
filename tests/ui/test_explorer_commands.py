@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's commands as Files has them: copy path, paste into a folder, close all tabs, Open in Terminal, menus.
 
 Copy path with or without quotes, paste into the selected folder, close all tabs, and Open in Terminal with the

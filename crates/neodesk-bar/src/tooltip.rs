@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The bar's tooltips: Waybar's GTK 3 tooltip, its look, timing and placement, for the items and the previews
 //! (`neodesk.bar.tooltip`).
 //!

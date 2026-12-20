@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `neodesk-shell`: NeoDesk's resident desktop process (`neodesk warm` runs it; `neodesk-warm.service` starts it).
 //!
 //! It serves `$XDG_RUNTIME_DIR/neodesk-warm.sock` with the Python warm host's requests and replies. If the compositor

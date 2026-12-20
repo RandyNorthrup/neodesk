@@ -377,5 +377,5 @@ NeoDesk is free, open-source software released under the [MIT License](LICENSE).
 
 - **License:** MIT — see [LICENSE](LICENSE) (File Explorer third-party notices in `crates/neodesk-explorer/NOTICE.md`).
 - **Security &amp; Threat Model:** Private vulnerability disclosure in [SECURITY.md](SECURITY.md), formal assurance case in [docs/security/assurance-case.md](docs/security/assurance-case.md), and OpenSSF Best Practices / Scorecard evidence ledger in [docs/openssf-gold-checklist.md](docs/openssf-gold-checklist.md).
-- **Contributing &amp; Governance:** [CONTRIBUTING.md](CONTRIBUTING.md) (DCO 1.1 &amp; test policy), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md), and [MAINTAINERS.md](MAINTAINERS.md).
+- **Contributing &amp; Governance:** [CONTRIBUTING.md](CONTRIBUTING.md) (DCO 1.1, code review &amp; test policy), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md), [MAINTAINERS.md](MAINTAINERS.md), and [ROADMAP.md](ROADMAP.md).
 - **Changelog:** Tracked in [CHANGELOG.md](CHANGELOG.md).

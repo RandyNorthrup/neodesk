@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings → Printers & scanners: CUPS printers, default destination, pause/resume, test page, and print jobs.
 
 use std::rc::Rc;

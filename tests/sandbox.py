@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The private session every test, harness, drill and measurement runs in, and the guard that proves it.
 
 Tests damaged the owner's desktop (2026-11-20 to 22): a GTK process on a test's bus started a second accessibility

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """NeoDesk OS PXE HTTP ISO server and live install telemetry receiver.
 
 Serves two LAN-scoped HTTP listeners:

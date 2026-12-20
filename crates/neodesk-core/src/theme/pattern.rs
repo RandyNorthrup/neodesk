@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Python reference's regular expressions, run with Python's semantics.
 //!
 //! Patterns with look-around run on `fancy_regex`; Python's Unicode classes are spelled out: `\w` as letters,

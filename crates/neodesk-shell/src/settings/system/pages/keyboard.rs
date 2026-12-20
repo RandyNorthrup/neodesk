@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Keyboard & touchpad page: layout, key repeat, touchpad, pointer; XKB options and shortcuts
 //! (`neodesk.settings.pages.keyboard`).
 //!

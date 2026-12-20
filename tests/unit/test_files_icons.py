@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's icons are Files' ThemedIcon drawings as GTK symbolic SVGs (make_files_icons.py), on small inputs.
 
 The path reader is checked against SVG's path grammar written out here (relative and absolute commands, implicit

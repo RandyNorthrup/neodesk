@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end UI tests for NeoDesk's native xdg-desktop-portal FileChooser backend.
 
 Starts the real ``neodesk-explorer`` binary resident on headless Sway inside the private test session, invokes

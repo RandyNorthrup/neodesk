@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pure-Rust ISO/IEC 18004 QR code encoder (byte mode, error correction level M, versions 1–10).
 //!
 //! Used by the Wi-Fi Password overlay in `neodesk-bar` to render crisp, scannable `WIFI:` QR codes with zero

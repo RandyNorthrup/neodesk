@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native bar (crates/neodesk-bar) in the UI tests: built once, run in the same headless Sway as the Python bar.
 
 ``build`` compiles the bar and its look fixture (``examples/look.rs``, never installed); ``run`` starts a native

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Measure what Settings adds to the desktop process's memory, against the Python warm host.
 
 ``python -m tests.ui.settings_memory [--binary PATH]`` starts each implementation in Settings' scenery

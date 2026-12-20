@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The bar's status icons (docs/native/bar-icons.md, the owner's design of 2026-11-22): the battery, the volume, the
 //! network and Bluetooth drawn as macOS menu-bar icons.
 //!

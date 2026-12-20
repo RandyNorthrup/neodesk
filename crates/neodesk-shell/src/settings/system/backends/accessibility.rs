@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Accessibility backend for `Settings → Accessibility`: text scaling, high contrast, cursor size, screen reader,
 //! reduced motion, and on-screen keyboard launcher.
 

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Session removable-media manager: `UDisks2` auto-mount, native notifications with Open/Eject actions, and IPC.
 
 use std::rc::Rc;

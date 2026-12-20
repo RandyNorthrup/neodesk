@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The window switcher surface (Mission Control key, F3), recreated from desktop-menus' `window_switcher.py`
 //! (`neodesk.switcher.window`).
 //!

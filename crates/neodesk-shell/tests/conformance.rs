@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 #![allow(clippy::panic, clippy::unwrap_used, clippy::float_cmp, clippy::cast_precision_loss)] // test helpers; exact equality is the point
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // slot indices carried as JSON numbers
 

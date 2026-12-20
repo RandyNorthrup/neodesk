@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end UI and D-Bus tests for NeoDesk's native notification daemon and Notification Centre.
 
 Exercises ``org.freedesktop.Notifications`` (v1.2), ``org.neodesk.Notifications``, the frosted-glass toast stack in

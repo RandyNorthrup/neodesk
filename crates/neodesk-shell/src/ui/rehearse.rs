@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Drawing a hidden surface's widgets offscreen, so its first showing costs what a later one does.
 //!
 //! A surface's first frames in a process pay for first uses: Pango's glyphs and metrics, the renderer's glyph and

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The desktop process's start: the icon theme is indexed beside the main thread, once.
 
 With the owner's icon theme (Papirus-Dark and the themes it inherits), GTK's first icon lookup indexes about 470 ms

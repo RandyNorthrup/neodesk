@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The pages that connect the computer: Network, Bluetooth and Sound, with their backends and agents.
 //!
 //! Everything is created on Settings' thread when the desktop starts, as the Python `Rest` created it: the Wi-Fi

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end headless Sway UI test for NeoDesk Greeter (``neodesk-greeter``) against a mock ``greetd`` socket."""
 
 from __future__ import annotations

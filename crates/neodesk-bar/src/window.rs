@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The bar surface: one per monitor, 30 px at the top, the owner's Waybar recreated (`neodesk.bar.window`).
 //!
 //! Look (`~/.config/waybar/style.css`): DejaVu Sans 12 px; a rose gold gradient (#b76e79, #e0bfb8, #b76e79) with

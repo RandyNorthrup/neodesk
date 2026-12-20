@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The recreated surfaces in the configured theme: the bar and its flyouts, the key OSD, the power menu and the
 //! window switcher (`neodesk.bar.theming`, which the Python warm host used for its surfaces too).
 //!

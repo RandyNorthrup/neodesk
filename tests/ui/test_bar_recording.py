@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-ENV-SCREENSHOT: while a screen recording runs, the bar shows the time recorded, and a click on it stops it.
 
 The native bar runs on the headless compositor. The recording file is written as the desktop process writes it

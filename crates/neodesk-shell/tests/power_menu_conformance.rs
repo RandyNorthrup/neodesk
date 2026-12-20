@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native power menu reproduces the Python reference case by case (`tests/conformance/power_menu_cases.json`,
 //! made by `tests/conformance/make_power_menu_cases.py`): the menu after every key, fcft's load flags, fonts'
 //! metrics, glyphs, kerning and shaped runs, the window's size and pixels at several scales and themes, and the rows

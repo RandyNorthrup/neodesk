@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's branding rule: no text it can show names Files, Files Community or their sites (AC-FILES-6-5).
 
 The owner, 2026-11-23: "make sure all of the files links and branding and about stuff goes away we will call it

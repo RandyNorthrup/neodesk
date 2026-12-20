@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's Phase 0 file-operation spikes: GIO copy, extended attributes, the trash and drive letters.
 
 Run from the repository root, after ``cargo build -p neodesk-explorer-core --examples``::

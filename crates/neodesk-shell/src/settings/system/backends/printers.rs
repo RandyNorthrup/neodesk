@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! CUPS printers & print-queue backend for `Settings → Printers & scanners`.
 
 use std::process::Command;

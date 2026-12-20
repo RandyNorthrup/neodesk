@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Turning a query into the launcher's sections: TOP HIT, APPLICATIONS, WEBSITES, FOLDERS, FILES, WEB SEARCH.
 //!
 //! Apps get a bonus so an app named like the query wins close calls (as in Spotlight); websites count part of their

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NeoDesk's theme stylesheet on the display, swapped when the theme or the glass look changes.
 
 use neodesk_core::config::AppearanceConfig;

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native bar's tray menu, pixel goldens, and shared D-Bus mock fixtures."""
 
 import os

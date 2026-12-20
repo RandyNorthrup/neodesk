@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What the All applications grid shows: search, category, favourites-only, and the chosen sort.
 
 use std::cmp::Ordering;

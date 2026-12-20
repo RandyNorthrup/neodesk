@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Arc Burst dock and All applications, one surface.
 //!
 //! The orb sits at the bottom centre; clicking it (or Enter while it has focus) bursts the pinned apps out onto an

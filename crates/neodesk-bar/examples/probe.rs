@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native bar's sources, for the integration tests only (never installed): each source the bar follows, run on
 //! its own against the test's mocks, its state printed as one JSON line whenever it changes, and the actions the bar
 //! takes read as lines on standard input. The Python integration tests drive it with the same steps they drive the

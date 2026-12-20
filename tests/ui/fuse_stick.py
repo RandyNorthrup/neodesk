@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A slow USB stick that can be pulled out: a FUSE filesystem in a private mount namespace, for File Explorer's tests.
 
 ``python fuse_stick.py MOUNT_POINT PULL READY`` mounts itself on MOUNT_POINT (the caller is root in its own user

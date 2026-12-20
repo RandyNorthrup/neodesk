@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The file-index service: a full scan at start and every [`RESCAN_INTERVAL`], live updates from inotify between.
 //!
 //! Changes arrive from inotify watches on every indexed folder and are written in small batches. An indexed root

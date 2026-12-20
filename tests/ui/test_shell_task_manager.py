@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Outside-in Wayland UI tests for the built-in Task Manager overlay (`neodesk task-manager`)."""
 
 from pathlib import Path

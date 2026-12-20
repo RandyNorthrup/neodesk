@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The bar's text, drawn glyph for glyph as Waybar (GTK 3) drew it (`neodesk.bar.label`).
 //!
 //! GTK 3 hinted glyph metrics and put every glyph on a whole pixel. GTK 4 places glyphs at fractional positions, and

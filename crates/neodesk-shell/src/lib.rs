@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NeoDesk's resident desktop process: the dock and All applications (one surface), the launcher, Settings, the key
 //! OSD, the power menu, the window switcher, the wallpaper and the UI kit they are built from.
 

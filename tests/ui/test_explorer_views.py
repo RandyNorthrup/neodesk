@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's layouts as Files has them: clicks that open and rename, sizes, the Layout and Sort menus (round 5A).
 
 One or two clicks to open (VIEW-19, `SingleClickOpenMode`), rename by a slow second click (VIEW-18,

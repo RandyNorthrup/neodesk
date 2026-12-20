@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """NeoDesk OS head-to-head comparator benchmark suite (`TASK-PERF-COMPARE` / D3).
 
 Measures real, reproducible, provenance-stamped performance of NeoDesk against installed Wayland

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Who hears about a service's changes, in the order they started listening.
 
 use std::cell::{Cell, RefCell};

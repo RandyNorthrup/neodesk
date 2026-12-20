@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pictures of the screen as the compositor hands them over, and the picture a capture makes of them.
 //!
 //! Everything here is plain arithmetic on pixels, so it runs on any thread and is tested case by case. A picture is

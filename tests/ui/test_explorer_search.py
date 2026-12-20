@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Search in File Explorer (AC-FILES-1-5): the shared index answers indexed folders, a walk the rest, live.
 
 Results follow files created while they are shown.

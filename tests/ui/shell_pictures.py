@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The desktop process's pictures, captured on the test compositor: an image wallpaper and the switcher's windows.
 
 The wallpaper and the window captures are patterns with detail in every pixel (gradients crossed with a fine

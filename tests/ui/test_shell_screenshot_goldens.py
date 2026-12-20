@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-ENV-SCREENSHOT's looks: the overlay, the toolbar and the thumbnail keep their approved pictures.
 
 Every theme at scale 1 and 2 (tests/ui/screenshot_goldens.py photographs them; tests/golden/screenshot holds them).

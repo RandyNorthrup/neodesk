@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The bar's BlueZ cache and its actions against a mocked BlueZ and notification service (private buses)."""
 
 import os

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's packaging: its program, resident unit and desktop entry, and no claim on FileManager1.
 
 The system-wide `org.freedesktop.FileManager1` activation file stays Thunar's until Thunar is removed (two files for one

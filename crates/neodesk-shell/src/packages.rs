@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Which package installed an app, how big it is, and whether it may be uninstalled.
 //!
 //! Arch packages are looked up with pacman (one query for all desktop files, one for all sizes); Flatpak apps are

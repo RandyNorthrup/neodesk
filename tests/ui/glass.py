@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The glass audit's judgement: is anything readable through a panel, or drawn where no panel is?
 
 The owner's rule (2026-11-23): glass panels are frosted. What is behind a panel is blurred, never readable through it,

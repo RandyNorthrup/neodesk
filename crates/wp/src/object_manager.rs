@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The objects an object manager holds, in its own order (`wp_object_manager_new_iterator` and
 //! `wp_iterator_next`), written by hand: gir cannot generate `wp_iterator_next`'s `GValue` out parameter.
 

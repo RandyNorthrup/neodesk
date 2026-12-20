@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Centered frosted-glass modal for Polkit administrator authentication.
 //!
 //! Matches NeoDesk's [`crate::ui::prompt::Prompt`] glass language (`glass::sheet` over `neodesk-scrim`, `Layer::Overlay`,

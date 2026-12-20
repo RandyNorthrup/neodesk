@@ -1,5 +1,7 @@
-#![allow(clippy::print_stdout, clippy::print_stderr)] // a test tool: it answers its driver on standard output
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::print_stdout, clippy::print_stderr)] // a test tool: it answers its driver on standard output
 //! The UI tests' taskbar stand-in: asks the compositor to minimise every window of one app (or the one with a title)
 //! over wlr-foreign-toplevel-management (`set_minimized`), as a taskbar's minimise does, then prints `ok` (or what is
 //! missing) and exits.

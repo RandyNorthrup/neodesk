@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's file operations and failures, driven from outside (AC-FILES-1-3, AC-FILES-1-11).
 
 A copy pasted into a folder with a name clash asks in the conflict dialog, shows in the status center, and Ctrl+Z

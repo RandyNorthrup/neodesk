@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Screen pictures kept on the GPU: buffers the compositor copies an output into (libgbm), shown by GTK as they are
 //! (`GdkDmabufTextureBuilder`), and read back into memory only when a capture is saved.
 //!

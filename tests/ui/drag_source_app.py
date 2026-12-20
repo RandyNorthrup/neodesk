@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Another app's drag (OPS-16's tests): a window whose whole face drags the files named on its command line.
 
 It stands in for any app that drags files out (a browser's download, another file manager): a GTK 4 drag source

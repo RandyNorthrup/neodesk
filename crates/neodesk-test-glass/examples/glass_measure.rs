@@ -1,5 +1,7 @@
-#![allow(clippy::print_stdout, clippy::print_stderr)] // a test tool: it answers its driver on standard output
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::print_stdout, clippy::print_stderr)] // a test tool: it answers its driver on standard output
 //! The glass audit's measurement from the command line (`tests/ui/glass.py` runs it; never installed):
 //!
 //! ```text

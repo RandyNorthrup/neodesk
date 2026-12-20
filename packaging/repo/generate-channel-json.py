@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Generate channel.json metadata for NeoDesk OS's Cloudflare R2 update server."""
 
 import hashlib

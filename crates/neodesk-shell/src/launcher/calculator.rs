@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Arithmetic typed into the launcher: 2*(3+4), 2^10, sqrt(2), 15% → 0.15.
 //!
 //! The reference parsed the text as a Python expression and evaluated only numbers, `+ - * / // % **`, unary signs,

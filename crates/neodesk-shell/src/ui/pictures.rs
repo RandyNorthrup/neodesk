@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pictures kept once, on the GPU: the wallpaper and the switcher's window pictures.
 //!
 //! A `gdk::MemoryTexture` keeps its pixels in this process for as long as it is shown, and GTK's GL renderer

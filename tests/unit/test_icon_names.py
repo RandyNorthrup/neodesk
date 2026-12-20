@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Every icon NeoDesk names exists in the icon themes every GTK install has (Adwaita, hicolor).
 
 User themes inherit from these, so a name missing here shows as a broken image for many users.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Asking the kernel to raise the GPU's clock for a copy someone is waiting for (i915 only, no privilege needed).
 //!
 //! A GPU at rest runs at its lowest clock and takes tens of milliseconds of work to rise. i915 raises it at once

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A stand-in for Hyprland's request socket, for driving the native desktop process from outside.
 
 The process finds Hyprland by ``$HYPRLAND_INSTANCE_SIGNATURE`` under its runtime folder and talks to

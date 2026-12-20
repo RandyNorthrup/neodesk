@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The window switcher (Mission Control key, F3), recreated from desktop-menus (`neodesk.switcher`).
 //!
 //!   model   what it shows and how it is laid out, without GTK

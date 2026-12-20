@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What happens when the computer is idle or goes to sleep: NeoDesk's native idle configuration
 //! (`$XDG_CONFIG_HOME/neodesk/idle.toml`), watched live by [`crate::idle::IdleManager`].
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Diagnostic live probe: capture a window by stable id, logging every protocol stage.
 //! Usage: `capture_probe <stable_id>` (needs `WAYLAND_DISPLAY` of the running session).
 #![allow(clippy::print_stdout, clippy::print_stderr)]

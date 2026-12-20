@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Bar page: NeoDesk's top bar, workspace hover thumbnails and custom item commands (`[bar]`).
 
 use std::rc::Rc;

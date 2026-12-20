@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What NeoDesk needs from a compositor, independent of which one runs. Only this module knows Hyprland
 //! ([`hyprland`], [`hyprland_settings`]).
 

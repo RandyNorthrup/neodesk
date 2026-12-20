@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's Properties window as Files has it (PROP-01..04, OPS-38 and OPS-39 as PROP-04 opens them).
 
 Files' `MainPropertiesPage`: the page list (General is the only page built), Save and Cancel; `GeneralPage`: the name

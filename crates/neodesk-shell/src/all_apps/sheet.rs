@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The All applications sheet: search, sort and category chips over a grid of app tiles, on a card whose back
 //! shows only the favourites.
 //!

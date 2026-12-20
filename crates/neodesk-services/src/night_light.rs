@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native Wayland Night Light (`wlr-gamma-control-unstable-v1`), replacing `hyprsunset`.
 //!
 //! Computes smooth 16-bit RGB gamma ramps from Kelvin colour temperature (`1500..=6500` K), applies them to every

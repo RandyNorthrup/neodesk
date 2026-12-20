@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The system pages' backends against stand-ins for UPower, power-profiles-daemon, logind, fprintd and timedated
 //! on a private bus (as `tests/integration/power_scenario.py` and `test_settings_services.py` run the Python
 //! backends against python-dbusmock): what they read, what they send, what a refusal says, and that a refused

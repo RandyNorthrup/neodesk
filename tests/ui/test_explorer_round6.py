@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's round 6: Details' columns, the status center, Home's card menus, the compact sidebar.
 
 COL-03 (DetailsLayoutPage.xaml's header menu, ResizeColumnToFit, LayoutPreferencesManager.SetDefaultLayoutPreferences);

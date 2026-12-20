@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The frozen screen: one layer surface per output over everything (the bar too), each showing its output's picture
 //! from the moment of the key pixel for pixel, with the selection drawn over it in the theme's colours.
 //!

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A theme reaches every surface of the desktop process, native and handed over (surfaces_theme re-expressed).
 
 A theme request and a theme written into the config file (as Settings saves it) recolour the native surfaces (the

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Default apps by role and by file type (`neodesk.settings.backends.default_apps`).
 //!
 //! Kept in `~/.config/mimeapps.list` (the standard place, so every app respects it; GIO reads it back) and the

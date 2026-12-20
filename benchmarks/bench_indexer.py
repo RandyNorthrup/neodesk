@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-INDEX-4: index 200 000 entries within the memory budget, then use no CPU while nothing changes.
 
 Prints one JSON line: {"entries", "scan_s", "peak_rss_mb", "idle_cpu_s", "update_s"}. Run as a child process so the

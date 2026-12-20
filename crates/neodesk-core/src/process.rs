@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Running an external program with a fixed argument list (never through a shell), its output captured, within a
 //! time limit, as Python's `subprocess.run(argv, capture_output=True, text=True, timeout=…)` did.
 

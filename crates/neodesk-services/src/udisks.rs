@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native `UDisks2` removable media monitor, auto-mounter, and safe-eject service.
 //!
 //! Talks to `org.freedesktop.UDisks2` over the system D-Bus to discover removable USB/SD filesystems,

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Smart background hardware event watchers for the OSD pill:
 //! - AC charger plug / unplug (`org.freedesktop.UPower` `OnBattery`)
 //! - Bluetooth headphone / device connect & disconnect (`org.bluez.Device1` `Connected` + `Battery1` `Percentage`)

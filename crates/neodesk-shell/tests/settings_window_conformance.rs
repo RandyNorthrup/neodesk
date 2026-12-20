@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native Settings window reproduces the Python reference case by case (`tests/conformance/
 //! settings_window_cases.json`, made by `tests/conformance/make_settings_window_cases.py`): where a dragged screen
 //! lands, how the screens fit the drawing, an item moved up or down, a slider's value as written beside it, and the

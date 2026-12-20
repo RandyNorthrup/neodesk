@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Frosted-glass toast stack for active desktop notifications.
 //!
 //! Anchored on the overlay layer according to `[notifications] position` (`top-right` by default, below the bar),

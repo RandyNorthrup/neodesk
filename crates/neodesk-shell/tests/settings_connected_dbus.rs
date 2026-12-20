@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings' connected backends and agents against services on a private bus, as NetworkManager and BlueZ drive
 //! them (the Python `tests/integration/{network,bluetooth,agent}_scenario.py` against dbusmock): NetworkManager read
 //! through the shared cache and changed through it, the password agent registered (and registered again when

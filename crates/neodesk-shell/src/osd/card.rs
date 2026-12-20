@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The card: rose gold glass in the top-right corner, shown for a moment after each key press
 //! (`neodesk.osd.card.window`).
 //!

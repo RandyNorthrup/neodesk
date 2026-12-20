@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The indexer as a service: neodesk indexer serve/status/search/rebuild end to end, and Rebuild in Settings.
 
 Every behaviour runs against both implementations, the Python reference and the native binary (through the native

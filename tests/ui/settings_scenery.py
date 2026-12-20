@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The world Settings sees in the outside-in tests: mocked system services, stand-in tools and a prepared home.
 
 The Python warm host (the reference) and the native desktop process are each started in the same scenery, so a

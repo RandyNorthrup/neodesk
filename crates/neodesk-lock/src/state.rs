@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pure state machine governing `neodesk-lock` authentication flow, border ring styling and status text.
 
 use neodesk_pam::pin::{self, PinMeta};

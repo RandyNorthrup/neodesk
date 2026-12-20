@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Interactive macOS/Windows-style drag-to-place display arrangement canvas
 //! (`Display > Arrangement`; `neodesk.settings.arrangement_view`).
 

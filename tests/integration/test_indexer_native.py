@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native file index: schema, Unicode search, clean WAL checkpoint, and framed socket protocol."""
 
 import functools

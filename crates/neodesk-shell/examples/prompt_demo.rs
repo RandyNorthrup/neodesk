@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The agent prompt on its own, for the outside-in tests (`tests/ui/test_shell_prompt.py`).
 //!
 //! In the desktop process the prompt is asked by Settings and the network and Bluetooth agents, which its Python

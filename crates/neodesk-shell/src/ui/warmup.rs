@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Start-up work in small steps, below everything else on the main loop.
 //!
 //! The surfaces get ready at start (their apps, icons, layouts and first drawings: see [`super::rehearse`]) so that a

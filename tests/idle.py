@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Timings are judged only on an idle machine.
 
 A test or measurement whose result is a time (a frame rate, a tooltip that must show before GTK's hover wait, a

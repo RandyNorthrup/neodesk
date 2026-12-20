@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The few OpenGL ES 3 calls the orb and the pictures kept on the GPU need, through libglvnd's `libGLESv2`.
 //!
 //! Foreign calls into the GL library, the typed boundary the Python implementation had in `ui/gl.py`. `Gtk.GLArea`

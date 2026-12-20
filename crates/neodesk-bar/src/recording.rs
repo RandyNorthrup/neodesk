@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The screen recording's indicator: while a recording runs (docs/native/screenshots.md), each bar shows a red dot
 //! and the time recorded, first on the right; a click stops the recording.
 //!

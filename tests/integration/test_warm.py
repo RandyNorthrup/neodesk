@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The warm host serves requests on its private socket inside a real (headless) Wayland session.
 
 The warm host is the native desktop process now (``neodesk warm`` runs neodesk-shell): it answers the dock, launcher,

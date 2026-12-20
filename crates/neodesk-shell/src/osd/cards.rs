@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What each card shows: pure functions of the values after a change (`neodesk.osd.cards`).
 //!
 //! brightness: Brightness, n %; kbd: Keyboard backlight, n % or Off (dimmed when off); volume: Volume, n % or Muted

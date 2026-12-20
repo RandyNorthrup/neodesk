@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's sidebar and Home as Files has them (round 5A).
 
 The empty sidebar's picture (MainPage.xaml's SidebarContent); Home's widgets folded and chosen (HOME-01).

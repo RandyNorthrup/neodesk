@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native key OSD reproduces the Python reference case by case (`tests/conformance/osd_cases.json`, made by
 //! `tests/conformance/make_osd_cases.py`): what every card shows, what a player is shown as right after a key, and
 //! the volume a volume key asks for.

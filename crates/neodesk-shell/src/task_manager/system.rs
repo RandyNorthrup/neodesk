@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Linux telemetry and management backend for the built-in Task Manager.
 //!
 //! Reads `/proc` and `/sys` directly (with injectable root paths so unit tests parse deterministic fixtures),

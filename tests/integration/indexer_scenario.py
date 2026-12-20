@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The file index as a service, run as either implementation: the Python reference or the native binary.
 
 ``serve_command`` names how each one is started (the native one through the native ``neodesk`` command, which

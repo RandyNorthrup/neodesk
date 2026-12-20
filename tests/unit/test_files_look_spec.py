@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The look-spec resolver reads XAML resources as WinUI does (tests/conformance/files_look.py), on small XAML."""
 
 import pytest

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native launcher, driven from outside: requests, the keyboard, the accessibility tree and its files.
 
 The reference's launcher scenarios (launcher_behaviour, launcher_history, launcher_a11y) re-expressed outside-in:

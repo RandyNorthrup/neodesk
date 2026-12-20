@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The desktop's services, shared by the bar, the desktop process and Settings: sound devices and volumes through
 //! WirePlumber ([`audio`]), the media players over MPRIS ([`players`]), the backlights through logind
 //! ([`backlight`]), NetworkManager's objects ([`nm`]) and the D-Bus calls and signals they are read with ([`dbus`]).

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Python's conversions of decoded JSON values: `int()`, `float()`, `str()`, `bool()` and `repr()`.
 //!
 //! The Python implementation read external JSON (hyprctl, state files) through these builtins, which accept more

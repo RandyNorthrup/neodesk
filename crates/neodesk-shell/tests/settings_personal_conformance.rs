@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::float_cmp)] // test helpers; exact equality is the point
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::float_cmp)] // test helpers; exact equality is the point
 //! Settings' personal pages compute exactly what the Python reference did, case by case
 //! (`tests/conformance/settings_personal_cases.json`, made by `tests/conformance/make_settings_personal_cases.py`):
 //! mimeapps.list edits and the terminal list; Appearance's saves, text size, cursor and themed programs; the Dock's

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! In-memory backends for the system pages' tests, as `tests/settings_fakes.py` and the Python page tests define
 //! them (the real backends are tested against private buses and temporary files).
 

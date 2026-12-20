@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Measure both bars at rest: CPU time, wakeups and memory over the same idle minute, in the same headless harness.
 
 Usage: .venv/bin/python tests/ui/measure_bars.py [seconds]

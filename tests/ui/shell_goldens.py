@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The desktop process's looks, captured scene by scene on the test compositor.
 
 The same scenes run against the Python warm host (the reference) and the native desktop process, through the same

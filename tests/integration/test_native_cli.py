@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native `neodesk` command contract: CLI subcommands, exit codes, IPC frames, indexer, and bar (crates/neodesk)."""
 
 import os

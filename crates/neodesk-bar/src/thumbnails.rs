@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Workspace hover thumbnails, ported from the owner's waybar-workspace-preview plugin with the same behaviour
 //! (`neodesk.bar.thumbnails`).
 //!

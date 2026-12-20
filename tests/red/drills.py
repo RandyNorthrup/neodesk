@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Red drills: prove each gate and key behaviour test rejects a defect it exists to catch.
 
 For every drill, in a disposable copy of the repository (never the working tree):

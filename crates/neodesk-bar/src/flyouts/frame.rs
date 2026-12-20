@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The flyouts' shared frame: rose gold glass panels that hang from their bar item, as desktop-menus drew them
 //! (`neodesk.bar.flyouts.frame`).
 //!

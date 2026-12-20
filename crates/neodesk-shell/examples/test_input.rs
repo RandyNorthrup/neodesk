@@ -1,5 +1,7 @@
-#![allow(clippy::print_stdout, clippy::panic)] // a test tool: it answers its driver on standard output
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::print_stdout, clippy::panic)] // a test tool: it answers its driver on standard output
 //! The UI tests' keyboard and pointer: one virtual keyboard (zwp-virtual-keyboard-v1) and one virtual pointer
 //! (zwlr-virtual-pointer-v1) that stay for the whole session.
 //!

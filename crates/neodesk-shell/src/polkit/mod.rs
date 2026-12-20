@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native Polkit authentication agent (`org.freedesktop.PolicyKit1.AuthenticationAgent`).
 //!
 //! Replaces `hyprpolkitagent`: registers with `polkitd` on the system bus, displays NeoDesk's centered frosted-glass

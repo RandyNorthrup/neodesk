@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's operations engine, run from outside on real trees, real failures and a real Recycle Bin.
 
 AC-FILES-1-3 (copy with progress, cancel leaving no partial file, clash answers, undo), AC-FILES-1-4 (the shared

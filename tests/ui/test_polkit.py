@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end UI and D-Bus tests for NeoDesk's native Polkit authentication agent (Phase 1B).
 
 Starts a private system bus with a minimal ``org.freedesktop.PolicyKit1`` authority mock, launches the real

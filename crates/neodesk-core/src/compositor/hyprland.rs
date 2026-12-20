@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Hyprland backend: queries through `hyprctl -j`, changes through `hyprctl eval` (Lua config).
 //!
 //! The JSON is read with Python's conversions (`int()`, `float()`, `str()`, `bool()`), so the native backend accepts

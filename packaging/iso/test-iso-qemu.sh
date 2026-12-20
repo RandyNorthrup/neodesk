@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Headless QEMU UEFI (OVMF) + Legacy BIOS (SeaBIOS) boot smoke test for a built NeoDesk OS ISO.
 # Usage: packaging/iso/test-iso-qemu.sh [--mode uefi|bios|both] path/to/neodesk-os.iso
 set -euo pipefail

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! How awake the resting orb looks as the pointer approaches.
 //!
 //! At rest the orb is small and dim; within `wake_distance` pixels it grows and brightens smoothly, reaching full

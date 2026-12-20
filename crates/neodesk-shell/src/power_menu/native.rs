@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The C libraries fuzzel draws with: fontconfig, FreeType, HarfBuzz and pixman (`neodesk.power_menu.native`).
 //!
 //! fuzzel renders its window in software: fcft (fontconfig to find the font, FreeType to rasterise glyphs, HarfBuzz

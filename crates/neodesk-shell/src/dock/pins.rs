@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The dock's pinned apps: configured ids or role tokens, resolved to installed apps.
 
 use std::path::Path;

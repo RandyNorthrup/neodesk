@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Native All applications, driven from outside, and its transition out of the dock.
 
 The reference's All applications scenarios (all_apps_behaviour, all_apps_a11y) re-expressed outside-in, AC-ALL-1 to 3

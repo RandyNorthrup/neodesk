@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! CSS for NeoDesk's own GTK 4 surfaces, from theme tokens.
 //!
 //! The glass panel opacities are not cosmetic: they are the lowest values at which every theme's body text and

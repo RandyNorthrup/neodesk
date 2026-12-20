@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NeoDesk native Wayland session lock screen (`ext-session-lock-v1`).
 //!
 //! Runs as an isolated binary (`neodesk-lock`) independent of `neodesk-shell` so a desktop-shell restart or crash

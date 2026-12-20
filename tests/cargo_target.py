@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Where cargo puts the native builds, as cargo itself says (its configuration may move them out of the checkout).
 
 The agent worktrees on the owner's machine share one build folder (`.claude/worktrees/.cargo/config.toml`); a path

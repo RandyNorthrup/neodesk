@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Outside-in Wayland UI tests for the native On-Screen Keyboard (`neodesk keyboard`, `Super+Ctrl+K`)."""
 
 import subprocess

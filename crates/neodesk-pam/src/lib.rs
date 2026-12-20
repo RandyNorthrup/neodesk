@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Safe Rust wrapper around Linux-PAM (`libpam.so`) for lock-screen and greeter authentication.
 //!
 //! Drives a single non-interactive PAM password verification (`pam_start` → `pam_authenticate` → `pam_setcred`

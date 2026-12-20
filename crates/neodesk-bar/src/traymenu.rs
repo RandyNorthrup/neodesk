@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The tray's menus, drawn as Waybar's were: GTK 3 menus (libdbusmenu-gtk3) in the owner's RoseGold GTK 3 theme
 //! (`neodesk.bar.traymenu`).
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The screenshot keys, bound as NeoDesk binds its own keys: `neodesk screenshot …` commands among NeoDesk's
 //! bindings in its generated Hyprland file (`hyprland-settings.lua`, loaded last by `hyprland.lua`), made when the
 //! desktop process starts, as the dock's key is.

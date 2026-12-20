@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The file index: an SQLite database (WAL, so searches read while the indexer writes) and its ranked search.
 //!
 //! The file is the Python implementation's, byte for byte: the same path, schema text, pragmas, rows and

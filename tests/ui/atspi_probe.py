@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Run a GTK program on a private session bus and print its AT-SPI tree as JSON lines.
 
 Usage (inside the headless compositor's environment): dbus-run-session -- python atspi_probe.py SCRIPT

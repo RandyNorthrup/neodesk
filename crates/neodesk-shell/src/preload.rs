@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Start-up work done beside the main thread, so the main loop runs (and keys are served) sooner.
 //!
 //! Measured on the owner's setup (perf, CPU time on the main thread before it served its first key): GTK's

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Opt-in timing of each opening, to find where key-to-screen time goes on a real desktop.
 //!
 //! With `NEODESK_TRACE` set in the process's environment, a request carrying its key's start (see

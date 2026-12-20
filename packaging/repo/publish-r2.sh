@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Atomic Cloudflare R2 publisher for the signed NeoDesk OS [neodesk] pacman repository.
 # Uploads immutable package archives FIRST, then atomically flips mutable repo DBs & channel.json
 # LAST so pacman clients never observe a half-uploaded index.

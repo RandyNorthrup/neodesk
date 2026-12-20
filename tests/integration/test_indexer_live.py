@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-INDEX-1: creations, renames, moves and deletions show up in searches within one second.
 
 Each scenario runs against both implementations (the Python reference and the native binary), started as the unit

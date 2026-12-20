@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Spike (File Explorer, Phase 0): Mica drawn from the wallpaper at the window's place, following moves (THEME-03, Q4).
 
 Runs ``crates/neodesk-explorer/examples/spike_mica.rs`` (see there for how it draws) on the nested Hyprland of the

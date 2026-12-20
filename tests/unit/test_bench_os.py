@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Unit tests verifying that ``benchmarks/bench_os.py`` enforces every OS performance budget."""
 
 from __future__ import annotations

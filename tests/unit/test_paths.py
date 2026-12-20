@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-CONFIG-3: every path derives from XDG variables; no literal home paths in the package."""
 
 import os

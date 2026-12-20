@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Per-user records that are state, not configuration: favourite apps and how often each result was opened.
 //!
 //! Both files are shared with the Python implementation while it exists, so they are read as it reads them

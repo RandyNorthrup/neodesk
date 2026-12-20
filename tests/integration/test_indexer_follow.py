@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-INDEX-1: the index follows a folder that goes away and comes back, and changes inotify could not queue.
 
 The native indexer awaits a missing indexed folder through a watch on its nearest existing ancestor (no polling)

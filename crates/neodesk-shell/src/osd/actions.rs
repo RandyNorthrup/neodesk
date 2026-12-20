@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The keys and their changes, made through the system's own interfaces (`neodesk.osd.keys`, `neodesk.osd.actions`).
 //!
 //! brightness-up/down: the screen, 5 % steps, never fully dark (logind `SetBrightness`); kbd-up/down: the keyboard

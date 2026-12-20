@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `neodesk-lock` binary entry point.
 
 use std::process::ExitCode;

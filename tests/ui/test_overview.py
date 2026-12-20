@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Outside-in Wayland UI tests for the native Workspace Overview (`neodesk overview`)."""
 
 import json

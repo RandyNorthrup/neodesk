@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Members and blocks come out of C# source whole and unchanged, whatever strings and comments they hold."""
 
 import pytest

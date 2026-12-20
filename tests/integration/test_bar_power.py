@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The battery flyout's sources against mocked UPower, power-profiles-daemon and systemd (private buses)."""
 
 import json

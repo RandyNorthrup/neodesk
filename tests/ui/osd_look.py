@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The key OSD's cards in a headless Sway at 2x (the owner's scale), photographed one by one.
 
 Every state is set up outside the OSD (the light files, the test's PipeWire, the mock player) and then one action is

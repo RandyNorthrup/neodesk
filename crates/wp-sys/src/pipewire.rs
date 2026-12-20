@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The PipeWire and SPA structures WirePlumber's API mentions, as opaque types (the GIR file names them only by
 //! their C type). Written by hand; `lib.rs` gets `mod pipewire; pub use pipewire::*;` after each generation.
 

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """An app that takes dropped files: a GTK window that writes the URI of each file dropped on it to a file.
 
 Run in a test's headless session (``python -m tests.ui.drop_target RECORD``): it prints ``ready`` once its window is

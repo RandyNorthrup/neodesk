@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The system tray: StatusNotifierItem (what Waybar's tray module spoke), with its watcher, its host and DBusMenu
 //! (`neodesk.bar.tray`).
 //!

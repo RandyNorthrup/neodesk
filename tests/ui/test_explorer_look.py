@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's look against Files' look spec (AC-FILES-1-6): every Core surface, dark and light, at 1x and 2x.
 
 What is on screen is read from the program itself (the ``boxes`` request: each shown widget's box, font and colour)

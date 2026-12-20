@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Write File Explorer's look spec from Files' XAML and WinUI 3's theme resources (AC-FILES-0-1).
 
 ``files_look_spec.json`` lists every element of File Explorer's Core surfaces (:data:`SURFACES`: the window's parts, its

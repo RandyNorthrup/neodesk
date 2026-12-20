@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The running compositor's sockets, followed from the main loop: Hyprland's request and event sockets, and Sway's
 //! IPC (the test compositor), with the outputs and the focused one kept current from their events.
 //!

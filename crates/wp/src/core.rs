@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `wp_core_new` and `wp_core_load_component`, written by hand: gir leaves them out because each takes a type the
 //! bar never uses (`WpConf`, `WpSpaJson`), always NULL here.
 

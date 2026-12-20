@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native notifications backend for Settings: talks directly to NeoDesk's resident notification service
 //! (`org.neodesk.Notifications`) and validates `[notifications]` config values (no `mako` / `makoctl` dependency).
 

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-INDEX-4: at 200 000 entries the indexer stays within 80 MB and is idle between filesystem events.
 
 Measured for the Python indexer in its own process (the reference figure), and for both implementations run as the

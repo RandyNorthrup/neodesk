@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Hyprland itself, nested in the test's headless Sway, for what only the owner's compositor shows: its blur.
 
 Glass panels ask the compositor to blur what is behind them (GTK sends CSS ``backdrop-filter`` as ext-background-

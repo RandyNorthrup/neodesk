@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The screen's pixels and the clipboard, straight from the compositor, on a thread and connection of their own.
 //!
 //! Captures use wlr-screencopy (Hyprland and Sway both have it): each output is copied, without the pointer, the

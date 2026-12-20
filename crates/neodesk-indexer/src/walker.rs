@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Which files and folders are indexed, and walking a folder tree under those rules.
 //!
 //! Indexed: everything below the indexed folders except

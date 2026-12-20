@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Print the accessibility tree of the process PID as JSON lines (run on the session bus that has the a11y bus).
 
 Usage: python atspi_dump.py PID

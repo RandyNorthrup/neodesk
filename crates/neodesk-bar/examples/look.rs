@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native bar's look fixture, for the UI tests only (never installed): the bar and its flyouts shown with fixed
 //! content in the test's compositor, photographed with grim, so they can be compared with the reviewed goldens.
 //!

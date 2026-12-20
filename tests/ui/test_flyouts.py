@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-BAR-6: the bar's built-in flyouts look exactly as desktop-menus' flyouts did with the same data."""
 
 import os

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Settings' behaviour outside-in: the native desktop process does what the reference does (settings_behaviour).
 
 Each scenario runs against the native process and the Python warm host in the same scenery

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The screenshot feature's looks, photographed: the selection overlay, the toolbar and the thumbnail.
 
 Each in every theme at scale 1 and 2.

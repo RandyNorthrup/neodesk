@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Apps > Default apps: one row per role with Reset; every file type, searchable; Reset all
 //! (`neodesk.settings.pages.default_apps`).
 

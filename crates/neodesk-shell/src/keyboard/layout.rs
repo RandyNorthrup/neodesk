@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! On-screen keyboard 5-row layouts (Letters, Symbols + Numpad, Fn + Quick Edit), evdev scancodes,
 //! and sticky Shift/Caps/Ctrl/Alt/Super state machine.
 

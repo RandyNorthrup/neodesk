@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Spike (File Explorer, Phase 0): minimise a window to a hidden special workspace and restore it, on Hyprland.
 
 Hyprland has no minimised state; File Explorer emulates Windows' minimise button by moving its window to a special

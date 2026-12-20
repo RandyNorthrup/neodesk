@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `fprintd` Touch ID / fingerprint verification over System D-Bus (`net.reactivated.Fprint`)
 //! plus Apple T2 SEP lockout detection.
 

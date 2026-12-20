@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The packaged templates, read at build time from the Python package's `templates/` folder (one copy for both
 //! implementations while both exist).
 

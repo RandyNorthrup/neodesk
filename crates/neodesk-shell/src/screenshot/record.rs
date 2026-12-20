@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Screen recording: `wf-recorder` records, and `ffmpeg` mixes in the microphone when both sounds are chosen.
 //!
 //! Why programs and not this process: a recording is a video encoder (the `FFmpeg` libraries) fed by screencopy for as

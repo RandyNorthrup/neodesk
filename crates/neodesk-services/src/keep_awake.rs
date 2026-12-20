@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Keep awake, the one implementation the bar's power flyout and Settings' Power page share (`neodesk.keep_awake`).
 //!
 //! desktop-menus' keep awake: a systemd inhibitor (idle and sleep, and the lid switch when chosen) held by the user

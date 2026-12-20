@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The clock flyout of the clock item, recreated from desktop-menus' `clock_menu` (`neodesk.bar.flyouts.clock`).
 //!
 //! A glass digital clock, a month calendar and time & date settings:

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The allocator of a resident process whose work comes in bursts: memory freed after a burst goes back to the system.
 //!
 //! - glibc serves a block of at least its mmap threshold (128 KiB to start with) from a mapping of its own, unmapped

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Accessible names for widgets whose visible content is not text (icons, tiles, the orb).
 
 use gtk::prelude::*;

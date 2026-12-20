@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NeoDesk's bar: the owner's Waybar, recreated (`neodesk.bar`).
 //!
 //! The same modules in the same places (workspaces with hover thumbnails on the left, the clock in the middle,

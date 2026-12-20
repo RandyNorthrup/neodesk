@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Build the signed [neodesk] Arch Linux Pacman repository containing `neodesk`,
 # `win11-icon-theme-neodesk`, and `ost-bin`, with SHA-512 checksums + optional
 # GPG & NIST FIPS 204 ML-DSA-87 (OpenSSL 3.6+) post-quantum signatures.

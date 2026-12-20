@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Security & privacy page: host firewall, encrypted DNS-over-TLS, LUKS & Secure Boot posture,
 //! Flatpak app sandbox permissions, launcher privacy, file index, and browser history (`neodesk.settings.pages.privacy`).
 

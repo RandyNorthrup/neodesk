@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Curated Unicode emoji & symbol catalog, Fitzpatrick skin-tone composition, keyword search, and MRU recents.
 
 use std::fs;

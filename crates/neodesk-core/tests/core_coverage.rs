@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Behavioral unit & integration coverage for `neodesk-core`:
 //! - TOML config schema, defaults, validation, settled bounds, strict mode, atomic write/load
 //! - Theme literal adoption & template/CSS/Lua rendering (`theme::literals`)

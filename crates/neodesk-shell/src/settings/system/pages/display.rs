@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Display page: resolution, scale, brightness, night light; refresh, layout, rotation, mirroring, VRR
 //! (`neodesk.settings.pages.display`).
 //!

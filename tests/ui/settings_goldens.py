@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Settings' looks, captured page by page on the test compositor, in the same scenery for both implementations.
 
 Every page is opened by request (as `neodesk settings PAGE` does) and photographed, then scrolled down a few

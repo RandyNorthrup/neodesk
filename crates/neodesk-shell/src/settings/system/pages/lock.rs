@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Lock & login page: lock after idle, lock on sleep, fingerprints; login theme and images, lockout
 //! (`neodesk.settings.pages.lock`).
 

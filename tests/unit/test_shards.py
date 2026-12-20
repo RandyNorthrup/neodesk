@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """CI's parallel test jobs (``tests/shards.py``): together they run every test file once, in similar times."""
 
 from pathlib import Path

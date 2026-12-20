@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native lock screen configuration (`$XDG_CONFIG_HOME/neodesk/lock.toml`), shared by `neodesk-lock`
 //! and `Settings → Lock & login`.
 

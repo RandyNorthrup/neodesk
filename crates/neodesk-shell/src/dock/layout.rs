@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Where the Arc Burst tiles land: on an arc above the orb, All applications at its apex.
 //!
 //! The arc is part of a circle of [`RADIUS_PX`] whose centre lies below the screen, so the tiles form a shallow

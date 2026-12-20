@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Drive File Explorer (``neodesk-explorer``) from outside, as a user and the desktop do.
 
 A scenario starts the binary in the headless compositor with a private home holding a fixture tree, a private

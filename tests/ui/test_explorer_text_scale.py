@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A11Y-03: File Explorer's text follows the desktop's text size, as Files' text follows Windows' "Text size".
 
 WinUI grows only the font size of text, by ``TextFormatting::GetScaledFontSize`` (microsoft-ui-xaml 1b5b1a0,

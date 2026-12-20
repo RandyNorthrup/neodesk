@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The power flyout of the battery item, recreated from desktop-menus' battery-menu (`neodesk.bar.flyouts.battery`).
 //!
 //! ```text

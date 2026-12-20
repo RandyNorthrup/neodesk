@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Asking the privileged helper to do something (one polkit administrator prompt per request).
 //!
 //! The helper itself (`neodesk-helper`) decides what it accepts; this is the client side every NeoDesk process

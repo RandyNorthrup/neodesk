@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Enterprise display-text normalization: Title Case device names with technical acronym and brand preservation.
 
 /// Canonical hardware/protocol acronyms and product brand spellings preserved verbatim.

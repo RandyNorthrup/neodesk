@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pure monitor work-area snap-zone geometry for floating Hyprland windows.
 //!
 //! Computes exact logical pixel rectangles for Windows 11-style Snap Layouts (Halves, Quarters, 70% Focus Center,

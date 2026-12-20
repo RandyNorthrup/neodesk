@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `neodesk-bar` (run by `neodesk bar`, started by neodesk-bar.service): the bar in a process of its own, as Waybar
 //! was (`neodesk.bar.main` and the Python command's `bar`).
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Built-in Task Manager overlay (`neodesk task-manager`).
 //!
 //! Centered frosted-glass overlay matching Settings, providing live process monitoring, Cairo performance graphs

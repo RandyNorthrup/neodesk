@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Session and power actions shared by the power menu and the bar's Power flyout: Lock, Sleep, Restart, Shut down
 //! and Log out.
 //!

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Cut members and statement blocks out of C# source, verbatim, so Files' own code runs in the conformance harness.
 
 Files' platform-neutral helpers often sit in files that also hold Windows-only code (a ``FilesystemHelpers`` method

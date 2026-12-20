@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Fonts as fcft, fuzzel's font library (3.3), finds, measures and rasterises them (`neodesk.power_menu.font`).
 //!
 //! A font is fontconfig's sorted list for a name: the first entry is the primary face, the rest are fallbacks for

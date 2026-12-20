@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Recolour the default (blue) folder icons of Papirus into the theme's accent.
 //!
 //! Papirus draws its default folders with three blues; the explicit colour variants (`folder-red-…`) and every

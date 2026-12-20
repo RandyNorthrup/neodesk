@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, About page: what this computer is (`neodesk.settings.pages.about`).
 
 use std::path::{Path, PathBuf};

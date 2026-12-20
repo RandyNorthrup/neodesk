@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 /*
  * sppc.dll for running Microsoft Office click-to-run under Wine/Proton.
  *

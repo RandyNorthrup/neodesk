@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What the power menu shows and does, as the owner's `~/.local/bin/power-menu` did with fuzzel 1.15
 //! (`neodesk.power_menu.model`).
 //!

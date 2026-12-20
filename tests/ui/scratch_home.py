@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The UI test scripts write configuration (hyprland.lua, NeoDesk's config, app state) under HOME.
 
 Run by pytest, HOME is a temporary folder. Run any other way it can be the user's own, and on 2026-11-19 a

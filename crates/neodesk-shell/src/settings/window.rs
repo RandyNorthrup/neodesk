@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Settings overlay: a sidebar of pages and the selected page, as a centred glass sheet
 //! (`neodesk.settings.window`).
 

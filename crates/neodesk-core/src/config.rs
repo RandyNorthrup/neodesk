@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NeoDesk's config file: one TOML file with a typed, validated schema and documented defaults.
 //!
 //! Each table is a struct whose keys carry their documentation and valid range in one definition, so the schema,

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Where the bar's items get their state, and how they hear about changes: no polling where there is a signal
 //! (`neodesk.bar.sources`).
 //!

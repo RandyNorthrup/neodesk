@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # NeoDesk OS zero-conflict LAN PXE boot & live install monitoring server.
 #
 # Runs:

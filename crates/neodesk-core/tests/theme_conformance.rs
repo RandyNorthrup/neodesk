@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
 //! The native theme engine renders, adopts, rejects and computes exactly as the Python reference did, case by case
 //! (`tests/conformance/theme_cases.json`, made by `tests/conformance/make_theme_cases.py`).
 

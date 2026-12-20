@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
 //! The native compositor backend reads Hyprland, talks to it and writes NeoDesk's Hyprland settings exactly as the
 //! Python reference did, case by case (`tests/conformance/compositor_cases.json`, made by
 //! `tests/conformance/make_compositor_cases.py`).

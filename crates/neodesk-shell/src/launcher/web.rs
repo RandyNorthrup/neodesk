@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Websites for the launcher: history and bookmarks of Chromium-family browsers, typed addresses, web searches.
 //!
 //! History and favicons are read from the browsers' own SQLite files with `immutable=1`: the browser keeps them

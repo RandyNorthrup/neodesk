@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native Wayland clipboard history watcher, selection persistence, and `0600` SQLite store.
 //!
 //! Uses `ext-data-control-v1` when the compositor advertises it (Hyprland, modern wlroots) and falls back to

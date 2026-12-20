@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The power menu surface: fuzzel's window, as a GTK 4 layer surface of the desktop process
 //! (`neodesk.power_menu.window`).
 //!

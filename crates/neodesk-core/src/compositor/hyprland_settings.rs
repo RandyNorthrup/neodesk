@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Hyprland settings owned by NeoDesk Settings: one generated Lua file loaded last by hyprland.lua.
 //!
 //! The settings themselves are kept as JSON in the state folder (the source of truth); the Lua file is rendered

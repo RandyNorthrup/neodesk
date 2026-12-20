@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Write config files for native tests: only the keys a test sets, as plain TOML.
 
 The native schema fills every other default, so a test states its input here and the

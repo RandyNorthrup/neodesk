@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end tests for ``neodesk-lock`` over real Wayland ``ext-session-lock-v1`` + private ``fprintd``.
 
 Runs the compiled ``neodesk-lock`` binary inside headless Sway (which implements ``ext-session-lock-v1``) with a

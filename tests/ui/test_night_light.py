@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end test for NeoDesk's native Night Light manager (``wlr-gamma-control-unstable-v1``).
 
 Verifies ``neodesk-shell`` loads ``$XDG_CONFIG_HOME/neodesk/night-light.toml``, applies a warm gamma ramp over

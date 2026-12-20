@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-SEC-2 and the protocol contract: framing, validation, 0600 sockets, stale and live socket handling."""
 
 import json

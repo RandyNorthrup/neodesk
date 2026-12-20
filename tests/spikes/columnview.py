@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Spike (File Explorer, Phase 0): a Details-like GtkColumnView with 10 000 and 100 000 items, measured.
 
 Runs ``crates/neodesk-explorer/examples/spike_columnview.rs`` (see there for what it measures) in the headless test

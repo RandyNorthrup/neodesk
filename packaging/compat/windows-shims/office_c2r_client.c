@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 /*
  * Native NeoDesk Click-to-Run update client bridge (OfficeC2RClient.exe) for Microsoft Office / M365.
  *

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The services the key OSD talks to, as mocks: a backlight tree, logind that writes it, an MPRIS player.
 
 Nothing here reaches the computer's own lights, sound or players: the lights are files in a scratch folder (logind's

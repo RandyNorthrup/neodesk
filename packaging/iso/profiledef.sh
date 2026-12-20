@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # NeoDesk OS archiso-92 profile definition (zero GRUB, silent UEFI + Legacy BIOS).
 # shellcheck disable=SC2034
 iso_name="neodesk-os"

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Dock page: pinned apps, the wake key and approach; wake distance, sizes, spacing, speed, monitor
 //! (`neodesk.settings.pages.dock_page`).
 

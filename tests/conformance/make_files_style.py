@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Write File Explorer's Fluent stylesheet tokens from the look spec (THEME-01, Phase 1).
 
 ``crates/neodesk-explorer/src/style/fluent.css`` defines CSS custom properties for Files' dark and light palettes

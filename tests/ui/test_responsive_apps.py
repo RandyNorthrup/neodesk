@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Multi-geometry, multi-orientation, and multi-DPI responsive sizing tests for NeoDesk native apps.
 
 Verifies ``neodesk-calculator``, ``neodesk-notes``, ``neodesk-store``, and ``neodesk-setup`` inside isolated

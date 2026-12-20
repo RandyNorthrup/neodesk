@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The states the power menu is photographed in: fuzzel for the goldens, NeoDesk for the comparison.
 
 Each is a name, the output scale, the text typed after opening and the keys pressed after that.

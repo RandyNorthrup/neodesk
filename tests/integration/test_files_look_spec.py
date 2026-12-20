@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's look spec is what Files' XAML and WinUI's resources say, made the same way every time.
 
 AC-FILES-0-1: the extractor (tests/conformance/make_files_look_spec.py) run at the pinned commits writes exactly the

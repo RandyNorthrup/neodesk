@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The open apps on the dock (owner, 2026-11-29): which tiles the arc shows, in which order, and what a click does.
 //!
 //! The pinned apps always have their tiles. Every other app with a window open has a tile too, for as long as it is

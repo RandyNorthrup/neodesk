@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Test clients for scenarios on the nested Hyprland: a plain window and a panel over it, each a known picture.
 
 ``python -m tests.ui.pictured_windows window CLASS WIDTH HEIGHT SALT``: an undecorated GTK window of WIDTH x HEIGHT

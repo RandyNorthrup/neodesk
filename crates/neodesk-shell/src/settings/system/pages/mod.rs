@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Display, Power, Lock & login, Notifications, Keyboard & touchpad and Date & time pages.
 
 pub mod accessibility;

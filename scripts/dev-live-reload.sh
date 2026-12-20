@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # NeoDesk rapid live-reload helper for development & prototyping without logging out.
 #
 # Usage:

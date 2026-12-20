@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The wallpaper and the switcher's window pictures are kept once, on the GPU, and look exactly as before.
 
 The goldens are the native process's own pictures from when it kept them as memory textures

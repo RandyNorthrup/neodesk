@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Outside-in Wayland UI tests for the native Emoji & Symbol Picker (`neodesk emoji`)."""
 
 import os

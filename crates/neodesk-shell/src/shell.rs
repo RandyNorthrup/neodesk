@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Every resident surface, created once, and the requests that drive them.
 //!
 //! The warm socket answers every request here: `ping`, `stats`, `theme`, `dock`, `launcher`, `all-apps`, `settings`,

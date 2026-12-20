@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Local user accounts backend for `Settings → Users & accounts`.
 
 use std::collections::HashSet;

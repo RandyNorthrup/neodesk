@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Colour math (`#RRGGBB`, `rgb()`, `hsl()`), BGRA pixel sampling, and persistent recent-swatch history.
 
 use std::fs;

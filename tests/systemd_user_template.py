@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A dbusmock template of systemd's user manager as keep awake uses it: transient units that start and stop.
 
 dbusmock's own systemd template leaves a transient unit unknown and inactive, so nothing it starts ever runs. Here

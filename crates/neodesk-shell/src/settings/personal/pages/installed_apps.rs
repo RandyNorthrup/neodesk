@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Apps > Installed apps: search, sort and filter; Uninstall; Modify through a per-user override
 //! (`neodesk.settings.pages.installed_apps`).
 

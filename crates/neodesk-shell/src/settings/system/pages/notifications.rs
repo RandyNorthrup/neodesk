@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Notifications page: do not disturb, position; per-app mute, timeout, history.
 
 use std::rc::Rc;

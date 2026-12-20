@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The desktop background: one background-layer surface per monitor, redrawn when settings or monitors change.
 //!
 //! Choosing what a monitor shows (per-monitor images, the slideshow, a plain colour) is pure ([`background`]); the

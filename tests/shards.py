@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The suite split into CI's parallel test jobs: whole test files, balanced by how long each one takes.
 
 CI runs the suite as ``count`` jobs (``pytest --shard K/N``), each on a runner of its own, and checks the coverage of

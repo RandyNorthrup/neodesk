@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native dock, driven from outside: requests, the pointer and keyboard, the accessibility tree and the screen.
 
 These are the reference's dock scenarios (dock_behaviour, dock_settings, dock_launch) re-expressed outside-in: AC-DOCK-1

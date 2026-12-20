@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Photograph the owner's fuzzel power menu in headless Sway, for tests/golden/power_menu (run by hand).
 
 Runs fuzzel with exactly the flags and lines of ~/.local/bin/power-menu (not the script: nothing is ever executed;

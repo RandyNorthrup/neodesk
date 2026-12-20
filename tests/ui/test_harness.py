@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """M0 certification: a GTK layer-shell surface renders inside the headless compositor (screenshot pixels)."""
 
 import shutil

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Legacy minimize key cleanup: NeoDesk uses multi-monitor workspace swapping and background
 //! workspace parking (`Super + 1..9`) rather than minimizing windows into a hidden limbo, so
 //! any previously generated `SUPER + M` (`@minimise-focused`) binding is stripped on startup.

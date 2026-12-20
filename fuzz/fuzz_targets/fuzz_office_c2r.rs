@@ -1,5 +1,7 @@
-#![no_main]
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![no_main]
 use libfuzzer_sys::fuzz_target;
 use neodesk_compat_core::{clickonce, office_c2r};
 

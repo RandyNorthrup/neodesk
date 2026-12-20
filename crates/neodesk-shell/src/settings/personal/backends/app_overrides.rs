@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Per-user overrides of apps' desktop entries (Settings > Installed apps > Modify) (`neodesk.app_overrides`).
 //!
 //! The app's own entry is never edited: a copy with the changes goes to `~/.local/share/applications/<id>`, which

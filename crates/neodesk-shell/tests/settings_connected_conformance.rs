@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings' connected pages reproduce the Python reference case by case
 //! (`tests/conformance/settings_connected_cases.json`, made by `tests/conformance/make_settings_connected_cases.py`):
 //! what pw-dump output reads as and the commands each sound change runs, the priority rules, typed addresses, names

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Resident Night Light manager hosted inside `neodesk-shell`.
 //!
 //! Watches `$XDG_CONFIG_HOME/neodesk/night-light.toml` via `gio::FileMonitor`, drives Wayland

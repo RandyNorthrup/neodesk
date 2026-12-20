@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's budgets, by its built-in timing (AC-FILES-1-1, AC-FILES-1-2).
 
 Judged only on an idle machine (``tests/idle.py``): on a busy one each test fails with "machine busy", never with a

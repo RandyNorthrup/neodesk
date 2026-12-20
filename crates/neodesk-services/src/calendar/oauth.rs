@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native RFC 7636 / RFC 8252 loopback PKCE OAuth 2.0 flow for Google & Microsoft Calendar/Reminders.
 //!
 //! Binds an ephemeral `127.0.0.1:0` loopback listener, launches the user's default browser to the provider's

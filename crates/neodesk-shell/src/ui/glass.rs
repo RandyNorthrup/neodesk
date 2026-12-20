@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Small glass widgets shared by the dock, All applications and the prompt.
 
 use std::rc::Rc;

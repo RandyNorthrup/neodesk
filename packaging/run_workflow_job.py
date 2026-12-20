@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # ruff: noqa: INP001 - a script run inside the CI container, not a module of a package
 """Run one GitHub Actions job's steps in this container, as the runner would (for packaging/ci-in-container.sh).
 

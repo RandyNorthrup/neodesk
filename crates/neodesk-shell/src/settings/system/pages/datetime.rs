@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Date & time page: time zone, automatic time, 12/24-hour clock; time servers, manual time, formats
 //! (`neodesk.settings.pages.datetime_page`).
 

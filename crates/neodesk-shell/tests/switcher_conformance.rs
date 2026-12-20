@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native window switcher reproduces the Python reference case by case (`tests/conformance/switcher_cases.json`,
 //! made by `tests/conformance/make_switcher_cases.py`): names and labels, filtering, the screen, the views' sizes,
 //! the capture width and the arrows.

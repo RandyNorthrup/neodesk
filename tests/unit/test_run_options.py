@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The gates' own options of the test run (``tests/conftest.py``): ``--forbid-skips`` and ``--shard``."""
 
 import subprocess

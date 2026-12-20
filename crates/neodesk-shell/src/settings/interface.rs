@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The desktop-wide GTK interface settings (org.gnome.desktop.interface and friends) and the installed themes
 //! (`neodesk.settings.backends.interface`).
 

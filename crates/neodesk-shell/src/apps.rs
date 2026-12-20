@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The installed apps, read once for every surface and read again (off the main loop) when GIO says they changed.
 //!
 //! The launcher, All applications, the dock's pins and the window switcher all show the installed apps. Each read

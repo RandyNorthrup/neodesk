@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Running the desktop's command-line tools (wpctl, pactl, systemctl, hyprctl…) for Settings backends
 //! (`neodesk.settings.backends.tools`), and the plain text of a failed GDBus call (`neodesk.dbus_error`).
 

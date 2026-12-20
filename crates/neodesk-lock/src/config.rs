@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Lock screen backdrop and theme resolution built on [`neodesk_core::lock_config::LockConfig`].
 
 use std::path::{Path, PathBuf};

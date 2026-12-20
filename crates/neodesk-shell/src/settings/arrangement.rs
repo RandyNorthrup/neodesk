@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Where a dragged screen lands: touching another screen's edge, never overlapping one
 //! (`neodesk.settings.arrangement`), and how the screens fit the drawing (`arrangement_view.fit`).
 

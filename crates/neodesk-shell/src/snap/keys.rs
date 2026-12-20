@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `Super+Alt+S` opens NeoDesk's visual Window Snap Zones overlay (`neodesk snap toggle`).
 
 use neodesk_core::compositor::hyprland_settings::{Bind, Store};

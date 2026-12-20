@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Measure screenshots on the headless test compositor rendering on the machine's GPU, as the owner's screen is set up.
 
 ``python -m tests.ui.screenshot_measure [--rounds N] [--outputs 1|2] [--hyprland]

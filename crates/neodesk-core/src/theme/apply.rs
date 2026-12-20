@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Apply a theme to every themed surface of the desktop, and restore the user's originals.
 //!
 //! The first time NeoDesk themes a surface it *adopts* the user's file: the original is kept once as

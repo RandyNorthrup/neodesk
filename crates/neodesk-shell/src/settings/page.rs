@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Renders a page's layout as GTK widgets and keeps them in step with the real settings (`neodesk.settings.page`).
 //!
 //! The widgets are the Python page's, built the same way in the same order with the same properties, classes and

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NetworkManager for the bar: the shared cache ([`neodesk_services::nm`], which Settings uses too) and the bar's
 //! reading of it.
 

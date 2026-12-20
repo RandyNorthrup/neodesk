@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Bluetooth through BlueZ's D-Bus API: the adapter, devices, pairing (with a code-confirming agent), battery
 //! (`neodesk.settings.backends.bluetooth`).
 //!

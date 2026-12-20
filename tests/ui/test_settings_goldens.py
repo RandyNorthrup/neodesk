@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Settings in the desktop process looks exactly as the reference did: every page against its golden.
 
 The goldens are the Python warm host's pictures of the same scenes in the same scenery (tests/ui/settings_goldens.py):

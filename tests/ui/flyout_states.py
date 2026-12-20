@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The bar flyouts' looks: fixed states, and the photographing both sides share.
 
 desktop-menus' flyouts (``flyout_reference.py``, for the goldens) and NeoDesk's (``flyout_look.py``, compared with

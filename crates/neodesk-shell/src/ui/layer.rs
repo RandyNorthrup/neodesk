@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Layer surfaces (wlr-layer-shell, through gtk4-layer-shell): the dock, the overlays and the wallpaper are not
 //! windows but layers of the screen.
 //!

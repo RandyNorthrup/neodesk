@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 /*
  * ms365uia.dll: in-process COM server for CLSID_CUIAutomationRegistrar
  * ({6e29fabf-9977-42d1-8d0e-ca7e61ad87e6}), which Wine's uiautomationcore lacks.

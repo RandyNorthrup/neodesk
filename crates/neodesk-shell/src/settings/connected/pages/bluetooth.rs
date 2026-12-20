@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Bluetooth page: on/off, devices (pair, connect, disconnect, forget), battery; visibility, name, trust
 //! (`neodesk.settings.pages.bluetooth`).
 

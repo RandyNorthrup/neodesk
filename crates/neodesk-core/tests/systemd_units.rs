@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
 //! Native Rust port of `tests/unit/test_units.py`: verifies every packaged systemd unit in
 //! `data/systemd/*.service` (required keys, session lifetime, indexer low priority, Game Mode BPF scheduler,
 //! and `systemd-analyze verify`).

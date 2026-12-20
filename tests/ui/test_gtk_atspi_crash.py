@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The GTK accessibility crash the desktop process guards against, in the GTK installed (tests/ui/gtk_atspi_crash.py).
 
 A known GTK bug with an upstream fix: commit 21d3eb76 "a11y: Return error for getChildAtIndex on the root", first

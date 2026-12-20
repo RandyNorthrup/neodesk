@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Where NeoDesk keeps its files, derived only from the XDG Base Directory variables.
 
 The XDG spec says relative values must be ignored, so a relative ``XDG_*_HOME`` falls back to the spec default

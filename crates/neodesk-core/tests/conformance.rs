@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
 //! The native config reads, rejects and writes exactly as the cases say (`tests/conformance/config_cases.json`).
 //! The cases were generated from the Python reference until it was removed (2026-12-11); since then they are
 //! reviewed by hand, and keys added after it (`[compositor]`) have hand-written cases derived from the schema.

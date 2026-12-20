@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The machine's files a program under test reads, replaced by the scenario's own: what it sees is the same everywhere.
 
 A program reads some of what it shows from fixed places of the machine: its batteries and backlights in sysfs, logind's

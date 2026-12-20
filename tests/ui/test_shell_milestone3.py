@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Milestone 3 shell UI tests: Visual Window Snap Zones and Richer Launcher (Converter + Quick Actions)."""
 
 from pathlib import Path

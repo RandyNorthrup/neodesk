@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What the window switcher shows and how it is laid out, without GTK (`neodesk.switcher.model`, recreated from
 //! desktop-menus).
 //!

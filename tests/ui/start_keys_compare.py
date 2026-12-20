@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Compare two builds' keys right after start, and the CPU each thread of the process took meanwhile.
 
 ``python -m tests.ui.start_keys_compare OUT.json ROUNDS NAME=BINARY NAME=BINARY`` starts each build (release

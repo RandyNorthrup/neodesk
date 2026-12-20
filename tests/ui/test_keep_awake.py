@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Keep awake is one state: the bar's power flyout and Settings' Power page show and change the same one.
 
 Found on the owner's machine (2026-11-23): the bar's switch had kept the computer awake for 14 days while Settings'

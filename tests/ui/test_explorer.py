@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer, driven from outside as a user and the desktop drive it (AC-FILES-1-3, 4, 5, 7, 9, 10, 11).
 
 Each scenario starts ``neodesk-explorer`` in the headless test compositor with a private home holding a fixture tree,

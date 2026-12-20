@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The native Settings system pages reproduce the Python reference case by case
 //! (`tests/conformance/settings_system_cases.json`, made by `tests/conformance/make_settings_system_cases.py`):
 //! monitor fields and changes (with the generated Lua), night light and hypridle files and commands, systemd-style

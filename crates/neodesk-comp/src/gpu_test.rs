@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Test-only: a real GLES renderer on the machine's first usable EGL device (a GPU render node or Mesa's software
 //! rasteriser), never a display or the owner's session. The compositor's shaders and offscreen passes are checked
 //! against it pixel by pixel.

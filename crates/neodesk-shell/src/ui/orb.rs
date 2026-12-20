@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Arc Burst orb.
 //!
 //! A dark disc with a feathered edge, a slowly turning glow, and Siri-style waveform lobes in the theme's orb colours

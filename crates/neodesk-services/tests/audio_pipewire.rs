@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::expect_used)]
 //! Native Rust port of the PipeWire audio test surface from `tests/integration/test_bar_audio.py`:
 //! verifies WirePlumber `VolumeState` / `Level` / `Device` selection, description, rounding, and
 //! live PipeWire integration probe when the host session audio graph is running.

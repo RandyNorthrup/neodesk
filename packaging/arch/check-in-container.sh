@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Build the package from the current commit in a clean Arch container, install it, run namcap and smoke-test it.
 set -euo pipefail
 

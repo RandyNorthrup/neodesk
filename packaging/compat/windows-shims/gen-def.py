@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Generate a forwarder-only ole32.def from a Wine builtin ole32.dll (pure stdlib, zero deps)."""
 
 import pathlib

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native Wayland virtual keyboard emitter (`zwp_virtual_keyboard_v1`) supporting both
 //! zero-latency US hardware scancodes and direct Unicode emoji/symbol injection (without touching the clipboard).
 

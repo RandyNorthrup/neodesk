@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Resizable, theme-matched frosted-glass On-Screen Keyboard (`neodesk keyboard`, `Super+Ctrl+K`)
 //! with a 3D [`FlipCard`] back face revealing the Emoji & Symbol keyboard.
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The offset from UTC at an instant, as glibc's `localtime` gives it (`tm_gmtoff`), which Python's `time` and
 //! `datetime` read: the zone's `TZif` file (its transitions, then the yearly rule in its footer) or a POSIX `TZ`
 //! string, found from `TZ` as glibc finds it.

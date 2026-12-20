@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end UI tests for the native Rust Image Viewer (``neodesk-view``).
 
 Starts the real ``neodesk-view`` binary on headless Sway inside the private test session, verifies natural folder

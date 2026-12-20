@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Appearance page: theme, icons, text, animations; glass, cursor and which programs are themed
 //! (`neodesk.settings.pages.appearance`).
 

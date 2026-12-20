@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failure to read the cases is a failed test
 //! The native index lowercases, scores, resolves folders and measures depth exactly as the Python reference did,
 //! case by case (`tests/conformance/index_cases.json`, made by `tests/conformance/make_index_cases.py`).
 

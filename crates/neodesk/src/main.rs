@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The `neodesk` command.
 //!
 //! Every NeoDesk key runs it, so it starts in about a millisecond and sends the key's request straight to the

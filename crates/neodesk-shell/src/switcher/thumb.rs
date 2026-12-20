@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! A picture that asks for exactly the size it is given (the switcher's `ThumbPicture`).
 //!
 //! A plain picture asks for its image's own size, so a full-resolution capture made its thumbnail (and the list)

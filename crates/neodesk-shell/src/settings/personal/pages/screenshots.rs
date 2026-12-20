@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Screenshots page: screen recording sound and capture shortcuts (`[screenshots]`).
 
 use std::rc::Rc;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Visual frosted-glass **Window Snap Zones** overlay (`neodesk snap`, `Super+Alt+S`).
 //!
 //! Displays a sleek Windows 11-inspired Snap Layout picker over the active monitor with a live screen-space

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The screenshot toolbar, laid out as macOS's (Shift+Command+5): close; capture the entire screen, a window, a
 //! portion or a freehand outline; record the entire screen, a window or a portion; Options (the sound a recording
 //! takes, and whether a whole-screen capture takes every screen); and the Capture (or Record) button. A frosted

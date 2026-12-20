@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The shared services reproduce the Python reference case by case (`tests/conformance/services_cases.json`, made
 //! by `tests/conformance/make_services_cases.py`): which media player the keys control, what its card shows, what a
 //! key sends; a backlight's steps, its level and what logind is asked.

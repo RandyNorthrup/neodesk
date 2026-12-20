@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The upstream sources File Explorer is ported from, fetched read-only at their pinned revisions into a cache.
 
 File Explorer (``crates/neodesk-explorer*``) translates files-community/Files at one pinned commit, and the

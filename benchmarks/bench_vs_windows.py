@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Reproducible NeoDesk OS machine-code & Win32 translation-layer benchmark suite.
 
 Compiles ``benchmarks/win32_bench.c`` into a real x86-64 Windows PE32+ executable,

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's windows as Files has them: a session that survives a crash (round 5A).
 
 WIN-08 (`LastSessionTabList`, `LastCrashedTabList`).

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The building blocks of every Settings page: declarative controls bound to a backend (`neodesk.settings.controls`).
 //!
 //! A control says what it shows and how it reads and writes its value; the page renders it (switch, menu, slider,

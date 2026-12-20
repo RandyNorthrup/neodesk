@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The centered frosted-glass Task Manager overlay (`neodesk task-manager`).
 //!
 //! Built on [`Overlay`] with the same dark frosted-glass sheet language as Settings (`neodesk-glass neodesk-sheet`),

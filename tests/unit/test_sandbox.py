@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The private test session (tests/sandbox.py): tests cannot reach the owner's session, and nothing outlives them."""
 
 import os

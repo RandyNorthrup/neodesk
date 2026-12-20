@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer on Hyprland itself, nested in the test's Sway (never the owner's): minimise and Mica.
 
 Minimise goes through the shared helper (WIN-02, Q17); Mica is drawn from the wallpaper at the window's place

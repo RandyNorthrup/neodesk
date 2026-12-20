@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Shared fixtures, and the private session every test runs in (``tests/sandbox.py``).
 
 The session is entered here, when pytest loads this file and before any test module is imported, so no test, fixture

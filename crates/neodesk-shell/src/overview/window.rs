@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Full-screen frosted-glass Workspace Overview overlay (`neodesk overview`).
 
 use std::cell::{Cell, RefCell};

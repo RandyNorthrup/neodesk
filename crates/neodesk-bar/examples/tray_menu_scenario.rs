@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The tray menu's scenario for the native bar, for the UI tests only (never installed): the steps of
 //! `tests/ui/tray_menu_behaviour.py`, against the native menu, printing the same lines.
 //!

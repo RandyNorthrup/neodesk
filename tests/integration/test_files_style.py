@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's Fluent stylesheet is what the look spec says, made the same way every time (THEME-01).
 
 tests/conformance/make_files_style.py run on the committed ``files_look_spec.json`` writes exactly the committed

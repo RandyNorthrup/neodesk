@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Network sync engine for Apple iCloud `CalDAV`, Google Calendar/Tasks, and Microsoft Graph using `libsoup3`.
 //!
 //! All network endpoints must use HTTPS (except `http://127.0.0.1:` / `http://[::1]:` for local mock testing).

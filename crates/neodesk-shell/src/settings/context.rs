@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What Settings pages share: where files are, config access, and hooks to tell running surfaces about changes
 //! (`neodesk.settings.context`).
 //!

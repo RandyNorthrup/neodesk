@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! kitty colours from theme tokens, written to an include file appended to the user's kitty.conf.
 //!
 //! Only the UI colours change with the theme; the user's sixteen ANSI colours stay as they are.

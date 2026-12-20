@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The sound flyout of the volume item (`neodesk.bar.flyouts.sound`).
 //!
 //! ```text

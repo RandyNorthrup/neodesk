@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! gtk4-layer-shell for the bar's windows (`neodesk.ui.layer_shell`): layers, anchors, keyboard modes.
 
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};

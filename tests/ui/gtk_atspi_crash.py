@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Minimal reproducer of a GTK 4.24.1 crash in its AT-SPI root (gtk/a11y/gtkatspiroot.c, GetChildAtIndex).
 
 Fixed in GTK after 4.24.1 by commit 21d3eb76 "a11y: Return error for getChildAtIndex on the root" (on main and the

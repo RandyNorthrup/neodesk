@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The allocator, set for a resident process whose work comes in bursts: memory freed after a burst goes back to
 //! the system.
 //!

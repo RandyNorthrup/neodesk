@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::print_stdout)] // test helpers; the child reports on stdout
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::print_stdout)] // test helpers; the child reports on stdout
 //! AC-LAUNCH-4 for the native launcher: things open in their own systemd scope with the desktop's defaults, no
 //! process is left a zombie, and revealing a file asks the file manager over D-Bus or opens its folder. Mirrors
 //! `tests/unit/test_launching.py`; `systemd-run` is a recording fake on `PATH` and the file manager lives on a

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What crosses between Settings' thread (pages, controls, backends) and GTK's thread (the window and its widgets).
 //!
 //! The Python page called its controls' functions from GTK's main loop; a backend that waited (a D-Bus service, a

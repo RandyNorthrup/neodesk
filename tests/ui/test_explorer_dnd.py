@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's drag and drop as Files has it (OPS-16, SB-04).
 
 Files' rules (`BaseLayoutPage.Item_DragOver`, `BaseLayoutViewModel.DragOverAsync`, `SidebarViewModel`): the same

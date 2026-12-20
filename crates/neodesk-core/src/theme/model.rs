@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Theme tokens and the colour arithmetic every renderer shares.
 //!
 //! A theme is a small TOML file (the built-in ones are `src/theme/builtin/*.toml` in this crate, read at build time) with

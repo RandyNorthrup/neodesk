@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Write File Explorer's conformance cases by running Files' own C# helpers under .NET.
 
 File Explorer translates files-community/Files (docs/native/files-port.md); its platform-neutral helpers are the

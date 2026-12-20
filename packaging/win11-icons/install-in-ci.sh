@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Build and install the Windows 11 icon theme File Explorer draws files with (this folder's PKGBUILD, not in Arch's
 # repositories), as the owner installs it, in CI's container (run as root; makepkg itself refuses root, so an
 # unprivileged "builder" builds it).

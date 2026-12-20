@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Outside-in UI tests for the native bar's 30 px Slide-Out App Menu Bar Tray.
 
 Verifies the full product contract in a real headless Sway session:

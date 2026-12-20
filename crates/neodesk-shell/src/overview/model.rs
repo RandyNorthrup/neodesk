@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pure workspace grouping, natural workspace sorting, window filtering, and next-empty slot logic.
 
 use std::cmp::Ordering;

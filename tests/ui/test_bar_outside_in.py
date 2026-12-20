@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The bar's behaviour scenarios driven from outside, against the Python bar and the native bar alike.
 
 The scenarios of bar_behaviour.py, bars_behaviour.py, tray_menu_behaviour.py, the flyout scripts, battery_follow.py

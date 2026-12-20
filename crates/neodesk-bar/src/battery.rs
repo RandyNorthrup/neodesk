@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The battery as Waybar's battery module reads it (`neodesk.bar.sources`, after Waybar's src/modules/battery.cpp at
 //! tag 0.16.0): the capacity, the state and the time estimate.
 //!

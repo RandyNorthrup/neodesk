@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Session services for networking and Bluetooth: live refresh of Settings and login pages (`neodesk.connectivity`).
 //!
 //! NetworkManager and BlueZ change many properties at once; Settings is refreshed once, 300 ms after the first

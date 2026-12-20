@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The windows on screen at the moment of the key, their frames and which one has the focus, and where the pointer
 //! is: asked of Hyprland's request socket (as `hyprctl` asks), on a worker, as the screen is copied.
 

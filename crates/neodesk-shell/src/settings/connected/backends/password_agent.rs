@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! NetworkManager secret agent: asks for Wi-Fi and VPN passwords in NeoDesk's prompt
 //! (`neodesk.settings.backends.password_agent`).
 //!

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The dock's orb draws no frame while it cannot be seen, and moves on at once when it can again.
 
 Owner, 2026-11-24: "stop when not seen": its screen off (DPMS), the session locked, a fullscreen window over the

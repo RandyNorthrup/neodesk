@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Arc Burst dock and the All applications sheet, one surface.
 
 pub mod keys;

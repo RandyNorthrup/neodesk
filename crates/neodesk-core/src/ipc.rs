@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The request/reply protocol between NeoDesk commands and its resident processes.
 //!
 //! A message is a 4-byte big-endian length followed by that many bytes of UTF-8 JSON. Requests are

@@ -63,15 +63,18 @@ prepare() {
 build() {
 	cd "$pkgname-$pkgver" || exit 1
 	local target_dir="${NEODESK_CARGO_TARGET_DIR:-target}"
+	local repro_flags="--remap-path-prefix=$PWD=/usr/src/neodesk --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/usr/src/cargo"
+	export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$repro_flags"
 	if [ "${CARCH:-$(uname -m)}" = "x86_64" ] && [ "${NEODESK_PORTABLE_X86_64:-0}" != "1" ]; then
 		export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-cpu=x86-64-v3"
 	fi
-	CARGO_TARGET_DIR="$target_dir" cargo build --frozen --release --workspace
+	CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$target_dir" cargo build --frozen --release --workspace
 	if [ "$target_dir" != "target" ]; then
 		ln -sfn "$target_dir" target
 	fi
 	# Static native Android 13 HIDL Bluetooth 1.1 HAL for Waydroid BLE passthrough (H139).
 	gcc -std=c11 -O2 -s -Wall -Wextra -Werror -static -pthread \
+		-ffile-prefix-map="$PWD"=/usr/src/neodesk -Wl,--build-id=none \
 		packaging/compat/android-bt-hal/neodesk_bt_hal.c \
 		-o target/android.hardware.bluetooth@1.1-service.neodesk
 }

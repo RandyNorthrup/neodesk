@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The thumbnail that floats in the bottom-right corner after a capture, as macOS's does: a click opens the file, a
 //! drag drops it into an app (a file URI), a swipe to the right discards it (the file is deleted). It goes by
 //! itself after a few seconds (not while the pointer is on it) and never takes the keyboard, so the next capture is

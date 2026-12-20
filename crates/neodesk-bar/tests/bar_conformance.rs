@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used, clippy::cast_possible_truncation)] // test helpers: unreadable cases fail
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used, clippy::cast_possible_truncation)] // test helpers: unreadable cases fail
 //! The bar's conformance cases (`tests/conformance/bar_cases.json`, written from the Python bar by
 //! `tests/conformance/make_bar_cases.py`): the native bar must give the same for every one.
 

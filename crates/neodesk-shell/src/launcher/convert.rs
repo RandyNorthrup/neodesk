@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Instant unit, temperature, and data conversions right in the launcher search bar.
 //!
 //! Examples: `72 f to c`, `100c in f`, `5 km to mi`, `100 lbs to kg`, `2.5 gb to mb`, `1024 mib to gib`,

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's words are Files' words (crates/neodesk-explorer/src/strings.rs against Resources.resw).
 
 Every string File Explorer shows names the resource of Files' English string table it comes from (``// resw: Key``);

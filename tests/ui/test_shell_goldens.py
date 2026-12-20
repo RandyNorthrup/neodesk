@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native desktop process looks exactly as the reference did: every scene against its golden.
 
 The goldens are the Python warm host's pictures of the same scenes (tests/ui/shell_goldens.py). A pixel may differ by

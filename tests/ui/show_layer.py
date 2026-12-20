@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Helper run in its own process: shows a full-screen red layer surface and reports when it is mapped."""
 
 import sys

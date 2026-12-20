@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Every monitor's bar, fed from one set of sources (`neodesk.bar.bars`).
 
 use std::cell::RefCell;

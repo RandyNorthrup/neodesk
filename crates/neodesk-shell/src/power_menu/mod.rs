@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The power menu: the owner's fuzzel power menu, recreated inside NeoDesk (`neodesk.power_menu`).
 //!
 //!   model    what it shows and does: the script's lines, fuzzel's search and key bindings

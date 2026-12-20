@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Pure, defensive parsers for Apple iCloud `CalDAV` (iCalendar RFC 5545), Google Calendar/Tasks JSON,
 //! and Microsoft Graph Calendar/To Do JSON.
 

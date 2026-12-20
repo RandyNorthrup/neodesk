@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """``neodesk explorer`` and ``neodesk migrate --explorer``, run as the real commands on a temporary home.
 
 The native command sends File Explorer's resident process its ``open`` request, or runs ``neodesk-explorer`` in its

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native frosted-glass Clipboard History overlay (`neodesk clipboard`).
 
 use std::cell::{Cell, RefCell};

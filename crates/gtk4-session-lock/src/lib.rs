@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Safe Rust bindings for `gtk4-session-lock.h` (provided by `libgtk4-layer-shell.so`).
 //!
 //! Wraps the 6 C functions of `GtkSessionLockInstance` over Wayland's `ext-session-lock-v1` protocol using

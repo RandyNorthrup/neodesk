@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings: the desktop's settings app, an overlay of the desktop process (`neodesk.settings`).
 //!
 //! Two halves, one on each side of a thread boundary:

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings → Accessibility: text scaling, high contrast, cursor size, reduced motion, screen reader, and keyboard.
 
 use std::rc::Rc;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native desktop notification service (`org.freedesktop.Notifications` v1.2 + `org.neodesk.Notifications`).
 //!
 //! Pure protocol parsing, policy (timeouts, Do Not Disturb, per-app mute, urgency, replacement, history ring) and

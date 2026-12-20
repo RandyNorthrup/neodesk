@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """NeoDesk OS-wide performance benchmark suite.
 
 Measures cold-start CLI latency, pure-Rust Wayland compositor (`neodesk-comp`) startup, IPC

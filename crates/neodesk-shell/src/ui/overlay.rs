@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! A centred glass sheet over the whole screen (the launcher; the prompt is built the same way).
 //!
 //! The surface is a full-screen overlay layer with exclusive keyboard focus: it sees every click, so a click outside

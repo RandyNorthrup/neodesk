@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Measure Settings in the desktop process against the Python warm host, on the headless test compositor.
 
 ``python -m tests.ui.settings_measure [--rounds N] [--build debug|release]`` runs the same scenario against both,

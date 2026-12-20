@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A headless Sway compositor for UI and integration tests.
 
 Sway implements wlr-layer-shell like Hyprland, and runs without a GPU or input devices

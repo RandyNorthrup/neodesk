@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Glass over a light, detailed wallpaper, on the owner's compositor: frosted, and nothing outside the panels.
 
 The owner's report (2026-11-23): "I can see stuff I should not when there is a white/light backdrop". Their decision:

@@ -45,11 +45,20 @@ gh attestation verify neodesk-<version>-1-x86_64.pkg.tar.zst --repo RandyNorthru
 
 ## Security Architecture & Scope Notes
 
+### What Users Can Expect
+
 - **Memory Safety (`unsafe_code = "deny"`):** All 25 application & core Rust crates deny `unsafe` at compile time (`Cargo.toml`); minimal FFI boundary crates (`neodesk-pam`, `wp-sys`, `wp`, `gtk4-session-lock`) isolate C ABI bindings and are audited separately.
 - **Strict Privilege Separation:** NeoDesk runs entirely as the unprivileged user. The sole privileged binary, `neodesk-helper`, executes via Polkit with strictly validated subcommands and zero shell interpolation.
 - **Socket & Secret Hygiene:** Runtime IPC sockets live in `$XDG_RUNTIME_DIR` with `0600` permissions. Sensitive ledgers/configs use `0600` permissions; Wi-Fi, VPN, SMB, and calendar credentials are stored in the system login keyring via `libsecret` (never plaintext files).
 - **Sandboxed Untrusted Parsing:** File Explorer thumbnailers execute inside `bubblewrap` + `libseccomp` (`bwrap --unshare-all --clearenv`); archives enforce strict zip-slip/path-traversal containment; Windows/ROM/APK/package-manager parsers run in pure safe Rust with continuous mutation fuzzing.
 - **Cryptography & Post-Quantum Agility:** NeoDesk implements zero custom cryptographic primitives and vendors no private TLS stack. All HTTPS traffic delegates to system `libsoup3` / `glib-networking` / `gnutls` / `OpenSSL` (TLS 1.3 + NSA CNSA 2.0 / NIST FIPS 203 ML-KEM hybrid key exchange); local login/lock PINs use OS CSPRNG `/dev/urandom` salts with PBKDF2-SHA256 and constant-time comparison.
-- **Network Transparency:** Optional web search suggestions in Spotlight query the configured suggestion provider only when explicitly enabled. Captive portal sign-in opens `http://neverssl.com/` only when NetworkManager reports a captive portal.
+- **Network Transparency & Privacy:** Zero telemetry or hidden background phone-home. Optional web search suggestions in Spotlight query the configured suggestion provider only when explicitly enabled. Captive portal sign-in opens `http://neverssl.com/` only when NetworkManager reports a captive portal.
+
+### What Users Cannot Expect (Out of Scope / Residual Risk)
+
+- **Untrusted Native or Windows Executables:** When a user intentionally runs an untrusted third-party Linux binary or Windows `.exe`/`.msi` installer, that application executes in user space with the user's normal file-access privileges (required for real file/hardware compatibility) unless explicitly launched inside an external sandbox or container.
+- **Unprotected Physical or Firmware Access:** NeoDesk's lock screen (`neodesk-lock`) and PAM PIN protect an active session, but cannot prevent offline disk extraction or evil-maid tampering unless the user enables hardware Secure Boot and LUKS full-disk encryption during installation.
+- **Upstream Kernel, Driver & Proprietary App Vulnerabilities:** NeoDesk ships timely OS updates via `[neodesk]` and Arch repositories, but cannot guarantee immunity against undisclosed zero-day flaws in the Linux kernel, GPU drivers, Wayland/GTK dependencies, Wine/Proton, or closed-source third-party apps.
+- **Compromised Root Account:** Any process that already holds `root` or `CAP_SYS_ADMIN` privileges on the host can bypass user-space desktop controls.
 
 See [`docs/security/assurance-case.md`](docs/security/assurance-case.md) for the complete formal security assurance case and threat model.

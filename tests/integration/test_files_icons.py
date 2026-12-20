@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's icons are Files' ThemedIcons and Fluent's caption glyphs as converted, the same way every time.
 
 tests/conformance/make_files_icons.py run at the pinned commits writes exactly the committed icons and index, and a

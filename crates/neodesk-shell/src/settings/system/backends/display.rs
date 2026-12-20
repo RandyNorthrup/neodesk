@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Displays: monitor layout through the compositor (with automatic revert), brightness, and native Night Light
 //! (`neodesk.settings.backends.display`).
 //!

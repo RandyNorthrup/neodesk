@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Appearance, Dock, Bar, Installed apps, Default apps, Wallpaper, Screenshots, Search & privacy and About pages.
 
 pub mod about;

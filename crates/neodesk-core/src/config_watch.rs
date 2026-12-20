@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Following the config file: a running process applies hand edits (and other processes' saves) at once
 //! (`neodesk.config_watch`).
 //!

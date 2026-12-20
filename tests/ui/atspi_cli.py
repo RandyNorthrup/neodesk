@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Read and act on a running program's accessibility tree, from outside it (one command per run).
 
 Usage (inside the session's environment, with its accessibility bus running):

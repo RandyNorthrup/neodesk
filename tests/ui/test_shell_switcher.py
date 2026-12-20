@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native window switcher, driven from outside: windows, thumbnails, keys, views, choosing, closing, previews.
 
 The desktop process (neodesk-shell) runs in the headless compositor with a stand-in for Hyprland's request socket

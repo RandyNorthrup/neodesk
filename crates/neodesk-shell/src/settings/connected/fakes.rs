@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! In-memory backends for the connected pages' tests (`tests/settings_fakes.py`: `FakeNetwork`, `FakeBluetooth`,
 //! `Recorder`); the real backends are tested against private buses.
 

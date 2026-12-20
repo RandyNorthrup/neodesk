@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The glass audit's eyes (`tests/ui/glass.py`, `tests/ui/test_glass.py`): what six screenshots say about the panels
 //! on screen. For the UI tests only; nothing of it is packaged.
 //!

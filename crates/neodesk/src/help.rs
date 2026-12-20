@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native CLI `--help` text for `neodesk` and every subcommand (Phase 6B: zero Python dependency).
 
 /// Full top-level help printed by `neodesk --help` / `neodesk -h`.

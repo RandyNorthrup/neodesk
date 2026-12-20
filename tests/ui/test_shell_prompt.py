@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native agent prompt (prompt_behaviour, prompt_show and test_prompt re-expressed outside-in).
 
 AC-NETWORK-1 (the password prompt): it asks one thing at a time, answers once, is fully named, and looks as the

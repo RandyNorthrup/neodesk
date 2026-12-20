@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings' own thread: the pages, their controls and their backends (`neodesk.settings.page`'s reading and writing).
 //!
 //! The thread runs a GLib main loop of its own, so backends follow their services (D-Bus signals, NetworkManager's

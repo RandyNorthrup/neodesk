@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The key OSD: the top-row keys make their change and show a rose gold card at the top right (`neodesk.osd`).
 //!
 //! Recreated from desktop-osd: the same actions, card, place, timing and arithmetic. The card lives in the desktop

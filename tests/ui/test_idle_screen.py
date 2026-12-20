@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The DPMS dispatchers used by NeoDesk's native idle manager set the screen's state on Hyprland, whatever it was.
 
 Run on the real Hyprland nested in the headless Sway: Hyprland's ``dpms`` dispatcher toggles for any argument but a

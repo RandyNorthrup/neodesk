@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """End-to-end UI tests for the native Rust Camera & Photo Booth app (``neodesk-camera``).
 
 Exercises live studio preview (``--demo``), Photo Booth filters, Mirror toggle, selfie PNG capture to

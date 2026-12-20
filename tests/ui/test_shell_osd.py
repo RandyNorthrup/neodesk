@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The native key OSD, driven from outside: the keys' changes, the card on screen, and its pictures.
 
 The desktop process (neodesk-shell) runs in the headless compositor with mocked services on private buses (logind

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Package and install the NeoDesk Windows Download Compatibility browser extension.
 
 Creates a valid CRX3 package signed with an ephemeral RSA-2048 key, derives its

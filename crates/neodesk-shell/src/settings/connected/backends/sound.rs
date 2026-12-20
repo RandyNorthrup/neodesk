@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Sound through PipeWire: devices, volumes, mute, balance, profiles, per-app volume, priority and an input meter
 //! (`neodesk.settings.backends.sound`).
 //!

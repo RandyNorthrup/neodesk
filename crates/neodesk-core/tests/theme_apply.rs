@@ -1,5 +1,7 @@
-#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failed setup is a failed test
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
 
+#![allow(clippy::panic, clippy::unwrap_used)] // test helpers: a failed setup is a failed test
 //! AC-THEME-1/2/3 for the native theme engine: apply themes every surface and reloads it quickly; restore brings
 //! back exact originals; a failure stays with its surface. Mirrors `tests/integration/test_theme_apply.py`, in
 //! temporary homes, with every command recorded instead of run.

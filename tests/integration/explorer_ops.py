@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Drive File Explorer's operations engine from outside (``crates/neodesk-explorer-core/examples/ops.rs``).
 
 The driver runs one operation and writes JSON lines: ``plan``, ``progress``, ``outcome`` (and ``undo``). The failure

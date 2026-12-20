@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The theme engine: the five themes' tokens and colour maths ([`model`]), turning a user's colour literals into
 //! references ([`literals`]), the renderers ([`render`], [`templates`]) and applying a theme to the desktop with
 //! one-time backups and byte-identical restore ([`apply`]).

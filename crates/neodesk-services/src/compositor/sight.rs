@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Whether anything on an output can be seen: the output's power (DPMS, idle blanking), the session lock, and a
 //! fullscreen window covering the output's panels. Followed from the compositor's own events, never asked again
 //! and again, so following costs nothing while nothing changes.

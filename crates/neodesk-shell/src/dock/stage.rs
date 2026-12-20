@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The dock surface's container: it holds the orb, the tiles and the All applications sheet, and places each.
 //!
 //! Tiles and the orb are placed as `Gtk.Fixed` placed them in the reference (at their minimum size, through a

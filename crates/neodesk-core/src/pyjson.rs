@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! JSON written the way Python's `json.dumps` writes it.
 //!
 //! NeoDesk's state files (theme adoption, Hyprland settings) are shared by the Python and the native processes

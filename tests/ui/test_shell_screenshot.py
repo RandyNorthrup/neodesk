@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AC-ENV-SCREENSHOT: screenshots and screen recording, driven from outside (docs/native/screenshots.md).
 
 The desktop process runs in the headless compositor with a wallpaper whose every pixel differs from its neighbours,

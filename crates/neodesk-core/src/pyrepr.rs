@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Values written the way Python's `repr` writes them.
 //!
 //! NeoDesk's messages about the config file quote the offending value as Python showed it (`'x'`, `True`, `1.0`,

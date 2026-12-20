@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Date and time: time zone, automatic and manual time, time servers, clock style, date format
 //! (`neodesk.settings.backends.datetime_backend`).
 //!

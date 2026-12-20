@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The bar driven from outside, as a person and its services drive it.
 
 The same scenario runs against the Python bar (``python -m neodesk.cli bar``) and the native bar (``neodesk-bar``).

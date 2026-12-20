@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Randy Northrup
 # SPDX-License-Identifier: MIT
 # NeoDesk OS native Windows-style drive-letter support for Bash and Zsh terminals.
 # Installed to /etc/profile.d/neodesk-drives.sh and sourced automatically by NeoDesk Terminal.

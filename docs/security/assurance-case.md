@@ -83,3 +83,18 @@ flowchart LR
 | **Continuous Fuzzing** | `crates/neodesk-compat-core/tests/fuzz_parsers.rs` + `fuzz/` libFuzzer + `.github/workflows/fuzz.yml` | Every push, PR & weekly |
 | **Fault-Injection Red Drills** | `tests/red/drills.py` (361 mutation/defect verification drills) | Every push & PR |
 | **Packaging Verification** | `packaging/arch/check-in-container.sh` + `namcap` clean-container build & install | Every push & PR |
+
+---
+
+## 4. 2026 Security Review Record
+
+- **Review Date:** December 2026 (completed prior to `v0.2.0` and re-verified on `main`).
+- **Reviewer(s):** Lead Maintainer (`@RandyNorthrup`) with automated SAST/DAST/supply-chain verification (`CodeQL` security-extended, `semgrep`, `zizmor`, `cargo-deny`, `osv-scanner`, `pip-audit`, `gitleaks`, `ASan`/`UBSan`, and `libFuzzer`).
+- **Scope:** All 7 trust boundaries documented in Section 2 — (1) `bwrap+seccomp` thumbnailer sandboxing, (2) pure-Rust PE/MSI/LNK/ROM/APK/ClickOnce/Office C2R/winget/Chocolatey parsers, (3) archive zip-slip extraction containment, (4) `neodesk-helper` Polkit privilege separation and command-injection allowlists, (5) `neodesk-pam` PBKDF2-SHA256 / `libsecret` / `systemd-creds` authentication and `0600` socket/ledger permissions, (6) Wayland compositor & hardware bridges, and (7) Cloudflare Worker update CDN and GitHub Actions release supply chain.
+- **Key Findings Remediated During Review:**
+  - Enforced `[workspace.lints.rust] unsafe_code = "deny"` across all 25 core/application crates and isolated C FFI bindings into 4 audited boundary crates.
+  - Added path-traversal sanitization (`sanitize_relative_path`, `sanitize_c2r_db_path`, `sanitize_app_id`, `sanitize_shim_name`) and bounded `32 MiB` parser reads in `neodesk-compat-core`, backed by 6 `libFuzzer` targets and continuous mutation fuzzing.
+  - Hardened `packaging/repo/cloudflare-worker/` against path traversal with 9 dedicated security unit tests.
+  - Eliminated all `zizmor` workflow-injection / excessive-permission findings, pinned every GitHub Action to 40-char commit SHAs, added keyless Sigstore `cosign` + SLSA v1.0 provenance + CycloneDX 1.6 SBOM generation, and brought CodeQL (`actions`, `python`, `rust`, `c-cpp`, `javascript-typescript`, `security-extended`) to `0` open alerts.
+  - Added automated `ASan` + `UBSan` + `-D_FORTIFY_SOURCE=2 -fstack-protector-strong` sanitizer testing (`just sanitizers`) and `361` fault-injection red drills (`tests/red/drills.py`).
+- **Outcome:** All security requirements (C1–C6) verified with `0` open Critical/High/Medium findings; next formal review scheduled for `v0.3.0` (or immediately upon any trust-boundary architectural change).

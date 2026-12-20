@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer makes the thumbnails the shared cache does not have, sandboxed, as GNOME makes them (VIEW-12).
 
 Files shows a thumbnail wherever its icons are 48 pixels or more (``ShellViewModel.LoadThumbnailAsync``): every Grid

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! `Super+Shift+V` opens NeoDesk's native Clipboard History overlay (`neodesk clipboard`).
 //!
 //! Bound alongside NeoDesk's own keys ([`crate::dock::keys`], [`crate::screenshot::keys`]) in the generated Hyprland

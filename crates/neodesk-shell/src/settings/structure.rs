@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Every Settings page's structure (sections, labels, descriptions, ranges, options) as the reviewed golden files
 //! write it: each page's test renders the native page with the same fakes and compares it with
 //! `tests/golden/settings/<page>.txt`.

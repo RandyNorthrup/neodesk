@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """The flyout scenarios driven from outside, against the Python bar and the native bar alike.
 
 bluetooth_behaviour.py, network_behaviour.py, clock_behaviour.py, battery_follow.py and flyouts_in_process.py

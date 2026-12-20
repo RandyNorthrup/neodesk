@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! What the pointer and keys do over the frozen screen, in each mode: plain state, in the layout's logical pixels,
 //! with every point on a device pixel's edge of the output it is on (so what is drawn is what is saved, at any
 //! scale and across outputs).

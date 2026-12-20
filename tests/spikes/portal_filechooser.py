@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """Spike (File Explorer, Phase 0): which toolkits' Open/Save dialogs reach a FileChooser portal back end.
 
 File Explorer is to be the system's file dialog, as Explorer is on Windows, by implementing the portal back end

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The UI kit every surface is built from: the stylesheet, accessible names, layer surfaces, the glass widgets,
 //! the full-screen overlay, the flip card, the GPU-drawn orb and the prompt.
 

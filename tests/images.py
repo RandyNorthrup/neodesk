@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """PNG files read and written in the test process, without starting a process per image.
 
 GdkPixbuf 2.44 decodes and encodes through glycin, which starts a sandboxed loader process (bwrap, glycin-image-rs) per

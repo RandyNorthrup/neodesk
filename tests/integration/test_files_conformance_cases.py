@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer's conformance cases still say what Files' own C# does under .NET (regenerate them otherwise).
 
 The cases (``tests/conformance/files_*_cases.json``) are what ``crates/neodesk-explorer-core/tests/conformance.rs``

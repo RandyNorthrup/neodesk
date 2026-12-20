@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """AGENTS.md: every suppression names its rule and is listed, with the reason for the rule, in PLAN.md.
 
 The list between the markers in PLAN.md is generated from the source; regenerate it with NEODESK_UPDATE_GOLDEN=1

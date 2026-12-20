@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Native Polkit authentication agent protocol (`org.freedesktop.PolicyKit1.AuthenticationAgent`) and
 //! `polkit-agent-helper-1` PAM driver.
 //!

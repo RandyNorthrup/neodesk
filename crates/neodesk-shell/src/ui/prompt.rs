@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! A modal glass prompt for agents (network passwords, Bluetooth pairing codes).
 //!
 //! It takes the keyboard exclusively and stays until answered: a request arriving on its own must not vanish on a

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Settings, Sound page: output and input devices, volume, mute, input level; apps, balance, profiles, priority
 //! (`neodesk.settings.pages.sound`).
 

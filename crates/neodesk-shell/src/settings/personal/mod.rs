@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The pages about the person's own desktop: Appearance, Dock, Installed apps, Default apps, Wallpaper, Search &
 //! privacy and About, with their backends.
 

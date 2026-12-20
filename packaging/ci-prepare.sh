@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
 # Make CI's container ready for the gates, after its packages are installed and the checkout is in place (every
 # container job of .github/workflows/ci.yml runs this as root, in the checkout).
 set -euo pipefail

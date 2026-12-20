@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """A FileChooser portal back end for the portal spike: it answers every dialog with one file and logs the call.
 
 ``python -m tests.spikes.portal_backend LOG URI`` owns ``org.freedesktop.impl.portal.desktop.neodesktest`` on the

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Live state of NeoDesk's native notification daemon (`org.neodesk.Notifications`) for the bar bell icon and
 //! Notification Centre flyout.
 

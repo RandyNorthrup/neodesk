@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! The Wi-Fi and VPN flyout of the network item, recreated from desktop-menus' wifi-menu
 //! (`neodesk.bar.flyouts.network`).
 //!

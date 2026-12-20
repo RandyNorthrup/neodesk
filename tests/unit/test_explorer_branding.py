@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+
 """File Explorer shows no Files branding (the branding rule, AC-FILES-6-5's scan): tests/explorer_branding.py.
 
 The rule is checked on phrases written here, the Rust string reader on Rust written here (comments, doc comments,

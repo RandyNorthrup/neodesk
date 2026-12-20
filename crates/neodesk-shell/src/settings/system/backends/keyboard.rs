@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Randy Northrup
+
 //! Keyboard and touchpad through Hyprland's input options, and the keyboard shortcut editor
 //! (`neodesk.settings.backends.keyboard`).
 //!
