@@ -492,4 +492,139 @@ mod tests {
             assert!(!is_system_utility(&shown), "expected real user app {} to remain visible", shown.id);
         }
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn app_groups_match_fields_python_name_and_catalogue_operations() {
+        assert_eq!(python_name(Path::new("/usr/bin/firefox")), "firefox");
+        assert_eq!(python_name(Path::new("..")), "..");
+        assert_eq!(python_name(Path::new("/")), "");
+        assert_eq!(python_name(Path::new("")), "");
+
+        let mut app = fake_app("org.example.Browser.desktop", "firefox", "/usr/share/applications/browser.desktop");
+        app.name = "Web Browser".to_owned();
+        app.generic = "Browser".to_owned();
+        app.keywords = vec!["www".to_owned(), "internet".to_owned()];
+        app.categories = vec!["Network".to_owned(), "WebBrowser".to_owned()];
+        assert_eq!(app.group(), "Internet");
+        let fields = app.match_fields();
+        assert_eq!(fields[0], ("Web Browser".to_owned(), 1.0));
+        assert_eq!(fields[3], ("org.example.Browser".to_owned(), 0.6));
+        assert_eq!(fields[4], ("www".to_owned(), 0.65));
+
+        app.categories = vec!["UnknownCategory".to_owned()];
+        assert_eq!(app.group(), OTHER);
+
+        // Build synthetic Catalogue covering wrappers, hidden entries, duplicate ids, fallback id/name,
+        // and window-class lookup (stem, last dotted segment, StartupWMClass, first-wins).
+        let catalogue = Catalogue {
+            entries: vec![
+                Entry {
+                    gio_id: String::new(),
+                    gio_name: String::new(),
+                    filename: "/tmp/no-show.desktop".to_owned(),
+                    shown: false,
+                    executable: "foo".to_owned(),
+                    generic: String::new(),
+                    description: String::new(),
+                    keywords: Vec::new(),
+                    categories: String::new(),
+                    startup_wm_class: "HiddenClass".to_owned(),
+                    icon: None,
+                },
+                Entry {
+                    gio_id: "org.example.Zebra.desktop".to_owned(),
+                    gio_name: "Zebra".to_owned(),
+                    filename: "/tmp/zebra.desktop".to_owned(),
+                    shown: true,
+                    executable: "flatpak".to_owned(),
+                    generic: "Tool".to_owned(),
+                    description: "A tool".to_owned(),
+                    keywords: vec!["z".to_owned()],
+                    categories: "Development;IDE;".to_owned(),
+                    startup_wm_class: "ZebraWM".to_owned(),
+                    icon: Some("utilities-terminal".to_owned()),
+                },
+                // Duplicate ID must be deduplicated in installed().
+                Entry {
+                    gio_id: "org.example.Zebra.desktop".to_owned(),
+                    gio_name: "Zebra Duplicate".to_owned(),
+                    filename: "/tmp/zebra2.desktop".to_owned(),
+                    shown: true,
+                    executable: "zebra".to_owned(),
+                    generic: String::new(),
+                    description: String::new(),
+                    keywords: Vec::new(),
+                    categories: String::new(),
+                    startup_wm_class: String::new(),
+                    icon: None,
+                },
+                Entry {
+                    gio_id: "winetricks.desktop".to_owned(),
+                    gio_name: "A Winetricks".to_owned(),
+                    filename: "/usr/share/applications/winetricks.desktop".to_owned(),
+                    shown: true,
+                    executable: "winetricks".to_owned(),
+                    generic: String::new(),
+                    description: String::new(),
+                    keywords: Vec::new(),
+                    categories: "Utility;".to_owned(),
+                    startup_wm_class: String::new(),
+                    icon: None,
+                },
+                Entry {
+                    gio_id: String::new(),
+                    gio_name: "Alpha".to_owned(),
+                    filename: "/tmp/alpha.desktop".to_owned(),
+                    shown: true,
+                    executable: "alpha-bin".to_owned(),
+                    generic: String::new(),
+                    description: String::new(),
+                    keywords: Vec::new(),
+                    categories: "Office;".to_owned(),
+                    startup_wm_class: String::new(),
+                    icon: None,
+                },
+            ],
+        };
+
+        let all = catalogue.installed();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].name, "A Winetricks");
+        assert_eq!(all[1].id, "alpha.desktop");
+        assert_eq!(all[2].id, "org.example.Zebra.desktop");
+        assert_eq!(all[2].executable, "", "wrapper executable should be stripped");
+        assert_eq!(all[2].group(), "Development");
+        assert!(all[2].icon.is_some());
+
+        let user = catalogue.user_applications();
+        assert_eq!(user.len(), 2);
+        assert!(!user.iter().any(|a| a.id == "winetricks.desktop"));
+
+        let classes = catalogue.by_window_class();
+        assert_eq!(classes["org.example.zebra"].name, "Zebra");
+        assert_eq!(classes["zebra"].name, "Zebra");
+        assert_eq!(classes["zebrawm"].name, "Zebra");
+        assert!(classes.contains_key("hiddenclass"));
+    }
+
+    #[test]
+    fn from_info_reads_real_desktop_entry_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let desktop_path = dir.path().join("neodesk-test-app.desktop");
+        std::fs::write(
+            &desktop_path,
+            "[Desktop Entry]\nType=Application\nName=NeoDesk Test App\nGenericName=Demo\nComment=Testing\nExec=/bin/true\nIcon=utilities-terminal\nCategories=Utility;Development;\nKeywords=sample;probe;\nStartupWMClass=NeoTest\n",
+        )
+        .unwrap();
+        let desktop = DesktopAppInfo::from_filename(&desktop_path).expect("parse desktop file");
+        let info: gio::AppInfo = desktop.upcast();
+        let app = from_info(&info).expect("visible desktop entry");
+        assert_eq!(app.name, "NeoDesk Test App");
+        assert_eq!(app.generic, "Demo");
+        assert_eq!(app.description, "Testing");
+        assert_eq!(app.executable, "true");
+        assert_eq!(app.group(), "Development");
+        assert_eq!(app.keywords, vec!["sample", "probe"]);
+    }
 }

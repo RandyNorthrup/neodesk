@@ -596,5 +596,24 @@ mod tests {
         assert_eq!(sanitize_relative_path("C:\\evil.dll"), None);
         assert_eq!(sanitize_relative_path("/etc/passwd"), None);
         assert_eq!(sanitize_relative_path("Assets\\Cards\\alpha.png").as_deref(), Some("Assets/Cards/alpha.png"));
+        assert_eq!(sanitize_relative_path("a\0b"), None);
+
+        // Malformed / adversarial ClickOnce manifests (issue #93)
+        assert!(parse_application_manifest(b"<assembly></assembly>").is_err());
+        let sha1_xml = r#"<assembly>
+            <dependentAssembly dependencyType="install" codebase="bin\Tool.exe" size="128">
+                <dsig:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1" />
+                <dsig:DigestValue>ABC123==</dsig:DigestValue>
+            </dependentAssembly>
+            <file name="data\cfg.xml" size="64" />
+        </assembly>"#;
+        let parsed = parse_application_manifest(sha1_xml.as_bytes()).expect("sha1 + self-closing file");
+        assert_eq!(parsed.entry_exe, "bin/Tool.exe");
+        assert_eq!(parsed.files.len(), 2);
+        assert_eq!(parsed.files[0].sha1_b64.as_deref(), Some("ABC123=="));
+        assert_eq!(
+            resolve_relative_url("https://dl.test/app/a.manifest", "sub\\my #1%file.dll"),
+            "https://dl.test/app/sub/my%20%231%25file.dll"
+        );
     }
 }

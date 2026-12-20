@@ -868,4 +868,115 @@ mod tests {
         assert!(!desktop.contains("Waydroid"));
         assert!(!desktop.contains("Android"));
     }
+
+    fn build_stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for &(name, data) in files {
+            let local_off = u32::try_from(out.len()).unwrap();
+            let name_bytes = name.as_bytes();
+            let name_len = u16::try_from(name_bytes.len()).unwrap();
+            let data_len = u32::try_from(data.len()).unwrap();
+            // Local file header (method 0 = stored)
+            out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+            out.extend_from_slice(&20_u16.to_le_bytes());
+            out.extend_from_slice(&0_u16.to_le_bytes());
+            out.extend_from_slice(&0_u16.to_le_bytes());
+            out.extend_from_slice(&0_u16.to_le_bytes());
+            out.extend_from_slice(&0_u16.to_le_bytes());
+            out.extend_from_slice(&0_u32.to_le_bytes());
+            out.extend_from_slice(&data_len.to_le_bytes());
+            out.extend_from_slice(&data_len.to_le_bytes());
+            out.extend_from_slice(&name_len.to_le_bytes());
+            out.extend_from_slice(&0_u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            // Central directory header
+            central.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+            central.extend_from_slice(&20_u16.to_le_bytes());
+            central.extend_from_slice(&20_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u32.to_le_bytes());
+            central.extend_from_slice(&data_len.to_le_bytes());
+            central.extend_from_slice(&data_len.to_le_bytes());
+            central.extend_from_slice(&name_len.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u16.to_le_bytes());
+            central.extend_from_slice(&0_u32.to_le_bytes());
+            central.extend_from_slice(&local_off.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+        let cd_off = u32::try_from(out.len()).unwrap();
+        let cd_size = u32::try_from(central.len()).unwrap();
+        let count = u16::try_from(files.len()).unwrap();
+        out.extend_from_slice(&central);
+        // End of central directory record
+        out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn inspects_synthetic_apk_and_xapk_and_extracts_best_icon() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let axml = synthetic_axml();
+        let png_bytes = b"\x89PNG\r\n\x1a\nDEMOICON";
+
+        let apk_path = tmp.path().join("DemoApp_2.4.1_arm64-v8a.apk");
+        let apk_zip = build_stored_zip(&[
+            ("AndroidManifest.xml", &axml),
+            ("lib/arm64-v8a/libdemo.so", b"ELF"),
+            ("res/mipmap-mdpi/ic_launcher.png", b"low"),
+            ("res/mipmap-xxxhdpi/ic_launcher_round.png", png_bytes),
+            ("res/mipmap-xxxhdpi/ic_launcher_background.png", b"bg"),
+        ]);
+        fs::write(&apk_path, apk_zip).unwrap();
+
+        let info = inspect_package(&apk_path).expect("inspect apk");
+        assert_eq!(info.kind, AndroidPackageKind::Apk);
+        assert_eq!(info.package_name, "com.neodesk.demo");
+        assert_eq!(info.app_name, "Demo App");
+        assert_eq!(info.version_name.as_deref(), Some("2.4.1"));
+        assert_eq!(info.version_code, Some(42));
+        assert!(info.needs_arm_translation);
+        assert_eq!(info.icon_entry.as_deref(), Some("res/mipmap-xxxhdpi/ic_launcher_round.png"));
+
+        let out_icon = tmp.path().join("icons/demo.png");
+        extract_package_icon(&apk_path, &out_icon).expect("extract icon");
+        assert_eq!(fs::read(&out_icon).unwrap(), png_bytes);
+
+        let xapk_path = tmp.path().join("BundleApp.xapk");
+        let xapk_zip = build_stored_zip(&[
+            (
+                "manifest.json",
+                br#"{"package_name":"com.demo.game","name":"Bundle Game","version_name":"3.0","version_code":"30","min_sdk_version":"24","target_sdk_version":"34"}"#,
+            ),
+            ("config.arm64_v8a.apk", b"split"),
+            ("Android/obb/com.demo.game/main.30.com.demo.game.obb", b"obb"),
+            ("icon.png", png_bytes),
+        ]);
+        fs::write(&xapk_path, xapk_zip).unwrap();
+        let xinfo = inspect_package(&xapk_path).expect("inspect xapk");
+        assert_eq!(xinfo.kind, AndroidPackageKind::Xapk);
+        assert_eq!(xinfo.package_name, "com.demo.game");
+        assert_eq!(xinfo.app_name, "Bundle Game");
+        assert_eq!(xinfo.split_apks, vec!["config.arm64_v8a.apk"]);
+        assert_eq!(xinfo.obb_files.len(), 1);
+        assert_eq!(xinfo.icon_entry.as_deref(), Some("icon.png"));
+
+        assert!(inspect_package(&tmp.path().join("readme.txt")).is_err());
+        assert_eq!(humanize_app_name("com.example.cool", Path::new("123.apk")), "Cool");
+    }
 }

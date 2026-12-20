@@ -1273,6 +1273,43 @@ mod tests {
         }
         assert_eq!(decoded, packets);
         assert!(H4Packet::try_decode(&[0x99, 0x00]).is_err());
+
+        // SCO (0x03), ISO (0x05), and partial/truncated buffers across all H4 packet types
+        assert_eq!(H4Packet::try_decode(&[]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_COMMAND, 0x03]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_ACL, 0x40, 0x00]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_ACL, 0x40, 0x00, 0x05, 0x00, 1]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_SCO, 0x01]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_SCO, 0x01, 0x00, 0x04, 1]).unwrap(), None);
+        let (sco, sco_len) = H4Packet::try_decode(&[H4_SCO, 0x01, 0x00, 0x02, 0xAA, 0xBB]).unwrap().unwrap();
+        assert_eq!(sco_len, 6);
+        assert_eq!(sco.encode(), vec![H4_SCO, 0x01, 0x00, 0x02, 0xAA, 0xBB]);
+        assert_eq!(H4Packet::try_decode(&[H4_EVENT, 0x0E]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_EVENT, 0x0E, 0x04, 1]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_ISO, 0x01, 0x00]).unwrap(), None);
+        assert_eq!(H4Packet::try_decode(&[H4_ISO, 0x01, 0x00, 0x04, 0x00, 1]).unwrap(), None);
+        let (iso, iso_len) = H4Packet::try_decode(&[H4_ISO, 0x01, 0x00, 0x01, 0x00, 0xCC]).unwrap().unwrap();
+        assert_eq!(iso_len, 6);
+        assert_eq!(iso.encode(), vec![H4_ISO, 0x01, 0x00, 0x01, 0x00, 0xCC]);
+
+        // UUID16 short form, UUID128 error, and shortened local name AD truncation
+        assert_eq!(parse_uuid16("180F"), Some(0x180F));
+        assert_eq!(parse_uuid16("not-uuid"), None);
+        assert_eq!(parse_uuid128_le("short"), None);
+        let long_ad = BleDeviceAd {
+            addr_le: [1, 2, 3, 4, 5, 6],
+            addr_type: BleAddrType::Public,
+            name: Some("VeryLongBluetoothPeripheralDeviceNameExceeding31Bytes".into()),
+            rssi: -50,
+            uuids: vec!["180F".into(), "12345678-1234-1234-1234-123456789abc".into()],
+            manufacturer_data: vec![(0x004C, vec![1, 2])],
+            service_data_16: vec![(0x180F, vec![80])],
+        };
+        let short_pkt = encode_ad_payload(&long_ad, 31);
+        assert!(short_pkt.len() <= 31);
+        assert!(short_pkt.contains(&0x08)); // Shortened Local Name
+        let ext_pkt = encode_ad_payload(&long_ad, 229);
+        assert!(ext_pkt.contains(&0x07)); // Complete 128-bit Service UUIDs
     }
 
     #[test]
@@ -1401,5 +1438,85 @@ mod tests {
                 DiscoveredService { start_handle: 0x0010, end_handle: 0x0018, uuid: "0xFFF0".to_owned() },
             ]
         );
+
+        // 128-bit UUID service discovery + invalid payloads
+        let mut rsp128 = vec![0x11_u8, 20, 0x20, 0x00, 0x2F, 0x00];
+        rsp128.extend_from_slice(&[
+            0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80, 0x00, 0x10, 0x00, 0x00, 0x01, 0x18, 0x00, 0x00,
+        ]);
+        let s128 = parse_att_primary_services_rsp(&rsp128);
+        assert_eq!(s128.len(), 1);
+        assert_eq!(s128[0].uuid, "00001801-0000-1000-8000-00805f9b34fb");
+        assert_eq!(parse_att_primary_services_rsp(&[0x11, 7, 0, 0]), Vec::new());
+        assert_eq!(parse_att_exchange_mtu_rsp(&[0x01, 0x00]), None);
+    }
+
+    #[test]
+    fn virtual_controller_handles_all_standard_le_commands_and_error_paths() {
+        let mut ctrl = VirtualBleController::new(DEFAULT_BD_ADDR_LE);
+        let mask = supported_commands_mask();
+        assert_eq!(mask[0], 0x20);
+
+        // Legacy scan enable -> report -> disable
+        let on = ctrl.handle_packet(&H4Packet::Command { opcode: 0x200C, params: vec![1, 0] });
+        assert_eq!(on.actions, vec![ControllerAction::StartLeScan]);
+        let ad = BleDeviceAd {
+            addr_le: [1, 2, 3, 4, 5, 6],
+            addr_type: BleAddrType::Random,
+            name: Some("Mouse".into()),
+            rssi: -60,
+            uuids: vec!["12345678-1234-1234-1234-123456789abc".into()],
+            manufacturer_data: vec![],
+            service_data_16: vec![(0x180F, vec![99])],
+        };
+        assert!(ctrl.build_advertising_report(&ad).is_some());
+        let off = ctrl.handle_packet(&H4Packet::Command { opcode: 0x200C, params: vec![0, 0] });
+        assert_eq!(off.actions, vec![ControllerAction::StopLeScan]);
+
+        // Extended scan toggle off
+        let _ = ctrl.handle_packet(&H4Packet::Command { opcode: 0x2042, params: vec![1, 0, 0, 0, 0, 0] });
+        let ext_off = ctrl.handle_packet(&H4Packet::Command { opcode: 0x2042, params: vec![0, 0, 0, 0, 0, 0] });
+        assert_eq!(ext_off.actions, vec![ControllerAction::StopLeScan]);
+
+        // Invalid length LE_Create_Connection / LE_Extended_Create_Connection -> status 0x12
+        let bad_c1 = ctrl.handle_packet(&H4Packet::Command { opcode: 0x200D, params: vec![0; 4] });
+        assert!(matches!(&bad_c1.responses[0], H4Packet::Event { code: 0x0F, params } if params[0] == 0x12));
+        let bad_c2 = ctrl.handle_packet(&H4Packet::Command { opcode: 0x2043, params: vec![0; 4] });
+        assert!(matches!(&bad_c2.responses[0], H4Packet::Event { code: 0x0F, params } if params[0] == 0x12));
+
+        // Legacy LE_Create_Connection + LE_Create_Connection_Cancel
+        let mut cparams = vec![0_u8; 13];
+        cparams[5] = 0x01;
+        cparams[6..12].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF]);
+        let conn = ctrl.handle_packet(&H4Packet::Command { opcode: 0x200D, params: cparams });
+        assert!(matches!(conn.actions.first(), Some(ControllerAction::ConnectLe { .. })));
+        let cancel = ctrl.handle_packet(&H4Packet::Command { opcode: 0x200E, params: vec![] });
+        assert_eq!(cancel.responses.len(), 2);
+
+        // All remaining LE info, DLE, PHY, update, config, and vendor unknown opcodes
+        for (opcode, params) in [
+            (0x0406_u16, vec![0x40, 0x00, 0x13]),
+            (0x041D, vec![0x40, 0x00]),
+            (0x0C14, vec![]),
+            (0x1004, vec![0x00]),
+            (0x200F, vec![]),
+            (0x2013, vec![0x40, 0x00]),
+            (0x2016, vec![0x40, 0x00]),
+            (0x2018, vec![]),
+            (0x201C, vec![]),
+            (0x2022, vec![0x40, 0x00]),
+            (0x2023, vec![]),
+            (0x202A, vec![]),
+            (0x2030, vec![0x40, 0x00]),
+            (0x203A, vec![]),
+            (0x203B, vec![]),
+            (0x204B, vec![]),
+            (0x0C01, vec![0; 8]),
+            (0x2005, vec![0; 6]),
+            (0xFD53, vec![]), // vendor unknown -> HCI_ERR_UNKNOWN_COMMAND
+        ] {
+            let out = ctrl.handle_packet(&H4Packet::Command { opcode, params });
+            assert!(!out.responses.is_empty(), "opcode 0x{opcode:04x} produced no response");
+        }
     }
 }

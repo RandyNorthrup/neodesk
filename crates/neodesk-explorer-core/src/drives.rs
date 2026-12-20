@@ -904,4 +904,17 @@ mod tests {
         assert_eq!(DriveInfo { letter: None, ..drive }.display_name(), "USB DISK");
         assert!(statvfs_usage(Path::new("/")).is_some_and(|u| u.total > 0 && u.free <= u.total));
     }
+
+    #[test]
+    fn classifies_uri_schemes_and_queries_target_disks_safely() {
+        assert_eq!(kind_of(None, Some(&gio::File::for_uri("smb://nas/share"))), DriveKind::Network);
+        assert_eq!(kind_of(None, Some(&gio::File::for_uri("sftp://box/data"))), DriveKind::Network);
+        assert_eq!(kind_of(None, Some(&gio::File::for_uri("mtp://phone/"))), DriveKind::Device);
+        assert_eq!(kind_of(None, Some(&gio::File::for_uri("afc://iphone/"))), DriveKind::Device);
+        assert_eq!(kind_of(None, Some(&gio::File::for_path("/"))), DriveKind::Fixed);
+
+        // Safe non-destructive sysfs inspection of whole_disk_of and list_target_disks.
+        assert_eq!(whole_disk_of(Path::new("/nonexistent-block-dev")), None);
+        let _disks = list_target_disks(Path::new("/nonexistent-home"));
+    }
 }

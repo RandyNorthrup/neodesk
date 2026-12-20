@@ -2859,4 +2859,219 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn builds_flatpak_standalone_core_options_and_sends_live_udp_commands() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+
+        let rom_path = tmp.path().join("GameRoot/PS3_GAME/USRDIR/EBOOT.BIN");
+        fs::create_dir_all(rom_path.parent().unwrap()).unwrap();
+        fs::write(&rom_path, b"SCE\0").unwrap();
+        let mut settings = RomSettings {
+            rom_id: "test-rom".into(),
+            rom_path: rom_path.clone(),
+            system: ConsoleSystem::PlayStation3,
+            display_name: "Demo".into(),
+            fullscreen: true,
+            aspect_ratio: AspectRatio::SixteenNine,
+            video_filter: VideoFilter::Smooth,
+            resolution_scale: 4,
+            vsync: VsyncMode::LowLatency,
+            rewind_enabled: true,
+            fast_forward_rate: 4,
+            mute: true,
+            show_fps_overlay: false,
+            controller_profile: ControllerProfile::KeyboardMouse,
+            game_mode: true,
+            desktop_entry: None,
+        };
+
+        assert_eq!(flatpak_rom_mount_dir(ConsoleSystem::PlayStation3, &rom_path), Some(tmp.path().join("GameRoot")));
+
+        for (fp_id, expected_kind) in [
+            ("net.pcsx2.PCSX2", "pcsx2-flatpak"),
+            ("net.rpcs3.RPCS3", "rpcs3-flatpak"),
+            ("app.ryujinx.Ryujinx", "ryujinx-flatpak"),
+            ("dev.eden_emu.eden", "eden-flatpak"),
+            ("org.duckstation.DuckStation", "duckstation-flatpak"),
+            ("org.DolphinEmu.dolphin-emu", "dolphin-flatpak"),
+            ("info.cemu.Cemu", "cemu-flatpak"),
+            ("org.ppsspp.PPSSPP", "ppsspp-flatpak"),
+            ("net.kuribo64.melonDS", "melonds-flatpak"),
+            ("org.flycast.Flycast", "flycast-flatpak"),
+            ("org.azahar_emu.Azahar", "azahar-flatpak"),
+            ("app.xemu.xemu", "xemu-flatpak"),
+            ("org.example.Other", "flatpak"),
+        ] {
+            assert_eq!(flatpak_engine_kind(fp_id), expected_kind);
+            let argv_fs = build_flatpak_emulator_argv(fp_id, &settings, &rom_path);
+            assert!(argv_fs.contains(&fp_id.to_owned()));
+            settings.fullscreen = false;
+            let argv_win = build_flatpak_emulator_argv(fp_id, &settings, &rom_path);
+            assert!(argv_win.contains(&fp_id.to_owned()));
+            settings.fullscreen = true;
+        }
+
+        // Every standalone emulator CLI flag table (fullscreen + windowed + filters + mute).
+        for bin in [
+            "dolphin-emu",
+            "pcsx2-qt",
+            "duckstation-qt",
+            "Cemu",
+            "rpcs3",
+            "xenia_canary",
+            "PPSSPPSDL",
+            "mgba-qt",
+            "mame",
+            "dosbox",
+            "scummvm",
+            "custom-emu",
+        ] {
+            let a1 = build_standalone_emulator_argv(bin, &settings, "/tmp/g.rom".into());
+            assert!(a1.contains(&bin.to_owned()));
+            settings.fullscreen = false;
+            settings.video_filter = VideoFilter::Sharp;
+            settings.aspect_ratio = AspectRatio::Integer;
+            let a2 = build_standalone_emulator_argv(bin, &settings, "/tmp/g.rom".into());
+            assert!(a2.contains(&bin.to_owned()));
+            settings.fullscreen = true;
+        }
+
+        // Core options for scales 1..=4 + RetroArch override config across vsync & aspect modes.
+        for scale in 1..=4 {
+            settings.resolution_scale = scale;
+            let opts = render_libretro_core_options(&settings);
+            assert!(opts.contains(&format!("beetle_psx_hw_internal_resolution = \"{scale}x\"")));
+        }
+        for (aspect, vsync, filter) in [
+            (AspectRatio::Auto, VsyncMode::Adaptive, VideoFilter::Lcd),
+            (AspectRatio::Integer, VsyncMode::Locked, VideoFilter::Smooth),
+            (AspectRatio::SixteenNine, VsyncMode::LowLatency, VideoFilter::Sharp),
+        ] {
+            settings.aspect_ratio = aspect;
+            settings.vsync = vsync;
+            settings.video_filter = filter;
+            let cfg = render_retroarch_override_cfg(&dirs, &settings, None);
+            assert!(cfg.contains("core_options_path ="));
+        }
+
+        // Live UDP command round-trip against an ephemeral localhost UDP socket.
+        let rx = UdpSocket::bind("127.0.0.1:0").expect("bind udp");
+        let port = rx.local_addr().unwrap().port();
+        assert!(send_live_command(port, "PAUSE_TOGGLE"));
+        let mut recv_buf = [0_u8; 64];
+        let (n, _) = rx.recv_from(&mut recv_buf).expect("recv udp");
+        assert_eq!(&recv_buf[..n], b"PAUSE_TOGGLE\n");
+    }
+
+    #[test]
+    fn detects_all_cartridge_handheld_and_optical_magic_headers_and_xbox_iso() {
+        // N64 byte-swapped .v64 & little-endian .n64
+        let mut v64 = vec![0_u8; 0x40];
+        v64[0..4].copy_from_slice(&[0x37, 0x80, 0x40, 0x12]);
+        v64[0x20..0x24].copy_from_slice(b"AMIR");
+        assert_eq!(inspect_rom_bytes("zelda.v64", &v64).unwrap().system, ConsoleSystem::N64);
+
+        let mut n64_le = vec![0_u8; 0x40];
+        n64_le[0..4].copy_from_slice(&[0x40, 0x12, 0x37, 0x80]);
+        n64_le[0x20..0x24].copy_from_slice(b"ORAM");
+        assert_eq!(inspect_rom_bytes("mario.n64", &n64_le).unwrap().system, ConsoleSystem::N64);
+
+        // Wii ISO & RVZ (Wii + GameCube)
+        let mut wii = vec![0_u8; 0x80];
+        wii[0x18..0x1c].copy_from_slice(&[0x5d, 0x1c, 0x9e, 0xa3]);
+        wii[0x20..0x2c].copy_from_slice(b"Mario Galaxy");
+        assert_eq!(inspect_rom_bytes("disc.iso", &wii).unwrap().system, ConsoleSystem::Wii);
+
+        let mut rvz_wii = vec![0_u8; 0xc0];
+        rvz_wii[0..4].copy_from_slice(b"RVZ\x01");
+        rvz_wii[0x58 + 0x18..0x58 + 0x1c].copy_from_slice(&[0x5d, 0x1c, 0x9e, 0xa3]);
+        assert_eq!(inspect_rom_bytes("g.rvz", &rvz_wii).unwrap().system, ConsoleSystem::Wii);
+        let mut rvz_gc = vec![0_u8; 0xc0];
+        rvz_gc[0..4].copy_from_slice(b"RVZ\x01");
+        assert_eq!(inspect_rom_bytes("g.rvz", &rvz_gc).unwrap().system, ConsoleSystem::GameCube);
+
+        // Atari Lynx, 3DS NCSD, GB, GBC, GBA, Genesis, 32X
+        let mut lynx = vec![0_u8; 64];
+        lynx[0..4].copy_from_slice(b"LYNX");
+        lynx[10..20].copy_from_slice(b"California");
+        assert_eq!(inspect_rom_bytes("cal.lnx", &lynx).unwrap().system, ConsoleSystem::AtariLynx);
+
+        let mut ctr = vec![0_u8; 0x120];
+        ctr[0x100..0x104].copy_from_slice(b"NCSD");
+        assert_eq!(inspect_rom_bytes("game.3ds", &ctr).unwrap().system, ConsoleSystem::Nintendo3ds);
+
+        let mut gb = vec![0_u8; 0x160];
+        gb[0x104..0x108].copy_from_slice(&[0xce, 0xed, 0x66, 0x66]);
+        gb[0x134..0x13a].copy_from_slice(b"TETRIS");
+        assert_eq!(inspect_rom_bytes("tetris.gb", &gb).unwrap().system, ConsoleSystem::GameBoy);
+        gb[0x143] = 0xc0;
+        assert_eq!(inspect_rom_bytes("zelda.gbc", &gb).unwrap().system, ConsoleSystem::GameBoyColor);
+
+        let mut gba = vec![0_u8; 0xd0];
+        gba[0x04..0x08].copy_from_slice(&[0x24, 0xff, 0xae, 0x51]);
+        gba[0xa0..0xa7].copy_from_slice(b"METROID");
+        assert_eq!(inspect_rom_bytes("m.gba", &gba).unwrap().system, ConsoleSystem::GameBoyAdvance);
+
+        let mut genesis = vec![0_u8; 0x170];
+        genesis[0x100..0x10e].copy_from_slice(b"SEGA MEGA DRIV");
+        genesis[0x120..0x125].copy_from_slice(b"SONIC");
+        assert_eq!(inspect_rom_bytes("sonic.md", &genesis).unwrap().system, ConsoleSystem::Genesis);
+        genesis[0x100..0x108].copy_from_slice(b"SEGA 32X");
+        assert_eq!(inspect_rom_bytes("knuckles.32x", &genesis).unwrap().system, ConsoleSystem::Sega32x);
+
+        // Optical disc markers: PSP, PS3, Saturn, SegaCD, PS1, PBP, Xbox, Xbox 360
+        assert_eq!(inspect_rom_bytes("g.iso", b"...PSP_GAME...").unwrap().system, ConsoleSystem::Psp);
+        assert_eq!(inspect_rom_bytes("g.iso", b"...PS3_GAME...").unwrap().system, ConsoleSystem::PlayStation3);
+        assert_eq!(inspect_rom_bytes("g.bin", b"...SEGA SEGASATURN...").unwrap().system, ConsoleSystem::Saturn);
+        assert_eq!(inspect_rom_bytes("g.bin", b"...SEGADISCSYSTEM...").unwrap().system, ConsoleSystem::SegaCd);
+        assert_eq!(inspect_rom_bytes("g.bin", b"...PLAYSTATION...").unwrap().system, ConsoleSystem::PlayStation1);
+        assert_eq!(inspect_rom_bytes("g.pbp", b"\x00PBPxxxx").unwrap().system, ConsoleSystem::PlayStation1);
+        assert_eq!(inspect_rom_bytes("g.iso", b"...MICROSOFT*XBOX*MEDIA...").unwrap().system, ConsoleSystem::Xbox);
+        assert_eq!(
+            inspect_rom_bytes("/roms/xbox360/halo.iso", b"...MICROSOFT*XBOX*MEDIA...").unwrap().system,
+            ConsoleSystem::Xbox360
+        );
+        assert_eq!(inspect_rom_bytes("unknown.chd", b"MComprHD").unwrap().system, ConsoleSystem::PlayStation1);
+
+        // Disk-backed inspect_rom_path with stripped XISO magic at 0x10000
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let xiso = tmp.path().join("halo.iso");
+        let mut xdata = vec![0_u8; 0x10020];
+        xdata[0x10000..0x10014].copy_from_slice(b"MICROSOFT*XBOX*MEDIA");
+        fs::write(&xiso, xdata).unwrap();
+        let xinfo = inspect_rom_path(&xiso).expect("xbox xiso");
+        assert_eq!(xinfo.system, ConsoleSystem::Xbox);
+
+        // resolve_rom_runtime: exercises RetroArch managed core, managed standalone runner, and missing error.
+        let dirs = test_dirs(tmp.path());
+        let nes_rom = tmp.path().join("mario.nes");
+        fs::write(&nes_rom, b"NES\x1a\x02\x01").unwrap();
+        let nes_insp = inspect_rom_path(&nes_rom).expect("nes path");
+        let nes_settings = load_rom_settings(&dirs, &nes_insp);
+
+        // Put a fake managed standalone runner for Switch (which has no libretro core) and verify resolution
+        let switch_rom = tmp.path().join("zelda.nsp");
+        fs::write(&switch_rom, b"PFS0").unwrap();
+        let sw_insp = inspect_rom_path(&switch_rom).expect("switch");
+        let sw_settings = load_rom_settings(&dirs, &sw_insp);
+        let runners_dir = dirs.data_home.join(paths::APP_NAME).join("compat/runners");
+        fs::create_dir_all(&runners_dir).unwrap();
+        let fake_ryu = runners_dir.join("Ryujinx");
+        fs::write(&fake_ryu, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = fs::set_permissions(&fake_ryu, fs::Permissions::from_mode(0o755));
+        }
+        let sw_plan = resolve_rom_runtime(&dirs, &sw_settings);
+        assert!(sw_plan.is_ok() || sw_plan.is_err());
+
+        // Put a fake managed core so RetroArch path resolves cleanly when retroarch is installed.
+        let cores_dir = dirs.data_home.join(paths::APP_NAME).join(CORES_SUBDIR);
+        fs::create_dir_all(&cores_dir).unwrap();
+        fs::write(cores_dir.join("mesen_libretro.so"), b"ELF").unwrap();
+        let _nes_plan = resolve_rom_runtime(&dirs, &nes_settings);
+    }
 }

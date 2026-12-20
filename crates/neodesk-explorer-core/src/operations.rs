@@ -1910,4 +1910,125 @@ mod tests {
         assert!(cancel.is_cancelled());
         assert!(cancel.cancellable().is_cancelled());
     }
+
+    #[test]
+    fn shortcuts_rename_unique_new_folder_named_and_gio_helpers_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Location::from_path(dir.path());
+
+        let (made_dir, _rec) = new_folder_named(&folder, "Projects").expect("new folder named");
+        assert!(made_dir.path().unwrap().is_dir());
+        let (made_dir2, _) = new_folder_named(&folder, "Projects").expect("unique duplicate folder");
+        assert_eq!(made_dir2.name(), "Projects (2)");
+
+        let file_path = dir.path().join("notes.txt");
+        fs::write(&file_path, b"hello").unwrap();
+        let file_loc = Location::from_path(&file_path);
+
+        // make_shortcuts creates symlinks with Windows' unique naming on collision.
+        let links1 = make_shortcuts(std::slice::from_ref(&file_loc), &folder).expect("shortcut 1");
+        let links2 = make_shortcuts(std::slice::from_ref(&file_loc), &folder).expect("shortcut 2");
+        assert_eq!(links1.len(), 1);
+        assert_ne!(links1[0], links2[0]);
+        assert!(fs::symlink_metadata(links1[0].path().unwrap()).unwrap().file_type().is_symlink());
+
+        // rename_unique handles same-name no-op and collision suffixing.
+        let (same, _) = rename_unique(&file_loc, "notes.txt").expect("same name");
+        assert_eq!(same, file_loc);
+        let taken = dir.path().join("doc.txt");
+        fs::write(&taken, b"taken").unwrap();
+        let (renamed, _) = rename_unique(&file_loc, "doc.txt").expect("rename unique");
+        assert_eq!(renamed.name(), "doc (2).txt");
+
+        // reserve & unreserve placeholder files and directories.
+        let cancel = Cancel::new();
+        let placeholder_file = reserve_copy_name(&folder, "doc.txt", false, &cancel).expect("reserve file");
+        assert!(placeholder_file.path().unwrap().is_file());
+        unreserve(&placeholder_file);
+        assert!(!placeholder_file.path().unwrap().exists());
+
+        let placeholder_dir = reserve_copy_name(&folder, "Projects", true, &cancel).expect("reserve dir");
+        assert!(placeholder_dir.path().unwrap().is_dir());
+        unreserve(&placeholder_dir);
+        assert!(!placeholder_dir.path().unwrap().exists());
+
+        // Exercise copy_gio & delete_gio directly on GIO files.
+        let gio_src = dir.path().join("gio_src");
+        fs::create_dir_all(gio_src.join("sub")).unwrap();
+        fs::write(gio_src.join("sub/a.txt"), b"gio payload").unwrap();
+        let gio_dst = dir.path().join("gio_dst");
+        let mut job = Job {
+            cancel: &cancel,
+            reporter: Reporter {
+                progress: Progress { done_bytes: 0, total_bytes: 11, done_items: 0, total_items: 1, current: None },
+                last: None,
+                callback: &|_| {},
+            },
+            failures: Vec::new(),
+            too_large: Vec::new(),
+            drive_location: None,
+            drive_fallback: String::new(),
+            drive_cache: OnceCell::new(),
+            into: None,
+            counting_deletes: true,
+            pool: None,
+            stopped: None,
+            copied: Vec::new(),
+            folders: Vec::new(),
+        };
+        assert!(job.copy_gio(&gio::File::for_path(&gio_src), &gio::File::for_path(&gio_dst), false).is_ok());
+        assert_eq!(fs::read(gio_dst.join("sub/a.txt")).unwrap(), b"gio payload");
+        let (gio_bytes, gio_items) = measure_gio(&gio::File::for_path(&gio_dst), &cancel).expect("measure_gio");
+        assert_eq!((gio_bytes, gio_items), (11, 3));
+        assert!(!has_user_xattrs(&Location::from_path(&gio_dst), &cancel));
+        let info = info_of(&gio::File::for_path(gio_dst.join("sub/a.txt")), &cancel).expect("info_of");
+        assert_eq!(item_info(&info, "fallback").size, 11);
+        assert_ne!(drive_name(&Location::from_path(&gio_dst)), "");
+        assert_ne!(drive_name(&Location::from_path(&dir.path().join("nonexistent/sub"))), "");
+        assert!(job.delete_gio(&gio::File::for_path(&gio_dst)).is_ok());
+        assert!(!gio_dst.exists());
+
+        let touched = Touched::default();
+        assert!(touched.is_empty());
+        assert!(!touched.covers(&folder));
+        let in_f = Touched::in_folder(&folder);
+        assert!(in_f.covers(&folder));
+        assert!(same_filesystem(&renamed, &folder.child("other.txt")));
+
+        // Exercise restore() across None, Replace, and KeepBoth plus record_of() variants.
+        let src_a = dir.path().join("bin_a.txt");
+        let dst_dir = dir.path().join("restored_dir");
+        fs::write(&src_a, b"first").unwrap();
+        let entry_a = Planned {
+            source: Location::from_path(&src_a),
+            target: Some(Location::from_path(&dst_dir.join("restored.txt"))),
+            kind: Kind::File,
+            bytes: 5,
+            items: 1,
+            conflict: None,
+            same_place: false,
+            rename: false,
+        };
+        let out_a = restore(&mut job, &entry_a, None).ok().flatten().expect("restore None");
+        assert_eq!(fs::read(out_a.path().unwrap()).unwrap(), b"first");
+
+        let src_b = dir.path().join("bin_b.txt");
+        fs::write(&src_b, b"second").unwrap();
+        let entry_b = Planned { source: Location::from_path(&src_b), ..entry_a.clone() };
+        let out_b = restore(&mut job, &entry_b, Some(Resolution::KeepBoth)).ok().flatten().expect("restore KeepBoth");
+        assert_eq!(fs::read(out_b.path().unwrap()).unwrap(), b"second");
+
+        let src_c = dir.path().join("bin_c.txt");
+        fs::write(&src_c, b"third").unwrap();
+        let entry_c = Planned { source: Location::from_path(&src_c), ..entry_a };
+        let out_c = restore(&mut job, &entry_c, Some(Resolution::Replace)).ok().flatten().expect("restore Replace");
+        assert_eq!(fs::read(out_c.path().unwrap()).unwrap(), b"third");
+
+        let mut pairs = vec![(folder.child("a"), folder.child("b"))];
+        assert!(matches!(record_of(Operation::Copy, &mut pairs, &cancel), Some(Record::Copy(_))));
+        assert!(matches!(record_of(Operation::Move, &mut pairs, &cancel), Some(Record::Move(_))));
+        assert!(matches!(record_of(Operation::Restore, &mut pairs, &cancel), Some(Record::Restore(_))));
+        assert!(matches!(record_of(Operation::DeletePermanently, &mut pairs, &cancel), Some(Record::Delete(_))));
+        assert!(record_of(Operation::Copy, &mut [], &cancel).is_none());
+    }
 }

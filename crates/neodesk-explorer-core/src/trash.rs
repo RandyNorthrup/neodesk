@@ -279,4 +279,46 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Path=/a\n");
         assert!(mark_info(&dir.path().join("gone.trashinfo")).is_err());
     }
+
+    #[test]
+    fn parses_trash_file_info_and_maps_unavailable_and_cancelled_errors() {
+        let info = gio::FileInfo::new();
+        assert!(item_of(&info).is_none());
+
+        info.set_name("report.txt");
+        info.set_display_name("report.txt");
+        info.set_file_type(gio::FileType::Regular);
+        info.set_attribute_uint64("standard::size", 4096);
+        info.set_attribute_byte_string("trash::orig-path", "/home/u/Documents/report.txt");
+        info.set_attribute_string("trash::deletion-date", "2026-12-20T14:30:00");
+        info.set_attribute_string("standard::target-uri", "file:///home/u/.local/share/Trash/files/report.txt");
+
+        let item = item_of(&info).expect("valid trash item");
+        assert_eq!(item.name, "report.txt");
+        assert_eq!(item.original, Location::from_path(Path::new("/home/u/Documents/report.txt")));
+        assert_eq!(item.deleted.as_deref(), Some("2026-12-20T14:30:00"));
+        assert!(item.deleted_unix.is_some());
+        assert_eq!(item.size, 4096);
+        assert!(!item.is_dir);
+        assert!(item.target.is_some());
+
+        let err = unavailable(&glib::Error::new(gio::IOErrorEnum::NotSupported, "no gvfs"));
+        assert_eq!(err.kind, ErrorKind::Unavailable);
+        assert!(err.message.contains(MSG_UNAVAILABLE));
+
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(list(&cancel).is_err());
+        assert!(count(&cancel).is_err());
+        assert!(empty(&cancel).is_err());
+        assert!(find_items(&[item.original], &cancel).is_err());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("plain.txt");
+        std::fs::write(&plain, b"x").unwrap();
+        let active = Cancel::new();
+        assert!(original_location(&Location::from_path(&plain), &active).is_err());
+        assert!(mark_hidden(&Location::from_path(&plain), &active).is_err());
+        assert!(was_hidden(&Location::from_path(&plain), &active).is_err());
+    }
 }

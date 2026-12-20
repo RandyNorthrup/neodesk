@@ -8,15 +8,15 @@ This roadmap describes what **NeoDesk OS** intends to build and deliver over the
 
 ### `v0.2.x` — Stability, Supply Chain & Community Readiness (Q1 2027)
 - **Cryptographic Git Tags & Commits:** Enable GPG/SSH-signed release tags (`v0.2.1+`) and signed commit verification alongside existing keyless Sigstore `cosign` bundles, SLSA v1.0 provenance, and CycloneDX 1.6 SBOMs.
-- **Core Test Coverage (`>= 90%`):** Expand unit, property, and headless compositor test coverage across `neodesk-core`, `neodesk-explorer-core`, and `neodesk-compat-core` from `80.37%` toward `>= 90%` line coverage (OpenSSF Best Practices Gold `test_statement_coverage90`).
+- **Core Test Coverage (`>= 90%`) — Completed (`90.06%`):** Expanded unit, property, and malformed-input parser test coverage across `neodesk-core`, `neodesk-explorer-core`, and `neodesk-compat-core` from `80.37%` to **`90.06%`** (`26,081 / 28,961` lines; `--fail-under-lines 90` enforced in `justfile`), satisfying OpenSSF Best Practices Gold `test_statement_coverage90` (closes `#93`).
 - **Co-Maintainer Onboarding (`bus_factor >= 2`):** Onboard at least one independent co-maintainer and activate mandatory two-person non-author PR review (`GOVERNANCE.md`) for OpenSSF Best Practices Gold.
-- **Expanded Localization & Input Layouts:** Community-contributed UI string bundles (Spanish, French, German, Japanese, Korean) and additional native On-Screen Keyboard layouts (AZERTY, QWERTZ, Dvorak, Colemak).
+- **Expanded Localization & Input Layouts — Completed:** Shipped 6 native UI string bundles (`en`, `es`, `fr`, `de`, `ja`, `ko` in `neodesk-core::i18n`, closes `#92`) and 5 native On-Screen Keyboard layouts (`QWERTY`, `AZERTY`, `QWERTZ`, `Dvorak`, `Colemak` with persistent layout selector in `neodesk-shell`, closes `#91`).
 
 ### `v0.3.0` — Multi-Architecture, XR & Desktop Polish (Q2–Q3 2027)
 - **First-Class ARM64 / Apple Silicon Hardware Support:** Expand `aarch64` CI packaging and native GPU/audio/power hardware certification alongside `x86_64`.
 - **Native Wayland Compositor & HDR Polish:** Refine fractional scaling, 10-bit/HDR output pipelines, multi-GPU hotplug, and zero-flicker XWayland/Wine frame presentation in `neodesk-comp`.
 - **Expanded Bare-Metal Windows App & PCVR Matrix:** Keep `winget`, Chocolatey, Office C2R, ClickOnce, and SteamVR/OpenXR hardware passthrough (`neodesk-compat`, `neodesk-vr-bridge`) continuously certified against upstream Wine/DXVK/VKD3D-Proton releases.
-- **Native Screenshot Inline Annotate & Crop:** Add lightweight native crop and markup tools directly inside the screenshot flow without external dependencies.
+- **Native Screenshot Inline Annotate & Crop — Completed:** Shipped native inline frosted-glass crop and markup editor (`Pen`, `Arrow`, `Box`, `Redact` mosaic, `Crop`, 4 color swatches, `Undo`/`Ctrl+Z`, `Copy`, atomic `Save`) directly inside `neodesk-shell`'s screenshot thumbnail flow (`crates/neodesk-shell/src/screenshot/annotate.rs`).
 
 ### `v1.0.0` — Long-Term Stable Desktop & OS Release (Q4 2027 – Q1 2028)
 - **Frozen IPC & Config Schemas:** Guarantee backwards-compatible `~/.config/neodesk/*.toml` schemas and `neodesk` CLI/IPC contracts with automatic lossless migration.

@@ -234,5 +234,46 @@ mod tests {
     fn rejects_invalid_lnk_header() {
         assert_eq!(parse(b"not a lnk"), Err(LnkError::Truncated("ShellLinkHeader")));
         assert_eq!(parse(&[0_u8; 0x4c]), Err(LnkError::InvalidHeader));
+        assert!(LnkError::InvalidHeader.to_string().contains("MS-SHLLINK"));
+        assert!(LnkError::Truncated("IDList body").to_string().contains("IDList body"));
+
+        // ANSI (non-Unicode) .lnk with IDList, LinkInfo common-path suffix, RelativePath, and truncated cases (#93)
+        let mut buf = vec![0_u8; 0x4c];
+        buf[0..4].copy_from_slice(&HEADER_SIZE.to_le_bytes());
+        buf[4..20].copy_from_slice(&SHELL_LINK_CLSID);
+        let flags = FLAG_HAS_LINK_TARGET_ID_LIST | FLAG_HAS_LINK_INFO | FLAG_HAS_RELATIVE_PATH;
+        buf[20..24].copy_from_slice(&flags.to_le_bytes());
+        // IDList (size = 2, 2 dummy bytes)
+        buf.extend_from_slice(&2_u16.to_le_bytes());
+        buf.extend_from_slice(&[0x00, 0x00]);
+        // LinkInfo with LocalBasePath + non-empty CommonPathSuffix
+        let base = b"C:\\Apps\\\0";
+        let suffix = b"demo.exe\0";
+        let mut info = vec![0_u8; 28 + base.len() + suffix.len()];
+        let info_len = u32::try_from(info.len()).unwrap();
+        info[0..4].copy_from_slice(&info_len.to_le_bytes());
+        info[4..8].copy_from_slice(&28_u32.to_le_bytes());
+        info[8..12].copy_from_slice(&1_u32.to_le_bytes());
+        info[16..20].copy_from_slice(&28_u32.to_le_bytes());
+        let suffix_off = u32::try_from(28 + base.len()).unwrap();
+        info[24..28].copy_from_slice(&suffix_off.to_le_bytes());
+        info[28..28 + base.len()].copy_from_slice(base);
+        info[28 + base.len()..].copy_from_slice(suffix);
+        buf.extend_from_slice(&info);
+        // ANSI counted RelativePath
+        buf.extend_from_slice(&8_u16.to_le_bytes());
+        buf.extend_from_slice(b"demo.exe");
+
+        let parsed = parse(&buf).expect("ansi lnk with idlist & suffix");
+        assert_eq!(parsed.target_path.as_deref(), Some("C:\\Apps\\demo.exe"));
+        assert_eq!(parsed.relative_path.as_deref(), Some("demo.exe"));
+
+        // Truncated IDList body returns Truncated error cleanly
+        let mut trunc = vec![0_u8; 0x4c];
+        trunc[0..4].copy_from_slice(&HEADER_SIZE.to_le_bytes());
+        trunc[4..20].copy_from_slice(&SHELL_LINK_CLSID);
+        trunc[20..24].copy_from_slice(&FLAG_HAS_LINK_TARGET_ID_LIST.to_le_bytes());
+        trunc.extend_from_slice(&100_u16.to_le_bytes());
+        assert_eq!(parse(&trunc), Err(LnkError::Truncated("IDList body")));
     }
 }

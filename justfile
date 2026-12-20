@@ -145,7 +145,7 @@ sanitizers: _tmpdir
 mutants-explorer:
     {{scope}} cargo mutants --jobs 1
 
-# Native Rust line coverage across the core logic crates (enforces >=78% floor, writes reports/rust-coverage.json).
+# Native Rust line coverage across the core logic crates (enforces >=90% floor for OpenSSF Gold, writes reports/rust-coverage.json).
 coverage-rust: _tmpdir
     #!/usr/bin/env bash
     set -euo pipefail
@@ -161,7 +161,7 @@ coverage-rust: _tmpdir
     CARGO_BUILD_JOBS=1 cargo llvm-cov clean --workspace
     mkdir -p target/llvm-cov-target/debug/examples
     cp target/debug/examples/sandbox_probe target/llvm-cov-target/debug/examples/sandbox_probe
-    CARGO_BUILD_JOBS=1 {{scope}} cargo llvm-cov --no-clean --locked --fail-under-lines 78 -p neodesk-core -p neodesk-explorer-core -p neodesk-compat-core --summary-only --json --output-path reports/rust-coverage.json
+    CARGO_BUILD_JOBS=1 {{scope}} cargo llvm-cov --no-clean --locked --fail-under-lines 90 -p neodesk-core -p neodesk-explorer-core -p neodesk-compat-core --summary-only --json --output-path reports/rust-coverage.json
     python3 -c 'import json; d=json.load(open("reports/rust-coverage.json"))["data"][0]["totals"]["lines"]; print("Rust core line coverage: %.2f%% (%d/%d)" % (d["percent"], d["covered"], d["count"]))'
 
 quality: format-check lint typecheck rust test deadcode security-audit

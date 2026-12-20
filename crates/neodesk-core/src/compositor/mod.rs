@@ -248,3 +248,141 @@ pub fn active_backend() -> Box<dyn Backend> {
     }
     Box::new(hyprland::Hyprland::default())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    struct StubBackend {
+        monitors: Result<Vec<Monitor>, CompositorError>,
+        focused: RefCell<Vec<String>>,
+    }
+
+    impl Backend for StubBackend {
+        fn monitors(&self) -> Result<Vec<Monitor>, CompositorError> {
+            self.monitors.clone()
+        }
+
+        fn exit_session(&self) -> Result<(), CompositorError> {
+            Ok(())
+        }
+
+        fn windows(&self) -> Result<Vec<Window>, CompositorError> {
+            Ok(Vec::new())
+        }
+
+        fn focus_window(&self, window: &Window) -> Result<(), CompositorError> {
+            self.focused.borrow_mut().push(window.address.clone());
+            Ok(())
+        }
+
+        fn minimise_window(&self, _window: &Window) -> Result<(), CompositorError> {
+            Ok(())
+        }
+
+        fn restore_window(&self, _window: &Window) -> Result<(), CompositorError> {
+            Ok(())
+        }
+
+        fn close_window(&self, _window: &Window) -> Result<(), CompositorError> {
+            Ok(())
+        }
+    }
+
+    fn sample_monitor(name: &str, enabled: bool, focused: bool, transform: i64, scale: f64) -> Monitor {
+        Monitor {
+            name: name.to_owned(),
+            description: "Test Monitor".to_owned(),
+            mode: Mode { width: 2560, height: 1600, refresh_hz: 60.0 },
+            available_modes: vec![Mode { width: 2560, height: 1600, refresh_hz: 60.0 }],
+            x: 0,
+            y: 0,
+            scale,
+            transform,
+            focused,
+            enabled,
+            vrr: false,
+            mirror_of: None,
+            primary: focused,
+        }
+    }
+
+    fn sample_window(workspace: &str) -> Window {
+        Window {
+            address: "0x1234".to_owned(),
+            stable_id: "win-1".to_owned(),
+            wm_class: "org.neodesk.Test".to_owned(),
+            initial_class: "org.neodesk.Test".to_owned(),
+            title: "Test".to_owned(),
+            workspace: workspace.to_owned(),
+        }
+    }
+
+    #[test]
+    fn error_display_monitor_logical_size_and_window_predicates() {
+        let err = CompositorError("no compositor".to_owned());
+        assert_eq!(err.to_string(), "no compositor");
+
+        let landscape = sample_monitor("eDP-1", true, true, 0, 2.0);
+        assert_eq!(landscape.logical_size(), (1280, 800));
+        let portrait = sample_monitor("eDP-1", true, true, 1, 2.0);
+        assert_eq!(portrait.logical_size(), (800, 1280));
+
+        assert!(is_minimised(&sample_window(MINIMISED_WORKSPACE)));
+        assert!(!is_hidden_away(&sample_window(MINIMISED_WORKSPACE)));
+        assert!(is_hidden_away(&sample_window("special:scratch")));
+        assert!(!is_hidden_away(&sample_window("1")));
+    }
+
+    #[test]
+    fn backend_default_methods_and_focused_monitor_selection() {
+        let win = sample_window("1");
+        let stub = StubBackend {
+            monitors: Ok(vec![
+                sample_monitor("DP-1", false, true, 0, 1.0),
+                sample_monitor("eDP-1", true, false, 0, 2.0),
+                sample_monitor("HDMI-A-1", true, true, 0, 1.0),
+            ]),
+            focused: RefCell::new(Vec::new()),
+        };
+
+        stub.swap_window(&win).unwrap();
+        assert_eq!(*stub.focused.borrow(), vec!["0x1234"]);
+        assert!(stub.switch_workspace("2").is_err());
+        assert!(stub.switch_workspace_on("2", Some("eDP-1")).is_err());
+        assert!(stub.move_window_to_workspace(&win, "2").is_err());
+        assert!(!stub.supports_configure_monitor());
+        assert!(
+            stub.configure_monitor(&MonitorConfig {
+                name: "eDP-1".into(),
+                enabled: true,
+                mode: None,
+                position: None,
+                scale: None,
+                transform: None,
+                vrr: None,
+                mirror_of: None,
+                primary: None,
+            })
+            .is_err()
+        );
+        assert_eq!(stub.focused_monitor().unwrap().name, "HDMI-A-1");
+
+        let fallback = StubBackend {
+            monitors: Ok(vec![sample_monitor("eDP-1", true, false, 0, 2.0)]),
+            focused: RefCell::new(Vec::new()),
+        };
+        assert_eq!(fallback.focused_monitor().unwrap().name, "eDP-1");
+
+        let none_enabled = StubBackend {
+            monitors: Ok(vec![sample_monitor("eDP-1", false, false, 0, 2.0)]),
+            focused: RefCell::new(Vec::new()),
+        };
+        assert!(none_enabled.focused_monitor().is_err());
+
+        // Exercise active_backend() smoke path without mutating process env.
+        let _backend = active_backend();
+    }
+}

@@ -1463,5 +1463,143 @@ mod tests {
     fn rejects_non_pe_and_truncated_inputs() {
         assert_eq!(inspect(b"short"), Err(PeError::Truncated("DOS header")));
         assert_eq!(inspect(&[0_u8; 128]), Err(PeError::NotPe("missing MZ signature")));
+
+        // Malformed / adversarial PE headers (issue #93)
+        let mut bad_lfanew = vec![0_u8; 0x100];
+        bad_lfanew[0..2].copy_from_slice(b"MZ");
+        bad_lfanew[0x3c..0x40].copy_from_slice(&0xFFFF_u32.to_le_bytes());
+        assert!(inspect(&bad_lfanew).is_err());
+
+        let mut bad_pe_sig = vec![0_u8; 0x200];
+        bad_pe_sig[0..2].copy_from_slice(b"MZ");
+        bad_pe_sig[0x3c..0x40].copy_from_slice(&0x80_u32.to_le_bytes());
+        bad_pe_sig[0x80..0x84].copy_from_slice(b"NOPE");
+        assert!(inspect(&bad_pe_sig).is_err());
+
+        let mut bad_opt_magic = build_minimal_pe(MACHINE_AMD64, true, SUBSYSTEM_WINDOWS_GUI, None);
+        bad_opt_magic[0x98..0x9a].copy_from_slice(&0xDEAD_u16.to_le_bytes());
+        assert!(inspect(&bad_opt_magic).is_err());
+
+        // Malformed MSI returns None
+        assert!(inspect_msi(b"not-ole2").is_none());
+        assert!(inspect_msi(&OLE2_MAGIC).is_some());
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn classifies_all_installer_frameworks_dib_icons_anticheat_and_runtime_plans() {
+        // DIB (non-PNG) icon gets wrapped into valid .ico container
+        let dib_payload = vec![40_u8, 0, 0, 0, 32, 0, 0, 0, 64, 0, 0, 0, 1, 0, 32, 0];
+        let pe_dib = build_minimal_pe(MACHINE_AMD64, true, SUBSYSTEM_WINDOWS_GUI, Some(&dib_payload));
+        let info_dib = inspect(&pe_dib).expect("pe with dib icon");
+        let icon = info_dib.best_icon.as_ref().expect("dib icon");
+        assert!(!icon.is_png);
+        assert_eq!(&icon.bytes[0..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!(icon.bytes.len(), 22 + dib_payload.len());
+
+        // Every installer framework classifier + DLL + Electron/CEF detection
+        let empty_v = VersionInfo::default();
+        assert_eq!(classify_binary(true, &[], &empty_v, b"", None), BinaryKind::DynamicLibrary);
+        assert_eq!(
+            classify_binary(false, &[".wixburn".into()], &empty_v, b"", None),
+            BinaryKind::Installer(InstallerFramework::WixBurn)
+        );
+        assert_eq!(
+            classify_binary(false, &[], &empty_v, b"\xef\xbe\xad\xdeNullsoftInst", None),
+            BinaryKind::Installer(InstallerFramework::Nsis)
+        );
+        assert_eq!(
+            classify_binary(false, &[], &empty_v, b"InstallShield", None),
+            BinaryKind::Installer(InstallerFramework::InstallShield)
+        );
+        assert_eq!(
+            classify_binary(false, &[], &empty_v, b"SquirrelAwareVersion", None),
+            BinaryKind::Installer(InstallerFramework::Squirrel)
+        );
+        assert_eq!(
+            classify_binary(false, &[], &empty_v, b";!@Install@!UTF-8!", None),
+            BinaryKind::Installer(InstallerFramework::SevenZipSfx)
+        );
+        assert_eq!(
+            classify_binary(false, &[], &empty_v, b"", Some("MyApp_Setup.exe")),
+            BinaryKind::Installer(InstallerFramework::GenericSetup)
+        );
+        assert_eq!(classify_binary(false, &[], &empty_v, b"", Some("MyLauncher.exe")), BinaryKind::PortableApp);
+        assert!(is_generic_product_name("Setup"));
+        assert!(!is_generic_product_name("Blender"));
+        assert!(detect_electron_or_cef(&["libcef.dll".into()], &empty_v));
+        assert!(detect_electron_or_cef(
+            &[],
+            &VersionInfo { original_filename: Some("Electron.exe".into()), ..VersionInfo::default() }
+        ));
+
+        // All anti-cheat advisories
+        assert_eq!(
+            detect_anti_cheat(&["faceit.sys".into()], &empty_v, Path::new("/tmp/f.exe")).unwrap().kind,
+            AntiCheatKind::Faceit
+        );
+        assert_eq!(
+            detect_anti_cheat(&["eaanticheat.dll".into()], &empty_v, Path::new("/tmp/e.exe")).unwrap().kind,
+            AntiCheatKind::EaJavelin
+        );
+        assert_eq!(
+            detect_anti_cheat(&["beclient_x64.dll".into()], &empty_v, Path::new("/tmp/b.exe")).unwrap().kind,
+            AntiCheatKind::BattlEye
+        );
+        assert!(detect_anti_cheat(&[], &empty_v, Path::new("/tmp/clean.exe")).is_none());
+
+        // Synthesize runtime plan for DX11 + VC2013/2010 + WebView2 + FAudio + hostfxr + Steam game + MediaFoundation
+        let mut game_pe = info_dib.clone();
+        game_pe.imported_dlls = vec![
+            "d3d11.dll".into(),
+            "msvcr120.dll".into(),
+            "msvcr100.dll".into(),
+            "webview2loader.dll".into(),
+            "xaudio2_9.dll".into(),
+            "steam_api64.dll".into(),
+            "hostfxr.dll".into(),
+        ];
+        game_pe.is_dotnet = true;
+        let plan = synthesize_runtime_plan(Some(&game_pe), None, "CoolGame.exe");
+        assert_eq!(plan.engine, WindowsEngine::GeProton);
+        assert!(plan.is_game);
+        for verb in ["dxvk", "vcrun2013", "vcrun2010", "webview2", "faudio", "dotnetdesktop8"] {
+            assert!(plan.runtime_verbs.contains(&verb.to_owned()), "missing {verb}");
+        }
+
+        let mut mf_pe = info_dib;
+        mf_pe.imported_dlls = vec!["mfplat.dll".into()];
+        let mf_plan = synthesize_runtime_plan(Some(&mf_pe), None, "VideoTool.exe");
+        assert_eq!(mf_plan.engine, WindowsEngine::GeProton);
+
+        // inspect_path small file + sibling .runtimeconfig.json + setup filename heuristic
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let exe = tmp.path().join("WidgetSetup.exe");
+        let pe = build_minimal_pe(MACHINE_AMD64, true, SUBSYSTEM_WINDOWS_GUI, None);
+        std::fs::write(&exe, &pe).unwrap();
+        std::fs::write(
+            tmp.path().join("WidgetSetup.runtimeconfig.json"),
+            r#"{"runtimeOptions":{"framework":{"name":"Microsoft.WindowsDesktop.App","version":"8.0.11"}}}"#,
+        )
+        .unwrap();
+        let disk_info = inspect_path(&exe).expect("inspect_path small");
+        assert_eq!(disk_info.dotnet_desktop_major, Some(8));
+        assert_eq!(disk_info.binary_kind, BinaryKind::Installer(InstallerFramework::GenericSetup));
+
+        // inspect_path bounded (>32 MiB sparse file) exercising bounded header, .rsrc, and head/tail windows
+        let big_exe = tmp.path().join("HugeInno.exe");
+        {
+            use std::io::Write as _;
+            let mut f = File::create(&big_exe).unwrap();
+            let mut fake_png = PNG_MAGIC.to_vec();
+            fake_png.extend_from_slice(b"IHDR-big");
+            let big_pe = build_minimal_pe(MACHINE_AMD64, true, SUBSYSTEM_WINDOWS_GUI, Some(&fake_png));
+            f.write_all(&big_pe).unwrap();
+            f.seek(SeekFrom::Start(34 * 1024 * 1024)).unwrap();
+            f.write_all(b"Inno Setup Setup Data").unwrap();
+        }
+        let big_info = inspect_path(&big_exe).expect("inspect_path bounded");
+        assert_eq!(big_info.binary_kind, BinaryKind::Installer(InstallerFramework::InnoSetup));
+        assert!(big_info.best_icon.is_some());
     }
 }

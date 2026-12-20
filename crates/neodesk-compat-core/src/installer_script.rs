@@ -1663,5 +1663,127 @@ installer:
         ] {
             assert!(builtin_script_by_slug(slug).is_some(), "missing built-in storefront script '{slug}'");
         }
+
+        let catalog_all = builtin_catalog_games("");
+        assert_eq!(catalog_all.len(), 11);
+        let battle = builtin_catalog_games("battle");
+        assert_eq!(battle.len(), 1);
+        assert_eq!(battle[0].slug, "battle-net");
+    }
+
+    #[test]
+    fn yaml_parser_handles_sequences_block_scalars_inline_json_and_errors() {
+        assert!(parse_yaml_to_json("   # comment only\n---\n...\n").is_err());
+
+        let yaml = r#"
+---
+name: "Quoted \"App\" # not comment"
+enabled: true
+disabled: False
+count: 42
+nothing: null
+empty_map:
+inline_obj: {"a": 1, "b": true}
+inline_arr: ["x", "y"]
+literal: |
+  line one
+  line two
+folded: >-
+  part one
+  part two
+items:
+  - first
+  -
+    nested_key: 'single quoted'
+  - key1: val1
+    key2: 7
+"#;
+        let val = parse_yaml_to_json(yaml).expect("valid yaml");
+        assert_eq!(val["name"], "Quoted \"App\" # not comment");
+        assert_eq!(val["enabled"], true);
+        assert_eq!(val["disabled"], false);
+        assert_eq!(val["count"], 42);
+        assert!(val["nothing"].is_null());
+        assert!(val["empty_map"].is_null());
+        assert_eq!(val["inline_obj"]["a"], 1);
+        assert_eq!(val["inline_arr"][1], "y");
+        assert_eq!(val["literal"], "line one\nline two");
+        assert_eq!(val["folded"], "part one part two");
+        assert_eq!(val["items"][0], "first");
+        assert_eq!(val["items"][1]["nested_key"], "single quoted");
+        assert_eq!(val["items"][2]["key2"], 7);
+
+        let top_seq = parse_yaml_to_json("- alpha\n- beta\n").expect("top-level sequence");
+        assert_eq!(top_seq[1], "beta");
+    }
+
+    #[test]
+    fn decodes_all_installer_step_variants_wine_overrides_and_system_env() {
+        let doc = serde_json::json!({
+            "name": "Full Test Game",
+            "version": "1.2",
+            "runner": "wine",
+            "description": "Tests every installer action",
+            "script": {
+                "files": [
+                    { "setup": "https://example.com/setup.exe?v=1" },
+                    { "patch": { "url": "https://example.com/dl/noext", "filename": "patch.zip" } },
+                    { "disc": "N/A:Please select disc image" }
+                ],
+                "game": {
+                    "exe": "drive_c/Game/game.exe",
+                    "args": "--fullscreen --lang=en",
+                    "working_dir": "$GAMEDIR/drive_c/Game",
+                    "gogid": 1_207_658_924
+                },
+                "wine": {
+                    "version": "ge-proton",
+                    "dxvk": true,
+                    "vkd3d": false,
+                    "esync": true,
+                    "fsync": false,
+                    "overrides": {
+                        "d3d11": "native,builtin",
+                        "dwrite": "disabled",
+                        "msvcr120": "native",
+                        "winemenubuilder.exe": "builtin",
+                        "ole32": "builtin,native"
+                    }
+                },
+                "system": {
+                    "gamemode": true,
+                    "gamescope": true,
+                    "mangohud": true,
+                    "env": { "STR": "val", "NUM": 42, "FLAG": true, "OFF": false }
+                },
+                "installer": [
+                    { "task": { "name": "create_prefix", "arch": "win64" } },
+                    { "task": { "name": "wineexec", "executable": "setup", "args": "/S", "blocking": false } },
+                    { "task": { "name": "winetricks", "app": "vcrun2022" } },
+                    { "task": { "name": "set_regedit", "path": "HKCU\\Software\\Test", "key": "Mode", "value": 1, "type": "REG_DWORD" } },
+                    { "task": { "name": "wineserver", "args": "-k" } },
+                    { "extract": { "file": "patch", "dst": "$GAMEDIR/patch", "format": "zip" } },
+                    { "move": { "src": "$GAMEDIR/a", "dst": "$GAMEDIR/b" } },
+                    { "merge": { "src": "$GAMEDIR/b", "dst": "$GAMEDIR/c" } },
+                    { "copy": { "src": "$GAMEDIR/c", "dst": "$GAMEDIR/d" } },
+                    { "chmodx": "$GAMEDIR/run.sh" },
+                    { "write_file": { "file": "$GAMEDIR/cfg.txt", "content": "ok=1" } },
+                    { "write_json": { "file": "$GAMEDIR/cfg.json", "data": { "k": "v" }, "merge": false } },
+                    { "write_config": { "file": "$GAMEDIR/game.ini", "section": "Video", "key": "Width", "value": "1920" } }
+                ]
+            }
+        });
+        let script = decode_script_value(&doc).expect("decode full script");
+        assert_eq!(script.files.len(), 3);
+        assert_eq!(script.steps.len(), 13);
+        assert_eq!(script.game.gogid.as_deref(), Some("1207658924"));
+        assert_eq!(script.wine.overrides.get("dwrite").map(String::as_str), Some(""));
+        assert_eq!(script.wine.overrides.get("msvcr120").map(String::as_str), Some("n"));
+        assert_eq!(script.wine.overrides.get("ole32").map(String::as_str), Some("b,n"));
+        assert_eq!(script.system.env.get("NUM").map(String::as_str), Some("42"));
+        assert_eq!(script.system.env.get("FLAG").map(String::as_str), Some("1"));
+        assert_eq!(script.system.env.get("OFF").map(String::as_str), Some("0"));
+        assert!(script.system.gamescope && script.system.mangohud);
+        assert_eq!(sanitize_filename(".."), "installer.bin");
     }
 }

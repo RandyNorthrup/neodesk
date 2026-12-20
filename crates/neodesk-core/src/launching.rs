@@ -231,4 +231,50 @@ mod tests {
         assert_eq!(find_program("sh", Some(OsString::from("/nonexistent"))), None);
         assert_eq!(find_program("/abs/x", None), Some(PathBuf::from("/abs/x")));
     }
+
+    #[test]
+    fn preferred_terminal_launch_open_and_reveal_fallback() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(preferred_terminal(dir.path()), "");
+
+        std::fs::write(
+            dir.path().join(TERMINALS_LIST),
+            "\n# comment\n  org.neodesk.Terminal.desktop  \nfoot.desktop\n",
+        )
+        .unwrap();
+        assert_eq!(preferred_terminal(dir.path()), "org.neodesk.Terminal.desktop");
+        let _ = default_terminal(dir.path());
+
+        let mut recorded: Vec<Vec<String>> = Vec::new();
+        let mut record = |argv: &[String]| {
+            recorded.push(argv.to_vec());
+            Ok(())
+        };
+        launch_app("demo.desktop", &mut record, &["/tmp/a.txt".to_owned()]).unwrap();
+        open_target("https://example.com", &mut record).unwrap();
+        let err_bus = Err(glib::Error::new(gio::IOErrorEnum::Failed, "no bus"));
+        reveal_on(err_bus, "/home/u/Documents/report.pdf", &mut record).unwrap();
+
+        assert_eq!(recorded[0], vec!["gio", "launch", "demo.desktop", "/tmp/a.txt"]);
+        assert_eq!(recorded[1], vec!["gio", "open", "https://example.com"]);
+        assert_eq!(recorded[2], vec!["gio", "open", "/home/u/Documents"]);
+    }
+
+    #[test]
+    fn spawn_uses_provided_env_path_and_reports_missing_systemd_run() {
+        let mut empty_env = HashMap::new();
+        empty_env.insert("PATH".to_owned(), "/nonexistent-neodesk-bin".to_owned());
+        let err = spawn(&["/bin/true".to_owned()], Some(&empty_env)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+
+        // Provide a fake `systemd-run` executable in a temp dir so spawn runs cleanly without touching host systemd.
+        let bin_dir = tempfile::tempdir().expect("tempdir");
+        let fake_sd = bin_dir.path().join("systemd-run");
+        std::fs::write(&fake_sd, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&fake_sd, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut env = HashMap::new();
+        env.insert("PATH".to_owned(), bin_dir.path().to_string_lossy().into_owned());
+        spawn(&["echo".to_owned(), "ok".to_owned()], Some(&env)).expect("spawn with fake systemd-run");
+    }
 }

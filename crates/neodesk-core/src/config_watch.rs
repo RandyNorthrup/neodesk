@@ -95,3 +95,99 @@ fn read(path: &PathBuf, who: &str, apply: &Apply) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn os_error_formats_errno_and_custom_errors() {
+        let missing = fs::read_to_string("/nonexistent/neodesk-watch-test.toml").unwrap_err();
+        let formatted = os_error(&missing, Path::new("/tmp/missing.toml"));
+        assert!(formatted.starts_with("[Errno "), "unexpected: {formatted}");
+        assert!(formatted.contains("'/tmp/missing.toml'"));
+
+        let custom = io::Error::other("synthetic failure");
+        assert_eq!(os_error(&custom, Path::new("/tmp/x")), "synthetic failure");
+    }
+
+    #[test]
+    fn read_applies_valid_config_and_ignores_invalid_or_missing_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+
+        let applied = Rc::new(Cell::new(0usize));
+        let applied_clone = Rc::clone(&applied);
+        let apply: Apply = Box::new(move |cfg| {
+            assert_eq!(cfg.appearance.theme, "slate");
+            applied_clone.set(applied_clone.get() + 1);
+        });
+
+        // Missing file does not call apply.
+        read(&path, "test-watch", &apply);
+        assert_eq!(applied.get(), 0);
+
+        // Invalid TOML does not call apply.
+        fs::write(&path, "appearance = [unclosed").unwrap();
+        read(&path, "test-watch", &apply);
+        assert_eq!(applied.get(), 0);
+
+        // Valid TOML calls apply.
+        fs::write(&path, "[appearance]\ntheme = \"slate\"\n").unwrap();
+        read(&path, "test-watch", &apply);
+        assert_eq!(applied.get(), 1);
+    }
+
+    #[test]
+    fn follow_watches_file_changes_debounces_and_cancels() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[appearance]\ntheme = \"slate\"\n").unwrap();
+
+        let ctx = glib::MainContext::default();
+        let _owner = loop {
+            if let Ok(guard) = ctx.acquire() {
+                break guard;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+        let seen_cb = Rc::clone(&seen);
+
+        let follow = Follow::new(
+            &path,
+            "test-follow",
+            Box::new(move |cfg| {
+                seen_cb.borrow_mut().push(cfg.appearance.theme);
+            }),
+        )
+        .expect("follow monitor");
+
+        // Trigger two rapid atomic saves to exercise debounce cancellation of the first pending timer.
+        crate::paths::write_atomic(&path, "[appearance]\ntheme = \"sand\"\n").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_millis(50);
+        while std::time::Instant::now() < deadline {
+            ctx.iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        crate::paths::write_atomic(&path, "[appearance]\ntheme = \"powder-blue\"\n").unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_millis(2000);
+        while std::time::Instant::now() < deadline && seen.borrow().is_empty() {
+            ctx.iteration(false);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        follow.cancel();
+        // Drain any remaining queued callbacks before releasing the default MainContext.
+        while ctx.iteration(false) {}
+        assert!(
+            seen.borrow().iter().any(|t| t == "powder-blue"),
+            "expected powder-blue update from atomic config save, got {:?}",
+            seen.borrow()
+        );
+    }
+}

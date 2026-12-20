@@ -1840,4 +1840,92 @@ mod tests {
         server.join().expect("server thread");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn osk_tiling_focus_pin_float_and_workspace_dispatches_cover_all_edges() {
+        const TWO_TILED_WRONG_AXIS: &str = r#"[
+            {"address":"0x55d1c0b1","title":"Editor","mapped":true,"hidden":false,"floating":false,"at":[0,0],"size":[640,800],"workspace":{"id":1,"name":"1"},"focusHistoryID":0},
+            {"address":"0x55d1c0b2","title":"NeoDesk On-Screen Keyboard","mapped":true,"hidden":false,"floating":false,"at":[640,0],"size":[640,800],"workspace":{"id":1,"name":"1"},"focusHistoryID":1}
+        ]"#;
+        const FLOATING_OSK: &str = r#"[
+            {"address":"0x55d1c0b2","title":"NeoDesk On-Screen Keyboard","mapped":true,"hidden":false,"floating":true,"at":[10,472],"size":[1260,318],"workspace":{"id":1,"name":"1"},"focusHistoryID":0}
+        ]"#;
+        const ACTIVE_OSK: &str = r#"{"address":"0x55d1c0b2","title":"NeoDesk On-Screen Keyboard"}"#;
+        const ACTIVE_EDITOR: &str = r#"{"address":"0x55d1c0b1","title":"Editor"}"#;
+
+        // Wrong axis + wrong side -> exercises movetoroot, togglesplit, swapsplit, splitratio, restore_focus.
+        let (hypr, calls) = recording(vec![("clients", TWO_TILED_WRONG_AXIS)]);
+        assert_eq!(
+            hypr.tile_window_bottom_by_title("NeoDesk On-Screen Keyboard", 0, 1280, 800, 300, Some("0x55d1c0b1")),
+            Ok(true)
+        );
+        let rec = calls.lock().unwrap();
+        assert!(rec.iter().any(|c| c.iter().any(|a| a.contains("movetoroot"))));
+        assert!(rec.iter().any(|c| c.iter().any(|a| a.contains("togglesplit"))));
+        assert!(rec.iter().any(|c| c.iter().any(|a| a.contains("swapsplit"))));
+        assert!(rec.iter().any(|c| c.iter().any(|a| a.contains("0x55d1c0b1"))));
+
+        // Floating OSK requested to tile on a workspace with no other tiled windows -> untiles & returns Ok(true).
+        let (hypr_float, _) = recording(vec![("clients", FLOATING_OSK)]);
+        assert_eq!(
+            hypr_float.tile_window_to_position_by_title(
+                "NeoDesk On-Screen Keyboard",
+                OskPlacementSpec {
+                    position: OskStartPosition::Floating,
+                    mon_x: 0,
+                    mon_y: 0,
+                    mon_w: 1280,
+                    mon_h: 800,
+                    target_w: 580,
+                    target_h: 318,
+                    float_rect: (10, 472, 1260, 318),
+                },
+                None,
+            ),
+            Ok(true)
+        );
+        assert_eq!(hypr_float.position_window_by_title("NeoDesk On-Screen Keyboard", 10, 472, 1260, 318), Ok(true));
+        assert_eq!(hypr_float.position_window_by_title("Missing", 0, 0, 100, 100), Ok(false));
+        assert_eq!(hypr_float.toggle_float_by_title("NeoDesk On-Screen Keyboard"), Ok(Some(false)));
+        assert_eq!(hypr_float.toggle_float_by_title("Missing"), Ok(None));
+        assert_eq!(hypr_float.toggle_pin_by_title("NeoDesk On-Screen Keyboard"), Ok(true));
+        assert_eq!(hypr_float.toggle_pin_by_title("Missing"), Ok(false));
+        hypr_float.enable_osk_key_highlights().unwrap();
+        hypr_float.disable_osk_key_highlights().unwrap();
+
+        // active_non_title_window & focus_last_non_title_window (both when OSK is focused and when Editor is focused).
+        let (hypr_focus, _) = recording(vec![("activewindow", ACTIVE_OSK), ("clients", TWO_TILED_WRONG_AXIS)]);
+        assert_eq!(hypr_focus.active_non_title_window("NeoDesk On-Screen Keyboard"), Ok(None));
+        assert_eq!(
+            hypr_focus.focus_last_non_title_window("NeoDesk On-Screen Keyboard", None),
+            Ok(Some("0x55d1c0b1".to_owned()))
+        );
+        let (hypr_ed, _) = recording(vec![("activewindow", ACTIVE_EDITOR), ("clients", TWO_TILED_WRONG_AXIS)]);
+        assert_eq!(hypr_ed.active_non_title_window("NeoDesk On-Screen Keyboard"), Ok(Some("0x55d1c0b1".to_owned())));
+        assert_eq!(
+            hypr_ed.focus_last_non_title_window("NeoDesk On-Screen Keyboard", None),
+            Ok(Some("0x55d1c0b1".to_owned()))
+        );
+
+        // Workspace switch, move_window_to_workspace, parse_osk_key_event, escape_lua_regex.
+        let win = Window {
+            address: "0x55d1c0b1".into(),
+            stable_id: String::new(),
+            wm_class: "Ed".into(),
+            initial_class: "Ed".into(),
+            title: "Editor".into(),
+            workspace: "1".into(),
+        };
+        hypr_ed.switch_workspace("2").unwrap();
+        hypr_ed.switch_workspace("media").unwrap();
+        assert!(hypr_ed.switch_workspace("  ").is_err());
+        hypr_ed.move_window_to_workspace(&win, "3").unwrap();
+        hypr_ed.move_window_to_workspace(&win, "media").unwrap();
+        assert!(hypr_ed.move_window_to_workspace(&win, "").is_err());
+        assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:28:1"), Some((28, true)));
+        assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:28:0"), Some((28, false)));
+        assert_eq!(parse_osk_key_event("custom>>neodesk-osk-key:28:2"), None);
+        assert_eq!(parse_osk_key_event("other>>foo"), None);
+        assert!(escape_lua_regex("NeoDesk (v1.0) \"test\"").contains("\\\""));
+    }
 }

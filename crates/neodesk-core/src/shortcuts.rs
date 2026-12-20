@@ -636,5 +636,28 @@ action = "@minimise-focused"
         let conflicts = set.conflicts();
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].ids, vec!["a", "b"]);
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("sub/shortcuts.toml");
+        set.save(&path).expect("save shortcuts");
+        let reloaded = ShortcutSet::load_or_default(&path).expect("load shortcuts");
+        assert_eq!(reloaded, set);
+
+        // Missing file loads defaults; malformed release/TOML returns ShortcutError with Display text.
+        assert_eq!(
+            ShortcutSet::load_or_default(&tmp.path().join("missing.toml")).expect("defaults"),
+            ShortcutSet::defaults()
+        );
+        let bad_rel = ShortcutSet::parse_toml(
+            "[[shortcut]]\nid=\"x\"\nkeys=\"Super+X\"\naction=\"@close-focused\"\nrelease=\"yes\"\n",
+        )
+        .unwrap_err();
+        assert!(bad_rel.to_string().contains("boolean"));
+        assert!(
+            ShortcutSet::parse_toml("[[shortcut]]\nid=\"\"\nkeys=\"Super+X\"\naction=\"@close-focused\"\n").is_err()
+        );
+        assert!(ShortcutError::Io("disk full".into()).to_string().contains("disk full"));
+        assert!(ShortcutError::InvalidKey("bad".into()).to_string().contains("bad"));
+        assert!(ShortcutError::InvalidAction("bad".into()).to_string().contains("bad"));
     }
 }

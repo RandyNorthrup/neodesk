@@ -351,4 +351,39 @@ mod tests {
         assert_eq!(type_name(false, false, "application/octet-stream", "README"), "File");
         assert!(listed(dir.path(), "link").is_symlink);
     }
+
+    #[test]
+    fn sortable_impl_for_item_and_rc_covers_trash_dates_and_sizes() {
+        use std::rc::Rc;
+
+        use crate::sorting::Sortable;
+
+        let info = gio::FileInfo::new();
+        info.set_name("budget.csv");
+        info.set_display_name("budget.csv");
+        info.set_file_type(gio::FileType::Regular);
+        info.set_content_type("text/csv");
+        info.set_attribute_uint64("standard::size", 2048);
+        info.set_attribute_uint64("time::modified", 1_700_000_000);
+        info.set_attribute_uint32("time::modified-usec", 250);
+        info.set_attribute_uint64("time::created", 1_699_000_000);
+        info.set_attribute_uint32("time::created-usec", 100);
+        info.set_attribute_byte_string("trash::orig-path", "/home/u/Finance/budget.csv");
+        info.set_attribute_string("trash::deletion-date", "2026-12-20T10:00:00");
+        info.set_icon(&gio::ThemedIcon::new("text-csv"));
+
+        let file = gio::File::for_uri("trash:///budget.csv");
+        let item = Rc::new(Item::from_info(&file, &info));
+        assert_eq!(item.name(), "budget.csv");
+        assert!(item.is_file_like());
+        assert_eq!(item.date_modified(), 1_700_000_000_000_250);
+        assert_eq!(item.date_created(), 1_699_000_000_000_100);
+        assert_ne!(item.item_type(), "");
+        assert_eq!(item.size(), 2048);
+        assert_ne!(item.path(), "");
+        assert_eq!(item.original_folder(), Some("/home/u/Finance"));
+        assert!(item.date_deleted().is_some());
+        assert_eq!(item.first_tag(), None);
+        assert_ne!(item.icon_names.len(), 0);
+    }
 }

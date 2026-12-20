@@ -303,4 +303,34 @@ mod tests {
         assert_eq!(go("   "), None);
         assert_eq!(resolve("x", &Place::Home, &drives(), home), None, "no folder to be relative to");
     }
+
+    #[test]
+    fn covers_network_settings_remote_breadcrumbs_and_place_accessors() {
+        let home = Path::new("/home/u");
+        let here = Place::Home;
+        assert_eq!(Place::Home.uri(), "");
+        assert_eq!(Place::Network(None).uri(), "");
+        assert_eq!(Place::Settings.uri(), "");
+        assert!(Place::Settings.file().is_none());
+
+        assert_eq!(steps(&Place::Network(None), &drives())[0].name, NETWORK_NAME);
+        let host_steps = steps(&Place::Network(Some("MINI-DT".into())), &drives());
+        assert_eq!(host_steps.len(), 2);
+        assert_eq!(host_steps[1].name, "MINI-DT");
+        assert_eq!(steps(&Place::Settings, &drives())[0].name, SETTINGS_NAME);
+
+        assert_eq!(text(&Place::Network(None), &drives()), NETWORK_NAME);
+        assert_eq!(text(&Place::Network(Some("MINI-DT".into())), &drives()), "\\\\MINI-DT");
+        assert_eq!(text(&Place::Settings, &drives()), SETTINGS_NAME);
+        assert_eq!(text(&Place::Folder(TRASH_URI.to_owned()), &drives()), RECYCLE_BIN_NAME);
+        let search = Place::Search { root: Place::path(Path::new("/home")).uri(), query: "q".into() };
+        assert_eq!(text(&search, &drives()), "C:\\home");
+
+        assert_eq!(resolve("network", &here, &drives(), home), Some(Place::Network(None)));
+        assert_eq!(resolve("network:///", &here, &drives(), home), Some(Place::Network(None)));
+        assert_eq!(resolve("\\\\MINI-DT", &here, &drives(), home), Some(Place::Network(Some("MINI-DT".into()))));
+
+        let remote_steps = steps(&Place::Folder("sftp://host.local/srv/data".into()), &drives());
+        assert_eq!(remote_steps.last().map(|s| s.name.as_str()), Some("data"));
+    }
 }

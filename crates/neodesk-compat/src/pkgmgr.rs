@@ -606,8 +606,15 @@ fn pick_primary_executable(
             if matches!(info.binary_kind, BinaryKind::Installer(_)) {
                 rank -= 500;
             }
-            if info.subsystem == Subsystem::Gui && cmd_stems.is_empty() {
-                rank += 30;
+            if info.subsystem == Subsystem::Gui {
+                if cand.from_shortcut {
+                    // Dual GUI+CLI suites (e.g. 7-Zip `7zFM.exe` + `7z.exe`, WinRAR) should
+                    // register their Start Menu GUI application as the primary app entry while
+                    // keeping CLI shims wired via `explicit_bins`.
+                    rank += 60;
+                } else if cmd_stems.is_empty() {
+                    rank += 30;
+                }
             }
             if info.best_icon.is_some() {
                 rank += 10;
@@ -1121,25 +1128,47 @@ fn install_winget_payload(
         WingetInstallerType::Portable => {
             let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(pkg_id));
             fs::create_dir_all(&target_dir).map_err(|err| format!("create portable dir: {err}"))?;
-            let bin_name = resolved.commands.first().map_or_else(
-                || dl_path.file_name().and_then(|n| n.to_str()).unwrap_or("app.exe").to_owned(),
-                |c| {
-                    if Path::new(c).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
-                        c.clone()
-                    } else {
-                        format!("{c}.exe")
-                    }
-                },
-            );
-            let dest = target_dir.join(&bin_name);
-            fs::copy(dl_path, &dest).map_err(|err| format!("copy portable exe: {err}"))?;
-            explicit_candidates.push(DiscoveredCandidate {
-                path: dest.clone(),
-                from_shortcut: false,
-                from_explicit: true,
+            // Some upstream winget manifests declare `InstallerType: portable` while serving a
+            // `.zip` archive (e.g. SumatraPDF). Detect ZIP payloads by extension or `PK\x03\x04`
+            // magic bytes and extract them cleanly instead of copying the `.zip` as an executable.
+            let is_zip_magic = fs::File::open(dl_path).is_ok_and(|mut f| {
+                use std::io::Read as _;
+                let mut hdr = [0_u8; 4];
+                f.read_exact(&mut hdr).is_ok() && hdr == [0x50, 0x4b, 0x03, 0x04]
             });
-            for cmd in &resolved.commands {
-                explicit_bins.push((cmd.clone(), dest.clone()));
+            let is_zip_ext = dl_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            if is_zip_magic || is_zip_ext {
+                extract_archive_into(dl_path, &target_dir)?;
+                let mut exes = BTreeMap::new();
+                walk_exes(&target_dir, 0, 6, &mut exes);
+                for p in exes.into_keys() {
+                    explicit_candidates.push(DiscoveredCandidate {
+                        path: p,
+                        from_shortcut: false,
+                        from_explicit: true,
+                    });
+                }
+            } else {
+                let bin_name = resolved.commands.first().map_or_else(
+                    || dl_path.file_name().and_then(|n| n.to_str()).unwrap_or("app.exe").to_owned(),
+                    |c| {
+                        if Path::new(c).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+                            c.clone()
+                        } else {
+                            format!("{c}.exe")
+                        }
+                    },
+                );
+                let dest = target_dir.join(&bin_name);
+                fs::copy(dl_path, &dest).map_err(|err| format!("copy portable exe: {err}"))?;
+                explicit_candidates.push(DiscoveredCandidate {
+                    path: dest.clone(),
+                    from_shortcut: false,
+                    from_explicit: true,
+                });
+                for cmd in &resolved.commands {
+                    explicit_bins.push((cmd.clone(), dest.clone()));
+                }
             }
         }
         WingetInstallerType::Zip => {

@@ -239,4 +239,99 @@ mod tests {
         assert_eq!(layout.type_().as_str(), "(ia{sv}av)");
         assert_eq!(layout.n_children(), 3);
     }
+
+    #[test]
+    fn app_menu_registration_serves_dbusmenu_methods_when_session_bus_is_available() {
+        let ctx = glib::MainContext::default();
+        let _owner = loop {
+            if let Ok(guard) = ctx.acquire() {
+                break guard;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+            return;
+        };
+        let clicked = Rc::new(std::cell::RefCell::new(Vec::<i32>::new()));
+        let clicked_cb = Rc::clone(&clicked);
+        let path = "/org/neodesk/TestAppMenuCoverage";
+        let reg = AppMenuRegistration::register(
+            "org.neodesk.TestCoverage",
+            path,
+            SAMPLE,
+            Rc::new(move |id| clicked_cb.borrow_mut().push(id)),
+        )
+        .expect("register dbusmenu");
+
+        let unique = bus.unique_name().expect("unique name").to_string();
+        let done = Rc::new(std::cell::Cell::new(false));
+        let done_c = Rc::clone(&done);
+        let empty_props: Vec<String> = Vec::new();
+        let bus_step2 = bus.clone();
+        let unique_2 = unique.clone();
+        bus.call(
+            Some(&unique),
+            path,
+            "com.canonical.dbusmenu",
+            "GetLayout",
+            Some(&(0_i32, -1_i32, empty_props).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            2_000,
+            gio::Cancellable::NONE,
+            move |res| {
+                assert!(res.is_ok(), "GetLayout failed: {res:?}");
+                let bus_step3 = bus_step2.clone();
+                let unique_3 = unique_2.clone();
+                let done_step3 = Rc::clone(&done_c);
+                bus_step2.call(
+                    Some(&unique_2),
+                    path,
+                    "com.canonical.dbusmenu",
+                    "AboutToShow",
+                    Some(&(10_i32,).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    2_000,
+                    gio::Cancellable::NONE,
+                    move |res| {
+                        assert!(res.is_ok(), "AboutToShow failed: {res:?}");
+                        let ev_data = glib::Variant::from_variant(&"".to_variant());
+                        let params = glib::Variant::tuple_from_iter([
+                            101_i32.to_variant(),
+                            "clicked".to_variant(),
+                            ev_data,
+                            0_u32.to_variant(),
+                        ]);
+                        bus_step3.call(
+                            Some(&unique_3),
+                            path,
+                            "com.canonical.dbusmenu",
+                            "Event",
+                            Some(&params),
+                            None,
+                            gio::DBusCallFlags::NONE,
+                            2_000,
+                            gio::Cancellable::NONE,
+                            move |res| {
+                                assert!(res.is_ok(), "Event failed: {res:?}");
+                                done_step3.set(true);
+                            },
+                        );
+                    },
+                );
+            },
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline && !done.get() {
+            ctx.iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        assert!(done.get(), "dbusmenu calls did not complete in time");
+        assert_eq!(*clicked.borrow(), vec![101]);
+        drop(reg);
+        while ctx.iteration(false) {}
+    }
 }

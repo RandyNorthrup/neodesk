@@ -550,6 +550,10 @@ pub fn build_launch_env_with_system(
         // Defense-in-depth for pure-WoW64 32-bit processes/installers: Neutron's a16-rdrnolk
         // SKIP_LOADER_INIT reader thread skips Wow64LdrpInitialize on 32-bit winewayland.drv.
         env.insert("NEUTRON_WAYLAND_READER_NOLOCK".to_owned(), "0".to_owned());
+        // Qt6 Quick apps (Audacity 4, MuseScore 4, etc.) default to D3D11 RHI on Windows which
+        // presents blank swapchain frames on Wine Wayland; OpenGL RHI renders full GPU-accelerated
+        // Qt6 Quick UI crisply out of the box (overridable via `manifest.extra_env`).
+        env.insert("QSG_RHI_BACKEND".to_owned(), "opengl".to_owned());
         // Required by wine-neodesk's cross-process DirectComposition WebView2 bridge so DXVK's
         // `CreateSwapChainForComposition` succeeds for embedded `msedgewebview2.exe` hosts
         // (Microsoft 365 OneAuth sign-in, Adobe Creative Cloud, FL Studio, etc.).
@@ -1524,5 +1528,178 @@ mod tests {
         assert_eq!(resolve_effective_dpi(0, 400), 288);
         assert_eq!(resolve_effective_dpi(144, 192), 144);
         assert_eq!(resolve_effective_dpi(192, 96), 192);
+    }
+
+    #[test]
+    fn discovers_installed_exes_syncs_palettes_renders_desktop_and_uninstalls_readonly_trees() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let td = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: td.path().join("home"),
+            config_home: td.path().join("config"),
+            data_home: td.path().join("data"),
+            state_home: td.path().join("state"),
+            cache_home: td.path().join("cache"),
+            runtime_dir: Some(td.path().join("run")),
+        };
+
+        let pfx = prefixes_root(&dirs).join("demo-app");
+        let prog = pfx.join("pfx/drive_c/Program Files/DemoApp");
+        fs::create_dir_all(&prog).unwrap();
+        let exe = prog.join("Demo_Studio.exe");
+        fs::write(&exe, b"MZ").unwrap();
+        // Noise binaries & standard Windows folders must be ignored
+        fs::write(prog.join("unins000.exe"), b"MZ").unwrap();
+        let ie_dir = pfx.join("pfx/drive_c/Program Files/Internet Explorer");
+        fs::create_dir_all(&ie_dir).unwrap();
+        fs::write(ie_dir.join("iexplore.exe"), b"MZ").unwrap();
+
+        let found = discover_installed_shortcuts(&pfx);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Demo Studio");
+        assert_eq!(found[0].executable, exe);
+
+        let desktop_file = td.path().join("demo.desktop");
+        let icon_file = td.path().join("demo.png");
+        fs::write(&desktop_file, b"[Desktop Entry]\n").unwrap();
+        fs::write(&icon_file, b"PNG").unwrap();
+
+        let mut manifest =
+            sample_manifest("demo-app", "Demo Studio", &exe.display().to_string(), WindowsEngine::Wine11);
+        manifest.desktop_entry = Some(desktop_file.clone());
+        manifest.icon_path = Some(icon_file.clone());
+        manifest.mime_types = vec!["application/pdf".to_owned(), "text/plain".to_owned()];
+        manifest.dpi = 0;
+
+        let desktop_text = render_desktop_entry(&manifest);
+        assert!(desktop_text.contains("MimeType=application/pdf;text/plain;"));
+        assert!(desktop_text.contains("Exec=neodesk compat launch demo-app %u"));
+        assert!(desktop_text.contains("StartupWMClass=Demo_Studio.exe"));
+
+        save_manifest(&pfx, &manifest).expect("save manifest");
+        let loaded = load_manifest(&pfx).expect("load manifest");
+        assert_eq!(loaded.name, "Demo Studio");
+
+        // Write existing neodesk.reg with 144 DPI (0x90) and sync palettes across installed apps.
+        fs::write(pfx.join("neodesk.reg"), "\"LogPixels\"=dword:00000090\n").unwrap();
+        assert_eq!(parse_existing_reg_dpi(&pfx.join("neodesk.reg")), Some(144));
+        let theme = theme_model::builtin("slate").expect("slate theme");
+        assert_eq!(sync_installed_app_palettes(&dirs, &theme), 1);
+
+        // Make a file and subdir read-only to exercise make_tree_writable_no_follow during uninstall.
+        let ro_dir = pfx.join("readonly_sub");
+        fs::create_dir_all(&ro_dir).unwrap();
+        let ro_file = ro_dir.join("locked.dat");
+        fs::write(&ro_file, b"ro").unwrap();
+        fs::set_permissions(&ro_file, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        uninstall_app(&pfx).expect("uninstall read-only prefix");
+        assert!(!pfx.exists());
+        assert!(!desktop_file.exists());
+        assert!(!icon_file.exists());
+    }
+
+    #[test]
+    fn builds_full_launch_env_gamescope_args_core_fonts_and_start_menu_lnk_discovery() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("pfx_test");
+        let fonts = pfx.join("pfx/drive_c/windows/Fonts");
+        fs::create_dir_all(&fonts).unwrap();
+        assert!(!prefix_has_core_fonts(&pfx));
+        for f in ["arial.ttf", "times.ttf", "cour.ttf"] {
+            fs::write(fonts.join(f), b"ttf").unwrap();
+        }
+        assert!(prefix_has_core_fonts(&pfx));
+
+        // Cover every branch of build_launch_env & build_gamescope_args
+        let mut m = sample_manifest("synth", "Synth", "/tmp/synth.exe", WindowsEngine::GeProton);
+        m.is_game = true;
+        m.runtime_verbs = vec!["vcrun2022".into(), "dxvk".into(), "vkd3d".into()];
+        m.enable_ntsync = false;
+        m.enable_fsync = false;
+        m.enable_esync = false;
+        m.enable_dxvk = true;
+        m.enable_vkd3d = true;
+        m.enable_dxvk_nvapi = true;
+        m.show_fps_overlay = true;
+        m.realtime_audio = true;
+        m.umu_id = Some("umu-12345".into());
+        m.extra_env.insert("CUSTOM_FLAG".into(), "1".into());
+        m.gamescope_enabled = true;
+        m.gamescope_width = 1920;
+        m.gamescope_height = 1080;
+        m.gamescope_fps_limit = 120;
+        m.gamescope_upscaler = "fsr".into();
+        m.gamescope_hdr = true;
+
+        let env = build_launch_env(&m, &pfx, false);
+        assert_eq!(env.get("WINEFSYNC").map(String::as_str), Some("0"));
+        assert_eq!(env.get("PROTON_NO_ESYNC").map(String::as_str), Some("1"));
+        assert_eq!(env.get("VKD3D_FEATURE_LEVEL").map(String::as_str), Some("12_1"));
+        assert_eq!(env.get("DXVK_ENABLE_NVAPI").map(String::as_str), Some("1"));
+        assert_eq!(env.get("MANGOHUD").map(String::as_str), Some("1"));
+        assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
+        assert_eq!(env.get("GAMEID").map(String::as_str), Some("umu-12345"));
+        assert_eq!(env.get("PIPEWIRE_LATENCY").map(String::as_str), Some("128/48000"));
+        assert_eq!(env.get("CUSTOM_FLAG").map(String::as_str), Some("1"));
+        assert!(env.get("WINEDLLOVERRIDES").unwrap().contains("vcruntime140=native,builtin"));
+        assert!(env.get("WINEDLLOVERRIDES").unwrap().contains("d3d11=native,builtin"));
+
+        let gs = build_gamescope_args(&m);
+        assert_eq!(gs, vec!["-W", "1920", "-H", "1080", "-r", "120", "-F", "fsr", "--hdr-enabled", "-f", "--"]);
+
+        m.enable_dxvk = false;
+        m.enable_vkd3d = false;
+        m.enable_fsync = true;
+        m.enable_esync = true;
+        m.gamescope_enabled = false;
+        let env2 = build_launch_env(&m, &pfx, false);
+        assert_eq!(env2.get("PROTON_USE_WINED3D").map(String::as_str), Some("1"));
+        assert_eq!(env2.get("PROTON_NO_D3D12").map(String::as_str), Some("1"));
+        assert_eq!(env2.get("WINEFSYNC").map(String::as_str), Some("1"));
+        assert_eq!(env2.get("WINEESYNC").map(String::as_str), Some("1"));
+        assert_eq!(build_gamescope_args(&m), Vec::<String>::new());
+
+        // Start Menu .lnk discovery (builds a real minimal Windows Shell Link binary targeting C:\Apps\Tool.exe)
+        let app_dir = pfx.join("pfx/drive_c/Apps");
+        let sm_dir = pfx.join("pfx/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs");
+        fs::create_dir_all(&app_dir).unwrap();
+        fs::create_dir_all(&sm_dir).unwrap();
+        let target_exe = app_dir.join("Tool.exe");
+        fs::write(&target_exe, b"MZ").unwrap();
+
+        let mut lnk_bytes = vec![0_u8; 76];
+        lnk_bytes[0..4].copy_from_slice(&0x4C_u32.to_le_bytes());
+        lnk_bytes[4..20].copy_from_slice(&[
+            0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+        ]);
+        // LinkFlags: HasLinkInfo (0x02) | HasName (0x04) | HasWorkingDir (0x10) | HasArguments (0x20) | IsUnicode (0x80)
+        lnk_bytes[20..24].copy_from_slice(&(0x02_u32 | 0x04 | 0x10 | 0x20 | 0x80).to_le_bytes());
+        let local_path = b"C:\\Apps\\Tool.exe\0";
+        let mut info = vec![0_u8; 28 + local_path.len() + 1];
+        let link_info_size = u32::try_from(info.len()).unwrap();
+        info[0..4].copy_from_slice(&link_info_size.to_le_bytes());
+        info[4..8].copy_from_slice(&28_u32.to_le_bytes());
+        info[8..12].copy_from_slice(&1_u32.to_le_bytes()); // VolumeIDAndLocalBasePath
+        info[16..20].copy_from_slice(&28_u32.to_le_bytes()); // local base path off
+        let suffix_off = u32::try_from(28 + local_path.len()).unwrap();
+        info[24..28].copy_from_slice(&suffix_off.to_le_bytes()); // common path suffix off -> "\0"
+        info[28..28 + local_path.len()].copy_from_slice(local_path);
+        lnk_bytes.extend_from_slice(&info);
+        for s in ["Super Tool", "C:\\Apps", "--fast"] {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            lnk_bytes.extend_from_slice(&u16::try_from(units.len()).unwrap().to_le_bytes());
+            for u in units {
+                lnk_bytes.extend_from_slice(&u.to_le_bytes());
+            }
+        }
+        fs::write(sm_dir.join("Super Tool.lnk"), &lnk_bytes).unwrap();
+        let shortcuts = discover_installed_shortcuts(&pfx);
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts[0].name, "Super Tool");
+        assert_eq!(shortcuts[0].executable, target_exe);
+        assert_eq!(shortcuts[0].args, vec!["--fast"]);
     }
 }

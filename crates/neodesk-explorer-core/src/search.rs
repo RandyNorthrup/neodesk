@@ -589,5 +589,41 @@ mod tests {
             names.extend(items.into_iter().map(|i| i.name));
         });
         assert_eq!((count, names), (1, vec!["big.pdf".to_owned()]));
+
+        // Exercise indexed SQLite fast-path + deduplication + `indexed()` rules helper.
+        let db_path = dir.path().join("index.db");
+        let conn = rusqlite::Connection::open(&db_path).expect("open sqlite");
+        conn.execute_batch(neodesk_indexer::store::SCHEMA).expect("init schema");
+        let big_path = dir.path().join("docs/big.pdf");
+        conn.execute("INSERT INTO meta (key, value) VALUES ('state', 'ready')", []).expect("ready");
+        conn.execute(
+            "INSERT INTO entries (path, name, lname, is_dir, mtime, depth) VALUES (?1, ?2, ?3, 0, 1700000000.0, 1)",
+            rusqlite::params![big_path.to_string_lossy().as_ref(), "big.pdf", "big.pdf"],
+        )
+        .expect("insert entry");
+        drop(conn);
+
+        let indexed_search = Search {
+            root: dir.path().to_path_buf(),
+            query: "big".to_owned(),
+            index: Some(db_path),
+            show_hidden: false,
+            show_dot_files: false,
+        };
+        let mut sources = Vec::new();
+        let idx_count = indexed_search.run(&gio::Cancellable::new(), |items, src| {
+            for item in items {
+                sources.push((src, item.name));
+            }
+        });
+        assert_eq!(idx_count, 1);
+        assert_eq!(sources, vec![(Source::Index, "big.pdf".to_owned())]);
+
+        let rules = neodesk_indexer::walker::Rules {
+            roots: vec![dir.path().to_string_lossy().into_owned()],
+            excluded: vec![dir.path().join("excluded").to_string_lossy().into_owned()],
+        };
+        assert!(indexed(&big_path, &rules));
+        assert!(!indexed(&dir.path().join("excluded/a.txt"), &rules));
     }
 }

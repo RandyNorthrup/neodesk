@@ -811,4 +811,89 @@ mod tests {
         assert_eq!(loaded[0].username.as_deref(), Some("randy"));
         assert!(loaded[0].auto_mount);
     }
+
+    #[test]
+    fn drives_xdg_registry_network_crud_and_helpers() {
+        use super::{
+            active_drive_map, drive_letters_file, drive_links_dir, find_loop_backing_image, load_network_drives,
+            mounted_uuids, remove_network_drive, resolve_drive_path, resolve_path_or_original, split_dev,
+            sync_drive_links, unescape_mount_field, upsert_network_drive,
+        };
+        use crate::paths::XdgDirs;
+
+        assert_eq!(MediaCategory::PhotosAndVideos.summary(), "Photos & videos detected");
+        assert_eq!(MediaCategory::Audio.summary(), "Music & audio files detected");
+        assert_eq!(MediaCategory::GamesAndApps.summary(), "Games or installers detected");
+        assert_eq!(MediaCategory::Files.summary(), "Removable storage ready");
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("config"),
+            data_home: tmp.path().join("data"),
+            state_home: tmp.path().join("state"),
+            cache_home: tmp.path().join("cache"),
+            runtime_dir: Some(tmp.path().join("run")),
+        };
+
+        assert!(drive_links_dir(&dirs).unwrap().ends_with("neodesk/drives"));
+        assert!(drive_letters_file(&dirs).ends_with("neodesk/explorer/drive-letters"));
+
+        // Fallback active_drive_map without runtime symlinks returns at least C: -> / and reads ledger.
+        let ledger_path = drive_letters_file(&dirs);
+        std::fs::create_dir_all(ledger_path.parent().unwrap()).unwrap();
+        std::fs::write(&ledger_path, "# comment\n\nD\tuuid:nonexistent-uuid\nBAD\tline\n").unwrap();
+        let fallback_map = active_drive_map(&dirs);
+        assert_eq!(fallback_map.get(&'C'), Some(&PathBuf::from("/")));
+
+        // Sync live symlinks and verify fast O(1) resolution and active_drive_map.
+        sync_drive_links(
+            &dirs,
+            &[('C', PathBuf::from("/")), ('d', PathBuf::from("/mnt/data")), ('1', PathBuf::from("/bad"))],
+        )
+        .expect("sync_drive_links");
+        let live_map = active_drive_map(&dirs);
+        assert_eq!(live_map.get(&'D'), Some(&PathBuf::from("/mnt/data")));
+        assert_eq!(resolve_drive_path("D:\\Games\\demo", &dirs), Some(PathBuf::from("/mnt/data/Games/demo")));
+        assert_eq!(resolve_path_or_original("D:/Games", &dirs), PathBuf::from("/mnt/data/Games"));
+        assert_eq!(resolve_path_or_original("/plain/unix/path", &dirs), PathBuf::from("/plain/unix/path"));
+
+        // Upsert & remove persistent network drives (including auto-generated label & uri).
+        let added = upsert_network_drive(
+            &dirs,
+            MappedNetworkDrive {
+                letter: 'y',
+                uri: String::new(),
+                host: "nas.local".to_owned(),
+                share: "Media".to_owned(),
+                label: String::new(),
+                username: None,
+                domain: None,
+                auto_mount: true,
+            },
+        )
+        .expect("upsert");
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].letter, 'Y');
+        assert_eq!(added[0].label, "Media on nas.local");
+        assert_eq!(load_network_drives(&dirs).len(), 1);
+
+        let after_rm = remove_network_drive(&dirs, Some('y'), None).expect("remove");
+        assert_eq!(after_rm, Vec::new());
+
+        // Exercise helpers: split_dev, unescape_mount_field, mounted_uuids, find_loop_backing_image,
+        // parse_smb_target error cases, and classify_removable_media tiebreakers.
+        assert_eq!(split_dev(0), (0, 0));
+        assert_eq!(unescape_mount_field("/mnt/My\\040Drive\\011Tab\\134Slash"), "/mnt/My Drive\tTab\\Slash");
+        let _ = mounted_uuids();
+        assert_eq!(find_loop_backing_image(Path::new("/nonexistent/neodesk-test.iso")), None);
+        assert_eq!(parse_smb_target("   "), None);
+        assert_eq!(parse_smb_target("bad host/share"), None);
+        assert!(smb_uris_match("smb://host-only/", "SMB://HOST-ONLY"));
+
+        let photos_dir = tempfile::tempdir().expect("photos");
+        std::fs::write(photos_dir.path().join("a.jpg"), b"").unwrap();
+        std::fs::write(photos_dir.path().join("b.mp4"), b"").unwrap();
+        assert_eq!(classify_removable_media(photos_dir.path()), MediaCategory::PhotosAndVideos);
+    }
 }

@@ -1475,4 +1475,97 @@ Installers:
         assert!(removed.is_some());
         assert_eq!(loaded.packages.len(), 0);
     }
+
+    #[test]
+    fn resolves_winget_installer_ranking_switches_xml_unescape_and_choco_odata() {
+        assert_eq!(infer_installer_type_from_url("https://x.test/app.msi?dl=1"), "msi");
+        assert_eq!(infer_installer_type_from_url("https://x.test/app.ZIP#frag"), "zip");
+        assert_eq!(infer_installer_type_from_url("https://x.test/app.msixbundle"), "msix");
+        assert_eq!(infer_installer_type_from_url("https://x.test/setup.exe"), "exe");
+
+        assert!(default_silent_switches(&WingetInstallerType::Inno).contains(&"/VERYSILENT".to_owned()));
+        assert_eq!(default_silent_switches(&WingetInstallerType::Nullsoft), vec!["/S"]);
+        assert_eq!(default_silent_switches(&WingetInstallerType::Burn), vec!["/quiet", "/norestart"]);
+        assert_eq!(default_silent_switches(&WingetInstallerType::Msi), Vec::<String>::new());
+
+        assert_eq!(
+            xml_unescape("A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos; &#65; &#x42; &unknown; &unclosed"),
+            "A & B <C> \"D\" 'E' A B &unknown; &unclosed"
+        );
+
+        let deps = parse_choco_odata_dependencies("7zip.install:[26.00]:| |vcredist140");
+        assert_eq!(deps.len(), 2);
+        assert_eq!(deps[0].id, "7zip.install");
+        assert_eq!(deps[0].version_range.as_deref(), Some("[26.00]"));
+        assert_eq!(deps[1].id, "vcredist140");
+
+        let atom = r#"<feed>
+            <entry>
+                <title>7zip</title>
+                <content type="application/zip" src="https://community.chocolatey.org/api/v2/package/7zip/26.00" />
+                <m:properties>
+                    <d:Id>7zip</d:Id>
+                    <d:Version>26.00</d:Version>
+                    <d:Title>7-Zip</d:Title>
+                    <d:Summary m:null="true" />
+                    <d:Description>Archiver &amp; file manager</d:Description>
+                    <d:Tags> 7zip archive compression </d:Tags>
+                    <d:DownloadCount m:type="Edm.Int32">9999</d:DownloadCount>
+                    <d:Dependencies>7zip.install:[26.00]:</d:Dependencies>
+                </m:properties>
+            </entry>
+        </feed>"#;
+        let parsed = parse_choco_atom_feed(atom);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].id, "7zip");
+        assert_eq!(parsed[0].description, "Archiver & file manager");
+        assert_eq!(parsed[0].download_count, 9999);
+        assert_eq!(parsed[0].dependencies.len(), 1);
+
+        // Ranking: filters out arm64 & msstore, prefers x64 portable/zip over x86/burn
+        let manifest = WingetManifest {
+            package_identifier: "Demo.App".into(),
+            package_version: "1.0".into(),
+            default_scope: Some("machine".into()),
+            default_locale: Some("en-US".into()),
+            installers: vec![
+                WingetInstaller {
+                    architecture: "arm64".into(),
+                    installer_url: "https://example.com/arm64.exe".into(),
+                    ..WingetInstaller::default()
+                },
+                WingetInstaller {
+                    architecture: "x64".into(),
+                    installer_type: Some("msstore".into()),
+                    installer_url: "https://example.com/store".into(),
+                    ..WingetInstaller::default()
+                },
+                WingetInstaller {
+                    architecture: "x86".into(),
+                    installer_type: Some("burn".into()),
+                    installer_url: "https://example.com/x86.exe".into(),
+                    ..WingetInstaller::default()
+                },
+                WingetInstaller {
+                    architecture: "x64".into(),
+                    installer_type: Some("portable".into()),
+                    installer_locale: Some("en-GB".into()),
+                    scope: Some("user".into()),
+                    installer_url: "https://example.com/demo-x64.exe".into(),
+                    installer_sha256: "AABB".into(),
+                    ..WingetInstaller::default()
+                },
+            ],
+            ..WingetManifest::default()
+        };
+        let chosen = select_best_winget_installer(&manifest, None).expect("resolved installer");
+        assert_eq!(chosen.architecture, "x64");
+        assert_eq!(chosen.installer_type, WingetInstallerType::Portable);
+        assert_eq!(chosen.installer_sha256, "aabb");
+
+        assert_eq!(encode_github_path_segment("My App #1?100%"), "My%20App%20%231%3F100%25");
+        assert_eq!(strip_yaml_scalar("'it''s ok'"), "it's ok");
+        assert_eq!(strip_yaml_scalar("\"a\\nb\\rc\\td\\\"e\\\\f\\x\""), "a\nb\rc\td\"e\\f\\x");
+        assert_eq!(strip_yaml_scalar("value # inline comment"), "value");
+    }
 }

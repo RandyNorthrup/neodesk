@@ -1418,7 +1418,24 @@ impl NeoDeskComp {
         set_tree_fractional_scale(wl_surface, output.current_scale().fractional_scale());
         let parent_offset = get_popup_toplevel_coords(&kind);
         let target = Rectangle::new(bounds.loc - root_origin - parent_offset, bounds.size);
-        let constrained = positioner.get_unconstrained_geometry(target);
+        let mut constrained = positioner.get_unconstrained_geometry(target);
+        // Defense-in-depth for clients (such as Wine/Delphi owned dialogs parented to a hidden
+        // `1x1@0,0` TApplication owner) that leave `constraint_adjustment = NONE` and place a
+        // popup partially or fully outside the host output: clamp it cleanly inside `target`.
+        if constrained.size.w > 0 && constrained.size.w <= target.size.w {
+            let min_x = target.loc.x;
+            let max_x = target.loc.x + target.size.w - constrained.size.w;
+            if constrained.loc.x < min_x || constrained.loc.x > max_x {
+                constrained.loc.x = constrained.loc.x.clamp(min_x, max_x);
+            }
+        }
+        if constrained.size.h > 0 && constrained.size.h <= target.size.h {
+            let min_y = target.loc.y;
+            let max_y = target.loc.y + target.size.h - constrained.size.h;
+            if constrained.loc.y < min_y || constrained.loc.y > max_y {
+                constrained.loc.y = constrained.loc.y.clamp(min_y, max_y);
+            }
+        }
         popup.with_pending_state(|state| {
             state.geometry = constrained;
             state.positioner = positioner;

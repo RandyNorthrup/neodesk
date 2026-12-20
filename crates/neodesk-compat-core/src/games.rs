@@ -939,4 +939,57 @@ mod tests {
             vec!["flatpak", "run", "org.prismlauncher.PrismLauncher", "--launch", "NeoDeskSurvival"]
         );
     }
+
+    #[test]
+    fn covers_game_store_labels_capabilities_and_heroic_store_formats() {
+        for store in [
+            GameStore::Steam,
+            GameStore::Epic,
+            GameStore::Gog,
+            GameStore::Amazon,
+            GameStore::Heroic,
+            GameStore::Lutris,
+            GameStore::Bottles,
+            GameStore::Itch,
+            GameStore::Minecraft,
+            GameStore::Linux,
+            GameStore::Rom,
+            GameStore::Standalone,
+        ] {
+            assert_ne!(store.label(), "");
+        }
+        let _caps = GameModeCapabilities::detect();
+
+        // Legendary (Epic map), GOG (installed array), Nile (Amazon top-level array), and malformed JSON.
+        let epic = parse_heroic_installed_json(
+            r#"{"Fortnite":{"title":"Fortnite","install_path":"/games/Fortnite","install_size":42000}}"#,
+        );
+        assert_eq!(epic.len(), 1);
+        assert_eq!(epic[0].store, GameStore::Epic);
+
+        let gog = parse_heroic_installed_json(
+            r#"{"installed":[{"appName":"1207658924","title":"Cyberpunk 2077","install_path":"/games/CP77","install_size":70000}]}"#,
+        );
+        assert_eq!(gog.len(), 1);
+        assert_eq!(gog[0].name, "Cyberpunk 2077");
+
+        let nile = parse_heroic_installed_json(r#"[{"id":"amzn-1","path":"/games/IndieGem","size":1024}]"#);
+        assert_eq!(nile.len(), 1);
+        assert_eq!(nile[0].name, "IndieGem");
+
+        assert_eq!(parse_heroic_installed_json("not-json"), Vec::new());
+
+        // Steam cover art detection & StateFlags uninstalled skip.
+        let td = tempfile::tempdir().expect("tempdir");
+        let steamapps = td.path().join("steamapps");
+        let cache = td.path().join("appcache/librarycache");
+        fs::create_dir_all(&steamapps).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("570_library_600x900.jpg"), b"jpg").unwrap();
+        let acf = "\"AppState\"\n{\n  \"appid\" \"570\"\n  \"name\" \"Dota 2\"\n  \"StateFlags\" \"4\"\n  \"installdir\" \"dota 2 beta\"\n  \"SizeOnDisk\" \"50000\"\n}\n";
+        let g = parse_steam_acf(acf, &steamapps).expect("dota2");
+        assert!(g.cover_path.is_some());
+        let uninstalled = "\"AppState\"\n{\n  \"appid\" \"570\"\n  \"name\" \"Dota 2\"\n  \"StateFlags\" \"2\"\n}\n";
+        assert!(parse_steam_acf(uninstalled, &steamapps).is_none());
+    }
 }

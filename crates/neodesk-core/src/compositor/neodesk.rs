@@ -801,4 +801,201 @@ mod tests {
         let decoded: Event = serde_json::from_str(&encoded).expect("decode event");
         assert_eq!(decoded, ev);
     }
+
+    #[test]
+    fn wire_conversions_and_socket_helpers_round_trip() {
+        let mode = Mode { width: 2560, height: 1600, refresh_hz: 60.0 };
+        let wmode = WireMode::from(mode);
+        assert_eq!(Mode::from(wmode), mode);
+
+        let monitor = Monitor {
+            name: "eDP-1".into(),
+            description: "Built-in".into(),
+            mode,
+            available_modes: vec![mode],
+            x: 0,
+            y: 0,
+            scale: 2.0,
+            transform: 0,
+            focused: true,
+            enabled: true,
+            vrr: false,
+            mirror_of: None,
+            primary: true,
+        };
+        let wmon = WireMonitor::from(monitor.clone());
+        assert_eq!(Monitor::from(wmon), monitor);
+
+        let window = Window {
+            address: "0x10".into(),
+            stable_id: "s-10".into(),
+            wm_class: "org.neodesk.App".into(),
+            initial_class: "org.neodesk.App".into(),
+            title: "App".into(),
+            workspace: "1".into(),
+        };
+        let wwin = WireWindow::from(window.clone());
+        assert_eq!(Window::from(wwin), window);
+
+        let client = NeoDeskComp::new("/tmp/neodesk-test-dir/neodesk-comp.sock");
+        assert_eq!(client.socket_path(), Path::new("/tmp/neodesk-test-dir/neodesk-comp.sock"));
+        let ev_path = client.events_socket_path();
+        assert!(ev_path.ends_with(EVENTS_SOCKET_NAME) || std::env::var_os(EVENTS_SOCKET_VAR).is_some());
+        assert!(client.supports_configure_monitor());
+        let _ = NeoDeskComp::from_env();
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn neodesk_comp_client_handles_all_ipc_requests_and_errors_over_unix_socket() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock = dir.path().join("neodesk-comp.sock");
+        let listener = UnixListener::bind(&sock).expect("bind unix socket");
+
+        let sample_wmon = WireMonitor {
+            name: "HEADLESS-1".into(),
+            description: "Headless".into(),
+            mode: WireMode { width: 1280, height: 800, refresh_hz: 60.0 },
+            available_modes: vec![WireMode { width: 1280, height: 800, refresh_hz: 60.0 }],
+            x: 0,
+            y: 0,
+            scale: 1.0,
+            transform: 0,
+            focused: true,
+            enabled: true,
+            vrr: false,
+            mirror_of: None,
+            primary: true,
+        };
+        let sample_wwin = WireWindow {
+            address: "0x1".into(),
+            stable_id: "w-1".into(),
+            wm_class: "org.neodesk.Terminal".into(),
+            initial_class: "org.neodesk.Terminal".into(),
+            title: "Terminal".into(),
+            workspace: "1".into(),
+            pid: Some(1234),
+            monitor: "HEADLESS-1".into(),
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+            floating: false,
+            fullscreen: false,
+        };
+        let sample_ws =
+            WireWorkspace { id: 1, name: "1".into(), monitor: "HEADLESS-1".into(), windows: 1, active: true };
+
+        let srv_mon = sample_wmon.clone();
+        let srv_win = sample_wwin.clone();
+        let srv_ws = sample_ws.clone();
+
+        // Spawn an in-process mock neodesk-comp answering 22 requests covering normal, error, unexpected,
+        // empty EOF, and invalid JSON responses.
+        let server = std::thread::spawn(move || {
+            for idx in 0..27 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read req");
+                let req: Request = serde_json::from_str(&line).expect("parse req");
+
+                if idx == 24 {
+                    // Simulate EOF without reply.
+                    drop(stream);
+                    continue;
+                }
+                if idx == 25 {
+                    // Simulate invalid JSON reply.
+                    let _ = stream.write_all(b"{not-json}\n");
+                    continue;
+                }
+                if idx == 26 {
+                    // Simulate unexpected reply type for Windows.
+                    let mut out = serde_json::to_string(&Reply::Ok).unwrap();
+                    out.push('\n');
+                    let _ = stream.write_all(out.as_bytes());
+                    continue;
+                }
+
+                let reply = match req {
+                    Request::Monitors if idx == 22 => Reply::Error { message: "denied".into() },
+                    Request::Monitors => Reply::Monitors { monitors: vec![srv_mon.clone()] },
+                    Request::Windows if idx == 23 => Reply::Error { message: "locked".into() },
+                    Request::Windows => Reply::Windows { windows: vec![srv_win.clone()] },
+                    Request::Workspaces => Reply::Workspaces { workspaces: vec![srv_ws.clone()], active: "1".into() },
+                    Request::ActiveWindow => Reply::ActiveWindow { window: Some(srv_win.clone()) },
+                    Request::CaptureWindow { path, .. } | Request::CaptureWorkspace { path, .. } => {
+                        Reply::Captured { path, width: 1280, height: 800 }
+                    }
+                    Request::Ping => Reply::Pong {
+                        compositor: "neodesk-comp".into(),
+                        protocol: 1,
+                        active_workspace: "1".into(),
+                        locked: false,
+                    },
+                    Request::FocusWindow { ref address } if address == "0xbad" => {
+                        Reply::Error { message: "unknown window".into() }
+                    }
+                    _ => Reply::Ok,
+                };
+                let mut out = serde_json::to_string(&reply).unwrap();
+                out.push('\n');
+                stream.write_all(out.as_bytes()).expect("write reply");
+            }
+        });
+
+        let client = NeoDeskComp::new(&sock);
+        let win = Window::from(sample_wwin.clone());
+        let cfg = MonitorConfig {
+            name: "HEADLESS-1".into(),
+            enabled: true,
+            mode: None,
+            position: None,
+            scale: Some(1.0),
+            transform: None,
+            vrr: None,
+            mirror_of: None,
+            primary: Some(true),
+        };
+
+        // 0..21: happy paths across every method + Backend impl
+        assert_eq!(client.monitors().unwrap().len(), 1); // 0
+        assert_eq!(client.windows().unwrap().len(), 1); // 1
+        assert_eq!(client.wire_windows().unwrap(), vec![sample_wwin.clone()]); // 2
+        assert_eq!(client.workspaces().unwrap(), (vec![sample_ws], "1".to_owned())); // 3
+        assert_eq!(client.active_window().unwrap(), Some(sample_wwin)); // 4
+        client.snap_window("0x1", true, 10, 20, 640, 480).unwrap(); // 5
+        client.reload_config().unwrap(); // 6
+        assert_eq!(client.capture_window("0x1", Path::new("/tmp/w.png")).unwrap(), (1280, 800)); // 7
+        assert_eq!(client.capture_workspace("1", Some("HEADLESS-1"), Path::new("/tmp/ws.png")).unwrap(), (1280, 800)); // 8
+        client.window_click("0x1", 10.0, 20.0, 0x110).unwrap(); // 9
+        client.window_key("0x1", 28, &["ctrl".to_owned()]).unwrap(); // 10
+        client.window_type("0x1", "hello").unwrap(); // 11
+        client.focus_window(&win).unwrap(); // 12
+        client.swap_window(&win).unwrap(); // 13
+        client.minimise_window(&win).unwrap(); // 14
+        client.restore_window(&win).unwrap(); // 15
+        client.close_window(&win).unwrap(); // 16
+        client.switch_workspace("2").unwrap(); // 17
+        client.switch_workspace_on("3", Some("HEADLESS-1")).unwrap(); // 18
+        client.move_window_to_workspace(&win, "2").unwrap(); // 19
+        client.configure_monitor(&cfg).unwrap(); // 20
+        client.exit_session().unwrap(); // 21
+
+        // 22..26: error, EOF, malformed JSON, unexpected reply
+        assert_eq!(client.monitors().unwrap_err().0, "denied"); // 22
+        assert_eq!(client.wire_windows().unwrap_err().0, "locked"); // 23
+        assert!(client.send(&Request::Ping).is_err()); // 24 (EOF)
+        assert!(client.send(&Request::Ping).is_err()); // 25 (malformed JSON)
+        assert!(client.windows().is_err()); // 26 (unexpected Reply::Ok)
+
+        server.join().expect("server join");
+
+        // Missing socket returns connection error.
+        let missing = NeoDeskComp::new(dir.path().join("does-not-exist.sock"));
+        assert!(missing.send(&Request::Ping).is_err());
+    }
 }

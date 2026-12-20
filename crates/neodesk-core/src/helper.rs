@@ -444,4 +444,36 @@ mod tests {
         assert!(!is_mandatory_app_id("neodesk-android-calculator.desktop"));
         assert!(!is_mandatory_app_id("firefox.desktop"));
     }
+
+    #[test]
+    fn helper_error_pkexec_reasons_and_status_runners() {
+        assert_eq!(HelperError("denied".to_owned()).to_string(), "denied");
+        assert_eq!(pkexec_reason(126), Some("the administrator password was not given"));
+        assert_eq!(pkexec_reason(127), Some("authorisation failed"));
+        assert_eq!(pkexec_reason(1), None);
+
+        let err = ask_output(&["op"], "failed op", &|_| Err("spawn failed".to_owned())).unwrap_err();
+        assert_eq!(err.0, "failed op: spawn failed");
+        let ok = ask_output(&["op"], "ok op", &|_| Ok((0, "  hello \n".to_owned()))).unwrap();
+        assert_eq!(ok, "hello");
+
+        let (code, out) = run_status(&["/bin/sh".to_owned(), "-c".to_owned(), "printf ok".to_owned()]).unwrap();
+        assert_eq!((code, out), (0, "ok".to_owned()));
+        let (code, err_out) =
+            run_status(&["/bin/sh".to_owned(), "-c".to_owned(), "printf bad >&2; exit 2".to_owned()]).unwrap();
+        assert_eq!((code, err_out), (2, "bad".to_owned()));
+        assert!(run_status(&["/nonexistent-neodesk-helper-bin".to_owned()]).is_err());
+
+        assert!(run_status_with_stdin(&[], b"abc").is_err());
+        assert!(run_status_with_stdin(&["/nonexistent-neodesk-helper-bin".to_owned()], b"abc").is_err());
+        let (code, echoed) = run_status_with_stdin(&["/bin/cat".to_owned()], b"secret-pin").unwrap();
+        assert_eq!((code, echoed), (0, "secret-pin".to_owned()));
+        let (code, err_echo) = run_status_with_stdin(
+            &["/bin/sh".to_owned(), "-c".to_owned(), "cat >/dev/null; echo fail >&2; exit 4".to_owned()],
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(code, 4);
+        assert_eq!(err_echo.trim(), "fail");
+    }
 }

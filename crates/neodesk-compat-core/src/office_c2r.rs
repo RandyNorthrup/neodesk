@@ -1546,4 +1546,95 @@ mod tests {
         assert!(parsed.system_reg.contains("\"Stamp\"=hex(b):08,07,06,05,04,03,02,01"));
         assert!(parsed.system_reg.contains("[Software\\\\NoRepairNeeded] 1700000000"));
     }
+
+    #[test]
+    fn escapes_registry_strings_and_parses_subkey_lists_and_value_types() {
+        assert_eq!(escape_reg_str("a\\b\"c\r\nd\0"), "a\\\\b\\\"c\\r\\nd");
+        assert_eq!(decode_utf16le(&encode_utf16le("Office 365")), "Office 365");
+
+        // Build a REGF hive with a root NK -> `li` subkey list -> child NK with REG_SZ, inline DWORD,
+        // REG_BINARY, and REG_EXPAND_SZ values to exercise visit_subkey_list & emit_vk branches.
+        let mut hive = vec![0u8; 0x3000];
+        hive[0..4].copy_from_slice(b"regf");
+        hive[0x24..0x28].copy_from_slice(&0x20u32.to_le_bytes());
+        hive[0x1000..0x1004].copy_from_slice(b"hbin");
+        hive[0x1008..0x100c].copy_from_slice(&0x2000u32.to_le_bytes());
+
+        // Root NK @ 0x20 pointing to `ri` list @ 0x100 -> `li` list @ 0x140 -> child NK @ 0x200
+        let root = 0x1020;
+        hive[root..root + 4].copy_from_slice(&(-96i32).to_le_bytes());
+        hive[root + 4..root + 6].copy_from_slice(b"nk");
+        hive[root + 6..root + 8].copy_from_slice(&0x0020u16.to_le_bytes());
+        hive[root + 4 + 20..root + 4 + 24].copy_from_slice(&1u32.to_le_bytes()); // subkey_count
+        hive[root + 4 + 28..root + 4 + 32].copy_from_slice(&0x100u32.to_le_bytes()); // ri list
+        hive[root + 4 + 72..root + 4 + 74].copy_from_slice(&4u16.to_le_bytes());
+        hive[root + 4 + 76..root + 4 + 80].copy_from_slice(b"Root");
+
+        // `ri` @ 0x100 -> `li` @ 0x140
+        hive[0x1100..0x1104].copy_from_slice(&(-16i32).to_le_bytes());
+        hive[0x1104..0x1106].copy_from_slice(b"ri");
+        hive[0x1106..0x1108].copy_from_slice(&1u16.to_le_bytes());
+        hive[0x1108..0x110c].copy_from_slice(&0x140u32.to_le_bytes());
+
+        // `li` @ 0x140 -> child NK @ 0x200
+        hive[0x1140..0x1144].copy_from_slice(&(-16i32).to_le_bytes());
+        hive[0x1144..0x1146].copy_from_slice(b"li");
+        hive[0x1146..0x1148].copy_from_slice(&1u16.to_le_bytes());
+        hive[0x1148..0x114c].copy_from_slice(&0x200u32.to_le_bytes());
+
+        // Child NK @ 0x200 named "Child" with 3 values in value list @ 0x300
+        let child = 0x1200;
+        hive[child..child + 4].copy_from_slice(&(-96i32).to_le_bytes());
+        hive[child + 4..child + 6].copy_from_slice(b"nk");
+        hive[child + 6..child + 8].copy_from_slice(&0x0020u16.to_le_bytes());
+        hive[child + 4 + 36..child + 4 + 40].copy_from_slice(&3u32.to_le_bytes()); // val_count
+        hive[child + 4 + 40..child + 4 + 44].copy_from_slice(&0x300u32.to_le_bytes());
+        hive[child + 4 + 72..child + 4 + 74].copy_from_slice(&5u16.to_le_bytes());
+        hive[child + 4 + 76..child + 4 + 81].copy_from_slice(b"Child");
+
+        // Value list @ 0x300: VK @ 0x340 (DWORD inline), VK @ 0x380 (REG_BINARY), VK @ 0x3c0 (REG_SZ default `@`)
+        hive[0x1300..0x1304].copy_from_slice(&(-24i32).to_le_bytes());
+        hive[0x1304..0x1308].copy_from_slice(&0x340u32.to_le_bytes());
+        hive[0x1308..0x130c].copy_from_slice(&0x380u32.to_le_bytes());
+        hive[0x130c..0x1310].copy_from_slice(&0x3c0u32.to_le_bytes());
+
+        // VK 0 @ 0x340: "Ver" = inline DWORD 0x00000010
+        hive[0x1340..0x1344].copy_from_slice(&(-32i32).to_le_bytes());
+        hive[0x1344..0x1346].copy_from_slice(b"vk");
+        hive[0x1346..0x1348].copy_from_slice(&3u16.to_le_bytes());
+        hive[0x1348..0x134c].copy_from_slice(&0x8000_0004u32.to_le_bytes());
+        hive[0x134c..0x1350].copy_from_slice(&16u32.to_le_bytes());
+        hive[0x1350..0x1354].copy_from_slice(&4u32.to_le_bytes());
+        hive[0x1354..0x1356].copy_from_slice(&1u16.to_le_bytes());
+        hive[0x1358..0x135b].copy_from_slice(b"Ver");
+
+        // VK 1 @ 0x380: "Bin" = REG_BINARY inline [0xde, 0xad]
+        hive[0x1380..0x1384].copy_from_slice(&(-32i32).to_le_bytes());
+        hive[0x1384..0x1386].copy_from_slice(b"vk");
+        hive[0x1386..0x1388].copy_from_slice(&3u16.to_le_bytes());
+        hive[0x1388..0x138c].copy_from_slice(&0x8000_0002u32.to_le_bytes());
+        hive[0x138c..0x1390].copy_from_slice(&0x0000_addeu32.to_le_bytes());
+        hive[0x1390..0x1394].copy_from_slice(&3u32.to_le_bytes());
+        hive[0x1394..0x1396].copy_from_slice(&1u16.to_le_bytes());
+        hive[0x1398..0x139b].copy_from_slice(b"Bin");
+
+        // VK 2 @ 0x3c0: default `@` = REG_SZ "Hi" stored at 0x420
+        let hi = encode_utf16le("Hi\0");
+        hive[0x1420..0x1424].copy_from_slice(&(-16i32).to_le_bytes());
+        hive[0x1424..0x1424 + hi.len()].copy_from_slice(&hi);
+        hive[0x13c0..0x13c4].copy_from_slice(&(-32i32).to_le_bytes());
+        hive[0x13c4..0x13c6].copy_from_slice(b"vk");
+        hive[0x13c6..0x13c8].copy_from_slice(&0u16.to_le_bytes());
+        hive[0x13c8..0x13cc].copy_from_slice(&u32::try_from(hi.len()).unwrap().to_le_bytes());
+        hive[0x13cc..0x13d0].copy_from_slice(&0x420u32.to_le_bytes());
+        hive[0x13d0..0x13d4].copy_from_slice(&1u32.to_le_bytes());
+
+        let mut out = String::new();
+        let mut depth = 0;
+        emit_nk_recursive(&hive, 0x1000, 0x20, "HKEY_LOCAL_MACHINE\\Software", true, &mut depth, &mut out);
+        assert!(out.contains("[HKEY_LOCAL_MACHINE\\Software\\Child]"));
+        assert!(out.contains("\"Ver\"=dword:00000010"));
+        assert!(out.contains("\"Bin\"=hex:de,ad"));
+        assert!(out.contains("@=\"Hi\""));
+    }
 }
