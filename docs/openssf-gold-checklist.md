@@ -11,7 +11,7 @@ Published continuously via [`.github/workflows/scorecard.yml`](../.github/workfl
 | `Binary-Artifacts` | Pass | `0` compiled binary artifacts tracked in git (`packaging/compat/windows-shims/build.sh` compiles shims from source) |
 | `Branch-Protection` | 8/10 | `main` branch ruleset (`deletion`, `non_fast_forward`, `required_approving_review_count=1`, `require_code_owner_review=true`, `require_last_push_approval=true`, `strict_required_status_checks` across 12 CI jobs) |
 | `CI-Tests` | Pass | Full multi-shard [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`checks`, `rust`, `tests`, `coverage`, `red`, `package`, `arm64-check`, `sanitizers`) |
-| `CII-Best-Practices` | Ready | All technical/governance criteria documented below for `bestpractices.dev` registration |
+| `CII-Best-Practices` | Passing (`100%`) | Live OpenSSF Best Practices Passing badge ([project #18433](https://www.bestpractices.dev/en/projects/18433)); Silver/Gold criteria documented below |
 | `Code-Review` | Enforced | PR review workflow & [`CODEOWNERS`](../.github/CODEOWNERS) + PR/Issue templates documented in [`CONTRIBUTING.md`](../CONTRIBUTING.md) & [`GOVERNANCE.md`](../GOVERNANCE.md) |
 | `Dangerous-Workflow` | Pass | Verified `0` findings by `zizmor --offline --min-severity=low` |
 | `Dependency-Update-Tool` | Pass | [`.github/dependabot.yml`](../.github/dependabot.yml) covering `cargo`, `uv`, and `github-actions` (7-day cooldown) |
@@ -31,7 +31,8 @@ Published continuously via [`.github/workflows/scorecard.yml`](../.github/workfl
 
 ## OpenSSF Best Practices Badge Criteria (Passing → Silver → Gold)
 
-### Passing Level (100% Met)
+### Passing Level (100% Earned Live — [Project #18433](https://www.bestpractices.dev/en/projects/18433))
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18433/badge)](https://www.bestpractices.dev/en/projects/18433)
 - **Basics & Change Control:** Public GitHub repo, clear description (`README.md`), MIT `LICENSE`, public issue tracker & PR workflow, SemVer versioning, human-readable `CHANGELOG.md`.
 - **Reporting:** Bug reporting + private vulnerability reporting (`SECURITY.md` → GitHub Security Advisories) with `<= 48h` acknowledgment SLA.
 - **Quality:** Automated reproducible build (`cargo build --locked`, `just`), comprehensive automated test suite (`1,150+` Rust tests + `330+` Python/UI tests + `361` red drills), strict compiler & linter warnings as errors (`-D warnings`).

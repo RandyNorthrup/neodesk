@@ -27,10 +27,11 @@ Maintainers hold write access to the repository, review and merge pull requests,
 
 ## Maintainer Onboarding & Bus Factor Policy
 
-To maximize long-term sustainability and achieve OpenSSF Best Practices Gold (`bus_factor >= 2`):
-1. Any contributor with sustained, high-quality contributions (multiple merged PRs, constructive reviews, and adherence to [SECURITY.md](SECURITY.md) & [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)) may be nominated by an existing maintainer.
-2. Maintainer onboarding grants repository triage/write access, security advisory triage access, and release-signing documentation so no single individual is a single point of failure.
-3. Inactive maintainers (no activity for 12+ months) may be moved to emeritus status cleanly while retaining recognition.
+To maximize long-term sustainability and ensure uninterrupted project continuity (`bus_factor`):
+1. **Designated Emergency Continuity Custodian:** The lead maintainer maintains an off-host emergency continuity plan with a designated trusted backup custodian who holds recovery credentials to the project's GitHub repository, release infrastructure, and update servers so security response, administration, and releases can continue seamlessly if the lead maintainer becomes unavailable.
+2. **Co-Maintainer Onboarding (`bus_factor >= 2`):** Any contributor with sustained, high-quality contributions (multiple merged PRs, constructive reviews, and adherence to [SECURITY.md](SECURITY.md) & [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)) may be nominated by an existing maintainer.
+3. Maintainer onboarding grants repository triage/write access, security advisory triage access, and release-signing documentation so no single individual is a single point of failure.
+4. Inactive maintainers (no activity for 12+ months) may be moved to emeritus status cleanly while retaining recognition.
 
 ## Release & Versioning Policy
 

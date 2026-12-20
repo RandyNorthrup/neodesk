@@ -6,9 +6,10 @@
 | :--- | :--- | :--- |
 | Randy Northrup | [@RandyNorthrup](https://github.com/RandyNorthrup) | Lead Maintainer, Architecture, Compositor, Compat Engine, Releases & Security |
 
-## Becoming a Maintainer
+## Continuity & Becoming a Maintainer
 
-NeoDesk actively welcomes co-maintainers to grow project sustainability and satisfy OpenSSF Best Practices Gold (`bus_factor >= 2`). See [GOVERNANCE.md](GOVERNANCE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for the onboarding path.
+- **Emergency Continuity Plan:** A designated trusted backup custodian holds recovery access to repository administration and infrastructure in the event the lead maintainer is incapacitated or unavailable (see [GOVERNANCE.md](GOVERNANCE.md#maintainer-onboarding--bus-factor-policy)).
+- **Co-Maintainers:** NeoDesk actively welcomes independent co-maintainers to grow project sustainability (`bus_factor >= 2`). See [GOVERNANCE.md](GOVERNANCE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for the onboarding path.
 
 ## Security & Conduct Contact
 
