@@ -9,7 +9,7 @@ Published continuously via [`.github/workflows/scorecard.yml`](../.github/workfl
 | Scorecard Check | Status | Evidence |
 | :--- | :---: | :--- |
 | `Binary-Artifacts` | Pass | `0` compiled binary artifacts tracked in git (`packaging/compat/windows-shims/build.sh` compiles shims from source) |
-| `Branch-Protection` | Pass | `main` branch ruleset with required CI status checks |
+| `Branch-Protection` | 8/10 | `main` branch ruleset (`deletion`, `non_fast_forward`, `required_approving_review_count=1`, `require_code_owner_review=true`, `require_last_push_approval=true`, `strict_required_status_checks` across 12 CI jobs) |
 | `CI-Tests` | Pass | Full multi-shard [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`checks`, `rust`, `tests`, `coverage`, `red`, `package`, `arm64-check`, `sanitizers`) |
 | `CII-Best-Practices` | Ready | All technical/governance criteria documented below for `bestpractices.dev` registration |
 | `Code-Review` | Enforced | PR review workflow & [`CODEOWNERS`](../.github/CODEOWNERS) + PR/Issue templates documented in [`CONTRIBUTING.md`](../CONTRIBUTING.md) & [`GOVERNANCE.md`](../GOVERNANCE.md) |
@@ -20,9 +20,9 @@ Published continuously via [`.github/workflows/scorecard.yml`](../.github/workfl
 | `Maintained` | Pass | Active development & regular releases |
 | `Packaging` | Pass | Automated Arch Linux `.pkg.tar.zst` & source release pipeline ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) |
 | `Pinned-Dependencies` | Pass | 40-char commit SHAs on all GitHub Actions, `@sha256:` pinned containers, `Cargo.lock`, `uv.lock` |
-| `SAST` | Pass | GitHub `CodeQL` (`0` open alerts) + `semgrep` + `clippy -D warnings` + `zizmor` + `shellcheck` |
+| `SAST` | 10/10 | Explicit pinned [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) (`actions`, `python`, `rust`, `c-cpp`, `javascript-typescript`, `security-extended`, `0` open alerts) + `semgrep` + `clippy -D warnings` + `zizmor` + `shellcheck` |
 | `Security-Policy` | Pass | [`SECURITY.md`](../SECURITY.md) with active GitHub Private Vulnerability Reporting & 48h/7d/90d SLAs |
-| `Signed-Releases` | Pass | SLSA v1.0 `actions/attest-build-provenance` + CycloneDX 1.6 `actions/attest` SBOM + `SHA256SUMS` |
+| `Signed-Releases` | Ready | Keyless Sigstore `cosign sign-blob --bundle *.sigstore.json` + SLSA v1.0 `actions/attest-build-provenance` + CycloneDX 1.6 `actions/attest` SBOM + `SHA256SUMS` in [`.github/workflows/release.yml`](../.github/workflows/release.yml) |
 | `Token-Permissions` | Pass | Top-level `permissions: contents: read` (or `read-all`) with minimal job-scoped write tokens |
 | `Vulnerabilities` | Pass | `osv-scanner`, `pip-audit --require-hashes`, and workspace `cargo-deny check` (`advisories ok`) |
 | `Webhooks` / `Contributors` | Pass | Transparent governance & onboarding in [`CONTRIBUTING.md`](../CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md), [`GOVERNANCE.md`](../GOVERNANCE.md) |

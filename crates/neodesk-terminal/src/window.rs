@@ -2554,7 +2554,7 @@ fn draw_terminal(
         let mut active_font = usize::MAX;
         let mut run_text = String::with_capacity(scr.cols());
 
-        for r in 0..scr.rows() {
+        for (r, row_hash_slot) in frame.row_hashes.iter_mut().enumerate().take(scr.rows()) {
             let virt_row = scr.viewport_to_virtual_row(r);
             let row = scr.render_row(r);
             let cursor_on_row = (show_cursor && r == cur_r).then_some((cur_c, cur_style));
@@ -2566,10 +2566,10 @@ fn draw_terminal(
                 &search_hits,
                 active_search,
             );
-            if frame.row_hashes[r] == row_hash {
+            if *row_hash_slot == row_hash {
                 continue;
             }
-            frame.row_hashes[r] = row_hash;
+            *row_hash_slot = row_hash;
 
             #[allow(clippy::cast_precision_loss)]
             let y = PAD_PX + (r as f64) * ch;

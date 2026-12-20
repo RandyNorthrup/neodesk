@@ -187,6 +187,14 @@ jobs:
         with:
           subject-path: "dist/*.tar.gz, dist/*.pkg.tar.zst"
           sbom-path: ${{ steps.sbom.outputs.path }}
+      - name: Install Sigstore cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign release artifacts with keyless Sigstore bundles
+        run: |
+          for artifact in dist/SHA256SUMS dist/*.tar.gz dist/*.pkg.tar.zst dist/*.cdx.json; do
+            [ -f "$artifact" ] || continue
+            cosign sign-blob --yes --bundle "${artifact}.sigstore.json" "$artifact"
+          done
       - name: Create or draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
