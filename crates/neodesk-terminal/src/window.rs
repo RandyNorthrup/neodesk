@@ -238,6 +238,16 @@ struct CachedBackdrop {
     surface: cairo::ImageSurface,
 }
 
+struct CachedFrame {
+    width: i32,
+    height: i32,
+    scale: i32,
+    font_pt: i32,
+    generation: u64,
+    surface: cairo::ImageSurface,
+    row_hashes: Vec<u64>,
+}
+
 struct ThemeVisuals {
     generation: u64,
     theme_name: String,
@@ -348,6 +358,8 @@ struct TermTab {
     cell_size: Cell<(f64, f64)>,
     cell_font_pt: Cell<i32>,
     backdrop_cache: RefCell<Option<CachedBackdrop>>,
+    frame_cache: RefCell<Option<CachedFrame>>,
+    draw_pending: Cell<bool>,
     last_title: RefCell<String>,
     selection: Cell<Option<(GridPos, GridPos)>>,
     dragging: Cell<bool>,
@@ -827,6 +839,8 @@ impl TerminalWindow {
             cell_size: Cell::new((8.5, 17.0)),
             cell_font_pt: Cell::new(0),
             backdrop_cache: RefCell::new(None),
+            frame_cache: RefCell::new(None),
+            draw_pending: Cell::new(false),
             last_title: RefCell::new(initial_title.to_owned()),
             selection: Cell::new(None),
             dragging: Cell::new(false),
@@ -954,7 +968,7 @@ impl TerminalWindow {
                             if let Some(id) = tab.sync_timer.borrow_mut().take() {
                                 id.remove();
                             }
-                            tab.area.queue_draw();
+                            schedule_tab_redraw(&tab);
                         }
                         if hit_budget {
                             glib::timeout_future(Duration::from_millis(1)).await;
@@ -1994,14 +2008,20 @@ fn sync_tab_metrics(area: &gtk::DrawingArea, tab: &TermTab, font_pt: i32) {
     tab.cell_font_pt.set(font_pt);
 }
 
-fn paint_cached_backdrop(
-    area: &gtk::DrawingArea,
-    cr: &cairo::Context,
-    width: i32,
-    height: i32,
-    tab: &TermTab,
-    visuals: &ThemeVisuals,
-) {
+fn schedule_tab_redraw(tab: &Rc<TermTab>) {
+    if tab.draw_pending.replace(true) {
+        return;
+    }
+    let t_weak = Rc::downgrade(tab);
+    glib::timeout_add_local_once(Duration::from_millis(16), move || {
+        if let Some(t) = t_weak.upgrade() {
+            t.draw_pending.set(false);
+            t.area.queue_draw();
+        }
+    });
+}
+
+fn ensure_backdrop_cache(area: &gtk::DrawingArea, width: i32, height: i32, tab: &TermTab, visuals: &ThemeVisuals) {
     let w = width.max(1);
     let h = height.max(1);
     let scale = area.scale_factor().max(1);
@@ -2016,18 +2036,486 @@ fn paint_cached_backdrop(
             *cache = Some(CachedBackdrop { width: w, height: h, scale, generation: visuals.generation, surface });
         }
     }
-    if let Some(cached) = cache.as_ref() {
-        let _ = cr.save();
-        cr.set_operator(cairo::Operator::Source);
-        let _ = cr.set_source_surface(&cached.surface, 0.0, 0.0);
-        let _ = cr.paint();
-        let _ = cr.restore();
-    } else {
-        paint_backdrop(cr, w, h, visuals);
+}
+
+fn hash_color(h: &mut u64, c: Option<Color>) {
+    let v = match c {
+        Some(rgb) => 0x0100_0000_u64 | (u64::from(rgb.r) << 16) | (u64::from(rgb.g) << 8) | u64::from(rgb.b),
+        None => 0,
+    };
+    *h ^= v;
+    *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+}
+
+fn compute_row_hash(
+    row: &[crate::screen::Cell],
+    virt_row: usize,
+    cursor_on_row: Option<(usize, CursorStyle, bool)>,
+    selection: Option<(GridPos, GridPos)>,
+    search_hits: &[SearchHit],
+    active_search: Option<SearchHit>,
+) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for cell in row {
+        mix(
+            &mut h,
+            u64::from(cell.ch as u32) | (u64::from(cell.width) << 32) | (u64::from(cell.attr.flags_bits()) << 40),
+        );
+        hash_color(&mut h, cell.attr.fg);
+        hash_color(&mut h, cell.attr.bg);
+    }
+    if let Some((col, style, focused)) = cursor_on_row {
+        let s_bits: u64 = match style {
+            CursorStyle::Block => 1,
+            CursorStyle::Underline => 2,
+            CursorStyle::Bar => 3,
+        };
+        mix(&mut h, (col as u64) | (s_bits << 32) | (u64::from(focused) << 40) | (1_u64 << 63));
+    }
+    if let Some((a, b)) = selection {
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        if virt_row >= start.row && virt_row <= end.row {
+            let s_col = if virt_row == start.row { start.col } else { 0 };
+            let e_col = if virt_row == end.row { end.col } else { usize::MAX };
+            mix(&mut h, 0x5345_4c00 ^ (s_col as u64));
+            mix(&mut h, e_col as u64);
+        }
+    }
+    for hit in search_hits {
+        if hit.row == virt_row {
+            let act = u64::from(active_search == Some(*hit));
+            mix(&mut h, (hit.start_col as u64) | ((hit.end_col as u64) << 24) | (act << 48));
+        }
+    }
+    h
+}
+
+#[derive(Clone, Copy)]
+struct CellBox {
+    x: f64,
+    y: f64,
+    cw: f64,
+    ch: f64,
+}
+
+const BRAILLE_DOT_MAP: [(usize, usize, u32); 8] =
+    [(0, 0, 0x01), (0, 1, 0x02), (0, 2, 0x04), (1, 0, 0x08), (1, 1, 0x10), (1, 2, 0x20), (0, 3, 0x40), (1, 3, 0x80)];
+
+fn draw_braille_glyph(cr: &cairo::Context, code: u32, cell: CellBox, fg: (f64, f64, f64), alpha: f64) {
+    let bits = code - 0x2800;
+    if bits == 0 {
+        return;
+    }
+    cr.set_source_rgba(fg.0, fg.1, fg.2, alpha);
+    let dx = (cell.cw * 0.22).max(1.2);
+    let dy = (cell.ch * 0.12).max(1.2);
+    let cols_x = [cell.x + cell.cw * 0.30, cell.x + cell.cw * 0.70];
+    let rows_y = [cell.y + cell.ch * 0.20, cell.y + cell.ch * 0.42, cell.y + cell.ch * 0.64, cell.y + cell.ch * 0.84];
+    for (cx_i, cy_i, mask) in BRAILLE_DOT_MAP {
+        if bits & mask != 0 {
+            cr.rectangle(cols_x[cx_i] - dx * 0.5, rows_y[cy_i] - dy * 0.5, dx, dy);
+        }
+    }
+    let _ = cr.fill();
+}
+
+fn draw_block_glyph(cr: &cairo::Context, ch: char, cell: CellBox, fg: (f64, f64, f64), alpha: f64) -> bool {
+    let (rx, ry, rw, rh, mult) = match ch {
+        '█' => (cell.x, cell.y, cell.cw, cell.ch, 1.0),
+        '▀' => (cell.x, cell.y, cell.cw, cell.ch * 0.5, 1.0),
+        '▄' => (cell.x, cell.y + cell.ch * 0.5, cell.cw, cell.ch * 0.5, 1.0),
+        '▌' => (cell.x, cell.y, cell.cw * 0.5, cell.ch, 1.0),
+        '▐' => (cell.x + cell.cw * 0.5, cell.y, cell.cw * 0.5, cell.ch, 1.0),
+        '░' => (cell.x, cell.y, cell.cw, cell.ch, 0.25),
+        '▒' => (cell.x, cell.y, cell.cw, cell.ch, 0.50),
+        '▓' => (cell.x, cell.y, cell.cw, cell.ch, 0.75),
+        _ => return false,
+    };
+    cr.set_source_rgba(fg.0, fg.1, fg.2, alpha * mult);
+    cr.rectangle(rx, ry, rw, rh);
+    let _ = cr.fill();
+    true
+}
+
+fn draw_box_drawing_glyph(cr: &cairo::Context, ch: char, cell: CellBox, fg: (f64, f64, f64), alpha: f64) -> bool {
+    // Bitmask: 1=left, 2=right, 4=up, 8=down; bool = heavy stroke.
+    let (mask, heavy): (u8, bool) = match ch {
+        '─' => (1 | 2, false),
+        '━' => (1 | 2, true),
+        '│' => (4 | 8, false),
+        '┃' => (4 | 8, true),
+        '┌' | '╭' => (2 | 8, false),
+        '┏' => (2 | 8, true),
+        '┐' | '╮' => (1 | 8, false),
+        '┓' => (1 | 8, true),
+        '└' | '╰' => (2 | 4, false),
+        '┗' => (2 | 4, true),
+        '┘' | '╯' => (1 | 4, false),
+        '┛' => (1 | 4, true),
+        '├' => (2 | 4 | 8, false),
+        '┣' => (2 | 4 | 8, true),
+        '┤' => (1 | 4 | 8, false),
+        '┫' => (1 | 4 | 8, true),
+        '┬' => (1 | 2 | 8, false),
+        '┳' => (1 | 2 | 8, true),
+        '┴' => (1 | 2 | 4, false),
+        '┻' => (1 | 2 | 4, true),
+        '┼' => (1 | 2 | 4 | 8, false),
+        '╋' => (1 | 2 | 4 | 8, true),
+        '╴' => (1, false),
+        '╵' => (4, false),
+        '╶' => (2, false),
+        '╷' => (8, false),
+        _ => return false,
+    };
+
+    let mx = (cell.x + cell.cw * 0.5).floor() + 0.5;
+    let my = (cell.y + cell.ch * 0.5).floor() + 0.5;
+    cr.set_source_rgba(fg.0, fg.1, fg.2, alpha);
+    cr.set_line_width(if heavy { 2.0 } else { 1.0 });
+    cr.set_line_cap(cairo::LineCap::Square);
+    if matches!(ch, '╭' | '╮' | '╰' | '╯') {
+        let rad = (cell.cw * 0.45).min(cell.ch * 0.35);
+        match ch {
+            '╭' => {
+                cr.move_to(mx, cell.y + cell.ch);
+                cr.line_to(mx, my + rad);
+                cr.arc(mx + rad, my + rad, rad, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
+                cr.line_to(cell.x + cell.cw, my);
+            }
+            '╮' => {
+                cr.move_to(cell.x, my);
+                cr.line_to(mx - rad, my);
+                cr.arc(mx - rad, my + rad, rad, 1.5 * std::f64::consts::PI, 2.0 * std::f64::consts::PI);
+                cr.line_to(mx, cell.y + cell.ch);
+            }
+            '╰' => {
+                cr.move_to(mx, cell.y);
+                cr.line_to(mx, my - rad);
+                cr.arc_negative(mx + rad, my - rad, rad, std::f64::consts::PI, 0.5 * std::f64::consts::PI);
+                cr.line_to(cell.x + cell.cw, my);
+            }
+            _ => {
+                cr.move_to(cell.x, my);
+                cr.line_to(mx - rad, my);
+                cr.arc_negative(mx - rad, my - rad, rad, 0.5 * std::f64::consts::PI, 0.0);
+                cr.line_to(mx, cell.y);
+            }
+        }
+        let _ = cr.stroke();
+        return true;
+    }
+    if mask & 1 != 0 {
+        cr.move_to(cell.x, my);
+        cr.line_to(mx, my);
+    }
+    if mask & 2 != 0 {
+        cr.move_to(mx, my);
+        cr.line_to(cell.x + cell.cw, my);
+    }
+    if mask & 4 != 0 {
+        cr.move_to(mx, cell.y);
+        cr.line_to(mx, my);
+    }
+    if mask & 8 != 0 {
+        cr.move_to(mx, my);
+        cr.line_to(mx, cell.y + cell.ch);
+    }
+    let _ = cr.stroke();
+    true
+}
+
+/// Draw high-frequency TUI box-drawing (`U+2500..U+257F`), block elements (`U+2580..U+259F`), and
+/// braille spinner glyphs (`U+2800..U+28FF`) directly with Cairo geometry (zero Pango/HarfBuzz cost).
+fn draw_fast_vector_glyph(cr: &cairo::Context, ch: char, cell: CellBox, fg: (f64, f64, f64), dim: bool) -> bool {
+    let alpha = if dim { 0.58 } else { 1.0 };
+    let code = ch as u32;
+    if (0x2800..=0x28FF).contains(&code) {
+        draw_braille_glyph(cr, code, cell, fg, alpha);
+        return true;
+    }
+    draw_block_glyph(cr, ch, cell, fg, alpha) || draw_box_drawing_glyph(cr, ch, cell, fg, alpha)
+}
+
+struct RowPaintCtx<'a> {
+    cr: &'a cairo::Context,
+    layout: &'a pango::Layout,
+    fonts: &'a [pango::FontDescription; 4],
+    active_font: &'a mut usize,
+    palette: ThemePalette,
+    cw: f64,
+    ch: f64,
+    focused: bool,
+    selection: Option<(GridPos, GridPos)>,
+    search_hits: &'a [SearchHit],
+    active_search: Option<SearchHit>,
+}
+
+fn color_to_rgb(c: Color) -> (f64, f64, f64) {
+    (f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0)
+}
+
+fn paint_row_backgrounds(
+    ctx: &RowPaintCtx<'_>,
+    row: &[crate::screen::Cell],
+    y: f64,
+    virt_row: usize,
+    cursor_on_row: Option<(usize, CursorStyle)>,
+) {
+    for (c, cell) in row.iter().enumerate() {
+        if cell.width == 0 {
+            continue;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let x = PAD_PX + (c as f64) * ctx.cw;
+        let span_w = ctx.cw * f64::from(cell.width.max(1));
+        let fg = cell.attr.fg.map_or(ctx.palette.fg, color_to_rgb);
+        let bg = if cell.attr.inverse() { Some(fg) } else { cell.attr.bg.map(color_to_rgb) };
+        if let Some((br, bg_g, bb)) = bg {
+            ctx.cr.set_source_rgb(br, bg_g, bb);
+            ctx.cr.rectangle(x, y, span_w, ctx.ch);
+            let _ = ctx.cr.fill();
+        }
+        if cell_in_selection(ctx.selection, virt_row, c) {
+            ctx.cr.set_source_rgba(ctx.palette.accent.0, ctx.palette.accent.1, ctx.palette.accent.2, 0.38);
+            ctx.cr.rectangle(x, y, span_w, ctx.ch);
+            let _ = ctx.cr.fill();
+        }
+    }
+
+    for hit in ctx.search_hits.iter().filter(|h| h.row == virt_row) {
+        #[allow(clippy::cast_precision_loss)]
+        let hx = PAD_PX + (hit.start_col as f64) * ctx.cw;
+        #[allow(clippy::cast_precision_loss)]
+        let hw = (hit.end_col.saturating_sub(hit.start_col) as f64) * ctx.cw;
+        let is_active = ctx.active_search == Some(*hit);
+        ctx.cr.set_source_rgba(0.98, 0.78, 0.30, if is_active { 0.58 } else { 0.28 });
+        ctx.cr.rectangle(hx, y, hw, ctx.ch);
+        let _ = ctx.cr.fill();
+    }
+
+    if let Some((cur_c, CursorStyle::Block)) = cursor_on_row
+        && cur_c < row.len()
+    {
+        #[allow(clippy::cast_precision_loss)]
+        let cx = PAD_PX + (cur_c as f64) * ctx.cw;
+        let c_span = ctx.cw * f64::from(row[cur_c].width.max(1));
+        if ctx.focused {
+            ctx.cr.set_source_rgba(ctx.palette.accent.0, ctx.palette.accent.1, ctx.palette.accent.2, 0.90);
+            ctx.cr.rectangle(cx, y, c_span, ctx.ch);
+            let _ = ctx.cr.fill();
+        } else {
+            ctx.cr.set_source_rgba(ctx.palette.accent.0, ctx.palette.accent.1, ctx.palette.accent.2, 0.55);
+            ctx.cr.set_line_width(1.2);
+            ctx.cr.rectangle(cx + 0.6, y + 0.6, c_span - 1.2, ctx.ch - 1.2);
+            let _ = ctx.cr.stroke();
+        }
     }
 }
 
-#[allow(clippy::too_many_lines)] // complete single-pass Cairo + Pango terminal frame painter
+fn flush_text_run(ctx: &mut RowPaintCtx<'_>, start_col: usize, y: f64, text: &mut String, style: Option<RunStyle>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(st) = style {
+        let alpha = if st.dim { 0.58 } else { 1.0 };
+        ctx.cr.set_source_rgba(st.fg.0, st.fg.1, st.fg.2, alpha);
+        let fi = usize::from(st.bold) | (usize::from(st.italic) << 1);
+        if *ctx.active_font != fi {
+            ctx.layout.set_font_description(Some(&ctx.fonts[fi]));
+            *ctx.active_font = fi;
+        }
+        ctx.layout.set_text(text);
+        #[allow(clippy::cast_precision_loss)]
+        ctx.cr.move_to(PAD_PX + (start_col as f64) * ctx.cw, y);
+        pangocairo::functions::show_layout(ctx.cr, ctx.layout);
+    }
+    text.clear();
+}
+
+fn paint_terminal_row(
+    ctx: &mut RowPaintCtx<'_>,
+    row: &[crate::screen::Cell],
+    r: usize,
+    virt_row: usize,
+    cursor_on_row: Option<(usize, CursorStyle)>,
+    run_text: &mut String,
+) {
+    #[allow(clippy::cast_precision_loss)]
+    let y = PAD_PX + (r as f64) * ctx.ch;
+    paint_row_backgrounds(ctx, row, y, virt_row, cursor_on_row);
+
+    let mut run_start: usize = 0;
+    let mut run_next_col: usize = 0;
+    let mut run_style: Option<RunStyle> = None;
+    run_text.clear();
+
+    for (c, cell) in row.iter().enumerate() {
+        if cell.width == 0 {
+            continue;
+        }
+        let fg_base = if cell.attr.inverse() {
+            cell.attr.bg.map_or(ctx.palette.bg, color_to_rgb)
+        } else {
+            cell.attr.fg.map_or(ctx.palette.fg, color_to_rgb)
+        };
+        let on_solid_cursor = ctx.focused && matches!(cursor_on_row, Some((cc, CursorStyle::Block)) if cc == c);
+        let fg = if on_solid_cursor { ctx.palette.bg } else { fg_base };
+
+        if cell.attr.underline() || cell.attr.strikethrough() {
+            #[allow(clippy::cast_precision_loss)]
+            let x = PAD_PX + (c as f64) * ctx.cw;
+            let span_w = ctx.cw * f64::from(cell.width.max(1));
+            ctx.cr.set_source_rgba(fg.0, fg.1, fg.2, if cell.attr.dim() { 0.58 } else { 0.92 });
+            ctx.cr.set_line_width(1.0);
+            if cell.attr.underline() {
+                ctx.cr.move_to(x, y + ctx.ch - 2.0);
+                ctx.cr.line_to(x + span_w, y + ctx.ch - 2.0);
+                let _ = ctx.cr.stroke();
+            }
+            if cell.attr.strikethrough() {
+                ctx.cr.move_to(x, y + ctx.ch * 0.52);
+                ctx.cr.line_to(x + span_w, y + ctx.ch * 0.52);
+                let _ = ctx.cr.stroke();
+            }
+        }
+
+        if cell.attr.hidden() || cell.ch == ' ' {
+            flush_text_run(ctx, run_start, y, run_text, run_style.take());
+            continue;
+        }
+
+        let style = RunStyle { fg, bold: cell.attr.bold(), italic: cell.attr.italic(), dim: cell.attr.dim() };
+        if cell.width >= 2 || !cell.ch.is_ascii() {
+            flush_text_run(ctx, run_start, y, run_text, run_style.take());
+            #[allow(clippy::cast_precision_loss)]
+            let gx = PAD_PX + (c as f64) * ctx.cw;
+            let cbox = CellBox { x: gx, y, cw: ctx.cw, ch: ctx.ch };
+            if cell.width == 1 && draw_fast_vector_glyph(ctx.cr, cell.ch, cbox, fg, cell.attr.dim()) {
+                continue;
+            }
+            let mut tmp = String::with_capacity(4);
+            tmp.push(cell.ch);
+            flush_text_run(ctx, c, y, &mut tmp, Some(style));
+            continue;
+        }
+
+        if run_style == Some(style) && !run_text.is_empty() && run_next_col == c {
+            run_text.push(cell.ch);
+            run_next_col = c + 1;
+        } else {
+            flush_text_run(ctx, run_start, y, run_text, run_style.take());
+            run_start = c;
+            run_next_col = c + 1;
+            run_style = Some(style);
+            run_text.push(cell.ch);
+        }
+    }
+    flush_text_run(ctx, run_start, y, run_text, run_style.take());
+
+    if let Some((cur_c, cur_style)) = cursor_on_row
+        && cur_c < row.len()
+        && cur_style != CursorStyle::Block
+    {
+        #[allow(clippy::cast_precision_loss)]
+        let cx = PAD_PX + (cur_c as f64) * ctx.cw;
+        let c_span = ctx.cw * f64::from(row[cur_c].width.max(1));
+        ctx.cr.set_source_rgba(
+            ctx.palette.accent.0,
+            ctx.palette.accent.1,
+            ctx.palette.accent.2,
+            if ctx.focused { 0.95 } else { 0.45 },
+        );
+        match cur_style {
+            CursorStyle::Underline => {
+                ctx.cr.rectangle(cx, y + ctx.ch - 2.5, c_span, 2.5);
+            }
+            CursorStyle::Bar => {
+                ctx.cr.rectangle(cx, y + 1.0, 2.0, ctx.ch - 2.0);
+            }
+            CursorStyle::Block => {}
+        }
+        let _ = ctx.cr.fill();
+    }
+}
+
+fn ensure_frame_cache(
+    frame_ref: &mut Option<CachedFrame>,
+    dims: (i32, i32, i32, i32),
+    rows: usize,
+    backdrop_ref: Option<&CachedBackdrop>,
+    visuals: &ThemeVisuals,
+) {
+    let (w, h, scale, font_pt) = dims;
+    let needs_rebuild = frame_ref.as_ref().is_none_or(|f| {
+        f.width != w
+            || f.height != h
+            || f.scale != scale
+            || f.font_pt != font_pt
+            || f.generation != visuals.generation
+            || f.row_hashes.len() != rows
+    });
+    if needs_rebuild && let Ok(surface) = cairo::ImageSurface::create(cairo::Format::ARgb32, w * scale, h * scale) {
+        surface.set_device_scale(f64::from(scale), f64::from(scale));
+        if let Ok(f_cr) = cairo::Context::new(&surface) {
+            if let Some(bg) = backdrop_ref {
+                f_cr.set_operator(cairo::Operator::Source);
+                let _ = f_cr.set_source_surface(&bg.surface, 0.0, 0.0);
+                let _ = f_cr.paint();
+            } else {
+                paint_backdrop(&f_cr, w, h, visuals);
+            }
+        }
+        *frame_ref = Some(CachedFrame {
+            width: w,
+            height: h,
+            scale,
+            font_pt,
+            generation: visuals.generation,
+            surface,
+            row_hashes: vec![u64::MAX; rows],
+        });
+    }
+}
+
+fn build_font_variants(font_pt: i32) -> [pango::FontDescription; 4] {
+    let base = format!("monospace {font_pt}");
+    let mut fonts = [
+        pango::FontDescription::from_string(&base),
+        pango::FontDescription::from_string(&base),
+        pango::FontDescription::from_string(&base),
+        pango::FontDescription::from_string(&base),
+    ];
+    fonts[1].set_weight(pango::Weight::Bold);
+    fonts[2].set_style(pango::Style::Italic);
+    fonts[3].set_weight(pango::Weight::Bold);
+    fonts[3].set_style(pango::Style::Italic);
+    fonts
+}
+
+fn draw_scrollback_indicator(cr: &cairo::Context, w: i32, h: i32, scr: &Screen, accent: (f64, f64, f64)) {
+    let sb_len = scr.scrollback_len();
+    if sb_len == 0 || scr.scroll_offset == 0 {
+        return;
+    }
+    let hf = f64::from(h);
+    let wf = f64::from(w);
+    #[allow(clippy::cast_precision_loss)]
+    let total = (sb_len + scr.rows()) as f64;
+    #[allow(clippy::cast_precision_loss)]
+    let thumb_h = ((scr.rows() as f64 / total) * (hf - 16.0)).clamp(24.0, hf - 16.0);
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = 1.0 - (scr.scroll_offset as f64 / sb_len as f64);
+    let thumb_y = 8.0 + ratio * (hf - 16.0 - thumb_h);
+    cr.set_source_rgba(accent.0, accent.1, accent.2, 0.55);
+    cr.rectangle(wf - 5.0, thumb_y, 3.0, thumb_h);
+    let _ = cr.fill();
+}
+
 fn draw_terminal(
     area: &gtk::DrawingArea,
     cr: &cairo::Context,
@@ -2037,17 +2525,15 @@ fn draw_terminal(
     visuals: &ThemeVisuals,
     font_pt: i32,
 ) {
-    paint_cached_backdrop(area, cr, width, height, tab, visuals);
+    let w = width.max(1);
+    let h = height.max(1);
+    let scale = area.scale_factor().max(1);
+    ensure_backdrop_cache(area, w, h, tab, visuals);
 
     if tab.cell_font_pt.get() != font_pt {
         sync_tab_metrics(area, tab, font_pt);
     }
     let (cw, ch) = tab.cell_size.get();
-    let mut desc = pango::FontDescription::from_string(&format!("monospace {font_pt}"));
-    let layout = pangocairo::functions::create_layout(cr);
-    layout.set_font_description(Some(&desc));
-
-    let palette = visuals.palette;
     let scr = tab.screen.borrow();
     let (cur_r, cur_c, cur_vis, cur_style) = scr.render_cursor();
     let focused = area.has_focus();
@@ -2055,197 +2541,76 @@ fn draw_terminal(
     let selection = tab.selection.get();
     let search_hits = tab.search_hits.borrow();
     let active_search = search_hits.get(tab.search_idx.get()).copied();
-    let rgb = |c: Color| (f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0);
+    let backdrop_ref = tab.backdrop_cache.borrow();
+    let mut frame_ref = tab.frame_cache.borrow_mut();
 
-    let mut run_text = String::with_capacity(scr.cols());
+    ensure_frame_cache(&mut frame_ref, (w, h, scale, font_pt), scr.rows(), backdrop_ref.as_ref(), visuals);
 
-    for r in 0..scr.rows() {
-        let virt_row = scr.viewport_to_virtual_row(r);
-        let row = scr.render_row(r);
-        #[allow(clippy::cast_precision_loss)]
-        let y = PAD_PX + (r as f64) * ch;
-        // Clip each row vertically so tall fallback/emoji glyphs never bleed into adjacent lines while scrolling.
-        let _ = cr.save();
-        cr.rectangle(0.0, y, f64::from(width.max(1)), ch);
-        cr.clip();
+    if let Some(frame) = frame_ref.as_mut()
+        && let Ok(f_cr) = cairo::Context::new(&frame.surface)
+    {
+        let fonts = build_font_variants(font_pt);
+        let mut layout_opt: Option<pango::Layout> = None;
+        let mut active_font = usize::MAX;
+        let mut run_text = String::with_capacity(scr.cols());
 
-        // Pass 1: cell backgrounds, search highlights, selection overlay.
-        for (c, cell) in row.iter().enumerate() {
-            if cell.width == 0 {
+        for r in 0..scr.rows() {
+            let virt_row = scr.viewport_to_virtual_row(r);
+            let row = scr.render_row(r);
+            let cursor_on_row = (show_cursor && r == cur_r).then_some((cur_c, cur_style));
+            let row_hash = compute_row_hash(
+                row,
+                virt_row,
+                cursor_on_row.map(|(c, s)| (c, s, focused)),
+                selection,
+                &search_hits,
+                active_search,
+            );
+            if frame.row_hashes[r] == row_hash {
                 continue;
             }
-            #[allow(clippy::cast_precision_loss)]
-            let x = PAD_PX + (c as f64) * cw;
-            let span_w = cw * f64::from(cell.width.max(1));
+            frame.row_hashes[r] = row_hash;
 
-            let fg = cell.attr.fg.map_or(palette.fg, rgb);
-            let bg = if cell.attr.inverse() { Some(fg) } else { cell.attr.bg.map(rgb) };
-            if let Some((br, bg_g, bb)) = bg {
-                cr.set_source_rgb(br, bg_g, bb);
-                cr.rectangle(x, y, span_w, ch);
-                let _ = cr.fill();
-            }
-            if cell_in_selection(selection, virt_row, c) {
-                cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.38);
-                cr.rectangle(x, y, span_w, ch);
-                let _ = cr.fill();
-            }
-        }
-
-        // Highlight search hits on this virtual row.
-        for hit in search_hits.iter().filter(|h| h.row == virt_row) {
             #[allow(clippy::cast_precision_loss)]
-            let hx = PAD_PX + (hit.start_col as f64) * cw;
-            #[allow(clippy::cast_precision_loss)]
-            let hw = (hit.end_col.saturating_sub(hit.start_col) as f64) * cw;
-            let is_active = active_search == Some(*hit);
-            cr.set_source_rgba(0.98, 0.78, 0.30, if is_active { 0.58 } else { 0.28 });
-            cr.rectangle(hx, y, hw, ch);
-            let _ = cr.fill();
-        }
-
-        // Draw solid block cursor behind glyph when focused.
-        if show_cursor && r == cur_r && cur_c < row.len() && cur_style == CursorStyle::Block {
-            #[allow(clippy::cast_precision_loss)]
-            let cx = PAD_PX + (cur_c as f64) * cw;
-            let c_span = cw * f64::from(row[cur_c].width.max(1));
-            if focused {
-                cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.90);
-                cr.rectangle(cx, y, c_span, ch);
-                let _ = cr.fill();
+            let y = PAD_PX + (r as f64) * ch;
+            let _ = f_cr.save();
+            f_cr.rectangle(0.0, y, f64::from(w), ch);
+            f_cr.clip();
+            if let Some(bg) = backdrop_ref.as_ref() {
+                f_cr.set_operator(cairo::Operator::Source);
+                let _ = f_cr.set_source_surface(&bg.surface, 0.0, 0.0);
+                let _ = f_cr.paint();
+                f_cr.set_operator(cairo::Operator::Over);
             } else {
-                cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.55);
-                cr.set_line_width(1.2);
-                cr.rectangle(cx + 0.6, y + 0.6, c_span - 1.2, ch - 1.2);
-                let _ = cr.stroke();
+                paint_backdrop(&f_cr, w, h, visuals);
             }
-        }
 
-        // Pass 2: run-batched ASCII text + pixel-locked non-ASCII/wide glyphs + underline/strikethrough.
-        let mut run_start: usize = 0;
-        let mut run_next_col: usize = 0;
-        let mut run_style: Option<RunStyle> = None;
-        run_text.clear();
-
-        let flush_run = |cr: &cairo::Context,
-                         layout: &pango::Layout,
-                         desc: &mut pango::FontDescription,
-                         start_col: usize,
-                         text: &mut String,
-                         style: Option<RunStyle>| {
-            if text.is_empty() {
-                return;
-            }
-            if let Some(st) = style {
-                let alpha = if st.dim { 0.58 } else { 1.0 };
-                cr.set_source_rgba(st.fg.0, st.fg.1, st.fg.2, alpha);
-                desc.set_weight(if st.bold { pango::Weight::Bold } else { pango::Weight::Normal });
-                desc.set_style(if st.italic { pango::Style::Italic } else { pango::Style::Normal });
-                layout.set_font_description(Some(desc));
-                layout.set_text(text);
-                #[allow(clippy::cast_precision_loss)]
-                cr.move_to(PAD_PX + (start_col as f64) * cw, y);
-                pangocairo::functions::show_layout(cr, layout);
-            }
-            text.clear();
-        };
-
-        for (c, cell) in row.iter().enumerate() {
-            if cell.width == 0 {
-                continue;
-            }
-            let fg_base = if cell.attr.inverse() {
-                cell.attr.bg.map_or(palette.bg, rgb)
-            } else {
-                cell.attr.fg.map_or(palette.fg, rgb)
+            let layout = layout_opt.get_or_insert_with(|| pangocairo::functions::create_layout(&f_cr));
+            let mut ctx = RowPaintCtx {
+                cr: &f_cr,
+                layout,
+                fonts: &fonts,
+                active_font: &mut active_font,
+                palette: visuals.palette,
+                cw,
+                ch,
+                focused,
+                selection,
+                search_hits: &search_hits,
+                active_search,
             };
-            let on_solid_cursor = show_cursor && focused && cur_style == CursorStyle::Block && r == cur_r && c == cur_c;
-            let fg = if on_solid_cursor { palette.bg } else { fg_base };
-
-            // Underline & strikethrough decorations.
-            if cell.attr.underline() || cell.attr.strikethrough() {
-                #[allow(clippy::cast_precision_loss)]
-                let x = PAD_PX + (c as f64) * cw;
-                let span_w = cw * f64::from(cell.width.max(1));
-                cr.set_source_rgba(fg.0, fg.1, fg.2, if cell.attr.dim() { 0.58 } else { 0.92 });
-                cr.set_line_width(1.0);
-                if cell.attr.underline() {
-                    cr.move_to(x, y + ch - 2.0);
-                    cr.line_to(x + span_w, y + ch - 2.0);
-                    let _ = cr.stroke();
-                }
-                if cell.attr.strikethrough() {
-                    cr.move_to(x, y + ch * 0.52);
-                    cr.line_to(x + span_w, y + ch * 0.52);
-                    let _ = cr.stroke();
-                }
-            }
-
-            if cell.attr.hidden() || cell.ch == ' ' {
-                flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
-                continue;
-            }
-
-            let style = RunStyle { fg, bold: cell.attr.bold(), italic: cell.attr.italic(), dim: cell.attr.dim() };
-            if cell.width >= 2 || !cell.ch.is_ascii() {
-                // Render non-ASCII / wide glyphs individually at exact cell `x` so fallback font widths never drift
-                // subsequent columns in box-drawing tables, prompts, or CJK/emoji lines.
-                flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
-                let mut tmp = String::with_capacity(4);
-                tmp.push(cell.ch);
-                flush_run(cr, &layout, &mut desc, c, &mut tmp, Some(style));
-                continue;
-            }
-
-            if run_style == Some(style) && !run_text.is_empty() && run_next_col == c {
-                run_text.push(cell.ch);
-                run_next_col = c + 1;
-            } else {
-                flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
-                run_start = c;
-                run_next_col = c + 1;
-                run_style = Some(style);
-                run_text.push(cell.ch);
-            }
+            paint_terminal_row(&mut ctx, row, r, virt_row, cursor_on_row, &mut run_text);
+            let _ = f_cr.restore();
         }
-        flush_run(cr, &layout, &mut desc, run_start, &mut run_text, run_style.take());
 
-        // Underline / Bar cursor overlays.
-        if show_cursor && r == cur_r && cur_c < row.len() && cur_style != CursorStyle::Block {
-            #[allow(clippy::cast_precision_loss)]
-            let cx = PAD_PX + (cur_c as f64) * cw;
-            let c_span = cw * f64::from(row[cur_c].width.max(1));
-            cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, if focused { 0.95 } else { 0.45 });
-            match cur_style {
-                CursorStyle::Underline => {
-                    cr.rectangle(cx, y + ch - 2.5, c_span, 2.5);
-                }
-                CursorStyle::Bar => {
-                    cr.rectangle(cx, y + 1.0, 2.0, ch - 2.0);
-                }
-                CursorStyle::Block => {}
-            }
-            let _ = cr.fill();
-        }
+        let _ = cr.save();
+        cr.set_operator(cairo::Operator::Source);
+        let _ = cr.set_source_surface(&frame.surface, 0.0, 0.0);
+        let _ = cr.paint();
         let _ = cr.restore();
     }
 
-    // Subtle right-edge scrollback indicator when viewing history.
-    let sb_len = scr.scrollback_len();
-    if sb_len > 0 && scr.scroll_offset > 0 {
-        let h = f64::from(height.max(1));
-        let w = f64::from(width.max(1));
-        #[allow(clippy::cast_precision_loss)]
-        let total = (sb_len + scr.rows()) as f64;
-        #[allow(clippy::cast_precision_loss)]
-        let thumb_h = ((scr.rows() as f64 / total) * (h - 16.0)).clamp(24.0, h - 16.0);
-        #[allow(clippy::cast_precision_loss)]
-        let ratio = 1.0 - (scr.scroll_offset as f64 / sb_len as f64);
-        let thumb_y = 8.0 + ratio * (h - 16.0 - thumb_h);
-        cr.set_source_rgba(palette.accent.0, palette.accent.1, palette.accent.2, 0.55);
-        cr.rectangle(w - 5.0, thumb_y, 3.0, thumb_h);
-        let _ = cr.fill();
-    }
+    draw_scrollback_indicator(cr, w, h, &scr, visuals.palette.accent);
 }
 
 #[cfg(test)]

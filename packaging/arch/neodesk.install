@@ -38,9 +38,19 @@ post_install() {
 		if command -v sysctl >/dev/null 2>&1; then
 			sysctl --system >/dev/null 2>&1 || true
 		fi
+		if command -v systemd-tmpfiles >/dev/null 2>&1; then
+			systemd-tmpfiles --create /usr/lib/tmpfiles.d/99-neodesk-perf.conf >/dev/null 2>&1 || true
+		fi
+		if [ -x /usr/lib/neodesk/neodesk-cpu-epp ]; then
+			/usr/lib/neodesk/neodesk-cpu-epp >/dev/null 2>&1 || true
+		fi
+		# Never block graphical boot waiting 6-10s for Wi-Fi DHCP; NetworkManager connects asynchronously.
+		systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
 		if command -v udevadm >/dev/null 2>&1; then
 			udevadm control --reload-rules >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=block --action=change >/dev/null 2>&1 || true
+			udevadm trigger --subsystem-match=power_supply --action=change >/dev/null 2>&1 || true
+			udevadm trigger --subsystem-match=drm --action=change >/dev/null 2>&1 || true
 		fi
 		if command -v firewall-offline-cmd >/dev/null 2>&1; then
 			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true

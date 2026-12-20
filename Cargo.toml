@@ -104,7 +104,7 @@ print_stderr = "warn"
 opt-level = 3
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"

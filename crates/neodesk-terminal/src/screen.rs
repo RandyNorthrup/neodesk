@@ -90,6 +90,12 @@ impl Attr {
         self.flags & FLAG_HIDDEN != 0
     }
 
+    /// Raw packed style flags byte for fast dirty-row hashing.
+    #[must_use]
+    pub const fn flags_bits(self) -> u8 {
+        self.flags
+    }
+
     /// Whether strikethrough is active (`SGR 9`).
     #[must_use]
     pub const fn strikethrough(self) -> bool {

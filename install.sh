@@ -276,8 +276,13 @@ configure_services() {
 	sudo modprobe ntsync >/dev/null 2>&1 || true
 	sudo modprobe snd-seq >/dev/null 2>&1 || true
 	sudo sysctl --system >/dev/null 2>&1 || true
+	sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/99-neodesk-perf.conf >/dev/null 2>&1 || true
+	[ -x /usr/lib/neodesk/neodesk-cpu-epp ] && sudo /usr/lib/neodesk/neodesk-cpu-epp >/dev/null 2>&1 || true
+	sudo systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
 	sudo udevadm control --reload-rules >/dev/null 2>&1 || true
 	sudo udevadm trigger --subsystem-match=block --action=change >/dev/null 2>&1 || true
+	sudo udevadm trigger --subsystem-match=power_supply --action=change >/dev/null 2>&1 || true
+	sudo udevadm trigger --subsystem-match=drm --action=change >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true

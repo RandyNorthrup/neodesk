@@ -1,0 +1,429 @@
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -2989,6 +2989,283 @@
+ 
+ 
+ /***********************************************************************
++ *           neodesk_fast_dircache
++ *
++ * Lock-striped, mtime+ctime+size-validated O(1) FNV-1a case-folded directory
++ * hash cache for find_file_in_dir(). Eliminates repeated O(N) opendir/readdir
++ * linear scans and per-call openat/ioctl/fstatfs case-sensitivity probes on
++ * mixed-case and negative DLL/asset lookups (e.g. System32, Office16).
++ * Kill switch: NEODESK_FAST_DIRCACHE=0.
++ */
++#define DIRCACHE_STRIPES       16
++#define DIRCACHE_SLOTS_STRIPE  4
++#define DIRCACHE_MAX_ENTRIES   32768
++#define DIRCACHE_QUIET_NS      20000000LL /* 20 ms grace before trusting negative hits */
++
++struct dircache_bucket
++{
++    uint32_t hash;
++    uint32_t name_off;
++    uint32_t wname_off;
++    uint16_t wlen;
++    uint16_t is_short; /* 0 = full entry, 1 = 8.3 hashed short name */
++};
++
++struct dircache_slot
++{
++    dev_t dev;
++    ino_t ino;
++    struct timespec mtim;
++    struct timespec ctim;
++    struct timespec cached_at;
++    off_t size;
++    uint64_t lru_tick;
++    BOOLEAN valid;
++    BOOLEAN case_sensitive;
++    uint32_t mask;
++    struct dircache_bucket *buckets;
++    char *names;
++    WCHAR *wnames;
++};
++
++struct dircache_stripe
++{
++    pthread_mutex_t mutex;
++    uint64_t tick;
++    struct dircache_slot slots[DIRCACHE_SLOTS_STRIPE];
++};
++
++static struct dircache_stripe dircache_stripes[DIRCACHE_STRIPES] = {
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++    { PTHREAD_MUTEX_INITIALIZER }, { PTHREAD_MUTEX_INITIALIZER },
++};
++
++static BOOL neodesk_fast_dircache_on( void )
++{
++    static int on = -1;
++    if (on < 0)
++    {
++        const char *e = getenv( "NEODESK_FAST_DIRCACHE" );
++        on = !(e && e[0] == '0');
++    }
++    return on;
++}
++
++static inline uint32_t dircache_hash_wstr( const WCHAR *s, int len )
++{
++    uint32_t h = 2166136261u;
++    int i;
++    for (i = 0; i < len; i++)
++    {
++        WCHAR c = s[i];
++        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++        else if (c >= 0x80) c = towlower( c );
++        h ^= (uint32_t)c;
++        h *= 16777619u;
++    }
++    return h ? h : 1u;
++}
++
++static inline BOOLEAN timespec_eq( const struct timespec *a, const struct timespec *b )
++{
++    return a->tv_sec == b->tv_sec && a->tv_nsec == b->tv_nsec;
++}
++
++static inline BOOLEAN dircache_dir_is_quiet( const struct timespec *mtim, const struct timespec *cached_at )
++{
++    int64_t diff_ns = ((int64_t)cached_at->tv_sec - (int64_t)mtim->tv_sec) * 1000000000LL
++                    + ((int64_t)cached_at->tv_nsec - (int64_t)mtim->tv_nsec);
++    return diff_ns >= DIRCACHE_QUIET_NS || diff_ns <= -DIRCACHE_QUIET_NS;
++}
++
++static void dircache_slot_free( struct dircache_slot *slot )
++{
++    free( slot->buckets );
++    free( slot->names );
++    free( slot->wnames );
++    memset( slot, 0, sizeof(*slot) );
++}
++
++static BOOLEAN dircache_slot_lookup( const struct dircache_slot *slot, const WCHAR *name, int length,
++                                     uint32_t hash, BOOLEAN allow_short, char *out_name )
++{
++    uint32_t idx;
++
++    if (!slot->buckets) return FALSE;
++    idx = hash & slot->mask;
++    for (;;)
++    {
++        const struct dircache_bucket *b = &slot->buckets[idx];
++        if (!b->hash) return FALSE;
++        if (b->hash == hash && b->wlen == (uint16_t)length &&
++            (!b->is_short || allow_short) &&
++            !wcsnicmp( slot->wnames + b->wname_off, name, length ))
++        {
++            strcpy( out_name, slot->names + b->name_off );
++            return TRUE;
++        }
++        idx = (idx + 1) & slot->mask;
++    }
++}
++
++static void dircache_insert_raw( struct dircache_bucket *buckets, uint32_t mask,
++                                 uint32_t hash, uint32_t name_off, uint32_t wname_off,
++                                 uint16_t wlen, uint16_t is_short )
++{
++    uint32_t idx = hash & mask;
++    while (buckets[idx].hash) idx = (idx + 1) & mask;
++    buckets[idx].hash = hash;
++    buckets[idx].name_off = name_off;
++    buckets[idx].wname_off = wname_off;
++    buckets[idx].wlen = wlen;
++    buckets[idx].is_short = is_short;
++}
++
++/* Populate a fresh snapshot of directory `fd` (takes ownership and closes `fd`).
++ * Returns TRUE on success; FALSE if directory exceeds DIRCACHE_MAX_ENTRIES or OOM. */
++static BOOLEAN dircache_build_slot( struct dircache_slot *out, int fd, const struct stat *dir_st,
++                                    BOOLEAN case_sensitive )
++{
++    DIR *dir;
++    struct dirent *de;
++    struct dircache_bucket *raw = NULL, *buckets = NULL;
++    char *names = NULL;
++    WCHAR *wnames = NULL;
++    uint32_t raw_cap = 256, raw_cnt = 0;
++    uint32_t names_cap = 4096, names_len = 0;
++    uint32_t wnames_cap = 4096, wnames_len = 0;
++    uint32_t table_cap, i;
++    WCHAR wbuf[MAX_DIR_ENTRY_LEN];
++    struct timespec now;
++
++    if (!(dir = fdopendir( fd )))
++    {
++        close( fd );
++        return FALSE;
++    }
++
++    if (!(raw = malloc( raw_cap * sizeof(*raw) )) ||
++        !(names = malloc( names_cap )) ||
++        !(wnames = malloc( wnames_cap * sizeof(WCHAR) )))
++        goto fail;
++
++    while ((de = readdir( dir )))
++    {
++        size_t nlen = strlen( de->d_name );
++        int wlen;
++        uint32_t name_off, wname_off, h;
++
++        if (nlen == 0 || nlen > MAX_DIR_ENTRY_LEN) continue;
++        if (raw_cnt + 2 > DIRCACHE_MAX_ENTRIES) goto fail;
++
++        wlen = ntdll_umbstowcs( de->d_name, nlen, wbuf, MAX_DIR_ENTRY_LEN );
++        if (wlen <= 0) continue;
++
++        if (names_len + nlen + 1 > names_cap)
++        {
++            uint32_t nc = names_cap * 2;
++            char *p;
++            while (nc < names_len + nlen + 1) nc *= 2;
++            if (!(p = realloc( names, nc ))) goto fail;
++            names = p;
++            names_cap = nc;
++        }
++        if (wnames_len + (uint32_t)wlen + 16 > wnames_cap)
++        {
++            uint32_t wc = wnames_cap * 2;
++            WCHAR *p;
++            while (wc < wnames_len + (uint32_t)wlen + 16) wc *= 2;
++            if (!(p = realloc( wnames, wc * sizeof(WCHAR) ))) goto fail;
++            wnames = p;
++            wnames_cap = wc;
++        }
++        if (raw_cnt + 2 > raw_cap)
++        {
++            uint32_t rc = raw_cap * 2;
++            struct dircache_bucket *p;
++            if (!(p = realloc( raw, rc * sizeof(*raw) ))) goto fail;
++            raw = p;
++            raw_cap = rc;
++        }
++
++        name_off = names_len;
++        memcpy( names + name_off, de->d_name, nlen + 1 );
++        names_len += (uint32_t)nlen + 1;
++
++        wname_off = wnames_len;
++        memcpy( wnames + wname_off, wbuf, (size_t)wlen * sizeof(WCHAR) );
++        wnames_len += (uint32_t)wlen;
++
++        h = dircache_hash_wstr( wbuf, wlen );
++        raw[raw_cnt].hash = h;
++        raw[raw_cnt].name_off = name_off;
++        raw[raw_cnt].wname_off = wname_off;
++        raw[raw_cnt].wlen = (uint16_t)wlen;
++        raw[raw_cnt].is_short = 0;
++        raw_cnt++;
++
++        if (!is_legal_8dot3_name( wbuf, wlen ))
++        {
++            WCHAR short_w[12];
++            int slen = hash_short_file_name( wbuf, wlen, short_w );
++            if (slen > 0 && slen <= 12)
++            {
++                uint32_t sw_off = wnames_len;
++                memcpy( wnames + sw_off, short_w, (size_t)slen * sizeof(WCHAR) );
++                wnames_len += (uint32_t)slen;
++                raw[raw_cnt].hash = dircache_hash_wstr( short_w, slen );
++                raw[raw_cnt].name_off = name_off;
++                raw[raw_cnt].wname_off = sw_off;
++                raw[raw_cnt].wlen = (uint16_t)slen;
++                raw[raw_cnt].is_short = 1;
++                raw_cnt++;
++            }
++        }
++    }
++    closedir( dir );
++    dir = NULL;
++
++    table_cap = 16;
++    while (table_cap < raw_cnt * 2 + 8) table_cap <<= 1;
++    if (!(buckets = calloc( table_cap, sizeof(*buckets) ))) goto fail;
++
++    for (i = 0; i < raw_cnt; i++)
++        dircache_insert_raw( buckets, table_cap - 1, raw[i].hash, raw[i].name_off,
++                             raw[i].wname_off, raw[i].wlen, raw[i].is_short );
++    free( raw );
++
++    clock_gettime( CLOCK_REALTIME_COARSE, &now );
++    memset( out, 0, sizeof(*out) );
++    out->dev = dir_st->st_dev;
++    out->ino = dir_st->st_ino;
++    out->mtim = dir_st->st_mtim;
++    out->ctim = dir_st->st_ctim;
++    out->cached_at = now;
++    out->size = dir_st->st_size;
++    out->valid = TRUE;
++    out->case_sensitive = case_sensitive;
++    out->mask = table_cap - 1;
++    out->buckets = buckets;
++    out->names = names;
++    out->wnames = wnames;
++    return TRUE;
++
++fail:
++    if (dir) closedir( dir );
++    free( raw );
++    free( buckets );
++    free( names );
++    free( wnames );
++    return FALSE;
++}
++
++/***********************************************************************
+  *           find_file_in_dir
+  *
+  * Find a file in a directory the hard way, by doing a case-insensitive search.
+@@ -3002,7 +3279,7 @@
+     BOOLEAN is_name_8_dot_3;
+     DIR *dir;
+     struct dirent *de;
+-    struct stat st;
++    struct stat st, dir_st;
+     int fd, ret;
+ 
+     /* try a shortcut for this directory */
+@@ -3026,6 +3303,133 @@
+     is_name_8_dot_3 = is_name_8_dot_3 && length >= 8 && name[4] == '~';
+ #endif
+ 
++    /* Fast O(1) mtime+ctime-validated directory hash cache */
++    if (neodesk_fast_dircache_on() && !fstatat( root_fd, unix_name, &dir_st, 0 ) && S_ISDIR( dir_st.st_mode ))
++    {
++        struct dircache_stripe *stripe = &dircache_stripes[(uint64_t)dir_st.st_ino & (DIRCACHE_STRIPES - 1)];
++        uint32_t hash = dircache_hash_wstr( name, length );
++        sigset_t sigset;
++        int i, found_slot = -1;
++        BOOLEAN cache_hit = FALSE, name_found = FALSE, trust_negative = FALSE, case_sens = TRUE;
++
++        server_enter_uninterrupted_section( &stripe->mutex, &sigset );
++        for (i = 0; i < DIRCACHE_SLOTS_STRIPE; i++)
++        {
++            struct dircache_slot *s = &stripe->slots[i];
++            if (s->valid && s->dev == dir_st.st_dev && s->ino == dir_st.st_ino &&
++                s->size == dir_st.st_size &&
++                timespec_eq( &s->mtim, &dir_st.st_mtim ) &&
++                timespec_eq( &s->ctim, &dir_st.st_ctim ))
++            {
++                s->lru_tick = ++stripe->tick;
++                cache_hit = TRUE;
++                case_sens = s->case_sensitive;
++                if (!case_sens && !is_name_8_dot_3)
++                {
++                    trust_negative = TRUE;
++                }
++                else
++                {
++                    name_found = dircache_slot_lookup( s, name, length, hash, is_name_8_dot_3, unix_name + pos );
++                    if (!name_found)
++                        trust_negative = dircache_dir_is_quiet( &dir_st.st_mtim, &s->cached_at );
++                }
++                found_slot = i;
++                break;
++            }
++        }
++        server_leave_uninterrupted_section( &stripe->mutex, &sigset );
++
++        if (cache_hit)
++        {
++            if (name_found)
++            {
++                unix_name[pos - 1] = '/';
++                /* Verify target still exists (guards same-tick unlink races). */
++                if (!fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;
++                /* Target was unlinked in the same tick: invalidate slot and fall through. */
++                server_enter_uninterrupted_section( &stripe->mutex, &sigset );
++                if (found_slot >= 0 && stripe->slots[found_slot].valid &&
++                    stripe->slots[found_slot].dev == dir_st.st_dev &&
++                    stripe->slots[found_slot].ino == dir_st.st_ino)
++                    dircache_slot_free( &stripe->slots[found_slot] );
++                server_leave_uninterrupted_section( &stripe->mutex, &sigset );
++                if (pos > 1) unix_name[pos - 1] = 0;
++                else unix_name[1] = 0;
++            }
++            else if (trust_negative)
++            {
++                goto not_found;
++            }
++        }
++        else
++        {
++            case_sens = get_dir_case_sensitivity( root_fd, unix_name );
++            if (!case_sens && !is_name_8_dot_3)
++            {
++                /* Cache negative case-sensitivity so future misses skip openat+ioctl+fstatfs. */
++                struct dircache_slot empty_slot;
++                struct timespec now;
++                clock_gettime( CLOCK_REALTIME_COARSE, &now );
++                memset( &empty_slot, 0, sizeof(empty_slot) );
++                empty_slot.dev = dir_st.st_dev;
++                empty_slot.ino = dir_st.st_ino;
++                empty_slot.mtim = dir_st.st_mtim;
++                empty_slot.ctim = dir_st.st_ctim;
++                empty_slot.cached_at = now;
++                empty_slot.size = dir_st.st_size;
++                empty_slot.valid = TRUE;
++                empty_slot.case_sensitive = FALSE;
++
++                server_enter_uninterrupted_section( &stripe->mutex, &sigset );
++                int victim = 0;
++                uint64_t best = UINT64_MAX;
++                for (i = 0; i < DIRCACHE_SLOTS_STRIPE; i++)
++                {
++                    if (!stripe->slots[i].valid ||
++                        (stripe->slots[i].dev == dir_st.st_dev && stripe->slots[i].ino == dir_st.st_ino))
++                    { victim = i; break; }
++                    if (stripe->slots[i].lru_tick < best) { best = stripe->slots[i].lru_tick; victim = i; }
++                }
++                dircache_slot_free( &stripe->slots[victim] );
++                empty_slot.lru_tick = ++stripe->tick;
++                stripe->slots[victim] = empty_slot;
++                server_leave_uninterrupted_section( &stripe->mutex, &sigset );
++                goto not_found;
++            }
++            if ((fd = openat( root_fd, unix_name, O_RDONLY | O_DIRECTORY )) != -1)
++            {
++                struct dircache_slot built;
++                if (dircache_build_slot( &built, fd, &dir_st, case_sens ))
++                {
++                    BOOLEAN hit = dircache_slot_lookup( &built, name, length, hash, is_name_8_dot_3, unix_name + pos );
++
++                    server_enter_uninterrupted_section( &stripe->mutex, &sigset );
++                    int victim = 0;
++                    uint64_t best = UINT64_MAX;
++                    for (i = 0; i < DIRCACHE_SLOTS_STRIPE; i++)
++                    {
++                        if (!stripe->slots[i].valid ||
++                            (stripe->slots[i].dev == dir_st.st_dev && stripe->slots[i].ino == dir_st.st_ino))
++                        { victim = i; break; }
++                        if (stripe->slots[i].lru_tick < best) { best = stripe->slots[i].lru_tick; victim = i; }
++                    }
++                    dircache_slot_free( &stripe->slots[victim] );
++                    built.lru_tick = ++stripe->tick;
++                    stripe->slots[victim] = built;
++                    server_leave_uninterrupted_section( &stripe->mutex, &sigset );
++
++                    if (hit)
++                    {
++                        unix_name[pos - 1] = '/';
++                        return STATUS_SUCCESS;
++                    }
++                    goto not_found;
++                }
++            }
++        }
++    }
++
+     if (!is_name_8_dot_3 && !get_dir_case_sensitivity( root_fd, unix_name )) goto not_found;
+ 
+     /* now look for it through the directory */

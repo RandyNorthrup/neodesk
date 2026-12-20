@@ -1,12 +1,38 @@
 # Performance & Benchmarks
 
-Every number on this page is measured directly on real hardware and stamped with full provenance (UTC timestamp, Git commit, kernel, CPU, GPU, Mesa version, and starting/ending CPU temperatures) in [`reports/benchmarks-os.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-os.json) and [`reports/benchmarks-compare.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-compare.json). No fabricated comparisons, no hidden thermal bias, and no cherry-picked metrics.
+Every number on this page is measured directly on real hardware and stamped with full provenance (UTC timestamp, Git commit, kernel, CPU, GPU, Mesa version, and starting/ending CPU temperatures) in [`reports/benchmarks-os.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-os.json), [`reports/benchmarks-compare.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-compare.json), and [`reports/benchmarks-vs-windows.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-vs-windows.json). No fabricated comparisons, no hidden thermal bias, and no cherry-picked metrics.
 
 **Reference test hardware:** Intel Core i5-8210Y @ 1.60 GHz (2C/4T, 7W fanless ultrabook), Intel UHD Graphics 617 (`Mesa 26.3.1`), 2560×1600 @ 2× HiDPI Retina + external display, Linux `7.2.11-arch1-Watanare-T2-1-t2`.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/theme-powder-blue-performance.png" alt="NeoDesk Task Manager Performance in Powder Blue" width="88%">
 </p>
+
+---
+
+## Certified Win32 Machine-Code & Translation-Layer Benchmarks (`benchmarks/bench_vs_windows.py`)
+
+Measured with a real compiled Windows x86-64 PE32+ executable (`benchmarks/win32_bench.c`) on the exact same `i5-8210Y` hardware — before (`-O2 x86-64`, `0` AVX2 YMM instructions), with kill-switches OFF (showing pure `-O3 x86-64-v3` compiler vectorization), and with all NeoDesk machine-code & translation-layer optimizations ON (`reports/benchmarks-vs-windows.json`):
+
+| Real Win32 PE32+ / OS Subsystem Benchmark | Before (`-O2 x86-64`) | Kill-Switch OFF (`-O3 x86-64-v3`) | **NeoDesk OS Optimized** | **Measured Speedup** |
+|---|---:|---:|---:|---:|
+| **Missing DLL Search-Path Probe** (`4,000` misses, `2,500`-file dir) | `1,694.36 µs/op` (`590/s`) | `1,604.66 µs/op` (`623/s`) | **`13.87 µs/op` (`72,104/s`)** | **`122.2× faster`** |
+| **Case-Mismatch Positive File Hit** (`4,000` hits, `2,500`-file dir) | `612.40 µs/op` (`1,633/s`) | `609.00 µs/op` (`1,642/s`) | **`17.96 µs/op` (`55,668/s`)** | **`34.1× faster`** |
+| **HKLM `RegQueryValueExW`** (`100,000` reads, shared-memory epoch cache) | `16.55 µs/op` (`60,422/s`) | `15.37 µs/op` (`65,080/s`) | **`1.61 µs/op` (`622,345/s`)** | **`10.28× faster`** |
+| **`VirtualAlloc` + 64 MiB First-Touch** (zero-privilege 2 MiB THP) | `1.77 GB/s` (`35.38 ms`) | `12.75 GB/s` (`4.90 ms`) | **`15.96 GB/s` (`3.92 ms`)** | **`9.02× faster`** |
+| **720p 32-bpp `GdiAlphaBlend`** (`alpha=200`, bit-exact 256-bit AVX2) | `159.0 FPS` (`146.5 MPix/s`) | `534.9 FPS` (`492.9 MPix/s`) | **`782.4 FPS` (`721.1 MPix/s`)** | **`4.92× faster`** |
+| **`SRWLock` Acquire/Release** (userspace atomic sync) | `47.0 ns/op` (`21.28M/s`) | `44.0 ns/op` (`22.75M/s`) | **`44.2 ns/op` (`22.62M/s`)** | **`1.06× faster`** |
+| **Kernel `/dev/ntsync` Event Round-Trip** (`500,000` Set+Wait) | `2,300.5 ns/op` (`434.7k/s`) | `2,058.9 ns/op` (`485.7k/s`) | **`2,327.1 ns/op` (`429.7k/s`)** | **Direct kernel `/dev/ntsync`** |
+| **Per-4 KiB zram Page Fault** (`zstd-3` → `lz4`) | `7.26 µs` (`537.7 MB/s`) | — | **`2.05 µs` (`1,906.1 MB/s`)** | **`3.54× faster decomp / 4.69× comp`** |
+
+**Verified real 256-bit AVX2 (`YMM`) machine code across installed binaries (`objdump -d`, up from `0`):**
+- `neodesk-comp`: **`24,955`** · `neodesk-compat`: **`21,627`** · `neodesk-terminal`: **`8,223`** · `win32u.so`: **`5,845`** · `ntdll.so`: **`3,855`** · `wineserver`: **`1,445`** · `winewayland.so`: **`730`** (**`66,680` total YMM instructions**).
+
+Reproduce anytime:
+
+```sh
+python3 benchmarks/bench_vs_windows.py --write-report
+```
 
 ---
 

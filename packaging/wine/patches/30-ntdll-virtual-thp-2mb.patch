@@ -1,0 +1,39 @@
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2312,6 +2312,16 @@
+     return on;
+ }
+ 
++/* NeoDesk: align >= 2 MiB 64-bit anonymous VirtualAlloc views to 2 MiB and hint MADV_HUGEPAGE
++ * so Windows apps automatically benefit from 2 MiB transparent huge pages (512x fewer faults &
++ * dTLB misses without requiring SeLockMemoryPrivilege). Kill switch: NEODESK_VIRTUAL_THP=0. */
++static BOOL neodesk_virtual_thp(void)
++{
++    static int on = -1;
++    if (on < 0) { const char *e = getenv( "NEODESK_VIRTUAL_THP" ); on = !(e && e[0] == '0'); }
++    return on;
++}
++
+ static void clear_native_views(void)
+ {
+     struct file_view *view, *next_view;
+@@ -2388,7 +2398,18 @@
+         if (limit_low && (void *)limit_low > start) start = (void *)limit_low;
+         if (limit_high && (void *)limit_high < end) end = (char *)limit_high + 1;
+ 
+-        if (!(ptr = alloc_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
++        ptr = NULL;
++#ifdef MADV_HUGEPAGE
++        if (is_win64 && host_size >= (2 * 1024 * 1024) && align_mask < 0x1fffff &&
++            !(vprot & (VPROT_WRITEWATCH | VPROT_PLACEHOLDER | VPROT_FREE_PLACEHOLDER | VPROT_SYSTEM)) &&
++            !(alloc_type & MEM_RESERVE_PLACEHOLDER) &&
++            (ULONG_PTR)end > 0x100000000ULL && neodesk_virtual_thp())
++        {
++            ptr = alloc_free_area( start, end, host_size, top_down, unix_prot, 0x1fffff );
++            if (ptr) madvise( ptr, host_size, MADV_HUGEPAGE );
++        }
++#endif
++        if (!ptr && !(ptr = alloc_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
+         {
+             WARN("Allocation failed, clearing native views.\n");
+ 

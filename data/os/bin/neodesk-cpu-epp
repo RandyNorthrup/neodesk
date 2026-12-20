@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# NeoDesk OS — Dynamic CPU HWP/P-State EPP & Intel GPU RPS instant-wake helper.
+set -euo pipefail
+
+# Determine power source: desktop (no battery) or AC mains online => "performance";
+# unplugged battery => "balance_performance".
+epp="performance"
+has_battery=0
+ac_online=0
+for ps in /sys/class/power_supply/*; do
+	[ -d "$ps" ] || continue
+	ptype=""
+	[ -r "$ps/type" ] && read -r ptype <"$ps/type" || true
+	if [ "$ptype" = "Battery" ]; then
+		has_battery=1
+	elif [ "$ptype" = "Mains" ] && [ -r "$ps/online" ]; then
+		online=""
+		read -r online <"$ps/online" || true
+		[ "$online" = "1" ] && ac_online=1
+	fi
+done
+if [ "$has_battery" -eq 1 ] && [ "$ac_online" -eq 0 ]; then
+	epp="balance_performance"
+fi
+
+for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+	[ -w "$policy/energy_performance_preference" ] || continue
+	if [ -r "$policy/energy_performance_available_preferences" ] &&
+		grep -qw "$epp" "$policy/energy_performance_available_preferences"; then
+		printf '%s\n' "$epp" >"$policy/energy_performance_preference" 2>/dev/null || true
+	fi
+done
+
+# Intel i915 GPU RPS instant-wake thresholds (default 95/85 lags interactive bursts; 60/45 snaps
+# immediately to RP0 boost while preserving RPn idle frequency when quiet).
+for gt in /sys/class/drm/card*/gt/gt*; do
+	[ -w "$gt/rps_up_threshold_pct" ] && printf '60\n' >"$gt/rps_up_threshold_pct" 2>/dev/null || true
+	[ -w "$gt/rps_down_threshold_pct" ] && printf '45\n' >"$gt/rps_down_threshold_pct" 2>/dev/null || true
+done

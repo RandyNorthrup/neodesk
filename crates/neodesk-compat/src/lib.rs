@@ -477,6 +477,27 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         env.insert("DXVK_STATE_CACHE_PATH".to_owned(), cache_dir.to_string_lossy().into_owned());
     }
     env.entry("MESA_SHADER_CACHE_MAX_SIZE".to_owned()).or_insert_with(|| "4G".to_owned());
+    env.entry("ANV_GPL".to_owned()).or_insert_with(|| "true".to_owned());
+    env.entry("RADV_PERFTEST".to_owned()).or_insert_with(|| "gpl".to_owned());
+    env.entry("NEODESK_FAST_DIRCACHE".to_owned()).or_insert_with(|| "1".to_owned());
+    env.entry("NEODESK_FAST_REGCACHE".to_owned()).or_insert_with(|| "1".to_owned());
+    env.entry("NEODESK_VIRTUAL_THP".to_owned()).or_insert_with(|| "1".to_owned());
+    env.entry("GLIBC_TUNABLES".to_owned())
+        .or_insert_with(|| "glibc.malloc.tcache_count=128:glibc.malloc.mmap_threshold=131072".to_owned());
+    if manifest.enable_dxvk {
+        match env.get_mut("DXVK_CONFIG") {
+            Some(existing) if !existing.contains("dxvk.enableGraphicsPipelineLibrary") => {
+                if !existing.is_empty() && !existing.trim_end().ends_with(';') {
+                    existing.push_str("; ");
+                }
+                existing.push_str("dxvk.enableGraphicsPipelineLibrary = Auto");
+            }
+            Some(_) => {}
+            None => {
+                env.insert("DXVK_CONFIG".to_owned(), "dxvk.enableGraphicsPipelineLibrary = Auto".to_owned());
+            }
+        }
+    }
     // On compact systems (<= 4 logical CPUs), cap per-device DXVK shader compiler threads to 1
     // for non-game desktop apps (e.g. Microsoft Outlook/Office, which create multiple D3D11
     // devices) so background pipeline compilation never starves interactive UI threads.

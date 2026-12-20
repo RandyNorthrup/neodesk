@@ -1,7 +1,7 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
 pkgver=0.2.0
-pkgrel=9
+pkgrel=10
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -63,6 +63,9 @@ prepare() {
 build() {
 	cd "$pkgname-$pkgver" || exit 1
 	local target_dir="${NEODESK_CARGO_TARGET_DIR:-target}"
+	if [ "${CARCH:-$(uname -m)}" = "x86_64" ] && [ "${NEODESK_PORTABLE_X86_64:-0}" != "1" ]; then
+		export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-cpu=x86-64-v3"
+	fi
 	CARGO_TARGET_DIR="$target_dir" cargo build --frozen --release --workspace
 	if [ "$target_dir" != "target" ]; then
 		ln -sfn "$target_dir" target
@@ -233,6 +236,10 @@ package() {
 	install -Dm644 data/os/sysctl/20-neodesk-quiet.conf "$pkgdir/usr/lib/sysctl.d/20-neodesk-quiet.conf"
 	install -Dm644 data/os/sysctl/99-neodesk-gaming.conf "$pkgdir/usr/lib/sysctl.d/99-neodesk-gaming.conf"
 	install -Dm644 data/os/udev/60-neodesk-ioschedulers.rules "$pkgdir/usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules"
+	install -Dm644 data/os/udev/61-neodesk-power-perf.rules "$pkgdir/usr/lib/udev/rules.d/61-neodesk-power-perf.rules"
+	install -Dm755 data/os/bin/neodesk-cpu-epp "$pkgdir/usr/lib/neodesk/neodesk-cpu-epp"
+	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
+	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"

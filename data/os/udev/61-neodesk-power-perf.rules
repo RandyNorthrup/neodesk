@@ -1,0 +1,7 @@
+# NeoDesk OS — Dynamic CPU HWP/P-State EPP & Instant-Wake GPU Clock Thresholds
+# Switch Intel HWP / AMD P-State energy_performance_preference dynamically on AC/battery
+# transitions (instant sub-ms turbo wake on AC; balanced efficiency on battery) and lower
+# Intel i915 RPS up/down thresholds so the GPU snaps to peak boost on the very first frame
+# while still idling at RPn (300 MHz) with zero extra idle wattage.
+ACTION=="add|change", SUBSYSTEM=="power_supply", ATTR{type}=="Mains", RUN+="/usr/lib/neodesk/neodesk-cpu-epp"
+ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="card[0-9]", RUN+="/usr/lib/neodesk/neodesk-cpu-epp"
