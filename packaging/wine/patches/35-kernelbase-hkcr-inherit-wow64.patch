@@ -1,0 +1,37 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] kernelbase: Inherit KEY_WOW64_* view bits from parent HKCR handles in hkcr_open
+
+When a parent handle is opened through HKEY_CLASSES_ROOT with
+KEY_WOW64_32KEY or KEY_WOW64_64KEY (for example, 64-bit msiexec.exe in
+ACTION_RegisterClassInfo opening HKCR\CLSID with KEY_WOW64_32KEY for a
+32-bit Intel MSI package), Neutron's merged-HKCR hkcr_tag records the
+view bits in entry->wow.
+
+However, hkcr_open re-resolves child subkey opens/creates from the
+classes root using entry->path without propagating entry->wow when the
+child call omits KEY_WOW64_32KEY / KEY_WOW64_64KEY (such as
+RegCreateKeyW(hkey, clsid, &hkey2)). This silently dropped
+KEY_WOW64_32KEY and wrote 32-bit COM Class registrations into 64-bit
+HKLM\Software\Classes\CLSID instead of Wow6432Node\CLSID, breaking
+32-bit COM activation (CoCreateInstance) for installed 32-bit MSI apps
+including QuickBooks Desktop.
+
+Inherit entry->wow onto access whenever the caller does not explicitly
+specify KEY_WOW64_32KEY or KEY_WOW64_64KEY.
+
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -716,7 +716,12 @@
+     HKEY key;
+ 
+     *retkey = 0;
+-    if (hkcr_is_tagged( parent ) && (entry = hkcr_lookup( parent ))) parent_path = entry->path;
++    if (hkcr_is_tagged( parent ) && (entry = hkcr_lookup( parent )))
++    {
++        parent_path = entry->path;
++        if (!(access & (KEY_WOW64_32KEY | KEY_WOW64_64KEY)))
++            access |= entry->wow;
++    }
+ 
+     /* paths the plain code rejects or handles specially keep their plain behavior */
+     if ((nlen && name->Buffer[0] == '\\') || (create && (options & REG_OPTION_CREATE_LINK)))

@@ -1,0 +1,45 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] wow64: Thunk PS_ATTRIBUTE_GROUP_AFFINITY in ps_attributes_32to64
+
+When a 32-bit WoW64 process calls CreateRemoteThreadEx with
+PROC_THREAD_ATTRIBUTE_GROUP_AFFINITY, 32-bit kernelbase converts it to
+PS_ATTRIBUTE_GROUP_AFFINITY pointing to a 12-byte GROUP_AFFINITY32
+(ULONG Mask; USHORT Group; USHORT Reserved[3]).
+
+ps_attributes_32to64 previously passed the attribute unchanged to 64-bit
+NtCreateThreadEx, where ntdll/unix/thread.c::update_attr_list reads a
+16-byte GROUP_AFFINITY (KAFFINITY Mask; USHORT Group; USHORT Reserved[3])
+and calls NtSetInformationThread(ThreadGroupInformation). Reading 4 bytes
+past GROUP_AFFINITY32 into uninitialized stack memory causes
+NtSetInformationThread's Reserved[0..2] validation to fail with
+STATUS_INVALID_PARAMETER (0xc000000d), immediately terminating the newly
+created thread (breaking SQL Anywhere 17 / QuickBooks QBDBMgr.exe and
+other 32-bit apps using thread group affinity).
+
+Properly thunk GROUP_AFFINITY32 to 64-bit GROUP_AFFINITY in
+ps_attributes_32to64.
+
+--- a/dlls/wow64/process.c
++++ b/dlls/wow64/process.c
+@@ -201,6 +201,21 @@
+             ret->Attributes[i].Size     = sizeof(TEB *);
+             ret->Attributes[i].ValuePtr = Wow64AllocateTemp( ret->Attributes[i].Size );
+             break;
++        case PS_ATTRIBUTE_GROUP_AFFINITY:
++            if (attr32->Attributes[i].Value && ret->Attributes[i].Size == sizeof(GROUP_AFFINITY32))
++            {
++                const GROUP_AFFINITY32 *aff32 = ULongToPtr( attr32->Attributes[i].Value );
++                GROUP_AFFINITY *aff = Wow64AllocateTemp( sizeof(*aff) );
++
++                aff->Mask        = aff32->Mask;
++                aff->Group       = aff32->Group;
++                aff->Reserved[0] = aff32->Reserved[0];
++                aff->Reserved[1] = aff32->Reserved[1];
++                aff->Reserved[2] = aff32->Reserved[2];
++                ret->Attributes[i].Size     = sizeof(*aff);
++                ret->Attributes[i].ValuePtr = aff;
++            }
++            break;
+         }
+     }
+     *attr = ret;

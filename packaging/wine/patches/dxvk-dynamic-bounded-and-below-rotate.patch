@@ -1,0 +1,81 @@
+--- a/src/dxvk/dxvk_presenter.h
++++ b/src/dxvk/dxvk_presenter.h
+@@ -299,8 +299,9 @@
+     void*                       m_window = nullptr;
+     bool                        m_windowAlpha = false;
+ 
+-    // neutron-bounded-acquire: sticky "this chain is readback-blitted" flag
++    // neutron-bounded-acquire: stamped (bitblt / cross-proc) + dynamic (__wine_dcomp_below / __wine_dcomp_blit)
+     std::atomic<bool>           m_boundedAcquire = { false };
++    std::atomic<bool>           m_dynamicBounded = { false };
+ 
+     // neutron-acq-diag: throttled diagnostics state (app path, under m_surfaceMutex)
+     uint32_t                    m_diagLogCount = 0;
+--- a/src/dxvk/dxvk_presenter.cpp
++++ b/src/dxvk/dxvk_presenter.cpp
+@@ -130,16 +130,7 @@
+   bool Presenter::isBoundedAcquire() {
+     if (m_boundedAcquire.load(std::memory_order_relaxed))
+       return true;
+-#ifdef _WIN32
+-    // Fallback for hwnd-backed chains whose presented window carries the
+-    // bridge mark directly. Promote to the sticky flag so non-app-threads
+-    // (CS/frame threads) only ever read the atomic.
+-    if (m_window && GetPropW(reinterpret_cast<HWND>(m_window), L"__wine_dcomp_blit")) {
+-      m_boundedAcquire.store(true, std::memory_order_relaxed);
+-      return true;
+-    }
+-#endif
+-    return false;
++    return m_dynamicBounded.load(std::memory_order_relaxed);
+   }
+ 
+ 
+@@ -149,6 +140,18 @@
+     // Don't acquire more than one image at a time
+     VkResult status = VK_SUCCESS;
+ 
++#ifdef _WIN32
++    // Dynamically mirror whether winewayland/dcomp is currently compositing this
++    // window via the GDI bridge (__wine_dcomp_below or __wine_dcomp_blit). Direct
++    // visible FLIP swapchains stay unbounded so 60 Hz FIFO never drops frames at 8 ms.
++    if (m_window) {
++      HWND hw = reinterpret_cast<HWND>(m_window);
++      bool dyn = GetPropW(hw, L"__wine_dcomp_below") != nullptr
++              || GetPropW(hw, L"__wine_dcomp_blit") != nullptr;
++      m_dynamicBounded.store(dyn, std::memory_order_relaxed);
++    }
++#endif
++
+     bool bounded = isBoundedAcquire();
+ 
+     // neutron-acq-diag (read-only): first few acquires per presenter + any
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -836,8 +836,25 @@
+     if (status < 0)
+       return E_FAIL;
+ 
+-    if (status == VK_NOT_READY)
++    if (status == VK_NOT_READY) {
++      // When the chain is being composited to the GDI window surface via dcomp
++      // (__wine_dcomp_below or NEUTRON_DCOMP_SUPPRESS_CLIENT=1), the hidden
++      // subsurface may not get Wayland frame callbacks, causing bounded acquire
++      // to return VK_NOT_READY. CopyForwardDirtyRegion() already merged the full
++      // frame into m_backBuffers[0]: rotate and return S_OK so dcomp captures the
++      // complete frame and the app never stalls in an occluded poll loop.
++      static const bool s_suppress = env::getEnvVar("NEUTRON_DCOMP_SUPPRESS_CLIENT") == "1";
++      HWND hwnd = static_cast<DxgiSurfaceFactory*>(m_surfaceFactory.ptr())->GetWindow();
++      bool bridged = s_suppress || (hwnd && GetPropW(hwnd, L"__wine_dcomp_below") != nullptr);
++      if (bridged) {
++        if (m_backBuffers.size() > 1u)
++          RotateBackBuffers(immediateContext);
++        immediateContext->FlushCsChunk();
++        m_frameId += 1;
++        return S_OK;
++      }
+       return DXGI_STATUS_OCCLUDED;
++    }
+ 
+     m_frameId += 1;
+ 

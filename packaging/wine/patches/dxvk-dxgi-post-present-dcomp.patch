@@ -1,0 +1,144 @@
+--- a/src/dxgi/dxgi_swapchain.cpp
++++ b/src/dxgi/dxgi_swapchain.cpp
+@@ -347,32 +347,35 @@
+           UINT                      PresentFlags,
+     const DXGI_PRESENT_PARAMETERS*  pPresentParameters) {
+ 
+-    {
+-      static void (*dcomp_reg)(HWND, IUnknown*) = nullptr;
+-      static std::atomic<bool> dcomp_looked_up = { false };
+-      /* NEUTRON: this hook runs on every Present. It logged an err line each time (7,525 lines in
+-       * 3 minutes of Ableton Live, 2,511 a minute in Topaz Photo), costing the present thread a
+-       * formatted write per frame and burying real errors. Log it once per swap chain;
+-       * NEUTRON_DXVK_PRESENT_LOG=1 brings back the line on every Present for debugging. */
+-      static const bool s_logEvery = env::getEnvVar("NEUTRON_DXVK_PRESENT_LOG") == "1";
+-      if (s_logEvery || !m_dcompHookLogged) {
+-        m_dcompHookLogged = true;
+-        Logger::info(str::format("dcomp-hook PresentBase m_window=", (void*)m_window, " is_d3d12=", m_is_d3d12));
+-      }
+-      /* Look the export up once: without it (a native dcomp.dll) every Present repeated
+-       * LoadLibraryA + GetProcAddress. */
++    static void (*dcomp_reg_pre)(HWND, IUnknown*) = nullptr;
++    static void (*dcomp_reg_post)(HWND, IUnknown*) = nullptr;
++    static std::atomic<bool> dcomp_looked_up = { false };
++    /* NEUTRON / NeoDesk: prefer dcomp_register_external_post AFTER m_presenter->Present() so
++     * D3D11SwapChain::CopyForwardDirtyRegion() has already merged partial-update Present1
++     * dirty rects into the presented back buffer before dcomp's own_copy_on_present() copies it.
++     * Falls back to pre-present dcomp_register_external on older Wine or when
++     * NEUTRON_DXVK_DCOMP_POST_PRESENT=0 is set. */
++    static const bool s_wantPostPresent = env::getEnvVar("NEUTRON_DXVK_DCOMP_POST_PRESENT") != "0";
++    static const bool s_logEvery = env::getEnvVar("NEUTRON_DXVK_PRESENT_LOG") == "1";
++
++    if (!(PresentFlags & DXGI_PRESENT_TEST)) {
+       if (!dcomp_looked_up.load(std::memory_order_acquire)) {
+         HMODULE h = ::GetModuleHandleA("dcomp.dll");
+         if (!h) h = ::LoadLibraryA("dcomp.dll");
+-        if (h) dcomp_reg = reinterpret_cast<void(*)(HWND, IUnknown*)>(::GetProcAddress(h, "dcomp_register_external"));
++        if (h) {
++          dcomp_reg_pre = reinterpret_cast<void(*)(HWND, IUnknown*)>(::GetProcAddress(h, "dcomp_register_external"));
++          if (s_wantPostPresent)
++            dcomp_reg_post = reinterpret_cast<void(*)(HWND, IUnknown*)>(::GetProcAddress(h, "dcomp_register_external_post"));
++        }
+         dcomp_looked_up.store(true, std::memory_order_release);
+       }
+-      /* gluon-present-register: do NOT require m_window here. Composition swapchains
+-       * have m_window == 0; the dcomp side falls back to the pending hwnd (the real
+-       * target window the surface factory resolved) so the frame still blits to the
+-       * correct window (e.g. Premiere's program monitor). */
+-      if (dcomp_reg)
+-        dcomp_reg(m_window, static_cast<IUnknown*>(static_cast<IDXGISwapChain*>(this)));
++      if (s_logEvery || !m_dcompHookLogged) {
++        m_dcompHookLogged = true;
++        Logger::info(str::format("dcomp-hook PresentBase m_window=", (void*)m_window,
++          " is_d3d12=", m_is_d3d12, " post_present=", (dcomp_reg_post != nullptr)));
++      }
++      if (!dcomp_reg_post && dcomp_reg_pre)
++        dcomp_reg_pre(m_window, static_cast<IUnknown*>(static_cast<IDXGISwapChain*>(this)));
+     }
+     if (SyncInterval > 4)
+       return DXGI_ERROR_INVALID_CALL;
+@@ -391,47 +394,52 @@
+     if (!(PresentFlags & DXGI_PRESENT_TEST))
+       UpdateTargetFrameRate(SyncInterval);
+ 
+-    std::lock_guard<dxvk::recursive_mutex> lockWin(m_lockWindow);
+     HRESULT hr = S_OK;
++    {
++      std::lock_guard<dxvk::recursive_mutex> lockWin(m_lockWindow);
+ 
+-    if (wsi::isWindow(m_window) || !m_window) {
+-      std::lock_guard<dxvk::mutex> lockBuf(m_lockBuffer);
+-      // neutron copy-forward: d3d11's swap chain needs the dirty rects to keep the buffers
+-      // coherent the way DXGI does (d3d11_swapchain.cpp, CopyForwardDirtyRegion).
+-      hr = m_presenter->Present(SyncInterval, PresentFlags, m_is_d3d12 ? nullptr : pPresentParameters);
+-    }
+-
+-    if (PresentFlags & DXGI_PRESENT_TEST)
+-      return hr == S_OK && occluded ? DXGI_STATUS_OCCLUDED : hr;
+-
+-    if (hr == S_OK) {
+-
+-      m_presentId += 1;
++      if (wsi::isWindow(m_window) || !m_window) {
++        std::lock_guard<dxvk::mutex> lockBuf(m_lockBuffer);
++        // neutron copy-forward: d3d11's swap chain needs the dirty rects to keep the buffers
++        // coherent the way DXGI does (d3d11_swapchain.cpp, CopyForwardDirtyRegion).
++        hr = m_presenter->Present(SyncInterval, PresentFlags, m_is_d3d12 ? nullptr : pPresentParameters);
++      }
+ 
+-      // Update monitor frame statistics. This is not consistent with swap chain
+-      // frame statistics at all, but we want to ensure that all presents become
+-      // visible to the IDXGIOutput in case applications rely on that behaviour.
+-      DXGI_VK_MONITOR_DATA* monitorData = nullptr;
++      if (PresentFlags & DXGI_PRESENT_TEST)
++        return hr == S_OK && occluded ? DXGI_STATUS_OCCLUDED : hr;
+ 
+-      if (SUCCEEDED(AcquireMonitorData(m_monitor, &monitorData))) {
+-        auto refreshPeriod = computeRefreshPeriod(
+-          monitorData->LastMode.RefreshRate.Numerator,
+-          monitorData->LastMode.RefreshRate.Denominator);
++      if (hr == S_OK) {
+ 
+-        auto t0 = dxvk::high_resolution_clock::get_time_from_counter(monitorData->FrameStats.SyncQPCTime.QuadPart);
+-        auto t1 = dxvk::high_resolution_clock::now();
++        m_presentId += 1;
+ 
+-        monitorData->FrameStats.PresentCount += 1;
+-        monitorData->FrameStats.PresentRefreshCount = monitorData->FrameStats.SyncRefreshCount + computeRefreshCount(t0, t1, refreshPeriod);
+-        ReleaseMonitorData();
+-      }
+-      if (occluded) {
+-        if (!(PresentFlags & DXGI_PRESENT_TEST))
+-          SetFullscreenState(FALSE, nullptr);
+-        hr = DXGI_STATUS_OCCLUDED;
++        // Update monitor frame statistics. This is not consistent with swap chain
++        // frame statistics at all, but we want to ensure that all presents become
++        // visible to the IDXGIOutput in case applications rely on that behaviour.
++        DXGI_VK_MONITOR_DATA* monitorData = nullptr;
++
++        if (SUCCEEDED(AcquireMonitorData(m_monitor, &monitorData))) {
++          auto refreshPeriod = computeRefreshPeriod(
++            monitorData->LastMode.RefreshRate.Numerator,
++            monitorData->LastMode.RefreshRate.Denominator);
++
++          auto t0 = dxvk::high_resolution_clock::get_time_from_counter(monitorData->FrameStats.SyncQPCTime.QuadPart);
++          auto t1 = dxvk::high_resolution_clock::now();
++
++          monitorData->FrameStats.PresentCount += 1;
++          monitorData->FrameStats.PresentRefreshCount = monitorData->FrameStats.SyncRefreshCount + computeRefreshCount(t0, t1, refreshPeriod);
++          ReleaseMonitorData();
++        }
++        if (occluded) {
++          if (!(PresentFlags & DXGI_PRESENT_TEST))
++            SetFullscreenState(FALSE, nullptr);
++          hr = DXGI_STATUS_OCCLUDED;
++        }
+       }
+     }
+ 
++    if (dcomp_reg_post && hr == S_OK)
++      dcomp_reg_post(m_window, static_cast<IUnknown*>(static_cast<IDXGISwapChain*>(this)));
++
+     return hr;
+   }
+   

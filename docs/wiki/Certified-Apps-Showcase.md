@@ -110,18 +110,8 @@ Always-running backup clients and background updaters (Microsoft OneDrive, Offic
       <sub><strong>Apple iTunes (64-bit)</strong> — Real physical USB iPhone detected live via NeoDesk's pure-Rust <code>neodesk-usbmux-bridge</code></sub>
     </td>
     <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/apple-icloud.png" alt="Apple iCloud for Windows on NeoDesk OS" width="100%"><br>
-      <sub><strong>Apple iCloud for Windows</strong> — Direct real-folder integration into <code>~/iCloudDrive</code> &amp; <code>~/Pictures/iCloud Photos</code></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/quickbooks-desktop.png" alt="Intuit QuickBooks Desktop Pro on NeoDesk OS" width="100%"><br>
-      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code> + native Wayland &amp; <code>.qbw</code>/<code>.qbb</code> MIME association</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/quickbooks-installer.png" alt="Intuit QuickBooks Desktop Installer on NeoDesk OS" width="100%"><br>
-      <sub><strong>QuickBooks Desktop Installer</strong> — Clean native Wayland wizard without clipped owned windows</sub>
+      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code>, native MSXML6, live SQL Anywhere 17 company file &amp; 2× Retina Wayland</sub>
     </td>
   </tr>
   <tr>
@@ -148,9 +138,9 @@ Always-running backup clients and background updaters (Microsoft OneDrive, Offic
 
 ---
 
-## Full Adobe Creative Cloud Suite (22 / 22 Certified Bare-Metal Native)
+## Adobe Creative Cloud Suite (Visually Verified Bare-Metal Native)
 
-All 22 Creative Cloud desktop apps were installed from genuine Creative Cloud Desktop licensing using NeoDesk's 100% clean-room `mspatcha` PA19 engine, Mesa Rusticl Intel OpenCL 3.1, DXVK/VKD3D-Proton DX12, and Intel VPL hardware video decode/encode — running natively on 2× Retina Wayland.
+Installed from genuine Creative Cloud Desktop licensing using NeoDesk's 100% clean-room `mspatcha` PA19 engine, Mesa Rusticl Intel OpenCL 3.1, DXVK/VKD3D-Proton DX12, and Intel VPL hardware video decode/encode — running natively on 2× Retina Wayland. Every capture below is visually audited error-free.
 
 <table>
   <tr>
@@ -237,26 +227,6 @@ All 22 Creative Cloud desktop apps were installed from genuine Creative Cloud De
     <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-dimension.png" alt="Adobe Dimension on NeoDesk OS" width="100%"><br>
       <sub><strong>Adobe Dimension</strong> — 3D product staging &amp; material rendering</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-painter.png" alt="Adobe Substance 3D Painter on NeoDesk OS" width="100%"><br>
-      <sub><strong>Substance 3D Painter</strong> — Real-time PBR 3D texture painting</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-designer.png" alt="Adobe Substance 3D Designer on NeoDesk OS" width="100%"><br>
-      <sub><strong>Substance 3D Designer</strong> — Node-based procedural material authoring</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-stager.png" alt="Adobe Substance 3D Stager on NeoDesk OS" width="100%"><br>
-      <sub><strong>Substance 3D Stager</strong> — 3D scene lighting &amp; composition</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-sampler.png" alt="Adobe Substance 3D Sampler on NeoDesk OS" width="100%"><br>
-      <sub><strong>Substance 3D Sampler</strong> — Photo-to-material capture &amp; filters</sub>
     </td>
     <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/adobe-substance-modeler.png" alt="Adobe Substance 3D Modeler on NeoDesk OS" width="100%"><br>

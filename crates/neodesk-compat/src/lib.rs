@@ -24,10 +24,12 @@ pub mod usbmux;
 pub mod vr;
 pub mod window;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::UNIX_EPOCH;
 
 pub use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
 pub use neodesk_compat_core::ops::{
@@ -617,7 +619,7 @@ fn mtime_nanos(path: &Path) -> u128 {
     fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos())
 }
 
@@ -1155,6 +1157,9 @@ pub fn run_installer_and_register_with_progress(
         run_wineserver_wait(&env);
         shortcuts = discover_installed_shortcuts(&pfx);
     }
+    if !runner.is_umu {
+        sync_wow64_com_registrations(&pfx, &env);
+    }
 
     if status.is_some_and(|s| !s.success()) && shortcuts.is_empty() {
         let _ = uninstall_app(&pfx);
@@ -1628,6 +1633,200 @@ pub(crate) fn sync_registry_if_needed(
     if applied {
         let _ = fs::write(&stamp, b"ok\n");
     }
+    if !is_umu {
+        sync_wow64_com_registrations(pfx, env);
+    }
+}
+
+fn system_reg_fingerprint(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    Some(format!("{}:{mtime}", meta.len()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClsidSection {
+    Other,
+    Clsid64Inproc,
+    Clsid64ProgId,
+    Clsid32Inproc,
+    Clsid32ProgId,
+}
+
+fn parse_clsid_section_header(rest: &str) -> (ClsidSection, Option<(&str, String)>) {
+    let Some(header) = rest.split(']').next() else {
+        return (ClsidSection::Other, None);
+    };
+    let lower = header.to_ascii_lowercase();
+    if let Some(after) = lower.strip_prefix("software\\\\classes\\\\clsid\\\\") {
+        if let Some(guid_end) = after.find("\\\\") {
+            let sub = &after[guid_end + 2..];
+            let sec = match sub {
+                "inprocserver32" => ClsidSection::Clsid64Inproc,
+                "progid" => ClsidSection::Clsid64ProgId,
+                _ => ClsidSection::Other,
+            };
+            if sec != ClsidSection::Other {
+                let orig_guid = &header["software\\\\classes\\\\clsid\\\\".len()..][..guid_end];
+                if orig_guid.starts_with('{') && orig_guid.ends_with('}') {
+                    return (sec, Some((orig_guid, orig_guid.to_ascii_lowercase())));
+                }
+            }
+        }
+    } else if let Some(after) = lower.strip_prefix("software\\\\classes\\\\wow6432node\\\\clsid\\\\")
+        && let Some(guid_end) = after.find("\\\\")
+    {
+        let sub = &after[guid_end + 2..];
+        let sec = match sub {
+            "inprocserver32" => ClsidSection::Clsid32Inproc,
+            "progid" => ClsidSection::Clsid32ProgId,
+            _ => ClsidSection::Other,
+        };
+        let orig_guid = &header["software\\\\classes\\\\wow6432node\\\\clsid\\\\".len()..][..guid_end];
+        if sec != ClsidSection::Other && orig_guid.starts_with('{') && orig_guid.ends_with('}') {
+            return (sec, Some((orig_guid, orig_guid.to_ascii_lowercase())));
+        }
+    }
+    (ClsidSection::Other, None)
+}
+
+/// Scan Wine `system.reg` text for 32-bit x86 COM servers (`Program Files (x86)` or `syswow64`)
+/// registered only under 64-bit `HKLM\Software\Classes\CLSID\{GUID}\InprocServer32` while missing
+/// a default server path under `Wow6432Node\CLSID\{GUID}\InprocServer32`, and render a CRLF
+/// Registry Editor patch that mirrors them into `Wow6432Node`.
+///
+/// Returns `None` when every 32-bit COM registration already has its `Wow6432Node` server path.
+#[must_use]
+pub(crate) fn build_wow64_com_sync_reg(system_reg: &str) -> Option<String> {
+    let mut wow32_inproc: HashSet<String> = HashSet::new();
+    let mut wow32_progid: HashSet<String> = HashSet::new();
+    let mut missing_inproc: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut clsid64_progid: HashMap<String, String> = HashMap::new();
+
+    let mut cur_section = ClsidSection::Other;
+    let mut cur_guid = String::new();
+    let mut cur_guid_lower = String::new();
+
+    for raw_line in system_reg.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = line.strip_prefix('[') {
+            let (sec, parsed) = parse_clsid_section_header(rest);
+            cur_section = sec;
+            if let Some((orig, lower)) = parsed {
+                orig.clone_into(&mut cur_guid);
+                cur_guid_lower = lower;
+            } else {
+                cur_guid.clear();
+                cur_guid_lower.clear();
+            }
+            continue;
+        }
+        if cur_section == ClsidSection::Other {
+            continue;
+        }
+        let Some(val_raw) = line.strip_prefix("@=\"") else {
+            continue;
+        };
+        if !val_raw.ends_with('"') || val_raw.len() < 2 {
+            continue;
+        }
+        let quoted_val = &line[2..]; // includes surrounding quotes, already .reg escaped
+        if quoted_val == "\"\"" {
+            continue;
+        }
+        match cur_section {
+            ClsidSection::Clsid32Inproc => {
+                wow32_inproc.insert(cur_guid_lower.clone());
+            }
+            ClsidSection::Clsid32ProgId => {
+                wow32_progid.insert(cur_guid_lower.clone());
+            }
+            ClsidSection::Clsid64ProgId => {
+                clsid64_progid.entry(cur_guid_lower.clone()).or_insert_with(|| quoted_val.to_owned());
+            }
+            ClsidSection::Clsid64Inproc => {
+                let val_lower = quoted_val.to_ascii_lowercase();
+                if val_lower.contains("program files (x86)") || val_lower.contains("\\\\windows\\\\syswow64\\\\") {
+                    missing_inproc
+                        .entry(cur_guid_lower.clone())
+                        .or_insert_with(|| (cur_guid.clone(), quoted_val.to_owned()));
+                }
+            }
+            ClsidSection::Other => {}
+        }
+    }
+
+    let mut out = String::new();
+    for (guid_lower, (orig_guid, server_val)) in missing_inproc {
+        if wow32_inproc.contains(&guid_lower) {
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str("Windows Registry Editor Version 5.00\r\n\r\n");
+        }
+        let _ = write!(
+            out,
+            "[HKEY_LOCAL_MACHINE\\Software\\Classes\\Wow6432Node\\CLSID\\{orig_guid}\\InprocServer32]\r\n@={server_val}\r\n\r\n"
+        );
+        if !wow32_progid.contains(&guid_lower)
+            && let Some(progid_val) = clsid64_progid.get(&guid_lower)
+        {
+            let _ = write!(
+                out,
+                "[HKEY_LOCAL_MACHINE\\Software\\Classes\\Wow6432Node\\CLSID\\{orig_guid}\\ProgID]\r\n@={progid_val}\r\n\r\n"
+            );
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Self-heal any 32-bit COM `InprocServer32` registrations written into 64-bit
+/// `HKLM\Software\Classes\CLSID` without a matching `Wow6432Node\CLSID` default path.
+///
+/// Stamp-gated on `system.reg` size + mtime so unchanged warm launches return in a single `stat()`.
+pub(crate) fn sync_wow64_com_registrations(pfx: &Path, env: &HashMap<String, String>) {
+    let wine_pfx = pfx.join("pfx");
+    let sys_reg = wine_pfx.join("system.reg");
+    let Some(fp) = system_reg_fingerprint(&sys_reg) else {
+        return;
+    };
+    let stamp = pfx.join(".wow64-com-synced");
+    if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == fp) {
+        return;
+    }
+    let Ok(bytes) = fs::read(&sys_reg) else {
+        return;
+    };
+    let content = String::from_utf8_lossy(&bytes);
+    let Some(patch) = build_wow64_com_sync_reg(&content) else {
+        let _ = fs::write(&stamp, format!("{fp}\n"));
+        return;
+    };
+    if !binary_in_path("wine") {
+        return;
+    }
+    let patch_path = pfx.join("wow64-com-sync.reg");
+    if fs::write(&patch_path, patch).is_err() {
+        return;
+    }
+    let headless = headless_wine_env(env);
+    let had_running = any_wine_process_in_prefix(&wine_pfx);
+    let ok = Command::new("wine")
+        .args(["regedit", "/s"])
+        .arg(unix_to_wine_path(&patch_path.to_string_lossy()))
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !had_running {
+        run_wineserver_wait(&headless);
+    }
+    if ok && let Some(new_fp) = system_reg_fingerprint(&sys_reg) {
+        let _ = fs::write(&stamp, format!("{new_fp}\n"));
+    }
 }
 
 /// Non-destructively repair an installed app or game launcher's runtime while keeping its
@@ -2016,5 +2215,42 @@ mod tests {
         fs::create_dir_all(populated.join("pfx/drive_c/Program Files/App")).expect("progfiles");
         assert!(!clone_base_prefix_into(&populated, &base_dir, &env));
         assert!(populated.join("pfx/drive_c/Program Files/App").is_dir());
+    }
+
+    #[test]
+    fn wow64_com_sync_mirrors_misplaced_32bit_clsids_without_touching_64bit_or_existing() {
+        let sample = "\
+WINE REGISTRY Version 2
+
+[Software\\\\Classes\\\\CLSID\\\\{03C4C5F4-1893-444C-B8D8-002F0034DA92}\\\\InprocServer32] 1797795891
+@=\"C:\\\\Program Files (x86)\\\\Intuit\\\\QuickBooks 2020\\\\Redemption.dll\"
+
+[Software\\\\Classes\\\\CLSID\\\\{03C4C5F4-1893-444C-B8D8-002F0034DA92}\\\\ProgID] 1797795891
+@=\"Redemption.MAPIFolder\"
+
+[Software\\\\Classes\\\\Wow6432Node\\\\CLSID\\\\{03C4C5F4-1893-444C-B8D8-002F0034DA92}\\\\InprocServer32] 1797795892
+\"ThreadingModel\"=\"Apartment\"
+
+[Software\\\\Classes\\\\CLSID\\\\{11111111-1111-1111-1111-111111111111}\\\\InprocServer32] 1797795891
+@=\"C:\\\\Program Files\\\\Native64\\\\Server64.dll\"
+
+[Software\\\\Classes\\\\CLSID\\\\{22222222-2222-2222-2222-222222222222}\\\\InprocServer32] 1797795891
+@=\"C:\\\\windows\\\\syswow64\\\\already.dll\"
+
+[Software\\\\Classes\\\\Wow6432Node\\\\CLSID\\\\{22222222-2222-2222-2222-222222222222}\\\\InprocServer32] 1797795892
+@=\"C:\\\\windows\\\\syswow64\\\\already.dll\"
+";
+        let reg = build_wow64_com_sync_reg(sample).expect("must emit patch for misplaced 32-bit CLSID");
+        assert!(reg.contains("Windows Registry Editor Version 5.00\r\n"));
+        assert!(reg.contains(
+            "[HKEY_LOCAL_MACHINE\\Software\\Classes\\Wow6432Node\\CLSID\\{03C4C5F4-1893-444C-B8D8-002F0034DA92}\\InprocServer32]\r\n\
+             @=\"C:\\\\Program Files (x86)\\\\Intuit\\\\QuickBooks 2020\\\\Redemption.dll\""
+        ));
+        assert!(reg.contains(
+            "[HKEY_LOCAL_MACHINE\\Software\\Classes\\Wow6432Node\\CLSID\\{03C4C5F4-1893-444C-B8D8-002F0034DA92}\\ProgID]\r\n\
+             @=\"Redemption.MAPIFolder\""
+        ));
+        assert!(!reg.contains("11111111"), "64-bit Program Files COM server must never be mirrored into Wow6432Node");
+        assert!(!reg.contains("22222222"), "already-populated Wow6432Node CLSID must be skipped");
     }
 }

@@ -15,10 +15,12 @@
 //!   modern 3D systems (PS2, PS3, Wii U, 3DS, Switch, Xbox).
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::UNIX_EPOCH;
 
 use neodesk_compat_core::prefix::{AppManifest, WindowsEngine};
 use neodesk_compat_core::rom::{self, ConsoleSystem, RomLaunchPlan, RomSettings};
@@ -412,6 +414,17 @@ fn copy_dlls_into(src_dir: &Path, dst_dir: &Path, dlls: &[&str]) -> usize {
     copied
 }
 
+fn bundled_dll_fingerprint(dir: &Path, dlls: &[&str]) -> String {
+    let mut fp = String::from("bundled-neodesk");
+    for dll in dlls {
+        if let Ok(meta) = fs::metadata(dir.join(dll)) {
+            let secs = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            let _ = write!(fp, ":{dll}={}:{secs}", meta.len());
+        }
+    }
+    fp
+}
+
 fn wine_prefix_dir(pfx_or_root: &Path) -> PathBuf {
     if pfx_or_root.join("drive_c").is_dir() { pfx_or_root.to_path_buf() } else { pfx_or_root.join("pfx") }
 }
@@ -445,14 +458,15 @@ pub(crate) fn stage_graphics_dlls_with_system_root(
 
     if wants_dxvk {
         let stamp = pfx.join(".dxvk-staged");
-        let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == "bundled-neodesk");
+        let expected_stamp = bundled_dll_fingerprint(&bundled_dxvk_64, &["dxgi.dll", "d3d11.dll"]);
+        let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == expected_stamp);
         if bundled_dxvk_64.is_dir() && !stamp_is_bundled {
             progress("Preparing DirectX graphics acceleration…");
             let dlls = ["d3d8.dll", "d3d9.dll", "d3d10core.dll", "d3d11.dll", "dxgi.dll"];
             let c64 = copy_dlls_into(&bundled_dxvk_64, &sys32, &dlls);
             let c32 = copy_dlls_into(&bundled_dxvk_32, &syswow64, &dlls);
             if c64 > 0 || c32 > 0 {
-                let _ = fs::write(&stamp, b"bundled-neodesk\n");
+                let _ = fs::write(&stamp, format!("{expected_stamp}\n"));
             }
         } else if !stamp.exists() {
             progress("Preparing DirectX graphics acceleration…");
@@ -668,7 +682,7 @@ fn file_mtime_token(path: &Path) -> u128 {
     fs::metadata(path)
         .and_then(|m| m.modified())
         .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos())
 }
 
@@ -1106,13 +1120,69 @@ fn install_wineasio_if_needed<S: std::hash::BuildHasher>(
     }
 }
 
+/// Build a strictly headless environment for `winetricks -q <verb>` invocations.
+///
+/// Unlike [`crate::headless_wine_env`], this preserves `mscoree` and `mshtml` so `.NET Framework`
+/// (`dotnet48`) and XML/COM installers (`msxml6`) execute normally instead of aborting with
+/// disabled CLR/MSHTML shims, while still stripping all display variables and silencing
+/// `winemenubuilder.exe`.
+pub(crate) fn winetricks_wine_env<S: std::hash::BuildHasher>(
+    env: &HashMap<String, String, S>,
+) -> HashMap<String, String> {
+    let mut wt_env: HashMap<String, String> = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    wt_env.remove("DISPLAY");
+    wt_env.remove("WAYLAND_DISPLAY");
+    wt_env.remove("WAYLAND_SOCKET");
+    wt_env.insert("WINEDLLOVERRIDES".to_owned(), "winemenubuilder.exe=d".to_owned());
+    wt_env.insert("WINEDEBUG".to_owned(), "-all".to_owned());
+    wt_env
+}
+
+fn verb_stamp_path(pfx: &Path, verb: &str) -> PathBuf {
+    let clean: String = verb
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    pfx.join(format!(".verb-{clean}.applied"))
+}
+
+/// Verify on-disk runtime artifacts for critical `winetricks` verbs (`msxml6`, `dotnet48`) so
+/// previously half-installed prefixes self-heal automatically and benign non-zero installer exit
+/// codes (such as `dotnet48` returning reboot-requested `194`/`3010`) still register completion.
+fn verb_artifacts_present(pfx: &Path, verb: &str) -> Option<bool> {
+    let wine_pfx = wine_prefix_dir(pfx);
+    if verb.eq_ignore_ascii_case("msxml6") {
+        let sys32 = wine_pfx.join("drive_c/windows/system32/msxml6.dll");
+        let syswow64 = wine_pfx.join("drive_c/windows/syswow64/msxml6.dll");
+        return Some(!is_wine_builtin_dll(&sys32) && !is_wine_builtin_dll(&syswow64));
+    }
+    if verb.eq_ignore_ascii_case("dotnet48") {
+        let mscorlib = wine_pfx.join("drive_c/windows/Microsoft.NET/Framework/v4.0.30319/mscorlib.dll");
+        return Some(fs::metadata(&mscorlib).is_ok_and(|m| m.len() >= 4_000_000));
+    }
+    None
+}
+
+fn verb_already_installed(pfx: &Path, verb: &str) -> bool {
+    if let Some(present) = verb_artifacts_present(pfx, verb) {
+        return present && (verb_stamp_path(pfx, verb).is_file() || pfx.join(".verbs-applied").is_file());
+    }
+    if verb_stamp_path(pfx, verb).is_file() {
+        return true;
+    }
+    fs::read_to_string(pfx.join(".verbs-applied"))
+        .is_ok_and(|s| s.lines().any(|line| line.trim().eq_ignore_ascii_case(verb)))
+}
+
 /// Apply all required runtime components (`RuntimePlan.runtime_verbs`) to `pfx`:
 /// - DirectX graphics (`dxvk`, `vkd3d`) are staged directly from cached official releases.
 /// - Modern `.NET Desktop Runtime` (`dotnetdesktop6..10`), `vcrun2022`, and `wineasio` are
 ///   installed headlessly with zero user prompts.
 /// - Classic `.NET Framework` (`dotnet48`) uses local system `wine-mono` automatically unless a
 ///   curated profile explicitly overrides `mscoree=native`.
-/// - Any remaining specialized libraries are applied silently via headless `winetricks -q`.
+/// - Any remaining specialized libraries are applied individually via headless `winetricks -q`
+///   with `mscoree`/`mshtml` preserved, restoring `neodesk.reg` (Windows 10/11 version + DPI)
+///   after `.NET 4.x` verbs that temporarily switch Wine to `win7`.
 pub fn apply_runtime_components<S: std::hash::BuildHasher>(
     dirs: &XdgDirs,
     pfx: &Path,
@@ -1158,30 +1228,61 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
     if remaining.is_empty() {
         return;
     }
-    let stamp = pfx.join(".verbs-applied");
-    if stamp.exists() {
+    let pending: Vec<&str> = remaining.iter().copied().filter(|v| !verb_already_installed(pfx, v)).collect();
+    if pending.is_empty() {
         return;
     }
     let Some(wt_bin) = ensure_winetricks_binary(dirs) else {
         return;
     };
     progress("Installing required Windows components…");
-    let headless = crate::headless_wine_env(env);
-    let mut cmd = Command::new(wt_bin);
-    cmd.arg("-q");
-    for verb in &remaining {
-        cmd.arg(verb);
+    let wt_env = winetricks_wine_env(env);
+    let mut ran_dotnet4 = false;
+    let mut all_ok = true;
+    for verb in &pending {
+        let status_ok = Command::new(&wt_bin)
+            .args(["-q", verb])
+            .env_clear()
+            .envs(&wt_env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        crate::run_wineserver_wait(&wt_env);
+        let done = match verb_artifacts_present(pfx, verb) {
+            Some(present) => present,
+            None => status_ok,
+        };
+        if done {
+            let _ = fs::write(verb_stamp_path(pfx, verb), format!("{verb}\n"));
+        } else {
+            all_ok = false;
+        }
+        if verb.to_ascii_lowercase().starts_with("dotnet4") {
+            ran_dotnet4 = true;
+        }
     }
-    let ok = cmd
-        .env_clear()
-        .envs(&headless)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if ok {
-        let _ = fs::write(&stamp, remaining.join("\n"));
+    if ran_dotnet4 {
+        // `winetricks dotnet4*` switches the prefix to `win7` during installation and never
+        // restores Windows 10/11; re-apply `neodesk.reg` so the configured OS version & DPI return.
+        let reg = pfx.join("neodesk.reg");
+        if reg.is_file() && binary_in_path("wine") {
+            let headless = crate::headless_wine_env(env);
+            let _ = Command::new("wine")
+                .args(["regedit", "/s"])
+                .arg(crate::unix_to_wine_path(&reg.to_string_lossy()))
+                .env_clear()
+                .envs(&headless)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            crate::run_wineserver_wait(&headless);
+        }
+    }
+    if all_ok {
+        let _ = fs::write(pfx.join(".verbs-applied"), remaining.join("\n"));
     }
 }
 
@@ -1725,5 +1826,75 @@ mod tests {
         assert!(!dst.join("readme.txt").exists());
         assert!(VCRUN2022_REGISTRY_PATCH.contains("VC\\Runtimes\\x64"));
         assert!(VCRUN2022_REGISTRY_PATCH.contains("WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86"));
+    }
+
+    #[test]
+    fn bundled_dll_fingerprint_changes_when_dll_updates() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path();
+        fs::write(dir.join("dxgi.dll"), b"dxgi-v1").expect("dxgi v1");
+        fs::write(dir.join("d3d11.dll"), b"d3d11-v1").expect("d3d11 v1");
+        let fp1 = bundled_dll_fingerprint(dir, &["dxgi.dll", "d3d11.dll"]);
+        assert!(fp1.starts_with("bundled-neodesk:dxgi.dll=7:"));
+        assert!(fp1.contains(":d3d11.dll=8:"));
+
+        fs::write(dir.join("dxgi.dll"), b"dxgi-v2-upgraded").expect("dxgi v2");
+        let fp2 = bundled_dll_fingerprint(dir, &["dxgi.dll", "d3d11.dll"]);
+        assert_ne!(fp1, fp2, "upgraded bundled DXVK DLL must invalidate prefix stamp");
+    }
+
+    #[test]
+    fn winetricks_env_stays_headless_without_disabling_mscoree_or_mshtml() {
+        let mut base = HashMap::new();
+        base.insert("DISPLAY".to_owned(), ":0".to_owned());
+        base.insert("WAYLAND_DISPLAY".to_owned(), "wayland-1".to_owned());
+        base.insert("WAYLAND_SOCKET".to_owned(), "5".to_owned());
+        base.insert("WINEPREFIX".to_owned(), "/tmp/pfx".to_owned());
+        base.insert("WINEDLLOVERRIDES".to_owned(), "mscoree=d;mshtml=d".to_owned());
+
+        let wt = winetricks_wine_env(&base);
+        assert!(!wt.contains_key("DISPLAY"));
+        assert!(!wt.contains_key("WAYLAND_DISPLAY"));
+        assert!(!wt.contains_key("WAYLAND_SOCKET"));
+        assert_eq!(wt.get("WINEPREFIX").map(String::as_str), Some("/tmp/pfx"));
+        assert_eq!(wt.get("WINEDEBUG").map(String::as_str), Some("-all"));
+        let overrides = wt.get("WINEDLLOVERRIDES").map_or("", String::as_str);
+        assert!(overrides.contains("winemenubuilder.exe=d"));
+        assert!(!overrides.contains("mscoree"), "dotnet48 requires mscoree enabled during winetricks");
+        assert!(!overrides.contains("mshtml"), "msxml/dotnet installers must not disable mshtml");
+    }
+
+    #[test]
+    fn verb_artifacts_detect_real_msxml6_and_dotnet48_and_reject_wine_builtins() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let pfx = tmp.path();
+        let sys32 = pfx.join("pfx/drive_c/windows/system32");
+        let syswow64 = pfx.join("pfx/drive_c/windows/syswow64");
+        let net4 = pfx.join("pfx/drive_c/windows/Microsoft.NET/Framework/v4.0.30319");
+        fs::create_dir_all(&sys32).expect("sys32");
+        fs::create_dir_all(&syswow64).expect("syswow64");
+        fs::create_dir_all(&net4).expect("net4");
+
+        // Wine builtin stubs must NOT satisfy msxml6 even if a stale .verbs-applied stamp exists.
+        fs::write(pfx.join(".verbs-applied"), b"dotnet48\nmsxml6\n").expect("stale stamp");
+        fs::write(sys32.join("msxml6.dll"), b"MZ...Wine builtin DLL...padding...").expect("builtin 64");
+        fs::write(syswow64.join("msxml6.dll"), b"MZ...Wine builtin DLL...padding...").expect("builtin 32");
+        assert_eq!(verb_artifacts_present(pfx, "msxml6"), Some(false));
+        assert!(!verb_already_installed(pfx, "msxml6"));
+        assert_eq!(verb_artifacts_present(pfx, "dotnet48"), Some(false));
+        assert!(!verb_already_installed(pfx, "dotnet48"));
+
+        // Native Microsoft msxml6 DLLs in both system32 & syswow64 satisfy msxml6.
+        let native_dll = vec![0x4d_u8; 256];
+        fs::write(sys32.join("msxml6.dll"), &native_dll).expect("native 64");
+        fs::write(syswow64.join("msxml6.dll"), &native_dll).expect("native 32");
+        assert_eq!(verb_artifacts_present(pfx, "msxml6"), Some(true));
+        assert!(verb_already_installed(pfx, "msxml6"));
+
+        // Real .NET 4.8 mscorlib.dll (>= 4 MB) satisfies dotnet48.
+        let mscorlib = fs::File::create(net4.join("mscorlib.dll")).expect("mscorlib");
+        mscorlib.set_len(5_600_000).expect("set len");
+        assert_eq!(verb_artifacts_present(pfx, "dotnet48"), Some(true));
+        assert!(verb_already_installed(pfx, "dotnet48"));
     }
 }

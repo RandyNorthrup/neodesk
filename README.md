@@ -15,6 +15,7 @@
   <a href="https://github.com/RandyNorthrup/neodesk/stargazers"><img src="https://img.shields.io/github/stars/RandyNorthrup/neodesk?style=flat-square&color=e0a4b2&label=stars" alt="Stars"></a>
   <a href="https://github.com/RandyNorthrup/neodesk/actions"><img src="https://img.shields.io/github/actions/workflow/status/RandyNorthrup/neodesk/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status"></a>
   <a href="https://securityscorecards.dev/viewer/?uri=github.com/RandyNorthrup/neodesk"><img src="https://img.shields.io/ossf-scorecard/github.com/RandyNorthrup/neodesk?style=flat-square&label=OpenSSF%20Scorecard" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/en/projects/18433"><img src="https://www.bestpractices.dev/projects/18433/badge" alt="OpenSSF Best Practices"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/OSS-Open%20Source%20MIT-2ea44f?style=flat-square" alt="Open Source MIT"></a>
   <img src="https://img.shields.io/badge/Rust-Pure%20Native%20GTK%204-dea584?style=flat-square&logo=rust&logoColor=white" alt="Pure Native Rust + GTK 4">
   <img src="https://img.shields.io/badge/Wayland-neodesk--comp%20%7C%20Arch%20Linux-1793d1?style=flat-square&logo=archlinux&logoColor=white" alt="NeoDesk Wayland & Arch Linux">
@@ -196,7 +197,7 @@ NeoDesk OS runs mainstream Windows, Apple, Pro Audio/Video, PCVR, and cloud appl
   <tr>
     <td width="50%" align="center">
       <img src="docs/media/showcase/quickbooks-desktop.png" alt="Intuit QuickBooks Desktop Pro Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code> &amp; native Wayland accounting</sub>
+      <sub><strong>Intuit QuickBooks Desktop Pro</strong> — Full <code>.NET 4.8</code>, native MSXML6 &amp; live SQL Anywhere 17 company file</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/media/showcase/mtgo.png" alt="Magic: The Gathering Online (MTGO) Native on NeoDesk OS" width="100%"><br>

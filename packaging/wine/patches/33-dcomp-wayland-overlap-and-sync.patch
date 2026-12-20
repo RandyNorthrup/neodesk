@@ -1,0 +1,817 @@
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -4979,10 +4979,13 @@
+ {
+     HWND toplevel;
+     HWND hwnd[NEUTRON_ZMAX];
+-    BOOL cef_host[NEUTRON_ZMAX]; /* __wine_dcomp_present: cross-proc CEF/CEP panel host */
+-    RECT rect[NEUTRON_ZMAX];     /* window rect in toplevel window-rect space (for damage tests) */
++    BOOL cef_host[NEUTRON_ZMAX];      /* __wine_dcomp_present: cross-proc CEF/CEP panel host */
++    BOOL overlap_checked[NEUTRON_ZMAX];
++    BOOL overlap_below[NEUTRON_ZMAX]; /* children/higher-z-siblings over this bridge-registered chain */
++    BOOL overlap_valid;
++    RECT rect[NEUTRON_ZMAX];          /* window rect in toplevel window-rect space (for damage tests) */
+     UINT count;
+-    HWND owned_z[NEUTRON_ZMAX];  /* owned subsurfaces in Win32 z-order, bottom to top */
++    HWND owned_z[NEUTRON_ZMAX];       /* owned subsurfaces in Win32 z-order, bottom to top */
+     UINT owned_z_count;
+ };
+ 
+@@ -5568,6 +5571,7 @@
+     if (hit)
+     {
+         /* the CEF-host property is set by dcomp without any window change: re-read it where phase B uses it */
++        zl->overlap_valid = FALSE;
+         for (i = 0; i < zl->count; i++)
+             zl->cef_host[i] = neutron_has_client_surface(zl->hwnd[i]) &&
+                               NtUserGetProp(zl->hwnd[i], neutron_dcomp_present_prop);
+@@ -5588,6 +5592,7 @@
+ 
+     /* the generation is sampled BEFORE the walk: a change during it leaves an older generation stored, so the
+      * next call walks again */
++    memset(zl, 0, sizeof(*zl));
+     neutron_zorder_collect(toplevel, zl);
+     pthread_mutex_lock(&neutron_zorder_cache_mutex);
+     for (i = 0; i < ARRAY_SIZE(neutron_zorder_caches); i++)
+@@ -5715,6 +5720,75 @@
+     return on;
+ }
+ 
++/* NeoDesk sibling/cousin overlap over a swap chain: extends neutron_children_over_chain to
++ * catch higher-z visible siblings and ancestor-siblings (cousins) that Win32 clips over `hwnd`
++ * via WS_CLIPSIBLINGS. Kill switch NEUTRON_DCOMP_SIBLING_COPY=0. */
++static BOOL neutron_sibling_copy_on(void)
++{
++    static int on = -1;
++    if (on < 0) on = neutron_gate("NEUTRON_DCOMP_SIBLING_COPY", TRUE);
++    return on;
++}
++
++static BOOL neutron_dcomp_suppress_client_on(void)
++{
++    static int suppress = -1;
++    if (suppress < 0)
++    {
++        const char *e = getenv("NEUTRON_DCOMP_SUPPRESS_CLIENT");
++        suppress = (e && e[0] == '1') ? 1 : 0;
++    }
++    return suppress != 0;
++}
++
++static const WCHAR neutron_dcomp_reg_prop[] =
++    {'_','_','w','i','n','e','_','d','c','o','m','p','_','r','e','g','i','s','t','e','r','e','d',0};
++static const WCHAR neutron_dcomp_blit_prop[] =
++    {'_','_','w','i','n','e','_','d','c','o','m','p','_','b','l','i','t',0};
++static const WCHAR neutron_dcomp_below_prop[] =
++    {'_','_','w','i','n','e','_','d','c','o','m','p','_','b','e','l','o','w',0};
++
++static BOOL neutron_children_over_chain(HWND hwnd);
++
++static void neutron_sync_overlap_below_for_zlist(struct neutron_zlist *zl)
++{
++    static unsigned int nlog;
++    UINT i;
++
++    if (neutron_native_stack() || !neutron_children_copy_on()) return;
++    zl->overlap_valid = TRUE;
++    for (i = 0; i < zl->count; i++)
++    {
++        HWND h = zl->hwnd[i];
++        BOOL marked, below, was_below;
++
++        zl->overlap_checked[i] = FALSE;
++        zl->overlap_below[i] = FALSE;
++        if (!neutron_has_client_surface(h)) continue;
++        marked = !!NtUserGetProp(h, neutron_dcomp_reg_prop) || !!NtUserGetProp(h, neutron_dcomp_blit_prop);
++        if (!marked) continue;
++        below = neutron_children_over_chain(h);
++        was_below = !!NtUserGetProp(h, neutron_dcomp_below_prop);
++        if (below != was_below)
++        {
++            if (below)
++            {
++                NtUserSetProp(h, neutron_dcomp_below_prop, (HANDLE)(ULONG_PTR)1);
++                NtUserSetProp(h, neutron_dcomp_blit_prop, (HANDLE)(ULONG_PTR)1);
++            }
++            else
++            {
++                NtUserRemoveProp(h, neutron_dcomp_below_prop);
++            }
++            if (nlog++ < 64)
++                ERR("neutron-children-copy: hwnd=%p overlap over swap chain %d -> client surface %s\n",
++                    h, below, below ? "below, the bridge copies it" : "above");
++        }
++        zl->overlap_checked[i] = TRUE;
++        zl->overlap_below[i] = below;
++    }
++}
++
+ static void neutron_restack_apply(HWND toplevel, const struct neutron_zlist *zl)
+ {
+     struct wayland_win_data *tdata = wayland_win_data_get_nolock(toplevel);
+@@ -5757,6 +5831,13 @@
+         applied[n] = zl->hwnd[i];
+         /* suppress rule (round-17-proven minimal set): CEF/CEP host containers... */
+         below[n] = zl->cef_host[i] || cs->clipped_out;
++        /* NeoDesk: apply synchronous overlap state from phase A when available so sibling
++         * show/hide/move updates place_below on the same frame without waiting for a Present. */
++        if (zl->overlap_valid && zl->overlap_checked[i] && !neutron_native_stack() && neutron_children_copy_on())
++        {
++            if (zl->overlap_below[i]) cs->place_below = TRUE;
++            else if (!neutron_dcomp_suppress_client_on()) cs->place_below = FALSE;
++        }
+         /* NEUTRON children-over-chain: honor the update's place_below here too, as the loop over the surfaces
+          * phase A missed already does; otherwise this mirror (on by default with NEUTRON_OWNED_ZORDER) lifted
+          * such a surface straight back above the window surface it was just put under. */
+@@ -5922,11 +6003,12 @@
+  * the order cache keeps it free when nothing changed. Must be called WITHOUT win_data_mutex. */
+ void wayland_restack_owned_now(HWND toplevel)
+ {
+-    struct neutron_zlist zl;
++    struct neutron_zlist zl = {0};
+     struct wayland_win_data *data;
+ 
+     if (!neutron_owned_zorder()) return;
+     neutron_zorder_get(toplevel, &zl);
++    neutron_sync_overlap_below_for_zlist(&zl);
+     if (!(data = wayland_win_data_get(toplevel))) return;
+     neutron_restack_apply(toplevel, &zl);
+     wayland_win_data_release(data);
+@@ -5974,20 +6056,55 @@
+ static BOOL neutron_children_over_chain(HWND hwnd)
+ {
+     UINT dpi = NtUserGetDpiForWindow(hwnd);
++    DWORD style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
+     HWND child;
+     RECT client, rc;
+ 
+     if (!neutron_children_copy_on()) return FALSE;
+-    if (!(NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_CLIPCHILDREN)) return FALSE;
+-    if (!(child = NtUserGetWindowRelative(hwnd, GW_CHILD))) return FALSE;
+     if (!NtUserGetClientRect(hwnd, &client, dpi) || IsRectEmpty(&client)) return FALSE;
+-    for (; child; child = NtUserGetWindowRelative(child, GW_HWNDNEXT))
++
++    /* 1. Direct visible non-transparent children over a WS_CLIPCHILDREN window. */
++    if ((style & WS_CLIPCHILDREN) && (child = NtUserGetWindowRelative(hwnd, GW_CHILD)))
+     {
+-        if (!(NtUserGetWindowLongW(child, GWL_STYLE) & WS_VISIBLE)) continue;
+-        if (NtUserGetWindowLongW(child, GWL_EXSTYLE) & WS_EX_TRANSPARENT) continue; /* the server does not clip these */
+-        if (!NtUserGetWindowRect(child, &rc, dpi)) continue;
+-        NtUserMapWindowPoints(0, hwnd, (POINT *)&rc, 2, dpi);
+-        if (intersect_rect(&rc, &rc, &client)) return TRUE;
++        for (; child; child = NtUserGetWindowRelative(child, GW_HWNDNEXT))
++        {
++            if (!(NtUserGetWindowLongW(child, GWL_STYLE) & WS_VISIBLE)) continue;
++            if (NtUserGetWindowLongW(child, GWL_EXSTYLE) & WS_EX_TRANSPARENT) continue; /* the server does not clip these */
++            if (!NtUserGetWindowRect(child, &rc, dpi)) continue;
++            NtUserMapWindowPoints(0, hwnd, (POINT *)&rc, 2, dpi);
++            if (intersect_rect(&rc, &rc, &client)) return TRUE;
++        }
++    }
++
++    /* 2. Higher-z visible non-transparent siblings/cousins inside the same top-level window.
++     * Matches Win32 server/window.c get_visible_region() WS_CLIPSIBLINGS clipping: if any
++     * higher-z sibling of `hwnd` or of an ancestor inside `toplevel` intersects `hwnd`'s
++     * client rect, `hwnd`'s unclipped Vulkan subsurface would paint over it under Wayland.
++     * Placing `hwnd` below lets dcomp copy it through its DC clipped by Win32's exact region. */
++    if (neutron_sibling_copy_on() && (style & WS_CHILD))
++    {
++        HWND toplevel = NtUserGetAncestor(hwnd, GA_ROOT);
++        RECT client_scr = client;
++        HWND cur = hwnd;
++        int depth = 0;
++
++        NtUserMapWindowPoints(hwnd, 0, (POINT *)&client_scr, 2, dpi);
++        while (cur && cur != toplevel && depth++ < 16)
++        {
++            DWORD cst = (cur == hwnd) ? style : NtUserGetWindowLongW(cur, GWL_STYLE);
++            if (cst & WS_CLIPSIBLINGS)
++            {
++                HWND sib = NtUserGetWindowRelative(cur, GW_HWNDPREV);
++                for (; sib; sib = NtUserGetWindowRelative(sib, GW_HWNDPREV))
++                {
++                    if (!(NtUserGetWindowLongW(sib, GWL_STYLE) & WS_VISIBLE)) continue;
++                    if (NtUserGetWindowLongW(sib, GWL_EXSTYLE) & WS_EX_TRANSPARENT) continue;
++                    if (!NtUserGetWindowRect(sib, &rc, dpi)) continue;
++                    if (intersect_rect(&rc, &rc, &client_scr)) return TRUE;
++                }
++            }
++            cur = NtUserGetAncestor(cur, GA_PARENT);
++        }
+     }
+     return FALSE;
+ }
+@@ -6065,24 +6182,11 @@
+      * window_surface and occludes the bridge's blitted content (the toplevel's own
+      * black full-size swapchain surface hides the entire UI). Env-gated so we can A/B. */
+     {
+-        static const WCHAR dcomp_blit_prop[] =
+-            {'_','_','w','i','n','e','_','d','c','o','m','p','_','b','l','i','t',0};
+-        static int suppress = -1;
+-        if (suppress < 0)
+-        {
+-            const char *e = getenv("NEUTRON_DCOMP_SUPPRESS_CLIENT");
+-            suppress = (e && e[0] == '1') ? 1 : 0;
+-        }
+-        /* MILESTONE 4 REGRESSION LESSON: gate on the __wine_dcomp_blit MARK ONLY.
+-         * A round-18 attempt to additionally exclude "transients" (WS_POPUP /
+-         * WS_EX_LAYERED / WS_EX_TOOLWINDOW / owned-non-child) ALSO excluded the
+-         * toplevel 0x10120 (owned non-child, chain 0x10120 <- 0x10020 #32769) —
+-         * the ONE window whose black full-size surface MUST be suppressed — and
+-         * the UI went fully black again. Popups are never bridge-marked, so the
+-         * mark alone already leaves them untouched; no extra style filter needed. */
++        BOOL suppress = neutron_dcomp_suppress_client_on();
++        /* MILESTONE 4 REGRESSION LESSON: gate on the dcomp registration/blit MARK ONLY. */
+         static const WCHAR dcomp_sticky_prop[] =
+             {'_','_','w','i','n','e','_','d','c','o','m','p','_','s','u','p','p',0};
+-        BOOL marked = !!NtUserGetProp(hwnd, dcomp_blit_prop);
++        BOOL marked = !!NtUserGetProp(hwnd, neutron_dcomp_blit_prop) || !!NtUserGetProp(hwnd, neutron_dcomp_reg_prop);
+         BOOL sticky = !!NtUserGetProp(hwnd, dcomp_sticky_prop);
+         /* NEUTRON M4 STABLE (STICKY) SUPPRESS: the __wine_dcomp_blit mark is set by the
+          * dcomp thread on swapchain register, which RACES the first
+@@ -6136,21 +6240,24 @@
+              * copies its frames into that surface through the window's DC, around the children (see
+              * neutron_children_over_chain). __wine_dcomp_below tells the bridge, which otherwise leaves such a
+              * chain to this client surface (patch 150). Kill switch NEUTRON_DCOMP_CHILDREN_COPY=0. */
+-            static const WCHAR dcomp_below_prop[] =
+-                {'_','_','w','i','n','e','_','d','c','o','m','p','_','b','e','l','o','w',0};
+-            /* Neutron#58: the LIVE mark, not the sticky latch -- dcomp takes the mark back when the window's chain
+-             * becomes one it cannot copy (a D3D12 chain), and a latched mark would still put that chain below. */
+             BOOL below = marked && visible && neutron_children_over_chain(hwnd);
+-            BOOL was_below = !!NtUserGetProp(hwnd, dcomp_below_prop);
++            BOOL was_below = !!NtUserGetProp(hwnd, neutron_dcomp_below_prop);
+ 
+             if (below != was_below)
+             {
+                 static unsigned int nlog;
+ 
+-                if (below) NtUserSetProp(hwnd, dcomp_below_prop, (HANDLE)(ULONG_PTR)1);
+-                else NtUserRemoveProp(hwnd, dcomp_below_prop);
++                if (below)
++                {
++                    NtUserSetProp(hwnd, neutron_dcomp_below_prop, (HANDLE)(ULONG_PTR)1);
++                    NtUserSetProp(hwnd, neutron_dcomp_blit_prop, (HANDLE)(ULONG_PTR)1);
++                }
++                else
++                {
++                    NtUserRemoveProp(hwnd, neutron_dcomp_below_prop);
++                }
+                 if (nlog++ < 64)
+-                    ERR("neutron-children-copy: hwnd=%p children over its swap chain %d -> client surface %s\n",
++                    ERR("neutron-children-copy: hwnd=%p overlap over its swap chain %d -> client surface %s\n",
+                         hwnd, below, below ? "below, the bridge copies it" : "above");
+             }
+             surface->place_below = (suppress && (marked || sticky)) || below;
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -2335,6 +2335,19 @@
+ extern HWND neutron_op_noslide_hwnd;
+ static void neutron_op_restack(HWND hwnd, HWND parent);
+ 
++/* NEUTRON / NeoDesk descendant-client-sync: when an intermediate child container moves,
++ * resizes, shows or hides (e.g. Outlook's AfxWndW shifting down when PRODUCT NOTICE is
++ * inserted, or a tab panel hiding/showing), its descendant GPU client subsurfaces must
++ * immediately reposition/clip/detach to match Win32, otherwise their wl_subsurface stays
++ * frozen at its stale coordinates on top of sibling panels. Kill switch:
++ * NEUTRON_DESCENDANT_CLIENT_SYNC=0. */
++static BOOL neutron_descendant_client_sync(void)
++{
++    static int on = -1;
++    if (on < 0) on = neutron_gate("NEUTRON_DESCENDANT_CLIENT_SYNC", TRUE);
++    return on;
++}
++
+ void WAYLAND_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT swp_flags,
+                               const struct window_rects *new_rects, struct window_surface *surface)
+ {
+@@ -2347,6 +2360,10 @@
+     struct wayland_surface *toplevel_surface = NULL, *owner_surface = NULL;
+     struct wayland_client_surface *client;
+     struct wayland_win_data *data, *toplevel_data, *owner_data;
++    struct client_surface *desc_clients[32];
++    unsigned int ndesc = 0;
++    BOOL child_geom_changed = FALSE;
++    BOOL had_client_surface = FALSE;
+     BOOL managed, fullscreen = swp_flags & WINE_SWP_FULLSCREEN;
+     BOOL input_anchor = FALSE;   /* NEUTRON popup-input-anchor */
+     HWND other_monitor_owner = NULL;   /* NEUTRON owned-subsurface same-monitor rule */
+@@ -2717,6 +2734,28 @@
+          data->wayland_surface->wl_subsurface != old_subsurface))
+         restack_owner = toplevel;
+ 
++    /* NEUTRON / NeoDesk descendant-client-sync: collect candidate client surfaces under
++     * win_data_mutex (zero NtUser calls under lock), then refresh matching descendants
++     * after releasing win_data_mutex so round-34 ABBA lock order is strictly preserved. */
++    if (!surface && toplevel && toplevel != hwnd && neutron_descendant_client_sync() &&
++        (!(swp_flags & SWP_NOMOVE) || !(swp_flags & SWP_NOSIZE) ||
++         !(swp_flags & SWP_NOZORDER) || (swp_flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
++    {
++        struct wayland_win_data *d;
++        child_geom_changed = TRUE;
++        had_client_surface = (data->client_surface != NULL);
++        RB_FOR_EACH_ENTRY(d, &win_data_rb, struct wayland_win_data, entry)
++        {
++            if (d->client_surface && d->hwnd != hwnd &&
++                (d->client_surface->toplevel == toplevel || !d->client_surface->toplevel) &&
++                ndesc < ARRAY_SIZE(desc_clients))
++            {
++                client_surface_add_ref(&d->client_surface->client);
++                desc_clients[ndesc++] = &d->client_surface->client;
++            }
++        }
++    }
++
+     /* NEUTRON owned-popup-on-tile: was this panel popup mapped just now (then on top of its siblings)? */
+     op_creates = op_popup && op_creates >= 0 && op_creates != neutron_popup_creates;
+     neutron_op_noslide_hwnd = NULL;
+@@ -2726,6 +2765,38 @@
+     if (needs_expose) NtUserExposeWindowSurface(hwnd, 0, NULL, 0);
+     if (op_creates) neutron_op_restack(hwnd, owner);   /* NEUTRON owned-popup-on-tile */
+ 
++    if (ndesc || (child_geom_changed && had_client_surface))
++    {
++        static const WCHAR layout_gen_prop[] =
++            {'_','_','w','i','n','e','_','d','c','o','m','p','_','l','a','y','o','u','t','_','g','e','n',0};
++        static LONG layout_gen_seq;
++        unsigned int di;
++
++        for (di = 0; di < ndesc; di++)
++        {
++            HWND p = desc_clients[di]->hwnd;
++            int depth = 0;
++            while (p && p != toplevel && depth++ < 16)
++            {
++                if ((p = NtUserGetAncestor(p, GA_PARENT)) == hwnd)
++                {
++                    client_surface_update(desc_clients[di]);
++                    break;
++                }
++            }
++            client_surface_release(desc_clients[di]);
++        }
++        /* Notify dcomp's retained-frame bridge that child geometry/visibility changed inside
++         * `toplevel`, so any static bridge-blitted sibling uncovered by this move re-blits
++         * its retained frame without waiting for the app to call Present() again. */
++        if (child_geom_changed)
++        {
++            LONG gen = InterlockedIncrement(&layout_gen_seq);
++            NtUserSetProp(toplevel, layout_gen_prop, (HANDLE)(ULONG_PTR)(gen ? gen : 1));
++            if (!restack_owner) restack_owner = toplevel;
++        }
++    }
++
+     /* NEUTRON (GitHub issue Neutron#5): put the owner's subsurfaces in Win32 order NOW. Before,
+      * that only happened when the owner presented a GPU frame (wayland_client_surface_update),
+      * so a GDI-only window never got ordered and the newest owned subsurface covered the rest:
+--- a/dlls/dcomp/dcomp.spec
++++ b/dlls/dcomp/dcomp.spec
+@@ -26,5 +26,6 @@
+ @ stub DwmpEnableDDASupport
+ @ stub SerializeEffectDescription
+ @ cdecl dcomp_register_external(long ptr)
++@ cdecl dcomp_register_external_post(long ptr)
+ @ cdecl dcomp_set_pending_hwnd(long)
+ @ cdecl dcomp_get_pending_hwnd()
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -145,6 +145,7 @@
+     struct own_copy *own; /* NEUTRON dcomp-own-device: the bridge's copy of this chain's frames (see own_copy) */
+     BOOL   own_children; /* NEUTRON dcomp-own-device: a direct chain's window has child windows, so it may go below */
+     BOOL   own_reread;   /* NEUTRON dcomp-own-device: copy the frame on screen again (switched to the copy) */
++    ULONG_PTR last_layout_gen; /* NEUTRON / NeoDesk: toplevel layout gen at last blit; re-blit when siblings uncover us */
+ };
+ 
+ /* NEUTRON children-over-chain (2026-11-07): winewayland marks a window __wine_dcomp_below while visible child
+@@ -158,6 +159,42 @@
+     return GetPropW(hwnd, L"__wine_dcomp_below") != NULL;
+ }
+ 
++/* NeoDesk: seed own_copy immediately on Present #1 when `hwnd` already has visible
++ * children or higher-z overlapping siblings so the first transition to `below` never
++ * hits "has no bridge copy yet". */
++static BOOL neutron_hwnd_may_go_below(HWND hwnd)
++{
++    DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
++    HWND toplevel, cur;
++    RECT client, rc, inter;
++    int depth = 0;
++
++    if (GetWindow(hwnd, GW_CHILD) != NULL || neutron_chain_below(hwnd))
++        return TRUE;
++    if (!(style & WS_CHILD))
++        return FALSE;
++    if (!GetClientRect(hwnd, &client) || IsRectEmpty(&client))
++        return FALSE;
++    MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
++    toplevel = GetAncestor(hwnd, GA_ROOT);
++    for (cur = hwnd; cur && cur != toplevel && depth++ < 16; cur = GetAncestor(cur, GA_PARENT))
++    {
++        DWORD cst = (cur == hwnd) ? style : GetWindowLongW(cur, GWL_STYLE);
++        if (cst & WS_CLIPSIBLINGS)
++        {
++            HWND sib;
++            for (sib = GetWindow(cur, GW_HWNDPREV); sib; sib = GetWindow(sib, GW_HWNDPREV))
++            {
++                if (!(GetWindowLongW(sib, GWL_STYLE) & WS_VISIBLE)) continue;
++                if (GetWindowLongW(sib, GWL_EXSTYLE) & WS_EX_TRANSPARENT) continue;
++                if (!GetWindowRect(sib, &rc)) continue;
++                if (IntersectRect(&inter, &rc, &client)) return TRUE;
++            }
++        }
++    }
++    return FALSE;
++}
++
+ /* NEUTRON: cross-process CEP panel present path.
+  * The panel host window is owned by the Adobe app process, but dcomp/the swapchain live in the CEF
+  * (CEPHtmlEngine) process. Wine's window_surface is per-process, so a cross-process GetDC+StretchDIBits
+@@ -289,6 +326,12 @@
+ static CRITICAL_SECTION presentations_cs;
+ static INIT_ONCE presentations_once = INIT_ONCE_STATIC_INIT;
+ static HANDLE presentations_thread;
++static HANDLE presentations_event;
++
++static inline void presentations_wake(void)
++{
++    if (presentations_event) SetEvent(presentations_event);
++}
+ 
+ /* NEUTRON 2026-11-07 (CapCut stall): presentations_cs guards the LIST only and is never held across
+  * blit work. The per-Present hook (register_presentation's fast path, run on the app's render thread
+@@ -524,7 +567,8 @@
+         ERR("neutron-gateresolved: NEUTRON_DCOMP_FLIP_DISCARD_BUF0 = %d\n", flip_discard_buf0);
+     }
+     if (desc->BufferCount <= 1) return 0;
+-    if (desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL) return desc->BufferCount - 1;
++    if (desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL ||
++        desc->SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL) return desc->BufferCount - 1;
+     if (desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD && !flip_discard_buf0) return desc->BufferCount - 1;
+     return 0;
+ }
+@@ -1259,7 +1303,7 @@
+ 
+ /* The app's presenting thread, inside its Present, before DXGI presents: copy the back buffer about to be presented
+  * into a free slot on the app's own immediate context and signal the fence. Releases the reference. */
+-static void own_copy_on_present(struct own_copy *oc, IUnknown *content)
++static void own_copy_on_present(struct own_copy *oc, IUnknown *content, BOOL post_present)
+ {
+     IDXGISwapChain *sc = NULL;
+     ID3D11Texture2D *bb = NULL, *dst = NULL;
+@@ -1269,13 +1313,20 @@
+     ID3D11Fence *fence = NULL;
+     D3D11_TEXTURE2D_DESC bd;
+     UINT64 value = 0;
++    UINT buf_idx = 0;
+     HRESULT hr;
+     int w;
+ 
+     if (!oc) return;
+     if (oc->not_d3d11 || !content || FAILED(IUnknown_QueryInterface(content, &IID_IDXGISwapChain, (void **)&sc)))
+         goto done;
+-    if (FAILED(hr = IDXGISwapChain_GetBuffer(sc, 0, &IID_ID3D11Texture2D, (void **)&bb)))
++    if (post_present)
++    {
++        DXGI_SWAP_CHAIN_DESC scd;
++        if (SUCCEEDED(IDXGISwapChain_GetDesc(sc, &scd)))
++            buf_idx = neutron_presented_buffer(&scd);
++    }
++    if (FAILED(hr = IDXGISwapChain_GetBuffer(sc, buf_idx, &IID_ID3D11Texture2D, (void **)&bb)))
+     {
+         if (hr == E_NOINTERFACE) oc->not_d3d11 = TRUE; /* D3D12: neutron_d3d12_readback, unchanged */
+         goto done;
+@@ -1322,7 +1373,12 @@
+     {
+         ID3D11DeviceContext4_CopyResource(ctx4, (ID3D11Resource *)dst, (ID3D11Resource *)bb);
+         ID3D11DeviceContext4_Signal(ctx4, fence, value);
++        /* In post-present mode DXGI already flushed its Present work; flush here so the
++         * copy + fence signal submit to the GPU immediately even on the final frame of a
++         * UI transition or a single-frame dialog. */
++        if (post_present) ID3D11DeviceContext_Flush(ctx);
+         InterlockedIncrement(&own_stat_copies);
++        presentations_wake();
+         ID3D11Texture2D_Release(dst);
+         ID3D11Fence_Release(fence);
+     }
+@@ -2136,6 +2192,7 @@
+         ULONGLONG now;
+         unsigned int i, n = 0;
+         BOOL unlocked = neutron_blit_unlocked();
++        BOOL any_inflight = FALSE;
+         LONGLONG tick0;
+ 
+         tick++;
+@@ -2178,27 +2235,36 @@
+                  * stayed black. Blit whenever the size is non-zero and changed by only
+                  * a small amount since last tick (jitter / slow drag); still pause on a
+                  * genuine large resize step (maximize/restore = hundreds of px). */
+-                /* NEUTRON children-over-chain: follow winewayland's mark (~100 ms). On the switch to the copy, copy
+-                 * the frame already on screen: the app may not present again (Lightroom presents its containers
+-                 * only when they are resized). */
+-                if (p->hwnd_direct && !(tick % 6))
++                /* NEUTRON / NeoDesk children-and-siblings-over-chain: follow winewayland's mark on
++                 * every wakeup (eliminating the 100 ms lag on tab/section transitions). Keep
++                 * __wine_dcomp_blit synchronized with `below` so DXVK dynamically bounds acquire
++                 * ONLY while the chain is hidden below the GDI surface. */
++                if (p->hwnd_direct)
+                 {
+                     BOOL below = neutron_chain_below(p->hwnd);
+ 
+-                    /* NEUTRON dcomp-own-device: while the window has children its chain may go below without a
+-                     * Present, so its Presents are copied (own_copy_for_present) */
+-                    p->own_children = GetWindow(p->hwnd, GW_CHILD) != NULL;
++                    /* NEUTRON dcomp-own-device: while the window has children or is below its chain
++                     * may need bridge blits without a new Present, so copy its Presents. */
++                    p->own_children = (GetWindow(p->hwnd, GW_CHILD) != NULL) || below;
+ 
+                     if (below == p->no_blit)
+                     {
+                         static unsigned int nlog;
+ 
+                         p->no_blit = !below;
+-                        if (below) InterlockedExchange(&p->pending_blit, TRUE);
+-                        if (below) p->own_reread = TRUE; /* NEUTRON dcomp-own-device */
++                        if (below)
++                        {
++                            SetPropW(p->hwnd, L"__wine_dcomp_blit", (HANDLE)(ULONG_PTR)1);
++                            InterlockedExchange(&p->pending_blit, TRUE);
++                            p->own_reread = TRUE; /* NEUTRON dcomp-own-device */
++                        }
++                        else
++                        {
++                            RemovePropW(p->hwnd, L"__wine_dcomp_blit");
++                        }
+                         if (nlog++ < 64)
+                             ERR("neutron-children-copy: hwnd=%p swapchain=%p %s\n", p->hwnd, p->swapchain,
+-                                below ? "children over it: copied through the window's DC" : "no children over it: direct");
++                                below ? "children/siblings over it: copied through the window's DC" : "clear: direct");
+                     }
+                 }
+                 if (p->no_blit)
+@@ -2213,10 +2279,29 @@
+                     /* NEUTRON round-38: CEF fps cap -- skip this tick; pending_blit
+                      * stays set so the NEXT eligible tick blits the fresh frame. */
+                 }
+-                else if (cw > 0 && ch > 0 && dw <= NEUTRON_RESIZE_TOL && dh <= NEUTRON_RESIZE_TOL)
++                else if (cw > 0 && ch > 0 &&
++                         ((p->last_client_w == 0 && p->last_client_h == 0) ||
++                          (dw <= NEUTRON_RESIZE_TOL && dh <= NEUTRON_RESIZE_TOL)))
+                 {
++                    /* NEUTRON / NeoDesk retained-frame expose: when a sibling or child
++                     * moves/resizes/hides inside the same toplevel, re-blit our retained
++                     * own_copy frame through the window's DC so newly uncovered regions
++                     * paint immediately (like Windows DWM) without waiting for a new Present. */
++                    if (!p->cross_proc)
++                    {
++                        HWND root = GetAncestor(p->present_hwnd, GA_ROOT);
++                        ULONG_PTR lgen = root ? (ULONG_PTR)GetPropW(root, L"__wine_dcomp_layout_gen") : 0;
++                        if (lgen && lgen != p->last_layout_gen)
++                        {
++                            p->last_layout_gen = lgen;
++                            p->own_reread = TRUE;
++                            InterlockedExchange(&p->pending_blit, TRUE);
++                        }
++                    }
+                     blit_swapchain_to_hwnd(p);
+                     p->last_blit_ms = GetTickCount64();
++                    if (p->own && p->own->seq != p->own->w_seq)
++                        any_inflight = TRUE;
+                 }
+                 else if (neutron_d2dui_diag())
+                 {
+@@ -2308,7 +2393,8 @@
+                 LeaveCriticalSection(&presentations_cs);
+             }
+         }
+-        Sleep(16);
++        if (presentations_event) WaitForSingleObject(presentations_event, any_inflight ? 2 : 16);
++        else Sleep(any_inflight ? 2 : 16);
+     }
+     return 0;
+ }
+@@ -2399,6 +2485,7 @@
+         else
+             ERR("neutron-dcomp-thread-ref: pin failed, error %lu\n", GetLastError());
+     }
++    presentations_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+     presentations_thread = CreateThread(NULL, 0, presentations_proc, NULL, 0, NULL);
+     if (GetEnvironmentVariableA("NEUTRON_DCOMP_FREEZE_WATCH", b, sizeof(b)) && b[0] == '1')
+         CloseHandle(CreateThread(NULL, 0, freeze_watch_proc, NULL, 0, NULL));
+@@ -2441,10 +2528,13 @@
+             InterlockedExchange(&p->pending_blit, TRUE);
+             if (p->content_id == content)
+             {
++                struct own_copy *oc = own_out ? own_copy_for_present(p) : NULL;
++                BOOL wake = !p->no_blit && !oc;
+                 /* fast path: same window, same content -> nothing else to update; skip the
+                  * expensive QI + find_cef_panel_host ancestor walk + logging. */
+-                if (own_out) *own_out = own_copy_for_present(p); /* NEUTRON dcomp-own-device */
++                if (own_out) *own_out = oc; /* NEUTRON dcomp-own-device */
+                 LeaveCriticalSection(&presentations_cs);
++                if (wake) presentations_wake();
+                 return;
+             }
+             /* hwnd matched but content changed -> fall to the slow path (QI + update). */
+@@ -2503,14 +2593,18 @@
+             return;
+         }
+     }
+-    /* NEUTRON bounded-acquire (round 32): every swapchain that reaches this point
+-     * will be readback-blitted by the bridge -- its Vulkan present is best-effort
+-     * and its Wayland surface may never composite. Stamp it so DXVK bounds its
+-     * WSI waits (the deadlock fix); the stamp is idempotent and slow-path only
+-     * (the per-Present fast path returns before this). Swapchains the bridge does
+-     * NOT register (real present path / video) are never stamped and keep DXVK's
+-     * stock infinite waits, so their vsync pacing is untouched. */
+-    if (!(neutron_dcomp_native() && !target_cross_proc)) /* round-35: native same-proc chains need no stamp (DXVK bounds by swap-effect) */
++    /* NEUTRON 2026-11-05: a same-process swap chain made for this very window is on screen already. */
++    hwnd_direct = !target_cross_proc && target == hwnd && neutron_hwnd_chain_direct(swapchain, hwnd);
++    /* NEUTRON children-over-chain: such a chain is still copied while children/siblings sit over it */
++    if (hwnd_direct && neutron_dcomp_native()) hwnd_direct = FALSE;
++    hwnd_copied = hwnd_direct && neutron_chain_below(hwnd);
++    own_children = hwnd_direct && neutron_hwnd_may_go_below(hwnd); /* NEUTRON / NeoDesk dcomp-own-device */
++
++    /* NEUTRON / NeoDesk bounded-acquire: only stamp swapchains that are actually
++     * readback-blitted by the bridge (cross-proc, composition, suppressed, or below).
++     * Direct visible FLIP_SEQUENTIAL / FLIP_DISCARD chains keep unbounded vsync acquires
++     * so 60 Hz displays never drop frames on the 8 ms bounded timeout. */
++    if (!(neutron_dcomp_native() && !target_cross_proc) && !(hwnd_direct && !hwnd_copied))
+     {
+         static HWND stamped_seen[64]; static int nstamped_seen;
+         int ok = neutron_stamp_bounded_acquire(swapchain);
+@@ -2559,22 +2653,22 @@
+                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_FRAMECHANGED);
+     }
+ 
+-    /* NEUTRON GPU-D2D-UI (milestone 3): mark same-process bridge-managed windows so
+-     * winewayland can SUPPRESS their competing Vulkan client subsurface. With GPU
+-     * accel on, every D2D-UI window presents a DXGI swapchain -> winewayland places
+-     * that swapchain's client subsurface ABOVE the GDI window_surface, occluding the
+-     * content the bridge blits there (the toplevel's own black full-size surface hides
+-     * the whole UI). The bridge already delivers content via GetDC+StretchDIBits, so
+-     * the client subsurface is redundant AND harmful; the mark lets winewayland drop
+-     * it (env NEUTRON_DCOMP_SUPPRESS_CLIENT=1) so the GDI content shows. */
+-    if (!target_cross_proc && hwnd && !neutron_dcomp_native() /* round-35: native mode never marks/suppresses same-proc windows */
++    /* NEUTRON / NeoDesk: separate __wine_dcomp_registered (winewayland knows the bridge can
++     * copy this window if children/siblings overlap it) from __wine_dcomp_blit (DXVK also reads
++     * this for 8 ms bounded acquire, so set it only when the bridge is actually compositing). */
++    if (!target_cross_proc && hwnd && !neutron_dcomp_native()
+             && !neutron_chain_readable(swapchain, hwnd))
+-        RemovePropW(hwnd, L"__wine_dcomp_blit"); /* Neutron#58: an earlier, readable chain's mark */
++    {
++        RemovePropW(hwnd, L"__wine_dcomp_registered");
++        RemovePropW(hwnd, L"__wine_dcomp_blit");
++    }
+     else if (!target_cross_proc && hwnd && !neutron_dcomp_native())
+     {
+-        SetPropW(hwnd, L"__wine_dcomp_blit", (HANDLE)(ULONG_PTR)1);
+-        /* NEUTRON diag: log every window we MARK for suppression, once per hwnd, so a
+-         * project-load capture shows whether the workspace container frames get marked. */
++        SetPropW(hwnd, L"__wine_dcomp_registered", (HANDLE)(ULONG_PTR)1);
++        if (!hwnd_direct || hwnd_copied)
++            SetPropW(hwnd, L"__wine_dcomp_blit", (HANDLE)(ULONG_PTR)1);
++        else
++            RemovePropW(hwnd, L"__wine_dcomp_blit");
+         if (neutron_d2dui_diag())
+         {
+             static HWND seen[128]; static int nseen;
+@@ -2585,19 +2679,12 @@
+                 RECT rc = {0};
+                 seen[nseen++] = hwnd;
+                 GetClientRect(hwnd, &rc);
+-                ERR("neutron-d2dui: MARK hwnd=%p %ldx%ld (dcomp-blit, cross_proc=0)\n",
+-                    hwnd, rc.right - rc.left, rc.bottom - rc.top);
++                ERR("neutron-d2dui: MARK hwnd=%p %ldx%ld (dcomp-reg, direct=%d copied=%d)\n",
++                    hwnd, rc.right - rc.left, rc.bottom - rc.top, hwnd_direct, hwnd_copied);
+             }
+         }
+     }
+ 
+-    /* NEUTRON 2026-11-05: a same-process swap chain made for this very window is on screen already. */
+-    hwnd_direct = !target_cross_proc && target == hwnd && neutron_hwnd_chain_direct(swapchain, hwnd);
+-    /* NEUTRON children-over-chain: such a chain is still copied while children sit over it */
+-    if (hwnd_direct && neutron_dcomp_native()) hwnd_direct = FALSE;
+-    hwnd_copied = hwnd_direct && neutron_chain_below(hwnd);
+-    own_children = hwnd_direct && GetWindow(hwnd, GW_CHILD) != NULL; /* NEUTRON dcomp-own-device */
+-
+     InitOnceExecuteOnce(&presentations_once, presentations_init, NULL, NULL);
+ 
+     EnterCriticalSection(&blit_cs);
+@@ -2631,40 +2718,55 @@
+                 /* NEUTRON dcomp-own-device: the copies belong to the old chain (maybe another device) */
+                 old_own = p->own;
+                 p->own = NULL;
+-                if (own_out) *own_out = own_copy_for_present(p);
++                {
++                    struct own_copy *oc = own_out ? own_copy_for_present(p) : NULL;
++                    if (own_out) *own_out = oc;
++                    LeaveCriticalSection(&presentations_cs);
++                    LeaveCriticalSection(&blit_cs);
++                    release_swapchain_async(old_swapchain, old_staging);
++                    own_copy_release(old_own);
++                    if (!oc && (!hwnd_direct || hwnd_copied || target_cross_proc))
++                        presentations_wake();
++                    return;
++                }
++            }
++            else IDXGISwapChain_Release(swapchain);
++            {
++                struct own_copy *oc = own_out ? own_copy_for_present(p) : NULL;
++                if (own_out) *own_out = oc; /* NEUTRON dcomp-own-device */
+                 LeaveCriticalSection(&presentations_cs);
+                 LeaveCriticalSection(&blit_cs);
+-                release_swapchain_async(old_swapchain, old_staging);
+-                own_copy_release(old_own);
++                if (!oc && (!hwnd_direct || hwnd_copied || target_cross_proc))
++                    presentations_wake();
+                 return;
+             }
+-            else IDXGISwapChain_Release(swapchain);
+-            if (own_out) *own_out = own_copy_for_present(p); /* NEUTRON dcomp-own-device */
+-            LeaveCriticalSection(&presentations_cs);
+-            LeaveCriticalSection(&blit_cs);
+-            return;
+         }
+     }
+ 
+-    if ((p = calloc(1, sizeof(*p))))
+     {
+-        p->hwnd = hwnd;
+-        p->present_hwnd = target;
+-        p->cross_proc = target_cross_proc;
+-        p->no_blit = (neutron_dcomp_native() && !target_cross_proc) || (hwnd_direct && !hwnd_copied); /* round-35 native */
+-        p->hwnd_direct = hwnd_direct;
+-        p->swapchain = swapchain; /* take QI ref */
+-        p->content_id = content; /* NEUTRON M4: fast-path identity */
+-        p->pending_blit = TRUE; /* NEUTRON M4: fresh present -> blit once */
+-        p->last_black = -1; /* NEUTRON round-34 ztree diag: content unknown yet */
+-        p->own_children = own_children;
+-        list_add_tail(&presentations, &p->entry);
+-        if (own_out) *own_out = own_copy_for_present(p); /* NEUTRON dcomp-own-device */
+-        TRACE("registered presentation hwnd %p (blit target %p) swapchain %p.\n", hwnd, target, swapchain);
++        struct own_copy *oc = NULL;
++        if ((p = calloc(1, sizeof(*p))))
++        {
++            p->hwnd = hwnd;
++            p->present_hwnd = target;
++            p->cross_proc = target_cross_proc;
++            p->no_blit = (neutron_dcomp_native() && !target_cross_proc) || (hwnd_direct && !hwnd_copied); /* round-35 native */
++            p->hwnd_direct = hwnd_direct;
++            p->swapchain = swapchain; /* take QI ref */
++            p->content_id = content; /* NEUTRON M4: fast-path identity */
++            p->pending_blit = TRUE; /* NEUTRON M4: fresh present -> blit once */
++            p->last_black = -1; /* NEUTRON round-34 ztree diag: content unknown yet */
++            p->own_children = own_children;
++            list_add_tail(&presentations, &p->entry);
++            if (own_out) *own_out = oc = own_copy_for_present(p); /* NEUTRON dcomp-own-device */
++            TRACE("registered presentation hwnd %p (blit target %p) swapchain %p.\n", hwnd, target, swapchain);
++        }
++        else IDXGISwapChain_Release(swapchain);
++        LeaveCriticalSection(&presentations_cs);
++        LeaveCriticalSection(&blit_cs);
++        if (!oc && (!hwnd_direct || hwnd_copied || target_cross_proc))
++            presentations_wake();
+     }
+-    else IDXGISwapChain_Release(swapchain);
+-    LeaveCriticalSection(&presentations_cs);
+-    LeaveCriticalSection(&blit_cs);
+ }
+ 
+ static void unregister_presentations_for_hwnd(HWND hwnd)
+@@ -3647,7 +3749,7 @@
+     return v;
+ }
+ 
+-void dcomp_register_external(HWND hwnd, IUnknown *swapchain)
++static void dcomp_register_external_impl(HWND hwnd, IUnknown *swapchain, BOOL post_present)
+ {
+     BOOL fell_back = FALSE;
+     struct own_copy *own = NULL; /* NEUTRON dcomp-own-device: filled by the presentation this Present marks */
+@@ -3671,7 +3773,8 @@
+          * DXVKDUMMYWINDOW, so every WebView2 frame went to a window nobody sees. */
+         if (mark_present_for_swapchain(swapchain, &own))
+         {
+-            own_copy_on_present(own, swapchain);
++            own_copy_on_present(own, swapchain, post_present);
++            if (!own) presentations_wake();
+             return;
+         }
+         hwnd = pending_hwnd;
+@@ -3714,7 +3817,17 @@
+         LeaveCriticalSection(&presentations_cs);
+     }
+     /* NEUTRON dcomp-own-device: still inside the app's Present, on its presenting thread, outside our locks */
+-    own_copy_on_present(own, swapchain);
++    own_copy_on_present(own, swapchain, post_present);
++}
++
++void dcomp_register_external(HWND hwnd, IUnknown *swapchain)
++{
++    dcomp_register_external_impl(hwnd, swapchain, FALSE);
++}
++
++void dcomp_register_external_post(HWND hwnd, IUnknown *swapchain)
++{
++    dcomp_register_external_impl(hwnd, swapchain, TRUE);
+ }
+ 
+ HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device)
