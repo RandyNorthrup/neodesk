@@ -46,12 +46,18 @@ NeoDesk OS ships compliant with **NSA CNSA 2.0** and **NIST FIPS 203–205** pos
 
 ---
 
-## Automated Security Gates (CI)
+## Automated Security Gates & OpenSSF Best Practices
 
-Every pull request runs:
-- **Rust:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, full workspace `cargo test` (1,150+ Rust tests)
-- **Static & Supply Chain:** `bandit`, `semgrep`, `gitleaks`, `osv-scanner`, `pip-audit`, `actionlint`, `zizmor`, `shellcheck`, `ruff` (`ALL`), `mypy --strict`, `vulture`, `deptry`, `cargo-deny`
-- **Red Drills:** Automated defect-injection suite (361/361 green) proving every acceptance gate fails when its invariant is broken
+Every push and pull request runs:
+- **Rust:** `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, full workspace `cargo test` (`1,150+` Rust tests), and `cargo llvm-cov` statement coverage tracking (`just coverage-rust`)
+- **Static & Supply Chain:** GitHub `CodeQL` (`0` open alerts), `semgrep`, `gitleaks`, `osv-scanner`, `pip-audit --require-hashes`, `actionlint`, `zizmor --offline --min-severity=low`, `shellcheck`, `ruff` (`ALL`), `mypy --strict`, `vulture`, and workspace-wide `cargo-deny check` (`just deny`)
+- **Dynamic Analysis & Continuous Fuzzing:** C AddressSanitizer + UndefinedBehaviorSanitizer + `-D_FORTIFY_SOURCE=2` + `-fstack-protector-strong` (`just sanitizers` & CI `sanitizers` job), deterministic adversarial parser mutation fuzzing (`just fuzz-smoke` / [`.github/workflows/fuzz.yml`](https://github.com/RandyNorthrup/neodesk/blob/main/.github/workflows/fuzz.yml)), and 6 dedicated `libFuzzer` + ASan targets in [`fuzz/`](https://github.com/RandyNorthrup/neodesk/tree/main/fuzz)
+- **OpenSSF Scorecard & Signed Releases:** Continuous SARIF Scorecard publishing ([`.github/workflows/scorecard.yml`](https://github.com/RandyNorthrup/neodesk/blob/main/.github/workflows/scorecard.yml)), reproducible `SOURCE_DATE_EPOCH` builds, SLSA v1.0 provenance attestations, and CycloneDX 1.6 SBOMs
+- **Red Drills:** Automated defect-injection suite (`361/361` green) proving every acceptance gate fails when its invariant is broken
 - **Isolated Testing:** Every test and drill runs in a private PID namespace (`packaging/test-scope.sh`) with private `HOME`, `XDG_RUNTIME_DIR`, headless `neodesk-comp`, and private D-Bus so tests can never touch the host desktop session.
 
-To report a security vulnerability, see [SECURITY.md](https://github.com/RandyNorthrup/neodesk/blob/main/SECURITY.md).
+### Security & Governance Documentation
+- **Vulnerability Disclosure:** [`SECURITY.md`](https://github.com/RandyNorthrup/neodesk/blob/main/SECURITY.md) (GitHub Private Vulnerability Reporting, `<= 48h` acknowledgment SLA)
+- **Formal Security Assurance Case & Threat Model:** [`docs/security/assurance-case.md`](https://github.com/RandyNorthrup/neodesk/blob/main/docs/security/assurance-case.md)
+- **OpenSSF Best Practices (Passing / Silver / Gold) & Scorecard Evidence:** [`docs/openssf-gold-checklist.md`](https://github.com/RandyNorthrup/neodesk/blob/main/docs/openssf-gold-checklist.md)
+- **Governance, Maintainers, Contributing (DCO 1.1) & Code of Conduct:** [`GOVERNANCE.md`](https://github.com/RandyNorthrup/neodesk/blob/main/GOVERNANCE.md), [`MAINTAINERS.md`](https://github.com/RandyNorthrup/neodesk/blob/main/MAINTAINERS.md), [`CONTRIBUTING.md`](https://github.com/RandyNorthrup/neodesk/blob/main/CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](https://github.com/RandyNorthrup/neodesk/blob/main/CODE_OF_CONDUCT.md)

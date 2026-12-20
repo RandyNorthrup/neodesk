@@ -1,0 +1,56 @@
+[package]
+name = "neodesk-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+neodesk-compat-core = { path = "../crates/neodesk-compat-core" }
+
+[[bin]]
+name = "fuzz_pe"
+path = "fuzz_targets/fuzz_pe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_lnk"
+path = "fuzz_targets/fuzz_lnk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_pkgmgr"
+path = "fuzz_targets/fuzz_pkgmgr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_rom"
+path = "fuzz_targets/fuzz_rom.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_axml"
+path = "fuzz_targets/fuzz_axml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_office_c2r"
+path = "fuzz_targets/fuzz_office_c2r.rs"
+test = false
+doc = false
+bench = false

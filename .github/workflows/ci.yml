@@ -266,3 +266,36 @@ jobs:
           PKG_CONFIG_ALLOW_CROSS: "1"
         run: |
           cargo check --locked --target aarch64-unknown-linux-gnu -p neodesk-core -p neodesk-compat-core -p neodesk-pam -p neodesk-explorer-core
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: mirror.gcr.io/library/archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    steps:
+      - name: Install sanitizer and supply-chain tools
+        run: |
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed --disable-download-timeout git rust clang compiler-rt cargo-deny pkgconf glib2 && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Workspace cargo-deny supply-chain audit
+        run: cargo deny check
+      - name: C ASan + UBSan dynamic analysis harness
+        run: |
+          clang -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wall -Wextra -Werror \
+            packaging/compat/test_sanitizers.c -o /tmp/test_sanitizers_asan
+          ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+            UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+            /tmp/test_sanitizers_asan
+          rm -f /tmp/test_sanitizers_asan
+      - name: Rust PAM FFI and adversarial parser fuzz stress tests
+        run: |
+          cargo test --locked -p neodesk-pam
+          cargo test --locked -p neodesk-compat-core --test fuzz_parsers

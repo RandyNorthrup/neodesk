@@ -338,8 +338,10 @@ Full command reference: [docs/wiki/CLI-Reference.md](docs/wiki/CLI-Reference.md)
 ```sh
 just setup          # Local dev venv + locked test/lint tools + pre-commit hook
 just rust           # cargo fmt --check, clippy -D warnings, full workspace cargo test
-just coverage-rust  # Rust core line coverage gate (>=65% floor via cargo-llvm-cov)
-just deny-explorer  # Supply-chain, license & advisory gate via cargo-deny
+just coverage-rust  # Rust core line coverage gate (cargo-llvm-cov -> reports/rust-coverage.json)
+just deny           # Workspace-wide supply-chain, license & advisory gate via cargo-deny
+just sanitizers     # C ASan + UBSan + -D_FORTIFY_SOURCE=2 dynamic analysis & PAM FFI tests
+just fuzz-smoke     # Adversarial parser mutation fuzzing with debug assertions (neodesk-compat-core)
 just bench-os       # OS-wide performance benchmark suite with strict budget enforcement
 just quality        # Format, lint, strict types, unit/integration/UI tests, security & build
 just test-red       # Defect-injection red drills across acceptance criteria
@@ -370,8 +372,9 @@ NeoDesk is free, open-source software released under the [MIT License](LICENSE).
 
 ---
 
-## License &amp; Security
+## License, Governance &amp; Security
 
 - **License:** MIT — see [LICENSE](LICENSE) (File Explorer third-party notices in `crates/neodesk-explorer/NOTICE.md`).
-- **Security:** Responsible disclosure policy in [SECURITY.md](SECURITY.md).
+- **Security &amp; Threat Model:** Private vulnerability disclosure in [SECURITY.md](SECURITY.md), formal assurance case in [docs/security/assurance-case.md](docs/security/assurance-case.md), and OpenSSF Best Practices / Scorecard evidence ledger in [docs/openssf-gold-checklist.md](docs/openssf-gold-checklist.md).
+- **Contributing &amp; Governance:** [CONTRIBUTING.md](CONTRIBUTING.md) (DCO 1.1 &amp; test policy), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [GOVERNANCE.md](GOVERNANCE.md), and [MAINTAINERS.md](MAINTAINERS.md).
 - **Changelog:** Tracked in [CHANGELOG.md](CHANGELOG.md).

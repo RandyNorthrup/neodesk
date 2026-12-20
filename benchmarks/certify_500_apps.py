@@ -1717,7 +1717,9 @@ def build_choco_candidates() -> list[tuple[str, str]]:
 def load_ledger() -> dict[str, Any]:
     """Load existing certification checkpoint if present."""
     if REPORT_PATH.is_file():
-        return json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+        loaded = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            return dict(loaded)
     return {
         "schema_version": 1,
         "winget_certified": [],

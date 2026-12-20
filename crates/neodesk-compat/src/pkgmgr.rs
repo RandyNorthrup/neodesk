@@ -410,7 +410,8 @@ fn fetch_winget_manifest_and_locale(
         .or_else(|_| curl_fetch_text(&urls.singleton_yaml, None))
         .map_err(|err| format!("fetch winget manifest for {id} {version}: {err}"))?;
     let manifest = parse_winget_manifest(&yaml);
-    let locale = curl_fetch_text(&urls.locale_yaml, None).map(|raw| parse_winget_locale(&raw)).unwrap_or_default();
+    let locale = curl_fetch_text(&urls.locale_yaml, None)
+        .map_or_else(|_| neodesk_compat_core::pkgmgr::WingetLocale::default(), |raw| parse_winget_locale(&raw));
     Ok((manifest, locale))
 }
 
@@ -1583,7 +1584,7 @@ fn execute_choco_nupkg_recursive(
 
         if ps_rc != 0 && plan.actions.is_empty() {
             let stderr =
-                ps_output.as_ref().map(|o| String::from_utf8_lossy(&o.stderr).trim().to_owned()).unwrap_or_default();
+                ps_output.as_ref().map_or_else(String::new, |o| String::from_utf8_lossy(&o.stderr).trim().to_owned());
             return Err(format!(
                 "chocolateyInstall.ps1 failed for {} (exit {ps_rc}): {}",
                 info.id,
@@ -1612,7 +1613,7 @@ fn execute_choco_nupkg_recursive(
                             let ft = action.file_type.as_deref().unwrap_or("exe");
                             let kind = WingetInstallerType::parse(ft);
                             kind.as_str().clone_into(&mut state.installer_type);
-                            let switches = action.silent_args.as_deref().map(split_windows_args).unwrap_or_default();
+                            let switches = action.silent_args.as_deref().map_or_else(Vec::new, split_windows_args);
                             let _ = run_silent_installer_in_prefix(
                                 pfx,
                                 env,
@@ -1854,7 +1855,6 @@ fn truncate_col(s: &str, max: usize) -> String {
 }
 
 /// Native `winget` CLI entrypoint (`/usr/bin/winget` or `neodesk-compat --winget`).
-#[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_winget_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -2326,7 +2326,6 @@ fn run_winget_uninstall(dirs: &XdgDirs, args: &[String]) -> ExitCode {
 }
 
 /// Native `choco` (`Chocolatey`) CLI entrypoint (`/usr/bin/choco` or `neodesk-compat --choco`).
-#[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_choco_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();

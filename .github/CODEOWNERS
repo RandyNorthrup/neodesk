@@ -1,0 +1,11 @@
+# Default owner for NeoDesk OS
+* @RandyNorthrup
+
+# Security-critical boundaries (PAM, Polkit, privileged helper, CI/release workflows)
+/SECURITY.md @RandyNorthrup
+/.github/workflows/ @RandyNorthrup
+/crates/neodesk-pam/ @RandyNorthrup
+/crates/neodesk-helper/ @RandyNorthrup
+/data/polkit/ @RandyNorthrup
+/data/pam/ @RandyNorthrup
+/packaging/ @RandyNorthrup

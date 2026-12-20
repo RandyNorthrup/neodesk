@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new feature or enhancement for NeoDesk OS
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem or goal
+      description: What problem does this solve, or what OS capability should NeoDesk provide?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected user experience, CLI/UI flow, or OS integration.
+    validations:
+      required: true

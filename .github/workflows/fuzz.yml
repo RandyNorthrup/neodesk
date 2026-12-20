@@ -1,0 +1,62 @@
+name: Fuzzing
+
+# Continuous fuzzing of untrusted binary & text parsers (`pe`, `lnk`, `pkgmgr`, `rom`, `axml`,
+# `office_c2r`, `clickonce`) using deterministic mutation harnesses on every push/PR and scheduled
+# AddressSanitizer libFuzzer runs (`fuzz/`).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 5 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation-fuzz:
+    name: Adversarial parser mutation fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mirror.gcr.io/library/archlinux@sha256:fa2d4ce3310ddd90a4208e5168be8ad367da5129af1245f38fd2d803bcbe3239
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+    steps:
+      - name: Install Rust toolchain
+        run: |
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed --disable-download-timeout git rust pkgconf glib2 && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run parser mutation fuzzing suite with debug assertions
+        run: cargo test --locked -p neodesk-compat-core --test fuzz_parsers -- --nocapture
+
+  libfuzzer-asan:
+    name: Continuous libFuzzer + AddressSanitizer
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust nightly and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      - name: Run bounded libFuzzer targets under ASan
+        run: |
+          for target in fuzz_pe fuzz_lnk fuzz_pkgmgr fuzz_rom fuzz_axml fuzz_office_c2r; do
+            echo "=== Fuzzing $target (30s, ASan) ==="
+            cargo +nightly fuzz run "$target" -- -max_total_time=30 -max_len=8192
+          done

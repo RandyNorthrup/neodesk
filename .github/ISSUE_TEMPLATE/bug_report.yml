@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a bug or regression in NeoDesk OS
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security vulnerabilities:** Please do **not** report security issues in public issues. Use [GitHub Private Vulnerability Reporting](https://github.com/RandyNorthrup/neodesk/security/advisories/new) per [`SECURITY.md`](https://github.com/RandyNorthrup/neodesk/blob/main/SECURITY.md).
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NeoDesk version & environment
+      placeholder: "e.g., neodesk 0.2.0, kernel 6.x, GPU model"
+    validations:
+      required: true

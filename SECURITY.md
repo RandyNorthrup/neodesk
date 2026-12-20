@@ -1,22 +1,55 @@
-# Security policy
+# Security Policy
 
-## Reporting a vulnerability
+## Supported Versions
 
-Once the repository is published, report vulnerabilities privately through GitHub's **Report a vulnerability**
-button on its Security tab (private vulnerability reporting); it is not published yet. Do not open a public issue. Include the NeoDesk version, what you
-did, what happened and, if possible, a minimal reproduction. You will get a reply when the maintainer has
-reviewed it; fixes are released as a new version with a CHANGELOG entry.
+Security updates and patches are actively released for the current minor release line and `main`:
 
-## Scope notes
+| Version | Supported |
+| :--- | :---: |
+| `0.2.x` / `main` | Yes |
+| `< 0.2.0` | No (upgrade to latest `0.2.x`) |
 
-- NeoDesk runs as your user. The only privileged component, `neodesk-helper`, is started through polkit and asks for
-  administrator authentication every time; it accepts only a fixed set of actions with validated arguments.
-- NeoDesk's sockets live in `$XDG_RUNTIME_DIR` with mode 0600.
-- With web suggestions enabled, the launcher sends what you type to Google's suggestion service. When a Wi-Fi
-  network asks you to sign in, NeoDesk opens `http://neverssl.com/` so the network can show its sign-in page.
-  Calendar & reminders sync connects only to the provider accounts you explicitly link (Apple iCloud, Google,
-  Microsoft) over HTTPS.
-- Cryptography & post-quantum agility: NeoDesk implements no custom cryptography and vendors no private TLS stack.
-  All HTTPS traffic uses the system `libsoup3` / `glib-networking` / `gnutls` / `OpenSSL` libraries so TLS 1.3 and
-  hybrid post-quantum key exchange (CNSA 2.0 / ML-KEM) are inherited automatically from OS updates. Saved Wi-Fi,
-  VPN, and calendar secrets are stored in the system login keyring via `libsecret` rather than plaintext config files.
+## Reporting a Vulnerability
+
+Please report suspected security vulnerabilities **privately** using GitHub Private Vulnerability Reporting:
+
+- **Private Advisory Portal:** https://github.com/RandyNorthrup/neodesk/security/advisories/new
+
+**Do not open a public GitHub issue, pull request, or discussion for an undisclosed security vulnerability.**
+
+Include:
+1. Affected NeoDesk version (`neodesk --version` or commit hash).
+2. Component affected (e.g., `neodesk-comp`, `neodesk-helper`, `neodesk-pam`, `neodesk-explorer`, `neodesk-compat`).
+3. Step-by-step reproduction or minimal proof of concept.
+4. Impact assessment (local privilege escalation, sandbox escape, memory corruption, secret leak, etc.).
+
+## Response & Disclosure Timeline (SLA)
+
+- **Acknowledgment:** Within **48 hours** of receipt.
+- **Triage & Severity Assessment:** Within **7 calendar days**, including confirmation of reproducibility and CVSS severity.
+- **Remediation & Coordinated Disclosure:** Target patch release within **30 days** for Critical/High findings and **90 days** maximum coordinated disclosure window, published with a GitHub Security Advisory (GHSA / CVE where applicable), a `CHANGELOG.md` security entry, and credit to the reporter unless anonymity is requested.
+
+## Verifying Official Releases
+
+All official tagged releases (`vX.Y.Z`) published via `.github/workflows/release.yml` include:
+- `SHA256SUMS` for source tarballs, `.pkg.tar.zst` Arch packages, `PKGBUILD`, and `release-manifest.json`.
+- A **CycloneDX 1.6 SBOM** (`neodesk-<version>.cdx.json`) generated directly from `Cargo.lock`.
+- **SLSA v1.0 Build Provenance** and **SBOM Attestations** signed via GitHub Actions OIDC (`actions/attest-build-provenance` + `actions/attest`).
+
+Verify any downloaded release artifact before installing:
+
+```bash
+sha256sum -c SHA256SUMS
+gh attestation verify neodesk-<version>-1-x86_64.pkg.tar.zst --repo RandyNorthrup/neodesk
+```
+
+## Security Architecture & Scope Notes
+
+- **Memory Safety (`unsafe_code = "deny"`):** All 25 application & core Rust crates deny `unsafe` at compile time (`Cargo.toml`); minimal FFI boundary crates (`neodesk-pam`, `wp-sys`, `wp`, `gtk4-session-lock`) isolate C ABI bindings and are audited separately.
+- **Strict Privilege Separation:** NeoDesk runs entirely as the unprivileged user. The sole privileged binary, `neodesk-helper`, executes via Polkit with strictly validated subcommands and zero shell interpolation.
+- **Socket & Secret Hygiene:** Runtime IPC sockets live in `$XDG_RUNTIME_DIR` with `0600` permissions. Sensitive ledgers/configs use `0600` permissions; Wi-Fi, VPN, SMB, and calendar credentials are stored in the system login keyring via `libsecret` (never plaintext files).
+- **Sandboxed Untrusted Parsing:** File Explorer thumbnailers execute inside `bubblewrap` + `libseccomp` (`bwrap --unshare-all --clearenv`); archives enforce strict zip-slip/path-traversal containment; Windows/ROM/APK/package-manager parsers run in pure safe Rust with continuous mutation fuzzing.
+- **Cryptography & Post-Quantum Agility:** NeoDesk implements zero custom cryptographic primitives and vendors no private TLS stack. All HTTPS traffic delegates to system `libsoup3` / `glib-networking` / `gnutls` / `OpenSSL` (TLS 1.3 + NSA CNSA 2.0 / NIST FIPS 203 ML-KEM hybrid key exchange); local login/lock PINs use OS CSPRNG `/dev/urandom` salts with PBKDF2-SHA256 and constant-time comparison.
+- **Network Transparency:** Optional web search suggestions in Spotlight query the configured suggestion provider only when explicitly enabled. Captive portal sign-in opens `http://neverssl.com/` only when NetworkManager reports a captive portal.
+
+See [`docs/security/assurance-case.md`](docs/security/assurance-case.md) for the complete formal security assurance case and threat model.

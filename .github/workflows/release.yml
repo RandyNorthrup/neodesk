@@ -98,6 +98,8 @@ jobs:
         run: |
           ver="${TAG#v}"
           pkgver="${ver//-/.}"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$TAG" 2>/dev/null || git log -1 --format=%ct HEAD)"
+          export SOURCE_DATE_EPOCH
           mkdir -p dist
           archive_ref="HEAD"
           if [ "$EVENT_NAME" != "workflow_dispatch" ]; then

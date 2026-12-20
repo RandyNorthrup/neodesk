@@ -111,6 +111,16 @@ static BOOL WINAPI my_CalculatePopupWindowPosition(const POINT *anchor, const SI
     return TRUE;
 }
 static BOOL WINAPI my_InheritWindowMonitor(HWND hwnd, HWND inherit) { (void)hwnd; (void)inherit; return TRUE; }
+/* user32.dll: Wine exports EnableNonClientDpiScaling as a stub returning FALSE with
+ * ERROR_CALL_NOT_IMPLEMENTED (120), causing Qt6 apps (e.g. DB Browser for SQLite) to show
+ * "EnableNonClientDpiScaling() failed (120)" popups on every window creation. NeoDesk handles
+ * non-client DPI scaling cleanly via Wayland compositor scaling. */
+static BOOL WINAPI my_EnableNonClientDpiScaling(HWND hwnd)
+{
+    if (!hwnd || !IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    SetLastError(ERROR_SUCCESS);
+    return TRUE;
+}
 
 /* slc.dll: forward to our sppc.dll */
 static HRESULT WINAPI my_SLGetGenuineInformation(const void *id, LPCWSTR name, int *type, UINT *size, BYTE **data)
@@ -136,6 +146,7 @@ static HRESULT WINAPI my_CertSelectionGetSerializedBlob(void) { return E_NOTIMPL
 static const struct patch DELAYPATCHES[] = {
     { "user32.dll",   "CalculatePopupWindowPosition",  (void *)my_CalculatePopupWindowPosition },
     { "user32.dll",   "InheritWindowMonitor",          (void *)my_InheritWindowMonitor },
+    { "user32.dll",   "EnableNonClientDpiScaling",     (void *)my_EnableNonClientDpiScaling },
     { "slc.dll",      "SLGetGenuineInformation",       (void *)my_SLGetGenuineInformation },
     { "userenv.dll",  "DeleteAppContainerProfile",     (void *)my_DeleteAppContainerProfile },
     { "netapi32.dll", "DavFlushFile",                  (void *)my_DavFlushFile },
@@ -225,6 +236,7 @@ static FARPROC WINAPI my_GetProcAddress(HMODULE h, LPCSTR name)
 static const struct patch STUBPATCHES[] = {
     { "oleacc.dll", "CreateStdAccessibleProxyW", (void *)my_CreateStdAccessibleProxyW },
     { "oleacc.dll", "CreateStdAccessibleProxyA", (void *)my_CreateStdAccessibleProxyA },
+    { "user32.dll", "EnableNonClientDpiScaling", (void *)my_EnableNonClientDpiScaling },
 };
 #define NSTUBPATCHES (sizeof(STUBPATCHES) / sizeof(STUBPATCHES[0]))
 
@@ -2117,6 +2129,7 @@ static const struct patch PATCHES[] = {
     { "msi.dll",      "MsiGetComponentPathExW",      (void *)my_MsiGetComponentPathExW },
     { "msi.dll",      "MsiGetComponentPathW",        (void *)my_MsiGetComponentPathW },
     { "user32.dll",   "CreateWindowExW",             (void *)my_CreateWindowExW },
+    { "user32.dll",   "EnableNonClientDpiScaling",   (void *)my_EnableNonClientDpiScaling },
     { "api-ms-win-core-winrt-l1-1-0.dll", "RoGetActivationFactory", (void *)my_RoGetActivationFactory },
     { "kernel32.dll", "SetFileShortNameW",           (void *)my_SetFileShortNameW },
     { "kernel32.dll", "SetFileShortNameA",           (void *)my_SetFileShortNameA },

@@ -117,15 +117,35 @@ rust: _tmpdir
     cargo clippy --workspace --all-targets --locked -- -D warnings
     {{scope}} cargo test --workspace --locked
 
+# Workspace-wide Rust supply-chain audit (advisories, bans, licenses, sources; needs cargo-deny).
+deny:
+    cargo deny check
+
 # File Explorer's licences and sources (crates/neodesk-explorer/deny.toml; needs cargo-deny installed).
 deny-explorer:
     cargo deny --manifest-path crates/neodesk-explorer/Cargo.toml check
+
+# Adversarial parser mutation fuzzing with debug assertions enabled (`neodesk-compat-core`).
+fuzz-smoke: _tmpdir
+    CARGO_BUILD_JOBS=1 {{scope}} cargo test --locked -p neodesk-compat-core --test fuzz_parsers -- --nocapture
+
+# Dynamic analysis: C AddressSanitizer + UndefinedBehaviorSanitizer + fortified bounds checks & PAM FFI tests.
+sanitizers: _tmpdir
+    #!/usr/bin/env bash
+    set -euo pipefail
+    bin="$TMPDIR/test_sanitizers_asan"
+    clang -O2 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+        -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wall -Wextra -Werror \
+        packaging/compat/test_sanitizers.c -o "$bin"
+    "$bin"
+    rm -f "$bin"
+    CARGO_BUILD_JOBS=1 {{scope}} cargo test --locked -p neodesk-pam
 
 # File Explorer's mutation testing (.cargo/mutants.toml; needs cargo-mutants installed), one job at a time.
 mutants-explorer:
     {{scope}} cargo mutants --jobs 1
 
-# Native Rust line coverage across the core logic crates (enforces >=65% floor, writes reports/rust-coverage.json).
+# Native Rust line coverage across the core logic crates (enforces >=78% floor, writes reports/rust-coverage.json).
 coverage-rust: _tmpdir
     #!/usr/bin/env bash
     set -euo pipefail
@@ -136,9 +156,12 @@ coverage-rust: _tmpdir
     if [ -z "${LLVM_PROFDATA:-}" ] && llvm_profdata="$(command -v llvm-profdata 2>/dev/null)"; then
         export LLVM_PROFDATA="$llvm_profdata"
     fi
+    # Build sandbox_probe in the standard target dir so target/llvm-cov-target stays 100% instrumented.
+    CARGO_BUILD_JOBS=1 cargo build --locked -p neodesk-explorer-core --example sandbox_probe
     CARGO_BUILD_JOBS=1 cargo llvm-cov clean --workspace
-    CARGO_BUILD_JOBS=1 cargo build --locked --target-dir target/llvm-cov-target -p neodesk-explorer-core --example sandbox_probe
-    CARGO_BUILD_JOBS=1 {{scope}} cargo llvm-cov --no-clean --locked --fail-under-lines 65 -p neodesk-core -p neodesk-explorer-core -p neodesk-compat-core --summary-only --json --output-path reports/rust-coverage.json
+    mkdir -p target/llvm-cov-target/debug/examples
+    cp target/debug/examples/sandbox_probe target/llvm-cov-target/debug/examples/sandbox_probe
+    CARGO_BUILD_JOBS=1 {{scope}} cargo llvm-cov --no-clean --locked --fail-under-lines 78 -p neodesk-core -p neodesk-explorer-core -p neodesk-compat-core --summary-only --json --output-path reports/rust-coverage.json
     python3 -c 'import json; d=json.load(open("reports/rust-coverage.json"))["data"][0]["totals"]["lines"]; print("Rust core line coverage: %.2f%% (%d/%d)" % (d["percent"], d["covered"], d["count"]))'
 
 quality: format-check lint typecheck rust test deadcode security-audit
