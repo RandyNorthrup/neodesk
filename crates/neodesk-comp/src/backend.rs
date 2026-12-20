@@ -254,6 +254,7 @@ fn send_headless_frames(state: &NeoDeskComp) {
         for window in state.space.elements() {
             window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
+        state.send_background_frames(output, time);
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
             layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
@@ -386,12 +387,20 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
                 frame_wait = Some(crate::FRAME_INTERVAL.saturating_sub(elapsed));
             }
         }
-        if !state.protocols.pending_captures.is_empty() {
-            match ensure_software_renderer(&mut capture_renderer) {
-                Some((renderer, _)) => crate::capture_render::fulfill_pending_captures(&mut state, renderer),
-                None => {
-                    crate::capture_render::fail_pending_captures(&mut state, "no capture renderer on headless backend");
+        if !state.protocols.pending_captures.is_empty() || !state.pending_file_captures.is_empty() {
+            if let Some((renderer, _)) = ensure_software_renderer(&mut capture_renderer) {
+                if !state.protocols.pending_captures.is_empty() {
+                    crate::capture_render::fulfill_pending_captures(&mut state, renderer);
                 }
+                if !state.pending_file_captures.is_empty() {
+                    crate::capture_render::fulfill_pending_file_captures(&mut state, renderer);
+                }
+            } else {
+                crate::capture_render::fail_pending_captures(&mut state, "no capture renderer on headless backend");
+                crate::capture_render::fail_pending_file_captures(
+                    &mut state,
+                    "no capture renderer on headless backend",
+                );
             }
             need_flush = true;
         }
@@ -525,6 +534,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
 
         if state.needs_redraw
             || !state.protocols.pending_captures.is_empty()
+            || !state.pending_file_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()
         {
             render_nested_frame(&mut backend, &mut state, &output, &mut damage_tracker, &mut cursor_cache);
@@ -1144,11 +1154,15 @@ fn render_nested_frame(
     let damage = Rectangle::from_size(size);
     let Ok((renderer, mut framebuffer)) = backend.bind() else {
         crate::capture_render::fail_pending_captures(state, "nested renderer bind failed");
+        crate::capture_render::fail_pending_file_captures(state, "nested renderer bind failed");
         crate::capture_render::fail_pending_screencopies(state, "nested renderer bind failed");
         return;
     };
     if !state.protocols.pending_captures.is_empty() {
         crate::capture_render::fulfill_pending_captures(state, renderer);
+    }
+    if !state.pending_file_captures.is_empty() {
+        crate::capture_render::fulfill_pending_file_captures(state, renderer);
     }
     if !state.protocols.pending_screencopies.is_empty() {
         let blur_shaders = crate::blur::BlurShaders::compile(renderer).ok();
@@ -1200,6 +1214,7 @@ fn render_nested_frame(
     for window in state.space.elements() {
         window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
+    state.send_background_frames(output, elapsed);
     let layer_map = layer_map_for_output(output);
     for layer in layer_map.layers() {
         layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));

@@ -91,6 +91,11 @@ pub fn register_sockets(
                 let request = read_request(&mut stream);
                 let reply = match request {
                     Ok(Request::Ping) => state.handle_request(Request::Ping),
+                    Ok(req @ (Request::CaptureWindow { .. } | Request::CaptureWorkspace { .. })) => {
+                        accept_pending_subscribers(&events_for_control, state);
+                        state.queue_file_capture(req, stream);
+                        continue;
+                    }
                     Ok(req) => {
                         // Drain pending event subscribers right before mutating/query commands so a
                         // client connecting to the events socket just before a command never misses it.

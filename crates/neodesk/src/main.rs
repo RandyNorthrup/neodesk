@@ -170,6 +170,10 @@ enum Native {
     Terminal(Vec<String>),
     /// `comp [--headless | --nested ...]`: native pure-Rust Wayland compositor runs in this process's place.
     Comp(Vec<String>),
+    /// `window {list|capture|click|key|type}`: non-disruptive off-workspace window control & screenshot.
+    Window(Vec<String>),
+    /// `workspace capture <WORKSPACE> <OUT.png> [--monitor NAME]`: off-workspace screenshot without switching.
+    Workspace(Vec<String>),
     /// `compat [FILE.exe | --list | --games | --caps ...]`: native Windows App & Game Mode manager.
     Compat(Vec<String>),
     /// `theme list|status|apply [NAME]|restore`: native theme CLI.
@@ -279,6 +283,8 @@ fn parse(args: &[String]) -> Option<Native> {
         ["edit", files @ ..] => Native::Edit(files.iter().map(|w| (*w).to_owned()).collect()),
         ["terminal", rest @ ..] => Native::Terminal(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["comp", rest @ ..] => Native::Comp(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["window", rest @ ..] => Native::Window(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["workspace", rest @ ..] => Native::Workspace(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["compat", rest @ ..] => Native::Compat(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["games", rest @ ..] => Native::Compat(rest.iter().map(|w| (*w).to_owned()).collect()),
         ["migrate", rest @ ..] => parse_migrate(rest)?,
@@ -963,6 +969,8 @@ fn run(args: &[String]) -> u8 {
         | Native::Compat(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &resolve_drive_args(&paths)),
         Native::Drives(rest) => drives_command(&dirs, &rest),
+        Native::Window(rest) => window_command(&rest),
+        Native::Workspace(rest) => workspace_command(&rest),
         Native::Ping => ping(&dirs),
         Native::Stats => stats(&dirs),
         Native::Config(action) => config_command(&dirs, &action),
@@ -970,6 +978,266 @@ fn run(args: &[String]) -> u8 {
         Native::Migrate { mode, rollback } => migrate_command(&dirs, mode, rollback),
         Native::Surface(request) => surface(&dirs, request),
         Native::Osd(action) => osd(&dirs, &action),
+    }
+}
+
+fn parse_key_name_or_code(spec: &str) -> Option<u32> {
+    if let Ok(code) = spec.parse::<u32>() {
+        return Some(code);
+    }
+    Some(match spec.trim().to_ascii_lowercase().as_str() {
+        "esc" | "escape" => 1,
+        "backspace" | "bksp" => 14,
+        "tab" => 15,
+        "enter" | "return" => 28,
+        "space" => 57,
+        "up" => 103,
+        "left" => 105,
+        "right" => 106,
+        "down" => 108,
+        "home" => 102,
+        "end" => 107,
+        "pageup" | "pgup" => 104,
+        "pagedown" | "pgdn" => 109,
+        "delete" | "del" => 111,
+        "f1" => 59,
+        "f2" => 60,
+        "f3" => 61,
+        "f4" => 62,
+        "f5" => 63,
+        "f6" => 64,
+        "f7" => 65,
+        "f8" => 66,
+        "f9" => 67,
+        "f10" => 68,
+        "f11" => 87,
+        "f12" => 88,
+        "d1" | "key1" => 2,
+        "d2" | "key2" => 3,
+        "d3" | "key3" => 4,
+        "d4" | "key4" => 5,
+        "d5" | "key5" => 6,
+        "d6" | "key6" => 7,
+        "d7" | "key7" => 8,
+        "d8" | "key8" => 9,
+        "d9" | "key9" => 10,
+        "d0" | "key0" => 11,
+        "-" | "minus" => 12,
+        "=" | "equal" => 13,
+        "q" => 16,
+        "w" => 17,
+        "e" => 18,
+        "r" => 19,
+        "t" => 20,
+        "y" => 21,
+        "u" => 22,
+        "i" => 23,
+        "o" => 24,
+        "p" => 25,
+        "[" | "lbracket" => 26,
+        "]" | "rbracket" => 27,
+        "a" => 30,
+        "s" => 31,
+        "d" => 32,
+        "f" => 33,
+        "g" => 34,
+        "h" => 35,
+        "j" => 36,
+        "k" => 37,
+        "l" => 38,
+        ";" | "semicolon" => 39,
+        "'" | "apostrophe" => 40,
+        "`" | "grave" => 41,
+        "\\" | "backslash" => 43,
+        "z" => 44,
+        "x" => 45,
+        "c" => 46,
+        "v" => 47,
+        "b" => 48,
+        "n" => 49,
+        "m" => 50,
+        "," | "comma" => 51,
+        "." | "dot" | "period" => 52,
+        "/" | "slash" => 53,
+        _ => return None,
+    })
+}
+
+fn resolve_output_path(raw: &str) -> PathBuf {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| p.to_path_buf(), |cwd| cwd.join(p))
+    }
+}
+
+fn connect_native_compositor() -> Result<neodesk_core::compositor::neodesk::NeoDeskComp, u8> {
+    neodesk_core::compositor::neodesk::NeoDeskComp::from_env().ok_or_else(|| {
+        complain("neodesk-comp socket not found (is neodesk-comp running?)");
+        EXIT_NOT_RUNNING
+    })
+}
+
+#[allow(clippy::too_many_lines)] // dispatches window list/capture/click/key/type subcommands
+fn window_command(args: &[String]) -> u8 {
+    use neodesk_core::compositor::neodesk::{Reply, Request as CompRequest};
+
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let comp = match connect_native_compositor() {
+        Ok(comp) => comp,
+        Err(code) => return code,
+    };
+    match words.as_slice() {
+        [] | ["list"] => match comp.send(&CompRequest::Windows) {
+            Ok(Reply::Windows { windows }) => {
+                for w in windows {
+                    say(&format!(
+                        "{}\tws={}\t{}x{}@{},{}\t{}\t{}",
+                        w.address, w.workspace, w.width, w.height, w.x, w.y, w.wm_class, w.title
+                    ));
+                }
+                EXIT_OK
+            }
+            Ok(Reply::Error { message }) => {
+                complain(&message);
+                EXIT_FAILED
+            }
+            Ok(other) => {
+                complain(&format!("unexpected windows reply: {other:?}"));
+                EXIT_FAILED
+            }
+            Err(err) => {
+                complain(&err.to_string());
+                EXIT_FAILED
+            }
+        },
+        ["capture", address, out_path] => {
+            let abs = resolve_output_path(out_path);
+            match comp.capture_window(address, &abs) {
+                Ok((w, h)) => {
+                    say(&format!("{} ({w}x{h})", abs.display()));
+                    EXIT_OK
+                }
+                Err(err) => {
+                    complain(&err.to_string());
+                    EXIT_FAILED
+                }
+            }
+        }
+        ["click", address, x_s, y_s, rest @ ..] => {
+            let (Ok(x), Ok(y)) = (x_s.parse::<f64>(), y_s.parse::<f64>()) else {
+                complain("usage: neodesk window click <ADDRESS> <X> <Y> [--button left|right|middle]");
+                return EXIT_USAGE;
+            };
+            let mut button: u32 = 0x110;
+            let mut idx = 0;
+            while idx < rest.len() {
+                if rest[idx] == "--button"
+                    && let Some(&bname) = rest.get(idx + 1)
+                {
+                    button = match bname {
+                        "left" => 0x110,
+                        "right" => 0x111,
+                        "middle" => 0x112,
+                        _ => {
+                            complain("unknown button (expected left, right, or middle)");
+                            return EXIT_USAGE;
+                        }
+                    };
+                    idx += 2;
+                } else {
+                    complain("usage: neodesk window click <ADDRESS> <X> <Y> [--button left|right|middle]");
+                    return EXIT_USAGE;
+                }
+            }
+            match comp.window_click(address, x, y, button) {
+                Ok(()) => EXIT_OK,
+                Err(err) => {
+                    complain(&err.to_string());
+                    EXIT_FAILED
+                }
+            }
+        }
+        ["key", address, key_spec, rest @ ..] => {
+            let Some(keycode) = parse_key_name_or_code(key_spec) else {
+                complain(&format!("unknown key '{key_spec}' (use enter, escape, tab, space, f1..f12, or evdev code)"));
+                return EXIT_USAGE;
+            };
+            let mut modifiers = Vec::new();
+            let mut idx = 0;
+            while idx < rest.len() {
+                if rest[idx] == "--mod"
+                    && let Some(&ms) = rest.get(idx + 1)
+                {
+                    modifiers.extend(ms.split(',').filter(|s| !s.is_empty()).map(str::to_owned));
+                    idx += 2;
+                } else {
+                    complain("usage: neodesk window key <ADDRESS> <KEY|CODE> [--mod ctrl,shift,alt,super]");
+                    return EXIT_USAGE;
+                }
+            }
+            match comp.window_key(address, keycode, &modifiers) {
+                Ok(()) => EXIT_OK,
+                Err(err) => {
+                    complain(&err.to_string());
+                    EXIT_FAILED
+                }
+            }
+        }
+        ["type", address, text @ ..] if !text.is_empty() => match comp.window_type(address, &text.join(" ")) {
+            Ok(()) => EXIT_OK,
+            Err(err) => {
+                complain(&err.to_string());
+                EXIT_FAILED
+            }
+        },
+        _ => {
+            complain(
+                "usage: neodesk window {list | capture <ADDR> <OUT.png> | click <ADDR> <X> <Y> [--button left|right|middle] | key <ADDR> <KEY> [--mod ...] | type <ADDR> <TEXT>}",
+            );
+            EXIT_USAGE
+        }
+    }
+}
+
+fn workspace_command(args: &[String]) -> u8 {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let comp = match connect_native_compositor() {
+        Ok(comp) => comp,
+        Err(code) => return code,
+    };
+    match words.as_slice() {
+        ["capture", workspace, out_path] => {
+            let abs = resolve_output_path(out_path);
+            match comp.capture_workspace(workspace, None, &abs) {
+                Ok((w, h)) => {
+                    say(&format!("{} ({w}x{h})", abs.display()));
+                    EXIT_OK
+                }
+                Err(err) => {
+                    complain(&err.to_string());
+                    EXIT_FAILED
+                }
+            }
+        }
+        ["capture", workspace, out_path, "--monitor", monitor] => {
+            let abs = resolve_output_path(out_path);
+            match comp.capture_workspace(workspace, Some(monitor), &abs) {
+                Ok((w, h)) => {
+                    say(&format!("{} ({w}x{h})", abs.display()));
+                    EXIT_OK
+                }
+                Err(err) => {
+                    complain(&err.to_string());
+                    EXIT_FAILED
+                }
+            }
+        }
+        _ => {
+            complain("usage: neodesk workspace capture <WORKSPACE> <OUT.png> [--monitor <NAME>]");
+            EXIT_USAGE
+        }
     }
 }
 

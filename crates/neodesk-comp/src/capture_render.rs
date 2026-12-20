@@ -12,6 +12,12 @@
 //! locked session refuses every window and output capture immediately without rendering or copying a single
 //! pixel.
 
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use neodesk_core::compositor::neodesk::Reply;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
@@ -52,6 +58,30 @@ smithay::backend::renderer::element::render_elements! {
     Blur = BlurElement,
 }
 
+/// Target for an offscreen IPC PNG capture (`CaptureWindow` or `CaptureWorkspace`).
+#[derive(Debug, Clone)]
+pub(crate) enum FileCaptureTarget {
+    /// Capture one specific window (active or background workspace) by `stable_id`.
+    Window { stable_id: String },
+    /// Capture all mapped windows of one workspace (active or background) on `monitor` (or default output).
+    Workspace { workspace: String, monitor: Option<String> },
+}
+
+/// One queued IPC offscreen PNG capture awaiting completion on the next compositor render tick.
+pub(crate) struct PendingFileCapture {
+    pub(crate) target: FileCaptureTarget,
+    pub(crate) path: PathBuf,
+    pub(crate) stream: UnixStream,
+}
+
+/// Send one JSON [`Reply`] line over an accepted IPC stream.
+pub(crate) fn send_ipc_reply(stream: &mut UnixStream, reply: &Reply) {
+    if let Ok(mut bytes) = serde_json::to_vec(reply) {
+        bytes.push(b'\n');
+        let _ = stream.write_all(&bytes);
+    }
+}
+
 /// Immediately refuse every queued window capture and output screencopy when the session is locked.
 /// Returns `true` if the session is locked (all queues drained and failed).
 pub(crate) fn fail_if_locked(state: &mut NeoDeskComp) -> bool {
@@ -63,6 +93,9 @@ pub(crate) fn fail_if_locked(state: &mut NeoDeskComp) -> bool {
     }
     for copy in std::mem::take(&mut state.protocols.pending_screencopies) {
         copy.frame.failed();
+    }
+    for mut file_cap in std::mem::take(&mut state.pending_file_captures) {
+        send_ipc_reply(&mut file_cap.stream, &Reply::Error { message: "session is locked".to_owned() });
     }
     true
 }
@@ -568,4 +601,293 @@ fn write_shm_rows(buffer: &WlBuffer, bytes: &[u8], width: u32, height: u32, flip
         true
     })
     .unwrap_or(false)
+}
+
+/// Complete every queued IPC offscreen PNG capture (`CaptureWindow` / `CaptureWorkspace`) using `renderer`.
+/// Works identically for active, background, and parked workspaces without switching workspaces or moving windows.
+pub(crate) fn fulfill_pending_file_captures<R>(state: &mut NeoDeskComp, renderer: &mut R)
+where
+    R: Renderer + ImportAll + Offscreen<GlesTexture> + ExportMem,
+    <R as RendererSuper>::TextureId: Texture + Clone + 'static,
+{
+    if fail_if_locked(state) {
+        return;
+    }
+    let pending = std::mem::take(&mut state.pending_file_captures);
+    for mut job in pending {
+        let reply = match render_file_capture(state, renderer, &job.target, &job.path) {
+            Ok((width, height)) => Reply::Captured { path: job.path.to_string_lossy().into_owned(), width, height },
+            Err(message) => Reply::Error { message },
+        };
+        send_ipc_reply(&mut job.stream, &reply);
+    }
+}
+
+/// Fail every queued IPC offscreen PNG capture when no renderer is available so callers never hang.
+pub(crate) fn fail_pending_file_captures(state: &mut NeoDeskComp, reason: &str) {
+    let pending = std::mem::take(&mut state.pending_file_captures);
+    for mut job in pending {
+        send_ipc_reply(&mut job.stream, &Reply::Error { message: reason.to_owned() });
+    }
+}
+
+fn render_file_capture<R>(
+    state: &NeoDeskComp,
+    renderer: &mut R,
+    target: &FileCaptureTarget,
+    path: &Path,
+) -> Result<(u32, u32), String>
+where
+    R: Renderer + ImportAll + Offscreen<GlesTexture> + ExportMem,
+    <R as RendererSuper>::TextureId: Texture + Clone + 'static,
+{
+    let (width, height, bytes, flipped) = match target {
+        FileCaptureTarget::Window { stable_id } => render_window_rgba(state, renderer, stable_id)?,
+        FileCaptureTarget::Workspace { workspace, monitor } => {
+            render_workspace_rgba(state, renderer, workspace, monitor.as_deref())?
+        }
+    };
+    let row_bytes = usize::try_from(width).map_err(|_| "width overflow".to_owned())? * 4;
+    let rows = usize::try_from(height).map_err(|_| "height overflow".to_owned())?;
+    let mut top_down = Vec::with_capacity(row_bytes.saturating_mul(rows));
+    for row in crate::protocols::rows_top_down(&bytes, row_bytes, rows, flipped) {
+        top_down.extend_from_slice(row);
+    }
+    let png = encode_rgba_png(&top_down, width, height);
+    write_png_atomic(path, &png).map_err(|err| format!("failed writing PNG {}: {err}", path.display()))?;
+    Ok((width, height))
+}
+
+fn render_window_rgba<R>(
+    state: &NeoDeskComp,
+    renderer: &mut R,
+    stable_id: &str,
+) -> Result<(u32, u32, Vec<u8>, bool), String>
+where
+    R: Renderer + ImportAll + Offscreen<GlesTexture> + ExportMem,
+    <R as RendererSuper>::TextureId: Texture + Clone + 'static,
+{
+    let managed = state
+        .windows
+        .iter()
+        .find(|w| w.stable_id == stable_id)
+        .ok_or_else(|| "window closed before capture completed".to_owned())?;
+    let window = managed.window.clone();
+    let geo = window.geometry();
+    let logical_size = if geo.size.w > 0 && geo.size.h > 0 {
+        geo.size
+    } else if let Some(last) = managed.last_frame {
+        last.size
+    } else {
+        return Err("window has no committed buffer yet".to_owned());
+    };
+    let scale = state
+        .space
+        .outputs_for_element(&window)
+        .into_iter()
+        .next()
+        .or_else(|| {
+            managed.last_frame.and_then(|rect| {
+                let center = Point::from((
+                    f64::from(rect.loc.x) + f64::from(rect.size.w) * 0.5,
+                    f64::from(rect.loc.y) + f64::from(rect.size.h) * 0.5,
+                ));
+                state.output_at(center)
+            })
+        })
+        .or_else(|| state.outputs.first().cloned())
+        .map_or(1.0, |o| o.current_scale().fractional_scale());
+    let phys_size: Size<i32, Physical> = logical_size.to_f64().to_physical(scale).to_i32_round();
+    if phys_size.w <= 0 || phys_size.h <= 0 {
+        return Err("window has empty physical dimensions".to_owned());
+    }
+    let geometry_offset: Point<i32, Physical> =
+        Point::<i32, Physical>::default() - geo.loc.to_f64().to_physical(scale).to_i32_round();
+    let elements: Vec<WaylandSurfaceRenderElement<R>> = AsRenderElements::<R>::render_elements::<
+        WaylandSurfaceRenderElement<R>,
+    >(
+        &window, renderer, geometry_offset, Scale::from(scale), 1.0
+    );
+    readback_elements_rgba(renderer, phys_size, scale, &elements, Color32F::TRANSPARENT)
+}
+
+fn render_workspace_rgba<R>(
+    state: &NeoDeskComp,
+    renderer: &mut R,
+    workspace: &str,
+    monitor: Option<&str>,
+) -> Result<(u32, u32, Vec<u8>, bool), String>
+where
+    R: Renderer + ImportAll + Offscreen<GlesTexture> + ExportMem,
+    <R as RendererSuper>::TextureId: Texture + Clone + 'static,
+{
+    let output = monitor
+        .and_then(|name| state.outputs.iter().find(|o| o.name() == name).cloned())
+        .or_else(|| {
+            state.windows.iter().find(|w| w.workspace == workspace && !w.minimised).and_then(|w| {
+                state.space.outputs_for_element(&w.window).into_iter().next().or_else(|| {
+                    w.last_frame.and_then(|rect| {
+                        let center = Point::from((
+                            f64::from(rect.loc.x) + f64::from(rect.size.w) * 0.5,
+                            f64::from(rect.loc.y) + f64::from(rect.size.h) * 0.5,
+                        ));
+                        state.output_at(center)
+                    })
+                })
+            })
+        })
+        .or_else(|| state.outputs.first().cloned())
+        .ok_or_else(|| "no output available for workspace capture".to_owned())?;
+    let mode = output.current_mode().ok_or_else(|| "output has no active mode".to_owned())?;
+    let scale = output.current_scale().fractional_scale();
+    let out_loc = state.space.output_geometry(&output).map_or_else(Point::default, |g| g.loc);
+
+    let mut ws_windows: Vec<_> = state.windows.iter().filter(|w| w.workspace == workspace && !w.minimised).collect();
+    // Front-to-back order matching Smithay's `render_output`.
+    ws_windows.sort_by_key(|a| std::cmp::Reverse(a.focus_rank));
+
+    let mut elements: Vec<WaylandSurfaceRenderElement<R>> = Vec::new();
+    for managed in ws_windows {
+        let win_geo = managed.window.geometry();
+        let frame_loc = state
+            .space
+            .element_location(&managed.window)
+            .map(|loc| loc + win_geo.loc)
+            .or_else(|| managed.last_frame.map(|r| r.loc))
+            .unwrap_or(out_loc);
+        let elem_loc = frame_loc - out_loc - win_geo.loc;
+        let phys_loc: Point<i32, Physical> = elem_loc.to_f64().to_physical(scale).to_i32_round();
+        elements.extend(AsRenderElements::<R>::render_elements::<WaylandSurfaceRenderElement<R>>(
+            &managed.window,
+            renderer,
+            phys_loc,
+            Scale::from(scale),
+            1.0,
+        ));
+    }
+    let clear = Color32F::from(state.effects.backdrop_rgba);
+    readback_elements_rgba(renderer, mode.size, scale, &elements, clear)
+}
+
+fn readback_elements_rgba<R, E>(
+    renderer: &mut R,
+    phys_size: Size<i32, Physical>,
+    scale: f64,
+    elements: &[E],
+    clear: Color32F,
+) -> Result<(u32, u32, Vec<u8>, bool), String>
+where
+    R: Renderer + Offscreen<GlesTexture> + ExportMem,
+    E: RenderElement<R>,
+{
+    let size: Size<i32, BufferCoord> = (phys_size.w, phys_size.h).into();
+    let mut target: GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, size).map_err(|err| format!("offscreen buffer failed: {err}"))?;
+    let mut framebuffer = renderer.bind(&mut target).map_err(|err| format!("offscreen bind failed: {err}"))?;
+    let mut tracker = OutputDamageTracker::new(phys_size, scale, Transform::Normal);
+    tracker
+        .render_output(renderer, &mut framebuffer, 0, elements, clear)
+        .map_err(|err| format!("offscreen render failed: {err}"))?;
+    let mapping = renderer
+        .copy_framebuffer(&framebuffer, Rectangle::from_size(size), Fourcc::Abgr8888)
+        .map_err(|err| format!("framebuffer readback failed: {err}"))?;
+    let flipped = mapping.flipped();
+    let bytes = renderer.map_texture(&mapping).map_err(|err| format!("texture map failed: {err}"))?.to_vec();
+    let width = u32::try_from(phys_size.w).map_err(|_| "negative width".to_owned())?;
+    let height = u32::try_from(phys_size.h).map_err(|_| "negative height".to_owned())?;
+    Ok((width, height, bytes, flipped))
+}
+
+fn write_png_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(format!(".tmp.{}", std::process::id()));
+    let tmp = path.with_file_name(tmp_name);
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)
+}
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if (crc & 1) != 0 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    const MOD: u32 = 65_521;
+    let mut a = 1_u32;
+    let mut b = 0_u32;
+    for &byte in data {
+        a = (a + u32::from(byte)) % MOD;
+        b = (b + a) % MOD;
+    }
+    (b << 16) | a
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, chunk_type: [u8; 4], payload: &[u8]) {
+    let len = u32::try_from(payload.len()).unwrap_or(0);
+    out.extend_from_slice(&len.to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(&chunk_type);
+    out.extend_from_slice(payload);
+    let crc = crc32_ieee(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// Encode tightly packed top-down `width * height * 4` RGBA bytes as a standard RFC 2083 PNG using
+/// zero-dependency zlib stored DEFLATE blocks.
+pub(crate) fn encode_rgba_png(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let row_bytes = usize::try_from(width).unwrap_or(0) * 4;
+    let rows = usize::try_from(height).unwrap_or(0);
+    let mut raw = Vec::with_capacity((row_bytes + 1).saturating_mul(rows));
+    for r in 0..rows {
+        raw.push(0); // filter type 0 (None)
+        let start = r * row_bytes;
+        let end = (start + row_bytes).min(rgba.len());
+        if start < end {
+            raw.extend_from_slice(&rgba[start..end]);
+        }
+    }
+
+    // Zlib stream: CMF=0x78, FLG=0x01 + uncompressed DEFLATE stored blocks (<= 65,535 bytes each) + Adler-32.
+    let mut zlib = Vec::with_capacity(raw.len() + (raw.len() / 65_535 + 1) * 5 + 6);
+    zlib.push(0x78);
+    zlib.push(0x01);
+    let mut offset = 0_usize;
+    loop {
+        let remaining = raw.len().saturating_sub(offset);
+        let chunk_len = remaining.min(65_535);
+        let is_final = offset + chunk_len >= raw.len();
+        zlib.push(u8::from(is_final));
+        let len16 = u16::try_from(chunk_len).unwrap_or(0);
+        zlib.extend_from_slice(&len16.to_le_bytes());
+        zlib.extend_from_slice(&(!len16).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
+        offset += chunk_len;
+        if is_final {
+            break;
+        }
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut ihdr = [0_u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // 8-bit depth
+    ihdr[9] = 6; // RGBA color type
+    push_png_chunk(&mut png, *b"IHDR", &ihdr);
+    push_png_chunk(&mut png, *b"IDAT", &zlib);
+    push_png_chunk(&mut png, *b"IEND", &[]);
+    png
 }

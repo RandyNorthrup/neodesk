@@ -27,6 +27,8 @@ pub const SOCKET_NAME: &str = "neodesk-comp.sock";
 pub const EVENTS_SOCKET_NAME: &str = "neodesk-comp-events.sock";
 /// Read/write timeout for one IPC round-trip.
 pub const IPC_TIMEOUT: Duration = Duration::from_secs(3);
+/// Read timeout for offscreen PNG capture requests (hi-DPI software/GPU readback + PNG encode).
+pub const CAPTURE_IPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Wire representation of a [`Mode`] exchanged with `neodesk-comp`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -214,6 +216,10 @@ impl From<Window> for WireWindow {
     }
 }
 
+const fn default_left_button() -> u32 {
+    0x110 // BTN_LEFT
+}
+
 /// Typed control requests accepted by `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -301,6 +307,56 @@ pub enum Request {
         /// Desired configuration for one output connector.
         config: MonitorConfig,
     },
+    /// Render one window (on any active or background workspace) offscreen directly to a PNG file without
+    /// switching workspaces or moving the window.
+    CaptureWindow {
+        /// Window handle (`address` or `stable_id`).
+        address: String,
+        /// Destination PNG path.
+        path: String,
+    },
+    /// Render all mapped windows of any workspace (active or background) offscreen directly to a PNG file
+    /// without switching workspaces or moving windows.
+    CaptureWorkspace {
+        /// Target workspace name (`"1"`..`"9"` or named).
+        workspace: String,
+        /// Optional monitor connector name to size/scale the capture against.
+        #[serde(default)]
+        monitor: Option<String>,
+        /// Destination PNG path.
+        path: String,
+    },
+    /// Send a pointer click directly to a window on any workspace at window-local logical coordinates `(x, y)`
+    /// without moving the visible cursor or switching workspaces.
+    WindowClick {
+        /// Window handle (`address` or `stable_id`).
+        address: String,
+        /// Window-local logical X coordinate.
+        x: f64,
+        /// Window-local logical Y coordinate.
+        y: f64,
+        /// Linux input button code (`0x110` left, `0x111` right, `0x112` middle).
+        #[serde(default = "default_left_button")]
+        button: u32,
+    },
+    /// Send a keyboard key press+release directly to a window on any workspace without switching workspaces
+    /// or moving the window.
+    WindowKey {
+        /// Window handle (`address` or `stable_id`).
+        address: String,
+        /// Linux evdev keycode (e.g. `28` = Enter, `1` = Escape, `15` = Tab).
+        keycode: u32,
+        /// Optional modifier names (`"ctrl"`, `"shift"`, `"alt"`, `"super"`).
+        #[serde(default)]
+        modifiers: Vec<String>,
+    },
+    /// Type UTF-8 text directly into a window on any workspace without switching workspaces or moving the window.
+    WindowType {
+        /// Window handle (`address` or `stable_id`).
+        address: String,
+        /// Text to type.
+        text: String,
+    },
     /// Request clean compositor shutdown.
     ExitSession,
 }
@@ -357,6 +413,15 @@ pub enum Reply {
         enabled: bool,
         /// Whether at least one DRM output currently has hardware VRR enabled.
         vrr_active: bool,
+    },
+    /// Offscreen PNG capture completed.
+    Captured {
+        /// Destination PNG path written atomically.
+        path: String,
+        /// Physical image width in pixels.
+        width: u32,
+        /// Physical image height in pixels.
+        height: u32,
     },
     /// Request was refused or failed.
     Error {
@@ -513,6 +578,65 @@ impl NeoDeskComp {
         self.expect_ok(&Request::ReloadConfig)
     }
 
+    /// Capture any window (on any active or background workspace) offscreen directly to a PNG file.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked, the window is unknown, or capture fails.
+    pub fn capture_window(&self, address: &str, path: &Path) -> Result<(u32, u32), CompositorError> {
+        match self
+            .send(&Request::CaptureWindow { address: address.to_owned(), path: path.to_string_lossy().into_owned() })?
+        {
+            Reply::Captured { width, height, .. } => Ok((width, height)),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected capture_window reply: {other:?}"))),
+        }
+    }
+
+    /// Capture any workspace (active or background) offscreen directly to a PNG file without switching workspaces.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked or capture fails.
+    pub fn capture_workspace(
+        &self,
+        workspace: &str,
+        monitor: Option<&str>,
+        path: &Path,
+    ) -> Result<(u32, u32), CompositorError> {
+        match self.send(&Request::CaptureWorkspace {
+            workspace: workspace.to_owned(),
+            monitor: monitor.map(str::to_owned),
+            path: path.to_string_lossy().into_owned(),
+        })? {
+            Reply::Captured { width, height, .. } => Ok((width, height)),
+            Reply::Error { message } => Err(CompositorError(message)),
+            other => Err(CompositorError(format!("unexpected capture_workspace reply: {other:?}"))),
+        }
+    }
+
+    /// Send a pointer click directly to a window on any workspace without moving the cursor or switching workspaces.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked or the window is unknown.
+    pub fn window_click(&self, address: &str, x: f64, y: f64, button: u32) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::WindowClick { address: address.to_owned(), x, y, button })
+    }
+
+    /// Send a key press+release directly to a window on any workspace without switching workspaces.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked or the window is unknown.
+    pub fn window_key(&self, address: &str, keycode: u32, modifiers: &[String]) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::WindowKey { address: address.to_owned(), keycode, modifiers: modifiers.to_vec() })
+    }
+
+    /// Type text directly into a window on any workspace without switching workspaces.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked or the window is unknown.
+    pub fn window_type(&self, address: &str, text: &str) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::WindowType { address: address.to_owned(), text: text.to_owned() })
+    }
+
     /// Send one typed [`Request`] and decode the [`Reply`].
     ///
     /// # Errors
@@ -521,7 +645,11 @@ impl NeoDeskComp {
         let mut stream = UnixStream::connect(&self.socket).map_err(|err| {
             CompositorError(format!("cannot connect to neodesk-comp at {}: {err}", self.socket.display()))
         })?;
-        let _ = stream.set_read_timeout(Some(IPC_TIMEOUT));
+        let read_timeout = match request {
+            Request::CaptureWindow { .. } | Request::CaptureWorkspace { .. } => CAPTURE_IPC_TIMEOUT,
+            _ => IPC_TIMEOUT,
+        };
+        let _ = stream.set_read_timeout(Some(read_timeout));
         let _ = stream.set_write_timeout(Some(IPC_TIMEOUT));
         let mut line = serde_json::to_string(request)
             .map_err(|err| CompositorError(format!("could not encode neodesk-comp request: {err}")))?;

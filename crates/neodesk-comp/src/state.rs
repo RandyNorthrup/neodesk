@@ -17,10 +17,13 @@ use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
+use smithay::backend::input::{ButtonState, KeyState};
 use smithay::desktop::{
-    PopupKind, PopupManager, Space, Window, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
+    PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
+    layer_map_for_output,
 };
-use smithay::input::pointer::CursorImageStatus;
+use smithay::input::keyboard::{FilterResult, Keycode};
+use smithay::input::pointer::{ButtonEvent, CursorImageStatus, MotionEvent};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -656,6 +659,8 @@ pub struct NeoDeskComp {
     pub alpha_modifier_state: AlphaModifierState,
     /// Screencopy, output management, DPMS output power, Night Light gamma, and tearing control state.
     pub protocols: ProtocolState,
+    /// Queued IPC offscreen PNG captures (`CaptureWindow` / `CaptureWorkspace`) awaiting next render pass.
+    pub(crate) pending_file_captures: Vec<crate::capture_render::PendingFileCapture>,
     /// Theme-matched frosted-glass tint & zero-idle-CPU cubic ease-out animation controller.
     pub effects: EffectsState,
     /// `wp-cursor-shape-v1` `HiDPI` cursor shape state.
@@ -848,6 +853,7 @@ impl NeoDeskComp {
             content_type_state: ContentTypeState::new::<Self>(&display_handle),
             alpha_modifier_state: AlphaModifierState::new::<Self>(&display_handle),
             protocols: ProtocolState::register(&display_handle),
+            pending_file_captures: Vec::new(),
             effects: EffectsState::load_or_default(),
             cursor_shape_state: CursorShapeManagerState::new::<Self>(&display_handle),
             xdg_activation_state: XdgActivationState::new::<Self>(&display_handle),
@@ -2183,12 +2189,321 @@ impl NeoDeskComp {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
             },
+            Request::CaptureWindow { .. } | Request::CaptureWorkspace { .. } => {
+                Reply::Error { message: "offscreen PNG capture requires the async IPC socket".to_owned() }
+            }
+            Request::WindowClick { address, x, y, button } => match self.send_window_click(&address, x, y, button) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
+            Request::WindowKey { address, keycode, modifiers } => {
+                match self.send_window_key(&address, keycode, &modifiers) {
+                    Ok(()) => Reply::Ok,
+                    Err(message) => Reply::Error { message },
+                }
+            }
+            Request::WindowType { address, text } => match self.send_window_type(&address, &text) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
             Request::ExitSession => {
                 self.should_quit = true;
                 self.loop_signal.stop();
                 Reply::Ok
             }
         }
+    }
+
+    /// Validate and enqueue an offscreen PNG capture (`CaptureWindow` or `CaptureWorkspace`) without switching
+    /// workspaces or moving any window. Sends an immediate error reply on failure, or queues `stream` onto
+    /// `self.pending_file_captures` for async reply after the renderer writes the PNG atomically.
+    pub(crate) fn queue_file_capture(&mut self, request: Request, mut stream: UnixStream) {
+        self.prune_closed_windows();
+        if self.is_locked() {
+            crate::capture_render::send_ipc_reply(
+                &mut stream,
+                &Reply::Error { message: "session is locked".to_owned() },
+            );
+            return;
+        }
+        let (target, path_str) = match request {
+            Request::CaptureWindow { address, path } => {
+                let Some(managed) = self.find_window_by_handle(&address) else {
+                    crate::capture_render::send_ipc_reply(
+                        &mut stream,
+                        &Reply::Error { message: format!("unknown window '{address}'") },
+                    );
+                    return;
+                };
+                (crate::capture_render::FileCaptureTarget::Window { stable_id: managed.stable_id.clone() }, path)
+            }
+            Request::CaptureWorkspace { workspace, monitor, path } => {
+                if workspace.trim().is_empty() {
+                    crate::capture_render::send_ipc_reply(
+                        &mut stream,
+                        &Reply::Error { message: "workspace name cannot be empty".to_owned() },
+                    );
+                    return;
+                }
+                if let Some(ref mon) = monitor
+                    && !self.outputs.iter().any(|o| o.name() == *mon)
+                {
+                    crate::capture_render::send_ipc_reply(
+                        &mut stream,
+                        &Reply::Error { message: format!("unknown monitor '{mon}'") },
+                    );
+                    return;
+                }
+                (crate::capture_render::FileCaptureTarget::Workspace { workspace, monitor }, path)
+            }
+            _ => {
+                crate::capture_render::send_ipc_reply(
+                    &mut stream,
+                    &Reply::Error { message: "not a capture request".to_owned() },
+                );
+                return;
+            }
+        };
+        if path_str.trim().is_empty() || path_str.contains('\0') {
+            crate::capture_render::send_ipc_reply(
+                &mut stream,
+                &Reply::Error { message: "invalid capture output path".to_owned() },
+            );
+            return;
+        }
+        self.pending_file_captures.push(crate::capture_render::PendingFileCapture {
+            target,
+            path: PathBuf::from(path_str),
+            stream,
+        });
+        self.needs_redraw = true;
+    }
+
+    fn find_window_by_handle(&self, handle: &str) -> Option<&ManagedWindow> {
+        self.windows.iter().find(|w| w.address == handle || w.stable_id == handle)
+    }
+
+    fn synthetic_time_msec(&self) -> u32 {
+        u32::try_from(self.start_time.elapsed().as_millis() & 0xffff_ffff).unwrap_or(0)
+    }
+
+    fn send_frame_to_window(&self, window: &Window) {
+        let Some(output) = self.outputs.first() else {
+            return;
+        };
+        let time = self.start_time.elapsed();
+        window.send_frame(output, time, Some(Duration::ZERO), |_, _| Some(output.clone()));
+    }
+
+    /// Gently tick pending `wl_surface.frame` callbacks for off-workspace (non-minimised) windows
+    /// on `output` so background GTK 4 / Wine / Electron apps finish committing after off-workspace
+    /// input or while running on an inactive workspace (no-op for idle clients with no pending callback).
+    pub fn send_background_frames(&self, output: &Output, time: Duration) {
+        let bg_throttle = Some(Duration::from_millis(120));
+        for managed in &self.windows {
+            if managed.minimised || self.space.elements().any(|w| *w == managed.window) {
+                continue;
+            }
+            managed.window.send_frame(output, time, bg_throttle, |_, _| Some(output.clone()));
+        }
+    }
+
+    /// Deliver a pointer click directly to a window on ANY workspace (active or background) at window-local
+    /// logical coordinates `(x, y)` without moving the visible cursor, raising windows, or switching workspaces.
+    ///
+    /// # Errors
+    /// Returns an error if the session is locked, the window is unknown, or no pointer/surface is available.
+    pub fn send_window_click(&mut self, handle: &str, x: f64, y: f64, button: u32) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("session is locked".to_owned());
+        }
+        let window =
+            self.find_window_by_handle(handle).ok_or_else(|| format!("unknown window '{handle}'"))?.window.clone();
+        let geo_loc = window.geometry().loc;
+        let query_pt: Point<f64, Logical> = (x + f64::from(geo_loc.x), y + f64::from(geo_loc.y)).into();
+        let target_under = window
+            .surface_under(query_pt, WindowSurfaceType::ALL)
+            .map(|(s, loc)| (s, loc.to_f64()))
+            .or_else(|| window.wl_surface().map(|s| (s.into_owned(), (0.0, 0.0).into())))
+            .ok_or_else(|| format!("window '{handle}' has no Wayland surface"))?;
+        let Some(pointer) = self.seat.get_pointer() else {
+            return Err("compositor seat has no pointer".to_owned());
+        };
+        let saved_pos = self.pointer_location;
+        let saved_under = crate::backend::surface_under(self, saved_pos);
+        let time = self.synthetic_time_msec();
+        let s1 = SERIAL_COUNTER.next_serial();
+        let s2 = SERIAL_COUNTER.next_serial();
+        let s3 = SERIAL_COUNTER.next_serial();
+        let s4 = SERIAL_COUNTER.next_serial();
+        pointer.motion(self, Some(target_under), &MotionEvent { location: query_pt, serial: s1, time });
+        pointer.frame(self);
+        pointer.button(self, &ButtonEvent { button, state: ButtonState::Pressed, serial: s2, time });
+        pointer.frame(self);
+        pointer.button(self, &ButtonEvent { button, state: ButtonState::Released, serial: s3, time });
+        pointer.frame(self);
+        // Restore pointer focus to whatever surface the user's real cursor is actually over.
+        pointer.motion(self, saved_under, &MotionEvent { location: saved_pos, serial: s4, time });
+        pointer.frame(self);
+        self.send_frame_to_window(&window);
+        self.needs_redraw = true;
+        Ok(())
+    }
+
+    fn focus_target_for_window(window: &Window) -> Option<crate::handlers::KeyboardFocusTarget> {
+        if let Some(x11) = window.x11_surface() {
+            Some(crate::handlers::KeyboardFocusTarget::X11(x11.clone()))
+        } else {
+            window.wl_surface().map(|s| crate::handlers::KeyboardFocusTarget::Wayland(s.into_owned()))
+        }
+    }
+
+    fn modifier_evdev_code(name: &str) -> Option<u32> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "shift" | "lshift" => Some(42),
+            "rshift" => Some(54),
+            "ctrl" | "control" | "lctrl" => Some(29),
+            "rctrl" => Some(97),
+            "alt" | "lalt" => Some(56),
+            "ralt" => Some(100),
+            "super" | "meta" | "logo" | "lsuper" => Some(125),
+            _ => None,
+        }
+    }
+
+    /// Deliver one evdev key press+release (with optional modifiers) directly to a window on ANY workspace
+    /// without switching workspaces or moving windows, restoring previous keyboard focus immediately after.
+    ///
+    /// # Errors
+    /// Returns an error if the session is locked, the window is unknown, or no keyboard/target is available.
+    pub fn send_window_key(&mut self, handle: &str, keycode: u32, modifiers: &[String]) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("session is locked".to_owned());
+        }
+        let window =
+            self.find_window_by_handle(handle).ok_or_else(|| format!("unknown window '{handle}'"))?.window.clone();
+        let target_focus = Self::focus_target_for_window(&window)
+            .ok_or_else(|| format!("window '{handle}' has no keyboard target"))?;
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return Err("compositor seat has no keyboard".to_owned());
+        };
+        let mod_codes: Vec<u32> = modifiers.iter().filter_map(|m| Self::modifier_evdev_code(m)).collect();
+        let saved_focus = keyboard.current_focus();
+        let mut time = self.synthetic_time_msec();
+        keyboard.set_focus(self, Some(target_focus), SERIAL_COUNTER.next_serial());
+        for &mc in &mod_codes {
+            keyboard.input::<(), _>(
+                self,
+                Keycode::new(mc + 8),
+                KeyState::Pressed,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+            time = time.wrapping_add(1);
+        }
+        keyboard.input::<(), _>(
+            self,
+            Keycode::new(keycode + 8),
+            KeyState::Pressed,
+            SERIAL_COUNTER.next_serial(),
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+        time = time.wrapping_add(1);
+        keyboard.input::<(), _>(
+            self,
+            Keycode::new(keycode + 8),
+            KeyState::Released,
+            SERIAL_COUNTER.next_serial(),
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+        time = time.wrapping_add(1);
+        for &mc in mod_codes.iter().rev() {
+            keyboard.input::<(), _>(
+                self,
+                Keycode::new(mc + 8),
+                KeyState::Released,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+            time = time.wrapping_add(1);
+        }
+        keyboard.set_focus(self, saved_focus, SERIAL_COUNTER.next_serial());
+        self.send_frame_to_window(&window);
+        self.needs_redraw = true;
+        Ok(())
+    }
+
+    /// Type ASCII printable text, newlines, and tabs directly into a window on ANY workspace without
+    /// switching workspaces or disturbing the active window.
+    ///
+    /// # Errors
+    /// Returns an error if the session is locked, the window is unknown, or no keyboard/target is available.
+    pub fn send_window_type(&mut self, handle: &str, text: &str) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("session is locked".to_owned());
+        }
+        let window =
+            self.find_window_by_handle(handle).ok_or_else(|| format!("unknown window '{handle}'"))?.window.clone();
+        let target_focus = Self::focus_target_for_window(&window)
+            .ok_or_else(|| format!("window '{handle}' has no keyboard target"))?;
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return Err("compositor seat has no keyboard".to_owned());
+        };
+        let saved_focus = keyboard.current_focus();
+        let mut time = self.synthetic_time_msec();
+        keyboard.set_focus(self, Some(target_focus), SERIAL_COUNTER.next_serial());
+        for ch in text.chars() {
+            if let Some((evdev_code, shift)) = ascii_char_to_evdev(ch) {
+                if shift {
+                    keyboard.input::<(), _>(
+                        self,
+                        Keycode::new(42 + 8),
+                        KeyState::Pressed,
+                        SERIAL_COUNTER.next_serial(),
+                        time,
+                        |_, _, _| FilterResult::Forward,
+                    );
+                    time = time.wrapping_add(1);
+                }
+                keyboard.input::<(), _>(
+                    self,
+                    Keycode::new(evdev_code + 8),
+                    KeyState::Pressed,
+                    SERIAL_COUNTER.next_serial(),
+                    time,
+                    |_, _, _| FilterResult::Forward,
+                );
+                time = time.wrapping_add(1);
+                keyboard.input::<(), _>(
+                    self,
+                    Keycode::new(evdev_code + 8),
+                    KeyState::Released,
+                    SERIAL_COUNTER.next_serial(),
+                    time,
+                    |_, _, _| FilterResult::Forward,
+                );
+                time = time.wrapping_add(1);
+                if shift {
+                    keyboard.input::<(), _>(
+                        self,
+                        Keycode::new(42 + 8),
+                        KeyState::Released,
+                        SERIAL_COUNTER.next_serial(),
+                        time,
+                        |_, _, _| FilterResult::Forward,
+                    );
+                    time = time.wrapping_add(1);
+                }
+            }
+        }
+        keyboard.set_focus(self, saved_focus, SERIAL_COUNTER.next_serial());
+        self.send_frame_to_window(&window);
+        self.needs_redraw = true;
+        Ok(())
     }
 
     /// Live-reload `[compositor]` settings, input/touchpad preferences, visual effects, and `shortcuts.toml`
@@ -2834,7 +3149,7 @@ impl NeoDeskComp {
                 }
             }
             let render_loc = win_loc - geo.loc;
-            if window.surface_under(pos - render_loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL).is_some() {
+            if window.surface_under(pos - render_loc.to_f64(), WindowSurfaceType::ALL).is_some() {
                 return Some((window.clone(), render_loc));
             }
         }
@@ -3748,4 +4063,108 @@ impl NeoDeskComp {
         self.next_focus_rank = self.next_focus_rank.saturating_add(1);
         rank
     }
+}
+
+/// Map US-QWERTY ASCII characters, newlines, and tabs to `(linux_evdev_keycode, needs_shift)`.
+const fn ascii_char_to_evdev(ch: char) -> Option<(u32, bool)> {
+    Some(match ch {
+        '\n' | '\r' => (28, false),
+        '\t' => (15, false),
+        ' ' => (57, false),
+        '1' => (2, false),
+        '!' => (2, true),
+        '2' => (3, false),
+        '@' => (3, true),
+        '3' => (4, false),
+        '#' => (4, true),
+        '4' => (5, false),
+        '$' => (5, true),
+        '5' => (6, false),
+        '%' => (6, true),
+        '6' => (7, false),
+        '^' => (7, true),
+        '7' => (8, false),
+        '&' => (8, true),
+        '8' => (9, false),
+        '*' => (9, true),
+        '9' => (10, false),
+        '(' => (10, true),
+        '0' => (11, false),
+        ')' => (11, true),
+        '-' => (12, false),
+        '_' => (12, true),
+        '=' => (13, false),
+        '+' => (13, true),
+        'q' => (16, false),
+        'Q' => (16, true),
+        'w' => (17, false),
+        'W' => (17, true),
+        'e' => (18, false),
+        'E' => (18, true),
+        'r' => (19, false),
+        'R' => (19, true),
+        't' => (20, false),
+        'T' => (20, true),
+        'y' => (21, false),
+        'Y' => (21, true),
+        'u' => (22, false),
+        'U' => (22, true),
+        'i' => (23, false),
+        'I' => (23, true),
+        'o' => (24, false),
+        'O' => (24, true),
+        'p' => (25, false),
+        'P' => (25, true),
+        '[' => (26, false),
+        '{' => (26, true),
+        ']' => (27, false),
+        '}' => (27, true),
+        'a' => (30, false),
+        'A' => (30, true),
+        's' => (31, false),
+        'S' => (31, true),
+        'd' => (32, false),
+        'D' => (32, true),
+        'f' => (33, false),
+        'F' => (33, true),
+        'g' => (34, false),
+        'G' => (34, true),
+        'h' => (35, false),
+        'H' => (35, true),
+        'j' => (36, false),
+        'J' => (36, true),
+        'k' => (37, false),
+        'K' => (37, true),
+        'l' => (38, false),
+        'L' => (38, true),
+        ';' => (39, false),
+        ':' => (39, true),
+        '\'' => (40, false),
+        '"' => (40, true),
+        '`' => (41, false),
+        '~' => (41, true),
+        '\\' => (43, false),
+        '|' => (43, true),
+        'z' => (44, false),
+        'Z' => (44, true),
+        'x' => (45, false),
+        'X' => (45, true),
+        'c' => (46, false),
+        'C' => (46, true),
+        'v' => (47, false),
+        'V' => (47, true),
+        'b' => (48, false),
+        'B' => (48, true),
+        'n' => (49, false),
+        'N' => (49, true),
+        'm' => (50, false),
+        'M' => (50, true),
+        ',' => (51, false),
+        '<' => (51, true),
+        '.' => (52, false),
+        '>' => (52, true),
+        '/' => (53, false),
+        '?' => (53, true),
+        _ => return None,
+    })
 }

@@ -25,7 +25,8 @@ use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface, with_states,
+    CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState, get_children, get_parent,
+    is_sync_subsurface, with_states,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
@@ -85,6 +86,34 @@ impl ShmHandler for NeoDeskComp {
     }
 }
 
+/// Apply pending `wl_subsurface.set_position` locations for all direct desync children of
+/// `parent` (and recursively through any sync children whose state committed with `parent`).
+///
+/// Per the Wayland `wl_subsurface.set_position` specification, scheduled coordinates take effect
+/// when the parent surface's state is applied — regardless of whether the child is sync or
+/// desync. Smithay 0.7 only commits child `CachedState` for sync children during parent commit,
+/// leaving desync subsurfaces (Vulkan/DXVK/video overlays) frozen at stale positions until the
+/// child itself commits a new frame.
+fn apply_pending_desync_subsurface_positions(parent: &WlSurface) -> bool {
+    let mut moved = false;
+    for child in get_children(parent) {
+        if is_sync_subsurface(&child) {
+            moved |= apply_pending_desync_subsurface_positions(&child);
+        } else {
+            with_states(&child, |states| {
+                let mut guard = states.cached_state.get::<SubsurfaceCachedState>();
+                let pending_loc = guard.pending().location;
+                let current = guard.current();
+                if current.location != pending_loc {
+                    current.location = pending_loc;
+                    moved = true;
+                }
+            });
+        }
+    }
+    moved
+}
+
 impl CompositorHandler for NeoDeskComp {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
@@ -106,6 +135,9 @@ impl CompositorHandler for NeoDeskComp {
         crate::blur::commit(surface);
         if is_sync_subsurface(surface) {
             return;
+        }
+        if apply_pending_desync_subsurface_positions(surface) {
+            self.needs_redraw = true;
         }
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {

@@ -4046,3 +4046,117 @@ fn tiled_window_maximize_request_stays_in_gapped_tile_without_maximized_state() 
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn off_workspace_capture_and_input_do_not_switch_or_move_windows() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-offws-capture";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+
+    // Window 1: Active workspace 1
+    let surf1 = comp.create_surface(&qh, ());
+    let xdg1 = wm.get_xdg_surface(&surf1, &qh, ());
+    let top1 = xdg1.get_toplevel(&qh, ());
+    top1.set_title("ActiveWork".to_owned());
+    top1.set_app_id("org.neodesk.ActiveWork".to_owned());
+    surf1.commit();
+    queue.roundtrip(&mut st)?;
+    let (w1, h1) = st.last_configure_size;
+    let f1 = tempfile::NamedTempFile::new()?;
+    let len1 = usize::try_from(w1)? * usize::try_from(h1)? * 4;
+    std::io::Write::write_all(&mut f1.as_file(), &vec![0x20_u8; len1])?;
+    let pool1 = shm.create_pool(std::os::fd::AsFd::as_fd(f1.as_file()), i32::try_from(len1)?, &qh, ());
+    let buf1 = pool1.create_buffer(0, w1, h1, w1 * 4, wl_shm::Format::Argb8888, &qh, ());
+    surf1.attach(Some(&buf1), 0, 0);
+    surf1.commit();
+    queue.roundtrip(&mut st)?;
+
+    // Window 2: Background workspace 3 filled with bright teal (BGRA little-endian: 0x99, 0xcc, 0x22, 0xff)
+    let surf2 = comp.create_surface(&qh, ());
+    let xdg2 = wm.get_xdg_surface(&surf2, &qh, ());
+    let top2 = xdg2.get_toplevel(&qh, ());
+    top2.set_title("BackgroundApp".to_owned());
+    top2.set_app_id("org.neodesk.BackgroundApp".to_owned());
+    surf2.commit();
+    queue.roundtrip(&mut st)?;
+    let (w2, h2) = st.last_configure_size;
+    let f2 = tempfile::NamedTempFile::new()?;
+    let px_count = usize::try_from(w2)? * usize::try_from(h2)?;
+    let mut bg_pixels = Vec::with_capacity(px_count * 4);
+    for _ in 0..px_count {
+        bg_pixels.extend_from_slice(&[0x99_u8, 0xcc, 0x22, 0xff]);
+    }
+    std::io::Write::write_all(&mut f2.as_file(), &bg_pixels)?;
+    let pool2 = shm.create_pool(std::os::fd::AsFd::as_fd(f2.as_file()), i32::try_from(bg_pixels.len())?, &qh, ());
+    let buf2 = pool2.create_buffer(0, w2, h2, w2 * 4, wl_shm::Format::Argb8888, &qh, ());
+    surf2.attach(Some(&buf2), 0, 0);
+    surf2.commit();
+    queue.roundtrip(&mut st)?;
+
+    // Move BackgroundApp silently onto workspace "3" while owner stays on workspace "1".
+    let wins = client.windows()?;
+    let bg_win = wins.iter().find(|w| w.title == "BackgroundApp").ok_or("missing BackgroundApp")?.clone();
+    client.move_window_to_workspace(&bg_win, "3")?;
+    queue.roundtrip(&mut st)?;
+
+    assert_eq!(client.workspaces()?.1, "1");
+
+    // Capture the inactive background window AND inactive workspace "3" directly to PNGs.
+    let win_png = tmp.path().join("bg-window.png");
+    let ws_png = tmp.path().join("ws3.png");
+    let (cw, ch) = client.capture_window(&bg_win.address, &win_png)?;
+    assert!(cw > 0 && ch > 0, "expected positive captured window dimensions");
+    let win_bytes = std::fs::read(&win_png)?;
+    assert_eq!(&win_bytes[0..8], b"\x89PNG\r\n\x1a\n", "window capture must be a valid PNG");
+
+    let (ww, wh) = client.capture_workspace("3", None, &ws_png)?;
+    assert_eq!((ww, wh), (1280, 800));
+    let ws_bytes = std::fs::read(&ws_png)?;
+    assert_eq!(&ws_bytes[0..8], b"\x89PNG\r\n\x1a\n", "workspace capture must be a valid PNG");
+    // Uncompressed RGBA payload must contain the bright teal pixel [R=0x22, G=0xcc, B=0x99, A=0xff].
+    assert!(
+        ws_bytes.windows(4).any(|p| p == [0x22, 0xcc, 0x99, 0xff]),
+        "background workspace 3 PNG must render BackgroundApp pixels offscreen"
+    );
+
+    // Send click, key, and text directly to BackgroundApp on workspace 3.
+    client.window_click(&bg_win.address, 80.0, 80.0, 0x110)?;
+    client.window_key(&bg_win.address, 28, &[])?;
+    client.window_type(&bg_win.address, "hello")?;
+    queue.roundtrip(&mut st)?;
+
+    // Owner's active workspace & BackgroundApp's workspace MUST NOT have changed!
+    assert_eq!(client.workspaces()?.1, "1", "active workspace must remain 1");
+    let after = client.windows()?;
+    let bg_after = after.iter().find(|w| w.address == bg_win.address).ok_or("missing bg_after")?;
+    assert_eq!(bg_after.workspace, "3", "BackgroundApp must stay on workspace 3");
+    let active = client.active_window()?.ok_or("active window missing")?;
+    assert_eq!(active.title, "ActiveWork", "ActiveWork on workspace 1 must keep focus");
+
+    top2.destroy();
+    xdg2.destroy();
+    surf2.destroy();
+    top1.destroy();
+    xdg1.destroy();
+    surf1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

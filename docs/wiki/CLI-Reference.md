@@ -31,6 +31,12 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk clipboard [toggle\|open\|close\|type\|clear\|clear-all\|list\|copy TEXT...]` | Open/manage `0600` SQLite Clipboard History, or `type` clipboard as direct keystrokes (`Super+Ctrl+V`) |
 | `neodesk colour-picker` | Open Screen Colour Picker (HEX, RGB, HSL, swatch history) |
 | `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | Capture screenshots or control screen recordings |
+| `neodesk window list [--workspace N] [--json]` | List live compositor windows across all workspaces (including off-workspace background windows) with ID, workspace, title, app_id, geometry, and focus state |
+| `neodesk window capture TARGET OUT.png` | Off-screen render and capture any window (by hex/decimal ID, app_id, or title substring) to PNG without switching the active workspace or disturbing focus |
+| `neodesk window click TARGET X Y [--button left\|right\|middle] [--double]` | Deliver targeted Wayland pointer motion & click events in window-local logical coordinates to any window on any workspace without switching workspaces |
+| `neodesk window key TARGET KEY [--mod ctrl,shift,alt,super]` | Deliver targeted Wayland keyboard keystrokes to any window on any workspace without switching workspaces |
+| `neodesk window type TARGET TEXT` | Deliver targeted UTF-8 text input to any window on any workspace without switching workspaces |
+| `neodesk workspace capture N OUT.png` | Off-screen composite and capture an entire background or active workspace (`1..=9`) to PNG without switching the active workspace |
 | `neodesk osd ACTION` | Execute hardware action + show OSD card (`brightness-up`/`-down`, `kbd-up`/`-down`, `volume-up`/`-down`, `mute`, `media-play-pause`/`-next`/`-previous`, `show-*`) |
 | `neodesk notifications [state\|dnd-on\|dnd-off\|dnd-toggle\|dismiss-all\|clear\|restore]` | Inspect or control NeoDesk's native notification daemon |
 | `neodesk media [list\|eject TARGET]` | List mounted removable drives or safely unmount & power off `TARGET` |

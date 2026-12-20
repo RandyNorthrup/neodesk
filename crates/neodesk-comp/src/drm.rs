@@ -1528,6 +1528,7 @@ impl DrmRuntime {
     fn render_all(&mut self, state: &mut NeoDeskComp) {
         if !self.active {
             crate::capture_render::fail_pending_captures(state, "DRM session inactive");
+            crate::capture_render::fail_pending_file_captures(state, "DRM session inactive");
             crate::capture_render::fail_pending_screencopies(state, "DRM session inactive");
             return;
         }
@@ -1577,6 +1578,7 @@ impl DrmRuntime {
             self.devices.values().any(|g| g.crtcs.values().any(|a| !a.waiting_vblank && a.pending_redraw));
         if !any_crtc_dirty
             && state.protocols.pending_captures.is_empty()
+            && state.pending_file_captures.is_empty()
             && state.protocols.pending_screencopies.is_empty()
         {
             return;
@@ -1590,6 +1592,7 @@ impl DrmRuntime {
         state.game_mode.vrr_active = false;
 
         let mut captures_pending = !state.protocols.pending_captures.is_empty();
+        let mut file_captures_pending = !state.pending_file_captures.is_empty();
         let mut any_renderer = false;
         let mut resets: Vec<(u64, crtc::Handle)> = Vec::new();
         for (dev_id, gpu) in &mut self.devices {
@@ -1600,6 +1603,10 @@ impl DrmRuntime {
             if captures_pending {
                 crate::capture_render::fulfill_pending_captures(state, &mut renderer);
                 captures_pending = false;
+            }
+            if file_captures_pending {
+                crate::capture_render::fulfill_pending_file_captures(state, &mut renderer);
+                file_captures_pending = false;
             }
             if gpu.shaders.is_none() && !gpu.shaders_failed {
                 match Shaders::compile(renderer.as_mut()) {
@@ -1704,6 +1711,7 @@ impl DrmRuntime {
         }
         if !any_renderer {
             crate::capture_render::fail_pending_captures(state, "no DRM renderer available");
+            crate::capture_render::fail_pending_file_captures(state, "no DRM renderer available");
             crate::capture_render::fail_pending_screencopies(state, "no DRM renderer available");
         }
         fail_orphaned_screencopies(&self.devices, state);
@@ -1736,6 +1744,7 @@ impl DrmRuntime {
                 window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
             }
         }
+        state.send_background_frames(output, time);
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
             layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
@@ -2283,6 +2292,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             || state.needs_redraw
             || state.has_pending_tile_locations()
             || !state.protocols.pending_captures.is_empty()
+            || !state.pending_file_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()
         {
             Some(crate::FRAME_INTERVAL)
