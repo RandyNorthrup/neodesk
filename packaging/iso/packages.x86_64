@@ -140,6 +140,8 @@ intel-compute-runtime
 nvidia-open-dkms
 nvidia-utils
 lib32-nvidia-utils
+opencl-nvidia
+lib32-opencl-nvidia
 libva-nvidia-driver
 lib32-gnutls
 lib32-libpulse

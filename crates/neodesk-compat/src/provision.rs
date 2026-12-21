@@ -724,7 +724,20 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
     let neutron_unix = system_wine_lib.join("neutron/x86_64-unix");
     let fingerprint = shims_and_fonts_fingerprint(shim_dir, &neutron_unix);
 
+    let has_nvidia = has_drm_vendor("0x10de") || Path::new("/dev/nvidiactl").exists();
+    let nvidia_bridges_ready = !has_nvidia
+        || !system_wine_lib.join("nvidia-libs/x86_64-unix/nvcuda.dll").is_file()
+        || (sys32.join("nvcuda.dll").is_file()
+            && sys32.join("nvencodeapi64.dll").is_file()
+            && sys32.join("nvapi64.dll").is_file());
+
+    // Promote genuine Microsoft `d3dcompiler_47.dll` (e.g. from Edge WebView2) over Wine's
+    // builtin stub so Direct3D HLSL compilers (Photoshop GPU compositing, Camera Raw, Lightroom)
+    // pass GPU compute self-tests cleanly.
+    promote_genuine_d3dcompiler_47(&wine_root, shim_dir);
+
     if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == fingerprint)
+        && nvidia_bridges_ready
         && (!shim_dir.join("neodesk_compat_shim.dll").is_file() || sys32.join("neodesk_compat_shim.dll").is_file())
         && (!Path::new("/usr/share/fonts/neodesk-selawik/selawk.ttf").is_file()
             || fonts_dst.join("selawk.ttf").is_file())
@@ -765,7 +778,16 @@ pub(crate) fn stage_universal_shims_and_fonts_with_roots(pfx: &Path, shim_dir: &
                     && let Some(name) = path.file_name()
                 {
                     let dst = fonts_dst.join(name);
-                    if needs_copy(&path, &dst) {
+                    // Never clobber genuine Microsoft Core Fonts (`arial.ttf`, `cour.ttf`,
+                    // `times.ttf`, etc.) with Wine's smaller placeholder TTF stubs from
+                    // `/usr/share/wine/fonts` — doing so breaks Adobe CoolType & Premiere Pro.
+                    let preserve_genuine_core_font = font_dir == Path::new("/usr/share/wine/fonts")
+                        && dst.is_file()
+                        && fs::metadata(&dst)
+                            .ok()
+                            .zip(fs::metadata(&path).ok())
+                            .is_some_and(|(d, s)| d.len() > s.len());
+                    if !preserve_genuine_core_font && needs_copy(&path, &dst) {
                         let _ = fs::copy(&path, &dst);
                     }
                 }
@@ -886,6 +908,76 @@ fn is_wine_builtin_dll(path: &Path) -> bool {
     bytes.windows(16).any(|w| w == b"Wine builtin DLL") || bytes.len() < 64
 }
 
+fn pe_machine_type(path: &Path) -> Option<u16> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < 0x40 || &bytes[0..2] != b"MZ" {
+        return None;
+    }
+    let pe_off = u32::from_le_bytes(bytes[0x3c..0x40].try_into().ok()?) as usize;
+    if bytes.len() < pe_off + 6 || &bytes[pe_off..pe_off + 4] != b"PE\0\0" {
+        return None;
+    }
+    Some(u16::from_le_bytes(bytes[pe_off + 4..pe_off + 6].try_into().ok()?))
+}
+
+fn is_genuine_d3dcompiler_47(path: &Path, expected_machine: u16) -> bool {
+    const MIN_GENUINE_BYTES: u64 = 1_500_000;
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() >= MIN_GENUINE_BYTES)
+        && !is_wine_builtin_dll(path)
+        && pe_machine_type(path) == Some(expected_machine)
+}
+
+fn find_genuine_d3dcompiler_47(wine_root: &Path, shim_dir: &Path, expected_machine: u16) -> Option<PathBuf> {
+    let direct_candidates = [
+        shim_dir.join(if expected_machine == 0x8664 { "d3dcompiler_47.dll" } else { "d3dcompiler_47_x86.dll" }),
+        wine_root.join("drive_c/Program Files/Microsoft/EdgeWebView/d3dcompiler_47.dll"),
+    ];
+    for cand in direct_candidates {
+        if is_genuine_d3dcompiler_47(&cand, expected_machine) {
+            return Some(cand);
+        }
+    }
+    // Check Microsoft Edge WebView2 version directories (`EdgeWebView/Application/<ver>/d3dcompiler_47.dll`).
+    for base in [
+        wine_root.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application"),
+        wine_root.join("drive_c/Program Files/Microsoft/EdgeWebView/Application"),
+    ] {
+        let Ok(entries) = fs::read_dir(&base) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path().join("d3dcompiler_47.dll");
+            if is_genuine_d3dcompiler_47(&p, expected_machine) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Automatically promote a genuine Microsoft `d3dcompiler_47.dll` into `system32` (x64) and
+/// `syswow64` (x86) whenever Wine's builtin stub is still present (`H174`).
+pub(crate) fn promote_genuine_d3dcompiler_47(wine_root: &Path, shim_dir: &Path) {
+    const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+    const IMAGE_FILE_MACHINE_I386: u16 = 0x014c;
+
+    for (subdir, machine) in
+        [("drive_c/windows/system32", IMAGE_FILE_MACHINE_AMD64), ("drive_c/windows/syswow64", IMAGE_FILE_MACHINE_I386)]
+    {
+        let dir = wine_root.join(subdir);
+        let dst = dir.join("d3dcompiler_47.dll");
+        if is_genuine_d3dcompiler_47(&dst, machine) {
+            continue;
+        }
+        if let Some(src) = find_genuine_d3dcompiler_47(wine_root, shim_dir, machine)
+            && fs::create_dir_all(&dir).is_ok()
+        {
+            let _ = fs::remove_file(&dst);
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+}
+
 fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bool {
     if !binary_in_path("cabextract") || fs::create_dir_all(dest_dir).is_err() {
         return false;
@@ -952,12 +1044,51 @@ const VCRUN2022_REGISTRY_PATCH: &str = "Windows Registry Editor Version 5.00\r\n
 \"Minor\"=dword:0000002a\r\n\
 \"Bld\"=dword:000086ca\r\n\
 \"Version\"=\"v14.42.34433.00\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]\r\n\
+\"Installed\"=dword:00000001\r\n\
+\"Major\"=dword:0000000e\r\n\
+\"Minor\"=dword:0000002a\r\n\
+\"Bld\"=dword:000086ca\r\n\
+\"Version\"=\"v14.42.34433.00\"\r\n\r\n\
 [HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86]\r\n\
 \"Installed\"=dword:00000001\r\n\
 \"Major\"=dword:0000000e\r\n\
 \"Minor\"=dword:0000002a\r\n\
 \"Bld\"=dword:000086ca\r\n\
 \"Version\"=\"v14.42.34433.00\"\r\n";
+
+/// Standard Windows `.NET Framework 2.0/3.0/3.5/4.8` registry markers in both 64-bit and
+/// `WOW6432Node` views so `InstallAware` / MSI prerequisites (e.g. Q-SYS Designer 9.10) recognize
+/// the installed CLR instead of hanging on `dism.exe /FeatureName:NetFx3`.
+const DOTNET_PREREQ_REGISTRY_PATCH: &str = "Windows Registry Editor Version 5.00\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v2.0.50727]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"SP\"=dword:00000002\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v3.0]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"SP\"=dword:00000002\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v3.5]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"SP\"=dword:00000001\r\n\
+\"Version\"=\"3.5.30729.4926\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"Release\"=dword:00080eb8\r\n\
+\"Version\"=\"4.8.03761\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\NET Framework Setup\\NDP\\v2.0.50727]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"SP\"=dword:00000002\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\NET Framework Setup\\NDP\\v3.0]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"SP\"=dword:00000002\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\NET Framework Setup\\NDP\\v3.5]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"SP\"=dword:00000001\r\n\
+\"Version\"=\"3.5.30729.4926\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full]\r\n\
+\"Install\"=dword:00000001\r\n\
+\"Release\"=dword:00080eb8\r\n\
+\"Version\"=\"4.8.03761\"\r\n";
 
 fn copy_all_dlls_in_dir(src_dir: &Path, dst_dir: &Path) -> usize {
     let Ok(entries) = fs::read_dir(src_dir) else {
@@ -1174,6 +1305,41 @@ fn verb_already_installed(pfx: &Path, verb: &str) -> bool {
         .is_ok_and(|s| s.lines().any(|line| line.trim().eq_ignore_ascii_case(verb)))
 }
 
+/// Restore NeoDesk's Windows 10/11 registry settings after `winetricks dotnet4*` switches the
+/// prefix to `win7`, and seed `.NET 2.0/3.0/3.5/4.8` prerequisite registry markers.
+fn restore_post_dotnet4_registry<S: std::hash::BuildHasher>(pfx: &Path, env: &HashMap<String, String, S>) {
+    if !binary_in_path("wine") {
+        return;
+    }
+    let headless = crate::headless_wine_env(env);
+    let reg = pfx.join("neodesk.reg");
+    if reg.is_file() {
+        let _ = Command::new("wine")
+            .args(["regedit", "/s"])
+            .arg(crate::unix_to_wine_path(&reg.to_string_lossy()))
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        crate::run_wineserver_wait(&headless);
+    }
+    let ndp_reg = pfx.join("dotnet-prereqs.reg");
+    if fs::write(&ndp_reg, DOTNET_PREREQ_REGISTRY_PATCH).is_ok() {
+        let _ = Command::new("wine")
+            .args(["regedit", "/s"])
+            .arg(crate::unix_to_wine_path(&ndp_reg.to_string_lossy()))
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        crate::run_wineserver_wait(&headless);
+    }
+}
+
 /// Apply all required runtime components (`RuntimePlan.runtime_verbs`) to `pfx`:
 /// - DirectX graphics (`dxvk`, `vkd3d`) are staged directly from cached official releases.
 /// - Modern `.NET Desktop Runtime` (`dotnetdesktop6..10`), `vcrun2022`, and `wineasio` are
@@ -1264,22 +1430,7 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
         }
     }
     if ran_dotnet4 {
-        // `winetricks dotnet4*` switches the prefix to `win7` during installation and never
-        // restores Windows 10/11; re-apply `neodesk.reg` so the configured OS version & DPI return.
-        let reg = pfx.join("neodesk.reg");
-        if reg.is_file() && binary_in_path("wine") {
-            let headless = crate::headless_wine_env(env);
-            let _ = Command::new("wine")
-                .args(["regedit", "/s"])
-                .arg(crate::unix_to_wine_path(&reg.to_string_lossy()))
-                .env_clear()
-                .envs(&headless)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            crate::run_wineserver_wait(&headless);
-        }
+        restore_post_dotnet4_registry(pfx, env);
     }
     if all_ok {
         let _ = fs::write(pfx.join(".verbs-applied"), remaining.join("\n"));

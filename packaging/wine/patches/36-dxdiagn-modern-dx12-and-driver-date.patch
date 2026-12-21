@@ -1,0 +1,63 @@
+--- a/dlls/dxdiagn/provider.c
++++ b/dlls/dxdiagn/provider.c
+@@ -613,23 +613,23 @@ static HRESULT build_systeminfo_tree(IDxDiagContainerImpl_Container *node)
+     WCHAR buffer[MAX_PATH], computer_name[MAX_COMPUTERNAME_LENGTH + 1], print_buf[200], localized_pagefile_fmt[200];
+     DWORD_PTR args[2];
+ 
+-    hr = add_ui4_property(node, L"dwDirectXVersionMajor", 9);
++    hr = add_ui4_property(node, L"dwDirectXVersionMajor", 12);
+     if (FAILED(hr))
+         return hr;
+ 
+     hr = add_ui4_property(node, L"dwDirectXVersionMinor", 0);
+     if (FAILED(hr))
+         return hr;
+ 
+-    hr = add_bstr_property(node, L"szDirectXVersionLetter", L"c");
++    hr = add_bstr_property(node, L"szDirectXVersionLetter", L"");
+     if (FAILED(hr))
+         return hr;
+ 
+-    hr = add_bstr_property(node, L"szDirectXVersionEnglish", L"4.09.0000.0904");
++    hr = add_bstr_property(node, L"szDirectXVersionEnglish", L"12.00.26100.0000");
+     if (FAILED(hr))
+         return hr;
+ 
+-    hr = add_bstr_property(node, L"szDirectXVersionLongEnglish", L"= \"DirectX 9.0c (4.09.0000.0904)");
++    hr = add_bstr_property(node, L"szDirectXVersionLongEnglish", L"DirectX 12");
+     if (FAILED(hr))
+         return hr;
+ 
+@@ -1048,11 +1048,11 @@ static HRESULT build_displaydevices_tree(IDxDiagContainerImpl_Container *node)
+         if (FAILED(hr))
+             goto cleanup;
+ 
+-        hr = add_bstr_property(display_adapter, L"szDriverDateEnglish", L"1/1/2016 10:00:00");
++        hr = add_bstr_property(display_adapter, L"szDriverDateEnglish", L"12/1/2026 00:00:00");
+         if (FAILED(hr))
+             goto cleanup;
+ 
+-        hr = add_bstr_property(display_adapter, L"szDriverDateLocalized", L"1/1/2016 10:00:00 AM");
++        hr = add_bstr_property(display_adapter, L"szDriverDateLocalized", L"12/1/2026 12:00:00 AM");
+         if (FAILED(hr))
+             goto cleanup;
+ 
+@@ -1100,15 +1100,15 @@ static HRESULT build_displaydevices_tree(IDxDiagContainerImpl_Container *node)
+         if (FAILED(hr))
+             goto cleanup;
+ 
+-        hr = add_ui4_property(display_adapter, L"dwDDIVersion", 11);
++        hr = add_ui4_property(display_adapter, L"dwDDIVersion", 12);
+         if (FAILED(hr))
+             goto cleanup;
+ 
+-        hr = add_bstr_property(display_adapter, L"szDDIVersionEnglish", L"11");
++        hr = add_bstr_property(display_adapter, L"szDDIVersionEnglish", L"12");
+         if (FAILED(hr))
+             goto cleanup;
+ 
+-        hr = add_bstr_property(display_adapter, L"szDDIVersionLocalized", L"11");
++        hr = add_bstr_property(display_adapter, L"szDDIVersionLocalized", L"12");
+         if (FAILED(hr))
+             goto cleanup;
+ 

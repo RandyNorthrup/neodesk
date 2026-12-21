@@ -301,12 +301,17 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         match_tokens: &["obs-studio", "obs studio", "obs64"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
-        windows_version: "native",
-        runtime_verbs: &[],
-        dll_overrides: &[],
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "dxvk", "corefonts"],
+        dll_overrides: &[
+            ("d3d11", "native,builtin"),
+            ("dxgi", "native,builtin"),
+            ("d3d10core", "native,builtin"),
+            ("d3d9", "native,builtin"),
+        ],
         umu_id: None,
         realtime_audio: false,
-        notes: "Native NeoDesk edition available in the App Store with PipeWire screen capture and hardware video encoding.",
+        notes: "Automatically configured with hardware-accelerated graphics; a native NeoDesk edition is also available in the App Store with PipeWire screen capture and hardware video encoding.",
         native_alternative: Some("OBS Studio (App Store native edition)"),
     },
     // ── Office, Business & Productivity ────────────────────────────────────────
@@ -611,6 +616,126 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         realtime_audio: false,
         notes: "Automatically configured for Apple iCloud Drive, Photos, and Bookmark synchronization with native File Explorer folder access.",
         native_alternative: None,
+    },
+    AppRecipe {
+        id: "3utools",
+        display_name: "3uTools",
+        tier: SupportTier::Verified,
+        match_tokens: &["3utools"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically paired with NeoDesk's native Apple USB bridge so connected iPhones and iPads are detected directly for management and backups.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "logitech-unifying",
+        display_name: "Logitech Unifying Software",
+        tier: SupportTier::Verified,
+        match_tokens: &["unifying", "djcuhost"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured with direct USB HID passthrough to physical Logitech Unifying receivers for pairing and device management.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "reason-daw",
+        display_name: "Reason Studios",
+        tier: SupportTier::Verified,
+        match_tokens: &["install reason", "reason 13", "reason13", "reason companion", "reason.exe"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::X11,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts", "wineasio"],
+        dll_overrides: &[("wineasio64", "builtin")],
+        umu_id: None,
+        realtime_audio: true,
+        notes: "Automatically tuned for sub-5 ms low-latency ASIO studio audio, hardware MIDI controllers, crisp OpenGL dialogs, and rack synthesizer plugins.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "vectric-aspire",
+        display_name: "Vectric Aspire / VCarve",
+        tier: SupportTier::Supported,
+        match_tokens: &["aspirev", "aspire.exe", "vcarve", "vectric"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["vcrun2022", "corefonts"],
+        dll_overrides: &[("opengl32", "builtin")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured with hardware-accelerated 3D OpenGL toolpath preview and CAD/CAM library access.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "quicken",
+        display_name: "Quicken",
+        tier: SupportTier::Verified,
+        match_tokens: &["quicken", "qw.exe"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dotnet48", "vcrun2022", "corefonts"],
+        dll_overrides: &[("ole32", "builtin"), ("mscoree", "native")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured with .NET desktop runtime, crisp ledger typography, and real Documents folder integration.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "q-sys-designer",
+        display_name: "Q-SYS Designer",
+        tier: SupportTier::Verified,
+        match_tokens: &["q-sys", "qsys designer", "q-sys designer"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dotnet48", "vcrun2022", "corefonts"],
+        dll_overrides: &[("ole32", "builtin"), ("mscoree", "native")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured for DSP schematic design, hardware-accelerated WPF UI, and local network device discovery.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "novalct",
+        display_name: "NovaStar NovaLCT",
+        tier: SupportTier::Verified,
+        match_tokens: &["novalct", "nova star"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win10",
+        runtime_verbs: &["dotnet48", "vcrun2022", "corefonts"],
+        dll_overrides: &[("ole32", "builtin"), ("mscoree", "native")],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Automatically configured for LED wall screen configuration, serial/USB controller access, and .NET desktop components.",
+        native_alternative: None,
+    },
+    AppRecipe {
+        id: "transmac",
+        display_name: "TransMac",
+        tier: SupportTier::Supported,
+        match_tokens: &["transmac"],
+        engine: WindowsEngine::Wine11,
+        driver: GraphicsDriver::Wayland,
+        windows_version: "win7",
+        runtime_verbs: &["corefonts"],
+        dll_overrides: &[],
+        umu_id: None,
+        realtime_audio: false,
+        notes: "Configured for macOS HFS+/APFS disk image inspection; NeoDesk File Explorer also supports HFS+, APFS, and DMG images natively.",
+        native_alternative: Some("NeoDesk File Explorer (built-in HFS+/APFS/DMG support)"),
     },
     // ── PC Gaming Storefronts & Launchers ──────────────────────────────────────
     AppRecipe {
@@ -1086,6 +1211,30 @@ mod tests {
         );
         assert_eq!(match_recipe("Resolume_Arena_7_21_3_Installer.exe").expect("resolume").id, "resolume-arena");
         assert_eq!(match_recipe("MTGO.application").expect("mtgo").id, "mtgo");
+        assert_eq!(match_recipe("unifying252.exe").expect("unifying").id, "logitech-unifying");
+        let reason = match_recipe("Install Reason 13.exe").expect("reason");
+        assert_eq!(reason.id, "reason-daw");
+        assert_eq!(reason.driver, GraphicsDriver::X11);
+        assert!(reason.realtime_audio);
+        assert_eq!(match_recipe("AspireV10512_Setup.exe").expect("aspire").id, "vectric-aspire");
+        let quicken = match_recipe("Quicken 2016.msi").expect("quicken");
+        assert_eq!(quicken.id, "quicken");
+        assert_eq!(quicken.tier, SupportTier::Verified);
+        assert!(quicken.dll_overrides.contains(&("ole32", "builtin")));
+        let qsys = match_recipe("Q-SYS Designer Installer 9.10.0.exe").expect("qsys");
+        assert_eq!(qsys.id, "q-sys-designer");
+        assert_eq!(qsys.tier, SupportTier::Verified);
+        assert!(qsys.dll_overrides.contains(&("ole32", "builtin")));
+        assert!(qsys.dll_overrides.contains(&("mscoree", "native")));
+        let novalct = match_recipe("NovaLCT V5.7.0.exe").expect("novalct");
+        assert_eq!(novalct.id, "novalct");
+        assert_eq!(novalct.tier, SupportTier::Verified);
+        assert!(novalct.runtime_verbs.contains(&"dotnet48"));
+        let obs = match_recipe("OBS-Studio-31.0.1-Windows-Installer.exe").expect("obs");
+        assert_eq!(obs.id, "obs-studio-native");
+        assert!(obs.runtime_verbs.contains(&"dxvk"));
+        assert_eq!(match_recipe("3uTools_Setup_x64.exe").expect("3utools").id, "3utools");
+        assert_eq!(match_recipe("TransMac.exe").expect("transmac").id, "transmac");
         assert!(
             match_recipe("MidiView-Installer-1.2.0-Win.exe").is_none(),
             "must not false-match 'iview' inside 'MidiView'"

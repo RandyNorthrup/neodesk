@@ -26,8 +26,10 @@ pub const NTSYNC_DEVICE: &str = "/dev/ntsync";
 #[serde(rename_all = "kebab-case")]
 pub enum WindowsEngine {
     /// Upstream Wine 11+ with native `winewayland.drv`.
+    #[serde(alias = "Wine11")]
     Wine11,
     /// GE-Proton executed cleanly via `umu-run`.
+    #[serde(alias = "GeProton")]
     GeProton,
 }
 
@@ -37,8 +39,10 @@ pub enum WindowsEngine {
 pub enum GraphicsDriver {
     /// Native Wayland surface integration (`winewayland.drv` — default).
     #[default]
+    #[serde(alias = "Wayland")]
     Wayland,
     /// Per-app opt-out to `X11` (`XWayland`) for legacy apps incompatible with Wayland.
+    #[serde(alias = "X11")]
     X11,
 }
 
@@ -490,11 +494,21 @@ pub fn build_launch_env_with_system(
         && (wants_native_dx("dxgi")
             || wants_native_dx("d3d11")
             || manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")));
+    let uses_vkd3d = manifest.enable_vkd3d
+        && (wants_native_dx("d3d12")
+            || manifest
+                .runtime_verbs
+                .iter()
+                .any(|v| v.eq_ignore_ascii_case("vkd3d") || v.eq_ignore_ascii_case("vkd3d-proton")));
     if uses_dxvk {
         overrides.entry("d3d9".to_owned()).or_insert_with(|| "native,builtin".to_owned());
         overrides.entry("d3d10core".to_owned()).or_insert_with(|| "native,builtin".to_owned());
         overrides.entry("d3d11".to_owned()).or_insert_with(|| "native,builtin".to_owned());
         overrides.entry("dxgi".to_owned()).or_insert_with(|| "native,builtin".to_owned());
+    }
+    if uses_vkd3d {
+        overrides.entry("d3d12".to_owned()).or_insert_with(|| "native,builtin".to_owned());
+        overrides.entry("d3d12core".to_owned()).or_insert_with(|| "native,builtin".to_owned());
     }
     let override_spec: String =
         overrides.iter().map(|(dll, mode)| format!("{dll}={mode}")).collect::<Vec<_>>().join(";");
@@ -703,25 +717,33 @@ pub fn render_registry_patch_with_options(
     preserve_core_fonts: bool,
 ) -> String {
     let drv = match driver {
-        GraphicsDriver::Wayland => "wayland",
+        // Prefer native Wayland (`winewayland.drv`), with automatic X11 (`XWayland`) fallback
+        // for per-process X11 apps (such as Creative Cloud Desktop's CEF 116 shell) that share a
+        // prefix with native Wayland creative apps.
+        GraphicsDriver::Wayland => "wayland,x11",
         GraphicsDriver::X11 => "x11",
     };
     let clean_dpi = dpi.clamp(96, 288);
     let mut out = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
-    // Advertise Windows 11 24H2 (build 26100) by default so 2026-2027 Adobe Creative Cloud,
-    // Microsoft 365, and modern Win32 apps pass OS compatibility checks out of the box.
+    // Advertise Windows 11 24H2 (build 26100) in both 64-bit and Wow6432Node views so 32-bit and
+    // 64-bit 2026-2027 Adobe Creative Cloud, Microsoft 365, and modern Win32 apps pass OS checks.
     // Delete HKCU\Software\Wine "Version" so ntdll reads CurrentBuild=26100 from HKLM rather
     // than overriding it with Wine's hardcoded Win11 21H2 build 22000.
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine]\r\n");
     out.push_str("\"Version\"=-\r\n\r\n");
-    out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion]\r\n");
-    out.push_str("\"CurrentBuild\"=\"26100\"\r\n");
-    out.push_str("\"CurrentBuildNumber\"=\"26100\"\r\n");
-    out.push_str("\"CurrentMajorVersionNumber\"=dword:0000000a\r\n");
-    out.push_str("\"CurrentMinorVersionNumber\"=dword:00000000\r\n");
-    out.push_str("\"DisplayVersion\"=\"24H2\"\r\n");
-    out.push_str("\"ProductName\"=\"Windows 11 Pro\"\r\n");
-    out.push_str("\"UBR\"=dword:00000dc4\r\n\r\n");
+    for nt_key in [
+        "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion",
+        "HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion",
+    ] {
+        let _ = writeln!(out, "[{nt_key}]\r");
+        out.push_str("\"CurrentBuild\"=\"26100\"\r\n");
+        out.push_str("\"CurrentBuildNumber\"=\"26100\"\r\n");
+        out.push_str("\"CurrentMajorVersionNumber\"=dword:0000000a\r\n");
+        out.push_str("\"CurrentMinorVersionNumber\"=dword:00000000\r\n");
+        out.push_str("\"DisplayVersion\"=\"24H2\"\r\n");
+        out.push_str("\"ProductName\"=\"Windows 11 Pro\"\r\n");
+        out.push_str("\"UBR\"=dword:00000dc4\r\n\r\n");
+    }
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\r\n");
     let _ = write!(out, "\"Graphics\"=\"{drv}\"\r\n\r\n");
     out.push_str("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n");
@@ -1372,13 +1394,14 @@ mod tests {
         );
         assert!(reg.contains("\"Version\"=-"));
         assert!(reg.contains("\"CurrentBuildNumber\"=\"26100\""));
+        assert!(reg.contains("Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion]"));
         assert!(reg.contains("\"EmojiOne (OpenType)\"=\"EmojiOneColor.otf\""));
         assert!(reg.contains("\"Arial\"=\"Liberation Sans\""));
         assert!(reg.contains("\"MenuShowDelay\"=\"0\""));
         assert!(reg.contains("\"MinAnimate\"=\"0\""));
         assert!(reg.contains("\"AllowTelemetry\"=dword:00000000"));
         assert!(reg.contains("\"Disabled\"=dword:00000001"));
-        assert!(reg.contains("\"Graphics\"=\"wayland\""));
+        assert!(reg.contains("\"Graphics\"=\"wayland,x11\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
         assert!(reg.contains("\"libmfx64-gen\"=\"native\""));
         assert!(reg.contains("AppDefaults\\msedgewebview2.exe]\r\n\"Version\"=-"));

@@ -2269,15 +2269,25 @@ static void patch_module(HMODULE h, const char *modname)
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    if (nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR_MAGIC) return;
+    DWORD img_size = nt->OptionalHeader.SizeOfImage;
     IMAGE_DATA_DIRECTORY dd = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dd.VirtualAddress || !dd.Size) return;
+    if (!dd.VirtualAddress || !dd.Size || dd.VirtualAddress >= img_size) return;
     IMAGE_IMPORT_DESCRIPTOR *desc = (IMAGE_IMPORT_DESCRIPTOR *)(base + dd.VirtualAddress);
     for (; desc->Name; desc++) {
+        if (desc->Name >= img_size) break;
         const char *dll = (const char *)(base + desc->Name);
         size_t want = 0;
         for (size_t i = 0; i < NPATCHES; i++) if (ieq(dll, PATCHES[i].dll)) want++;
         if (!want) continue;
-        IMAGE_THUNK_DATA *ilt = (IMAGE_THUNK_DATA *)(base + (desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk));
+        /* Never fall back to FirstThunk when OriginalFirstThunk is 0: once the loader
+         * binds a module, FirstThunk holds resolved virtual function pointers rather than
+         * RVAs to IMAGE_IMPORT_BY_NAME. Treating bound pointers as RVAs faults inside
+         * LdrLoadDll (leaking ntdll!loader_section if the caller catches SEH, e.g. AfterFX). */
+        if (!desc->OriginalFirstThunk || desc->OriginalFirstThunk >= img_size ||
+            !desc->FirstThunk || desc->FirstThunk >= img_size)
+            continue;
+        IMAGE_THUNK_DATA *ilt = (IMAGE_THUNK_DATA *)(base + desc->OriginalFirstThunk);
         IMAGE_THUNK_DATA *iat = (IMAGE_THUNK_DATA *)(base + desc->FirstThunk);
         for (; ilt->u1.AddressOfData; ilt++, iat++) {
             const char *fn;
@@ -2285,6 +2295,9 @@ static void patch_module(HMODULE h, const char *modname)
                 fn = ordinal_name(dll, (WORD)IMAGE_ORDINAL(ilt->u1.Ordinal));
                 if (!fn) continue;
             } else {
+                if (ilt->u1.AddressOfData < sizeof(IMAGE_DOS_HEADER) ||
+                    ilt->u1.AddressOfData + 3 >= img_size)
+                    continue;
                 IMAGE_IMPORT_BY_NAME *ibn = (IMAGE_IMPORT_BY_NAME *)(base + ilt->u1.AddressOfData);
                 fn = (const char *)ibn->Name;
             }

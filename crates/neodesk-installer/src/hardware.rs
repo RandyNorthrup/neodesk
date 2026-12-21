@@ -76,6 +76,8 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
                     "nvidia-open-dkms",
                     "nvidia-utils",
                     "lib32-nvidia-utils",
+                    "opencl-nvidia",
+                    "lib32-opencl-nvidia",
                     "nvidia-settings",
                     "libva-nvidia-driver",
                 ]);

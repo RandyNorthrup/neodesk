@@ -395,6 +395,63 @@ fn vkd3d_feature_level_for_hardware(gpus: &[(String, String)]) -> Option<&'stati
     if has_gen8_to_gen95 && !has_newer_or_discrete { Some("12_1") } else { None }
 }
 
+/// Hardware-vendor native GPU compute/video DLL overrides matching `wine-neodesk`'s bundled
+/// bridges (`nvapi64`, `nvofapi64`, `nvapi`, `nvcuda`, `nvcuda64`, `nvcuvid`, `nvencodeapi64`,
+/// `nvoptix` on NVIDIA; `libmfx64-gen` on Intel; `amfrt64` on AMD) so creative apps such as
+/// Adobe Creative Cloud automatically unlock CUDA, NVENC, NVDEC, `OptiX`, NVAPI, Quick Sync, and
+/// AMF out of the box without per-app manual overrides.
+fn hardware_gpu_dll_overrides(
+    gpus: &[(String, String)],
+    has_nvidiactl: bool,
+) -> (bool, Vec<(&'static str, &'static str)>) {
+    let has_nvidia = has_nvidiactl || gpus.iter().any(|(v, _)| v.trim().eq_ignore_ascii_case("0x10de"));
+    let has_intel = gpus.iter().any(|(v, _)| v.trim().eq_ignore_ascii_case("0x8086"));
+    let has_amd = gpus.iter().any(|(v, _)| v.trim().eq_ignore_ascii_case("0x1002"));
+    let mut overrides = Vec::new();
+    if has_nvidia {
+        overrides.extend_from_slice(&[
+            ("nvapi64", "native"),
+            ("nvofapi64", "native"),
+            ("nvapi", "native"),
+            ("nvcuda", "native"),
+            ("nvcuda64", "native"),
+            ("nvcuvid", "native"),
+            ("nvencodeapi64", "native"),
+            ("nvoptix", "native"),
+        ]);
+    }
+    if has_intel {
+        overrides.push(("libmfx64-gen", "native"));
+    }
+    if has_amd {
+        overrides.push(("amfrt64", "native"));
+    }
+    (has_nvidia, overrides)
+}
+
+fn apply_hardware_gpu_overrides(env: &mut HashMap<String, String>, drm_gpus: &[(String, String)]) {
+    let (has_nvidia_gpu, hw_overrides) = hardware_gpu_dll_overrides(drm_gpus, Path::new("/dev/nvidiactl").exists());
+    if has_nvidia_gpu {
+        env.entry("DXVK_ENABLE_NVAPI".to_owned()).or_insert_with(|| "1".to_owned());
+        env.entry("PROTON_ENABLE_NVAPI".to_owned()).or_insert_with(|| "1".to_owned());
+    }
+    if hw_overrides.is_empty() {
+        return;
+    }
+    let entry = env.entry("WINEDLLOVERRIDES".to_owned()).or_default();
+    for (dll, mode) in hw_overrides {
+        let key_prefix = format!("{dll}=");
+        if !entry.split(';').any(|part| part.trim().starts_with(&key_prefix)) {
+            if !entry.is_empty() && !entry.ends_with(';') {
+                entry.push(';');
+            }
+            entry.push_str(dll);
+            entry.push('=');
+            entry.push_str(mode);
+        }
+    }
+}
+
 fn is_adobe_dva_manifest(manifest: &AppManifest) -> bool {
     const DVA_APPS: [&str; 6] =
         ["premiere", "audition", "media encoder", "after effects", "afterfx", "character animator"];
@@ -408,6 +465,87 @@ fn is_adobe_dva_manifest(manifest: &AppManifest) -> bool {
 fn is_adobe_lightroom_manifest(manifest: &AppManifest) -> bool {
     let haystacks = [manifest.name.as_str(), manifest.app_id.as_str(), manifest.executable.as_str()];
     haystacks.iter().any(|s| s.to_ascii_lowercase().contains("lightroom"))
+}
+
+fn is_nvidia_iray_app(manifest: &AppManifest, pfx: &Path) -> bool {
+    let lower_exe = manifest.executable.to_ascii_lowercase();
+    if lower_exe.contains("substance 3d") || lower_exe.contains("iray") {
+        return true;
+    }
+    let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
+    let exe_unix = if Path::new(&manifest.executable).is_absolute() {
+        Some(PathBuf::from(&manifest.executable))
+    } else {
+        manifest
+            .executable
+            .strip_prefix("C:\\")
+            .or_else(|| manifest.executable.strip_prefix("c:\\"))
+            .or_else(|| manifest.executable.strip_prefix("C:/"))
+            .or_else(|| manifest.executable.strip_prefix("c:/"))
+            .map(|rest| wine_root.join("drive_c").join(rest.replace('\\', "/")))
+    };
+    exe_unix
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .is_some_and(|dir| dir.join("libneuray.dll").is_file() || dir.join("PlugIns/iray/libneuray.dll").is_file())
+}
+
+fn apply_nvidia_iray_guard(manifest: &AppManifest, pfx: &Path, env: &mut HashMap<String, String>) {
+    // NVIDIA Iray (`libneuray.dll`, shipped in Substance 3D Painter/Designer/Stager) queries
+    // NVAPI thermal/PCIe width APIs that return `NVAPI_NO_IMPLEMENTATION` under `dxvk-nvapi`
+    // without `nvml.dll`, causing `Gpu_description_impl::get_name()` to return NULL (`strlen`
+    // page fault). Disabling `nvapi64` when `nvml.dll` is absent lets Iray initialize CUDA
+    // device 0 cleanly via `nvcuda.dll` + `nvoptix.dll` with zero crashes (`H174`).
+    let wine_sys32 = if pfx.join("pfx").is_dir() {
+        pfx.join("pfx/drive_c/windows/system32")
+    } else {
+        pfx.join("drive_c/windows/system32")
+    };
+    if is_nvidia_iray_app(manifest, pfx) && !wine_sys32.join("nvml.dll").is_file() {
+        env.insert("DXVK_ENABLE_NVAPI".to_owned(), "0".to_owned());
+        env.insert("PROTON_ENABLE_NVAPI".to_owned(), "0".to_owned());
+        disable_dll_override(env, "nvapi64");
+        disable_dll_override(env, "nvapi");
+    }
+}
+
+fn disable_dll_override(env: &mut HashMap<String, String>, dll: &str) {
+    let key_prefix = format!("{dll}=");
+    let existing = env.remove("WINEDLLOVERRIDES").unwrap_or_default();
+    let mut parts: Vec<String> = existing
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && !part.starts_with(&key_prefix))
+        .map(ToOwned::to_owned)
+        .collect();
+    parts.push(format!("{dll}=d"));
+    env.insert("WINEDLLOVERRIDES".to_owned(), parts.join(";"));
+}
+
+fn is_non_utf8_locale(val: &str) -> bool {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower == "c" || lower == "posix" || !lower.contains("utf-8") && !lower.contains("utf8")
+}
+
+/// Guarantee a UTF-8 Unix locale so Windows installers and applications creating filenames with
+/// non-ASCII Unicode characters (such as curly quotes in Reason 13's `Grime ‘n’ Garage.rsmeta`)
+/// never fail `MoveFileW` with `ERROR_FILE_NOT_FOUND` under minimal/SSH/POSIX environments.
+fn ensure_utf8_locale(env: &mut HashMap<String, String>) {
+    let effective = env
+        .get("LC_ALL")
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| env.get("LC_CTYPE").filter(|v| !v.trim().is_empty()))
+        .or_else(|| env.get("LANG").filter(|v| !v.trim().is_empty()));
+    if effective.is_none_or(|v| is_non_utf8_locale(v)) {
+        if env.get("LC_ALL").is_some_and(|v| is_non_utf8_locale(v)) {
+            env.remove("LC_ALL");
+        }
+        env.insert("LANG".to_owned(), "en_US.UTF-8".to_owned());
+        env.insert("LC_CTYPE".to_owned(), "en_US.UTF-8".to_owned());
+    }
 }
 
 fn is_creative_cloud_desktop_manifest(manifest: &AppManifest) -> bool {
@@ -439,7 +577,83 @@ fn is_samsung_smart_switch_manifest(manifest: &AppManifest) -> bool {
     })
 }
 
+/// Inspect any live `wineserver` already serving `wine_pfx` and return its display mode:
+/// `Some((wayland_display, x11_display))` when a `wineserver` is active, or `None` when none runs.
+fn active_prefix_wineserver_display(wine_pfx: &Path) -> Option<(Option<String>, Option<String>)> {
+    let target_pfx = wine_pfx.to_string_lossy();
+    let entries = fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let comm = fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if comm.trim() != "wineserver" {
+            continue;
+        }
+        let Ok(env_bytes) = fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        let env_str = String::from_utf8_lossy(&env_bytes);
+        let mut matches_pfx = false;
+        let mut wayland = None;
+        let mut x11 = None;
+        for kv in env_str.split('\0') {
+            if let Some(v) = kv.strip_prefix("WINEPREFIX=") {
+                if v == target_pfx.as_ref() {
+                    matches_pfx = true;
+                }
+            } else if let Some(v) = kv.strip_prefix("WAYLAND_DISPLAY=") {
+                if !v.is_empty() {
+                    wayland = Some(v.to_owned());
+                }
+            } else if let Some(v) = kv.strip_prefix("DISPLAY=")
+                && !v.is_empty()
+            {
+                x11 = Some(v.to_owned());
+            }
+        }
+        if matches_pfx {
+            return Some((wayland, x11));
+        }
+    }
+    None
+}
+
+fn align_prefix_display_driver(
+    manifest: &AppManifest,
+    pfx: &Path,
+    env: &mut HashMap<String, String>,
+    host_display: Option<String>,
+) {
+    if is_creative_cloud_desktop_manifest(manifest) {
+        if let Some(disp) = host_display.filter(|d| !d.is_empty()) {
+            // Creative Cloud Desktop's CEF 116 shell renders via cross-process child HWND over
+            // XWayland (`winex11.drv`); keep native creative apps on Wayland when CCD is closed.
+            env.insert("DISPLAY".to_owned(), disp);
+            env.remove("WAYLAND_DISPLAY");
+        }
+        return;
+    }
+    // If another app in this shared prefix (e.g. Creative Cloud Desktop) already started an X11
+    // `wineserver`, inherit that `DISPLAY` so child apps (`sniffer.exe`, Photoshop, Premiere) can
+    // initialize DXVK/Vulkan cleanly instead of failing `vkCreateInstance`. Conversely, if a
+    // headless `wineboot`/`regedit` `wineserver` survived with neither display, kill it first.
+    if let Some((ws_wayland, ws_x11)) = active_prefix_wineserver_display(&pfx.join("pfx")) {
+        match (ws_wayland, ws_x11) {
+            (None, Some(x11_disp)) => {
+                env.insert("DISPLAY".to_owned(), x11_disp);
+            }
+            (None, None) => {
+                stop_prefix_wineserver(pfx);
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<String, String> {
+    let host_display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty());
     let launch_env = build_launch_env(manifest, pfx, kernel_has_ntsync());
     let mut env: HashMap<String, String> = std::env::vars().collect();
     for (k, v) in launch_env {
@@ -458,6 +672,9 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         }
     }
     let drm_gpus = detect_drm_gpus();
+    apply_hardware_gpu_overrides(&mut env, &drm_gpus);
+    apply_nvidia_iray_guard(manifest, pfx, &mut env);
+    ensure_utf8_locale(&mut env);
     if !env.contains_key("RUSTICL_ENABLE")
         && let Some(rusticl) = detect_rusticl_enable(&drm_gpus)
     {
@@ -537,11 +754,7 @@ pub(crate) fn build_windows_env(manifest: &AppManifest, pfx: &Path) -> HashMap<S
         // WineD3D lets Ableton fall back cleanly to crisp 2x native HiDPI rendering.
         env.entry("WINE_D3D_CONFIG".to_owned()).or_insert_with(|| "renderer=vulkan".to_owned());
     }
-    if is_creative_cloud_desktop_manifest(manifest) && env.get("DISPLAY").is_some_and(|d| !d.is_empty()) {
-        // Creative Cloud Desktop's CEF 116 shell renders cleanly over 2x XWayland; keep Wayland
-        // free for native 2x Retina Creative Cloud creative apps.
-        env.remove("WAYLAND_DISPLAY");
-    }
+    align_prefix_display_driver(manifest, pfx, &mut env, host_display);
     env
 }
 
@@ -755,6 +968,9 @@ fn clone_base_prefix_into<S: std::hash::BuildHasher>(
     if !src_pfx.join("system.reg").is_file() {
         return false;
     }
+    if !has_enough_disk_for_base_prefix(pfx) {
+        return false;
+    }
     let staging = pfx.join(format!(".pfx-clone.{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     let copied = Command::new("cp")
@@ -870,9 +1086,23 @@ pub(crate) fn run_wineserver_wait<S: std::hash::BuildHasher>(env: &HashMap<Strin
             Ok(Some(_)) | Err(_) => return,
             Ok(None) if std::time::Instant::now() >= deadline => {
                 // Prefix still hosts resident Windows services (e.g. AdobeUpdateService / CCXProcess);
-                // stop waiting rather than hanging the caller indefinitely.
+                // stop waiting rather than hanging the caller indefinitely. If this wait followed a
+                // strictly headless `wineboot`/`regedit` pass (no display env), also tear down the
+                // headless `wineserver` so the next interactive GUI app starts with a real display.
                 let _ = child.kill();
                 let _ = child.wait();
+                let is_headless = env.get("WAYLAND_DISPLAY").is_none_or(String::is_empty)
+                    && env.get("DISPLAY").is_none_or(String::is_empty);
+                if is_headless {
+                    let _ = Command::new("wineserver")
+                        .arg("-k")
+                        .env_clear()
+                        .envs(env)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
                 return;
             }
             Ok(None) => std::thread::sleep(WINESERVER_POLL_INTERVAL),
@@ -1581,6 +1811,99 @@ fn refresh_neodesk_reg_if_changed(dirs: &XdgDirs, pfx: &Path, manifest: &AppMani
     }
 }
 
+const PRESERVED_CORE_FONTS: [&str; 22] = [
+    "arial.ttf",
+    "arialbd.ttf",
+    "arialbi.ttf",
+    "ariali.ttf",
+    "ariblk.ttf",
+    "cour.ttf",
+    "courbd.ttf",
+    "courbi.ttf",
+    "couri.ttf",
+    "times.ttf",
+    "timesbd.ttf",
+    "timesbi.ttf",
+    "timesi.ttf",
+    "verdana.ttf",
+    "verdanab.ttf",
+    "verdanai.ttf",
+    "verdanaz.ttf",
+    "georgia.ttf",
+    "trebuc.ttf",
+    "comic.ttf",
+    "impact.ttf",
+    "tahoma.ttf",
+];
+
+fn snapshot_genuine_core_fonts(pfx: &Path) -> Vec<(String, Vec<u8>)> {
+    const MIN_GENUINE_FONT_BYTES: u64 = 180_000;
+    let fonts_dir = pfx.join("pfx/drive_c/windows/Fonts");
+    let mut saved = Vec::new();
+    for name in PRESERVED_CORE_FONTS {
+        let path = fonts_dir.join(name);
+        if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() >= MIN_GENUINE_FONT_BYTES)
+            && let Ok(bytes) = fs::read(&path)
+        {
+            saved.push((name.to_owned(), bytes));
+        }
+    }
+    saved
+}
+
+fn purge_stale_adobe_font_caches(pfx: &Path) {
+    let users_dir = pfx.join("pfx/drive_c/users");
+    let Ok(users) = fs::read_dir(&users_dir) else {
+        return;
+    };
+    for user in users.flatten() {
+        let local = user.path().join("AppData/Local");
+        for root in [local.join("Adobe/TypeSupport"), local.join("Temp/Adobe")] {
+            purge_adobe_fnt_lst_recursive(&root, 4);
+        }
+    }
+}
+
+fn purge_adobe_fnt_lst_recursive(dir: &Path, depth: u8) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            purge_adobe_fnt_lst_recursive(&path, depth - 1);
+        } else if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lst"))
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.starts_with("adobefnt") || lower.starts_with("adobe_pdflfonts")
+            })
+        {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+fn restore_genuine_core_fonts(pfx: &Path, saved: &[(String, Vec<u8>)]) {
+    if saved.is_empty() {
+        return;
+    }
+    let fonts_dir = pfx.join("pfx/drive_c/windows/Fonts");
+    let mut restored_any = false;
+    for (name, bytes) in saved {
+        let path = fonts_dir.join(name);
+        let needs_restore = fs::metadata(&path).map_or(true, |m| m.len() != bytes.len() as u64);
+        if needs_restore && fs::write(&path, bytes).is_ok() {
+            restored_any = true;
+        }
+    }
+    if restored_any {
+        purge_stale_adobe_font_caches(pfx);
+    }
+}
+
 pub(crate) fn sync_registry_if_needed(
     pfx: &Path,
     env: &HashMap<String, String>,
@@ -1596,6 +1919,7 @@ pub(crate) fn sync_registry_if_needed(
                 ensure_base_prefix_template(&base_dir, env, progress) && clone_base_prefix_into(pfx, &base_dir, env)
             });
         if !cloned {
+            let preserved_fonts = if fresh { Vec::new() } else { snapshot_genuine_core_fonts(pfx) };
             let boot_env = headless_wineboot_env(env);
             let boot_arg = if fresh { "--init" } else { "-u" };
             let boot_bin = if binary_in_path("wineboot") { "wineboot" } else { "wine" };
@@ -1612,6 +1936,7 @@ pub(crate) fn sync_registry_if_needed(
                 .stderr(Stdio::null())
                 .status();
             run_wineserver_wait(&boot_env);
+            restore_genuine_core_fonts(pfx, &preserved_fonts);
             // Force registry re-application after a fresh or upgraded prefix boot.
             let _ = fs::remove_file(pfx.join(".reg-applied"));
         }
@@ -2151,6 +2476,16 @@ mod tests {
         );
         assert_eq!(vkd3d_feature_level_for_hardware(&[("0x8086".to_owned(), "0x56a0".to_owned())]), None);
 
+        let (has_nv, nv_ov) = hardware_gpu_dll_overrides(&[("0x10de".to_owned(), "0x26b9".to_owned())], false);
+        assert!(has_nv);
+        assert!(nv_ov.contains(&("nvcuda", "native")));
+        assert!(nv_ov.contains(&("nvencodeapi64", "native")));
+        assert!(nv_ov.contains(&("nvoptix", "native")));
+        assert!(nv_ov.contains(&("nvapi64", "native")));
+        let (has_nv_intel, intel_ov) = hardware_gpu_dll_overrides(&[("0x8086".to_owned(), "0x87c0".to_owned())], false);
+        assert!(!has_nv_intel);
+        assert_eq!(intel_ov, vec![("libmfx64-gen", "native")]);
+
         let ppro = AppManifest {
             app_id: "adobe-creative-cloud".to_owned(),
             name: "Adobe Premiere Pro 2027".to_owned(),
@@ -2345,5 +2680,64 @@ WINE REGISTRY Version 2
         let verbs_game = effective_launch_runtime_verbs(&pfx, &game, &mut norm_game, false);
         assert_eq!(verbs_game, vec!["dxvk", "vkd3d"]);
         assert_eq!(norm_game.runtime_verbs, vec!["dxvk", "vkd3d"]);
+    }
+
+    #[test]
+    fn core_font_snapshot_restores_overwritten_fonts_and_purges_adobe_caches() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("adobe");
+        let fonts = pfx.join("pfx/drive_c/windows/Fonts");
+        let cache = pfx.join("pfx/drive_c/users/randy/AppData/Local/Temp/Adobe/After Effects/27.0/Typesupport");
+        fs::create_dir_all(&fonts).expect("fonts");
+        fs::create_dir_all(&cache).expect("cache");
+        let genuine_arial = vec![b'A'; 275_572];
+        fs::write(fonts.join("arial.ttf"), &genuine_arial).expect("write genuine");
+        fs::write(cache.join("AdobeFnt_OSFonts.lst"), b"WineArial").expect("write stale cache");
+
+        let saved = snapshot_genuine_core_fonts(&pfx);
+        assert_eq!(saved.len(), 1);
+        // Simulate `wineboot -u` clobbering arial.ttf with a 134 KB Wine stub.
+        fs::write(fonts.join("arial.ttf"), vec![b'W'; 134_188]).expect("write stub");
+        restore_genuine_core_fonts(&pfx, &saved);
+        assert_eq!(fs::read(fonts.join("arial.ttf")).expect("read restored").len(), 275_572);
+        assert!(!cache.join("AdobeFnt_OSFonts.lst").exists(), "stale CoolType font cache must be purged");
+    }
+
+    #[test]
+    fn iray_app_disables_nvapi64_without_nvml_while_keeping_cuda() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("adobe");
+        fs::create_dir_all(pfx.join("pfx/drive_c/windows/system32")).expect("sys32");
+        let painter = AppManifest {
+            app_id: "adobe-creative-cloud".to_owned(),
+            name: "Adobe Substance 3D Painter".to_owned(),
+            executable: "C:\\Program Files\\Adobe\\Adobe Substance 3D Painter\\Adobe Substance 3D Painter.exe"
+                .to_owned(),
+            ..AppManifest::default()
+        };
+        assert!(is_nvidia_iray_app(&painter, &pfx));
+        let mut env = HashMap::new();
+        env.insert("WINEDLLOVERRIDES".to_owned(), "nvapi64=native;nvcuda=native;nvoptix=native".to_owned());
+        disable_dll_override(&mut env, "nvapi64");
+        let ov = env.get("WINEDLLOVERRIDES").expect("ov");
+        assert!(ov.contains("nvapi64=d"), "ov={ov}");
+        assert!(ov.contains("nvcuda=native"), "ov={ov}");
+        assert!(ov.contains("nvoptix=native"), "ov={ov}");
+    }
+
+    #[test]
+    fn utf8_locale_guard_upgrades_posix_and_preserves_utf8() {
+        let mut posix_env = HashMap::new();
+        posix_env.insert("LC_ALL".to_owned(), "POSIX".to_owned());
+        ensure_utf8_locale(&mut posix_env);
+        assert!(!posix_env.contains_key("LC_ALL"));
+        assert_eq!(posix_env.get("LANG").map(String::as_str), Some("en_US.UTF-8"));
+        assert_eq!(posix_env.get("LC_CTYPE").map(String::as_str), Some("en_US.UTF-8"));
+
+        let mut custom_utf8 = HashMap::new();
+        custom_utf8.insert("LANG".to_owned(), "ja_JP.UTF-8".to_owned());
+        ensure_utf8_locale(&mut custom_utf8);
+        assert_eq!(custom_utf8.get("LANG").map(String::as_str), Some("ja_JP.UTF-8"));
+        assert!(!custom_utf8.contains_key("LC_CTYPE"));
     }
 }

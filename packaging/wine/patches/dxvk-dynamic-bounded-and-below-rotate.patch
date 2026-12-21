@@ -13,7 +13,7 @@
      uint32_t                    m_diagLogCount = 0;
 --- a/src/dxvk/dxvk_presenter.cpp
 +++ b/src/dxvk/dxvk_presenter.cpp
-@@ -130,16 +130,7 @@
+@@ -130,16 +130,10 @@
    bool Presenter::isBoundedAcquire() {
      if (m_boundedAcquire.load(std::memory_order_relaxed))
        return true;
@@ -30,8 +30,13 @@
 +    return m_dynamicBounded.load(std::memory_order_relaxed);
    }
  
++  static constexpr uint64_t kDirectAcquireCapNs = 150000000ull; // 150 ms: >9x 60Hz frame, never deadlocks occluded/modal surfaces
++  static constexpr uint64_t kEagerAcquireCapNs  =  50000000ull; // 50 ms: speculative CS pre-acquire must never wedge m_presentPending
++
  
-@@ -149,6 +140,18 @@
+   VkResult Presenter::acquireNextImage(PresenterSync& sync, Rc<DxvkImage>& image) {
+     std::unique_lock lock(m_surfaceMutex);
+@@ -149,6 +143,18 @@
      // Don't acquire more than one image at a time
      VkResult status = VK_SUCCESS;
  
@@ -50,9 +55,107 @@
      bool bounded = isBoundedAcquire();
  
      // neutron-acq-diag (read-only): first few acquires per presenter + any
+@@ -190,18 +196,13 @@
+       return !m_presentPending || status < 0;
+     };
+ 
+-    if (bounded) {
+-      // neutron-bounded-acquire: m_presentPending is held across the CS
+-      // thread's entire presentImage body; if that wedges on a starved
+-      // surface this wait would block forever WITH the caller holding the
+-      // shared D3D10 device lock. The CS-side waits are bounded too, so this
+-      // generous cap should never fire -- it is a belt-and-braces guarantee
+-      // that the device lock cannot be held indefinitely. Timeout -> skip
+-      // the frame (VK_NOT_READY -> DXGI_STATUS_OCCLUDED).
+-      if (!m_surfaceCond.wait_for(lock, std::chrono::milliseconds(100), donePred))
++    {
++      // NeoDesk anti-deadlock: never wait infinitely on m_presentPending under the
++      // shared D3D10 device lock (e.g. when a modal dialog or background workspace
++      // starves Wayland frame callbacks). Direct visible surfaces get 250ms (>15x 60Hz).
++      auto waitMs = std::chrono::milliseconds(bounded ? 100 : 250);
++      if (!m_surfaceCond.wait_for(lock, waitMs, donePred))
+         return VK_NOT_READY;
+-    } else {
+-      m_surfaceCond.wait(lock, donePred);
+     }
+ 
+     if (status < 0)
+@@ -222,7 +223,7 @@
+       // Bound the wait; on timeout skip the frame WITHOUT touching the
+       // in-flight semaphores (they must not be reused before the fence).
+       auto tf0 = dxvk::high_resolution_clock::now();
+-      bool fenceOk = waitForSwapchainFence(sync, bounded ? neutronBoundedTimeoutNs() : ~0ull);
++      bool fenceOk = waitForSwapchainFence(sync, bounded ? neutronBoundedTimeoutNs() : kDirectAcquireCapNs);
+       auto tf1 = dxvk::high_resolution_clock::now();
+       g_neutronFenceWaitUs.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(tf1 - tf0).count(), std::memory_order_relaxed);
+       if (!fenceOk) {
+@@ -233,7 +234,7 @@
+       auto ta0 = dxvk::high_resolution_clock::now();
+       m_acquireStatus = m_vkd->vkAcquireNextImageKHR(m_vkd->device(),
+         m_swapchain,
+-        bounded ? neutronBoundedTimeoutNs() : std::numeric_limits<uint64_t>::max(),
++        bounded ? neutronBoundedTimeoutNs() : kDirectAcquireCapNs,
+         sync.acquire, VK_NULL_HANDLE, &m_imageIndex);
+       {
+         uint64_t us = std::chrono::duration_cast<std::chrono::microseconds>(dxvk::high_resolution_clock::now() - ta0).count();
+@@ -276,9 +277,14 @@
+       PresenterSync sync = m_semaphores.at(m_frameIndex);
+ 
+       m_acquireStatus = m_vkd->vkAcquireNextImageKHR(m_vkd->device(),
+-        m_swapchain, std::numeric_limits<uint64_t>::max(),
++        m_swapchain, bounded ? neutronBoundedTimeoutNs() : kDirectAcquireCapNs,
+         sync.acquire, VK_NULL_HANDLE, &m_imageIndex);
+ 
++      if (m_acquireStatus == VK_TIMEOUT) {
++        m_acquireStatus = VK_NOT_READY;
++        return VK_NOT_READY;
++      }
++
+       if (m_acquireStatus < 0) {
+         Logger::info(str::format("Presenter: Got ", m_acquireStatus, " from fresh swapchain"));
+         return softError(m_acquireStatus);
+@@ -407,10 +413,11 @@
+       // retries with its own bounded waits).
+       bool bounded = isBoundedAcquire();
+ 
+-      if (waitForSwapchainFence(nextSync, bounded ? neutronBoundedTimeoutNs() : ~0ull)) {
++      uint64_t eagerCap = bounded ? neutronBoundedTimeoutNs() : kEagerAcquireCapNs;
++      if (waitForSwapchainFence(nextSync, eagerCap)) {
+         m_acquireStatus = m_vkd->vkAcquireNextImageKHR(m_vkd->device(),
+           m_swapchain,
+-          bounded ? neutronBoundedTimeoutNs() : std::numeric_limits<uint64_t>::max(),
++          eagerCap,
+           nextSync.acquire, VK_NULL_HANDLE, &m_imageIndex);
+ 
+         // neutron-bounded-acquire: normalize a bridge-surface timeout to
+@@ -1355,7 +1362,12 @@
+     // device lock) and FIFO backpressure across ~37 chains on one CS thread.
+     // Tearing is a non-issue for these (full-frame UI panel updates).
+     // FLIP/video chains are never bounded and keep their stock selection.
+-    if (isBoundedAcquire()) {
++    bool isChildWin = false;
++#ifdef _WIN32
++    if (m_window)
++      isChildWin = (GetWindowLongW(reinterpret_cast<HWND>(m_window), GWL_STYLE) & WS_CHILD) != 0;
++#endif
++    if (isBoundedAcquire() || isChildWin) {
+       desired[numDesired++] = VK_PRESENT_MODE_MAILBOX_KHR;
+       desired[numDesired++] = VK_PRESENT_MODE_IMMEDIATE_KHR;
+     } else if (!syncInterval) {
+@@ -1592,8 +1604,9 @@
+        * 16 ms blit thread), so treat them like MAILBOX and signal right away. */
+       if (frame.result >= 0 && !isBoundedAcquire() && (frame.mode == VK_PRESENT_MODE_FIFO_KHR || frame.mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR)) {
+         VkResult vr = VK_TIMEOUT;
++        uint32_t waitSlices = 0;
+ 
+-        while (vr == VK_TIMEOUT) {
++        while (vr == VK_TIMEOUT && waitSlices++ < 3u) {
+           constexpr uint64_t sliceTimeout = 100'000'000ull; /* 100 ms */
+ 
+           { std::unique_lock lock(m_frameMutex);
 --- a/src/d3d11/d3d11_swapchain.cpp
 +++ b/src/d3d11/d3d11_swapchain.cpp
-@@ -836,8 +836,25 @@
+@@ -836,8 +836,27 @@
      if (status < 0)
        return E_FAIL;
  
@@ -72,6 +175,8 @@
 +          RotateBackBuffers(immediateContext);
 +        immediateContext->FlushCsChunk();
 +        m_frameId += 1;
++        if (m_frameLatencySignal != nullptr)
++          m_frameLatencySignal->signal(m_frameId);
 +        return S_OK;
 +      }
        return DXGI_STATUS_OCCLUDED;

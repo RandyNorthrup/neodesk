@@ -1,0 +1,243 @@
+Implement empty IEnumVARIANT and get_Count=0 for INetFwAuthorizedApplications
+and INetFwOpenPorts in hnetcfg.dll (mirroring INetFwRules in policy.c).
+
+Without this, Windows applications that enumerate Windows Firewall authorized
+applications or open ports at startup (e.g. NovaStar NovaLCT V5.7.0 calling
+INetFwAuthorizedApplications.GetEnumerator()) receive E_NOTIMPL and abort with
+an unhandled System.NotImplementedException.
+
+--- a/dlls/hnetcfg/apps.c	2026-12-21 16:54:23.645873342 +0000
++++ b/dlls/hnetcfg/apps.c	2026-12-21 16:54:23.645977152 +0000
+@@ -579,8 +579,10 @@
+ {
+     fw_apps *This = impl_from_INetFwAuthorizedApplications( iface );
+ 
+-    FIXME("%p, %p\n", This, count);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, count);
++    if (!count) return E_POINTER;
++    *count = 0;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI fw_apps_Add(
+@@ -614,14 +616,106 @@
+     return NetFwAuthorizedApplication_create( NULL, (void **)app );
+ }
+ 
++typedef struct
++{
++    IEnumVARIANT IEnumVARIANT_iface;
++    LONG ref;
++    fw_apps *apps;
++} fw_apps_enum;
++
++static inline fw_apps_enum *impl_from_fw_apps_enum( IEnumVARIANT *iface )
++{
++    return CONTAINING_RECORD( iface, fw_apps_enum, IEnumVARIANT_iface );
++}
++
++static HRESULT fw_apps_enum_create( fw_apps *apps, IUnknown **obj );
++
++static HRESULT WINAPI fw_apps_enum_QueryInterface( IEnumVARIANT *iface, REFIID riid, void **obj )
++{
++    if (!riid || !obj) return E_INVALIDARG;
++    if (IsEqualGUID( riid, &IID_IEnumVARIANT ) || IsEqualGUID( riid, &IID_IUnknown ))
++    {
++        IEnumVARIANT_AddRef( iface );
++        *obj = iface;
++        return S_OK;
++    }
++    *obj = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI fw_apps_enum_AddRef( IEnumVARIANT *iface )
++{
++    fw_apps_enum *This = impl_from_fw_apps_enum( iface );
++    return InterlockedIncrement( &This->ref );
++}
++
++static ULONG WINAPI fw_apps_enum_Release( IEnumVARIANT *iface )
++{
++    fw_apps_enum *This = impl_from_fw_apps_enum( iface );
++    LONG ref = InterlockedDecrement( &This->ref );
++    if (!ref)
++    {
++        INetFwAuthorizedApplications_Release( &This->apps->INetFwAuthorizedApplications_iface );
++        free( This );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI fw_apps_enum_Next( IEnumVARIANT *iface, ULONG celt, VARIANT *var, ULONG *fetched )
++{
++    if (fetched) *fetched = 0;
++    return S_FALSE;
++}
++
++static HRESULT WINAPI fw_apps_enum_Skip( IEnumVARIANT *iface, ULONG celt )
++{
++    return celt ? S_FALSE : S_OK;
++}
++
++static HRESULT WINAPI fw_apps_enum_Reset( IEnumVARIANT *iface )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI fw_apps_enum_Clone( IEnumVARIANT *iface, IEnumVARIANT **penum )
++{
++    fw_apps_enum *This = impl_from_fw_apps_enum( iface );
++    if (!penum) return E_POINTER;
++    return fw_apps_enum_create( This->apps, (IUnknown **)penum );
++}
++
++static const struct IEnumVARIANTVtbl fw_apps_enum_vtbl =
++{
++    fw_apps_enum_QueryInterface,
++    fw_apps_enum_AddRef,
++    fw_apps_enum_Release,
++    fw_apps_enum_Next,
++    fw_apps_enum_Skip,
++    fw_apps_enum_Reset,
++    fw_apps_enum_Clone
++};
++
++static HRESULT fw_apps_enum_create( fw_apps *apps, IUnknown **obj )
++{
++    fw_apps_enum *e = malloc( sizeof(*e) );
++    if (!e) return E_OUTOFMEMORY;
++    e->IEnumVARIANT_iface.lpVtbl = &fw_apps_enum_vtbl;
++    e->ref = 1;
++    e->apps = apps;
++    INetFwAuthorizedApplications_AddRef( &apps->INetFwAuthorizedApplications_iface );
++    *obj = (IUnknown *)&e->IEnumVARIANT_iface;
++    return S_OK;
++}
++
+ static HRESULT WINAPI fw_apps_get__NewEnum(
+     INetFwAuthorizedApplications *iface,
+     IUnknown **newEnum )
+ {
+     fw_apps *This = impl_from_INetFwAuthorizedApplications( iface );
+ 
+-    FIXME("%p, %p\n", This, newEnum);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, newEnum);
++    if (!newEnum) return E_POINTER;
++    return fw_apps_enum_create( This, newEnum );
+ }
+ 
+ static const struct INetFwAuthorizedApplicationsVtbl fw_apps_vtbl =
+--- a/dlls/hnetcfg/port.c	2026-12-21 16:54:23.645906506 +0000
++++ b/dlls/hnetcfg/port.c	2026-12-21 16:54:23.646019762 +0000
+@@ -2115,14 +2115,106 @@
+     return hr;
+ }
+ 
++typedef struct
++{
++    IEnumVARIANT IEnumVARIANT_iface;
++    LONG ref;
++    fw_ports *ports;
++} fw_ports_enum;
++
++static inline fw_ports_enum *impl_from_fw_ports_enum( IEnumVARIANT *iface )
++{
++    return CONTAINING_RECORD( iface, fw_ports_enum, IEnumVARIANT_iface );
++}
++
++static HRESULT fw_ports_enum_create( fw_ports *ports, IUnknown **obj );
++
++static HRESULT WINAPI fw_ports_enum_QueryInterface( IEnumVARIANT *iface, REFIID riid, void **obj )
++{
++    if (!riid || !obj) return E_INVALIDARG;
++    if (IsEqualGUID( riid, &IID_IEnumVARIANT ) || IsEqualGUID( riid, &IID_IUnknown ))
++    {
++        IEnumVARIANT_AddRef( iface );
++        *obj = iface;
++        return S_OK;
++    }
++    *obj = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG WINAPI fw_ports_enum_AddRef( IEnumVARIANT *iface )
++{
++    fw_ports_enum *This = impl_from_fw_ports_enum( iface );
++    return InterlockedIncrement( &This->ref );
++}
++
++static ULONG WINAPI fw_ports_enum_Release( IEnumVARIANT *iface )
++{
++    fw_ports_enum *This = impl_from_fw_ports_enum( iface );
++    LONG ref = InterlockedDecrement( &This->ref );
++    if (!ref)
++    {
++        INetFwOpenPorts_Release( &This->ports->INetFwOpenPorts_iface );
++        free( This );
++    }
++    return ref;
++}
++
++static HRESULT WINAPI fw_ports_enum_Next( IEnumVARIANT *iface, ULONG celt, VARIANT *var, ULONG *fetched )
++{
++    if (fetched) *fetched = 0;
++    return S_FALSE;
++}
++
++static HRESULT WINAPI fw_ports_enum_Skip( IEnumVARIANT *iface, ULONG celt )
++{
++    return celt ? S_FALSE : S_OK;
++}
++
++static HRESULT WINAPI fw_ports_enum_Reset( IEnumVARIANT *iface )
++{
++    return S_OK;
++}
++
++static HRESULT WINAPI fw_ports_enum_Clone( IEnumVARIANT *iface, IEnumVARIANT **penum )
++{
++    fw_ports_enum *This = impl_from_fw_ports_enum( iface );
++    if (!penum) return E_POINTER;
++    return fw_ports_enum_create( This->ports, (IUnknown **)penum );
++}
++
++static const struct IEnumVARIANTVtbl fw_ports_enum_vtbl =
++{
++    fw_ports_enum_QueryInterface,
++    fw_ports_enum_AddRef,
++    fw_ports_enum_Release,
++    fw_ports_enum_Next,
++    fw_ports_enum_Skip,
++    fw_ports_enum_Reset,
++    fw_ports_enum_Clone
++};
++
++static HRESULT fw_ports_enum_create( fw_ports *ports, IUnknown **obj )
++{
++    fw_ports_enum *e = malloc( sizeof(*e) );
++    if (!e) return E_OUTOFMEMORY;
++    e->IEnumVARIANT_iface.lpVtbl = &fw_ports_enum_vtbl;
++    e->ref = 1;
++    e->ports = ports;
++    INetFwOpenPorts_AddRef( &ports->INetFwOpenPorts_iface );
++    *obj = (IUnknown *)&e->IEnumVARIANT_iface;
++    return S_OK;
++}
++
+ static HRESULT WINAPI fw_ports_get__NewEnum(
+     INetFwOpenPorts *iface,
+     IUnknown **newEnum)
+ {
+     fw_ports *This = impl_from_INetFwOpenPorts( iface );
+ 
+-    FIXME("%p, %p\n", This, newEnum);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, newEnum);
++    if (!newEnum) return E_POINTER;
++    return fw_ports_enum_create( This, newEnum );
+ }
+ 
+ static const struct INetFwOpenPortsVtbl fw_ports_vtbl =

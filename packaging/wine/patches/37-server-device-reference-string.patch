@@ -1,0 +1,45 @@
+--- a/server/device.c
++++ b/server/device.c
+@@ -153,6 +153,8 @@
+ 
+ static void device_dump( struct object *obj, int verbose );
+ static void device_destroy( struct object *obj );
++static struct object *device_lookup_name( struct object *obj, struct unicode_str *name,
++                                          unsigned int attr, struct object *root );
+ static struct object *device_open_file( struct object *obj, unsigned int access,
+                                         unsigned int sharing, unsigned int options );
+ static struct list *device_get_kernel_obj_list( struct object *obj );
+@@ -173,7 +175,7 @@
+     default_get_sd,                   /* get_sd */
+     default_set_sd,                   /* set_sd */
+     default_get_full_name,            /* get_full_name */
+-    no_lookup_name,                   /* lookup_name */
++    device_lookup_name,               /* lookup_name */
+     directory_link_name,              /* link_name */
+     default_unlink_name,              /* unlink_name */
+     device_open_file,                 /* open_file */
+@@ -406,6 +408,24 @@
+     fputs( "Device\n", stderr );
+ }
+ 
++static struct object *device_lookup_name( struct object *obj, struct unicode_str *name,
++                                          unsigned int attr, struct object *root )
++{
++    struct device *device = (struct device *)obj;
++
++    if (!name)
++    {
++        set_error( STATUS_OBJECT_TYPE_MISMATCH );
++        return NULL;
++    }
++    /* Kernel driver DEVICE_OBJECTs (e.g. hidclass.sys, wineusb.sys) accept
++     * trailing reference strings on CreateFileW (such as Logitech DJAPI's
++     * "\DJAPI" suffix on HID interface paths) per Windows IopParseDevice. */
++    if (device->manager && !device->unix_path && name->len)
++        name->len = 0;
++    return NULL;
++}
++
+ static void device_destroy( struct object *obj )
+ {
+     struct device *device = (struct device *)obj;
