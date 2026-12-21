@@ -312,4 +312,44 @@ Installed directly via NeoDesk OS's native **`winget`** and **`choco` (PowerShel
       <sub><strong>CPUID HWMonitor</strong> — Live <code>Intel Core i5-1135G7</code>, RAM, NVMe &amp; network interface telemetry</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/vscode.png" alt="Microsoft Visual Studio Code Native on NeoDesk OS via Zero-Override Auto-DXVK" width="100%"><br>
+      <sub><strong>Visual Studio Code (Electron/Chromium)</strong> — Crisp GPU rendering via automatic bundled DirectComposition DXVK (zero Chromium flags)</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/obsidian.png" alt="Obsidian 1.15.1 Native on NeoDesk OS via Zero-Override Auto-DXVK" width="100%"><br>
+      <sub><strong>Obsidian 1.15.1 (Electron/Chromium)</strong> — Full dark vault launcher via automatic bundled DirectComposition DXVK</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/freecad.png" alt="FreeCAD 26.3.0 3D CAD Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>FreeCAD 26.3.0 (Qt6 / Coin3D)</strong> — Parametric 3D CAD studio running natively on Intel Iris Xe Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/kicad-10.png" alt="KiCad 10.0 EDA Suite Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>KiCad 10.0 (wxWidgets EDA)</strong> — Schematic, PCB, Footprint &amp; Gerber suite running natively via <code>winget</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/musescore-4.png" alt="MuseScore Studio 4 Qt6 Quick Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>MuseScore Studio 4.7.8 (Qt6 Quick)</strong> — Full notation studio rendered via default <code>QSG_RHI_BACKEND=opengl</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/inkscape.png" alt="Inkscape 1.4.4 GTK3 Vector Editor Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Inkscape 1.4.4 (GTK3)</strong> — Native dark vector graphics studio installed via <code>winget</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/localsend.png" alt="LocalSend 1.19.1 Flutter ANGLE App Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>LocalSend 1.19.1 (Flutter / ANGLE)</strong> — Hardware-accelerated Flutter LAN file transfer running natively on Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/bleachbit.png" alt="BleachBit 6.0.6 GTK3 System Cleaner Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>BleachBit 6.0.6 (GTK3)</strong> — Crisp dark-themed Windows utility installed cleanly via <code>winget</code></sub>
+    </td>
+  </tr>
 </table>

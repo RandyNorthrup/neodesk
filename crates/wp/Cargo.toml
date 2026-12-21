@@ -21,3 +21,6 @@ v0_5_6 = ["ffi/v0_5_6"]
 v0_5_13 = ["v0_5_6", "ffi/v0_5_13"]
 v0_5_15 = ["v0_5_13", "ffi/v0_5_15"]
 v0_5_16 = ["v0_5_15", "ffi/v0_5_16"]
+
+[lints]
+# Generated GIR FFI bindings intentionally use unsafe code; do not inherit workspace `unsafe_code = "deny"`.

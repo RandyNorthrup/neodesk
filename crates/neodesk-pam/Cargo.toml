@@ -16,3 +16,6 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+# FFI PAM C ABI module intentionally uses unsafe code; do not inherit workspace `unsafe_code = "deny"`.

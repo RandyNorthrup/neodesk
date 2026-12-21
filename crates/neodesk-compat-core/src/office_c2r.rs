@@ -1669,4 +1669,120 @@ mod tests {
             assert_eq!(src.suite_display_name(), expected);
         }
     }
+
+    #[test]
+    fn office_c2r_source_detection_inference_and_prefix_metadata() {
+        use std::fs;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, expected_pid, expected_slug, expected_modern) in [
+            ("ProPlus2024Retail.img", "ProPlus2024Retail", "microsoft-office-2024", true),
+            ("Home2024Retail.iso", "Home2024Retail", "microsoft-office-2024", true),
+            ("ProPlus2021Retail.img", "ProPlus2021Retail", "microsoft-office-2021", true),
+            ("ProPlus2019Volume.img", "ProPlus2019Volume", "microsoft-office-2019", false),
+            ("HomeBusiness2019.iso", "HomeBusiness2019Retail", "microsoft-office-2019", false),
+            ("HomeStudent2019.img", "HomeStudent2019Retail", "microsoft-office-2019", false),
+            ("O365ProPlus.iso", "O365ProPlusRetail", "microsoft-365", true),
+            ("O365Business.iso", "O365BusinessRetail", "microsoft-365", true),
+            ("O365HomePrem.img", "O365HomePremRetail", "microsoft-365", true),
+        ] {
+            let img = dir.path().join(name);
+            fs::write(&img, b"img").expect("write img");
+            let detected = detect_office_c2r_source(&img).expect("detect office image");
+            assert_eq!(detected.product_id(), expected_pid);
+            assert_eq!(detected.prefix_app_id(), expected_slug);
+            assert_eq!(detected.is_modern_win10_suite(), expected_modern);
+        }
+
+        let unrelated = dir.path().join("ubuntu.iso");
+        fs::write(&unrelated, b"iso").expect("write iso");
+        assert!(detect_office_c2r_source(&unrelated).is_none());
+        assert!(detect_office_c2r_source(&dir.path().join("missing.img")).is_none());
+
+        // Mounted Office/Data directory & adjacent Setup.exe
+        let mounted = dir.path().join("ProPlus2021Mounted");
+        fs::create_dir_all(mounted.join("Office/Data/16.0.14332.20001")).expect("mkdir");
+        assert!(matches!(detect_office_c2r_source(&mounted), Some(OfficeC2rSource::Directory { .. })));
+        let setup_exe = mounted.join("Setup.exe");
+        fs::write(&setup_exe, b"MZ").expect("setup");
+        assert!(matches!(detect_office_c2r_source(&setup_exe), Some(OfficeC2rSource::Directory { .. })));
+
+        // Online OfficeSetup.exe bootstrapper with UTF-16 marker + invalid exe rejection
+        let online_exe = dir.path().join("OfficeSetup.exe");
+        let mut pe = vec![0u8; 128];
+        pe[0..2].copy_from_slice(b"MZ");
+        pe.extend_from_slice(&encode_utf16le("OfficeSetupBootstrapper"));
+        fs::write(&online_exe, &pe).expect("write bootstrapper");
+        let online = detect_office_c2r_source(&online_exe).expect("detect online");
+        assert_eq!(online.prefix_app_id(), "microsoft-365");
+        assert!(online.is_modern_win10_suite());
+        assert_eq!(online.suite_display_name(), "Microsoft 365");
+
+        let empty_exe = dir.path().join("empty.exe");
+        fs::write(&empty_exe, b"").expect("empty");
+        assert!(detect_office_c2r_source(&empty_exe).is_none());
+        let plain_exe = dir.path().join("plain.exe");
+        fs::write(
+            &plain_exe,
+            vec![
+                b'M', b'Z', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        )
+        .expect("plain");
+        assert!(detect_office_c2r_source(&plain_exe).is_none());
+    }
+
+    #[test]
+    fn emit_vk_wine_native_emits_all_registry_value_types() {
+        let mut hive = vec![0u8; 0x2000];
+        let base = 0x1000usize;
+        let write_cell = |buf: &mut [u8], rel: usize, payload: &[u8]| {
+            let total = ((payload.len() + 4) + 7) & !7;
+            let size = -i32::try_from(total).expect("cell size");
+            buf[base + rel..base + rel + 4].copy_from_slice(&size.to_le_bytes());
+            buf[base + rel + 4..base + rel + 4 + payload.len()].copy_from_slice(payload);
+        };
+        let make_vk = |name: &str, raw_len: u32, data_off: u32, val_type: u32| -> Vec<u8> {
+            let mut v = Vec::new();
+            v.extend_from_slice(b"vk");
+            v.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+            v.extend_from_slice(&raw_len.to_le_bytes());
+            v.extend_from_slice(&data_off.to_le_bytes());
+            v.extend_from_slice(&val_type.to_le_bytes());
+            v.extend_from_slice(&1u16.to_le_bytes()); // ASCII name flag
+            v.extend_from_slice(&0u16.to_le_bytes());
+            v.extend_from_slice(name.as_bytes());
+            v
+        };
+
+        let sz = encode_utf16le("Hello\0");
+        write_cell(&mut hive, 0x100, &sz);
+        let exp = encode_utf16le("%ProgramFiles%\\App\0");
+        write_cell(&mut hive, 0x140, &exp);
+        let msz = encode_utf16le("One\0Two\0\0");
+        write_cell(&mut hive, 0x1c0, &msz);
+        write_cell(&mut hive, 0x220, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        write_cell(&mut hive, 0x260, b"db\x00\x00\x00\x00");
+
+        write_cell(&mut hive, 0x300, &make_vk("", u32::try_from(sz.len()).unwrap(), 0x100, 1));
+        write_cell(&mut hive, 0x340, &make_vk("Exp", u32::try_from(exp.len()).unwrap(), 0x140, 2));
+        write_cell(&mut hive, 0x380, &make_vk("Bin", 0x8000_0002, 0x0000_beef, 3));
+        write_cell(&mut hive, 0x3c0, &make_vk("Dw", 0x8000_0004, 0x1234_5678, 4));
+        write_cell(&mut hive, 0x400, &make_vk("Multi", u32::try_from(msz.len()).unwrap(), 0x1c0, 7));
+        write_cell(&mut hive, 0x440, &make_vk("Qw", 8, 0x220, 11));
+        write_cell(&mut hive, 0x480, &make_vk("Big", 6, 0x260, 3));
+
+        let mut out = String::new();
+        for off in [0x300, 0x340, 0x380, 0x3c0, 0x400, 0x440, 0x480] {
+            emit_vk_wine_native(&hive, base, off, &mut out);
+        }
+        assert!(out.contains("@=\"Hello\"\n"));
+        assert!(out.contains("\"Exp\"=str(2):\"%ProgramFiles%\\\\App\"\n"));
+        assert!(out.contains("\"Bin\"=hex:ef,be\n"));
+        assert!(out.contains("\"Dw\"=dword:12345678\n"));
+        assert!(out.contains("\"Multi\"=str(7):\"One\\0Two\\0\"\n"));
+        assert!(out.contains("\"Qw\"=hex(b):01,02,03,04,05,06,07,08\n"));
+        assert!(!out.contains("\"Big\""));
+    }
 }

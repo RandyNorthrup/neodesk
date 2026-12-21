@@ -964,6 +964,56 @@ fn spawn_native_linux_child(manifest: &AppManifest) -> Result<Child, String> {
         .map_err(|err| format!("could not start {}: {err}", manifest.name))
 }
 
+/// Assemble the effective runtime component verbs for a Windows launch, self-healing pre-existing
+/// `.NET 6–10` prefixes (gated by a one-time stamp) and staging NeoDesk's bundled `DirectComposition`
+/// DXVK DLLs for all DXVK-enabled apps when `/usr/lib/wine/dxvk` is present on disk (`H163`/`H166`).
+fn effective_launch_runtime_verbs(
+    pfx: &Path,
+    manifest: &AppManifest,
+    normalized_manifest: &mut AppManifest,
+    bundled_dxvk_ready: bool,
+) -> Vec<String> {
+    let mut verbs = manifest.runtime_verbs.clone();
+    let dotnet_dir = pfx.join("pfx/drive_c/Program Files/dotnet");
+    let dotnet_checked = pfx.join(".dotnet-checked");
+    if !dotnet_dir.exists()
+        && !dotnet_checked.exists()
+        && !verbs.iter().any(|v| v.to_ascii_lowercase().starts_with("dotnetdesktop"))
+    {
+        let target_exe = Path::new(&manifest.executable);
+        if target_exe.is_file()
+            && let Ok(info) = pe::inspect_path(target_exe)
+            && let Some(major) = info.dotnet_desktop_major
+        {
+            let verb = format!("dotnetdesktop{major}");
+            verbs.push(verb.clone());
+            normalized_manifest.runtime_verbs.push(verb);
+            let _ = save_manifest(pfx, normalized_manifest);
+        }
+        let _ = fs::write(&dotnet_checked, b"1\n");
+    }
+    if manifest.enable_dxvk
+        && (manifest.is_game || bundled_dxvk_ready)
+        && !verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk"))
+    {
+        verbs.push("dxvk".to_owned());
+        if !normalized_manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")) {
+            normalized_manifest.runtime_verbs.push("dxvk".to_owned());
+        }
+    }
+    if manifest.is_game && manifest.enable_vkd3d && !verbs.iter().any(|v| v.eq_ignore_ascii_case("vkd3d")) {
+        verbs.push("vkd3d".to_owned());
+        if !normalized_manifest
+            .runtime_verbs
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case("vkd3d") || v.eq_ignore_ascii_case("vkd3d-proton"))
+        {
+            normalized_manifest.runtime_verbs.push("vkd3d".to_owned());
+        }
+    }
+    verbs
+}
+
 /// Spawn a managed Windows app or native Linux game as a tracked child process, automatically
 /// provisioning any missing runtime engine (`GE-Proton` / `umu-run` / `wine`), DirectX Vulkan
 /// translation DLLs, and required runtime components while reporting plain-English status updates.
@@ -985,38 +1035,15 @@ pub fn spawn_windows_child_with_progress(
     let mut normalized_manifest = manifest.clone();
     office_c2r::normalize_office_dll_overrides(&pfx, &mut normalized_manifest);
     refresh_neodesk_reg_if_changed(dirs, &pfx, &normalized_manifest);
+    // Compute effective launch verbs BEFORE `build_windows_env` so `WINEDLLOVERRIDES` receives
+    // `d3d9,d3d10core,d3d11,dxgi=native,builtin` whenever bundled DXVK is staged (`H166`).
+    let bundled_dxvk_ready = Path::new("/usr/lib/wine/dxvk/x86_64-windows").is_dir();
+    let verbs = effective_launch_runtime_verbs(&pfx, manifest, &mut normalized_manifest, bundled_dxvk_ready);
     let mut env = build_windows_env(&normalized_manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &normalized_manifest, progress)?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
     office_c2r::sync_office_vreg_if_needed(&pfx, &env, progress);
-    let mut verbs = manifest.runtime_verbs.clone();
-    // Self-heal pre-existing winget/choco prefixes whose primary PE requires .NET 6–10 Desktop
-    // Runtime (`H163`), gated by a one-time stamp so warm launches add zero extra I/O.
-    let dotnet_dir = pfx.join("pfx/drive_c/Program Files/dotnet");
-    let dotnet_checked = pfx.join(".dotnet-checked");
-    if !dotnet_dir.exists()
-        && !dotnet_checked.exists()
-        && !verbs.iter().any(|v| v.to_ascii_lowercase().starts_with("dotnetdesktop"))
-    {
-        let target_exe = Path::new(&manifest.executable);
-        if target_exe.is_file()
-            && let Ok(info) = pe::inspect_path(target_exe)
-            && let Some(major) = info.dotnet_desktop_major
-        {
-            let verb = format!("dotnetdesktop{major}");
-            verbs.push(verb.clone());
-            normalized_manifest.runtime_verbs.push(verb);
-            let _ = save_manifest(&pfx, &normalized_manifest);
-        }
-        let _ = fs::write(&dotnet_checked, b"1\n");
-    }
-    if manifest.is_game && manifest.enable_dxvk && !verbs.iter().any(|v| v.eq_ignore_ascii_case("dxvk")) {
-        verbs.push("dxvk".to_owned());
-    }
-    if manifest.is_game && manifest.enable_vkd3d && !verbs.iter().any(|v| v.eq_ignore_ascii_case("vkd3d")) {
-        verbs.push("vkd3d".to_owned());
-    }
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
     if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
@@ -2272,5 +2299,51 @@ WINE REGISTRY Version 2
         ));
         assert!(!reg.contains("11111111"), "64-bit Program Files COM server must never be mirrored into Wow6432Node");
         assert!(!reg.contains("22222222"), "already-populated Wow6432Node CLSID must be skipped");
+    }
+
+    #[test]
+    fn effective_launch_runtime_verbs_stages_bundled_dxvk_and_updates_env_overrides() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("windows/wg-vscode");
+        fs::create_dir_all(pfx.join("pfx")).expect("pfx");
+
+        let app = AppManifest {
+            app_id: "wg-vscode".to_owned(),
+            name: "Visual Studio Code".to_owned(),
+            executable: "C:\\Program Files\\Microsoft VS Code\\Code.exe".to_owned(),
+            enable_dxvk: true,
+            is_game: false,
+            runtime_verbs: Vec::new(),
+            ..AppManifest::default()
+        };
+
+        // When bundled DXVK is available on disk, non-game DXVK-enabled apps receive `"dxvk"` in BOTH
+        // `verbs` and `normalized.runtime_verbs`, so `build_windows_env` emits native DirectX overrides.
+        let mut norm_bundled = app.clone();
+        let verbs_bundled = effective_launch_runtime_verbs(&pfx, &app, &mut norm_bundled, true);
+        assert_eq!(verbs_bundled, vec!["dxvk"]);
+        assert!(norm_bundled.runtime_verbs.iter().any(|v| v == "dxvk"));
+        let env = build_windows_env(&norm_bundled, &pfx);
+        let overrides = env.get("WINEDLLOVERRIDES").expect("WINEDLLOVERRIDES");
+        assert!(overrides.contains("d3d11=native,builtin"), "overrides={overrides}");
+        assert!(overrides.contains("dxgi=native,builtin"), "overrides={overrides}");
+
+        // Without bundled DXVK on disk, non-game apps do not trigger a network DXVK download.
+        let mut norm_offline = app.clone();
+        let verbs_offline = effective_launch_runtime_verbs(&pfx, &app, &mut norm_offline, false);
+        assert_eq!(verbs_offline, Vec::<String>::new());
+        assert_eq!(norm_offline.runtime_verbs, Vec::<String>::new());
+
+        // Explicitly disabling DXVK keeps verbs empty even when bundled DXVK is present.
+        let disabled = AppManifest { enable_dxvk: false, ..app };
+        let mut norm_disabled = disabled.clone();
+        assert_eq!(effective_launch_runtime_verbs(&pfx, &disabled, &mut norm_disabled, true), Vec::<String>::new());
+
+        // Games with VKD3D enabled receive both `"dxvk"` and `"vkd3d"` cleanly.
+        let game = AppManifest { is_game: true, enable_dxvk: true, enable_vkd3d: true, ..AppManifest::default() };
+        let mut norm_game = game.clone();
+        let verbs_game = effective_launch_runtime_verbs(&pfx, &game, &mut norm_game, false);
+        assert_eq!(verbs_game, vec!["dxvk", "vkd3d"]);
+        assert_eq!(norm_game.runtime_verbs, vec!["dxvk", "vkd3d"]);
     }
 }

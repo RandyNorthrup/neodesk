@@ -1928,4 +1928,78 @@ mod tests {
         assert_eq!(parse_osk_key_event("other>>foo"), None);
         assert!(escape_lua_regex("NeoDesk (v1.0) \"test\"").contains("\\\""));
     }
+
+    #[test]
+    fn socket_wire_helpers_and_direct_unix_request_roundtrip() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        assert_eq!(socket_command(&s(&["-j", "clients"])).as_deref(), Some("j/clients"));
+        assert_eq!(socket_command(&s(&["-j"])), None);
+        assert_eq!(socket_command(&s(&["dispatch", "exit"])).as_deref(), Some("dispatch exit"));
+        assert_eq!(socket_command(&s(&["eval", "hl.dsp.exit()"])).as_deref(), Some("eval hl.dsp.exit()"));
+        assert_eq!(socket_command(&s(&["reload"])).as_deref(), Some("reload"));
+        assert_eq!(socket_command(&s(&["keyword", "a", "b"])).as_deref(), Some("keyword a b"));
+        assert_eq!(socket_command(&s(&["version"])), None);
+        assert_eq!(socket_command(&[]), None);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock_path = dir.path().join(".socket.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock_path).expect("bind unix socket");
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 64];
+            let n = conn.read(&mut buf).expect("read");
+            let req = String::from_utf8_lossy(&buf[..n]);
+            conn.write_all(format!("reply:{req}").as_bytes()).expect("write");
+        });
+        let reply = request_socket_at(&sock_path, "j/activewindow", Duration::from_secs(2)).expect("socket reply");
+        assert_eq!(reply, "reply:j/activewindow");
+        server.join().expect("server thread");
+        let _ = path_uses_system_hyprctl();
+    }
+
+    #[test]
+    fn active_window_state_snap_window_and_osk_geometry_math() {
+        let (hypr, calls) = recording(vec![("activewindow", r#"{"address":"0x55a1","floating":false}"#)]);
+        assert_eq!(hypr.active_window_state(), Ok(Some(("0x55a1".to_owned(), false))));
+        hypr.snap_window("0x55a1", false, 10, 20, 640, 480).expect("snap tiled");
+        hypr.snap_window("0x55a1", true, 30, 40, 800, 600).expect("snap floating");
+        assert!(hypr.snap_window("0x55a1", true, 0, 0, 0, 400).is_err());
+        assert!(hypr.snap_window("0x55a1", true, 0, 0, 400, -1).is_err());
+        let rec = calls.lock().unwrap();
+        assert_eq!(rec.iter().filter(|c| c.iter().any(|a| a.contains("window.float"))).count(), 1);
+        assert_eq!(rec.iter().filter(|c| c.iter().any(|a| a.contains("window.resize"))).count(), 2);
+        assert_eq!(rec.iter().filter(|c| c.iter().any(|a| a.contains("window.move"))).count(), 2);
+
+        let (hypr_empty, _) = recording(vec![("activewindow", "{}")]);
+        assert_eq!(hypr_empty.active_window_state(), Ok(None));
+
+        for pos in OskStartPosition::ALL {
+            assert_eq!(OskStartPosition::parse(pos.as_str()), Some(pos));
+            assert_eq!(OskStartPosition::parse(&pos.label().to_uppercase()), Some(pos));
+            assert_eq!(pos.is_tiled(), pos.preselect_dir().is_some());
+            let r = compute_tiled_default_split_ratio(pos, 1920, 1080, 640, 320);
+            assert!((0.4..=1.6).contains(&r));
+        }
+        assert_eq!(OskStartPosition::parse("center"), None);
+        assert!((compute_tiled_default_split_ratio(OskStartPosition::Bottom, 0, 1080, 640, 320) - 1.0).abs() < 1e-6);
+
+        let geom = WindowGeometry {
+            address: "0x1".into(),
+            x: 0,
+            y: 700,
+            width: 1920,
+            height: 380,
+            floating: false,
+            workspace_id: 1,
+        };
+        assert!(is_at_tiled_position(OskStartPosition::Bottom, &geom, 0, 0, 1920, 1080));
+        assert!(!is_at_tiled_position(OskStartPosition::Floating, &geom, 0, 0, 1920, 1080));
+        for pos in OskStartPosition::ALL {
+            let delta = compute_edge_split_ratio_delta(pos, &geom, 1920, 1080, 640, 320);
+            assert!((-0.6..=0.6).contains(&delta));
+        }
+        assert!(compute_edge_split_ratio_delta(OskStartPosition::Right, &geom, 0, 1080, 640, 320).abs() < 1e-6);
+        assert!(compute_edge_split_ratio_delta(OskStartPosition::Left, &geom, 1920, 1080, 0, 320).abs() < 1e-6);
+        assert!(compute_bottom_split_ratio_delta(0, 300, 1080).abs() < 1e-6);
+    }
 }

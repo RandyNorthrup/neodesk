@@ -3074,4 +3074,94 @@ mod tests {
         fs::write(cores_dir.join("mesen_libretro.so"), b"ELF").unwrap();
         let _nes_plan = resolve_rom_runtime(&dirs, &nes_settings);
     }
+
+    #[test]
+    fn standalone_flatpak_argv_retroarch_cfg_and_live_udp_commands() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = test_dirs(tmp.path());
+        let rom_path = tmp.path().join("game.iso");
+        fs::write(&rom_path, b"ROM").expect("write rom");
+        let insp = inspect_rom_bytes("game.nes", b"NES\x1a\x02\x01").expect("nes");
+        let mut settings = load_rom_settings(&dirs, &insp);
+        settings.fullscreen = true;
+        settings.mute = true;
+        settings.rewind_enabled = true;
+        settings.show_fps_overlay = true;
+        settings.video_filter = VideoFilter::Sharp;
+        settings.aspect_ratio = AspectRatio::SixteenNine;
+        settings.vsync = VsyncMode::LowLatency;
+
+        // Every standalone emulator CLI translation arm
+        for bin in [
+            "dolphin-emu",
+            "pcsx2-qt",
+            "duckstation-qt",
+            "cemu",
+            "rpcs3",
+            "xenia_canary",
+            "PPSSPPSDL",
+            "mgba-qt",
+            "mame",
+            "dosbox-staging",
+            "scummvm",
+            "custom-emu",
+        ] {
+            let argv = build_standalone_emulator_argv(bin, &settings, "/games/test.rom".to_owned());
+            assert!(argv.iter().any(|a| a == bin));
+            assert_eq!(argv.last().map(String::as_str), Some("/games/test.rom"));
+        }
+        settings.fullscreen = false;
+        settings.aspect_ratio = AspectRatio::FourThree;
+        assert!(
+            build_standalone_emulator_argv("pcsx2", &settings, "g.iso".to_owned())
+                .contains(&"-nofullscreen".to_owned())
+        );
+        assert!(build_standalone_emulator_argv("mame", &settings, "g.zip".to_owned()).contains(&"-window".to_owned()));
+
+        // Every Flatpak engine kind & argv translation arm
+        for (fp_id, expected_kind) in [
+            ("net.pcsx2.PCSX2", "pcsx2-flatpak"),
+            ("net.rpcs3.RPCS3", "rpcs3-flatpak"),
+            ("app.ryujinx.Ryujinx", "ryujinx-flatpak"),
+            ("org.duckstation.DuckStation", "duckstation-flatpak"),
+            ("info.cemu.Cemu", "cemu-flatpak"),
+            ("org.ppsspp.PPSSPP", "ppsspp-flatpak"),
+            ("net.kuribo64.melonDS", "melonds-flatpak"),
+            ("org.flycast.Flycast", "flycast-flatpak"),
+            ("org.azahar_emu.Azahar", "azahar-flatpak"),
+            ("app.xemu.xemu", "xemu-flatpak"),
+            ("org.DolphinEmu.dolphin-emu", "dolphin-flatpak"),
+            ("dev.eden_emu.eden", "eden-flatpak"),
+            ("org.example.Other", "flatpak"),
+        ] {
+            assert_eq!(flatpak_engine_kind(fp_id), expected_kind);
+            let argv = build_flatpak_emulator_argv(fp_id, &settings, &rom_path);
+            assert!(argv.iter().any(|a| a == fp_id));
+        }
+
+        // RetroArch override cfg + core options + shader preset discovery
+        let shaders_dir = dirs.data_home.join(paths::APP_NAME).join("compat/shaders/crt");
+        fs::create_dir_all(&shaders_dir).expect("shaders");
+        fs::write(shaders_dir.join("crt-easymode.slangp"), b"shaders = 0\n").expect("shader");
+        fs::create_dir_all(dirs.data_home.join(paths::APP_NAME).join("compat/autoconfig")).expect("autoconfig");
+        settings.video_filter = VideoFilter::Crt;
+        settings.vsync = VsyncMode::Adaptive;
+        let cfg = render_retroarch_override_cfg(&dirs, &settings, Some(55355));
+        assert!(cfg.contains("network_cmd_port = \"55355\""));
+        assert!(cfg.contains("video_shader_enable = \"true\""));
+        assert!(cfg.contains("vrr_runloop_enable = \"true\""));
+        for scale in 1..=4u8 {
+            settings.resolution_scale = scale;
+            assert!(render_libretro_core_options(&settings).contains("dolphin_renderer = \"Vulkan\""));
+        }
+
+        // Real localhost UDP live control roundtrip
+        let listener = UdpSocket::bind("127.0.0.1:0").expect("bind udp");
+        listener.set_read_timeout(Some(std::time::Duration::from_secs(2))).expect("timeout");
+        let port = listener.local_addr().expect("addr").port();
+        assert!(send_live_command(port, "PAUSE_TOGGLE"));
+        let mut buf = [0u8; 32];
+        let (n, _) = listener.recv_from(&mut buf).expect("recv udp");
+        assert_eq!(&buf[..n], b"PAUSE_TOGGLE\n");
+    }
 }

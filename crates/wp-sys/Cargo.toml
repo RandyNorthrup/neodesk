@@ -55,3 +55,6 @@ v0_5_13 = ["v0_5_6"]
 v0_5_15 = ["v0_5_13"]
 v0_5_16 = ["v0_5_15"]
 
+[lints]
+# Generated C FFI declarations intentionally use unsafe code; do not inherit workspace `unsafe_code = "deny"`.
+

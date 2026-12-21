@@ -12,3 +12,6 @@ publish = false
 glib.workspace = true
 gtk = { package = "gtk4", version = "0.11", features = ["v4_24"] }
 gtk4-layer-shell-sys = "0.7"
+
+[lints]
+# FFI bindings to libgtk4-layer-shell intentionally use unsafe code; do not inherit workspace `unsafe_code = "deny"`.
