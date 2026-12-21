@@ -42,6 +42,7 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
+use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wayland_protocols_wlr::screencopy::v1::client::{
@@ -230,8 +231,11 @@ struct ProtoClient {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
+    seat: Option<wl_seat::WlSeat>,
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
+    activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+    last_activation_token: Option<String>,
     configure_count: u32,
     last_configure_size: (i32, i32),
     last_configure_states: Vec<u32>,
@@ -253,11 +257,44 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
             match interface.as_str() {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
+                "wl_seat" => state.seat = Some(registry.bind(name, version.min(7), qh, ())),
                 "wl_shm" => state.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
+                "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for ProtoClient {
+    fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<xdg_activation_v1::XdgActivationV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_activation_v1::XdgActivationV1,
+        _: xdg_activation_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for ProtoClient {
+    fn event(
+        state: &mut Self,
+        _: &xdg_activation_token_v1::XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            state.last_activation_token = Some(token);
         }
     }
 }
@@ -4149,6 +4186,122 @@ fn off_workspace_capture_and_input_do_not_switch_or_move_windows() -> TestResult
     assert_eq!(bg_after.workspace, "3", "BackgroundApp must stay on workspace 3");
     let active = client.active_window()?.ok_or("active window missing")?;
     assert_eq!(active.title, "ActiveWork", "ActiveWork on workspace 1 must keep focus");
+
+    top2.destroy();
+    xdg2.destroy();
+    surf2.destroy();
+    top1.destroy();
+    xdg1.destroy();
+    surf1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn background_xdg_activation_never_yanks_windows_across_workspaces() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let runtime = tmp.path().join("run");
+    let config_home = tmp.path().join("config");
+    let state_home = tmp.path().join("state");
+    let wayland_name = "wayland-neodesk-xdg-act";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let stream = UnixStream::connect(runtime.join(wayland_name))?;
+    let conn = Connection::from_socket(stream)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let act = st.activation.as_ref().ok_or("missing xdg_activation_v1")?.clone();
+    let seat = st.seat.as_ref().ok_or("missing wl_seat")?.clone();
+
+    let mut map_win = |title: &str,
+                       fill: u8|
+     -> Result<
+        (wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, tempfile::NamedTempFile),
+        Box<dyn Error>,
+    > {
+        let surf = comp.create_surface(&qh, ());
+        let xdg = wm.get_xdg_surface(&surf, &qh, ());
+        let top = xdg.get_toplevel(&qh, ());
+        top.set_title(title.to_owned());
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+        let (w, h) = st.last_configure_size;
+        let f = tempfile::NamedTempFile::new()?;
+        let len = usize::try_from(w)? * usize::try_from(h)? * 4;
+        std::io::Write::write_all(&mut f.as_file(), &vec![fill; len])?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), i32::try_from(len)?, &qh, ());
+        let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+        surf.attach(Some(&buf), 0, 0);
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+        Ok((surf, xdg, top, f))
+    };
+
+    let (surf1, xdg1, top1, _f1) = map_win("ActiveTerm", 0x20)?;
+    let (surf2, xdg2, top2, _f2) = map_win("BgBrowser", 0x40)?;
+
+    let wins = client.windows()?;
+    let bg_win = wins.iter().find(|w| w.title == "BgBrowser").ok_or("missing BgBrowser")?.clone();
+    client.move_window_to_workspace(&bg_win, "2")?;
+    queue.roundtrip(&mut st)?;
+    assert_eq!(client.workspaces()?.1, "1");
+
+    // 1) Un-serialed activation (e.g. Chrome/Electron automated tab focus) must NEVER yank BgBrowser or switch workspaces.
+    st.last_activation_token = None;
+    let tok_no_serial = act.get_activation_token(&qh, ());
+    tok_no_serial.commit();
+    queue.roundtrip(&mut st)?;
+    let t1 = st.last_activation_token.clone().ok_or("missing token 1")?;
+    act.activate(t1, &surf2);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(client.workspaces()?.1, "1", "un-serialed activation must not switch workspaces");
+    let bg_after1 = client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?;
+    assert_eq!(bg_after1.workspace, "2", "un-serialed activation must never pull BgBrowser onto workspace 1");
+
+    // 2) Activation initiated from a hidden workspace surface (BgBrowser on ws 2) must also be ignored.
+    st.last_activation_token = None;
+    let tok_from_bg = act.get_activation_token(&qh, ());
+    tok_from_bg.set_serial(42, &seat);
+    tok_from_bg.set_surface(&surf2);
+    tok_from_bg.commit();
+    queue.roundtrip(&mut st)?;
+    let t2 = st.last_activation_token.clone().ok_or("missing token 2")?;
+    act.activate(t2, &surf2);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(client.workspaces()?.1, "1", "background-workspace activation must not steal active workspace");
+    let bg_after2 = client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?;
+    assert_eq!(bg_after2.workspace, "2", "background-workspace activation must keep BgBrowser on workspace 2");
+
+    // 3) Genuine user-clicked activation from ActiveTerm on ws 1 switches cleanly to ws 2 WITHOUT yanking BgBrowser off ws 2.
+    st.last_activation_token = None;
+    let tok_user = act.get_activation_token(&qh, ());
+    tok_user.set_serial(99, &seat);
+    tok_user.set_surface(&surf1);
+    tok_user.commit();
+    queue.roundtrip(&mut st)?;
+    let t3 = st.last_activation_token.clone().ok_or("missing token 3")?;
+    act.activate(t3, &surf2);
+    queue.roundtrip(&mut st)?;
+    assert_eq!(
+        client.workspaces()?.1,
+        "2",
+        "user-initiated activation from active workspace should switch to target workspace"
+    );
+    let bg_after3 = client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?;
+    assert_eq!(
+        bg_after3.workspace, "2",
+        "BgBrowser must stay on its own workspace 2 instead of being yanked to workspace 1"
+    );
 
     top2.destroy();
     xdg2.destroy();

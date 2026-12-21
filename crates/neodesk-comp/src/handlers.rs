@@ -4,6 +4,7 @@
 //! Smithay Wayland protocol handler implementations for [`NeoDeskComp`].
 
 use std::borrow::Cow;
+use std::time::Duration;
 
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
@@ -765,10 +766,26 @@ impl XdgActivationHandler for NeoDeskComp {
     fn request_activation(
         &mut self,
         _token: XdgActivationToken,
-        _token_data: XdgActivationTokenData,
+        token_data: XdgActivationTokenData,
         surface: WlSurface,
     ) {
         if self.is_locked() {
+            return;
+        }
+        // Only honour fresh, user-initiated activation tokens (`serial.is_some()`, <= 10 s old).
+        // Background/automated activations (e.g. Chrome/Electron tab automation or background apps)
+        // omit a seat input serial and must never yank windows or steal focus across workspaces (`H168`).
+        if token_data.serial.is_none() || token_data.timestamp.elapsed() > Duration::from_secs(10) {
+            return;
+        }
+        // Reject activations initiated from a surface on a hidden/background workspace.
+        if let Some(ref req_surface) = token_data.surface
+            && let Some(req_win) = self
+                .windows
+                .iter()
+                .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == req_surface.id()))
+            && req_win.workspace != self.active_workspace
+        {
             return;
         }
         let target_addr = self
@@ -777,7 +794,9 @@ impl XdgActivationHandler for NeoDeskComp {
             .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()))
             .map(|m| m.address.clone());
         if let Some(address) = target_addr {
-            self.restore_window_by_address(&address);
+            // Focus on the target's own workspace (or unminimise if minimised) — never forcibly
+            // pull a non-minimised window off another workspace onto the active workspace.
+            self.focus_window_by_address(&address);
         }
     }
 }
