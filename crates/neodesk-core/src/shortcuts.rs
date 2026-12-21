@@ -360,7 +360,7 @@ impl ShortcutSet {
         push("terminal-q", "Open Terminal", "Super+q", false, "neodesk terminal");
         push("explorer", "Open File Explorer", "Super+e", false, "neodesk explorer");
         push("files", "Open Files", "Super+f", false, "neodesk explorer");
-        push("task-manager", "Open Task Manager", "Super+s", false, "neodesk task-manager");
+        push("task-manager", "Open Task Manager", "Ctrl+Alt+Delete", false, "neodesk task-manager");
         push("lock-session", "Lock Screen", "Super+l", false, "@lock-session");
         push("close-focused", "Close Focused Window", "Super+c", false, "@close-focused");
         push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
@@ -435,13 +435,36 @@ impl ShortcutSet {
 
     /// Load shortcuts from `path`; returns [`Self::defaults`] if the file does not exist yet.
     ///
+    /// Automatically migrates legacy stock default `task-manager` (`Super+s`) to `Ctrl+Alt+Delete`
+    /// when `Ctrl+Alt+Delete` is not already claimed by another binding, preserving any user
+    /// customisation.
+    ///
     /// # Errors
     /// Returns an error if the file exists but cannot be read or contains invalid TOML / bindings.
     pub fn load_or_default(path: &Path) -> Result<Self, ShortcutError> {
         match fs::read_to_string(path) {
-            Ok(text) => Self::parse_toml(&text),
+            Ok(text) => {
+                let mut set = Self::parse_toml(&text)?;
+                set.migrate_legacy_defaults();
+                Ok(set)
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Self::defaults()),
             Err(err) => Err(ShortcutError::Io(format!("could not read {}: {err}", path.display()))),
+        }
+    }
+
+    fn migrate_legacy_defaults(&mut self) {
+        let Ok(legacy_tm) = KeyCombo::parse("Super+s", false) else { return };
+        let Ok(new_tm) = KeyCombo::parse("Ctrl+Alt+Delete", false) else { return };
+        let already_used = self.bindings.iter().any(|b| b.combo == new_tm);
+        if already_used {
+            return;
+        }
+        for binding in &mut self.bindings {
+            if binding.id == "task-manager" && binding.combo == legacy_tm {
+                binding.combo = new_tm.clone();
+                break;
+            }
         }
     }
 
@@ -587,6 +610,23 @@ mod tests {
         assert_eq!(action(Modifiers::SUPER, "Return").as_deref(), Some("neodesk terminal"));
         assert_eq!(action(Modifiers::SUPER, "f").as_deref(), Some("neodesk explorer"));
         assert_eq!(action(Modifiers::SUPER, "c").as_deref(), Some("@close-focused"));
+        assert_eq!(action(Modifiers::CTRL | Modifiers::ALT, "Delete").as_deref(), Some("neodesk task-manager"));
+        assert!(action(Modifiers::SUPER, "s").is_none(), "Task Manager uses Ctrl+Alt+Delete");
+
+        // Legacy stock `shortcuts.toml` (`task-manager` = `Super+s`) migrates cleanly to `Ctrl+Alt+Delete`.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let legacy = tmp.path().join("shortcuts.toml");
+        fs::write(
+            &legacy,
+            "[[shortcut]]\nid = \"task-manager\"\nlabel = \"Open Task Manager\"\nkeys = \"Super+s\"\naction = \"neodesk task-manager\"\n",
+        )
+        .expect("write legacy");
+        let loaded = ShortcutSet::load_or_default(&legacy).expect("load legacy");
+        assert_eq!(
+            loaded.match_input(Modifiers::CTRL | Modifiers::ALT, "Delete", false).map(|s| s.id.as_str()),
+            Some("task-manager")
+        );
+        assert!(loaded.match_input(Modifiers::SUPER, "s", false).is_none());
         assert_eq!(action(Modifiers::SUPER_SHIFT, "e").as_deref(), Some("@exit-session"));
         let screen = Modifiers::SUPER | Modifiers::ALT | Modifiers::SHIFT;
         assert_eq!(action(screen, "3").as_deref(), Some("neodesk screenshot screen"));

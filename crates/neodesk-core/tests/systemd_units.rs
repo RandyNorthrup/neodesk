@@ -55,6 +55,7 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-bar.service",
             "neodesk-ble-bridge.service",
             "neodesk-explorer.service",
+            "neodesk-headless-audio.service",
             "neodesk-indexer.service",
             "neodesk-office-update.service",
             "neodesk-onedrive.service",
@@ -127,6 +128,7 @@ fn systemd_analyze_accepts_every_packaged_unit() {
             .replace("/usr/bin/neodesk-explorer", "/usr/bin/true")
             .replace("/usr/bin/neodesk-compat", "/usr/bin/true")
             .replace("/usr/lib/neodesk/neodesk-update-check", "/usr/bin/true")
+            .replace("/usr/lib/neodesk/neodesk-headless-audio", "/usr/bin/true")
             .replace("/usr/bin/neodesk", "/usr/bin/true")
             .replace("/usr/bin/scx_lavd", "/usr/bin/true");
         fs::write(&copy, text).expect("write unit copy");

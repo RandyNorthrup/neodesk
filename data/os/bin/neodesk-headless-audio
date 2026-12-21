@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# NeoDesk OS — Automatic Virtual Stereo PipeWire Sink for Headless / Cloud / No-Audio-Hardware Systems.
+#
+# On laptops and desktops with physical sound hardware, exits immediately with zero changes.
+# On headless cloud GPU servers or VMs with no ALSA cards, creates a clean 48 kHz stereo
+# virtual PipeWire sink so games, browsers, RustDesk, Sunshine/Moonlight, and OBS have
+# working audio output & monitor capture out of the box.
+set -euo pipefail
+
+# If any physical ALSA sound card exists, hardware audio is available — nothing to do.
+if [ -r /proc/asound/cards ] && grep -Eq '^[[:space:]]*[0-9]+[[:space:]]+\[' /proc/asound/cards; then
+	exit 0
+fi
+
+command -v pactl >/dev/null 2>&1 || exit 0
+
+# Wait briefly for pipewire-pulse socket to finish starting.
+ready=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	if pactl info >/dev/null 2>&1; then
+		ready=1
+		break
+	fi
+	sleep 0.3
+done
+[ "$ready" -eq 1 ] || exit 0
+
+# Do not duplicate if a virtual or real sink (other than PipeWire's auto_null) already exists.
+if pactl list sinks short 2>/dev/null | grep -Eq 'neodesk-(virtual|gpu)-audio'; then
+	exit 0
+fi
+if pactl list sinks short 2>/dev/null | awk '{print $2}' | grep -Evq '^(auto_null)?$'; then
+	exit 0
+fi
+
+pactl load-module module-null-sink \
+	sink_name=neodesk-virtual-audio \
+	rate=48000 \
+	channels=2 \
+	channel_map=front-left,front-right \
+	'sink_properties=device.description="NeoDesk Virtual Audio"' >/dev/null 2>&1 || true
+pactl set-default-sink neodesk-virtual-audio >/dev/null 2>&1 || true

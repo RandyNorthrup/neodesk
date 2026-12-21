@@ -123,7 +123,12 @@ impl Built {
             Control::Slider(c) => {
                 Kind::Slider { minimum: c.minimum, maximum: c.maximum, step: c.step, unit: c.unit.clone() }
             }
-            Control::Text(c) => Kind::Text { placeholder: c.placeholder.clone() },
+            Control::Text(c) => Kind::Text {
+                placeholder: c.placeholder.clone(),
+                secret: c.secret,
+                file_picker: c.file_picker.clone(),
+                commit_on_blur: c.commit_on_blur,
+            },
             Control::Items(c) => Kind::Items { reorderable: c.reorderable },
             Control::Rows(c) => Kind::Rows { empty: c.empty.clone() },
             Control::Action(c) => Kind::Action { destructive: c.destructive },

@@ -53,6 +53,7 @@ const UPDATE_CHANNELS: &[&str] = &["stable", "testing"];
 const NMCLI: &str = "/usr/bin/nmcli";
 const IP: &str = "/usr/bin/ip";
 const IW: &str = "/usr/bin/iw";
+const TC: &str = "/usr/bin/tc";
 const PLYMOUTH_SET_THEME: &str = "/usr/bin/plymouth-set-default-theme";
 
 const PROTECTED_PACKAGES: &[&str] = &[
@@ -592,6 +593,63 @@ fn wifi_monitor(interface: &str, mode: &str, env: &mut Environment<'_>) -> Resul
     Ok(())
 }
 
+/// Apply or clear kernel `tc` bandwidth limits (`down_mbps` egress toward clients, `up_mbps` ingress
+/// from clients; `0` = unlimited) on an active hotspot or shared network interface.
+fn hotspot_limits(
+    interface: &str,
+    down_mbps_str: &str,
+    up_mbps_str: &str,
+    env: &mut Environment<'_>,
+) -> Result<(), HelperError> {
+    if !valid_iface_name(interface) {
+        return Err(HelperError::Refused(format!("invalid interface name: '{interface}'")));
+    }
+    let iface_dir = env.sys_net.join(interface);
+    if !iface_dir.is_dir() {
+        return Err(HelperError::Refused(format!("network interface '{interface}' does not exist")));
+    }
+    let down_mbps: u32 = down_mbps_str
+        .parse()
+        .ok()
+        .filter(|&v| v <= neodesk_core::hotspot::MAX_BANDWIDTH_MBPS)
+        .ok_or_else(|| HelperError::Refused(format!("invalid download limit: '{down_mbps_str}'")))?;
+    let up_mbps: u32 = up_mbps_str
+        .parse()
+        .ok()
+        .filter(|&v| v <= neodesk_core::hotspot::MAX_BANDWIDTH_MBPS)
+        .ok_or_else(|| HelperError::Refused(format!("invalid upload limit: '{up_mbps_str}'")))?;
+
+    // Clear any existing root/ingress qdiscs cleanly (non-zero is normal if none were attached).
+    let _ = (env.run)(&[TC, "qdisc", "del", "dev", interface, "root"]);
+    let _ = (env.run)(&[TC, "qdisc", "del", "dev", interface, "ingress"]);
+
+    if down_mbps > 0 {
+        let rate = format!("{down_mbps}mbit");
+        let code = (env.run)(&[
+            TC, "qdisc", "replace", "dev", interface, "root", "tbf", "rate", &rate, "burst", "64kbit", "latency",
+            "50ms",
+        ]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("tc egress rate limit failed with status {code}")));
+        }
+    }
+    if up_mbps > 0 {
+        let code = (env.run)(&[TC, "qdisc", "add", "dev", interface, "handle", "ffff:", "ingress"]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("tc ingress qdisc failed with status {code}")));
+        }
+        let rate = format!("{up_mbps}mbit");
+        let code = (env.run)(&[
+            TC, "filter", "add", "dev", interface, "parent", "ffff:", "protocol", "all", "u32", "match", "u32", "0",
+            "0", "police", "rate", &rate, "burst", "64kbit", "drop", "flowid", ":1",
+        ]);
+        if code != 0 {
+            return Err(HelperError::Failed(format!("tc ingress police filter failed with status {code}")));
+        }
+    }
+    Ok(())
+}
+
 fn service(action: &str, unit: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     if !SERVICE_ACTIONS.contains(&action) || !valid_service_unit(unit) {
         return Err(HelperError::Refused(format!("invalid service request: '{action}' '{unit}'")));
@@ -947,6 +1005,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
         }
         ["wifi-monitor", iface, mode] => {
             wifi_monitor(iface, mode, env)?;
+            Ok(EXIT_OK)
+        }
+        ["hotspot-limits", iface, down, up] => {
+            hotspot_limits(iface, down, up, env)?;
             Ok(EXIT_OK)
         }
         ["service", action, unit] => {
@@ -1407,6 +1469,26 @@ mod tests {
         assert_eq!(run_with(&words(&["wifi-monitor", "eth0", "on"]), &mut env), EXIT_REFUSED);
         assert_eq!(run_with(&words(&["wifi-monitor", "../wlan0", "on"]), &mut env), EXIT_REFUSED);
         assert_eq!(run_with(&words(&["wifi-monitor", "wlan0", "promisc"]), &mut env), EXIT_REFUSED);
+    }
+
+    #[test]
+    fn hotspot_limits_validates_interface_and_applies_tc_caps() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("net/wlan0/wireless")).expect("wlan0");
+        let ran = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+        let mut run = |argv: &[&str]| {
+            ran.borrow_mut().push(argv.iter().map(|s| (*s).to_owned()).collect());
+            0
+        };
+        let mut env = test_env(dir.path(), &mut run);
+
+        assert_eq!(run_with(&words(&["hotspot-limits", "wlan0", "25", "10"]), &mut env), EXIT_OK);
+        assert!(ran.borrow().iter().any(|c| c.contains(&"25mbit".to_owned())));
+        assert!(ran.borrow().iter().any(|c| c.contains(&"10mbit".to_owned())));
+        assert_eq!(run_with(&words(&["hotspot-limits", "wlan0", "0", "0"]), &mut env), EXIT_OK);
+        assert_eq!(run_with(&words(&["hotspot-limits", "wlan0", "99999", "0"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["hotspot-limits", "../bad", "10", "10"]), &mut env), EXIT_REFUSED);
+        assert_eq!(run_with(&words(&["hotspot-limits", "missing0", "10", "10"]), &mut env), EXIT_REFUSED);
     }
 
     #[test]

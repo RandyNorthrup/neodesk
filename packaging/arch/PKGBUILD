@@ -16,7 +16,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt6-wayland'
-         'wl-clipboard' 'networkmanager' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
+         'wl-clipboard' 'networkmanager' 'networkmanager-openvpn' 'networkmanager-openconnect' 'networkmanager-strongswan' 'networkmanager-l2tp' 'strongswan' 'networkmanager-vpnc' 'networkmanager-pptp' 'dnsmasq' 'firewalld' 'bluez' 'bluez-utils' 'gnome-keyring' 'pipewire-pulse' 'pipewire-alsa' 'pipewire-jack' 'alsa-utils' 'rtkit' 'sof-firmware' 'alsa-firmware' 'alsa-ucm-conf'
          'power-profiles-daemon' 'upower' 'fprintd' 'bubblewrap' 'wf-recorder' 'ffmpeg' 'ffmpegthumbnailer'
          'gstreamer' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly'
          'gst-libav' 'gst-plugin-va' 'gst-plugin-pipewire' 'libva-utils'
@@ -118,6 +118,7 @@ package() {
 	install -Dm644 data/systemd/neodesk-usbmux-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-usbmux-bridge.service"
 	install -Dm644 data/systemd/neodesk-ble-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-ble-bridge.service"
 	install -Dm644 data/systemd/neodesk-vr-bridge.service "$pkgdir/usr/lib/systemd/user/neodesk-vr-bridge.service"
+	install -Dm644 data/systemd/neodesk-headless-audio.service "$pkgdir/usr/lib/systemd/user/neodesk-headless-audio.service"
 	install -Dm644 data/systemd/neodesk-update-check.service "$pkgdir/usr/lib/systemd/user/neodesk-update-check.service"
 	install -Dm644 data/systemd/neodesk-update-check.timer "$pkgdir/usr/lib/systemd/user/neodesk-update-check.timer"
 	install -Dm755 data/os/pacman/neodesk-update-check "$pkgdir/usr/lib/neodesk/neodesk-update-check"
@@ -243,13 +244,23 @@ package() {
 	install -Dm644 data/os/udev/60-neodesk-ioschedulers.rules "$pkgdir/usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules"
 	install -Dm644 data/os/udev/61-neodesk-power-perf.rules "$pkgdir/usr/lib/udev/rules.d/61-neodesk-power-perf.rules"
 	install -Dm755 data/os/bin/neodesk-cpu-epp "$pkgdir/usr/lib/neodesk/neodesk-cpu-epp"
+	install -Dm755 data/os/bin/neodesk-headless-audio "$pkgdir/usr/lib/neodesk/neodesk-headless-audio"
+	install -Dm755 data/os/bin/neodesk-rustdesk-defaults "$pkgdir/usr/lib/neodesk/neodesk-rustdesk-defaults"
+	install -Dm644 data/os/systemd/rustdesk-neodesk.conf \
+		"$pkgdir/usr/lib/systemd/system/rustdesk.service.d/10-neodesk-wayland.conf"
 	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
+	install -Dm644 data/os/firewalld/neodesk-shared-isolated.xml \
+		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-isolated.xml"
+	install -Dm644 data/os/firewalld/neodesk-shared-lan.xml \
+		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-lan.xml"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"
 	install -Dm644 data/os/modprobe/neodesk-rtlsdr-blacklist.conf \
 		"$pkgdir/usr/lib/modprobe.d/neodesk-rtlsdr-blacklist.conf"
+	install -Dm644 data/os/modprobe/99-neodesk-nvidia.conf \
+		"$pkgdir/usr/lib/modprobe.d/99-neodesk-nvidia.conf"
 	install -Dm644 data/os/fontconfig/60-neodesk-windows-fonts.conf "$pkgdir/etc/fonts/conf.d/60-neodesk-windows-fonts.conf"
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"

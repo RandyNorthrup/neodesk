@@ -46,7 +46,7 @@ A pure-Rust native GTK 4 Wayland terminal built to be your daily driver (replaci
 
 ---
 
-## Task Manager (`neodesk task-manager`, `Ctrl+Shift+Esc`)
+## Task Manager (`neodesk task-manager`, `Ctrl+Alt+Delete`)
 
 A **7-tab** Windows 11-inspired native system monitor:
 - **Processes** — live CPU, memory, and disk usage with terminate/kill controls

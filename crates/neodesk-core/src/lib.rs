@@ -12,6 +12,7 @@ pub mod config_watch;
 pub mod desktop_entries;
 pub mod drives;
 pub mod helper;
+pub mod hotspot;
 pub mod i18n;
 pub mod ipc;
 pub mod launching;

@@ -25,7 +25,37 @@ BASIC
     · eth0 | Cable unplugged | network-wired-symbolic | 
  VPN
   Rows 'VPNs' empty='No VPN set up'
-    · Office | Not connected | network-vpn-symbolic | Connect
+    · Office | Not connected · OpenVPN | network-vpn-symbolic | Connect, Remove (danger)
+  Text 'Import a VPN file' — OpenVPN (.ovpn), WireGuard (.conf), or Cisco (.pcf) — click Browse… or enter a path placeholder='~/Downloads/office.ovpn'
+  Choice 'Add a VPN connection' — Guided setup for WireGuard, OpenVPN, IKEv2, L2TP/IPsec, Cisco AnyConnect, GlobalProtect, Pulse, Fortinet, VPNC & PPTP
+    · '': Choose a VPN type to set up manually
+    · 'wireguard': WireGuard (modern, fast)
+    · 'openvpn': OpenVPN
+    · 'ikev2': IKEv2 / IPsec (strongSwan)
+    · 'l2tp': L2TP / IPsec
+    · 'openconnect-anyconnect': Cisco AnyConnect (OpenConnect)
+    · 'openconnect-gp': Palo Alto GlobalProtect
+    · 'openconnect-pulse': Pulse Secure / Ivanti / Juniper
+    · 'openconnect-fortinet': Fortinet FortiGate SSL VPN
+    · 'vpnc': Cisco IPsec (VPNC)
+    · 'pptp': PPTP (legacy)
+  Group 'VPN setup' empty='Pick a VPN type above or import a profile file to get started'
+ Internet sharing
+  Rows 'Active shared connections' empty='Not sharing Internet'
+  Choice 'Share Internet over' — Share your active Internet connection via another Wi-Fi card, Thunderbolt PC-to-PC cable, USB / USB-C adapter, Ethernet NIC, or Bluetooth tethering
+    · '': Choose an adapter to share Internet
+    · 'wifi:wlan0': Wi-Fi Hotspot — wlan0
+    · 'thunderbolt:thunderbolt0': Thunderbolt PC-to-PC — thunderbolt0
+    · 'usb:enp66s0u2u4': USB / USB-C Connection — enp66s0u2u4
+    · 'ethernet:eth0': Ethernet NIC — eth0
+    · 'bluetooth:hci0': Bluetooth Tethering (PAN) — hci0
+  Group 'Sharing options' empty='Choose an adapter above to set security, privacy & access levels and start sharing'
+  Choice 'Hotspot profiles' — Save & call reusable profiles (Guest with limits & isolation, Private with full permissions & max speed, or create new custom profiles)
+    · '': Choose a hotspot profile to edit or start
+    · 'guest': Guest — Isolated · Client isolation · 25M↓/10M↑ · Max 5 devices · 120m limit
+    · 'private': Private — Full access · 5 GHz · Unlimited speed
+    · '__new__': + Create new hotspot profile…
+  Group 'Hotspot profile settings' empty='Select Guest, Private, or + Create new hotspot profile… above to customize limits & thresholds'
  Login pages
   Action 'Open the Wi-Fi login page' — For hotel, café and airport networks that ask you to sign in destructive=False
 ADVANCED
@@ -64,8 +94,7 @@ ADVANCED
   Choice 'Default Wi-Fi interface' — Adapter used first when multiple Wi-Fi interfaces are present
     · '': Automatic
   Rows 'Monitor mode' — Switch a capable Wi-Fi adapter between managed and monitor mode empty='No adapter with monitor mode'
- Hidden and imported networks
+ Hidden networks
   Text 'Hidden network name' placeholder=''
   Rows 'Join it' empty='Nothing here'
     · Type its name above |  |  | Join (secret) [Password (empty if open)]
-  Text 'Import a VPN file' — OpenVPN .ovpn or WireGuard .conf placeholder='~/Downloads/office.ovpn'

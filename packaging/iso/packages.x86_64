@@ -95,6 +95,14 @@ iw
 ethtool
 wireless-regdb
 wireguard-tools
+networkmanager-openvpn
+networkmanager-openconnect
+networkmanager-strongswan
+networkmanager-l2tp
+strongswan
+networkmanager-vpnc
+networkmanager-pptp
+dnsmasq
 bluez-obex
 libldac
 libfreeaptx

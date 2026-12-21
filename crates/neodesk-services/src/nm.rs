@@ -1335,6 +1335,27 @@ impl Nm {
         self.add_and_activate(settings, device_path, "/").await
     }
 
+    /// Start a shared Wi-Fi Hotspot configured from a saved [`neodesk_core::hotspot::HotspotProfile`].
+    ///
+    /// # Errors
+    /// Profile validation failed or NetworkManager refused activation.
+    pub async fn start_hotspot_profile(
+        &self,
+        profile: &neodesk_core::hotspot::HotspotProfile,
+        password: &str,
+        device_path: &str,
+        interface: Option<&str>,
+        zone: &str,
+    ) -> Result<Option<Active>, CallError> {
+        let settings = hotspot_profile_settings(profile, password, interface, zone)?;
+        for existing in self.connections() {
+            if existing.id() == HOTSPOT_PROFILE_ID {
+                let _ = self.delete(&existing.path).await;
+            }
+        }
+        self.add_and_activate(settings, device_path, "/").await
+    }
+
     /// Stop the currently active Wi-Fi Hotspot connection, if running.
     ///
     /// # Errors
@@ -1431,6 +1452,44 @@ pub fn parse_iw_supports_monitor(output: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether `iw phy <phy> info` output lists `* AP` under `Supported interface modes`.
+#[must_use]
+pub fn parse_iw_supports_ap(output: &str) -> bool {
+    let mut in_modes = false;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Supported interface modes:") {
+            in_modes = true;
+            continue;
+        }
+        if in_modes {
+            if let Some(mode) = trimmed.strip_prefix('*') {
+                if mode.trim() == "AP" {
+                    return true;
+                }
+            } else {
+                in_modes = false;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the wireless phy backing `iface` supports Access Point (Hotspot) mode.
+#[must_use]
+pub fn wifi_supports_ap(sys_net: &std::path::Path, iface: &str) -> bool {
+    let phy = read_sysfs(&sys_net.join(iface).join("phy80211").join("name"));
+    if phy.is_empty() {
+        return false;
+    }
+    std::process::Command::new(IW)
+        .args(["phy", &phy, "info"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| parse_iw_supports_ap(&String::from_utf8_lossy(&o.stdout)))
 }
 
 /// Whether the wireless phy backing `iface` supports monitor mode.
@@ -1534,6 +1593,84 @@ pub fn hotspot_settings(
     ]))
 }
 
+/// Build NetworkManager `AddAndActivateConnection` settings from a [`neodesk_core::hotspot::HotspotProfile`]
+/// (supporting WPA2, WPA3 SAE, Open, 5 GHz/2.4 GHz/Auto band, stealth hidden SSID, AP client isolation,
+/// and enforced `firewalld` privacy/access zone).
+///
+/// # Errors
+/// Returns a [`CallError`] if the profile SSID or passphrase fails validation.
+pub fn hotspot_profile_settings(
+    profile: &neodesk_core::hotspot::HotspotProfile,
+    password: &str,
+    interface: Option<&str>,
+    zone: &str,
+) -> Result<HashMap<String, HashMap<String, OwnedValue>>, CallError> {
+    let ssid_clean = profile.ssid.trim();
+    if ssid_clean.is_empty() || ssid_clean.len() > 32 {
+        return Err(CallError { name: None, message: "Hotspot name must be between 1 and 32 characters".to_owned() });
+    }
+    let is_open = profile.security == "open";
+    if !is_open {
+        let pw_len = password.chars().count();
+        if !(8..=63).contains(&pw_len) || password.chars().any(char::is_control) {
+            return Err(CallError {
+                name: None,
+                message: "Hotspot password must be 8 to 63 printable characters".to_owned(),
+            });
+        }
+    }
+    let to_val = |v: Value<'_>| v.try_to_owned().map_err(|e| CallError { name: None, message: e.to_string() });
+    let mut conn = HashMap::from([
+        ("id".to_owned(), to_val(Value::from(HOTSPOT_PROFILE_ID.to_owned()))?),
+        ("uuid".to_owned(), to_val(Value::from(glib::uuid_string_random().to_string()))?),
+        ("type".to_owned(), to_val(Value::from("802-11-wireless".to_owned()))?),
+        ("autoconnect".to_owned(), to_val(Value::from(false))?),
+        ("zone".to_owned(), to_val(Value::from(zone.to_owned()))?),
+    ]);
+    if let Some(iface) = interface.filter(|s| !s.is_empty()) {
+        conn.insert("interface-name".to_owned(), to_val(Value::from(iface.to_owned()))?);
+    }
+    let mut wireless = HashMap::from([
+        ("ssid".to_owned(), to_val(Value::from(ssid_clean.as_bytes().to_vec()))?),
+        ("mode".to_owned(), to_val(Value::from("ap".to_owned()))?),
+    ]);
+    if matches!(profile.band.as_str(), "a" | "bg") {
+        wireless.insert("band".to_owned(), to_val(Value::from(profile.band.clone()))?);
+    }
+    if profile.hidden_ssid {
+        wireless.insert("hidden".to_owned(), to_val(Value::from(true))?);
+    }
+    if profile.ap_isolation {
+        wireless.insert("ap-isolation".to_owned(), to_val(Value::from(1_i32))?);
+    }
+    let ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    let ipv6 = HashMap::from([("method".to_owned(), to_val(Value::from("ignore".to_owned()))?)]);
+    let mut map = HashMap::from([
+        ("connection".to_owned(), conn),
+        ("802-11-wireless".to_owned(), wireless),
+        ("ipv4".to_owned(), ipv4),
+        ("ipv6".to_owned(), ipv6),
+    ]);
+    if !is_open {
+        let security = if profile.security == "wpa3" {
+            HashMap::from([
+                ("key-mgmt".to_owned(), to_val(Value::from("sae".to_owned()))?),
+                ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
+            ])
+        } else {
+            HashMap::from([
+                ("key-mgmt".to_owned(), to_val(Value::from("wpa-psk".to_owned()))?),
+                ("proto".to_owned(), to_val(Value::from(vec!["rsn".to_owned()]))?),
+                ("pairwise".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
+                ("group".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
+                ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
+            ])
+        };
+        map.insert("802-11-wireless-security".to_owned(), security);
+    }
+    Ok(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1599,5 +1736,15 @@ mod tests {
         assert_eq!(dbus::value_string(&cfg["802-11-wireless"]["mode"]), "ap");
         assert_eq!(dbus::value_string(&cfg["ipv4"]["method"]), "shared");
         assert_eq!(dbus::value_string(&cfg["802-11-wireless-security"]["psk"]), pw);
+
+        let guest = neodesk_core::hotspot::HotspotProfile::guest("TestBox");
+        let gcfg = hotspot_profile_settings(&guest, &pw, Some("wlan0"), "neodesk-shared-isolated")
+            .expect("valid guest profile");
+        assert_eq!(dbus::value_string(&gcfg["connection"]["zone"]), "neodesk-shared-isolated");
+        assert_eq!(dbus::value_integer(&gcfg["802-11-wireless"]["ap-isolation"]), Some(1));
+        assert!(parse_iw_supports_ap(
+            "Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\t\t * AP\n\tBand 1:\n"
+        ));
+        assert!(!parse_iw_supports_ap("Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\tBand 1:\n"));
     }
 }

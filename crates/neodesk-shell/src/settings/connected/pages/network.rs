@@ -8,12 +8,21 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use neodesk_core::config::Value as ConfigValue;
+use neodesk_core::hotspot::HotspotProfile;
 
 use crate::settings::connected::backends::ipaddr::{IPV4, IPV6};
-use crate::settings::connected::backends::network::{Details, IpConfig, ManualIp, NetworkService, PORTAL_PAGE};
+use crate::settings::connected::backends::network::{
+    Details, IpConfig, ManualIp, NetworkService, OPENVPN_PROTO_PORTS, PORTAL_PAGE, SHARE_ACCESS_LEVELS,
+    SHARE_WIFI_BANDS, SHARE_WIFI_SECURITY, ShareSpec, VPN_SETUP_KINDS, VpnSetupSpec,
+};
 use crate::settings::context::Desktop;
-use crate::settings::controls::build::{NOTHING_HERE, action, choice, info, rows, text, toggle};
-use crate::settings::controls::{Options, PageSpec, Res, Row, RowAction, Section, SettingError, get, options, set};
+use crate::settings::controls::build::{
+    NOTHING_HERE, action, choice, draft_file_text, draft_secret_text, draft_text, file_text, group, info, rows, text,
+    toggle,
+};
+use crate::settings::controls::{
+    Control, Options, PageSpec, Res, Row, RowAction, Section, SettingError, get, options, set,
+};
 
 /// IPv4's methods.
 pub const IP4_METHODS: [(&str, &str); 3] =
@@ -92,6 +101,11 @@ pub struct NetworkPage {
     hidden_ssid: RefCell<String>,
     revealed_password: RefCell<Option<(String, String)>>,
     speed_status: Rc<RefCell<String>>,
+    vpn_draft: RefCell<VpnSetupSpec>,
+    wg_public_key: RefCell<String>,
+    share_draft: RefCell<ShareSpec>,
+    hotspot_profile_sel: RefCell<String>,
+    hotspot_draft: RefCell<HotspotProfile>,
 }
 
 impl NetworkPage {
@@ -107,6 +121,11 @@ impl NetworkPage {
             hidden_ssid: RefCell::new(String::new()),
             revealed_password: RefCell::new(None),
             speed_status: Rc::new(RefCell::new("Not tested yet".to_owned())),
+            vpn_draft: RefCell::new(VpnSetupSpec::default()),
+            wg_public_key: RefCell::new(String::new()),
+            share_draft: RefCell::new(ShareSpec::default()),
+            hotspot_profile_sel: RefCell::new(String::new()),
+            hotspot_draft: RefCell::new(HotspotProfile::default()),
         })
     }
 
@@ -122,6 +141,11 @@ impl NetworkPage {
             hidden_ssid: RefCell::new(String::new()),
             revealed_password: RefCell::new(None),
             speed_status: Rc::new(RefCell::new("Not tested yet".to_owned())),
+            vpn_draft: RefCell::new(VpnSetupSpec::default()),
+            wg_public_key: RefCell::new(String::new()),
+            share_draft: RefCell::new(ShareSpec::default()),
+            hotspot_profile_sel: RefCell::new(String::new()),
+            hotspot_draft: RefCell::new(HotspotProfile::default()),
         })
     }
 
@@ -184,7 +208,7 @@ impl NetworkPage {
             .collect())
     }
 
-    /// VPN connections with Connect/Disconnect.
+    /// VPN connections with Connect/Disconnect and Remove.
     ///
     /// # Errors
     /// NetworkManager is not running.
@@ -194,13 +218,482 @@ impl NetworkPage {
             .vpns()
             .into_iter()
             .map(|vpn| {
-                let (service, uuid) = (Rc::clone(&service), vpn.uuid.clone());
-                let toggle =
-                    RowAction::new(if vpn.active { "Disconnect" } else { "Connect" }, move || service.toggle(&uuid));
-                let detail = if vpn.active { "Connected" } else { "Not connected" };
-                Row::new(&vpn.name, detail, vec![toggle], "network-vpn-symbolic")
+                let (svc_toggle, uuid_toggle) = (Rc::clone(&service), vpn.uuid.clone());
+                let toggle = RowAction::new(if vpn.active { "Disconnect" } else { "Connect" }, move || {
+                    svc_toggle.toggle(&uuid_toggle)
+                });
+                let (svc_del, uuid_del) = (Rc::clone(&service), vpn.uuid.clone());
+                let remove = RowAction::new("Remove", move || svc_del.delete_connection(&uuid_del)).destructive();
+                let status = if vpn.active { "Connected" } else { "Not connected" };
+                let detail =
+                    if vpn.vpn_kind.is_empty() { status.to_owned() } else { format!("{status} · {}", vpn.vpn_kind) };
+                Row::new(&vpn.name, &detail, vec![toggle, remove], "network-vpn-symbolic")
             })
             .collect())
+    }
+
+    fn set_vpn_kind(&self, kind: &str) {
+        let mut draft = self.vpn_draft.borrow_mut();
+        if draft.kind != kind {
+            *draft = VpnSetupSpec {
+                kind: kind.to_owned(),
+                group: if kind == "openvpn" { "udp-1194".to_owned() } else { String::new() },
+                wg_allowed_ips: if kind == "wireguard" { "0.0.0.0/0, ::/0".to_owned() } else { String::new() },
+                ..VpnSetupSpec::default()
+            };
+            self.wg_public_key.borrow_mut().clear();
+        }
+    }
+
+    fn generate_wg_keys(&self) -> Res<String> {
+        let (priv_key, pub_key) = self.service()?.generate_wireguard_keypair()?;
+        self.vpn_draft.borrow_mut().wg_private_key = priv_key;
+        self.wg_public_key.replace(pub_key.clone());
+        let _ = neodesk_core::launching::copy_text(&pub_key);
+        Ok(format!("Generated WireGuard keypair — public key copied: {pub_key}"))
+    }
+
+    fn save_vpn_draft(&self) -> Res<String> {
+        let spec = self.vpn_draft.borrow().clone();
+        let msg = self.service()?.create_vpn(&spec)?;
+        *self.vpn_draft.borrow_mut() = VpnSetupSpec::default();
+        self.wg_public_key.borrow_mut().clear();
+        Ok(msg)
+    }
+
+    fn cancel_vpn_draft(&self) -> String {
+        *self.vpn_draft.borrow_mut() = VpnSetupSpec::default();
+        self.wg_public_key.borrow_mut().clear();
+        "VPN setup cancelled".to_owned()
+    }
+
+    /// Dynamic controls tailored to the selected VPN protocol in `Add a VPN connection`.
+    #[allow(clippy::too_many_lines)] // clear per-protocol form layout
+    pub fn vpn_setup_controls(self: &Rc<Self>) -> Vec<Control> {
+        let kind = self.vpn_draft.borrow().kind.clone();
+        if kind.is_empty() {
+            return Vec::new();
+        }
+        let p = || Rc::clone(self);
+        let cert_pats: &[&str] = &["*.crt", "*.pem", "*.cer", "*.der", "*.p12", "*.pfx", "*.key"];
+        let mut out: Vec<Control> = Vec::new();
+
+        let (g_name, s_name) = (p(), p());
+        out.push(draft_text(
+            "Connection name",
+            get(move || Ok(g_name.vpn_draft.borrow().name.clone())),
+            set(move |v: String| {
+                s_name.vpn_draft.borrow_mut().name = v;
+                Ok(())
+            }),
+            "Home VPN or Work VPN",
+            "",
+        ));
+
+        let gw_placeholder = match kind.as_str() {
+            "wireguard" => "vpn.example.com:51820",
+            "openconnect-anyconnect" | "openconnect-gp" | "openconnect-pulse" | "openconnect-fortinet" => {
+                "vpn.company.com"
+            }
+            _ => "vpn.example.com",
+        };
+        let (read_gw, write_gw) = (p(), p());
+        out.push(draft_text(
+            "Server / Gateway",
+            get(move || Ok(read_gw.vpn_draft.borrow().gateway.clone())),
+            set(move |v: String| {
+                write_gw.vpn_draft.borrow_mut().gateway = v;
+                Ok(())
+            }),
+            gw_placeholder,
+            "",
+        ));
+
+        match kind.as_str() {
+            "wireguard" => {
+                let (g_addr, s_addr) = (p(), p());
+                out.push(draft_text(
+                    "Local IP address",
+                    get(move || Ok(g_addr.vpn_draft.borrow().wg_address.clone())),
+                    set(move |v: String| {
+                        s_addr.vpn_draft.borrow_mut().wg_address = v;
+                        Ok(())
+                    }),
+                    "10.0.0.2/24, 1.1.1.1",
+                    "Interface IP/prefix (add comma + DNS server if needed)",
+                ));
+                let (g_priv, s_priv) = (p(), p());
+                out.push(draft_secret_text(
+                    "Private key",
+                    get(move || Ok(g_priv.vpn_draft.borrow().wg_private_key.clone())),
+                    set(move |v: String| {
+                        s_priv.vpn_draft.borrow_mut().wg_private_key = v;
+                        Ok(())
+                    }),
+                    "Base64 private key (or click Generate keypair)",
+                    "",
+                ));
+                let wg_gen = p();
+                out.push(rows(
+                    "WireGuard keypair",
+                    get(move || {
+                        let wg_page = Rc::clone(&wg_gen);
+                        let pub_k = wg_gen.wg_public_key.borrow().clone();
+                        let detail = if pub_k.is_empty() {
+                            "Creates a new private key here and copies your public key for your server".to_owned()
+                        } else {
+                            format!("Public key (copied): {pub_k}")
+                        };
+                        Ok(vec![Row::new(
+                            "Generate client keys",
+                            &detail,
+                            vec![RowAction::new("Generate keypair", move || wg_page.generate_wg_keys())],
+                            "dialog-password-symbolic",
+                        )])
+                    }),
+                    NOTHING_HERE,
+                    "",
+                ));
+                let (g_spub, s_spub) = (p(), p());
+                out.push(draft_text(
+                    "Server public key",
+                    get(move || Ok(g_spub.vpn_draft.borrow().wg_server_pubkey.clone())),
+                    set(move |v: String| {
+                        s_spub.vpn_draft.borrow_mut().wg_server_pubkey = v;
+                        Ok(())
+                    }),
+                    "Base64 peer public key from your VPN server",
+                    "",
+                ));
+                let (g_psk, s_psk) = (p(), p());
+                out.push(draft_secret_text(
+                    "Preshared key (optional)",
+                    get(move || Ok(g_psk.vpn_draft.borrow().psk.clone())),
+                    set(move |v: String| {
+                        s_psk.vpn_draft.borrow_mut().psk = v;
+                        Ok(())
+                    }),
+                    "Optional extra post-quantum symmetric key",
+                    "",
+                ));
+                let (g_allow, s_allow) = (p(), p());
+                out.push(draft_text(
+                    "Allowed IPs",
+                    get(move || Ok(g_allow.vpn_draft.borrow().wg_allowed_ips.clone())),
+                    set(move |v: String| {
+                        s_allow.vpn_draft.borrow_mut().wg_allowed_ips = v;
+                        Ok(())
+                    }),
+                    "0.0.0.0/0, ::/0",
+                    "Subnets routed through the tunnel (e.g. 10.10.11.0/24 for home LAN only)",
+                ));
+            }
+            "openvpn" => {
+                let (g_proto, s_proto) = (p(), p());
+                out.push(choice(
+                    "Protocol & port",
+                    get(|| Ok(options(&OPENVPN_PROTO_PORTS))),
+                    get(move || Ok(g_proto.vpn_draft.borrow().group.clone())),
+                    set(move |v: String| {
+                        s_proto.vpn_draft.borrow_mut().group = v;
+                        Ok(())
+                    }),
+                    "",
+                ));
+                let (g_u, s_u) = (p(), p());
+                out.push(draft_text(
+                    "Username",
+                    get(move || Ok(g_u.vpn_draft.borrow().username.clone())),
+                    set(move |v: String| {
+                        s_u.vpn_draft.borrow_mut().username = v;
+                        Ok(())
+                    }),
+                    "VPN account username",
+                    "",
+                ));
+                let (g_pw, s_pw) = (p(), p());
+                out.push(draft_secret_text(
+                    "Password (optional)",
+                    get(move || Ok(g_pw.vpn_draft.borrow().password.clone())),
+                    set(move |v: String| {
+                        s_pw.vpn_draft.borrow_mut().password = v;
+                        Ok(())
+                    }),
+                    "Leave blank to be asked each time you connect",
+                    "",
+                ));
+                let (g_ca, s_ca) = (p(), p());
+                out.push(draft_file_text(
+                    "CA certificate (optional)",
+                    get(move || Ok(g_ca.vpn_draft.borrow().ca_cert.clone())),
+                    set(move |v: String| {
+                        s_ca.vpn_draft.borrow_mut().ca_cert = v;
+                        Ok(())
+                    }),
+                    "~/Downloads/ca.crt",
+                    "",
+                    "Choose CA Certificate",
+                    cert_pats,
+                ));
+                let (read_cert, write_cert) = (p(), p());
+                out.push(draft_file_text(
+                    "Client certificate (optional)",
+                    get(move || Ok(read_cert.vpn_draft.borrow().client_cert.clone())),
+                    set(move |v: String| {
+                        write_cert.vpn_draft.borrow_mut().client_cert = v;
+                        Ok(())
+                    }),
+                    "~/Downloads/client.crt",
+                    "",
+                    "Choose Client Certificate",
+                    cert_pats,
+                ));
+                let (read_key, write_key) = (p(), p());
+                out.push(draft_file_text(
+                    "Client private key (optional)",
+                    get(move || Ok(read_key.vpn_draft.borrow().client_key.clone())),
+                    set(move |v: String| {
+                        write_key.vpn_draft.borrow_mut().client_key = v;
+                        Ok(())
+                    }),
+                    "~/Downloads/client.key",
+                    "",
+                    "Choose Client Private Key",
+                    cert_pats,
+                ));
+            }
+            "ikev2" => {
+                let (g_u, s_u) = (p(), p());
+                out.push(draft_text(
+                    "Username",
+                    get(move || Ok(g_u.vpn_draft.borrow().username.clone())),
+                    set(move |v: String| {
+                        s_u.vpn_draft.borrow_mut().username = v;
+                        Ok(())
+                    }),
+                    "EAP username (leave blank if using a pre-shared key)",
+                    "",
+                ));
+                let (g_pw, s_pw) = (p(), p());
+                out.push(draft_secret_text(
+                    "Password (optional)",
+                    get(move || Ok(g_pw.vpn_draft.borrow().password.clone())),
+                    set(move |v: String| {
+                        s_pw.vpn_draft.borrow_mut().password = v;
+                        Ok(())
+                    }),
+                    "EAP password (leave blank to prompt on connect)",
+                    "",
+                ));
+                let (g_psk, s_psk) = (p(), p());
+                out.push(draft_secret_text(
+                    "Pre-shared key (optional)",
+                    get(move || Ok(g_psk.vpn_draft.borrow().psk.clone())),
+                    set(move |v: String| {
+                        s_psk.vpn_draft.borrow_mut().psk = v;
+                        Ok(())
+                    }),
+                    "Only needed for PSK authentication without a username",
+                    "",
+                ));
+                let (g_ca, s_ca) = (p(), p());
+                out.push(draft_file_text(
+                    "CA certificate (optional)",
+                    get(move || Ok(g_ca.vpn_draft.borrow().ca_cert.clone())),
+                    set(move |v: String| {
+                        s_ca.vpn_draft.borrow_mut().ca_cert = v;
+                        Ok(())
+                    }),
+                    "~/Downloads/ca.pem",
+                    "Empty uses system trusted root certificates",
+                    "Choose CA Certificate",
+                    cert_pats,
+                ));
+            }
+            "l2tp" => {
+                let (g_u, s_u) = (p(), p());
+                out.push(draft_text(
+                    "Username",
+                    get(move || Ok(g_u.vpn_draft.borrow().username.clone())),
+                    set(move |v: String| {
+                        s_u.vpn_draft.borrow_mut().username = v;
+                        Ok(())
+                    }),
+                    "VPN account username",
+                    "",
+                ));
+                let (g_pw, s_pw) = (p(), p());
+                out.push(draft_secret_text(
+                    "Password (optional)",
+                    get(move || Ok(g_pw.vpn_draft.borrow().password.clone())),
+                    set(move |v: String| {
+                        s_pw.vpn_draft.borrow_mut().password = v;
+                        Ok(())
+                    }),
+                    "Leave blank to prompt on connect",
+                    "",
+                ));
+                let (g_psk, s_psk) = (p(), p());
+                out.push(draft_secret_text(
+                    "IPsec pre-shared key (PSK)",
+                    get(move || Ok(g_psk.vpn_draft.borrow().psk.clone())),
+                    set(move |v: String| {
+                        s_psk.vpn_draft.borrow_mut().psk = v;
+                        Ok(())
+                    }),
+                    "Shared IPsec secret from your router or IT admin",
+                    "",
+                ));
+            }
+            "openconnect-anyconnect" | "openconnect-gp" | "openconnect-pulse" | "openconnect-fortinet" => {
+                let (g_u, s_u) = (p(), p());
+                out.push(draft_text(
+                    "Username (optional)",
+                    get(move || Ok(g_u.vpn_draft.borrow().username.clone())),
+                    set(move |v: String| {
+                        s_u.vpn_draft.borrow_mut().username = v;
+                        Ok(())
+                    }),
+                    "Corporate username (SSO / MFA prompts automatically on connect)",
+                    "",
+                ));
+                let (g_ca, s_ca) = (p(), p());
+                out.push(draft_file_text(
+                    "CA certificate (optional)",
+                    get(move || Ok(g_ca.vpn_draft.borrow().ca_cert.clone())),
+                    set(move |v: String| {
+                        s_ca.vpn_draft.borrow_mut().ca_cert = v;
+                        Ok(())
+                    }),
+                    "~/Downloads/company-ca.pem",
+                    "Empty uses system trusted root certificates",
+                    "Choose CA Certificate",
+                    cert_pats,
+                ));
+            }
+            "vpnc" => {
+                let (g_grp, s_grp) = (p(), p());
+                out.push(draft_text(
+                    "Group name",
+                    get(move || Ok(g_grp.vpn_draft.borrow().group.clone())),
+                    set(move |v: String| {
+                        s_grp.vpn_draft.borrow_mut().group = v;
+                        Ok(())
+                    }),
+                    "Cisco IPsec Group ID",
+                    "",
+                ));
+                let (g_psk, s_psk) = (p(), p());
+                out.push(draft_secret_text(
+                    "Group secret",
+                    get(move || Ok(g_psk.vpn_draft.borrow().psk.clone())),
+                    set(move |v: String| {
+                        s_psk.vpn_draft.borrow_mut().psk = v;
+                        Ok(())
+                    }),
+                    "IPsec group password / shared secret",
+                    "",
+                ));
+                let (g_u, s_u) = (p(), p());
+                out.push(draft_text(
+                    "Username",
+                    get(move || Ok(g_u.vpn_draft.borrow().username.clone())),
+                    set(move |v: String| {
+                        s_u.vpn_draft.borrow_mut().username = v;
+                        Ok(())
+                    }),
+                    "Xauth username",
+                    "",
+                ));
+                let (g_pw, s_pw) = (p(), p());
+                out.push(draft_secret_text(
+                    "Password (optional)",
+                    get(move || Ok(g_pw.vpn_draft.borrow().password.clone())),
+                    set(move |v: String| {
+                        s_pw.vpn_draft.borrow_mut().password = v;
+                        Ok(())
+                    }),
+                    "Leave blank to prompt on connect",
+                    "",
+                ));
+            }
+            "pptp" => {
+                let (g_u, s_u) = (p(), p());
+                out.push(draft_text(
+                    "Username",
+                    get(move || Ok(g_u.vpn_draft.borrow().username.clone())),
+                    set(move |v: String| {
+                        s_u.vpn_draft.borrow_mut().username = v;
+                        Ok(())
+                    }),
+                    "PPTP username",
+                    "",
+                ));
+                let (g_pw, s_pw) = (p(), p());
+                out.push(draft_secret_text(
+                    "Password (optional)",
+                    get(move || Ok(g_pw.vpn_draft.borrow().password.clone())),
+                    set(move |v: String| {
+                        s_pw.vpn_draft.borrow_mut().password = v;
+                        Ok(())
+                    }),
+                    "Leave blank to prompt on connect",
+                    "",
+                ));
+                let (g_dom, s_dom) = (p(), p());
+                out.push(draft_text(
+                    "NT Domain (optional)",
+                    get(move || Ok(g_dom.vpn_draft.borrow().group.clone())),
+                    set(move |v: String| {
+                        s_dom.vpn_draft.borrow_mut().group = v;
+                        Ok(())
+                    }),
+                    "WORKGROUP or CORP",
+                    "",
+                ));
+            }
+            _ => {}
+        }
+
+        let (g_split, s_split) = (p(), p());
+        out.push(toggle(
+            "Split tunnel (VPN resources only)",
+            get(move || Ok(g_split.vpn_draft.borrow().split_tunnel)),
+            set(move |v| {
+                s_split.vpn_draft.borrow_mut().split_tunnel = v;
+                Ok(())
+            }),
+            "Keep normal Internet traffic direct while routing private home or office subnets over the VPN",
+        ));
+        let (g_auto, s_auto) = (p(), p());
+        out.push(toggle(
+            "Connect automatically",
+            get(move || Ok(g_auto.vpn_draft.borrow().autoconnect)),
+            set(move |v| {
+                s_auto.vpn_draft.borrow_mut().autoconnect = v;
+                Ok(())
+            }),
+            "Automatically reconnect this VPN whenever networking comes online",
+        ));
+        let (save_p, cancel_p) = (p(), p());
+        out.push(rows(
+            "Finish setup",
+            get(move || {
+                let (s, c) = (Rc::clone(&save_p), Rc::clone(&cancel_p));
+                Ok(vec![Row::new(
+                    "Save new VPN profile",
+                    "Saves directly into NetworkManager and appears in your VPNs list above",
+                    vec![
+                        RowAction::new("Create VPN connection", move || s.save_vpn_draft()),
+                        RowAction::new("Cancel", move || Ok(c.cancel_vpn_draft())),
+                    ],
+                    "network-vpn-symbolic",
+                )])
+            }),
+            NOTHING_HERE,
+            "",
+        ));
+        out
     }
 
     /// Open the network's login page in the browser.
@@ -493,6 +986,453 @@ impl NetworkPage {
         self.service()?.toggle_hotspot()
     }
 
+    /// All local adapters available for Internet Connection Sharing (`Choice` options).
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn share_adapter_options(&self) -> Res<Options> {
+        let mut found = options(&[("", "Choose an adapter to share Internet")]);
+        for adapter in self.service()?.share_adapters() {
+            found.push((adapter.key, adapter.label));
+        }
+        Ok(found)
+    }
+
+    /// Active Internet Connection Sharing sessions with 1-click `Stop sharing`.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn active_share_rows(&self) -> Res<Vec<Row>> {
+        let service = self.service()?;
+        Ok(service
+            .active_shares()
+            .into_iter()
+            .map(|share| {
+                let svc = Rc::clone(&service);
+                let stop_share = share.clone();
+                let stop = RowAction::new("Stop sharing", move || svc.stop_sharing(&stop_share)).destructive();
+                let icon = if share.bluetooth_adapter.is_some() {
+                    "bluetooth-active-symbolic"
+                } else if share.summary.starts_with("Wi-Fi") {
+                    "network-wireless-hotspot-symbolic"
+                } else {
+                    "network-wired-symbolic"
+                };
+                Row::new(&share.name, &share.summary, vec![stop], icon)
+            })
+            .collect())
+    }
+
+    fn set_share_target(&self, target: &str) {
+        let mut draft = self.share_draft.borrow_mut();
+        if draft.target != target {
+            *draft = ShareSpec {
+                target: target.to_owned(),
+                security: if target.starts_with("wifi:") { "wpa2".to_owned() } else { String::new() },
+                band: if target.starts_with("wifi:") { "auto".to_owned() } else { String::new() },
+                access_level: "isolated".to_owned(),
+                ..ShareSpec::default()
+            };
+        }
+    }
+
+    fn start_share_draft(&self) -> Res<String> {
+        let spec = self.share_draft.borrow().clone();
+        let msg = self.service()?.start_sharing(&spec)?;
+        *self.share_draft.borrow_mut() = ShareSpec::default();
+        Ok(msg)
+    }
+
+    fn cancel_share_draft(&self) -> String {
+        *self.share_draft.borrow_mut() = ShareSpec::default();
+        "Internet sharing setup cancelled".to_owned()
+    }
+
+    /// Saved Hotspot profiles (`Guest`, `Private`, custom) plus `+ Create new profile…`.
+    ///
+    /// # Errors
+    /// NetworkManager is not running.
+    pub fn hotspot_profile_options(&self) -> Res<Options> {
+        let store = self.service()?.hotspot_profiles();
+        let mut out = options(&[("", "Choose a hotspot profile to edit or start")]);
+        for p in &store.profiles {
+            out.push((p.id.clone(), format!("{} — {}", p.name, p.summary())));
+        }
+        out.push(("__new__".to_owned(), "+ Create new hotspot profile…".to_owned()));
+        Ok(out)
+    }
+
+    fn select_hotspot_profile(&self, selected: &str) -> Res<()> {
+        if self.hotspot_profile_sel.borrow().as_str() == selected {
+            return Ok(());
+        }
+        self.hotspot_profile_sel.replace(selected.to_owned());
+        if selected.is_empty() {
+            return Ok(());
+        }
+        if selected == "__new__" {
+            self.hotspot_draft.replace(HotspotProfile {
+                id: String::new(),
+                name: String::new(),
+                builtin: false,
+                ssid: String::new(),
+                passphrase: String::new(),
+                security: "wpa2".to_owned(),
+                band: "auto".to_owned(),
+                hidden_ssid: false,
+                ap_isolation: true,
+                access_level: "isolated".to_owned(),
+                download_mbps: 0,
+                upload_mbps: 0,
+                max_clients: 0,
+                auto_stop_minutes: 0,
+            });
+            return Ok(());
+        }
+        let store = self.service()?.hotspot_profiles();
+        if let Some(found) = store.get(selected) {
+            self.hotspot_draft.replace(found.clone());
+        }
+        Ok(())
+    }
+
+    fn save_hotspot_profile_draft(&self) -> Res<String> {
+        let draft = self.hotspot_draft.borrow().clone();
+        let msg = self.service()?.save_hotspot_profile(draft)?;
+        self.hotspot_profile_sel.borrow_mut().clear();
+        Ok(msg)
+    }
+
+    fn start_hotspot_profile_draft(&self) -> Res<String> {
+        let draft = self.hotspot_draft.borrow().clone();
+        self.service()?.start_hotspot_profile(&draft)
+    }
+
+    fn delete_hotspot_profile_draft(&self) -> Res<String> {
+        let id = self.hotspot_draft.borrow().id.clone();
+        let msg = self.service()?.delete_hotspot_profile(&id)?;
+        self.hotspot_profile_sel.borrow_mut().clear();
+        Ok(msg)
+    }
+
+    fn cancel_hotspot_profile_draft(&self) -> String {
+        self.hotspot_profile_sel.borrow_mut().clear();
+        "Hotspot profile editor closed".to_owned()
+    }
+
+    /// Dynamic Hotspot Profile editor controls (name, SSID, security, band, privacy/access, custom Mbps/device/time limits).
+    #[allow(clippy::too_many_lines)] // clear full profile & limits editor
+    pub fn hotspot_profile_controls(self: &Rc<Self>) -> Vec<Control> {
+        let sel = self.hotspot_profile_sel.borrow().clone();
+        if sel.is_empty() {
+            return Vec::new();
+        }
+        let p = || Rc::clone(self);
+        let parse_u32 = |raw: &str, label: &str| -> Res<u32> {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Ok(0);
+            }
+            trimmed
+                .parse::<u32>()
+                .map_err(|_| SettingError(format!("{label} must be a whole number (0 for unlimited)")))
+        };
+        let is_builtin = self.hotspot_draft.borrow().builtin;
+        let is_new = sel == "__new__";
+        let mut out: Vec<Control> = Vec::new();
+
+        let (r_pname, w_pname) = (p(), p());
+        out.push(draft_text(
+            "Profile name",
+            get(move || Ok(r_pname.hotspot_draft.borrow().name.clone())),
+            set(move |v: String| {
+                w_pname.hotspot_draft.borrow_mut().name = v;
+                Ok(())
+            }),
+            "Guest, Private, Gaming LAN, Work Demo…",
+            "",
+        ));
+        let (r_ssid, w_ssid) = (p(), p());
+        out.push(draft_text(
+            "Hotspot network name (SSID)",
+            get(move || Ok(r_ssid.hotspot_draft.borrow().ssid.clone())),
+            set(move |v: String| {
+                w_ssid.hotspot_draft.borrow_mut().ssid = v;
+                Ok(())
+            }),
+            "NeoDesk-Guest",
+            "",
+        ));
+        let (r_sec, w_sec) = (p(), p());
+        out.push(choice(
+            "Hotspot security",
+            get(|| Ok(options(&SHARE_WIFI_SECURITY))),
+            get(move || Ok(r_sec.hotspot_draft.borrow().security.clone())),
+            set(move |v: String| {
+                w_sec.hotspot_draft.borrow_mut().security = v;
+                Ok(())
+            }),
+            "",
+        ));
+        let (r_pw, w_pw) = (p(), p());
+        out.push(draft_secret_text(
+            "Hotspot passphrase",
+            get(move || Ok(r_pw.hotspot_draft.borrow().passphrase.clone())),
+            set(move |v: String| {
+                w_pw.hotspot_draft.borrow_mut().passphrase = v;
+                Ok(())
+            }),
+            "8–63 characters (blank auto-generates)",
+            "",
+        ));
+        let (r_band, w_band) = (p(), p());
+        out.push(choice(
+            "Hotspot radio band",
+            get(|| Ok(options(&SHARE_WIFI_BANDS))),
+            get(move || Ok(r_band.hotspot_draft.borrow().band.clone())),
+            set(move |v: String| {
+                w_band.hotspot_draft.borrow_mut().band = v;
+                Ok(())
+            }),
+            "5 GHz gives highest throughput; 2.4 GHz maximizes range",
+        ));
+        let (r_acc, w_acc) = (p(), p());
+        out.push(choice(
+            "Hotspot access level & privacy",
+            get(|| Ok(options(&SHARE_ACCESS_LEVELS))),
+            get(move || Ok(r_acc.hotspot_draft.borrow().access_level.clone())),
+            set(move |v: String| {
+                w_acc.hotspot_draft.borrow_mut().access_level = v;
+                Ok(())
+            }),
+            "Guest defaults to Isolated (Internet only); Private defaults to Full Access",
+        ));
+        let (r_hide, w_hide) = (p(), p());
+        out.push(toggle(
+            "Hide hotspot SSID",
+            get(move || Ok(r_hide.hotspot_draft.borrow().hidden_ssid)),
+            set(move |v| {
+                w_hide.hotspot_draft.borrow_mut().hidden_ssid = v;
+                Ok(())
+            }),
+            "",
+        ));
+        let (r_iso, w_iso) = (p(), p());
+        out.push(toggle(
+            "Client-to-client AP isolation",
+            get(move || Ok(r_iso.hotspot_draft.borrow().ap_isolation)),
+            set(move |v| {
+                w_iso.hotspot_draft.borrow_mut().ap_isolation = v;
+                Ok(())
+            }),
+            "Block guest devices from seeing each other on the hotspot",
+        ));
+        let (r_down, w_down) = (p(), p());
+        out.push(draft_text(
+            "Download speed limit (Mbps)",
+            get(move || Ok(r_down.hotspot_draft.borrow().download_mbps.to_string())),
+            set(move |v: String| {
+                w_down.hotspot_draft.borrow_mut().download_mbps = parse_u32(&v, "Download speed limit")?;
+                Ok(())
+            }),
+            "0 = unlimited (e.g. 25 for Guest)",
+            "Enforced in the Linux kernel via tc traffic shaping",
+        ));
+        let (r_up, w_up) = (p(), p());
+        out.push(draft_text(
+            "Upload speed limit (Mbps)",
+            get(move || Ok(r_up.hotspot_draft.borrow().upload_mbps.to_string())),
+            set(move |v: String| {
+                w_up.hotspot_draft.borrow_mut().upload_mbps = parse_u32(&v, "Upload speed limit")?;
+                Ok(())
+            }),
+            "0 = unlimited (e.g. 10 for Guest)",
+            "",
+        ));
+        let (r_max, w_max) = (p(), p());
+        out.push(draft_text(
+            "Max connected devices",
+            get(move || Ok(r_max.hotspot_draft.borrow().max_clients.to_string())),
+            set(move |v: String| {
+                w_max.hotspot_draft.borrow_mut().max_clients = parse_u32(&v, "Max connected devices")?;
+                Ok(())
+            }),
+            "0 = unlimited (e.g. 5 for Guest)",
+            "",
+        ));
+        let (r_time, w_time) = (p(), p());
+        out.push(draft_text(
+            "Auto-stop after (minutes)",
+            get(move || Ok(r_time.hotspot_draft.borrow().auto_stop_minutes.to_string())),
+            set(move |v: String| {
+                w_time.hotspot_draft.borrow_mut().auto_stop_minutes = parse_u32(&v, "Auto-stop minutes")?;
+                Ok(())
+            }),
+            "0 = stay on until stopped (e.g. 120 for Guest)",
+            "",
+        ));
+
+        let (sv, st, dl, cn) = (p(), p(), p(), p());
+        out.push(rows(
+            "Profile actions",
+            get(move || {
+                let mut actions = vec![
+                    RowAction::new("Save profile", {
+                        let sv = Rc::clone(&sv);
+                        move || sv.save_hotspot_profile_draft()
+                    }),
+                    RowAction::new("Start Hotspot", {
+                        let st = Rc::clone(&st);
+                        move || st.start_hotspot_profile_draft()
+                    }),
+                ];
+                if !is_builtin && !is_new {
+                    let dl = Rc::clone(&dl);
+                    actions.push(
+                        RowAction::new("Delete profile", move || dl.delete_hotspot_profile_draft()).destructive(),
+                    );
+                }
+                let cn = Rc::clone(&cn);
+                actions.push(RowAction::new("Cancel", move || Ok(cn.cancel_hotspot_profile_draft())));
+                Ok(vec![Row::new(
+                    "Apply hotspot profile",
+                    "Saved profiles appear immediately in the Top Bar Wi-Fi flyout for 1-click launching",
+                    actions,
+                    "network-wireless-hotspot-symbolic",
+                )])
+            }),
+            NOTHING_HERE,
+            "",
+        ));
+        out
+    }
+
+    /// Dynamic Internet Sharing controls tailored to Wi-Fi, Thunderbolt, USB, Ethernet, or Bluetooth PAN.
+    #[allow(clippy::too_many_lines)] // clear per-adapter sharing form layout
+    pub fn share_setup_controls(self: &Rc<Self>) -> Vec<Control> {
+        let target = self.share_draft.borrow().target.clone();
+        if target.is_empty() {
+            return Vec::new();
+        }
+        let is_wifi = target.starts_with("wifi:");
+        let p = || Rc::clone(self);
+        let mut out: Vec<Control> = Vec::new();
+
+        let (read_name, write_name) = (p(), p());
+        out.push(draft_text(
+            if is_wifi { "Network name (SSID)" } else { "Share name (optional)" },
+            get(move || Ok(read_name.share_draft.borrow().name.clone())),
+            set(move |v: String| {
+                write_name.share_draft.borrow_mut().name = v;
+                Ok(())
+            }),
+            if is_wifi { "NeoDesk-Host (empty = automatic)" } else { "Empty = automatic adapter name" },
+            "",
+        ));
+
+        if is_wifi {
+            let (read_sec, write_sec) = (p(), p());
+            out.push(choice(
+                "Wi-Fi security",
+                get(|| Ok(options(&SHARE_WIFI_SECURITY))),
+                get(move || Ok(read_sec.share_draft.borrow().security.clone())),
+                set(move |v: String| {
+                    write_sec.share_draft.borrow_mut().security = v;
+                    Ok(())
+                }),
+                "",
+            ));
+            let (read_pw, write_pw) = (p(), p());
+            out.push(draft_secret_text(
+                "Wi-Fi passphrase",
+                get(move || Ok(read_pw.share_draft.borrow().passphrase.clone())),
+                set(move |v: String| {
+                    write_pw.share_draft.borrow_mut().passphrase = v;
+                    Ok(())
+                }),
+                "8–63 characters (leave blank to auto-generate)",
+                "Ignored when Wi-Fi security is set to Open",
+            ));
+            let (read_band, write_band) = (p(), p());
+            out.push(choice(
+                "Wi-Fi band",
+                get(|| Ok(options(&SHARE_WIFI_BANDS))),
+                get(move || Ok(read_band.share_draft.borrow().band.clone())),
+                set(move |v: String| {
+                    write_band.share_draft.borrow_mut().band = v;
+                    Ok(())
+                }),
+                "",
+            ));
+            let (read_hide, write_hide) = (p(), p());
+            out.push(toggle(
+                "Hide network name (stealth SSID)",
+                get(move || Ok(read_hide.share_draft.borrow().hidden_ssid)),
+                set(move |v| {
+                    write_hide.share_draft.borrow_mut().hidden_ssid = v;
+                    Ok(())
+                }),
+                "Devices must type the network name manually to join",
+            ));
+            let (read_iso, write_iso) = (p(), p());
+            out.push(toggle(
+                "Isolate connected Wi-Fi devices",
+                get(move || Ok(read_iso.share_draft.borrow().ap_isolation)),
+                set(move |v| {
+                    write_iso.share_draft.borrow_mut().ap_isolation = v;
+                    Ok(())
+                }),
+                "Prevents guest Wi-Fi devices from communicating directly with each other",
+            ));
+        }
+
+        let (read_access, write_access) = (p(), p());
+        out.push(choice(
+            "Access level & privacy",
+            get(|| Ok(options(&SHARE_ACCESS_LEVELS))),
+            get(move || Ok(read_access.share_draft.borrow().access_level.clone())),
+            set(move |v: String| {
+                write_access.share_draft.borrow_mut().access_level = v;
+                Ok(())
+            }),
+            "Controls the enforced firewalld zone for devices sharing this connection",
+        ));
+
+        if !is_wifi {
+            let (read_sub, write_sub) = (p(), p());
+            out.push(draft_text(
+                "Custom subnet (optional)",
+                get(move || Ok(read_sub.share_draft.borrow().subnet.clone())),
+                set(move |v: String| {
+                    write_sub.share_draft.borrow_mut().subnet = v;
+                    Ok(())
+                }),
+                "10.42.0.1/24 (empty = automatic DHCP subnet)",
+                "",
+            ));
+        }
+
+        let (start_p, cancel_p) = (p(), p());
+        out.push(rows(
+            "Apply sharing",
+            get(move || {
+                let (s, c) = (Rc::clone(&start_p), Rc::clone(&cancel_p));
+                Ok(vec![Row::new(
+                    "Start sharing Internet",
+                    "Starts DHCP, DNS & NAT routing over the selected adapter with your chosen privacy level",
+                    vec![
+                        RowAction::new("Start sharing", move || s.start_share_draft()),
+                        RowAction::new("Cancel", move || Ok(c.cancel_share_draft())),
+                    ],
+                    "network-transmit-receive-symbolic",
+                )])
+            }),
+            NOTHING_HERE,
+            "",
+        ));
+        out
+    }
+
     /// Basic settings.
     #[must_use]
     #[allow(clippy::too_many_lines)]
@@ -502,6 +1442,9 @@ impl NetworkPage {
         let (active_net, active_addr, prof_get, prof_set) = (p(), p(), p(), p());
         let (pw_info, pw_toggle, pw_copy, speed_info, speed_run) = (p(), p(), p(), p(), p());
         let (hs_info, hs_toggle) = (p(), p());
+        let (vpn_import, vpn_kind_get, vpn_kind_set, vpn_form) = (p(), p(), p(), p());
+        let (share_active, share_opts, share_get, share_set, share_form) = (p(), p(), p(), p(), p());
+        let (hp_opts, hp_get, hp_set, hp_form) = (p(), p(), p(), p());
         vec![
             Section::new(
                 "Current connection",
@@ -560,7 +1503,77 @@ impl NetworkPage {
                 "Wired",
                 vec![rows("Wired connections", get(move || wired.wired_rows()), "No wired adapter", "")],
             ),
-            Section::new("VPN", vec![rows("VPNs", get(move || vpns.vpn_rows()), "No VPN set up", "")]),
+            Section::new(
+                "VPN",
+                vec![
+                    rows("VPNs", get(move || vpns.vpn_rows()), "No VPN set up", ""),
+                    file_text(
+                        "Import a VPN file",
+                        get(|| Ok(String::new())),
+                        set(move |path: String| vpn_import.import_vpn(&path)),
+                        "~/Downloads/office.ovpn",
+                        "OpenVPN (.ovpn), WireGuard (.conf), or Cisco (.pcf) — click Browse… or enter a path",
+                        "Choose VPN Profile",
+                        &["*.ovpn", "*.conf", "*.pcf"],
+                    ),
+                    choice(
+                        "Add a VPN connection",
+                        get(|| Ok(options(&VPN_SETUP_KINDS))),
+                        get(move || Ok(vpn_kind_get.vpn_draft.borrow().kind.clone())),
+                        set(move |kind: String| {
+                            vpn_kind_set.set_vpn_kind(&kind);
+                            Ok(())
+                        }),
+                        "Guided setup for WireGuard, OpenVPN, IKEv2, L2TP/IPsec, Cisco AnyConnect, GlobalProtect, Pulse, Fortinet, VPNC & PPTP",
+                    ),
+                    group(
+                        "VPN setup",
+                        get(move || Ok(vpn_form.vpn_setup_controls())),
+                        "Pick a VPN type above or import a profile file to get started",
+                        "",
+                    ),
+                ],
+            ),
+            Section::new(
+                "Internet sharing",
+                vec![
+                    rows(
+                        "Active shared connections",
+                        get(move || share_active.active_share_rows()),
+                        "Not sharing Internet",
+                        "",
+                    ),
+                    choice(
+                        "Share Internet over",
+                        get(move || share_opts.share_adapter_options()),
+                        get(move || Ok(share_get.share_draft.borrow().target.clone())),
+                        set(move |target: String| {
+                            share_set.set_share_target(&target);
+                            Ok(())
+                        }),
+                        "Share your active Internet connection via another Wi-Fi card, Thunderbolt PC-to-PC cable, USB / USB-C adapter, Ethernet NIC, or Bluetooth tethering",
+                    ),
+                    group(
+                        "Sharing options",
+                        get(move || Ok(share_form.share_setup_controls())),
+                        "Choose an adapter above to set security, privacy & access levels and start sharing",
+                        "",
+                    ),
+                    choice(
+                        "Hotspot profiles",
+                        get(move || hp_opts.hotspot_profile_options()),
+                        get(move || Ok(hp_get.hotspot_profile_sel.borrow().clone())),
+                        set(move |id: String| hp_set.select_hotspot_profile(&id)),
+                        "Save & call reusable profiles (Guest with limits & isolation, Private with full permissions & max speed, or create new custom profiles)",
+                    ),
+                    group(
+                        "Hotspot profile settings",
+                        get(move || Ok(hp_form.hotspot_profile_controls())),
+                        "Select Guest, Private, or + Create new hotspot profile… above to customize limits & thresholds",
+                        "",
+                    ),
+                ],
+            ),
             Section::new(
                 "Login pages",
                 vec![action(
@@ -584,7 +1597,7 @@ impl NetworkPage {
         let (auto, set_auto, metered, set_metered, zone, set_zone, mac, set_mac, proxy, set_proxy) =
             (p(), p(), p(), p(), p(), p(), p(), p(), p(), p());
         let (copy_pw, iface_opts, iface_get, iface_set, monitor) = (p(), p(), p(), p(), p());
-        let (hidden, set_hidden, join, import) = (p(), p(), p(), p());
+        let (hidden, set_hidden, join) = (p(), p(), p());
         vec![
             Section::new(
                 "Connection",
@@ -688,7 +1701,7 @@ impl NetworkPage {
                 ],
             ),
             Section::new(
-                "Hidden and imported networks",
+                "Hidden networks",
                 vec![
                     text(
                         "Hidden network name",
@@ -701,13 +1714,6 @@ impl NetworkPage {
                         "",
                     ),
                     rows("Join it", get(move || Ok(join.hidden_rows())), NOTHING_HERE, ""),
-                    text(
-                        "Import a VPN file",
-                        get(|| Ok(String::new())),
-                        set(move |path: String| import.import_vpn(&path)),
-                        "~/Downloads/office.ovpn",
-                        "OpenVPN .ovpn or WireGuard .conf",
-                    ),
                 ],
             ),
         ]
@@ -812,12 +1818,174 @@ mod tests {
             rows_of(&control(&spec, "Wired connections")).into_iter().map(|r| (r.title, r.detail)).collect();
         assert_eq!(wired, [("eth0".to_owned(), "Cable unplugged".to_owned())]);
         let office = row(&spec, "VPNs", "Office");
-        assert_eq!(office.detail, "Not connected");
+        assert_eq!(office.detail, "Not connected · OpenVPN");
         assert_eq!(run(&action_of(&office, "Connect"), ""), "Connecting Office…");
         assert_eq!(*network.calls.borrow(), [Call::Toggle(VPN_UUID.into())]);
         let _ = action_of(&row(&spec, "VPNs", "Office"), "Disconnect");
+        assert!(action_of(&office, "Remove").destructive);
+        assert_eq!(run(&action_of(&office, "Remove"), ""), "Removing Office…");
+        assert_eq!(network.calls.borrow().last(), Some(&Call::DeleteConnection(VPN_UUID.into())));
         change(&control(&spec, "Wi-Fi"), "false").unwrap();
         assert_eq!(read(&control(&spec, "Wi-Fi")), Ok("false".to_owned()));
+    }
+
+    #[test]
+    fn guided_vpn_setup_covers_all_protocols_and_wireguard_keygen() {
+        let (page, network, _) = page();
+        let spec = page.spec();
+        assert!(page.vpn_setup_controls().is_empty());
+
+        // Select WireGuard, generate keypair, fill remaining fields, create profile.
+        change(&control(&spec, "Add a VPN connection"), "wireguard").unwrap();
+        let wg_controls = page.vpn_setup_controls();
+        let find = |controls: &[Control], label: &str| {
+            controls.iter().find(|c| c.label() == label).unwrap_or_else(|| panic!("missing {label}")).clone()
+        };
+        change(&find(&wg_controls, "Connection name"), "Home WG").unwrap();
+        change(&find(&wg_controls, "Server / Gateway"), "vpn.home.test").unwrap();
+        change(&find(&wg_controls, "Local IP address"), "10.0.0.2/24").unwrap();
+        let gen_row = &rows_of(&find(&wg_controls, "WireGuard keypair"))[0];
+        assert!(run(&action_of(gen_row, "Generate keypair"), "").contains("FAKE_WG_PUBLIC_KEY="));
+        assert_eq!(read(&find(&wg_controls, "Private key")), Ok("FAKE_WG_PRIVATE_KEY=".to_owned()));
+        change(&find(&wg_controls, "Server public key"), "SERVER_KEY=").unwrap();
+        change(&find(&wg_controls, "Split tunnel (VPN resources only)"), "true").unwrap();
+        let save_row = &rows_of(&find(&wg_controls, "Finish setup"))[0];
+        assert_eq!(run(&action_of(save_row, "Create VPN connection"), ""), "Created VPN 'Home WG'");
+        assert!(page.vpn_setup_controls().is_empty());
+        assert!(network.calls.borrow().iter().any(|c| matches!(
+            c,
+            Call::CreateVpn(s) if s.kind == "wireguard" && s.name == "Home WG" && s.split_tunnel
+        )));
+
+        // Every supported protocol renders its tailored form cleanly and cancels cleanly.
+        for kind in [
+            "openvpn",
+            "ikev2",
+            "l2tp",
+            "openconnect-anyconnect",
+            "openconnect-gp",
+            "openconnect-pulse",
+            "openconnect-fortinet",
+            "vpnc",
+            "pptp",
+        ] {
+            change(&control(&spec, "Add a VPN connection"), kind).unwrap();
+            let controls = page.vpn_setup_controls();
+            assert!(controls.iter().any(|c| c.label() == "Connection name"), "{kind}");
+            assert!(controls.iter().any(|c| c.label() == "Server / Gateway"), "{kind}");
+            assert!(controls.iter().any(|c| c.label() == "Finish setup"), "{kind}");
+        }
+        let controls = page.vpn_setup_controls();
+        let cancel_row = &rows_of(&find(&controls, "Finish setup"))[0];
+        assert_eq!(run(&action_of(cancel_row, "Cancel"), ""), "VPN setup cancelled");
+        assert!(page.vpn_setup_controls().is_empty());
+    }
+
+    #[test]
+    fn internet_sharing_covers_wifi_thunderbolt_usb_ethernet_bluetooth_and_stop() {
+        let (page, network, _) = page();
+        let spec = page.spec();
+        assert!(page.share_setup_controls().is_empty());
+        let opts = options_of(&control(&spec, "Share Internet over"));
+        assert!(opts.iter().any(|(k, _)| k == "wifi:wlan0"));
+        assert!(opts.iter().any(|(k, _)| k == "thunderbolt:thunderbolt0"));
+        assert!(opts.iter().any(|(k, _)| k == "usb:enp66s0u2u4"));
+        assert!(opts.iter().any(|(k, _)| k == "ethernet:eth0"));
+        assert!(opts.iter().any(|(k, _)| k == "bluetooth:hci0"));
+
+        let find = |controls: &[Control], label: &str| {
+            controls.iter().find(|c| c.label() == label).unwrap_or_else(|| panic!("missing {label}")).clone()
+        };
+
+        // 1. Share over Thunderbolt PC-to-PC with isolated privacy level
+        change(&control(&spec, "Share Internet over"), "thunderbolt:thunderbolt0").unwrap();
+        let tb_controls = page.share_setup_controls();
+        assert_eq!(read(&find(&tb_controls, "Access level & privacy")), Ok("isolated".to_owned()));
+        change(&find(&tb_controls, "Access level & privacy"), "lan").unwrap();
+        change(&find(&tb_controls, "Custom subnet (optional)"), "10.42.9.1/24").unwrap();
+        let apply_row = &rows_of(&find(&tb_controls, "Apply sharing"))[0];
+        assert!(run(&action_of(apply_row, "Start sharing"), "").contains("thunderbolt0"));
+        assert!(page.share_setup_controls().is_empty());
+        assert!(network.calls.borrow().iter().any(|c| matches!(
+            c,
+            Call::StartSharing(s) if s.target == "thunderbolt:thunderbolt0" && s.access_level == "lan"
+        )));
+
+        // Active shared list shows the new share with destructive Stop sharing
+        let active = rows_of(&control(&spec, "Active shared connections"));
+        assert_eq!(active.len(), 1);
+        let stop = action_of(&active[0], "Stop sharing");
+        assert!(stop.destructive);
+        assert!(run(&stop, "").contains("Stopped sharing"));
+        assert!(rows_of(&control(&spec, "Active shared connections")).is_empty());
+
+        // 2. Wi-Fi sharing exposes security, passphrase, band, stealth SSID & client isolation
+        change(&control(&spec, "Share Internet over"), "wifi:wlan0").unwrap();
+        let wifi_controls = page.share_setup_controls();
+        assert!(wifi_controls.iter().any(|c| c.label() == "Wi-Fi security"));
+        assert!(wifi_controls.iter().any(|c| c.label() == "Hide network name (stealth SSID)"));
+        assert!(wifi_controls.iter().any(|c| c.label() == "Isolate connected Wi-Fi devices"));
+
+        // 3. Bluetooth & USB sharing render cleanly and cancel cleanly
+        for target in ["usb:enp66s0u2u4", "bluetooth:hci0"] {
+            change(&control(&spec, "Share Internet over"), target).unwrap();
+            let controls = page.share_setup_controls();
+            assert!(controls.iter().any(|c| c.label() == "Access level & privacy"), "{target}");
+            assert!(controls.iter().any(|c| c.label() == "Apply sharing"), "{target}");
+        }
+        let controls = page.share_setup_controls();
+        let cancel_row = &rows_of(&find(&controls, "Apply sharing"))[0];
+        assert_eq!(run(&action_of(cancel_row, "Cancel"), ""), "Internet sharing setup cancelled");
+        assert!(page.share_setup_controls().is_empty());
+    }
+
+    #[test]
+    fn hotspot_profiles_edit_guest_private_and_create_custom_with_limits() {
+        let (page, network, _) = page();
+        let spec = page.spec();
+        assert!(page.hotspot_profile_controls().is_empty());
+
+        let opts = options_of(&control(&spec, "Hotspot profiles"));
+        assert!(opts.iter().any(|(k, l)| k == "guest" && l.contains("Guest")));
+        assert!(opts.iter().any(|(k, l)| k == "private" && l.contains("Private")));
+        assert!(opts.iter().any(|(k, _)| k == "__new__"));
+
+        let find = |controls: &[Control], label: &str| {
+            controls.iter().find(|c| c.label() == label).unwrap_or_else(|| panic!("missing {label}")).clone()
+        };
+
+        // Selecting Guest preloads isolated limits (25/10 Mbps, 5 devices, 120m)
+        change(&control(&spec, "Hotspot profiles"), "guest").unwrap();
+        let guest_controls = page.hotspot_profile_controls();
+        assert_eq!(read(&find(&guest_controls, "Download speed limit (Mbps)")), Ok("25".to_owned()));
+        assert_eq!(read(&find(&guest_controls, "Upload speed limit (Mbps)")), Ok("10".to_owned()));
+        assert_eq!(read(&find(&guest_controls, "Hotspot access level & privacy")), Ok("isolated".to_owned()));
+
+        // Selecting Private preloads trusted full-speed settings
+        change(&control(&spec, "Hotspot profiles"), "private").unwrap();
+        let priv_controls = page.hotspot_profile_controls();
+        assert_eq!(read(&find(&priv_controls, "Download speed limit (Mbps)")), Ok("0".to_owned()));
+        assert_eq!(read(&find(&priv_controls, "Hotspot access level & privacy")), Ok("trusted".to_owned()));
+        let priv_act = &rows_of(&find(&priv_controls, "Profile actions"))[0];
+        assert!(run(&action_of(priv_act, "Start Hotspot"), "").contains("Private Hotspot"));
+
+        // Creating, saving, then deleting a custom profile with custom thresholds
+        change(&control(&spec, "Hotspot profiles"), "__new__").unwrap();
+        let new_controls = page.hotspot_profile_controls();
+        change(&find(&new_controls, "Profile name"), "Gaming LAN").unwrap();
+        change(&find(&new_controls, "Hotspot network name (SSID)"), "NeoDesk-LAN").unwrap();
+        change(&find(&new_controls, "Download speed limit (Mbps)"), "150").unwrap();
+        change(&find(&new_controls, "Upload speed limit (Mbps)"), "75").unwrap();
+        change(&find(&new_controls, "Max connected devices"), "4").unwrap();
+        let save_row = &rows_of(&find(&new_controls, "Profile actions"))[0];
+        assert_eq!(run(&action_of(save_row, "Save profile"), ""), "Saved hotspot profile 'Gaming LAN'");
+        assert!(network.calls.borrow().contains(&Call::SaveHotspotProfile("gaming-lan".into())));
+
+        change(&control(&spec, "Hotspot profiles"), "gaming-lan").unwrap();
+        let custom_controls = page.hotspot_profile_controls();
+        let custom_act = &rows_of(&find(&custom_controls, "Profile actions"))[0];
+        assert!(action_of(custom_act, "Delete profile").destructive);
+        assert_eq!(run(&action_of(custom_act, "Delete profile"), ""), "Deleted hotspot profile 'Gaming LAN'");
     }
 
     #[test]

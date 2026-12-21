@@ -538,7 +538,8 @@ impl Page {
         let compact = self.inner.compact.get();
         let stackable =
             matches!(control.kind, Kind::Text { .. } | Kind::Choice | Kind::Slider { .. } | Kind::Meter { .. });
-        let full_width = matches!(control.kind, Kind::Rows { .. } | Kind::Arrangement | Kind::Gallery);
+        let full_width =
+            matches!(control.kind, Kind::Rows { .. } | Kind::Group { .. } | Kind::Arrangement | Kind::Gallery);
         if full_width || (stackable && compact) {
             row.set_orientation(gtk::Orientation::Vertical);
             row.set_spacing(if full_width { 10 } else { 6 });
@@ -642,7 +643,9 @@ impl Page {
                 });
                 (scale.clone().upcast(), Widget::Slider { scale, updating })
             }
-            Kind::Text { placeholder } => self.text_widget(id, placeholder),
+            Kind::Text { placeholder, secret, file_picker, commit_on_blur } => {
+                self.text_widget(id, placeholder, *secret, file_picker.as_ref(), *commit_on_blur)
+            }
             Kind::Items { reorderable, .. } => {
                 let holder = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 (holder.clone().upcast(), Widget::Items { holder, reorderable: *reorderable })
@@ -706,7 +709,14 @@ impl Page {
         widget
     }
 
-    fn text_widget(&self, id: ControlId, placeholder: &str) -> (gtk::Widget, Widget) {
+    fn text_widget(
+        &self,
+        id: ControlId,
+        placeholder: &str,
+        secret: bool,
+        file_picker: Option<&(String, Vec<String>)>,
+        commit_on_blur: bool,
+    ) -> (gtk::Widget, Widget) {
         let compact = self.inner.compact.get();
         let entry = gtk::Entry::builder()
             .placeholder_text(placeholder)
@@ -714,10 +724,91 @@ impl Page {
             .width_chars(if compact { 12 } else { TEXT_WIDTH_CHARS })
             .hexpand(compact)
             .build();
-        let page = self.clone();
-        entry.connect_activate(move |entry| page.set(id, Input::Text(entry.text().to_string())));
+        if secret {
+            entry.set_visibility(false);
+            entry.set_input_purpose(gtk::InputPurpose::Password);
+            entry.set_icon_from_icon_name(gtk::EntryIconPosition::Secondary, Some("view-reveal-symbolic"));
+            entry.set_icon_tooltip_text(gtk::EntryIconPosition::Secondary, Some("Show or hide value"));
+            entry.connect_icon_press(|entry, pos| {
+                if pos == gtk::EntryIconPosition::Secondary {
+                    let next = !EntryExt::is_visible(entry);
+                    entry.set_visibility(next);
+                    entry.set_icon_from_icon_name(
+                        gtk::EntryIconPosition::Secondary,
+                        Some(if next { "view-conceal-symbolic" } else { "view-reveal-symbolic" }),
+                    );
+                }
+            });
+        }
+        let last_sent = Rc::new(RefCell::new(String::new()));
+        {
+            let (page, sent) = (self.clone(), Rc::clone(&last_sent));
+            entry.connect_activate(move |entry| {
+                let text = entry.text().to_string();
+                sent.replace(text.clone());
+                page.set(id, Input::Text(text));
+            });
+        }
+        if commit_on_blur {
+            let focus = gtk::EventControllerFocus::new();
+            let (page, entry_ref, sent) = (self.clone(), entry.clone(), Rc::clone(&last_sent));
+            focus.connect_leave(move |_| {
+                let text = entry_ref.text().to_string();
+                if *sent.borrow() != text {
+                    sent.replace(text.clone());
+                    page.set(id, Input::Text(text));
+                }
+            });
+            entry.add_controller(focus);
+        }
         self.inner.entries.borrow_mut().push((id, entry.clone()));
-        (entry.clone().upcast(), Widget::Text { entry })
+        if let Some((dialog_title, patterns)) = file_picker {
+            let wrap = gtk::Box::builder()
+                .orientation(gtk::Orientation::Horizontal)
+                .spacing(6)
+                .valign(gtk::Align::Center)
+                .hexpand(compact)
+                .build();
+            wrap.append(&entry);
+            let browse = gtk::Button::with_label("Browse…");
+            browse.set_valign(gtk::Align::Center);
+            let title = dialog_title.clone();
+            let pats = patterns.clone();
+            let (page, entry_ref, sent) = (self.clone(), entry.clone(), Rc::clone(&last_sent));
+            browse.connect_clicked(move |btn| {
+                let dialog = gtk::FileDialog::builder().title(&title).build();
+                let filters = gio::ListStore::new::<gtk::FileFilter>();
+                if !pats.is_empty() {
+                    let filter = gtk::FileFilter::new();
+                    filter.set_name(Some(&title));
+                    for pat in &pats {
+                        filter.add_pattern(pat);
+                    }
+                    filters.append(&filter);
+                }
+                let any = gtk::FileFilter::new();
+                any.set_name(Some("All files"));
+                any.add_pattern("*");
+                filters.append(&any);
+                dialog.set_filters(Some(&filters));
+                let parent = btn.root().and_downcast::<gtk::Window>();
+                let (page, entry_ref, sent) = (page.clone(), entry_ref.clone(), Rc::clone(&sent));
+                dialog.open(parent.as_ref(), gio::Cancellable::NONE, move |res| {
+                    if let Ok(file) = res
+                        && let Some(path) = file.path()
+                    {
+                        let chosen = path.display().to_string();
+                        entry_ref.set_text(&chosen);
+                        sent.replace(chosen.clone());
+                        page.set(id, Input::Text(chosen));
+                    }
+                });
+            });
+            wrap.append(&browse);
+            (wrap.upcast(), Widget::Text { entry })
+        } else {
+            (entry.clone().upcast(), Widget::Text { entry })
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1028,11 +1119,25 @@ impl Page {
         while let Some(child) = holder.first_child() {
             holder.remove(&child);
         }
+        self.inner.entries.borrow_mut().retain(|(_, entry)| entry.parent().is_some());
         for view in views {
             holder.append(&self.row(view));
         }
         if views.is_empty() {
-            holder.append(&gtk::Label::builder().label(empty.as_str()).xalign(0.0).build());
+            if empty.is_empty() {
+                if let Some(row) = holder.parent() {
+                    row.set_visible(false);
+                }
+            } else {
+                if let Some(row) = holder.parent() {
+                    row.set_visible(true);
+                }
+                let empty_lbl = gtk::Label::builder().label(empty.as_str()).xalign(0.0).wrap(true).build();
+                empty_lbl.add_css_class("settings-detail");
+                holder.append(&empty_lbl);
+            }
+        } else if let Some(row) = holder.parent() {
+            row.set_visible(true);
         }
     }
 

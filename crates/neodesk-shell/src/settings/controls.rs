@@ -132,12 +132,41 @@ pub struct Text {
     pub label: String,
     /// The current text.
     pub get: Get<String>,
-    /// Applies typed text (on Enter).
+    /// Applies typed text (on Enter, and also on focus leave when `commit_on_blur` is set).
     pub set: Set<String>,
     /// Shown while empty.
     pub placeholder: String,
     /// The line under the label.
     pub description: String,
+    /// Mask typed characters (password/key entry with reveal toggle).
+    pub secret: bool,
+    /// Optional native file picker (`(dialog_title, glob_patterns)`) placed beside the entry.
+    pub file_picker: Option<(String, Vec<String>)>,
+    /// Commit edited text automatically when the field loses focus (ideal for multi-field forms).
+    pub commit_on_blur: bool,
+}
+
+impl Text {
+    /// Mask typed characters with a reveal-eye toggle.
+    #[must_use]
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// Attach a native `Browse…` file dialog filtered to `patterns`.
+    #[must_use]
+    pub fn file_picker(mut self, title: &str, patterns: &[&str]) -> Self {
+        self.file_picker = Some((title.to_owned(), patterns.iter().map(|p| (*p).to_owned()).collect()));
+        self
+    }
+
+    /// Save the field's text automatically when focus leaves it (no Enter key required).
+    #[must_use]
+    pub fn commit_on_blur(mut self) -> Self {
+        self.commit_on_blur = true;
+        self
+    }
 }
 
 /// An editable list of strings (folders, pinned apps …): add, remove, reorder.
@@ -594,7 +623,108 @@ pub mod build {
             set,
             placeholder: placeholder.to_owned(),
             description: description.to_owned(),
+            secret: false,
+            file_picker: None,
+            commit_on_blur: false,
         })
+    }
+
+    /// A [`Text`] field with a native `Browse…` file dialog filtered to `patterns`.
+    pub fn file_text(
+        label: &str,
+        get: Get<String>,
+        set: Set<String>,
+        placeholder: &str,
+        description: &str,
+        dialog_title: &str,
+        patterns: &[&str],
+    ) -> Control {
+        Control::Text(
+            Text {
+                label: label.to_owned(),
+                get,
+                set,
+                placeholder: placeholder.to_owned(),
+                description: description.to_owned(),
+                secret: false,
+                file_picker: None,
+                commit_on_blur: false,
+            }
+            .file_picker(dialog_title, patterns),
+        )
+    }
+
+    /// A [`Text`] field inside a multi-field form that saves on focus-leave as well as Enter.
+    pub fn draft_text(
+        label: &str,
+        get: Get<String>,
+        set: Set<String>,
+        placeholder: &str,
+        description: &str,
+    ) -> Control {
+        Control::Text(
+            Text {
+                label: label.to_owned(),
+                get,
+                set,
+                placeholder: placeholder.to_owned(),
+                description: description.to_owned(),
+                secret: false,
+                file_picker: None,
+                commit_on_blur: false,
+            }
+            .commit_on_blur(),
+        )
+    }
+
+    /// A masked password/key [`Text`] field that saves on focus-leave as well as Enter.
+    pub fn draft_secret_text(
+        label: &str,
+        get: Get<String>,
+        set: Set<String>,
+        placeholder: &str,
+        description: &str,
+    ) -> Control {
+        Control::Text(
+            Text {
+                label: label.to_owned(),
+                get,
+                set,
+                placeholder: placeholder.to_owned(),
+                description: description.to_owned(),
+                secret: false,
+                file_picker: None,
+                commit_on_blur: false,
+            }
+            .secret()
+            .commit_on_blur(),
+        )
+    }
+
+    /// A file-picking [`Text`] field inside a multi-field form that saves on focus-leave as well as Browse/Enter.
+    pub fn draft_file_text(
+        label: &str,
+        get: Get<String>,
+        set: Set<String>,
+        placeholder: &str,
+        description: &str,
+        dialog_title: &str,
+        patterns: &[&str],
+    ) -> Control {
+        Control::Text(
+            Text {
+                label: label.to_owned(),
+                get,
+                set,
+                placeholder: placeholder.to_owned(),
+                description: description.to_owned(),
+                secret: false,
+                file_picker: None,
+                commit_on_blur: false,
+            }
+            .file_picker(dialog_title, patterns)
+            .commit_on_blur(),
+        )
     }
 
     /// `c.Items(label, get, set, describe=, reorderable=, description=)` (no add button, "Add…" its label).

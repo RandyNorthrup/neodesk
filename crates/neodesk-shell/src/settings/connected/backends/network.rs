@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use gio::prelude::*;
 use indexmap::IndexMap;
+use neodesk_core::hotspot::{HotspotProfile, HotspotProfileStore};
 use neodesk_services::dbus::{self, CallError};
 use neodesk_services::nm::{self, Nm};
 use wait_timeout::ChildExt;
@@ -31,7 +32,55 @@ use crate::settings::tools;
 /// The connection types listed as VPNs.
 pub const VPN_TYPES: [&str; 2] = ["vpn", "wireguard"];
 /// The files `nmcli` imports, by suffix.
-pub const IMPORT_TYPES: [(&str, &str); 2] = [(".ovpn", "openvpn"), (".conf", "wireguard")];
+pub const IMPORT_TYPES: [(&str, &str); 3] = [(".ovpn", "openvpn"), (".conf", "wireguard"), (".pcf", "vpnc")];
+
+/// Manual VPN setup choices shown in Settings → Network → VPN (`(key, label)`).
+pub const VPN_SETUP_KINDS: [(&str, &str); 11] = [
+    ("", "Choose a VPN type to set up manually"),
+    ("wireguard", "WireGuard (modern, fast)"),
+    ("openvpn", "OpenVPN"),
+    ("ikev2", "IKEv2 / IPsec (strongSwan)"),
+    ("l2tp", "L2TP / IPsec"),
+    ("openconnect-anyconnect", "Cisco AnyConnect (OpenConnect)"),
+    ("openconnect-gp", "Palo Alto GlobalProtect"),
+    ("openconnect-pulse", "Pulse Secure / Ivanti / Juniper"),
+    ("openconnect-fortinet", "Fortinet FortiGate SSL VPN"),
+    ("vpnc", "Cisco IPsec (VPNC)"),
+    ("pptp", "PPTP (legacy)"),
+];
+
+/// Transport & port presets for manual `OpenVPN` connections.
+pub const OPENVPN_PROTO_PORTS: [(&str, &str); 4] = [
+    ("udp-1194", "UDP 1194 (Standard)"),
+    ("tcp-443", "TCP 443 (Firewall-friendly)"),
+    ("udp-443", "UDP 443"),
+    ("tcp-1194", "TCP 1194"),
+];
+
+/// Privacy & access-level presets for Internet Connection Sharing (`(key, label)`).
+pub const SHARE_ACCESS_LEVELS: [(&str, &str); 3] = [
+    ("isolated", "Internet only (Isolated — blocks SSH, files & local services)"),
+    ("lan", "Internet + Local Devices (Home — allows printers, files & SSH)"),
+    ("trusted", "Full Access (Trusted — unrestricted local network access)"),
+];
+
+/// Wi-Fi hotspot security modes (`(key, label)`).
+pub const SHARE_WIFI_SECURITY: [(&str, &str); 3] = [
+    ("wpa2", "WPA2 Personal (Most compatible — Recommended)"),
+    ("wpa3", "WPA3 Personal (Strongest encryption)"),
+    ("open", "Open (Public — no password)"),
+];
+
+/// Wi-Fi hotspot radio bands (`(key, label)`).
+pub const SHARE_WIFI_BANDS: [(&str, &str); 3] =
+    [("auto", "Automatic"), ("a", "5 GHz (Faster)"), ("bg", "2.4 GHz (Wider range)")];
+
+/// Bridge interface name created for Bluetooth PAN (NAP) Internet sharing.
+pub const BLUETOOTH_SHARE_BRIDGE: &str = "neodesk-bt0";
+/// Hardened `firewalld` zone allowing DHCP/DNS + outbound Internet NAT while blocking host ports.
+pub const ZONE_SHARED_ISOLATED: &str = "neodesk-shared-isolated";
+/// Trusted `firewalld` zone allowing DHCP/DNS + LAN file sharing, printing & SSH alongside Internet NAT.
+pub const ZONE_SHARED_LAN: &str = "neodesk-shared-lan";
 /// How long an import may take.
 pub const IMPORT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The Wi-Fi hardware address policies Settings offers.
@@ -156,8 +205,47 @@ pub struct Profile {
     pub name: String,
     /// 802-11-wireless, 802-3-ethernet, vpn, wireguard …
     pub kind: String,
+    /// Human-readable VPN protocol label (`"WireGuard"`, `"OpenVPN"`, `"IKEv2 / IPsec"`, …), empty for non-VPNs.
+    pub vpn_kind: String,
     /// It is in use.
     pub active: bool,
+}
+
+/// Parameters collected by Settings → Network → VPN to create any native NetworkManager VPN profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VpnSetupSpec {
+    /// One of [`VPN_SETUP_KINDS`] (excluding `""`).
+    pub kind: String,
+    /// Display name for the new VPN profile.
+    pub name: String,
+    /// Remote gateway hostname or `host:port`.
+    pub gateway: String,
+    /// Account username (where applicable).
+    pub username: String,
+    /// Account password (where applicable; empty prompts on connect).
+    pub password: String,
+    /// Pre-shared key (`IPsec` PSK, VPNC group secret, or optional `WireGuard` preshared key).
+    pub psk: String,
+    /// Protocol-specific extra field (`OpenVPN` transport preset, VPNC group ID, or PPTP domain).
+    pub group: String,
+    /// Optional CA certificate file path (`~` supported).
+    pub ca_cert: String,
+    /// Optional client certificate file path (`OpenVPN`, `~` supported).
+    pub client_cert: String,
+    /// Optional client private key file path (`OpenVPN`, `~` supported).
+    pub client_key: String,
+    /// `WireGuard` interface IPv4/IPv6 CIDR and optional comma-separated DNS (e.g. `10.0.0.2/24, 1.1.1.1`).
+    pub wg_address: String,
+    /// `WireGuard` interface private key (base64).
+    pub wg_private_key: String,
+    /// `WireGuard` remote peer public key (base64).
+    pub wg_server_pubkey: String,
+    /// `WireGuard` allowed IPs (defaults to `0.0.0.0/0, ::/0` when blank).
+    pub wg_allowed_ips: String,
+    /// Route only VPN subnets over the tunnel (`ipv4.never-default yes` + `ipv6.never-default yes`).
+    pub split_tunnel: bool,
+    /// Connect automatically whenever networking comes online.
+    pub autoconnect: bool,
 }
 
 /// A Wi-Fi adapter and its monitor-mode capability/state.
@@ -169,6 +257,98 @@ pub struct WifiAdapterInfo {
     pub supports_monitor: bool,
     /// Whether the interface is currently in monitor mode (`ARPHRD_IEEE80211_RADIOTAP`).
     pub monitor_active: bool,
+}
+
+/// Physical transport bus of an adapter that can share this computer's Internet connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareBus {
+    /// Wi-Fi AP hotspot (internal or USB Wi-Fi card).
+    Wifi,
+    /// Thunderbolt 3/4/USB4 peer-to-peer networking (`thunderbolt_net`).
+    Thunderbolt,
+    /// USB / USB-C Ethernet adapter or direct USB network link (`cdc_ncm`/`cdc_ether`/`rndis_host`/`r8152`).
+    Usb,
+    /// Wired `PCIe` / onboard Ethernet NIC.
+    Ethernet,
+    /// Bluetooth PAN (Network Access Point) tethering (`org.bluez.NetworkServer1`).
+    Bluetooth,
+}
+
+impl ShareBus {
+    /// Key prefix encoded into [`ShareAdapter::key`].
+    #[must_use]
+    pub const fn prefix(self) -> &'static str {
+        match self {
+            Self::Wifi => "wifi",
+            Self::Thunderbolt => "thunderbolt",
+            Self::Usb => "usb",
+            Self::Ethernet => "ethernet",
+            Self::Bluetooth => "bluetooth",
+        }
+    }
+
+    /// Human-readable short bus label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Wifi => "Wi-Fi Hotspot",
+            Self::Thunderbolt => "Thunderbolt PC-to-PC",
+            Self::Usb => "USB / USB-C Connection",
+            Self::Ethernet => "Ethernet NIC",
+            Self::Bluetooth => "Bluetooth Tethering (PAN)",
+        }
+    }
+}
+
+/// One hardware adapter available as an Internet Connection Sharing target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareAdapter {
+    /// Encoded target key (`"<bus>:<iface>"`, e.g. `"wifi:wlan0"`, `"thunderbolt:thunderbolt0"`, `"bluetooth:hci0"`).
+    pub key: String,
+    /// Kernel interface or Bluetooth adapter name (`wlan0`, `thunderbolt0`, `enp66s0u2u4`, `hci0`).
+    pub interface: String,
+    /// Physical bus type.
+    pub bus: ShareBus,
+    /// User-facing menu label.
+    pub label: String,
+}
+
+/// One currently active Internet Connection Sharing session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveShare {
+    /// NetworkManager connection UUID (for teardown).
+    pub uuid: String,
+    /// Connection display name / SSID.
+    pub name: String,
+    /// Kernel interface name (`wlan0`, `thunderbolt0`, `neodesk-bt0`, …).
+    pub interface: String,
+    /// Human-readable summary (transport + privacy/access level).
+    pub summary: String,
+    /// Bluetooth adapter name (`Some("hci0")`) when this share also registered BlueZ NAP.
+    pub bluetooth_adapter: Option<String>,
+}
+
+/// Parameters collected by Settings → Network → Internet sharing to start sharing over any adapter.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShareSpec {
+    /// Target key (`"<bus>:<iface>"` from [`ShareAdapter::key`]).
+    pub target: String,
+    /// Custom SSID (Wi-Fi) or connection display name (empty uses automatic `NeoDesk-<host>` / adapter default).
+    pub name: String,
+    /// Wi-Fi security mode (`"wpa2"`, `"wpa3"`, `"open"`).
+    pub security: String,
+    /// Wi-Fi passphrase (empty auto-generates a strong passphrase for WPA2/WPA3).
+    pub passphrase: String,
+    /// Wi-Fi radio band (`"auto"`, `"a"`, `"bg"`).
+    pub band: String,
+    /// Hide Wi-Fi SSID (stealth network).
+    pub hidden_ssid: bool,
+    /// Enable Wi-Fi AP client isolation (`802-11-wireless.ap-isolation=1`).
+    pub ap_isolation: bool,
+    /// Privacy & firewall access level (`"isolated"`, `"lan"`, `"trusted"`).
+    pub access_level: String,
+    /// Optional custom IPv4 host subnet CIDR (e.g. `"10.42.5.1/24"`), empty for NetworkManager default.
+    pub subnet: String,
 }
 
 /// What the Network page asks of NetworkManager (tests pass a fake).
@@ -225,6 +405,27 @@ pub trait NetworkService {
     /// # Errors
     /// Not a VPN file, or nmcli refused it.
     fn import_vpn(&self, path: &str) -> Res<String>;
+    /// Create a new VPN connection of any supported protocol natively in NetworkManager.
+    ///
+    /// # Errors
+    /// Validation failed, required plugin missing, or `nmcli` refused.
+    fn create_vpn(&self, _spec: &VpnSetupSpec) -> Res<String> {
+        Err(SettingError::new("VPN creation is not available"))
+    }
+    /// Permanently delete a saved connection by `uuid`.
+    ///
+    /// # Errors
+    /// The connection does not exist or NetworkManager refused.
+    fn delete_connection(&self, _uuid: &str) -> Res<String> {
+        Err(SettingError::new("removing connections is not available"))
+    }
+    /// Generate a fresh `WireGuard` `(private_key, public_key)` pair via `wg`.
+    ///
+    /// # Errors
+    /// `wg` (`wireguard-tools`) is missing or failed.
+    fn generate_wireguard_keypair(&self) -> Res<(String, String)> {
+        Err(SettingError::new("WireGuard key generation is not available"))
+    }
     /// Join `ssid` (its saved settings, or `password` for a new network).
     ///
     /// # Errors
@@ -286,6 +487,53 @@ pub trait NetworkService {
     /// No Wi-Fi adapter available or NetworkManager refused.
     fn toggle_hotspot(&self) -> Res<String> {
         Err(SettingError::new("Wi-Fi hotspot is not available"))
+    }
+    /// All adapters on this machine that can share Internet (Wi-Fi, Thunderbolt, USB, Ethernet, Bluetooth).
+    fn share_adapters(&self) -> Vec<ShareAdapter> {
+        Vec::new()
+    }
+    /// Currently active Internet Connection Sharing sessions across all adapters.
+    fn active_shares(&self) -> Vec<ActiveShare> {
+        Vec::new()
+    }
+    /// Start sharing this computer's Internet connection over the adapter & privacy settings in `spec`.
+    ///
+    /// # Errors
+    /// Validation failed, adapter missing, or NetworkManager/BlueZ refused.
+    fn start_sharing(&self, _spec: &ShareSpec) -> Res<String> {
+        Err(SettingError::new("Internet sharing is not available"))
+    }
+    /// Stop an active Internet Connection Sharing session cleanly.
+    ///
+    /// # Errors
+    /// NetworkManager or BlueZ refused.
+    fn stop_sharing(&self, _share: &ActiveShare) -> Res<String> {
+        Err(SettingError::new("stopping Internet sharing is not available"))
+    }
+    /// Saved Wi-Fi Hotspot profiles (`Guest`, `Private`, and user-created custom profiles).
+    fn hotspot_profiles(&self) -> HotspotProfileStore {
+        HotspotProfileStore::defaults_for_host("NeoDesk")
+    }
+    /// Save (create or update) a Wi-Fi Hotspot profile with its security, privacy, and threshold limits.
+    ///
+    /// # Errors
+    /// Validation or disk persistence failed.
+    fn save_hotspot_profile(&self, _profile: HotspotProfile) -> Res<String> {
+        Err(SettingError::new("saving hotspot profiles is not available"))
+    }
+    /// Delete a custom Wi-Fi Hotspot profile by `id` (built-in `Guest` / `Private` cannot be deleted).
+    ///
+    /// # Errors
+    /// Profile is built-in or does not exist.
+    fn delete_hotspot_profile(&self, _id: &str) -> Res<String> {
+        Err(SettingError::new("deleting hotspot profiles is not available"))
+    }
+    /// Activate a saved Wi-Fi Hotspot profile (applying firewall zone, AP isolation, band, and `tc` speed caps).
+    ///
+    /// # Errors
+    /// No AP-capable Wi-Fi adapter or NetworkManager refused.
+    fn start_hotspot_profile(&self, _profile: &HotspotProfile) -> Res<String> {
+        Err(SettingError::new("starting hotspot profiles is not available"))
     }
 }
 
@@ -1088,6 +1336,128 @@ fn run_for(program: &Path, args: &[&str], timeout: Duration) -> std::io::Result<
     Ok(Some((status.success(), out.join().unwrap_or_default(), err.join().unwrap_or_default())))
 }
 
+/// Normalize legacy `.ovpn` profiles for `OpenVPN` 2.6+ on NeoDesk OS (Arch Linux base):
+/// - Rewrites Debian/Ubuntu-only `group nogroup` to `group nobody` so `openvpn` starts cleanly.
+/// - When a legacy `cipher <C>` directive is specified without `data-ciphers`, appends
+///   `data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:<C>` and `data-ciphers-fallback <C>`
+///   (before any inline PEM `<ca>`/`<cert>`/`<key>` block) so older consumer/router VPN servers
+///   negotiate cleanly instead of failing with `OPTIONS ERROR: failed to negotiate cipher`.
+///
+/// Inline PEM/key blocks (`<tag>...</tag>`) are never altered. Returns `(content, changed)`.
+#[must_use]
+pub fn normalize_ovpn_for_modern_openvpn(raw: &str) -> (String, bool) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut changed = false;
+    let mut inside_block = false;
+    let mut has_data_ciphers = false;
+    let mut has_fallback = false;
+    let mut legacy_cipher: Option<String> = None;
+    let mut first_block_idx: Option<usize> = None;
+
+    for raw_line in raw.lines() {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let trimmed = line.trim();
+        if inside_block {
+            if trimmed.starts_with("</") && trimmed.ends_with('>') {
+                inside_block = false;
+            }
+            lines.push(line.to_owned());
+            continue;
+        }
+        if trimmed.starts_with('<') && trimmed.ends_with('>') && !trimmed.starts_with("</") {
+            inside_block = true;
+            first_block_idx.get_or_insert(lines.len());
+            lines.push(line.to_owned());
+            continue;
+        }
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            lines.push(line.to_owned());
+            continue;
+        }
+        let mut tokens = trimmed.split_whitespace();
+        let directive = tokens.next().unwrap_or("");
+        let arg = tokens.next();
+        if directive.eq_ignore_ascii_case("group") && arg.is_some_and(|g| g.eq_ignore_ascii_case("nogroup")) {
+            lines.push("group nobody".to_owned());
+            changed = true;
+            continue;
+        }
+        if directive.eq_ignore_ascii_case("data-ciphers") {
+            has_data_ciphers = true;
+        } else if directive.eq_ignore_ascii_case("data-ciphers-fallback") {
+            has_fallback = true;
+        } else if directive.eq_ignore_ascii_case("cipher")
+            && let Some(cipher) = arg
+            && !cipher.is_empty()
+        {
+            legacy_cipher = Some(cipher.to_owned());
+        }
+        lines.push(line.to_owned());
+    }
+
+    if let Some(cipher) = legacy_cipher {
+        let mut additions = Vec::new();
+        if !has_data_ciphers {
+            let defaults = "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305";
+            let list = if defaults.split(':').any(|c| c.eq_ignore_ascii_case(&cipher)) {
+                defaults.to_owned()
+            } else {
+                format!("{defaults}:{cipher}")
+            };
+            additions.push(format!("data-ciphers {list}"));
+        }
+        if !has_fallback {
+            additions.push(format!("data-ciphers-fallback {cipher}"));
+        }
+        if !additions.is_empty() {
+            let at = first_block_idx.unwrap_or(lines.len());
+            lines.splice(at..at, additions);
+            changed = true;
+        }
+    }
+
+    let mut out = lines.join("\n");
+    if raw.ends_with('\n') || !out.is_empty() {
+        out.push('\n');
+    }
+    (out, changed)
+}
+
+/// RAII cleanup guard for a private temporary directory holding a normalized `.ovpn` copy.
+struct TempVpnDir(PathBuf);
+
+impl Drop for TempVpnDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Stage a normalized `.ovpn` copy inside a `0700` temp directory (with `0600` file mode and the same
+/// basename so `nmcli` preserves the original profile name) when [`normalize_ovpn_for_modern_openvpn`]
+/// rewrote any legacy `OpenVPN` directives.
+fn stage_normalized_ovpn(path: &Path) -> Option<(PathBuf, TempVpnDir)> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let raw = std::fs::read_to_string(path).ok()?;
+    let (normalized, changed) = normalize_ovpn_for_modern_openvpn(&raw);
+    if !changed {
+        return None;
+    }
+    let file_name = path.file_name()?;
+    let id = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("neodesk-ovpn-{}-{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    let guard = TempVpnDir(dir.clone());
+    let staged = dir.join(file_name);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&staged).ok()?;
+    file.write_all(normalized.as_bytes()).ok()?;
+    Some((staged, guard))
+}
+
 /// Import an `OpenVPN` (.ovpn) or `WireGuard` (.conf) file with nmcli (`import_vpn`).
 ///
 /// # Errors
@@ -1107,10 +1477,14 @@ pub fn import_vpn_with(path_text: &str, home: &Path, nmcli: &str, timeout: Durat
     let suffix = path.extension().map_or_default(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
     let kind = IMPORT_TYPES.iter().find(|(s, _)| *s == suffix).map(|(_, k)| *k);
     let Some(kind) = kind.filter(|_| path.is_file()) else {
-        return Err(SettingError::new("choose an existing .ovpn (OpenVPN) or .conf (WireGuard) file"));
+        return Err(SettingError::new(
+            "choose an existing .ovpn (OpenVPN), .conf (WireGuard), or .pcf (Cisco VPNC) file",
+        ));
     };
     let Some(nmcli) = tools::which(nmcli) else { return Err(SettingError::new("nmcli is not installed")) };
-    let file = path.to_string_lossy().into_owned();
+    let staged = if kind == "openvpn" { stage_normalized_ovpn(&path) } else { None };
+    let import_path = staged.as_ref().map_or(path.as_path(), |(p, _)| p.as_path());
+    let file = import_path.to_string_lossy().into_owned();
     let args = ["connection", "import", "type", kind, "file", file.as_str()];
     let failed = |reason: &str| SettingError(format!("the VPN was not imported: {reason}"));
     match run_for(&nmcli, &args, timeout) {
@@ -1118,6 +1492,847 @@ pub fn import_vpn_with(path_text: &str, home: &Path, nmcli: &str, timeout: Durat
         Ok(None) => Err(failed("nmcli did not answer")),
         Ok(Some((false, out, err))) => Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) })),
         Ok(Some((true, _, _))) => Ok(format!("Imported {}", path.file_stem().map_or_default(|s| s.to_string_lossy()))),
+    }
+}
+
+/// Human-friendly protocol label from NetworkManager's `connection.type` and `vpn.service-type`.
+#[must_use]
+pub fn vpn_protocol_label(conn_type: &str, service_type: Option<&str>) -> String {
+    if conn_type == "wireguard" {
+        return "WireGuard".to_owned();
+    }
+    if conn_type != "vpn" {
+        return String::new();
+    }
+    let svc = service_type.unwrap_or_default().to_ascii_lowercase();
+    match svc.rsplit('.').next().unwrap_or_default() {
+        "openvpn" => "OpenVPN".to_owned(),
+        "strongswan" => "IKEv2 / IPsec".to_owned(),
+        "l2tp" => "L2TP / IPsec".to_owned(),
+        "openconnect" => "OpenConnect".to_owned(),
+        "vpnc" => "Cisco VPNC".to_owned(),
+        "pptp" => "PPTP".to_owned(),
+        _ => "VPN".to_owned(),
+    }
+}
+
+fn clean_vpn_field(label: &str, raw: &str) -> Res<String> {
+    let trimmed = raw.trim();
+    if trimmed.contains('\n') || trimmed.contains('\r') || trimmed.contains('\0') {
+        return Err(SettingError(format!("{label} cannot contain line breaks")));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn push_kv(pairs: &mut Vec<String>, key: &str, val: &str) -> Res<()> {
+    if val.contains(',') || val.contains('\n') || val.contains('\r') {
+        return Err(SettingError(format!("{key} cannot contain commas or line breaks")));
+    }
+    pairs.push(format!("{key}={val}"));
+    Ok(())
+}
+
+fn expand_optional_cert(label: &str, raw: &str, home: &Path) -> Res<Option<String>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let path = neodesk_core::config::expand_home(trimmed, home).map_err(|err| SettingError(err.to_string()))?;
+    if !path.is_file() {
+        return Err(SettingError(format!("{label} not found: {}", path.display())));
+    }
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Build a `wg-quick`-compatible `WireGuard` `.conf` from `spec` (validated for `nmcli connection import`).
+///
+/// # Errors
+/// Required `WireGuard` fields are missing or invalid.
+pub fn build_wireguard_conf(spec: &VpnSetupSpec) -> Res<String> {
+    use std::fmt::Write as _;
+
+    let name = clean_vpn_field("Connection name", &spec.name)?;
+    let gateway = clean_vpn_field("Server / Endpoint", &spec.gateway)?;
+    let priv_key = clean_vpn_field("Private key", &spec.wg_private_key)?;
+    let server_pub = clean_vpn_field("Server public key", &spec.wg_server_pubkey)?;
+    let addr_raw = clean_vpn_field("Local IP address", &spec.wg_address)?;
+    let psk = clean_vpn_field("Preshared key", &spec.psk)?;
+    let allowed = clean_vpn_field("Allowed IPs", &spec.wg_allowed_ips)?;
+
+    if name.is_empty() {
+        return Err(SettingError::new("enter a connection name first"));
+    }
+    if gateway.is_empty() {
+        return Err(SettingError::new("enter the WireGuard server endpoint (e.g. vpn.example.com:51820)"));
+    }
+    if priv_key.is_empty() {
+        return Err(SettingError::new("enter a WireGuard private key (or click Generate keypair)"));
+    }
+    if server_pub.is_empty() {
+        return Err(SettingError::new("enter the WireGuard server public key"));
+    }
+    if addr_raw.is_empty() {
+        return Err(SettingError::new("enter your local WireGuard IP address (e.g. 10.0.0.2/24)"));
+    }
+    let mut addresses = Vec::new();
+    let mut dns = Vec::new();
+    for token in addr_raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if token.contains('/') {
+            addresses.push(token);
+        } else {
+            dns.push(token);
+        }
+    }
+    if addresses.is_empty() {
+        return Err(SettingError::new("local WireGuard IP address needs a prefix (e.g. 10.0.0.2/24)"));
+    }
+    let endpoint = if gateway.contains(':') { gateway } else { format!("{gateway}:51820") };
+    let allowed_ips = if allowed.is_empty() { "0.0.0.0/0, ::/0".to_owned() } else { allowed };
+
+    let mut conf = format!("[Interface]\nPrivateKey = {priv_key}\nAddress = {}\n", addresses.join(", "));
+    if !dns.is_empty() {
+        let _ = writeln!(conf, "DNS = {}", dns.join(", "));
+    }
+    let _ = writeln!(conf, "\n[Peer]\nPublicKey = {server_pub}\nEndpoint = {endpoint}\nAllowedIPs = {allowed_ips}");
+    if !psk.is_empty() {
+        let _ = writeln!(conf, "PresharedKey = {psk}");
+    }
+    conf.push_str("PersistentKeepalive = 25\n");
+    Ok(conf)
+}
+
+/// Build the `nmcli connection add` argument vector for any non-`WireGuard` VPN protocol in [`VPN_SETUP_KINDS`].
+///
+/// # Errors
+/// Validation failed or an optional certificate path does not exist.
+#[allow(clippy::too_many_lines)] // clear per-protocol VPN parameter mapping
+pub fn build_nmcli_vpn_args(spec: &VpnSetupSpec, home: &Path) -> Res<Vec<String>> {
+    let name = clean_vpn_field("Connection name", &spec.name)?;
+    let gateway = clean_vpn_field("Server / Gateway", &spec.gateway)?;
+    let username = clean_vpn_field("Username", &spec.username)?;
+    let password = clean_vpn_field("Password", &spec.password)?;
+    let psk = clean_vpn_field("Pre-shared key / Secret", &spec.psk)?;
+    let group = clean_vpn_field("Group / Protocol", &spec.group)?;
+
+    if name.is_empty() {
+        return Err(SettingError::new("enter a connection name first"));
+    }
+    if gateway.is_empty() {
+        return Err(SettingError::new("enter the VPN server address first"));
+    }
+
+    let ca_cert = expand_optional_cert("CA certificate", &spec.ca_cert, home)?;
+    let client_cert = expand_optional_cert("Client certificate", &spec.client_cert, home)?;
+    let client_key = expand_optional_cert("Client private key", &spec.client_key, home)?;
+
+    let mut data: Vec<String> = Vec::new();
+    let mut secrets: Vec<String> = Vec::new();
+    let vpn_type: &str;
+
+    match spec.kind.as_str() {
+        "openvpn" => {
+            vpn_type = "openvpn";
+            let (proto_tcp, port) = match group.as_str() {
+                "tcp-443" => ("yes", "443"),
+                "udp-443" => ("no", "443"),
+                "tcp-1194" => ("yes", "1194"),
+                _ => ("no", "1194"),
+            };
+            push_kv(&mut data, "remote", &gateway)?;
+            push_kv(&mut data, "port", port)?;
+            push_kv(&mut data, "proto-tcp", proto_tcp)?;
+            push_kv(&mut data, "data-ciphers", "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC")?;
+            let has_cert = client_cert.is_some() || client_key.is_some();
+            if client_cert.is_some() != client_key.is_some() {
+                return Err(SettingError::new("provide both client certificate and client key, or leave both empty"));
+            }
+            if !has_cert && username.is_empty() {
+                return Err(SettingError::new("enter a username (or choose a client certificate and key)"));
+            }
+            let conn_type = match (has_cert, !username.is_empty()) {
+                (true, true) => "password-tls",
+                (true, false) => "tls",
+                (false, _) => "password",
+            };
+            push_kv(&mut data, "connection-type", conn_type)?;
+            if let Some(ca) = &ca_cert {
+                push_kv(&mut data, "ca", ca)?;
+            }
+            if let Some(cert) = &client_cert {
+                push_kv(&mut data, "cert", cert)?;
+            }
+            if let Some(key) = &client_key {
+                push_kv(&mut data, "key", key)?;
+            }
+            if !username.is_empty() {
+                push_kv(&mut data, "username", &username)?;
+                if password.is_empty() {
+                    push_kv(&mut data, "password-flags", "2")?;
+                } else {
+                    push_kv(&mut data, "password-flags", "0")?;
+                    push_kv(&mut secrets, "password", &password)?;
+                }
+            }
+        }
+        "ikev2" => {
+            vpn_type = "strongswan";
+            push_kv(&mut data, "address", &gateway)?;
+            push_kv(&mut data, "encap", "yes")?;
+            push_kv(&mut data, "ipcomp", "no")?;
+            push_kv(&mut data, "virtual", "yes")?;
+            if let Some(ca) = &ca_cert {
+                push_kv(&mut data, "certificate", ca)?;
+            }
+            if !username.is_empty() {
+                push_kv(&mut data, "method", "eap")?;
+                push_kv(&mut data, "user", &username)?;
+                if password.is_empty() {
+                    push_kv(&mut data, "password-flags", "2")?;
+                } else {
+                    push_kv(&mut data, "password-flags", "0")?;
+                    push_kv(&mut secrets, "password", &password)?;
+                }
+            } else if !psk.is_empty() {
+                push_kv(&mut data, "method", "psk")?;
+                push_kv(&mut data, "password-flags", "0")?;
+                push_kv(&mut secrets, "password", &psk)?;
+            } else {
+                return Err(SettingError::new("enter a username (EAP) or a pre-shared key (PSK) for IKEv2"));
+            }
+        }
+        "l2tp" => {
+            vpn_type = "l2tp";
+            if username.is_empty() {
+                return Err(SettingError::new("enter a username for L2TP / IPsec"));
+            }
+            push_kv(&mut data, "gateway", &gateway)?;
+            push_kv(&mut data, "user", &username)?;
+            if !psk.is_empty() {
+                push_kv(&mut data, "ipsec-enabled", "yes")?;
+                push_kv(&mut data, "ipsec-psk", &psk)?;
+            }
+            if password.is_empty() {
+                push_kv(&mut data, "password-flags", "2")?;
+            } else {
+                push_kv(&mut data, "password-flags", "0")?;
+                push_kv(&mut secrets, "password", &password)?;
+            }
+        }
+        "openconnect-anyconnect" | "openconnect-gp" | "openconnect-pulse" | "openconnect-fortinet" => {
+            vpn_type = "openconnect";
+            let proto = match spec.kind.as_str() {
+                "openconnect-gp" => "gp",
+                "openconnect-pulse" => "pulse",
+                "openconnect-fortinet" => "fortinet",
+                _ => "anyconnect",
+            };
+            push_kv(&mut data, "gateway", &gateway)?;
+            push_kv(&mut data, "protocol", proto)?;
+            push_kv(&mut data, "enable_csd_trojan", "no")?;
+            if !username.is_empty() {
+                push_kv(&mut data, "username", &username)?;
+            }
+            if let Some(ca) = &ca_cert {
+                push_kv(&mut data, "cacert", ca)?;
+            }
+        }
+        "vpnc" => {
+            vpn_type = "vpnc";
+            if group.is_empty() {
+                return Err(SettingError::new("enter the Cisco VPNC group name"));
+            }
+            if username.is_empty() {
+                return Err(SettingError::new("enter a username for Cisco VPNC"));
+            }
+            push_kv(&mut data, "IPSec gateway", &gateway)?;
+            push_kv(&mut data, "IPSec ID", &group)?;
+            push_kv(&mut data, "Xauth username", &username)?;
+            if psk.is_empty() {
+                push_kv(&mut data, "IPSec secret-flags", "2")?;
+            } else {
+                push_kv(&mut data, "IPSec secret-flags", "0")?;
+                push_kv(&mut secrets, "IPSec secret", &psk)?;
+            }
+            if password.is_empty() {
+                push_kv(&mut data, "Xauth password-flags", "2")?;
+            } else {
+                push_kv(&mut data, "Xauth password-flags", "0")?;
+                push_kv(&mut secrets, "Xauth password", &password)?;
+            }
+        }
+        "pptp" => {
+            vpn_type = "pptp";
+            if username.is_empty() {
+                return Err(SettingError::new("enter a username for PPTP"));
+            }
+            push_kv(&mut data, "gateway", &gateway)?;
+            push_kv(&mut data, "user", &username)?;
+            push_kv(&mut data, "require-mppe", "yes")?;
+            if !group.is_empty() {
+                push_kv(&mut data, "domain", &group)?;
+            }
+            if password.is_empty() {
+                push_kv(&mut data, "password-flags", "2")?;
+            } else {
+                push_kv(&mut data, "password-flags", "0")?;
+                push_kv(&mut secrets, "password", &password)?;
+            }
+        }
+        _ => return Err(SettingError::new("choose a VPN type first")),
+    }
+
+    let yes_no = |b: bool| if b { "yes" } else { "no" }.to_owned();
+    let mut args = vec![
+        "connection".to_owned(),
+        "add".to_owned(),
+        "type".to_owned(),
+        "vpn".to_owned(),
+        "vpn-type".to_owned(),
+        vpn_type.to_owned(),
+        "con-name".to_owned(),
+        name,
+        "--".to_owned(),
+        "connection.autoconnect".to_owned(),
+        yes_no(spec.autoconnect),
+        "ipv4.never-default".to_owned(),
+        yes_no(spec.split_tunnel),
+        "ipv6.never-default".to_owned(),
+        yes_no(spec.split_tunnel),
+        "vpn.data".to_owned(),
+        data.join(", "),
+    ];
+    if !secrets.is_empty() {
+        args.push("vpn.secrets".to_owned());
+        args.push(secrets.join(", "));
+    }
+    Ok(args)
+}
+
+/// Sanitize a VPN name into a safe Linux interface stem (`<= 15` ASCII chars) for `WireGuard` `.conf` import.
+fn wireguard_iface_stem(name: &str) -> String {
+    let stem: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(15).collect();
+    if stem.is_empty() { "wg-vpn".to_owned() } else { stem }
+}
+
+/// Create a VPN connection natively via `nmcli` (`create_vpn`).
+///
+/// # Errors
+/// Validation failed, `nmcli` is missing, or NetworkManager refused.
+pub fn create_vpn(spec: &VpnSetupSpec, home: &Path) -> Res<String> {
+    create_vpn_with(spec, home, "nmcli", IMPORT_TIMEOUT)
+}
+
+/// [`create_vpn`] with injectable `nmcli` path and `timeout` for deterministic testing.
+///
+/// # Errors
+/// As [`create_vpn`].
+pub fn create_vpn_with(spec: &VpnSetupSpec, home: &Path, nmcli: &str, timeout: Duration) -> Res<String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static WG_SEQ: AtomicU64 = AtomicU64::new(0);
+    let strip = neodesk_core::pyrepr::strip;
+    let Some(nmcli_bin) = tools::which(nmcli) else {
+        return Err(SettingError::new("nmcli is not installed"));
+    };
+    let failed = |reason: &str| SettingError(format!("the VPN could not be created: {reason}"));
+
+    if spec.kind == "wireguard" {
+        let conf = build_wireguard_conf(spec)?;
+        let name = spec.name.trim().to_owned();
+        let iface = wireguard_iface_stem(&name);
+        let id = WG_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("neodesk-wg-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|err| failed(&err.to_string()))?;
+        let _guard = TempVpnDir(dir.clone());
+        let staged = dir.join(format!("{iface}.conf"));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged)
+            .map_err(|err| failed(&err.to_string()))?;
+        file.write_all(conf.as_bytes()).map_err(|err| failed(&err.to_string()))?;
+        drop(file);
+
+        let staged_s = staged.to_string_lossy().into_owned();
+        let import_args = ["connection", "import", "type", "wireguard", "file", staged_s.as_str()];
+        match run_for(&nmcli_bin, &import_args, timeout) {
+            Err(err) => return Err(failed(&err.to_string())),
+            Ok(None) => return Err(failed("nmcli did not answer")),
+            Ok(Some((false, out, err))) => {
+                return Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) }));
+            }
+            Ok(Some((true, _, _))) => {}
+        }
+        let yes_no = |b: bool| if b { "yes" } else { "no" };
+        let modify_args = [
+            "connection",
+            "modify",
+            iface.as_str(),
+            "connection.id",
+            name.as_str(),
+            "connection.autoconnect",
+            yes_no(spec.autoconnect),
+            "ipv4.never-default",
+            yes_no(spec.split_tunnel),
+            "ipv6.never-default",
+            yes_no(spec.split_tunnel),
+        ];
+        let _ = run_for(&nmcli_bin, &modify_args, timeout);
+        return Ok(format!("Created WireGuard VPN '{name}'"));
+    }
+
+    let args = build_nmcli_vpn_args(spec, home)?;
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    match run_for(&nmcli_bin, &arg_refs, timeout) {
+        Err(err) => Err(failed(&err.to_string())),
+        Ok(None) => Err(failed("nmcli did not answer")),
+        Ok(Some((false, out, err))) => Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) })),
+        Ok(Some((true, _, _))) => Ok(format!("Created VPN '{}'", spec.name.trim())),
+    }
+}
+
+/// Generate a fresh `WireGuard` `(private_key, public_key)` pair via `wg`.
+///
+/// # Errors
+/// `wg` is missing or returned an error.
+pub fn generate_wireguard_keypair() -> Res<(String, String)> {
+    generate_wireguard_keypair_with("wg")
+}
+
+/// [`generate_wireguard_keypair`] with an injectable `wg` binary path for unit tests.
+///
+/// # Errors
+/// As [`generate_wireguard_keypair`].
+pub fn generate_wireguard_keypair_with(wg: &str) -> Res<(String, String)> {
+    use std::io::Write as _;
+
+    let Some(wg_bin) = tools::which(wg) else {
+        return Err(SettingError::new("wireguard-tools (wg) is not installed"));
+    };
+    let priv_out = Command::new(&wg_bin)
+        .arg("genkey")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| SettingError(format!("wg genkey failed: {err}")))?;
+    if !priv_out.status.success() {
+        return Err(SettingError::new("wg genkey failed"));
+    }
+    let private_key = String::from_utf8_lossy(&priv_out.stdout).trim().to_owned();
+    if private_key.is_empty() {
+        return Err(SettingError::new("wg genkey produced an empty key"));
+    }
+    let mut pub_child = Command::new(&wg_bin)
+        .arg("pubkey")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| SettingError(format!("wg pubkey failed: {err}")))?;
+    if let Some(mut stdin) = pub_child.stdin.take() {
+        let _ = stdin.write_all(private_key.as_bytes());
+        let _ = stdin.write_all(b"\n");
+    }
+    let pub_out = pub_child.wait_with_output().map_err(|err| SettingError(format!("wg pubkey failed: {err}")))?;
+    if !pub_out.status.success() {
+        return Err(SettingError::new("wg pubkey failed"));
+    }
+    let public_key = String::from_utf8_lossy(&pub_out.stdout).trim().to_owned();
+    if public_key.is_empty() {
+        return Err(SettingError::new("wg pubkey produced an empty key"));
+    }
+    Ok((private_key, public_key))
+}
+
+/// Classify a Linux network interface's physical bus from `sys_net` (`/sys/class/net`) for Internet Sharing.
+///
+/// Filters out loopback, internal Apple T2 iBridge (`t2bce_vhci`), and NeoDesk's own Bluetooth bridge.
+#[must_use]
+pub fn classify_net_bus(iface: &str, sys_net: &Path, is_wifi: bool) -> Option<ShareBus> {
+    if iface.is_empty()
+        || iface == "lo"
+        || iface.starts_with("neodesk-bt")
+        || iface.starts_with("docker")
+        || iface.starts_with("virbr")
+        || iface.starts_with("veth")
+        || iface.starts_with("tun")
+        || iface.starts_with("tap")
+        || iface.starts_with("wg")
+    {
+        return None;
+    }
+    let dev_link = sys_net.join(iface).join("device");
+    let resolved = std::fs::canonicalize(&dev_link).ok().map(|p| p.to_string_lossy().to_ascii_lowercase());
+    let driver = std::fs::canonicalize(dev_link.join("driver"))
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()))
+        .unwrap_or_default();
+    if let Some(ref path) = resolved
+        && path.contains("t2bce_vhci")
+    {
+        return None;
+    }
+    if is_wifi {
+        return Some(ShareBus::Wifi);
+    }
+    if iface.starts_with("thunderbolt")
+        || driver.contains("thunderbolt")
+        || resolved.as_deref().is_some_and(|p| p.contains("/thunderbolt/") || p.contains("/domain"))
+    {
+        return Some(ShareBus::Thunderbolt);
+    }
+    if iface.starts_with("usb")
+        || matches!(driver.as_str(), "cdc_ncm" | "cdc_ether" | "rndis_host" | "r8152" | "asix" | "ax88179_178a")
+        || resolved.as_deref().is_some_and(|p| p.contains("/usb"))
+    {
+        return Some(ShareBus::Usb);
+    }
+    Some(ShareBus::Ethernet)
+}
+
+/// Resolve the enforced `firewalld` zone name for a sharing access level, falling back cleanly if the
+/// custom NeoDesk zone files are not yet installed on the host.
+#[must_use]
+pub fn share_zone_for_access(access_level: &str, zones_dir: &Path) -> &'static str {
+    let has = |name: &str| {
+        zones_dir.join(format!("{name}.xml")).is_file()
+            || Path::new("/etc/firewalld/zones").join(format!("{name}.xml")).is_file()
+    };
+    match access_level {
+        "trusted" => "trusted",
+        "lan" => {
+            if has(ZONE_SHARED_LAN) {
+                ZONE_SHARED_LAN
+            } else {
+                "home"
+            }
+        }
+        _ => {
+            if has(ZONE_SHARED_ISOLATED) {
+                ZONE_SHARED_ISOLATED
+            } else {
+                "nm-shared"
+            }
+        }
+    }
+}
+
+/// Human-readable description of a shared connection's firewall privacy/access level.
+#[must_use]
+pub fn share_zone_label(zone: &str) -> &'static str {
+    match zone {
+        ZONE_SHARED_LAN | "home" => "Internet + Local Devices (Home)",
+        "trusted" => "Full Access (Trusted)",
+        _ => "Internet only (Isolated)",
+    }
+}
+
+fn parse_share_target(target: &str) -> Res<(ShareBus, String)> {
+    let Some((prefix, iface)) = target.trim().split_once(':') else {
+        return Err(SettingError::new("choose an adapter to share Internet over first"));
+    };
+    let iface = clean_vpn_field("Adapter", iface)?;
+    if iface.is_empty() {
+        return Err(SettingError::new("choose an adapter to share Internet over first"));
+    }
+    let bus = match prefix {
+        "wifi" => ShareBus::Wifi,
+        "thunderbolt" => ShareBus::Thunderbolt,
+        "usb" => ShareBus::Usb,
+        "ethernet" => ShareBus::Ethernet,
+        "bluetooth" => ShareBus::Bluetooth,
+        _ => return Err(SettingError::new("unsupported sharing adapter type")),
+    };
+    Ok((bus, iface))
+}
+
+/// Build the `nmcli connection add` arguments for Internet Connection Sharing across Wi-Fi,
+/// Thunderbolt PC-to-PC, USB / USB-C, wired Ethernet, and Bluetooth PAN bridge targets.
+///
+/// Returns `(connection_name, nmcli_add_args, optional_wifi_passphrase)`.
+///
+/// # Errors
+/// Target, SSID, passphrase, or custom subnet failed validation.
+#[allow(clippy::too_many_lines)] // clear per-bus sharing parameter builder
+pub fn build_share_nmcli_args(spec: &ShareSpec, host: &str, zone: &str) -> Res<(String, Vec<String>, Option<String>)> {
+    let (bus, iface) = parse_share_target(&spec.target)?;
+    let custom_name = clean_vpn_field("Share name", &spec.name)?;
+    let subnet = clean_vpn_field("Custom subnet", &spec.subnet)?;
+    if !subnet.is_empty() && !subnet.contains('/') {
+        return Err(SettingError::new("custom subnet must include a prefix (e.g. 10.42.5.1/24)"));
+    }
+
+    match bus {
+        ShareBus::Wifi => {
+            let ssid = if custom_name.is_empty() {
+                format!("NeoDesk-{host}").chars().take(MAX_SSID_BYTES).collect()
+            } else {
+                if custom_name.len() > MAX_SSID_BYTES {
+                    return Err(SettingError(format!("Wi-Fi network name must be at most {MAX_SSID_BYTES} bytes")));
+                }
+                custom_name
+            };
+            let con_name = format!("NeoDesk Share ({iface})");
+            let security = if spec.security.is_empty() { "wpa2" } else { spec.security.as_str() };
+            let mut args = vec![
+                "connection".to_owned(),
+                "add".to_owned(),
+                "type".to_owned(),
+                "wifi".to_owned(),
+                "ifname".to_owned(),
+                iface,
+                "con-name".to_owned(),
+                con_name.clone(),
+                "autoconnect".to_owned(),
+                "no".to_owned(),
+                "ssid".to_owned(),
+                ssid,
+                "--".to_owned(),
+                "802-11-wireless.mode".to_owned(),
+                "ap".to_owned(),
+                "ipv4.method".to_owned(),
+                "shared".to_owned(),
+                "ipv6.method".to_owned(),
+                "ignore".to_owned(),
+                "connection.zone".to_owned(),
+                zone.to_owned(),
+            ];
+            if !subnet.is_empty() {
+                args.push("ipv4.addresses".to_owned());
+                args.push(subnet);
+            }
+            if matches!(spec.band.as_str(), "a" | "bg") {
+                args.push("802-11-wireless.band".to_owned());
+                args.push(spec.band.clone());
+            }
+            if spec.hidden_ssid {
+                args.push("802-11-wireless.hidden".to_owned());
+                args.push("yes".to_owned());
+            }
+            if spec.ap_isolation {
+                args.push("802-11-wireless.ap-isolation".to_owned());
+                args.push("1".to_owned());
+            }
+            let used_passphrase = match security {
+                "open" => None,
+                "wpa3" | "wpa2" => {
+                    let raw_pw = clean_vpn_field("Passphrase", &spec.passphrase)?;
+                    let pw = if raw_pw.is_empty() { nm::default_hotspot_passphrase() } else { raw_pw };
+                    let chars = pw.chars().count();
+                    if !(MIN_PSK..=MAX_PSK).contains(&chars) {
+                        return Err(SettingError(format!(
+                            "Wi-Fi passphrase must be {MIN_PSK} to {MAX_PSK} characters"
+                        )));
+                    }
+                    if security == "wpa3" {
+                        args.extend([
+                            "wifi-sec.key-mgmt".to_owned(),
+                            "sae".to_owned(),
+                            "wifi-sec.psk".to_owned(),
+                            pw.clone(),
+                        ]);
+                    } else {
+                        args.extend([
+                            "wifi-sec.key-mgmt".to_owned(),
+                            "wpa-psk".to_owned(),
+                            "wifi-sec.proto".to_owned(),
+                            "rsn".to_owned(),
+                            "wifi-sec.pairwise".to_owned(),
+                            "ccmp".to_owned(),
+                            "wifi-sec.group".to_owned(),
+                            "ccmp".to_owned(),
+                            "wifi-sec.psk".to_owned(),
+                            pw.clone(),
+                        ]);
+                    }
+                    Some(pw)
+                }
+                _ => return Err(SettingError::new("unsupported Wi-Fi security mode")),
+            };
+            Ok((con_name, args, used_passphrase))
+        }
+        ShareBus::Thunderbolt | ShareBus::Usb | ShareBus::Ethernet => {
+            let con_name =
+                if custom_name.is_empty() { format!("NeoDesk Share ({} {iface})", bus.label()) } else { custom_name };
+            let mut args = vec![
+                "connection".to_owned(),
+                "add".to_owned(),
+                "type".to_owned(),
+                "ethernet".to_owned(),
+                "ifname".to_owned(),
+                iface,
+                "con-name".to_owned(),
+                con_name.clone(),
+                "autoconnect".to_owned(),
+                "no".to_owned(),
+                "--".to_owned(),
+                "ipv4.method".to_owned(),
+                "shared".to_owned(),
+                "ipv6.method".to_owned(),
+                "ignore".to_owned(),
+                "connection.zone".to_owned(),
+                zone.to_owned(),
+            ];
+            if !subnet.is_empty() {
+                args.push("ipv4.addresses".to_owned());
+                args.push(subnet);
+            }
+            Ok((con_name, args, None))
+        }
+        ShareBus::Bluetooth => {
+            let con_name =
+                if custom_name.is_empty() { format!("NeoDesk Share (Bluetooth {iface})") } else { custom_name };
+            let mut args = vec![
+                "connection".to_owned(),
+                "add".to_owned(),
+                "type".to_owned(),
+                "bridge".to_owned(),
+                "ifname".to_owned(),
+                BLUETOOTH_SHARE_BRIDGE.to_owned(),
+                "con-name".to_owned(),
+                con_name.clone(),
+                "autoconnect".to_owned(),
+                "no".to_owned(),
+                "--".to_owned(),
+                "bridge.stp".to_owned(),
+                "no".to_owned(),
+                "ipv4.method".to_owned(),
+                "shared".to_owned(),
+                "ipv6.method".to_owned(),
+                "ignore".to_owned(),
+                "connection.zone".to_owned(),
+                zone.to_owned(),
+            ];
+            if !subnet.is_empty() {
+                args.push("ipv4.addresses".to_owned());
+                args.push(subnet);
+            }
+            Ok((con_name, args, None))
+        }
+    }
+}
+
+/// Discover local Bluetooth adapters exposing `org.bluez.NetworkServer1` on the system bus.
+fn discover_bluetooth_share_adapters(system: &gio::DBusConnection) -> Vec<String> {
+    let Ok(reply_ty) = glib::VariantTy::new("(a{oa{sa{sv}}})") else {
+        return Vec::new();
+    };
+    let Ok(reply) = system.call_sync(
+        Some("org.bluez"),
+        "/",
+        "org.freedesktop.DBus.ObjectManager",
+        "GetManagedObjects",
+        None,
+        Some(reply_ty),
+        gio::DBusCallFlags::NONE,
+        2_000,
+        gio::Cancellable::NONE,
+    ) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let objects = reply.child_value(0);
+    for entry in objects.iter() {
+        let path_val = entry.child_value(0);
+        let Some(path) = path_val.str() else { continue };
+        let Some(name) = path.strip_prefix("/org/bluez/") else { continue };
+        if name.contains('/') || name.is_empty() {
+            continue;
+        }
+        let ifaces = entry.child_value(1);
+        for iface in ifaces.iter() {
+            if iface.child_value(0).str() == Some("org.bluez.NetworkServer1") {
+                found.push(name.to_owned());
+                break;
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn bluez_nap_register(system: &gio::DBusConnection, adapter: &str, bridge: &str) -> Res<()> {
+    let path = format!("/org/bluez/{adapter}");
+    let _ = system.call_sync(
+        Some("org.bluez"),
+        &path,
+        "org.bluez.NetworkServer1",
+        "Unregister",
+        Some(&("nap",).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        2_000,
+        gio::Cancellable::NONE,
+    );
+    system
+        .call_sync(
+            Some("org.bluez"),
+            &path,
+            "org.bluez.NetworkServer1",
+            "Register",
+            Some(&("nap", bridge).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            3_000,
+            gio::Cancellable::NONE,
+        )
+        .map(|_| ())
+        .map_err(|err| SettingError(format!("BlueZ Bluetooth tethering failed: {}", tools::message(&err))))
+}
+
+fn bluez_nap_unregister(system: &gio::DBusConnection, adapter: &str) {
+    let path = format!("/org/bluez/{adapter}");
+    let _ = system.call_sync(
+        Some("org.bluez"),
+        &path,
+        "org.bluez.NetworkServer1",
+        "Unregister",
+        Some(&("nap",).to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        2_000,
+        gio::Cancellable::NONE,
+    );
+}
+
+/// Start Internet Connection Sharing via `nmcli` (injectable tool path for unit tests).
+///
+/// # Errors
+/// Validation failed, `nmcli` missing, or NetworkManager refused.
+pub fn start_sharing_with(
+    spec: &ShareSpec,
+    host: &str,
+    zones_dir: &Path,
+    nmcli: &str,
+    timeout: Duration,
+) -> Res<(String, Option<String>)> {
+    let strip = neodesk_core::pyrepr::strip;
+    let Some(nmcli_bin) = tools::which(nmcli) else {
+        return Err(SettingError::new("nmcli is not installed"));
+    };
+    let zone = share_zone_for_access(&spec.access_level, zones_dir);
+    let (con_name, add_args, passphrase) = build_share_nmcli_args(spec, host, zone)?;
+    let failed = |reason: &str| SettingError(format!("Internet sharing could not start: {reason}"));
+
+    let _ = run_for(&nmcli_bin, &["connection", "delete", con_name.as_str()], timeout);
+
+    let add_refs: Vec<&str> = add_args.iter().map(String::as_str).collect();
+    match run_for(&nmcli_bin, &add_refs, timeout) {
+        Err(err) => return Err(failed(&err.to_string())),
+        Ok(None) => return Err(failed("nmcli did not answer")),
+        Ok(Some((false, out, err))) => {
+            return Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) }));
+        }
+        Ok(Some((true, _, _))) => {}
+    }
+    match run_for(&nmcli_bin, &["connection", "up", con_name.as_str()], timeout) {
+        Err(err) => Err(failed(&err.to_string())),
+        Ok(None) => Err(failed("nmcli did not answer while activating the shared interface")),
+        Ok(Some((false, out, err))) => Err(failed(if strip(&err).is_empty() { strip(&out) } else { strip(&err) })),
+        Ok(Some((true, _, _))) => Ok((con_name, passphrase)),
     }
 }
 
@@ -1199,6 +2414,22 @@ impl NetworkService for Network {
 
     fn import_vpn(&self, path: &str) -> Res<String> {
         import_vpn(path, &self.home)
+    }
+
+    fn create_vpn(&self, spec: &VpnSetupSpec) -> Res<String> {
+        create_vpn(spec, &self.home)
+    }
+
+    fn delete_connection(&self, uuid: &str) -> Res<String> {
+        let profile = self.connection(uuid)?;
+        let name = profile.id();
+        let nm = Rc::clone(&self.nm);
+        self.spawn_change(Change::Forget, async move { nm.delete(&profile.path).await });
+        Ok(format!("Removing {name}…"))
+    }
+
+    fn generate_wireguard_keypair(&self) -> Res<(String, String)> {
+        generate_wireguard_keypair()
     }
 
     fn connect_wifi(&self, ssid: &str, password: &str, hidden: bool) -> Res<String> {
@@ -1463,6 +2694,218 @@ impl NetworkService for Network {
         });
         Ok(format!("Starting Wi-Fi Hotspot '{ssid}' (password: {password})…"))
     }
+
+    fn share_adapters(&self) -> Vec<ShareAdapter> {
+        let sys_net = Path::new(nm::SYS_NET);
+        let mut found = Vec::new();
+        for dev in self.nm.devices() {
+            let is_wifi = dev.device_type == nm::DEVICE_TYPE_WIFI;
+            let is_eth = dev.device_type == nm::DEVICE_TYPE_ETHERNET || dev.device_type == DEVICE_TYPE_VETH;
+            if !is_wifi && !is_eth {
+                continue;
+            }
+            let Some(bus) = classify_net_bus(&dev.interface, sys_net, is_wifi) else {
+                continue;
+            };
+            let key = format!("{}:{}", bus.prefix(), dev.interface);
+            let label = format!("{} — {}", bus.label(), dev.interface);
+            found.push(ShareAdapter { key, interface: dev.interface, bus, label });
+        }
+        for hci in discover_bluetooth_share_adapters(&self.system) {
+            found.push(ShareAdapter {
+                key: format!("bluetooth:{hci}"),
+                interface: hci.clone(),
+                bus: ShareBus::Bluetooth,
+                label: format!("{} — {hci}", ShareBus::Bluetooth.label()),
+            });
+        }
+        found.sort_by(|a, b| a.label.cmp(&b.label));
+        found
+    }
+
+    fn active_shares(&self) -> Vec<ActiveShare> {
+        let sys_net = Path::new(nm::SYS_NET);
+        let mut found = Vec::new();
+        for active in self.nm.active_connections() {
+            let Some(profile) = self.nm.connection(&active.connection) else { continue };
+            let method = text_of(profile.settings.get("ipv4"), "method").unwrap_or_default();
+            if method != "shared" {
+                continue;
+            }
+            let conn_type = text_of(profile.settings.get("connection"), "type").unwrap_or_default();
+            let iface = text_of(profile.settings.get("connection"), "interface-name").unwrap_or_default();
+            let zone = text_of(profile.settings.get("connection"), "zone").unwrap_or_default();
+            let zone_lbl = share_zone_label(&zone);
+            let (bus_lbl, bt_adapter) = if iface == BLUETOOTH_SHARE_BRIDGE || conn_type == "bridge" {
+                let hci = discover_bluetooth_share_adapters(&self.system).into_iter().next();
+                (ShareBus::Bluetooth.label(), hci)
+            } else if conn_type == WIRELESS {
+                (ShareBus::Wifi.label(), None)
+            } else {
+                let bus = classify_net_bus(&iface, sys_net, false).unwrap_or(ShareBus::Ethernet);
+                (bus.label(), None)
+            };
+            let display_name = if conn_type == WIRELESS {
+                profile.wireless_ssid().map_or_else(|| active.id.clone(), |s| nm::ssid_to_utf8(&s))
+            } else {
+                active.id.clone()
+            };
+            let summary = if iface.is_empty() {
+                format!("{bus_lbl} · {zone_lbl}")
+            } else {
+                format!("{bus_lbl} ({iface}) · {zone_lbl}")
+            };
+            found.push(ActiveShare {
+                uuid: active.uuid,
+                name: display_name,
+                interface: iface,
+                summary,
+                bluetooth_adapter: bt_adapter,
+            });
+        }
+        found
+    }
+
+    fn start_sharing(&self, spec: &ShareSpec) -> Res<String> {
+        let (bus, iface) = parse_share_target(&spec.target)?;
+        let host = std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "NeoDesk".to_owned());
+        let zones_dir = Path::new("/usr/lib/firewalld/zones");
+        let (con_name, passphrase) = start_sharing_with(spec, &host, zones_dir, "nmcli", IMPORT_TIMEOUT)?;
+        let access_lbl = share_zone_label(share_zone_for_access(&spec.access_level, zones_dir));
+        if bus == ShareBus::Bluetooth {
+            if let Err(err) = bluez_nap_register(&self.system, &iface, BLUETOOTH_SHARE_BRIDGE) {
+                if let Some(nmcli) = tools::which("nmcli") {
+                    let _ = run_for(&nmcli, &["connection", "down", con_name.as_str()], IMPORT_TIMEOUT);
+                }
+                return Err(err);
+            }
+            return Ok(format!(
+                "Bluetooth Internet sharing active on {iface} ({access_lbl}) — paired devices can now connect"
+            ));
+        }
+        if let Some(pw) = passphrase {
+            Ok(format!("Sharing Internet over {} ({iface}) — {access_lbl} · passphrase: {pw}", bus.label()))
+        } else {
+            Ok(format!("Sharing Internet over {} ({iface}) — {access_lbl}", bus.label()))
+        }
+    }
+
+    fn stop_sharing(&self, share: &ActiveShare) -> Res<String> {
+        if let Some(ref hci) = share.bluetooth_adapter {
+            bluez_nap_unregister(&self.system, hci);
+        }
+        if let Some(active) = self.nm.active_connections().into_iter().find(|a| a.uuid == share.uuid) {
+            let nm_client = Rc::clone(&self.nm);
+            let on_done = Rc::clone(&self.on_done);
+            let name = share.name.clone();
+            let iface = share.interface.clone();
+            let path = active.path;
+            dbus::spawn(async move {
+                match nm_client.deactivate(&path).await {
+                    Ok(()) => {
+                        if !iface.is_empty() {
+                            let _ = tools::ask_helper(
+                                &tools::helper(),
+                                &["hotspot-limits", &iface, "0", "0"],
+                                "clear hotspot bandwidth limits",
+                            );
+                        }
+                        on_done(&format!("Stopped sharing '{name}'"));
+                    }
+                    Err(err) => on_done(&format!("Could not stop sharing '{name}': {}", err.message)),
+                }
+            });
+            return Ok(format!("Stopping Internet sharing on '{}'…", share.name));
+        }
+        Ok(format!("Stopped Internet sharing on '{}'", share.name))
+    }
+
+    fn hotspot_profiles(&self) -> HotspotProfileStore {
+        HotspotProfileStore::load_or_default(&self.hotspot_store_path())
+    }
+
+    fn save_hotspot_profile(&self, profile: HotspotProfile) -> Res<String> {
+        let path = self.hotspot_store_path();
+        let mut store = HotspotProfileStore::load_or_default(&path);
+        let name = profile.name.trim().to_owned();
+        store.upsert(profile).map_err(SettingError)?;
+        store.save(&path).map_err(SettingError)?;
+        Ok(format!("Saved hotspot profile '{name}'"))
+    }
+
+    fn delete_hotspot_profile(&self, id: &str) -> Res<String> {
+        let path = self.hotspot_store_path();
+        let mut store = HotspotProfileStore::load_or_default(&path);
+        let removed = store.delete(id).map_err(SettingError)?;
+        store.save(&path).map_err(SettingError)?;
+        Ok(format!("Deleted hotspot profile '{removed}'"))
+    }
+
+    fn start_hotspot_profile(&self, profile: &HotspotProfile) -> Res<String> {
+        profile.validate().map_err(SettingError)?;
+        let sys_net = Path::new(nm::SYS_NET);
+        let adapters = self.nm.wifi_adapters();
+        let chosen = adapters
+            .iter()
+            .find(|d| nm::wifi_supports_ap(sys_net, &d.interface))
+            .or_else(|| adapters.first())
+            .ok_or_else(|| SettingError::new("no AP-capable Wi-Fi adapter found for hotspot"))?;
+        let iface = chosen.interface.clone();
+        let dev_path = chosen.path.clone();
+        let effective_pw = if profile.security == "open" {
+            String::new()
+        } else if profile.passphrase.is_empty() {
+            nm::default_hotspot_passphrase()
+        } else {
+            profile.passphrase.clone()
+        };
+        let zone = share_zone_for_access(&profile.access_level, Path::new("/usr/lib/firewalld/zones"));
+        let path = self.hotspot_store_path();
+        let mut store = HotspotProfileStore::load_or_default(&path);
+        let _ = store.upsert(profile.clone());
+        let _ = store.save(&path);
+
+        let nm_client = Rc::clone(&self.nm);
+        let on_done = Rc::clone(&self.on_done);
+        let prof_clone = profile.clone();
+        let pw_clone = effective_pw.clone();
+        let iface_clone = iface.clone();
+        dbus::spawn(async move {
+            match nm_client.start_hotspot_profile(&prof_clone, &pw_clone, &dev_path, Some(&iface_clone), zone).await {
+                Ok(_) => {
+                    let down = prof_clone.download_mbps.to_string();
+                    let up = prof_clone.upload_mbps.to_string();
+                    let _ = tools::ask_helper(
+                        &tools::helper(),
+                        &["hotspot-limits", &iface_clone, &down, &up],
+                        "apply hotspot bandwidth limits",
+                    );
+                    let detail = if pw_clone.is_empty() {
+                        format!("Open · {}", prof_clone.summary())
+                    } else {
+                        format!("password: {pw_clone} · {}", prof_clone.summary())
+                    };
+                    on_done(&format!("{} Hotspot '{}' active ({detail})", prof_clone.name, prof_clone.ssid));
+                }
+                Err(err) => on_done(&format!("Could not start hotspot '{}': {}", prof_clone.name, err.message)),
+            }
+        });
+        Ok(format!("Starting {} Hotspot '{}' on {iface}…", profile.name, profile.ssid))
+    }
+}
+
+impl Network {
+    fn hotspot_store_path(&self) -> PathBuf {
+        let cfg = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| self.home.join(".config"));
+        cfg.join("neodesk").join(neodesk_core::hotspot::FILE_NAME)
+    }
 }
 
 /// Saved connections (of `kinds`), by name.
@@ -1473,11 +2916,14 @@ fn profiles_of(nm: &Nm, kinds: Option<&[&str]>) -> Vec<Profile> {
         .iter()
         .filter_map(|c| {
             let kind = text_of(c.settings.get("connection"), "type").unwrap_or_default();
+            let service_type = text_of(c.settings.get("vpn"), "service-type");
+            let vpn_kind = vpn_protocol_label(&kind, service_type.as_deref());
             kinds.is_none_or(|k| k.contains(&kind.as_str())).then(|| Profile {
                 uuid: c.uuid(),
                 name: c.id(),
                 active: active.contains(&c.uuid()),
                 kind,
+                vpn_kind,
             })
         })
         .collect();
@@ -1511,7 +2957,8 @@ mod tests {
             format!("connection\nimport\ntype\nopenvpn\nfile\n{}\n", home.path().join("office.ovpn").display());
         assert_eq!(std::fs::read_to_string(&args).unwrap(), expected);
         assert_eq!(import("~/Work.CONF", &record), Ok("Imported Work".to_owned()));
-        let choose = Err(SettingError::new("choose an existing .ovpn (OpenVPN) or .conf (WireGuard) file"));
+        let choose =
+            Err(SettingError::new("choose an existing .ovpn (OpenVPN), .conf (WireGuard), or .pcf (Cisco VPNC) file"));
         assert_eq!(import("~/notes.txt", &record), choose);
         assert_eq!(import("~/missing.ovpn", &record), choose);
         assert!(import("office.ovpn", &record).unwrap_err().0.contains("must be absolute"));
@@ -1521,6 +2968,306 @@ mod tests {
         assert_eq!(import("~/office.ovpn", &refusing), Err(SettingError::new("the VPN was not imported: bad file")));
         let quiet = nmcli(home.path(), "echo ' only out '; exit 1");
         assert_eq!(import("~/office.ovpn", &quiet), Err(SettingError::new("the VPN was not imported: only out")));
+    }
+
+    #[test]
+    fn legacy_ovpn_profiles_are_normalized_for_openvpn_26_and_arch() {
+        let legacy = "client\r\ndev tun\r\nuser nobody\r\ngroup nogroup\r\ncipher AES-256-CBC\r\n<ca>\r\ngroup nogroup\r\n</ca>\r\n";
+        let (out, changed) = normalize_ovpn_for_modern_openvpn(legacy);
+        assert!(changed);
+        assert!(out.contains("\ngroup nobody\n"));
+        assert!(out.contains("data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC\n"));
+        assert!(out.contains("data-ciphers-fallback AES-256-CBC\n"));
+        // Directives are inserted before inline PEM blocks, and inline block text is never altered.
+        let dc_pos = out.find("data-ciphers ").unwrap();
+        let ca_pos = out.find("<ca>").unwrap();
+        assert!(dc_pos < ca_pos);
+        assert!(out.contains("<ca>\ngroup nogroup\n</ca>\n"));
+
+        // Already-modern profile stays untouched.
+        let modern = "client\ngroup nobody\ndata-ciphers AES-256-GCM\ndata-ciphers-fallback AES-256-GCM\n";
+        let (_, modern_changed) = normalize_ovpn_for_modern_openvpn(modern);
+        assert!(!modern_changed);
+
+        // End-to-end import stages a private 0600 copy with the same filename and cleans it up.
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("home-vpn.ovpn"), "client\ngroup nogroup\ncipher AES-256-CBC\n").unwrap();
+        let captured = home.path().join("staged-content");
+        let name_file = home.path().join("staged-name");
+        let tool = nmcli(
+            home.path(),
+            &format!("cp \"$6\" '{}'; basename \"$6\" > '{}'", captured.display(), name_file.display()),
+        );
+        assert_eq!(
+            import_vpn_with("~/home-vpn.ovpn", home.path(), &tool, IMPORT_TIMEOUT),
+            Ok("Imported home-vpn".to_owned())
+        );
+        assert_eq!(std::fs::read_to_string(&name_file).unwrap().trim(), "home-vpn.ovpn");
+        let imported = std::fs::read_to_string(&captured).unwrap();
+        assert!(imported.contains("group nobody"));
+        assert!(imported.contains("data-ciphers-fallback AES-256-CBC"));
+        // Original user file was never mutated.
+        assert!(std::fs::read_to_string(home.path().join("home-vpn.ovpn")).unwrap().contains("group nogroup"));
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // comprehensive multi-protocol VPN test matrix
+    fn vpn_creation_supports_every_major_protocol_and_validates_inputs() {
+        let home = tempfile::tempdir().unwrap();
+        let ca = home.path().join("ca.crt");
+        std::fs::write(&ca, "-----BEGIN CERTIFICATE-----\n").unwrap();
+
+        // 1. WireGuard conf generation & nmcli import + split-tunnel modify
+        let wg_spec = VpnSetupSpec {
+            kind: "wireguard".into(),
+            name: "Home WG".into(),
+            gateway: "vpn.home.test".into(),
+            wg_address: "10.99.0.2/24, 1.1.1.1".into(),
+            wg_private_key: "PRIVATE_KEY_BASE64".into(),
+            wg_server_pubkey: "SERVER_PUB_BASE64".into(),
+            psk: "PSK_BASE64".into(),
+            wg_allowed_ips: "10.10.11.0/24".into(),
+            split_tunnel: true,
+            autoconnect: true,
+            ..VpnSetupSpec::default()
+        };
+        let conf = build_wireguard_conf(&wg_spec).unwrap();
+        assert!(conf.contains("PrivateKey = PRIVATE_KEY_BASE64"));
+        assert!(conf.contains("Address = 10.99.0.2/24"));
+        assert!(conf.contains("DNS = 1.1.1.1"));
+        assert!(conf.contains("Endpoint = vpn.home.test:51820"));
+        assert!(conf.contains("AllowedIPs = 10.10.11.0/24"));
+        assert!(conf.contains("PresharedKey = PSK_BASE64"));
+        let log_file = home.path().join("nmcli-wg.log");
+        let tool = nmcli(home.path(), &format!("printf '%s\\n' \"$*\" >> '{}'", log_file.display()));
+        assert_eq!(
+            create_vpn_with(&wg_spec, home.path(), &tool, IMPORT_TIMEOUT),
+            Ok("Created WireGuard VPN 'Home WG'".to_owned())
+        );
+        let wg_log = std::fs::read_to_string(&log_file).unwrap();
+        assert!(wg_log.contains("connection import type wireguard file "));
+        assert!(wg_log.contains("connection.id Home WG connection.autoconnect yes ipv4.never-default yes"));
+
+        // 2. OpenVPN (password + CA + TCP 443 + split tunnel)
+        let ovpn_args = build_nmcli_vpn_args(
+            &VpnSetupSpec {
+                kind: "openvpn".into(),
+                name: "Work OpenVPN".into(),
+                gateway: "vpn.work.test".into(),
+                username: "alice".into(),
+                password: "secret".into(),
+                group: "tcp-443".into(),
+                ca_cert: "~/ca.crt".into(),
+                split_tunnel: true,
+                ..VpnSetupSpec::default()
+            },
+            home.path(),
+        )
+        .unwrap();
+        assert!(ovpn_args.contains(&"openvpn".to_owned()));
+        assert!(ovpn_args.iter().any(|a| a.contains("port=443") && a.contains("proto-tcp=yes")));
+        assert!(ovpn_args.iter().any(|a| a.contains("password=secret")));
+
+        // 3. IKEv2 / strongSwan (EAP)
+        let ikev2_args = build_nmcli_vpn_args(
+            &VpnSetupSpec {
+                kind: "ikev2".into(),
+                name: "Office IKEv2".into(),
+                gateway: "ike.work.test".into(),
+                username: "alice".into(),
+                password: "pw".into(),
+                ..VpnSetupSpec::default()
+            },
+            home.path(),
+        )
+        .unwrap();
+        assert!(ikev2_args.contains(&"strongswan".to_owned()));
+        assert!(ikev2_args.iter().any(|a| a.contains("method=eap") && a.contains("address=ike.work.test")));
+
+        // 4. L2TP / IPsec
+        let l2tp_args = build_nmcli_vpn_args(
+            &VpnSetupSpec {
+                kind: "l2tp".into(),
+                name: "Corp L2TP".into(),
+                gateway: "l2tp.work.test".into(),
+                username: "alice".into(),
+                password: "pw".into(),
+                psk: "shared-secret".into(),
+                ..VpnSetupSpec::default()
+            },
+            home.path(),
+        )
+        .unwrap();
+        assert!(l2tp_args.contains(&"l2tp".to_owned()));
+        assert!(l2tp_args.iter().any(|a| a.contains("ipsec-enabled=yes") && a.contains("ipsec-psk=shared-secret")));
+
+        // 5. OpenConnect (GlobalProtect / AnyConnect / Pulse / Fortinet)
+        for (kind, proto) in [
+            ("openconnect-anyconnect", "protocol=anyconnect"),
+            ("openconnect-gp", "protocol=gp"),
+            ("openconnect-pulse", "protocol=pulse"),
+            ("openconnect-fortinet", "protocol=fortinet"),
+        ] {
+            let oc_args = build_nmcli_vpn_args(
+                &VpnSetupSpec {
+                    kind: kind.into(),
+                    name: "Corp SSO".into(),
+                    gateway: "portal.corp.test".into(),
+                    ..VpnSetupSpec::default()
+                },
+                home.path(),
+            )
+            .unwrap();
+            assert!(oc_args.contains(&"openconnect".to_owned()));
+            assert!(oc_args.iter().any(|a| a.contains(proto)), "{kind} missing {proto}");
+        }
+
+        // 6. Cisco VPNC & PPTP
+        let vpnc_args = build_nmcli_vpn_args(
+            &VpnSetupSpec {
+                kind: "vpnc".into(),
+                name: "Legacy Cisco".into(),
+                gateway: "cisco.work.test".into(),
+                group: "eng-group".into(),
+                psk: "grp-secret".into(),
+                username: "alice".into(),
+                password: "pw".into(),
+                ..VpnSetupSpec::default()
+            },
+            home.path(),
+        )
+        .unwrap();
+        assert!(vpnc_args.contains(&"vpnc".to_owned()));
+        assert!(vpnc_args.iter().any(|a| a.contains("IPSec ID=eng-group")));
+
+        let pptp_args = build_nmcli_vpn_args(
+            &VpnSetupSpec {
+                kind: "pptp".into(),
+                name: "Old PPTP".into(),
+                gateway: "pptp.work.test".into(),
+                username: "alice".into(),
+                password: "pw".into(),
+                group: "CORP".into(),
+                ..VpnSetupSpec::default()
+            },
+            home.path(),
+        )
+        .unwrap();
+        assert!(pptp_args.contains(&"pptp".to_owned()));
+        assert!(pptp_args.iter().any(|a| a.contains("require-mppe=yes") && a.contains("domain=CORP")));
+
+        // 7. Protocol labels & WireGuard keypair helper
+        assert_eq!(vpn_protocol_label("wireguard", None), "WireGuard");
+        assert_eq!(vpn_protocol_label("vpn", Some("org.freedesktop.NetworkManager.strongswan")), "IKEv2 / IPsec");
+        assert_eq!(vpn_protocol_label("vpn", Some("org.freedesktop.NetworkManager.openconnect")), "OpenConnect");
+        let fake_wg = home.path().join("wg");
+        std::fs::write(&fake_wg, "#!/bin/sh\nif [ \"$1\" = genkey ]; then echo PRIV123; else echo PUB456; fi\n")
+            .unwrap();
+        std::fs::set_permissions(&fake_wg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            generate_wireguard_keypair_with(&fake_wg.display().to_string()),
+            Ok(("PRIV123".to_owned(), "PUB456".to_owned()))
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // full multi-bus Internet sharing test matrix
+    fn internet_sharing_supports_wifi_thunderbolt_usb_ethernet_bluetooth_and_privacy_zones() {
+        let dir = tempfile::tempdir().unwrap();
+        let zones = dir.path().join("zones");
+        std::fs::create_dir_all(&zones).unwrap();
+        std::fs::write(zones.join("neodesk-shared-isolated.xml"), "<zone/>").unwrap();
+        std::fs::write(zones.join("neodesk-shared-lan.xml"), "<zone/>").unwrap();
+
+        assert_eq!(share_zone_for_access("isolated", &zones), ZONE_SHARED_ISOLATED);
+        assert_eq!(share_zone_for_access("lan", &zones), ZONE_SHARED_LAN);
+        assert_eq!(share_zone_for_access("trusted", &zones), "trusted");
+        assert_eq!(share_zone_for_access("isolated", dir.path()), "nm-shared");
+
+        let sys_net = dir.path().join("net");
+        std::fs::create_dir_all(&sys_net).unwrap();
+        assert_eq!(classify_net_bus("lo", &sys_net, false), None);
+        assert_eq!(classify_net_bus("neodesk-bt0", &sys_net, false), None);
+        assert_eq!(classify_net_bus("wlan0", &sys_net, true), Some(ShareBus::Wifi));
+        assert_eq!(classify_net_bus("thunderbolt0", &sys_net, false), Some(ShareBus::Thunderbolt));
+        assert_eq!(classify_net_bus("usb0", &sys_net, false), Some(ShareBus::Usb));
+        assert_eq!(classify_net_bus("enp3s0", &sys_net, false), Some(ShareBus::Ethernet));
+
+        let (con, args, pw) = build_share_nmcli_args(
+            &ShareSpec {
+                target: "wifi:wlan1".into(),
+                name: "PrivateDesk".into(),
+                security: "wpa3".into(),
+                passphrase: "StrongPassword123!".into(),
+                band: "a".into(),
+                hidden_ssid: true,
+                ap_isolation: true,
+                access_level: "isolated".into(),
+                subnet: String::new(),
+            },
+            "neodesk",
+            ZONE_SHARED_ISOLATED,
+        )
+        .unwrap();
+        assert_eq!(con, "NeoDesk Share (wlan1)");
+        assert_eq!(pw.as_deref(), Some("StrongPassword123!"));
+        assert!(args.contains(&"sae".to_owned()));
+        assert!(args.contains(&"802-11-wireless.hidden".to_owned()));
+        assert!(args.contains(&"802-11-wireless.ap-isolation".to_owned()));
+        assert!(args.contains(&ZONE_SHARED_ISOLATED.to_owned()));
+
+        let (tb_con, tb_args, tb_pw) = build_share_nmcli_args(
+            &ShareSpec {
+                target: "thunderbolt:thunderbolt0".into(),
+                access_level: "lan".into(),
+                subnet: "10.42.9.1/24".into(),
+                ..ShareSpec::default()
+            },
+            "neodesk",
+            ZONE_SHARED_LAN,
+        )
+        .unwrap();
+        assert!(tb_con.contains("Thunderbolt PC-to-PC"));
+        assert_eq!(tb_pw, None);
+        assert!(tb_args.contains(&"thunderbolt0".to_owned()));
+        assert!(tb_args.contains(&"10.42.9.1/24".to_owned()));
+        assert!(tb_args.contains(&ZONE_SHARED_LAN.to_owned()));
+
+        let (_, usb_args, _) = build_share_nmcli_args(
+            &ShareSpec { target: "usb:enp66s0u2u4".into(), access_level: "isolated".into(), ..ShareSpec::default() },
+            "neodesk",
+            ZONE_SHARED_ISOLATED,
+        )
+        .unwrap();
+        assert!(usb_args.contains(&"enp66s0u2u4".to_owned()));
+
+        let (_, bt_args, _) = build_share_nmcli_args(
+            &ShareSpec { target: "bluetooth:hci0".into(), access_level: "isolated".into(), ..ShareSpec::default() },
+            "neodesk",
+            ZONE_SHARED_ISOLATED,
+        )
+        .unwrap();
+        assert!(bt_args.contains(&"bridge".to_owned()));
+        assert!(bt_args.contains(&BLUETOOTH_SHARE_BRIDGE.to_owned()));
+
+        let log_file = dir.path().join("share-nmcli.log");
+        let tool = nmcli(dir.path(), &format!("printf '%s\\n' \"$*\" >> '{}'", log_file.display()));
+        let (started, _) = start_sharing_with(
+            &ShareSpec {
+                target: "thunderbolt:thunderbolt0".into(),
+                access_level: "isolated".into(),
+                ..ShareSpec::default()
+            },
+            "neodesk",
+            &zones,
+            &tool,
+            IMPORT_TIMEOUT,
+        )
+        .unwrap();
+        assert!(started.contains("thunderbolt0"));
+        let log = std::fs::read_to_string(&log_file).unwrap();
+        assert!(log.contains("connection add type ethernet ifname thunderbolt0"));
+        assert!(log.contains("connection up "));
     }
 
     #[test]

@@ -208,6 +208,16 @@ window.dropdown button.pill { background: rgba(26, 16, 19, 0.92); color: #e0bfb8
 window.dropdown button.pill:checked, window.dropdown button.pill.primary { background: #b76e79; color: #1a0f12;
                                                                           font-weight: bold; }
 window.dropdown button.pill:hover { border-color: #e0bfb8; }
+window.dropdown dropdown > button { background: rgba(26, 16, 19, 0.92); color: #e0bfb8;
+              border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 8px; box-shadow: none; min-height: 28px;
+              padding: 0 10px; }
+window.dropdown dropdown > button:hover { border-color: #e0bfb8; }
+window.dropdown dropdown popover.background > contents { background: rgba(24, 15, 18, 0.97); color: #e0bfb8;
+              border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 10px; padding: 4px; box-shadow: none; }
+window.dropdown dropdown popover listview { background: transparent; color: #e0bfb8; }
+window.dropdown dropdown popover listview > row { border-radius: 6px; padding: 4px 8px; color: #e0bfb8; }
+window.dropdown dropdown popover listview > row:selected,
+window.dropdown dropdown popover listview > row:hover { background: rgba(183, 110, 121, 0.28); color: #f0d4cf; }
 "
         )
     };

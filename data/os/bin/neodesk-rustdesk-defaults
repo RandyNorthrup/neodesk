@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# NeoDesk OS — Zero-Config Wayland DRM Capture Default for RustDesk (`allow-drm-capture = 'Y'`).
+#
+# Invoked automatically by rustdesk.service.d/10-neodesk-wayland.conf before RustDesk starts.
+# Ensures RustDesk uses direct DRM capture (`libdrmtap`) on NeoDesk's Wayland compositor
+# instead of falling back to a blank rootless XWayland surface, without ever overriding an
+# explicit user choice (`allow-drm-capture = 'N'`).
+set -euo pipefail
+
+ensure_drm_capture() {
+	local cfg="$1"
+	local owner="$2"
+	local dir
+	dir="$(dirname "$cfg")"
+	mkdir -p "$dir"
+	if [ ! -f "$cfg" ]; then
+		printf "[options]\nallow-drm-capture = 'Y'\n" >"$cfg"
+		chmod 600 "$cfg"
+		if [ -n "$owner" ]; then
+			chown "$owner" "$dir" "$cfg" 2>/dev/null || true
+		fi
+		return 0
+	fi
+	if grep -Eq '^[[:space:]]*allow-drm-capture[[:space:]]*=' "$cfg"; then
+		return 0
+	fi
+	if grep -Eq '^[[:space:]]*\[options\][[:space:]]*$' "$cfg"; then
+		sed -i "/^[[:space:]]*\[options\][[:space:]]*$/a allow-drm-capture = 'Y'" "$cfg"
+	else
+		printf "\n[options]\nallow-drm-capture = 'Y'\n" >>"$cfg"
+	fi
+}
+
+ensure_drm_capture /root/.config/rustdesk/RustDesk2.toml ""
+
+for home_cfg in /home/*/.config/rustdesk/RustDesk2.toml; do
+	[ -f "$home_cfg" ] || continue
+	owner="$(stat -c '%u:%g' "$home_cfg" 2>/dev/null || true)"
+	ensure_drm_capture "$home_cfg" "$owner"
+done

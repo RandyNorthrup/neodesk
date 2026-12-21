@@ -76,7 +76,7 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super + Ctrl + K` | `neodesk keyboard` | Toggle On-Screen Keyboard |
 | `Super + Shift + C` | `neodesk colour-picker` | Open Screen Colour Picker |
 | `Super + ,` | `neodesk settings` | Open Settings (23 pages) |
-| `Ctrl + Shift + Esc` | `neodesk task-manager` | Open Task Manager |
+| `Ctrl + Alt + Delete` | `neodesk task-manager` | Open Task Manager |
 | `Alt + Shift + Super + 3` | `neodesk screenshot screen` | Capture full screen |
 | `Alt + Shift + Super + 4` | `neodesk screenshot selection` | Freeze screen for region / Space window pick |
 | `Alt + Shift + Super + 5` / `Print` | `neodesk screenshot toolbar` | Open full capture & recording toolbar |

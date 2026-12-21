@@ -717,6 +717,7 @@ fn listed(case: &Value) -> Rc<Listed> {
                 uuid: text(&v["uuid"]).to_owned(),
                 name: text(&v["name"]).to_owned(),
                 kind: text(&v["kind"]).to_owned(),
+                vpn_kind: String::new(),
                 active: v["active"].as_bool().unwrap(),
             })
             .collect(),

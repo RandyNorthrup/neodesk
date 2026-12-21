@@ -12,4 +12,5 @@ enable neodesk-onedrive.timer
 enable neodesk-usbmux-bridge.service
 enable neodesk-ble-bridge.service
 enable neodesk-vr-bridge.service
+enable neodesk-headless-audio.service
 enable neodesk-update-check.timer

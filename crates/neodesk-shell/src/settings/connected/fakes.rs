@@ -11,7 +11,8 @@ use std::rc::Rc;
 
 use super::backends::bluetooth::{BluetoothService, Device};
 use super::backends::network::{
-    ActiveNetworkSummary, Details, IpConfig, ManualIp, NetworkService, Profile, WifiAdapterInfo, WifiNetwork,
+    ActiveNetworkSummary, ActiveShare, Details, IpConfig, ManualIp, NetworkService, Profile, ShareAdapter, ShareBus,
+    ShareSpec, VpnSetupSpec, WifiAdapterInfo, WifiNetwork,
 };
 use super::backends::sound::InputMeter;
 use crate::settings::controls::{Control, Level, PageSpec, Res, Row, RowAction, SettingError};
@@ -35,6 +36,22 @@ pub enum Call {
     SetIp(String, u8, String, Option<ManualIp>),
     /// `import_vpn(path)`.
     ImportVpn(String),
+    /// `create_vpn(spec)`.
+    CreateVpn(Box<VpnSetupSpec>),
+    /// `delete_connection(uuid)`.
+    DeleteConnection(String),
+    /// `generate_wireguard_keypair()`.
+    GenerateWgKeypair,
+    /// `start_sharing(spec)`.
+    StartSharing(Box<ShareSpec>),
+    /// `stop_sharing(uuid)`.
+    StopSharing(String),
+    /// `save_hotspot_profile(id)`.
+    SaveHotspotProfile(String),
+    /// `delete_hotspot_profile(id)`.
+    DeleteHotspotProfile(String),
+    /// `start_hotspot_profile(id)`.
+    StartHotspotProfile(String),
     /// `connect_wifi(ssid, password, hidden)`.
     ConnectWifi(String, String, bool),
     /// `forget(ssid)`.
@@ -65,6 +82,10 @@ pub struct FakeNetwork {
     pub adapters: RefCell<Vec<WifiAdapterInfo>>,
     /// Saved Wi-Fi password returned by `connection_password`.
     pub secret: RefCell<Option<String>>,
+    /// Active Internet sharing sessions.
+    pub shares: RefCell<Vec<ActiveShare>>,
+    /// Saved Wi-Fi Hotspot profiles.
+    pub hotspot_store: RefCell<neodesk_core::hotspot::HotspotProfileStore>,
 }
 
 impl Default for FakeNetwork {
@@ -85,6 +106,8 @@ impl Default for FakeNetwork {
             }),
             adapters: RefCell::new(Vec::new()),
             secret: RefCell::new(None),
+            shares: RefCell::new(Vec::new()),
+            hotspot_store: RefCell::new(neodesk_core::hotspot::HotspotProfileStore::defaults_for_host("NeoDesk")),
         }
     }
 }
@@ -121,6 +144,7 @@ impl NetworkService for FakeNetwork {
             uuid: VPN_UUID.to_owned(),
             name: "Office".to_owned(),
             kind: "vpn".to_owned(),
+            vpn_kind: "OpenVPN".to_owned(),
             active: self.vpn_active.get(),
         }]
     }
@@ -134,6 +158,7 @@ impl NetworkService for FakeNetwork {
             uuid: HOME_UUID.to_owned(),
             name: "HomeNet".to_owned(),
             kind: "802-11-wireless".to_owned(),
+            vpn_kind: String::new(),
             active: true,
         }];
         found.extend(self.vpns());
@@ -179,6 +204,21 @@ impl NetworkService for FakeNetwork {
     fn import_vpn(&self, path: &str) -> Res<String> {
         self.calls.borrow_mut().push(Call::ImportVpn(path.to_owned()));
         Ok("Imported".to_owned())
+    }
+
+    fn create_vpn(&self, spec: &VpnSetupSpec) -> Res<String> {
+        self.calls.borrow_mut().push(Call::CreateVpn(Box::new(spec.clone())));
+        Ok(format!("Created VPN '{}'", spec.name.trim()))
+    }
+
+    fn delete_connection(&self, uuid: &str) -> Res<String> {
+        self.calls.borrow_mut().push(Call::DeleteConnection(uuid.to_owned()));
+        Ok("Removing Office…".to_owned())
+    }
+
+    fn generate_wireguard_keypair(&self) -> Res<(String, String)> {
+        self.calls.borrow_mut().push(Call::GenerateWgKeypair);
+        Ok(("FAKE_WG_PRIVATE_KEY=".to_owned(), "FAKE_WG_PUBLIC_KEY=".to_owned()))
     }
 
     fn connect_wifi(&self, ssid: &str, password: &str, hidden: bool) -> Res<String> {
@@ -243,6 +283,88 @@ impl NetworkService for FakeNetwork {
         let summary = "Down 450.0 Mbps · Up 320.0 Mbps · Ping 12.0 ms (Jitter 1.4 ms) (Cloudflare)".to_owned();
         on_update(summary);
         Ok("Running Internet speed test…".to_owned())
+    }
+
+    fn share_adapters(&self) -> Vec<ShareAdapter> {
+        vec![
+            ShareAdapter {
+                key: "wifi:wlan0".into(),
+                interface: "wlan0".into(),
+                bus: ShareBus::Wifi,
+                label: "Wi-Fi Hotspot — wlan0".into(),
+            },
+            ShareAdapter {
+                key: "thunderbolt:thunderbolt0".into(),
+                interface: "thunderbolt0".into(),
+                bus: ShareBus::Thunderbolt,
+                label: "Thunderbolt PC-to-PC — thunderbolt0".into(),
+            },
+            ShareAdapter {
+                key: "usb:enp66s0u2u4".into(),
+                interface: "enp66s0u2u4".into(),
+                bus: ShareBus::Usb,
+                label: "USB / USB-C Connection — enp66s0u2u4".into(),
+            },
+            ShareAdapter {
+                key: "ethernet:eth0".into(),
+                interface: "eth0".into(),
+                bus: ShareBus::Ethernet,
+                label: "Ethernet NIC — eth0".into(),
+            },
+            ShareAdapter {
+                key: "bluetooth:hci0".into(),
+                interface: "hci0".into(),
+                bus: ShareBus::Bluetooth,
+                label: "Bluetooth Tethering (PAN) — hci0".into(),
+            },
+        ]
+    }
+
+    fn active_shares(&self) -> Vec<ActiveShare> {
+        self.shares.borrow().clone()
+    }
+
+    fn start_sharing(&self, spec: &ShareSpec) -> Res<String> {
+        self.calls.borrow_mut().push(Call::StartSharing(Box::new(spec.clone())));
+        let iface = spec.target.split_once(':').map_or("", |(_, i)| i).to_owned();
+        let name = if spec.name.trim().is_empty() { format!("NeoDesk Share ({iface})") } else { spec.name.clone() };
+        self.shares.borrow_mut().push(ActiveShare {
+            uuid: "share-uuid-1".into(),
+            name: name.clone(),
+            interface: iface.clone(),
+            summary: format!("{} ({iface}) · {}", spec.target, spec.access_level),
+            bluetooth_adapter: spec.target.starts_with("bluetooth:").then_some(iface),
+        });
+        Ok(format!("Sharing Internet over {name}"))
+    }
+
+    fn stop_sharing(&self, share: &ActiveShare) -> Res<String> {
+        self.calls.borrow_mut().push(Call::StopSharing(share.uuid.clone()));
+        self.shares.borrow_mut().retain(|s| s.uuid != share.uuid);
+        Ok(format!("Stopped sharing '{}'", share.name))
+    }
+
+    fn hotspot_profiles(&self) -> neodesk_core::hotspot::HotspotProfileStore {
+        self.hotspot_store.borrow().clone()
+    }
+
+    fn save_hotspot_profile(&self, profile: neodesk_core::hotspot::HotspotProfile) -> Res<String> {
+        let name = profile.name.trim().to_owned();
+        let id = self.hotspot_store.borrow_mut().upsert(profile).map_err(SettingError)?;
+        self.calls.borrow_mut().push(Call::SaveHotspotProfile(id));
+        Ok(format!("Saved hotspot profile '{name}'"))
+    }
+
+    fn delete_hotspot_profile(&self, id: &str) -> Res<String> {
+        let removed = self.hotspot_store.borrow_mut().delete(id).map_err(SettingError)?;
+        self.calls.borrow_mut().push(Call::DeleteHotspotProfile(id.to_owned()));
+        Ok(format!("Deleted hotspot profile '{removed}'"))
+    }
+
+    fn start_hotspot_profile(&self, profile: &neodesk_core::hotspot::HotspotProfile) -> Res<String> {
+        profile.validate().map_err(SettingError)?;
+        self.calls.borrow_mut().push(Call::StartHotspotProfile(profile.id.clone()));
+        Ok(format!("Starting {} Hotspot '{}'…", profile.name, profile.ssid))
     }
 }
 

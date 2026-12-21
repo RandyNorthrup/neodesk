@@ -44,6 +44,12 @@ pub enum Kind {
     Text {
         /// Shown while empty.
         placeholder: String,
+        /// Mask typed characters (password/key entry with reveal eye).
+        secret: bool,
+        /// Optional native file picker (`(dialog_title, glob_patterns)`).
+        file_picker: Option<(String, Vec<String>)>,
+        /// Save text automatically when the field loses focus.
+        commit_on_blur: bool,
     },
     /// An editable list.
     Items {

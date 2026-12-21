@@ -11,6 +11,7 @@ post_install() {
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
 			neodesk-vr-bridge.service \
+			neodesk-headless-audio.service \
 			neodesk-update-check.timer \
 			gnome-keyring-daemon.socket \
 			pipewire.socket \
@@ -35,6 +36,7 @@ post_install() {
 		fi
 		modprobe ntsync >/dev/null 2>&1 || true
 		modprobe snd-seq >/dev/null 2>&1 || true
+		modprobe thunderbolt_net >/dev/null 2>&1 || true
 		systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 		if command -v sysctl >/dev/null 2>&1; then
 			sysctl --system >/dev/null 2>&1 || true
@@ -120,6 +122,7 @@ pre_remove() {
 			neodesk-usbmux-bridge.service \
 			neodesk-ble-bridge.service \
 			neodesk-vr-bridge.service \
+			neodesk-headless-audio.service \
 			neodesk-update-check.timer >/dev/null 2>&1 || true
 	fi
 }

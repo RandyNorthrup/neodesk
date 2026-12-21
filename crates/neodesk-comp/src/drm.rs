@@ -643,6 +643,25 @@ pub fn ordered_mode_candidates(modes: &[ModeSummary]) -> Vec<usize> {
     indices
 }
 
+/// Order candidate modes for a specific connector.
+///
+/// Physical panels honour their EDID `PREFERRED` flag verbatim via [`ordered_mode_candidates`].
+/// Virtual kernel connectors (`Virtual-*`, e.g. `vkms` / cloud virtual displays) typically mark
+/// `1024×768` as `PREFERRED` even when `1920×1080` is advertised; on those connectors, promote
+/// `1920×1080` (highest refresh rate first) to the front when available so headless/cloud desktops
+/// boot straight into Full HD instead of XGA.
+#[must_use]
+pub fn ordered_mode_candidates_for_connector(name: &str, modes: &[ModeSummary]) -> Vec<usize> {
+    let mut indices = ordered_mode_candidates(modes);
+    if name.starts_with("Virtual-")
+        && let Some(pos) = indices.iter().position(|&idx| modes[idx].width == 1920 && modes[idx].height == 1080)
+    {
+        let fhd = indices.remove(pos);
+        indices.insert(0, fhd);
+    }
+    indices
+}
+
 /// Choose the best display mode from a connector's EDID list:
 /// 1. EDID `PREFERRED` mode (if multiple, highest resolution then highest refresh rate).
 /// 2. Otherwise highest pixel area, breaking ties by highest refresh rate.
@@ -732,7 +751,7 @@ fn light_connector(
     let available_modes = wire_modes_of(modes);
     let saved = state.monitor_store.find(name, &edid_id).cloned();
 
-    let mut candidate_indices = ordered_mode_candidates(&mode_summaries(modes));
+    let mut candidate_indices = ordered_mode_candidates_for_connector(name, &mode_summaries(modes));
     if let Some(wanted) = saved.as_ref().and_then(|s| s.config.mode)
         && let Some(pos) = candidate_indices.iter().position(|&idx| {
             let m = modes[idx];
@@ -1115,7 +1134,11 @@ const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
 /// One physical DRM GPU card managed by the bare-metal backend.
 struct GpuDevice {
     render_node: DrmNode,
-    /// True for display-only secondary DRM drivers (`DisplayLink` `evdi`, USB `udl`, etc.) that read
+    /// Target scanout node passed to `GpuManager::renderer`; equals `render_node` on normal GPUs and
+    /// points to the display-only node (e.g. `vkms` / `evdi` `kms_swrast`) when cross-GPU blit is needed
+    /// (such as NVIDIA `renderD*` rendering natively in tiled VRAM and blitting to `vkms` linear scanout).
+    target_node: DrmNode,
+    /// True for display-only secondary DRM drivers (`DisplayLink` `evdi`, USB `udl`, `vkms`, etc.) that read
     /// scanout framebuffers linearly on the CPU over cross-GPU PRIME: forces linear-only formats,
     /// software-composited cursor (`FrameFlags::empty()`), and explicit GPU fence sync before flip.
     display_only: bool,
@@ -1146,6 +1169,21 @@ struct DrmRuntime {
 }
 
 impl DrmRuntime {
+    /// Obtain a single-GPU renderer when `render_node == target_node`, or a cross-GPU `MultiRenderer`
+    /// that renders natively on `render_node` (e.g. NVIDIA L40S tiled VRAM) and blits cleanly into
+    /// `target_node`'s scanout buffer (e.g. `vkms` / `DisplayLink` `evdi`).
+    fn renderer_for<'a>(
+        gpu_manager: &'a mut GpuManager<GbmMultiBackend>,
+        render_node: &DrmNode,
+        target_node: &DrmNode,
+    ) -> Result<DrmRenderer<'a>, smithay::backend::renderer::multigpu::Error<GbmMultiBackend, GbmMultiBackend>> {
+        if render_node == target_node {
+            gpu_manager.single_renderer(render_node)
+        } else {
+            gpu_manager.renderer(render_node, target_node, Fourcc::Abgr8888)
+        }
+    }
+
     /// Synchronise hardware keyboard LEDs (`Caps Lock`, `Num Lock`) from current XKB modifier state.
     fn sync_keyboard_leds(&mut self, state: &NeoDeskComp, force: bool) {
         let mut leds = Led::empty();
@@ -1196,7 +1234,8 @@ impl DrmRuntime {
                 }
             });
 
-        let (render_node, display_only, allocator, exporter, render_formats) = if let Some(rn) = own_egl_ok {
+        let (render_node, target_node, display_only, allocator, exporter, render_formats) = if let Some(rn) = own_egl_ok
+        {
             let formats: Vec<_> = {
                 let renderer = rt
                     .gpu_manager
@@ -1221,33 +1260,64 @@ impl DrmRuntime {
             }
             let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
             let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(rn));
-            (rn, false, allocator, exporter, formats)
+            (rn, rn, false, allocator, exporter, formats)
         } else if let Some((primary_rn, primary_gbm, primary_formats)) = rt.primary_render.clone() {
-            // Display-only secondary DRM device (DisplayLink `evdi`, USB `udl`, docking station):
-            // render on the primary hardware GPU into strictly LINEAR DMA-BUFs (never tiled/CCS
-            // modifiers, which `evdi`'s CPU `vmap` reader would misinterpret as scanline noise) and
-            // PRIME-import into this DRM node.
-            log_drm(&format!(
-                "opened display-only DRM {} via primary GPU {primary_rn} (cross-GPU linear PRIME)",
-                path.display()
-            ));
-            let linear_formats: Vec<Format> = primary_formats
-                .into_iter()
-                .filter(|f| matches!(f.modifier, Modifier::Linear | Modifier::Invalid))
-                .collect();
-            let formats = if linear_formats.is_empty() {
-                SUPPORTED_FORMATS
-                    .into_iter()
-                    .flat_map(|code| {
-                        [Format { code, modifier: Modifier::Linear }, Format { code, modifier: Modifier::Invalid }]
-                    })
-                    .collect()
+            // Display-only secondary DRM device (`vkms`, DisplayLink `evdi`, USB `udl`, BMC VGA):
+            // First try registering the display node itself with `GpuManager` (e.g. `kms_swrast` on `vkms`)
+            // so `MultiRenderer::renderer(&primary_rn, &node, Fourcc::Abgr8888)` renders natively on the
+            // primary hardware GPU (including NVIDIA tiled VRAM where linear FBO binding is unsupported) and
+            // blits into `node`'s own linear scanout buffers. Fall back to single-node linear PRIME if the
+            // display node cannot host an EGL context.
+            if rt.gpu_manager.as_mut().add_node(node, gbm.clone()).is_ok() {
+                log_drm(&format!(
+                    "opened display-only DRM {} via cross-GPU MultiRenderer ({primary_rn} -> {node})",
+                    path.display()
+                ));
+                let target_formats: Vec<Format> = rt.gpu_manager.single_renderer(&node).ok().map_or_default(|r| {
+                    r.dmabuf_formats()
+                        .into_iter()
+                        .filter(|f| matches!(f.modifier, Modifier::Linear | Modifier::Invalid))
+                        .collect()
+                });
+                let formats = if target_formats.is_empty() {
+                    SUPPORTED_FORMATS
+                        .into_iter()
+                        .flat_map(|code| {
+                            [Format { code, modifier: Modifier::Linear }, Format { code, modifier: Modifier::Invalid }]
+                        })
+                        .collect()
+                } else {
+                    target_formats
+                };
+                let allocator = GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
+                let exporter = GbmFramebufferExporter::new(gbm.clone(), Some(node));
+                (primary_rn, node, true, allocator, exporter, formats)
             } else {
-                linear_formats
-            };
-            let allocator = GbmAllocator::new(primary_gbm, GbmBufferFlags::RENDERING | GbmBufferFlags::LINEAR);
-            let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
-            (primary_rn, true, allocator, exporter, formats)
+                log_drm(&format!(
+                    "opened display-only DRM {} via primary GPU {primary_rn} (cross-GPU linear PRIME)",
+                    path.display()
+                ));
+                let linear_formats: Vec<Format> = primary_formats
+                    .into_iter()
+                    .filter(|f| matches!(f.modifier, Modifier::Linear | Modifier::Invalid))
+                    .collect();
+                let formats = if linear_formats.is_empty() {
+                    SUPPORTED_FORMATS
+                        .into_iter()
+                        .flat_map(|code| {
+                            [Format { code, modifier: Modifier::Linear }, Format { code, modifier: Modifier::Invalid }]
+                        })
+                        .collect()
+                } else {
+                    linear_formats
+                };
+                // Use `RENDERING` without `GBM_BO_USE_LINEAR` because `render_formats` already constrains the
+                // allocator to `Modifier::Linear` (NVIDIA's `gbm_bo_create_with_modifiers2` returns `EINVAL`
+                // when `GBM_BO_USE_LINEAR` is combined with an explicit modifiers list).
+                let allocator = GbmAllocator::new(primary_gbm, GbmBufferFlags::RENDERING);
+                let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
+                (primary_rn, primary_rn, true, allocator, exporter, formats)
+            }
         } else {
             return Err(format!("DRM {} has no render node and no primary GPU available", path.display()));
         };
@@ -1258,6 +1328,7 @@ impl DrmRuntime {
 
         let gpu = GpuDevice {
             render_node,
+            target_node,
             display_only,
             output_manager,
             crtcs: HashMap::new(),
@@ -1366,7 +1437,7 @@ impl DrmRuntime {
                 still_connected.insert(resolved_name);
                 continue; // already lit: never light the same connector on a second CRTC
             }
-            let candidates = ordered_mode_candidates(&mode_summaries(info.modes()));
+            let candidates = ordered_mode_candidates_for_connector(&resolved_name, &mode_summaries(info.modes()));
             if candidates.is_empty() {
                 continue;
             }
@@ -1388,7 +1459,7 @@ impl DrmRuntime {
             }
 
             let name = early_name;
-            let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
+            let Ok(mut renderer) = Self::renderer_for(&mut self.gpu_manager, &gpu.render_node, &gpu.target_node) else {
                 continue;
             };
             let lit = light_connector(gpu, &mut renderer, state, conn_handle, crtc_handle, &info, &name);
@@ -1469,7 +1540,7 @@ impl DrmRuntime {
                 ));
                 continue;
             };
-            let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
+            let Ok(mut renderer) = Self::renderer_for(&mut self.gpu_manager, &gpu.render_node, &gpu.target_node) else {
                 continue;
             };
             let clear = Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
@@ -1596,7 +1667,7 @@ impl DrmRuntime {
         let mut any_renderer = false;
         let mut resets: Vec<(u64, crtc::Handle)> = Vec::new();
         for (dev_id, gpu) in &mut self.devices {
-            let Ok(mut renderer) = self.gpu_manager.single_renderer(&gpu.render_node) else {
+            let Ok(mut renderer) = Self::renderer_for(&mut self.gpu_manager, &gpu.render_node, &gpu.target_node) else {
                 continue;
             };
             any_renderer = true;
@@ -2219,22 +2290,25 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         active: session.is_active(),
     }));
 
-    // Open primary boot GPU first (then any render-capable hardware GPUs, then display-only DRM nodes such as
-    // DisplayLink `evdi` or USB `udl`) so the hardware GPU always owns `primary_render` and the default DmabufGlobal.
+    // Open a render-capable primary boot GPU first (then any remaining render-capable hardware GPUs, then
+    // display-only DRM nodes such as BMC/Cirrus VGA, `vkms`, DisplayLink `evdi`, or USB `udl`) so a real
+    // hardware GPU (e.g. discrete NVIDIA/AMD) always owns `primary_render` and the default `DmabufGlobal`
+    // instead of a display-only boot VGA adapter falling back to `llvmpipe`.
+    let has_render_node = |path: &Path| {
+        DrmNode::from_path(path)
+            .ok()
+            .and_then(|n| n.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok))
+            .is_some()
+    };
     if let Some(primary) = &primary_gpu
+        && has_render_node(primary)
         && let Some((dev_id, path)) = initial_gpus.iter().find(|(_, p)| p == primary)
         && let Err(err) = DrmRuntime::open_gpu(&runtime, *dev_id, path, &mut state)
     {
         log_drm(&format!("primary GPU {} failed: {err}", path.display()));
     }
     let mut ordered_gpus = initial_gpus;
-    ordered_gpus.sort_by_key(|(_, path)| {
-        let has_render = DrmNode::from_path(path)
-            .ok()
-            .and_then(|n| n.node_with_type(smithay::backend::drm::NodeType::Render).and_then(Result::ok))
-            .is_some();
-        u8::from(!has_render)
-    });
+    ordered_gpus.sort_by_key(|(_, path)| u8::from(!has_render_node(path)));
     for (dev_id, path) in &ordered_gpus {
         if let Err(err) = DrmRuntime::open_gpu(&runtime, *dev_id, path, &mut state) {
             log_drm(&format!("GPU {} failed: {err}", path.display()));
@@ -2347,6 +2421,27 @@ mod tests {
             ModeSummary { width: 1920, height: 1080, vrefresh_hz: 60, preferred: false },
         ];
         assert_eq!(ordered_mode_candidates(&modes), vec![1, 2, 0, 3]);
+    }
+
+    #[test]
+    fn virtual_connectors_promote_1080p_over_xga_while_physical_monitors_keep_edid_preferred() {
+        let modes = [
+            ModeSummary { width: 1024, height: 768, vrefresh_hz: 60, preferred: true },
+            ModeSummary { width: 1920, height: 1080, vrefresh_hz: 60, preferred: false },
+            ModeSummary { width: 1920, height: 1080, vrefresh_hz: 120, preferred: false },
+            ModeSummary { width: 1280, height: 720, vrefresh_hz: 60, preferred: false },
+        ];
+        // Virtual-1 (vkms/cloud) promotes highest-refresh 1920x1080 first, then falls back cleanly.
+        assert_eq!(ordered_mode_candidates_for_connector("Virtual-1", &modes), vec![2, 0, 1, 3]);
+        // Physical monitors always honour their EDID PREFERRED mode first.
+        assert_eq!(ordered_mode_candidates_for_connector("DP-1", &modes), vec![0, 2, 1, 3]);
+        assert_eq!(ordered_mode_candidates_for_connector("eDP-1", &modes), vec![0, 2, 1, 3]);
+        // Virtual connector without 1080p falls back to standard ordering.
+        let no_fhd = [
+            ModeSummary { width: 1024, height: 768, vrefresh_hz: 60, preferred: true },
+            ModeSummary { width: 1280, height: 800, vrefresh_hz: 60, preferred: false },
+        ];
+        assert_eq!(ordered_mode_candidates_for_connector("Virtual-1", &no_fhd), vec![0, 1]);
     }
 
     #[test]
