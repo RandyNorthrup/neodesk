@@ -29,6 +29,7 @@
   <a href="#install">Download ISO &amp; Install</a> ·
   <a href="#shortcuts--commands">Shortcuts &amp; CLI</a> ·
   <a href="#architecture">Architecture</a> ·
+  <a href="https://randynorthrup.github.io/neodesk/">Compatibility Index</a> ·
   <a href="docs/wiki/Home.md">Wiki</a> ·
   <a href="docs/config.md">Configuration</a> ·
   <a href="#sponsor--donate">Sponsor</a>
@@ -167,6 +168,13 @@ NeoDesk ships with five dark frosted-glass themes (**Sand**, **Slate**, **Forest
       <sub><strong>All Applications Overlay</strong> — Instant search, categories, Favorites</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/shortcuts-overlay.png" alt="NeoDesk Keyboard Shortcuts & Help Overlay (Super+H)" width="100%"><br>
+      <sub><strong>Keyboard Shortcuts Overlay (<code>Super+H</code>)</strong> — Live searchable keybinding cheat-sheet synced with <code>shortcuts.toml</code></sub>
+    </td>
+    <td width="50%" align="center"></td>
+  </tr>
 </table>
 
 ### Certified Windows, Cloud &amp; Pro Apps (Bare-Metal Native, Zero VMs)
@@ -293,6 +301,7 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | Command | Default Key | What It Does |
 |---|---|---|
 | `neodesk launcher [QUERY]` | `Super+Space` | Spotlight Launcher (apps, FTS5 files, BigInt math, unit conversion, windows) |
+| `neodesk shortcuts [toggle\|open\|close]` | `Super+H` / `Super+F1` | Live searchable Keyboard Shortcuts &amp; Help overlay reflecting `shortcuts.toml` |
 | `neodesk dock wake` / `toggle` | `Super` (tap) | Wake the orb or open/close the Arc Burst Dock |
 | `neodesk apps` | `Super+A` | Open All Applications overlay |
 | `neodesk overview` | `Super+Tab` | Open Workspace Overview |
@@ -300,7 +309,7 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | `neodesk snap [open\|left\|right\|...]` | `Super+Z` | Visual Window Snap Zones (`1–8`) or immediate window snap |
 | `neodesk explorer [PATH...]` | `Super+E` | Open Dual-Pane File Explorer |
 | `neodesk settings [PAGE]` | `Super+,` | Open Settings (23 pages including `gaming` for Game Mode, Empty-Monitor OLED Screensaver &amp; Console Firmware) |
-| `neodesk task-manager [TAB]` | `Ctrl+Shift+Esc` | Open 7-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
+| `neodesk task-manager [TAB]` | `Ctrl+Alt+Delete` | Open 7-tab Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
 | `neodesk keyboard [toggle\|flip\|position ...]` | `Super+Ctrl+K` | Toggle resizable tiled Wayland On-Screen &amp; Full-Color Emoji Keyboard |
 | `neodesk emoji` | `Super+.` | Open standalone Emoji &amp; Symbol Picker |
 | `neodesk clipboard [toggle\|type\|list\|clear]` | `Super+V` / `Super+Ctrl+V` | Open `0600` SQLite Clipboard History, or type clipboard directly into any window (`Super+Ctrl+V`) |

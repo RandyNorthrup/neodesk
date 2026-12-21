@@ -1,0 +1,79 @@
+name: App / Game Compatibility Report
+description: Submit a new verified app/game entry or report a compatibility problem for the NeoDesk OS Compatibility Index
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Help expand and improve the **[NeoDesk OS Compatibility Index](https://randynorthrup.github.io/neodesk/)**!
+        Use this form to report a problem with an existing app/game or submit a new bare-metal test report.
+  - type: input
+    id: app
+    attributes:
+      label: Application, Game, or Hardware Name
+      placeholder: "e.g., Adobe Photoshop 2027, Vectric Aspire 13, Nintendo Switch ROM, Logitech Unifying"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version & Install Source
+      placeholder: "e.g., v13.006 via .exe installer / winget / choco / Steam / ROM"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (.exe / .msi / winget / choco)
+        - Android (.apk / .xapk / .apkm / .apks)
+        - macOS & Apple Ecosystem (iCloud / Time Machine / APFS / HFS+ / iOS)
+        - Native Linux (Arch / Flathub / AppImage)
+        - Hardware, USB, Thunderbolt, Audio & VR
+        - Console & Handheld System
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Compatibility Rating
+      options:
+        - Perfect / Certified (works natively with zero issues)
+        - Playable / Works (minor visual or UX quirks)
+        - Needs Workaround (launches with manual tweaks)
+        - Known Issue / Does Not Launch
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware & GPU
+      placeholder: "e.g., Intel Core i5-1135G7 / Intel Iris Xe, NVIDIA RTX 4080, AMD Radeon RX 7800 XT"
+    validations:
+      required: true
+  - type: input
+    id: neodesk_version
+    attributes:
+      label: NeoDesk OS & Runtime Version
+      placeholder: "e.g., neodesk 0.2.0, wine-neodesk 11.10.256-14, kernel 6.18"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What works / Problem details
+      description: Describe what worked cleanly and any visual glitches, crashes, missing features, or hardware quirks.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce (or verification notes)
+      placeholder: |
+        1. Install via ...
+        2. Launch via ...
+        3. Observe ...
+    validations:
+      required: false

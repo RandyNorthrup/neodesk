@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Browse the Interactive Compatibility Index
+    url: https://randynorthrup.github.io/neodesk/
+    about: Search verified Windows apps, Pro creative suites, hardware devices, and 43 console systems
   - name: Report a Security Vulnerability (Private)
     url: https://github.com/RandyNorthrup/neodesk/security/advisories/new
     about: Privately report security vulnerabilities per SECURITY.md (<= 48h acknowledgment SLA)

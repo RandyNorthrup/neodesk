@@ -10,7 +10,7 @@
 
 ## Bar Elements
 
-- **Left — All-Monitor Compositor Workspaces & Crisp HiDPI Hover Previews:** Every monitor's top bar lists **all workspaces** (active on this monitor highlighted prominently, workspaces displayed on other monitors shown with a subtle `.other-monitor` highlight, and parked background workspaces available in 1 click). Clicking a workspace pill swaps or activates it on that monitor; hovering any workspace pill pops a crisp `InterpType::Hyper` 2×-supersampled live thumbnail preview (including parked background workspaces captured at full HiDPI scale).
+- **Left — All-Monitor Compositor Workspaces, Theme-Matched Urgent Attention Pills & Shift-Enlarged HiDPI Hover Previews:** Every monitor's top bar lists **all workspaces** (active on this monitor highlighted prominently, workspaces displayed on other monitors shown with a subtle `.other-monitor` highlight, workspaces requesting attention—such as a background browser opening an OAuth/login link without stealing focus—illuminated with a theme-matched attention highlight until visited, and parked background workspaces available in 1 click). Hovering any workspace pill pops a crisp `InterpType::Hyper` 2×-supersampled live thumbnail preview; **holding `Shift` while hovering immediately enlarges the preview (`2.4×`, monitor-clamped with async HiDPI recapture)** for crystal-clear inspection of background windows.
 - **Center — Clock, Calendar & Slide-Out App Menu Bar Indicator:** Opens the Clock, Calendar, Timers & Alarms flyout. When the focused application exports a menu bar (`com.canonical.AppMenu.Registrar` matched by Unix PID or native `org.neodesk.Bar.MenuBar` such as `neodesk-edit`), a discreet centered bottom hairline with a subtle glow appears on the bar.
 - **Right — Vector Status Icons, Hardware Privacy Dots & System Tray:**
   - **Privacy Indicators:** 100% event-driven Linux `inotify` amber/green dots whenever any process opens a microphone or camera (`/dev/video*`, `/dev/snd/pcmC*D*c`).
@@ -23,10 +23,11 @@
 
 ---
 
-## Strictly Manual Slide-Out App Menu Bar Tray
+## Stateful Slide-Out App Menu Bar Tray & 3D-Flip Shift Global Actions
 
 Clicking open space on the top bar or invoking `neodesk bar menubar toggle` (`Super+Alt+M` under `neodesk-comp`) smoothly slides down a bar-height (`30 px`) left-aligned frosted-glass menu bar (`File  Edit  View …`) flush beneath the top bar:
-- **Zero accidental dismissal:** Clicking inside the app, clicking open space on the slide-out tray itself, picking a menu item, or pressing `Esc` never closes the tray—it stays open until you manually toggle it closed.
+- **Stateful across restarts & zero accidental dismissal:** Open/closed state persists cleanly in `$XDG_STATE_HOME/neodesk/menubar.state`. Clicking inside the app, clicking open space on the slide-out tray itself, picking a menu item, or pressing `Esc` never closes the tray—it stays open until you manually toggle it closed.
+- **Hover + Hold `Shift` 3D Flip Global Actions:** Hovering over the slide-out menu bar and holding **`Shift`** flips the bar with the same smooth 3D `FlipCard` animation as the On-Screen Keyboard, revealing customizable Global Quick Actions (`Window`, `Capture`, `Clipboard`, `System`, configured via `$XDG_CONFIG_HOME/neodesk/menubar-shift.toml` or `neodesk bar menubar edit-shift`).
 - **Universal app, Windows app & Console ROM support:** Works with XWayland/Qt/Electron apps (`com.canonical.AppMenu.Registrar`, matched reliably by Unix PID), native Wayland apps (`org.neodesk.Bar.MenuBar`, implemented in `neodesk-edit` and peers), AND every natively launched **Windows app** and **Console ROM** (`SetPidMenu` bridge in `neodesk-compat` — exposing Save/Load State, Fast Forward, Rewind, Pause, Reset, Screenshot, Video/Shader settings, and Fullscreen right inside the shared top bar tray with zero extra floating windows).
 
 ---
@@ -35,7 +36,7 @@ Clicking open space on the top bar or invoking `neodesk bar menubar toggle` (`Su
 
 1. **Clock, Calendar, Timers & Alarms:** Digital clock, interactive monthly calendar, countdown timers, recurring alarms, and optional CalDAV / Google Calendar / Microsoft Graph OAuth2 sync (`~/.config/neodesk/oauth.toml`).
 2. **Sound & Per-App Mixer:** Output & microphone sliders, device switcher, per-application PipeWire/WirePlumber volume mixer, and MPRIS Now Playing card.
-3. **Wi-Fi, QR Sharing & VPN:** Live NetworkManager scan, signal bars, hidden network connect, captive-portal sign-in launcher, WireGuard/OpenVPN/L2TP toggles, and pure-Rust **Wi-Fi QR code sharing** directly from your keyring.
+3. **Wi-Fi, QR Sharing, VPN & Collapsible Hotspot Switch:** Live NetworkManager scan, signal bars, hidden network connect, captive-portal sign-in launcher, WireGuard/OpenVPN/L2TP toggles, pure-Rust **Wi-Fi QR code sharing** directly from your keyring, speed test, and an auto-detected **Hotspot slide toggle** positioned at the bottom below Wi-Fi Networks (collapsed when off; smoothly expands Profile, SSID, password, and Settings gear only when turned on).
 4. **Bluetooth:** Adapter toggle, paired device quick-connect/disconnect, battery percentages, nearby discovery, and Forget action.
 5. **Power, Brightness & Night Light:** Real-time battery health/cycles/wattage draw, display & keyboard backlight sliders, Power Profiles (`Power saver` / `Balanced` / `Performance`), Keep Awake / Caffeine timers (including lid-closed mode), and Night Light toggle.
 6. **Notification Centre:** Native `org.freedesktop.Notifications` history, Do Not Disturb toggle, per-app grouping, and one-click Clear All.

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Randy Northrup -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeoDesk OS — Compatibility Index</title>
+  <meta name="description" content="Interactive NeoDesk OS Compatibility Index covering Windows, Android, macOS/Apple, Native Linux apps, USB/Thunderbolt/VR hardware, and Console systems.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="brand-row">
+        <div>
+          <p class="eyebrow">NEODESK OS &bull; UNIVERSAL APP, PLATFORM &amp; HARDWARE COMPATIBILITY INDEX</p>
+          <h1>NeoDesk Compatibility Index</h1>
+          <p class="subtitle">
+            Search verified compatibility across <strong>Windows</strong>, <strong>Android</strong>, <strong>macOS &amp; Apple ecosystem</strong>,
+            <strong>Native Linux</strong>, <strong>USB / Thunderbolt / Audio / VR Hardware</strong>, and <strong>43 Console Systems</strong>
+            running bare-metal on <strong>NeoDesk OS</strong> — or report an issue with any app or device.
+          </p>
+        </div>
+        <div class="hero-actions">
+          <a id="submit-report-btn" class="btn btn-primary" target="_blank" rel="noopener noreferrer">
+            + Submit / Report Problem
+          </a>
+          <a href="https://github.com/RandyNorthrup/neodesk/wiki/Certified-500-Apps" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">
+            500 winget/choco Index
+          </a>
+          <a href="https://github.com/RandyNorthrup/neodesk" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">
+            GitHub Repo
+          </a>
+        </div>
+      </div>
+
+      <section class="stats-panel" aria-label="Compatibility summary">
+        <div class="stat-cards" id="stat-cards"></div>
+        <div class="progress-bar" id="tier-bar" role="img" aria-label="Status tier distribution"></div>
+      </section>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="controls" aria-label="Search and filter entries">
+      <div class="search-wrap">
+        <input id="search-input" type="search" placeholder="Search any app, platform, or device (Windows, Android APK, macOS, Photoshop, Office, Reason, Vectric, iPhone, USB)…" autocomplete="off">
+        <select id="platform-filter" aria-label="Filter by platform">
+          <option value="all">All Platforms</option>
+          <option value="Windows">Windows (.exe / .msi / winget / choco)</option>
+          <option value="Android">Android (.apk / .xapk / .apkm)</option>
+          <option value="macOS & Apple">macOS &amp; Apple Ecosystem</option>
+          <option value="Native Linux">Native Linux</option>
+          <option value="Hardware & OS">Hardware, USB, Audio &amp; VR</option>
+          <option value="Console & Handheld">Console &amp; Handheld Systems</option>
+        </select>
+        <select id="status-filter" aria-label="Filter by status">
+          <option value="all">All Status Tiers</option>
+          <option value="perfect">Perfect / Certified</option>
+          <option value="playable">Playable / Works</option>
+          <option value="workaround">Needs Workaround</option>
+          <option value="issue">Known Issue</option>
+        </select>
+        <select id="sort-select" aria-label="Sort results">
+          <option value="featured">Featured First</option>
+          <option value="name">Name (A → Z)</option>
+          <option value="category">Category</option>
+          <option value="status">Status Tier</option>
+        </select>
+      </div>
+      <div class="chip-row" id="category-chips" role="tablist" aria-label="Categories"></div>
+      <div class="results-meta">
+        <span id="results-count">Loading compatibility index…</span>
+        <span class="meta-hint">Click any entry for verified screenshots, hardware notes, or to report a problem.</span>
+      </div>
+    </section>
+
+    <section class="table-card">
+      <div class="table-wrap">
+        <table class="compat-table">
+          <thead>
+            <tr>
+              <th>Application / System</th>
+              <th>Category</th>
+              <th>Platform &amp; Runtime</th>
+              <th>Status</th>
+              <th>Hardware Tested</th>
+              <th class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="compat-tbody"></tbody>
+        </table>
+      </div>
+      <div id="empty-state" class="empty-state" hidden>
+        <h3>No matching entries found</h3>
+        <p>Tested an app or game that isn't listed yet, or hit a bug? Help grow the NeoDesk Compatibility Index.</p>
+        <a id="empty-report-btn" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Submit Compatibility Report</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>
+      NeoDesk OS Compatibility Index &bull; Open-Source (MIT) &bull;
+      <a href="https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-report.yml" target="_blank" rel="noopener noreferrer">Report a Problem</a> &bull;
+      <a href="https://github.com/RandyNorthrup/neodesk/wiki/Certified-Apps-Showcase" target="_blank" rel="noopener noreferrer">Full Visual Showcase</a> &bull;
+      <a href="https://github.com/RandyNorthrup/neodesk/wiki/Performance-and-Benchmarks" target="_blank" rel="noopener noreferrer">Benchmarks</a>
+    </p>
+  </footer>
+
+  <dialog id="detail-modal" class="modal" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <div class="modal-badges" id="modal-badges"></div>
+          <h2 id="modal-title"></h2>
+          <p id="modal-version" class="modal-sub"></p>
+        </div>
+        <button id="modal-close" class="btn-icon" aria-label="Close details">&times;</button>
+      </div>
+      <div id="modal-shot-wrap" class="modal-shot-wrap" hidden>
+        <img id="modal-shot" alt="Verified bare-metal screenshot on NeoDesk OS" loading="lazy">
+      </div>
+      <div class="modal-body">
+        <dl class="detail-grid" id="modal-meta"></dl>
+        <div class="detail-notes">
+          <h4>Verification &amp; Runtime Notes</h4>
+          <p id="modal-notes"></p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="modal-copy-link" class="btn btn-ghost" type="button">Copy Direct Link</button>
+        <a id="modal-report-btn" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Report Problem with This Entry</a>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
