@@ -18,6 +18,7 @@ pub mod compositor;
 pub mod dbus;
 pub mod ddc;
 pub mod disks;
+pub mod flip;
 pub mod fprint;
 pub mod idle;
 pub mod keep_awake;

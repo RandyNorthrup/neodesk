@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Target Drive Share
+GenericName=Thunderbolt & USB-C Drive Sharing
+Comment=Share selected drives with Read/Write access over Thunderbolt or USB-C strictly while enabled (Windows, macOS, iOS, iPadOS, Linux)
+Exec=neodesk drive-share open
+Icon=drive-removable-media
+Categories=System;Utility;FileTools;
+Keywords=thunderbolt;usb;drive;share;target;disk;mode;smb;windows;macos;ios;ipad;
+StartupNotify=false

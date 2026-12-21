@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::Write;
+use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -53,6 +53,9 @@ const HEADER: &str = "# Written by NeoDesk Settings (Display > Night light). Cha
 pub struct NightLightConfig {
     /// Whether Night Light is enabled.
     pub enabled: bool,
+    /// When `true`, Night Light is active only during `[start, end)`; when `false`, turning Night Light on
+    /// immediately warms the display at any hour.
+    pub schedule: bool,
     /// Target warm colour temperature in Kelvin (`1500..=6500`).
     pub temperature: i64,
     /// Schedule start time in 24-hour `"HH:MM"` format.
@@ -65,6 +68,7 @@ impl Default for NightLightConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            schedule: false,
             temperature: DEFAULT_KELVIN,
             start: DEFAULT_START.to_owned(),
             end: DEFAULT_END.to_owned(),
@@ -112,8 +116,8 @@ impl NightLightConfig {
     #[must_use]
     pub fn render_toml(&self) -> String {
         format!(
-            "{HEADER}\nenabled = {}\ntemperature = {}\nstart = \"{}\"\nend = \"{}\"\n",
-            self.enabled, self.temperature, self.start, self.end
+            "{HEADER}\nenabled = {}\nschedule = {}\ntemperature = {}\nstart = \"{}\"\nend = \"{}\"\n",
+            self.enabled, self.schedule, self.temperature, self.start, self.end
         )
     }
 
@@ -127,6 +131,8 @@ impl NightLightConfig {
         struct Raw {
             #[serde(default)]
             enabled: bool,
+            #[serde(default)]
+            schedule: bool,
             #[serde(default = "default_kelvin")]
             temperature: i64,
             #[serde(default = "default_start")]
@@ -135,7 +141,13 @@ impl NightLightConfig {
             end: String,
         }
         let raw: Raw = toml::from_str(text).map_err(|err| format!("invalid night light configuration: {err}"))?;
-        let cfg = Self { enabled: raw.enabled, temperature: raw.temperature, start: raw.start, end: raw.end };
+        let cfg = Self {
+            enabled: raw.enabled,
+            schedule: raw.schedule,
+            temperature: raw.temperature,
+            start: raw.start,
+            end: raw.end,
+        };
         cfg.validate()?;
         Ok(cfg)
     }
@@ -191,6 +203,9 @@ pub fn effective_kelvin(cfg: &NightLightConfig, now_minute: u16) -> Option<i64> 
     if !cfg.enabled {
         return None;
     }
+    if !cfg.schedule {
+        return Some(cfg.temperature.clamp(MIN_KELVIN, MAX_KELVIN));
+    }
     let Ok(start) = parse_hhmm(&cfg.start) else { return None };
     let Ok(end) = parse_hhmm(&cfg.end) else { return None };
     let active = match start.cmp(&end) {
@@ -204,7 +219,7 @@ pub fn effective_kelvin(cfg: &NightLightConfig, now_minute: u16) -> Option<i64> 
 /// Seconds until the next `start` or `end` schedule transition (minimum `1` s; `None` if disabled or always-on).
 #[must_use]
 pub fn seconds_until_next_boundary(cfg: &NightLightConfig, now_minute: u16, now_second: u16) -> Option<u64> {
-    if !cfg.enabled {
+    if !cfg.enabled || !cfg.schedule {
         return None;
     }
     let start = parse_hhmm(&cfg.start).ok()?;
@@ -330,6 +345,10 @@ fn apply_lut(control: &ZwlrGammaControlV1, size: usize, kelvin: i64) {
     let mut file = fs::File::from(fd);
     if let Err(err) = file.write_all(&payload) {
         log::warn(&format!("night light could not write gamma LUT: {err}"));
+        return;
+    }
+    if let Err(err) = file.seek(SeekFrom::Start(0)) {
+        log::warn(&format!("night light could not rewind gamma LUT: {err}"));
         return;
     }
     control.set_gamma(file.as_fd());
@@ -627,9 +646,20 @@ mod tests {
 
     #[test]
     fn toml_round_trip_and_validation() {
-        let cfg =
-            NightLightConfig { enabled: true, temperature: 3500, start: "20:30".to_owned(), end: "06:45".to_owned() };
+        let cfg = NightLightConfig {
+            enabled: true,
+            schedule: true,
+            temperature: 3500,
+            start: "20:30".to_owned(),
+            end: "06:45".to_owned(),
+        };
         assert_eq!(NightLightConfig::parse_toml(&cfg.render_toml()), Ok(cfg.clone()));
+        // Legacy configs without `schedule` default to immediate on/off (`schedule = false`).
+        let legacy =
+            NightLightConfig::parse_toml("enabled = true\ntemperature = 3800\nstart = \"20:00\"\nend = \"07:00\"\n")
+                .expect("legacy parse");
+        assert!(!legacy.schedule);
+        assert_eq!(effective_kelvin(&legacy, 12 * 60), Some(3800));
 
         assert!(NightLightConfig { temperature: MIN_KELVIN - 1, ..cfg.clone() }.validate().is_err());
         assert!(NightLightConfig { temperature: MAX_KELVIN + 1, ..cfg.clone() }.validate().is_err());
@@ -640,25 +670,44 @@ mod tests {
 
     #[test]
     fn overnight_and_same_day_schedules_evaluate_correctly() {
-        let overnight =
-            NightLightConfig { enabled: true, temperature: 4000, start: "20:00".to_owned(), end: "07:00".to_owned() };
+        let overnight = NightLightConfig {
+            enabled: true,
+            schedule: true,
+            temperature: 4000,
+            start: "20:00".to_owned(),
+            end: "07:00".to_owned(),
+        };
         assert_eq!(effective_kelvin(&overnight, 19 * 60 + 59), None);
         assert_eq!(effective_kelvin(&overnight, 20 * 60), Some(4000));
         assert_eq!(effective_kelvin(&overnight, 2 * 60), Some(4000));
         assert_eq!(effective_kelvin(&overnight, 6 * 60 + 59), Some(4000));
         assert_eq!(effective_kelvin(&overnight, 7 * 60), None);
 
+        let immediate = NightLightConfig { schedule: false, ..overnight.clone() };
+        assert_eq!(effective_kelvin(&immediate, 12 * 60), Some(4000));
+        assert_eq!(seconds_until_next_boundary(&immediate, 12 * 60, 0), None);
+
         let disabled = NightLightConfig { enabled: false, ..overnight.clone() };
         assert_eq!(effective_kelvin(&disabled, 22 * 60), None);
 
-        let same_day =
-            NightLightConfig { enabled: true, temperature: 3200, start: "09:00".to_owned(), end: "17:00".to_owned() };
+        let same_day = NightLightConfig {
+            enabled: true,
+            schedule: true,
+            temperature: 3200,
+            start: "09:00".to_owned(),
+            end: "17:00".to_owned(),
+        };
         assert_eq!(effective_kelvin(&same_day, 8 * 60 + 59), None);
         assert_eq!(effective_kelvin(&same_day, 12 * 60), Some(3200));
         assert_eq!(effective_kelvin(&same_day, 17 * 60), None);
 
-        let always =
-            NightLightConfig { enabled: true, temperature: 3000, start: "20:00".to_owned(), end: "20:00".to_owned() };
+        let always = NightLightConfig {
+            enabled: true,
+            schedule: true,
+            temperature: 3000,
+            start: "20:00".to_owned(),
+            end: "20:00".to_owned(),
+        };
         assert_eq!(effective_kelvin(&always, 12 * 60), Some(3000));
         assert_eq!(seconds_until_next_boundary(&always, 12 * 60, 0), None);
         assert_eq!(seconds_until_next_boundary(&overnight, 19 * 60 + 59, 30), Some(30));

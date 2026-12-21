@@ -7,9 +7,11 @@
 pub mod all_apps;
 pub mod apps;
 pub mod clipboard;
+pub mod cluster;
 pub mod colour_picker;
 pub mod config_watch;
 pub mod dock;
+pub mod drive_share;
 pub mod drives;
 pub mod emoji;
 pub mod help_overlay;

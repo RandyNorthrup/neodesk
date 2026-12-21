@@ -44,7 +44,7 @@ const SHOTS_MAX: usize = 40;
 
 /// The state `bars.state_example` gives: what the owner's bar showed on 2026-11-20.
 fn state_example(connector: &str) -> State {
-    let workspace = |id: i64| Workspace { id, name: id.to_string(), monitor: connector.to_owned() };
+    let workspace = |id: i64| Workspace { id, name: id.to_string(), monitor: connector.to_owned(), urgent: false };
     State {
         workspaces: Workspaces {
             all: vec![workspace(1), workspace(2)],

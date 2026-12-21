@@ -8,11 +8,21 @@
 //! spawned clients. If `Xwayland` is not installed (e.g. minimal headless CI containers), startup
 //! degrades gracefully without affecting native Wayland functionality.
 
+use std::os::fd::OwnedFd;
 use std::process::Stdio;
 
 use smithay::desktop::Window;
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::compositor::CompositorClientState;
+use smithay::wayland::selection::SelectionTarget;
+use smithay::wayland::selection::data_device::{
+    clear_data_device_selection, current_data_device_selection_userdata, request_data_device_client_selection,
+    set_data_device_selection,
+};
+use smithay::wayland::selection::primary_selection::{
+    clear_primary_selection, current_primary_selection_userdata, request_primary_client_selection,
+    set_primary_selection,
+};
 use smithay::wayland::xwayland_shell::XWaylandShellHandler;
 use smithay::xwayland::xwm::{Reorder, ResizeEdge, XwmId};
 use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
@@ -309,6 +319,7 @@ impl XwmHandler for NeoDeskComp {
             property,
             smithay::xwayland::xwm::WmWindowProperty::TransientFor
                 | smithay::xwayland::xwm::WmWindowProperty::WindowType
+                | smithay::xwayland::xwm::WmWindowProperty::Title
         ) {
             let win = self
                 .windows
@@ -317,6 +328,58 @@ impl XwmHandler for NeoDeskComp {
                 .map(|m| m.window.clone());
             if let Some(window) = win {
                 self.sync_child_parent_relationship(&window);
+            }
+        }
+        if matches!(property, smithay::xwayland::xwm::WmWindowProperty::Hints)
+            && surface.hints().is_some_and(|h| h.urgent)
+            && let Some(ws) = self
+                .windows
+                .iter()
+                .find(|m| m.window.x11_surface().is_some_and(|x| x == &surface))
+                .map(|m| m.workspace.clone())
+        {
+            self.mark_workspace_urgent(&ws);
+        }
+    }
+
+    fn allow_selection_access(&mut self, _xwm: XwmId, _selection: SelectionTarget) -> bool {
+        // Bridge clipboard & primary selection freely to XWayland while the session is unlocked.
+        !self.is_locked()
+    }
+
+    fn send_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_type: String, fd: OwnedFd) {
+        match selection {
+            SelectionTarget::Clipboard => {
+                let _ = request_data_device_client_selection(&self.seat, mime_type, fd);
+            }
+            SelectionTarget::Primary => {
+                let _ = request_primary_client_selection(&self.seat, mime_type, fd);
+            }
+        }
+    }
+
+    fn new_selection(&mut self, _xwm: XwmId, selection: SelectionTarget, mime_types: Vec<String>) {
+        match selection {
+            SelectionTarget::Clipboard => {
+                set_data_device_selection(&self.display_handle, &self.seat, mime_types, ());
+            }
+            SelectionTarget::Primary => {
+                set_primary_selection(&self.display_handle, &self.seat, mime_types, ());
+            }
+        }
+    }
+
+    fn cleared_selection(&mut self, _xwm: XwmId, selection: SelectionTarget) {
+        match selection {
+            SelectionTarget::Clipboard => {
+                if current_data_device_selection_userdata(&self.seat).is_some() {
+                    clear_data_device_selection(&self.display_handle, &self.seat);
+                }
+            }
+            SelectionTarget::Primary => {
+                if current_primary_selection_userdata(&self.seat).is_some() {
+                    clear_primary_selection(&self.display_handle, &self.seat);
+                }
             }
         }
     }

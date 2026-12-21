@@ -279,6 +279,10 @@ fn night_light_path() -> Option<PathBuf> {
 pub fn toggle_night_light_at(path: &Path) -> Result<bool, String> {
     let mut cfg = NightLightConfig::read_file(path)?;
     cfg.enabled = !cfg.enabled;
+    if cfg.enabled {
+        // Explicit quick-toggle from the Top Bar always warms the display immediately.
+        cfg.schedule = false;
+    }
     NightLightConfig::write_file(path, &cfg)?;
     Ok(cfg.enabled)
 }

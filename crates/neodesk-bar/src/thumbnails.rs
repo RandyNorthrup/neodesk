@@ -37,6 +37,11 @@ use crate::{dbus, log, theming};
 
 /// The plugin's default width (logical pixels).
 pub const WIDTH_PX: i64 = 320;
+/// Multiplier applied to workspace hover previews while holding `Shift` (`H186`).
+pub const SHIFT_ZOOM_FACTOR: f64 = 2.4;
+/// Maximum fraction of monitor width/height an enlarged Shift-hover preview may occupy.
+const MAX_ZOOM_WIDTH_FRAC: f64 = 0.75;
+const MAX_ZOOM_HEIGHT_FRAC: f64 = 0.72;
 /// After switching away from a workspace, before capturing it.
 const LEAVE_DELAY: Duration = Duration::from_millis(250);
 /// On hover, re-capture a picture older than this.
@@ -535,23 +540,24 @@ fn load_wallpaper(path: Option<&Path>) -> Option<Pixbuf> {
 /// A finished picture's pixels, sent from the worker to the main loop.
 struct Composed {
     name: String,
+    zoomed: bool,
     picture: Option<(glib::Bytes, i32, i32, usize, bool)>,
 }
 
 enum Job {
-    Compose { name: String, layout: Layout, width_px: i64 },
+    Compose { name: String, layout: Layout, width_px: i64, zoomed: bool },
     ClearBackdrops,
 }
 
 fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &async_mpsc::UnboundedSender<Composed>) {
     let mut backdrops: HashMap<((i32, i32), Option<PathBuf>), Pixbuf> = HashMap::new();
     while let Ok(job) = jobs.recv() {
-        let (name, layout, width_px) = match job {
+        let (name, layout, width_px, zoomed) = match job {
             Job::ClearBackdrops => {
                 backdrops.clear();
                 continue;
             }
-            Job::Compose { name, layout, width_px } => (name, layout, width_px),
+            Job::Compose { name, layout, width_px, zoomed } => (name, layout, width_px, zoomed),
         };
         let shots: Vec<Option<Pixbuf>> =
             capture_windows(&layout.windows).into_iter().map(|shot| shot.and_then(|s| decode_ppm(&s))).collect();
@@ -571,7 +577,7 @@ fn worker(jobs: &mpsc::Receiver<Job>, options: &Arc<Mutex<Options>>, done: &asyn
             let stride = usize::try_from(canvas.rowstride()).unwrap_or(0);
             (canvas.read_pixel_bytes(), canvas.width(), canvas.height(), stride, canvas.has_alpha())
         });
-        if done.unbounded_send(Composed { name, picture }).is_err() {
+        if done.unbounded_send(Composed { name, zoomed, picture }).is_err() {
             return;
         }
     }
@@ -603,7 +609,10 @@ pub struct Store {
     scale: Cell<i32>,
     /// The pictures, by workspace name.
     pub pictures: RefCell<HashMap<String, Picture>>,
+    /// High-resolution enlarged previews captured for Shift-hover zoom (`H186`), by workspace name.
+    zoomed_pictures: RefCell<HashMap<String, Picture>>,
     capturing: RefCell<HashSet<String>>,
+    capturing_zoomed: RefCell<HashSet<String>>,
     listeners: RefCell<Vec<(u64, Captured)>>,
     next_listener: Cell<u64>,
     active: RefCell<String>,
@@ -642,7 +651,9 @@ impl Store {
             options: shared,
             scale: Cell::new(scale.max(2)),
             pictures: RefCell::new(HashMap::new()),
+            zoomed_pictures: RefCell::new(HashMap::new()),
             capturing: RefCell::new(HashSet::new()),
+            capturing_zoomed: RefCell::new(HashSet::new()),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
             active: RefCell::new(String::new()),
@@ -670,6 +681,7 @@ impl Store {
         }
         self.scale.set(scale);
         let _ = self.jobs.send(Job::ClearBackdrops);
+        self.zoomed_pictures.borrow_mut().clear();
         let names: Vec<String> = self.pictures.borrow().keys().cloned().collect();
         for name in names {
             self.capture(&name);
@@ -767,6 +779,7 @@ impl Store {
         *current = options; // captures asked for from now on use the new width
         drop(current);
         let _ = self.jobs.send(Job::ClearBackdrops); // between two captures: none uses the old backdrops after it
+        self.zoomed_pictures.borrow_mut().clear();
         let names: Vec<String> = self.pictures.borrow().keys().cloned().collect();
         for name in names {
             self.capture(&name);
@@ -822,7 +835,27 @@ impl Store {
 
     /// Capture every window of workspace `name` and compose its thumbnail (asynchronously).
     pub fn capture(&self, name: &str) {
-        if self.capturing.borrow().contains(name) {
+        let width = self.options.lock().map_or(WIDTH_PX, |o| o.width);
+        self.capture_sized(name, width, false);
+    }
+
+    /// Capture an enlarged `HiDPI` preview of workspace `name` for Shift-hover zoom (`H186`).
+    pub fn refresh_zoomed(&self, name: &str, logical_width: i64) {
+        let output_scale = self.scale.get();
+        let target_phys = logical_width * i64::from(output_scale);
+        let fresh = self.zoomed_pictures.borrow().get(name).is_some_and(|p| {
+            p.scale >= output_scale
+                && i64::from(p.texture.width()) >= target_phys - 4
+                && p.captured_at.elapsed() < REFRESH_AGE
+        });
+        if !fresh {
+            self.capture_sized(name, logical_width, true);
+        }
+    }
+
+    fn capture_sized(&self, name: &str, logical_width: i64, zoomed: bool) {
+        let inflight = if zoomed { &self.capturing_zoomed } else { &self.capturing };
+        if inflight.borrow().contains(name) {
             return;
         }
         let read = || -> Result<Option<Layout>, String> {
@@ -850,15 +883,23 @@ impl Store {
                 return;
             }
         };
-        let width = self.options.lock().map_or(WIDTH_PX, |o| o.width);
-        let job = Job::Compose { name: name.to_owned(), layout, width_px: width * i64::from(self.scale.get()) };
+        let job = Job::Compose {
+            name: name.to_owned(),
+            layout,
+            width_px: logical_width.max(WIDTH_PX) * i64::from(self.scale.get()),
+            zoomed,
+        };
         if self.jobs.send(job).is_ok() {
-            self.capturing.borrow_mut().insert(name.to_owned());
+            inflight.borrow_mut().insert(name.to_owned());
         }
     }
 
     fn show_composed(&self, composed: Composed) {
-        self.capturing.borrow_mut().remove(&composed.name);
+        if composed.zoomed {
+            self.capturing_zoomed.borrow_mut().remove(&composed.name);
+        } else {
+            self.capturing.borrow_mut().remove(&composed.name);
+        }
         let Some((bytes, width, height, stride, alpha)) = composed.picture else {
             log::warn(&format!("the thumbnail of workspace {} could not be drawn", composed.name));
             return;
@@ -866,7 +907,11 @@ impl Store {
         let format = if alpha { gdk::MemoryFormat::R8g8b8a8 } else { gdk::MemoryFormat::R8g8b8 };
         let texture = gdk::MemoryTexture::new(width, height, format, &bytes, stride).upcast();
         let picture = Picture { texture, captured_at: Instant::now(), scale: self.scale.get() };
-        self.pictures.borrow_mut().insert(composed.name.clone(), picture);
+        if composed.zoomed {
+            self.zoomed_pictures.borrow_mut().insert(composed.name.clone(), picture);
+        } else {
+            self.pictures.borrow_mut().insert(composed.name.clone(), picture);
+        }
         let listeners: Vec<Captured> = self.listeners.borrow().iter().map(|(_, l)| Rc::clone(l)).collect();
         for listener in listeners {
             listener(&composed.name);
@@ -882,7 +927,7 @@ impl Store {
 // The thumbnail widget ----------------------------------------------------------------------------------------------
 
 mod thumbnail {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use gtk4::prelude::*;
     use gtk4::subclass::prelude::*;
@@ -893,6 +938,7 @@ mod thumbnail {
     #[derive(Default)]
     pub struct Thumbnail {
         pub picture: RefCell<Option<Picture>>,
+        pub target_size: Cell<Option<(i32, i32)>>,
     }
 
     #[glib::object_subclass]
@@ -907,7 +953,7 @@ mod thumbnail {
     impl WidgetImpl for Thumbnail {
         fn measure(&self, orientation: gtk4::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let Some(picture) = self.picture.borrow().clone() else { return (0, 0, -1, -1) };
-            let (width, height) = logical_size(&picture);
+            let (width, height) = self.target_size.get().unwrap_or_else(|| logical_size(&picture));
             let size = if orientation == gtk4::Orientation::Horizontal { width } else { height };
             (size, size, -1, -1)
         }
@@ -943,6 +989,19 @@ fn logical_size(picture: &Picture) -> (i32, i32) {
     )
 }
 
+/// Compute the enlarged logical preview dimensions for Shift-hover zoom (`H186`), preserving aspect
+/// ratio while fitting comfortably inside the monitor's logical bounds.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+pub fn enlarged_size(base: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
+    let (bw, bh) = (base.0.max(1), base.1.max(1));
+    let max_w = (f64::from(monitor.0.max(bw)) * MAX_ZOOM_WIDTH_FRAC).round_ties_even() as i32;
+    let max_h = (f64::from(monitor.1.max(bh)) * MAX_ZOOM_HEIGHT_FRAC).round_ties_even() as i32;
+    let max_scale = (f64::from(max_w) / f64::from(bw)).min(f64::from(max_h) / f64::from(bh)).max(1.0);
+    let factor = SHIFT_ZOOM_FACTOR.min(max_scale);
+    ((f64::from(bw) * factor).round_ties_even() as i32, (f64::from(bh) * factor).round_ties_even() as i32)
+}
+
 impl Thumbnail {
     fn new() -> Self {
         glib::Object::builder()
@@ -953,9 +1012,16 @@ impl Thumbnail {
 
     /// Draw `picture` (resizing when its logical size changed).
     pub fn show_picture(&self, picture: &Picture) {
-        let (width, height) = logical_size(picture);
+        self.show_picture_sized(picture, None);
+    }
+
+    /// Draw `picture` at `override_size` (or its natural logical size when `None`).
+    pub fn show_picture_sized(&self, picture: &Picture, override_size: Option<(i32, i32)>) {
+        let (width, height) = override_size.unwrap_or_else(|| logical_size(picture));
+        let old_size = self.imp().target_size.replace(override_size);
         let old = self.imp().picture.replace(Some(picture.clone()));
-        if old.is_none_or(|old| logical_size(&old) != (width, height)) {
+        let prev = old_size.or_else(|| old.as_ref().map(logical_size));
+        if prev != Some((width, height)) {
             self.set_size_request(width, height);
             self.queue_resize();
         }
@@ -969,6 +1035,8 @@ pub struct Preview {
     tooltip: Tooltip,
     thumbnail: Thumbnail,
     name: RefCell<String>,
+    monitor_size: Cell<(i32, i32)>,
+    zoomed: Cell<bool>,
     listener: Cell<u64>,
 }
 
@@ -976,11 +1044,19 @@ impl Preview {
     /// Previews from `store`, shown in the bar's `tooltip`.
     #[must_use]
     pub fn new(store: &Rc<Store>, tooltip: Tooltip) -> Rc<Self> {
+        Self::with_monitor_size(store, tooltip, (1280, 800))
+    }
+
+    /// Previews from `store`, clamping Shift-enlarged previews inside `monitor_size`.
+    #[must_use]
+    pub fn with_monitor_size(store: &Rc<Store>, tooltip: Tooltip, monitor_size: (i32, i32)) -> Rc<Self> {
         let preview = Rc::new(Self {
             store: Rc::clone(store),
             tooltip,
             thumbnail: Thumbnail::new(),
             name: RefCell::new(String::new()),
+            monitor_size: Cell::new((monitor_size.0.max(320), monitor_size.1.max(200))),
+            zoomed: Cell::new(false),
             listener: Cell::new(0),
         });
         let weak = Rc::downgrade(&preview);
@@ -991,6 +1067,21 @@ impl Preview {
         }));
         preview.listener.set(key);
         preview
+    }
+
+    /// Enable or disable Shift-hold enlarged preview mode (`H186`).
+    pub fn set_zoomed(&self, zoomed: bool) {
+        if self.zoomed.replace(zoomed) == zoomed {
+            return;
+        }
+        if zoomed {
+            self.tooltip.flush_pending_under();
+        }
+        let name = self.showing();
+        if !name.is_empty() {
+            self.apply_picture(&name);
+            self.tooltip.resize_to_content();
+        }
     }
 
     /// The workspace whose preview is on screen ("" when none is).
@@ -1021,17 +1112,30 @@ impl Preview {
     /// The preview of `name` when it shows (a stale picture is captured again), or None before any capture.
     fn query(&self, name: &str) -> Option<gtk4::Widget> {
         self.store.refresh(name);
-        let picture = self.store.pictures.borrow().get(name).cloned()?; // nothing captured yet: no preview
+        if !self.store.pictures.borrow().contains_key(name) {
+            return None; // nothing captured yet: no preview
+        }
         self.name.replace(name.to_owned());
-        self.thumbnail.show_picture(&picture);
+        self.apply_picture(name);
         Some(self.thumbnail.clone().upcast())
     }
 
+    fn apply_picture(&self, name: &str) {
+        let Some(base_pic) = self.store.pictures.borrow().get(name).cloned() else { return };
+        if self.zoomed.get() {
+            let target = enlarged_size(logical_size(&base_pic), self.monitor_size.get());
+            self.store.refresh_zoomed(name, i64::from(target.0));
+            let sharp = self.store.zoomed_pictures.borrow().get(name).cloned();
+            let chosen = sharp.as_ref().unwrap_or(&base_pic);
+            self.thumbnail.show_picture_sized(chosen, Some(target));
+        } else {
+            self.thumbnail.show_picture(&base_pic);
+        }
+    }
+
     fn captured(&self, name: &str) {
-        if name == self.showing()
-            && let Some(picture) = self.store.pictures.borrow().get(name).cloned()
-        {
-            self.thumbnail.show_picture(&picture); // the fresh capture replaces the last one
+        if name == self.showing() {
+            self.apply_picture(name); // the fresh normal or zoomed capture replaces the last one
             self.tooltip.resize_to_content();
         }
     }
@@ -1066,8 +1170,14 @@ mod tests {
 
     #[test]
     fn neodesk_workspace_layout_positions_windows_in_logical_pixels() {
-        let workspaces =
-            vec![WireWorkspace { id: 1, name: "1".to_owned(), monitor: "eDP-1".to_owned(), windows: 1, active: true }];
+        let workspaces = vec![WireWorkspace {
+            id: 1,
+            name: "1".to_owned(),
+            monitor: "eDP-1".to_owned(),
+            windows: 1,
+            active: true,
+            urgent: false,
+        }];
         let monitors = vec![neodesk_core::compositor::Monitor {
             name: "eDP-1".to_owned(),
             description: "Built-in Display".to_owned(),
@@ -1127,8 +1237,14 @@ mod tests {
 
     #[test]
     fn neodesk_workspace_layout_uses_window_monitor_for_parked_workspace() {
-        let workspaces =
-            vec![WireWorkspace { id: 5, name: "5".to_owned(), monitor: String::new(), windows: 1, active: false }];
+        let workspaces = vec![WireWorkspace {
+            id: 5,
+            name: "5".to_owned(),
+            monitor: String::new(),
+            windows: 1,
+            active: false,
+            urgent: false,
+        }];
         let monitors = vec![
             neodesk_core::compositor::Monitor {
                 name: "eDP-1".to_owned(),
@@ -1259,5 +1375,15 @@ mod tests {
         cfg.appearance.theme = "rose-gold".to_owned();
         let opts = options_of_config_in(&cfg, tmp.path(), std::slice::from_ref(&wp_dir));
         assert_eq!(opts.wallpaper.as_deref(), Some(rose.as_path()));
+    }
+
+    #[test]
+    fn shift_hover_enlarged_size_scales_aspect_cleanly_and_clamps_to_monitor() {
+        // 1280x800 Retina logical display: 320x200 scales 2.4x -> 768x480 (fits within 75%x72% = 960x576).
+        assert_eq!(enlarged_size((320, 200), (1280, 800)), (768, 480));
+        // 1920x1080 display: 320x180 scales 2.4x -> 768x432.
+        assert_eq!(enlarged_size((320, 180), (1920, 1080)), (768, 432));
+        // Compact 800x600 display: clamped to 75% width = 600x450 preserving 4:3 aspect ratio.
+        assert_eq!(enlarged_size((320, 240), (800, 600)), (576, 432));
     }
 }

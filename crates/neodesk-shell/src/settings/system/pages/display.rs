@@ -502,10 +502,17 @@ impl DisplayPage {
     #[must_use]
     pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
         let p = |page: &Rc<Self>| Rc::clone(page);
-        let (s1, s2, s3, s4, s5, s6) = (p(self), p(self), p(self), p(self), p(self), p(self));
+        let (s0a, s0b, s1, s2, s3, s4, s5, s6) =
+            (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
         vec![Section::new(
             "Night light schedule",
             vec![
+                toggle(
+                    "Follow schedule",
+                    always(move || s0a.sunset.read().schedule),
+                    set(move |on: bool| s0b.night(|n| n.schedule = on)),
+                    "Only warm the display between Starts at and Ends at (off warms immediately whenever Night light is on)",
+                ),
                 choice(
                     "Starts at",
                     always(move || time_options(&s1.sunset.read().start, &[16, 17, 18, 19, 20, 21, 22, 23])),

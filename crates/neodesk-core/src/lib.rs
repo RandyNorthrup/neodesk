@@ -6,10 +6,12 @@
 
 pub mod appmenu;
 pub mod biometric;
+pub mod cluster;
 pub mod compositor;
 pub mod config;
 pub mod config_watch;
 pub mod desktop_entries;
+pub mod drive_share;
 pub mod drives;
 pub mod helper;
 pub mod hotspot;
@@ -18,6 +20,7 @@ pub mod ipc;
 pub mod launching;
 pub mod lock_config;
 pub mod memory;
+pub mod menubar;
 pub mod migrate;
 pub mod paths;
 pub mod process;

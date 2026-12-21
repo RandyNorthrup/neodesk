@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Thunderbolt Cluster
+GenericName=Unified Multi-Device Compute Fabric
+Comment=Chain multiple NeoDesk devices over Thunderbolt to pool CPU, RAM, and GPUs for local LLMs, media encoding, and GPU offload
+Exec=neodesk cluster open
+Icon=network-workgroup
+Categories=System;Utility;Development;
+Keywords=thunderbolt;cluster;supercomputer;llm;ai;llama;encode;gpu;pool;distributed;
+StartupNotify=false

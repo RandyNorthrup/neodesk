@@ -961,6 +961,8 @@ pub struct MenuSpec {
     pub extra_controls_title: Option<String>,
     /// Optional custom widget placed immediately below the header bar (e.g. Now Playing card).
     pub top_widget: Option<gtk4::Widget>,
+    /// Optional custom widget placed below the scrolled sections list (above footer actions).
+    pub bottom_widget: Option<gtk4::Widget>,
     /// Facts above the table.
     pub info: Vec<(String, String)>,
     /// The facts' heading.
@@ -1393,6 +1395,7 @@ impl Menu {
 
     // The panel -----------------------------------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_lines)]
     fn build_panel(&self) -> gtk4::Box {
         let spec = self.0.spec.borrow().clone();
         let weak = Rc::downgrade(&self.0);
@@ -1490,6 +1493,9 @@ impl Menu {
             panel.append(&self.0.search);
         }
         panel.append(&scroller);
+        if let Some(bottom) = &spec.bottom_widget {
+            panel.append(bottom);
+        }
         if !spec.footer_actions.is_empty() {
             self.footer(&panel, &spec.footer_actions);
         }

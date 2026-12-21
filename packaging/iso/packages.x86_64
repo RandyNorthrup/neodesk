@@ -103,6 +103,11 @@ strongswan
 networkmanager-vpnc
 networkmanager-pptp
 dnsmasq
+samba
+llama-cpp
+ggml-vulkan
+distcc
+moonlight-qt
 bluez-obex
 libldac
 libfreeaptx

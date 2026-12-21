@@ -47,7 +47,8 @@ const CONFIG_ACTIONS: &[&str] = &["check", "show", "path"];
 /// the toolbar, the focused window, and stopping a recording (the bar's indicator).
 const SCREENSHOT_ACTIONS: &[&str] = &["screen", "selection", "toolbar", "window", "stop"];
 const NOTIFICATION_ACTIONS: &[&str] = &["state", "dnd-on", "dnd-off", "dnd-toggle", "dismiss-all", "clear", "restore"];
-const MENUBAR_ACTIONS: &[&str] = &["toggle", "show", "hide", "state"];
+const MENUBAR_ACTIONS: &[&str] =
+    &["toggle", "show", "hide", "state", "shift-on", "shift-off", "shift-state", "edit-shift"];
 const CLIPBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "type", "stop", "clear", "clear-all", "list"];
 const COLOUR_FORMATS: &[&str] = &["hex", "rgb", "hsl"];
 const KEYBOARD_ACTIONS: &[&str] = &["toggle", "open", "close", "flip", "emoji", "dock", "position"];
@@ -151,6 +152,8 @@ enum Native {
     BarMenuBar(String),
     /// `media` / `drives`: OS-wide drive letters, automount sync, and removable-media `AutoPlay`.
     Drives(Vec<String>),
+    /// `cluster [status|worker|encode|llm ...]`: Thunderbolt daisy-chain unified compute cluster CLI.
+    Cluster(Vec<String>),
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
@@ -219,6 +222,15 @@ fn parse(args: &[String]) -> Option<Native> {
             Native::Surface(Request::new("media").with("action", "eject").with("target", *target))
         }
         ["drives", rest @ ..] => Native::Drives(rest.iter().map(|w| (*w).to_owned()).collect()),
+        ["drive-share"] => Native::Surface(Request::new("drive-share").with("action", "toggle")),
+        ["drive-share", action @ ("toggle" | "open" | "close" | "stop" | "status")] => {
+            Native::Surface(Request::new("drive-share").with("action", *action))
+        }
+        ["cluster"] => Native::Surface(Request::new("cluster").with("action", "toggle")),
+        ["cluster", action @ ("toggle" | "open" | "close")] => {
+            Native::Surface(Request::new("cluster").with("action", *action))
+        }
+        ["cluster", rest @ ..] => Native::Cluster(rest.iter().map(|w| (*w).to_owned()).collect()),
 
         ["overview"] => Native::Surface(Request::new("overview")),
         ["emoji"] => Native::Surface(Request::new("emoji")),
@@ -789,12 +801,166 @@ fn drives_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
     }
 }
 
+#[allow(clippy::too_many_lines)] // dispatches cluster status/worker/encode/llm subcommands
+fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
+    use neodesk_core::cluster::{self, ClusterCodec, ClusterConfig, ClusterNodeInfo, ClusterPoolSummary};
+
+    let cfg = ClusterConfig::load_or_default(&ClusterConfig::path(dirs));
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["status"] => {
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port));
+            let mut nodes = vec![local];
+            for peer in &cfg.peers {
+                if let Ok(info) = cluster::probe_peer(peer, &cfg.shared_secret, Duration::from_secs(2)) {
+                    nodes.push(info);
+                }
+            }
+            let pool = ClusterPoolSummary::aggregate(&nodes);
+            if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({ "pool": pool, "nodes": nodes })) {
+                say(&json);
+            }
+            EXIT_OK
+        }
+        ["worker", extra @ ..] => {
+            let mut bind = "0.0.0.0".to_owned();
+            let mut port = cfg.control_port;
+            let mut rpc_port = cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port);
+            let mut secret = cfg.shared_secret.clone();
+            let mut i = 0;
+            while i < extra.len() {
+                match extra[i] {
+                    "--bind" if i + 1 < extra.len() => {
+                        extra[i + 1].clone_into(&mut bind);
+                        i += 2;
+                    }
+                    "--port" if i + 1 < extra.len() => {
+                        let Ok(p) = extra[i + 1].parse::<u16>() else {
+                            complain("invalid --port");
+                            return EXIT_USAGE;
+                        };
+                        port = p;
+                        i += 2;
+                    }
+                    "--no-rpc" => {
+                        rpc_port = None;
+                        i += 1;
+                    }
+                    "--secret" if i + 1 < extra.len() => {
+                        extra[i + 1].clone_into(&mut secret);
+                        i += 2;
+                    }
+                    other => {
+                        complain(&format!("unknown worker option {other:?}"));
+                        return EXIT_USAGE;
+                    }
+                }
+            }
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            if let Err(err) = cluster::run_worker_daemon(&bind, port, rpc_port, &secret, &stop) {
+                complain(&err);
+                return EXIT_FAILED;
+            }
+            EXIT_OK
+        }
+        ["encode", input, output, extra @ ..] => {
+            let mut codec = ClusterCodec::H264;
+            let mut peers = cfg.peers.clone();
+            let mut secret = cfg.shared_secret.clone();
+            let mut i = 0;
+            while i < extra.len() {
+                match extra[i] {
+                    "--codec" if i + 1 < extra.len() => {
+                        let Some(c) = ClusterCodec::parse(extra[i + 1]) else {
+                            complain("unknown --codec (expected h264, hevc, av1, flac, opus)");
+                            return EXIT_USAGE;
+                        };
+                        codec = c;
+                        i += 2;
+                    }
+                    "--peers" if i + 1 < extra.len() => {
+                        peers = extra[i + 1].split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                        i += 2;
+                    }
+                    "--secret" if i + 1 < extra.len() => {
+                        extra[i + 1].clone_into(&mut secret);
+                        i += 2;
+                    }
+                    other => {
+                        complain(&format!("unknown encode option {other:?}"));
+                        return EXIT_USAGE;
+                    }
+                }
+            }
+            if peers.is_empty() {
+                peers.push(format!("127.0.0.1:{}", cfg.control_port));
+            }
+            match cluster::distributed_encode(Path::new(input), Path::new(output), codec, &peers, &secret) {
+                Ok(report) => {
+                    if let Ok(json) = serde_json::to_string_pretty(&report) {
+                        say(&json);
+                    }
+                    EXIT_OK
+                }
+                Err(err) => {
+                    complain(&err);
+                    EXIT_FAILED
+                }
+            }
+        }
+        ["llm", model, extra @ ..] => {
+            let mut http_port: u16 = 8080;
+            if let ["--port", p] = extra {
+                let Ok(parsed) = p.parse::<u16>() else {
+                    complain("invalid --port");
+                    return EXIT_USAGE;
+                };
+                http_port = parsed;
+            }
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, None);
+            let mut nodes = vec![local];
+            for peer in &cfg.peers {
+                if let Ok(info) = cluster::probe_peer(peer, &cfg.shared_secret, Duration::from_secs(2)) {
+                    nodes.push(info);
+                }
+            }
+            let pool = ClusterPoolSummary::aggregate(&nodes);
+            let argv = pool.build_llama_server_argv(Path::new(model), http_port);
+            if !Path::new(&argv[0]).is_file() {
+                complain("llama-server is not installed (install `llama-cpp`)");
+                return EXIT_FAILED;
+            }
+            let err = Command::new(&argv[0]).args(&argv[1..]).exec();
+            complain(&format!("failed to exec llama-server: {err}"));
+            EXIT_FAILED
+        }
+        _ => {
+            complain("usage: neodesk cluster [toggle|open|close|status|worker|encode <IN> <OUT>|llm <MODEL.gguf>]");
+            EXIT_USAGE
+        }
+    }
+}
+
 fn bar_menubar_command(action: &str) -> u8 {
-    let method = match action {
-        "toggle" => "Toggle",
-        "show" => "Show",
-        "hide" => "Hide",
-        "state" => "State",
+    if action == "edit-shift" {
+        let Ok(dirs) = paths::resolve() else {
+            complain("could not resolve NeoDesk config directory");
+            return EXIT_FAILED;
+        };
+        let path = neodesk_core::menubar::ShiftMenuConfig::path(&dirs);
+        if !path.is_file() {
+            let _ = neodesk_core::menubar::ShiftMenuConfig::default().save(&path);
+        }
+        return beside(EDIT, &[path.display().to_string()]);
+    }
+    let (method, params): (&str, Option<gio::glib::Variant>) = match action {
+        "toggle" => ("Toggle", None),
+        "show" => ("Show", None),
+        "hide" => ("Hide", None),
+        "state" => ("State", None),
+        "shift-on" => ("SetShiftMode", Some(gio::glib::Variant::from((true,)))),
+        "shift-off" => ("SetShiftMode", Some(gio::glib::Variant::from((false,)))),
+        "shift-state" => ("ShiftMode", None),
         _ => {
             complain(&format!("unknown menubar action '{action}'"));
             return EXIT_USAGE;
@@ -812,7 +978,7 @@ fn bar_menubar_command(action: &str) -> u8 {
         "/org/neodesk/Bar/MenuBar",
         "org.neodesk.Bar.MenuBar",
         method,
-        None,
+        params.as_ref(),
         None,
         gio::DBusCallFlags::NONE,
         2_000,
@@ -824,6 +990,10 @@ fn bar_menubar_command(action: &str) -> u8 {
                 && let Some((available, open)) = variant.get::<(bool, bool)>()
             {
                 say(&serde_json::json!({ "available": available, "open": open }).to_string());
+            } else if matches!(action, "shift-on" | "shift-off" | "shift-state")
+                && let Some((shift,)) = variant.get::<(bool,)>()
+            {
+                say(&serde_json::json!({ "shift": shift }).to_string());
             } else if let Some((open,)) = variant.get::<(bool,)>() {
                 say(&serde_json::json!({ "open": open }).to_string());
             }
@@ -933,7 +1103,24 @@ fn run(args: &[String]) -> u8 {
         Native::Play(files) => return beside(PLAYER, &resolve_drive_args(files)),
         Native::Edit(files) => return beside(EDIT, &resolve_drive_args(files)),
         Native::Terminal(rest) => return beside(TERMINAL, rest),
-        Native::Comp(rest) => return beside(COMP, rest),
+        Native::Comp(rest) => {
+            let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+            if let ["float"] | ["float", _] = words.as_slice() {
+                let comp = match connect_native_compositor() {
+                    Ok(comp) => comp,
+                    Err(code) => return code,
+                };
+                let address = words.get(1).copied();
+                return match comp.toggle_floating(address) {
+                    Ok(()) => EXIT_OK,
+                    Err(err) => {
+                        complain(&err.to_string());
+                        EXIT_FAILED
+                    }
+                };
+            }
+            return beside(COMP, rest);
+        }
         Native::Compat(rest) => {
             // Fast-path headless compat queries in-process (zero GTK 4 dynamic linker overhead: ~8 ms vs 64 ms).
             if let Ok(dirs) = paths::resolve()
@@ -972,6 +1159,7 @@ fn run(args: &[String]) -> u8 {
         | Native::Compat(_) => EXIT_OK,
         Native::Explorer(paths) => explorer(&dirs, &resolve_drive_args(&paths)),
         Native::Drives(rest) => drives_command(&dirs, &rest),
+        Native::Cluster(rest) => cluster_command(&dirs, &rest),
         Native::Window(rest) => window_command(&rest),
         Native::Workspace(rest) => workspace_command(&rest),
         Native::Ping => ping(&dirs),

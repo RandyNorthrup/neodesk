@@ -181,8 +181,10 @@ pub fn apply_choices(dirs: &XdgDirs, choices: &SetupChoices) -> Result<(), Strin
     let idle_toml = format!("lock_timeout_s = {}\nscreen_off_timeout_s = {}\n", choices.lock_timeout_s, screen_off);
     fs::write(cfg_dir.join("idle.toml"), idle_toml).map_err(|err| format!("write idle.toml: {err}"))?;
 
-    let nl_toml =
-        format!("enabled = {}\ntemperature_k = 3800\nstart = \"21:00\"\nend = \"07:00\"\n", choices.night_light);
+    let nl_toml = format!(
+        "enabled = {}\nschedule = true\ntemperature = 3800\nstart = \"21:00\"\nend = \"07:00\"\n",
+        choices.night_light
+    );
     fs::write(cfg_dir.join("night-light.toml"), nl_toml).map_err(|err| format!("write night-light.toml: {err}"))?;
 
     mark_complete(dirs)?;

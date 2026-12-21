@@ -303,6 +303,17 @@ impl Tooltip {
         self.0.browse.hidden();
     }
 
+    /// Immediately show a pending workspace-aligned tooltip (e.g. when `Shift` is pressed while hovering a workspace).
+    pub fn flush_pending_under(&self) {
+        let is_under = self.0.waiting.borrow().as_ref().is_some_and(|(_, _, align_left)| *align_left);
+        if is_under {
+            if let Some(source) = self.0.timer.borrow_mut().take() {
+                source.remove();
+            }
+            self.due();
+        }
+    }
+
     /// Re-measure and reposition an already visible tooltip after its content changed size.
     pub fn resize_to_content(&self) {
         let Some(widget) = self.0.owner.borrow().clone() else { return };

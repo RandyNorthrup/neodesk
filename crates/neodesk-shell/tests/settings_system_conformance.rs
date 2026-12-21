@@ -212,7 +212,13 @@ fn the_night_light_schedule_reads_and_writes_natively() {
     let sunset = Sunset::new(scratch.path());
     assert_eq!(sunset.read(), NightLight::default());
 
-    let saved = NightLight { enabled: true, temperature: 3600, start: "20:30".to_owned(), end: "06:30".to_owned() };
+    let saved = NightLight {
+        enabled: true,
+        schedule: true,
+        temperature: 3600,
+        start: "20:30".to_owned(),
+        end: "06:30".to_owned(),
+    };
     sunset.write(&saved).unwrap();
     assert_eq!(sunset.read(), saved);
     assert_eq!(fs::read_to_string(&sunset.path).unwrap(), saved.render_toml());

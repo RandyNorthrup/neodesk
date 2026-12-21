@@ -199,7 +199,9 @@ impl Bars {
     #[must_use]
     pub fn new_with_config(config: &Config, display: &gdk::Display, feeds: Feeds, home: PathBuf) -> Self {
         let options = thumbnails::options_of_config(config, &home);
-        Self::build(&config.bar, options, display, feeds, home)
+        let bars = Self::build(&config.bar, options, display, feeds, home);
+        bars.0.menubar.set_reduced_motion(config.appearance.animations != "full");
+        bars
     }
 
     fn build(
@@ -334,6 +336,17 @@ impl Bars {
                         let bars = Bars(inner);
                         bars.refresh_workspaces();
                         bars.refresh();
+                    }
+                    CompEvent::WorkspaceUrgent { .. } => {
+                        let bars = Bars(inner);
+                        bars.refresh_workspaces();
+                        bars.refresh();
+                    }
+                    CompEvent::ShiftStateChanged { pressed } => {
+                        inner.menubar.set_shift_pressed(*pressed);
+                        for bar in inner.bars.borrow().values() {
+                            bar.set_preview_zoom(*pressed);
+                        }
                     }
                     CompEvent::LockChanged { .. } | CompEvent::GameModeChanged { .. } | CompEvent::EscapePressed => {}
                 }
@@ -610,6 +623,7 @@ impl Bars {
     /// Apply full [`Config`] updates live: click commands plus workspace thumbnail backdrops synced to `[wallpaper]`
     /// and `[appearance].theme`.
     pub fn apply_config(&self, config: &Config) {
+        self.0.menubar.set_reduced_motion(config.appearance.animations != "full");
         self.apply_bar_and_previews(&config.bar, thumbnails::options_of_config(config, &self.0.home));
     }
 
@@ -741,7 +755,7 @@ fn read_neodesk_workspaces_or_hint(
         {
             if !fallback.all.iter().any(|w| w.id == id) {
                 let monitor = fallback.active.keys().next().cloned().unwrap_or_default();
-                fallback.all.push(Workspace { id, name: id.to_string(), monitor });
+                fallback.all.push(Workspace { id, name: id.to_string(), monitor, urgent: false });
                 fallback.all.sort_by_key(|w| w.id);
             }
             if fallback.active.len() == 1
@@ -759,7 +773,7 @@ fn read_neodesk_workspaces_or_hint(
             if !ws.monitor.is_empty() && (ws.active || ws.name == active_name) {
                 active.insert(ws.monitor.clone(), ws.id);
             }
-            all.push(Workspace { id: ws.id, name: ws.name, monitor: ws.monitor });
+            all.push(Workspace { id: ws.id, name: ws.name, monitor: ws.monitor, urgent: ws.urgent });
         }
     }
     Workspaces { all, active }
@@ -816,10 +830,38 @@ mod tests {
             BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
             let reply = Reply::Workspaces {
                 workspaces: vec![
-                    WireWorkspace { id: 1, name: "1".into(), monitor: "eDP-1".into(), windows: 1, active: true },
-                    WireWorkspace { id: 2, name: "2".into(), monitor: "DP-3".into(), windows: 0, active: true },
-                    WireWorkspace { id: 3, name: "3".into(), monitor: String::new(), windows: 2, active: false },
-                    WireWorkspace { id: 4, name: "4".into(), monitor: "DP-1".into(), windows: 0, active: true },
+                    WireWorkspace {
+                        id: 1,
+                        name: "1".into(),
+                        monitor: "eDP-1".into(),
+                        windows: 1,
+                        active: true,
+                        urgent: false,
+                    },
+                    WireWorkspace {
+                        id: 2,
+                        name: "2".into(),
+                        monitor: "DP-3".into(),
+                        windows: 0,
+                        active: true,
+                        urgent: false,
+                    },
+                    WireWorkspace {
+                        id: 3,
+                        name: "3".into(),
+                        monitor: String::new(),
+                        windows: 2,
+                        active: false,
+                        urgent: true,
+                    },
+                    WireWorkspace {
+                        id: 4,
+                        name: "4".into(),
+                        monitor: "DP-1".into(),
+                        windows: 0,
+                        active: true,
+                        urgent: false,
+                    },
                 ],
                 active: "1".into(),
             };
@@ -838,13 +880,14 @@ mod tests {
         assert!(parsed.shown_on_other("eDP-1", 4));
         assert!(!parsed.shown_on_other("eDP-1", 1));
         assert!(!parsed.shown_on_other("eDP-1", 3), "background parked workspace is not active on another monitor");
+        assert!(parsed.all_sorted().iter().find(|w| w.id == 3).is_some_and(|w| w.urgent));
 
         // Socket gone: transient IPC failure preserves the last known workspaces, and with an explicit
         // workspace event hint still surfaces the newly switched workspace on a single-monitor setup.
         let offline = NeoDeskClient::new(NeoDeskComp::new(dir.path().join("missing.sock")), "test");
         assert_eq!(read_neodesk_workspaces(&offline, &parsed), parsed);
         let single_mon = Workspaces {
-            all: vec![Workspace { id: 1, name: "1".into(), monitor: "eDP-1".into() }],
+            all: vec![Workspace { id: 1, name: "1".into(), monitor: "eDP-1".into(), urgent: false }],
             active: HashMap::from([("eDP-1".into(), 1)]),
         };
         let hinted = read_neodesk_workspaces_or_hint(&offline, &single_mon, Some("2"));

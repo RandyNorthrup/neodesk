@@ -63,6 +63,22 @@ window.neodesk-bar .workspaces button.other-monitor {
   color: #2b1a1e; background: rgba(43, 26, 30, 0.14);
   box-shadow: inset 0 0 0 1px rgba(43, 26, 30, 0.22);
 }
+@keyframes neodesk-ws-attention {
+  0%, 100% {
+    color: #ffffff;
+    background: rgba(183, 110, 121, 0.82);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72), 0 0 8px rgba(240, 212, 207, 0.85);
+  }
+  50% {
+    color: #2b1a1e;
+    background: rgba(240, 212, 207, 0.96);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.98), 0 0 14px rgba(255, 255, 255, 0.92);
+  }
+}
+window.neodesk-bar .workspaces button.urgent {
+  font-weight: bold;
+  animation: neodesk-ws-attention 1.4s ease-in-out infinite;
+}
 window.neodesk-bar .item { padding: 0 10px; }
 window.neodesk-bar .status { padding: 0 8px; }
 window.neodesk-bar .status label.off { color: rgba(43, 26, 30, 0.45); }
@@ -237,12 +253,16 @@ impl Bar {
             .visible(false)
             .can_target(false)
             .build();
+        let mon_geo = monitor.geometry();
         let bar = Self(Rc::new(BarInner {
             connector: connector.to_owned(),
             monitor: monitor.clone(),
             window: window.clone(),
             workspace_box: workspace_box.clone(),
-            preview: wiring.previews.as_ref().map(|store| Preview::new(store, tooltip.clone())),
+            preview: wiring
+                .previews
+                .as_ref()
+                .map(|store| Preview::with_monitor_size(store, tooltip.clone(), (mon_geo.width(), mon_geo.height()))),
             tooltip,
             tips: RefCell::new(HashMap::new()),
             items: RefCell::new(HashMap::new()),
@@ -271,6 +291,13 @@ impl Bar {
         window.set_child(Some(&overlay));
         bar.close_on_other_clicks();
         bar
+    }
+
+    /// Enlarge or restore workspace hover previews when `Shift` is held (`H186`).
+    pub fn set_preview_zoom(&self, zoomed: bool) {
+        if let Some(preview) = &self.0.preview {
+            preview.set_zoomed(zoomed);
+        }
     }
 
     /// Show or hide the discreet centered symmetrical menu-bar hairline indicator (with glow state).
@@ -550,6 +577,7 @@ impl Bar {
         for (number, button) in self.0.workspace_buttons.borrow().iter() {
             let is_active_here = Some(number) == active;
             let is_on_other = !is_active_here && workspaces.shown_on_other(&self.0.connector, *number);
+            let is_urgent = !is_active_here && wanted.iter().any(|w| w.id == *number && w.urgent);
             if is_active_here {
                 button.add_css_class("active");
             } else {
@@ -559,6 +587,11 @@ impl Bar {
                 button.add_css_class("other-monitor");
             } else {
                 button.remove_css_class("other-monitor");
+            }
+            if is_urgent {
+                button.add_css_class("urgent");
+            } else {
+                button.remove_css_class("urgent");
             }
         }
     }

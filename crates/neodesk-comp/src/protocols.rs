@@ -10,7 +10,7 @@
 //! - `wp_tearing_control_manager_v1` (v1): fullscreen game tearing / async page-flip hint
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::OwnedFd;
 use std::sync::Mutex;
 
@@ -259,6 +259,8 @@ pub struct ProtocolState {
     pub output_vrr: HashMap<String, bool>,
     /// Per-output active Night Light gamma LUT (256 × 3 `u16` channels).
     pub output_gamma: HashMap<String, Vec<u16>>,
+    /// Monotonic counter bumped whenever any output's Night Light gamma LUT is updated or cleared.
+    pub gamma_generation: u64,
     /// Active exclusive `zwlr_gamma_control_v1` owner per output.
     gamma_owners: HashMap<String, ZwlrGammaControlV1>,
     /// Surfaces currently requesting `wp_tearing_control_v1::PresentationHint::Async`.
@@ -291,6 +293,7 @@ impl ProtocolState {
             power_clients: Vec::new(),
             output_vrr: HashMap::new(),
             output_gamma: HashMap::new(),
+            gamma_generation: 0,
             gamma_owners: HashMap::new(),
             tearing_surfaces: HashSet::new(),
         }
@@ -334,7 +337,9 @@ impl ProtocolState {
         {
             owner.failed();
         }
-        self.output_gamma.remove(output_name);
+        if self.output_gamma.remove(output_name).is_some() {
+            self.gamma_generation = self.gamma_generation.wrapping_add(1).max(1);
+        }
     }
 }
 
@@ -370,12 +375,16 @@ pub const fn smithay_to_wl_transform(t: Transform) -> wl_output::Transform {
 
 /// Parse a raw gamma LUT file descriptor (expected exact length `GAMMA_RAMP_SIZE * 3 * 2` bytes).
 ///
+/// Always rewinds the file descriptor to offset 0 before reading so `memfd` clients that did not
+/// seek back after writing still deliver their full LUT cleanly.
+///
 /// # Errors
 /// Returns an error if the descriptor cannot be read or does not match the exact 16-bit RGB LUT byte length.
 pub fn read_gamma_lut(fd: OwnedFd, expected_size: u32) -> Result<Vec<u16>, String> {
     let expected_entries = usize::try_from(expected_size).unwrap_or(0).saturating_mul(3);
     let expected_bytes = expected_entries.saturating_mul(2);
     let mut file = std::fs::File::from(fd);
+    let _ = file.seek(SeekFrom::Start(0));
     let mut raw = Vec::with_capacity(expected_bytes);
     file.read_to_end(&mut raw).map_err(|err| format!("read gamma LUT: {err}"))?;
     if raw.len() != expected_bytes {
@@ -386,6 +395,74 @@ pub fn read_gamma_lut(fd: OwnedFd, expected_size: u32) -> Result<Vec<u16>, Strin
         out.push(u16::from_ne_bytes([lo, hi]));
     }
     Ok(out)
+}
+
+/// Resample a 3-channel packed `zwlr_gamma_control_v1` LUT (`[R..., G..., B...]`) into three
+/// separate `target_len`-entry 16-bit ramps matching a DRM CRTC's native `gamma_length()`.
+#[must_use]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn resample_gamma_lut(lut: &[u16], target_len: usize) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
+    if target_len == 0 || lut.len() < 6 || !lut.len().is_multiple_of(3) {
+        return identity_gamma_lut(target_len);
+    }
+    let src_len = lut.len() / 3;
+    let resample_channel = |ch: &[u16]| -> Vec<u16> {
+        if src_len == target_len {
+            return ch.to_vec();
+        }
+        let denom = target_len.saturating_sub(1).max(1) as f64;
+        let max_src = (src_len - 1) as f64;
+        (0..target_len)
+            .map(|i| {
+                let pos = (i as f64) * max_src / denom;
+                let lo = (pos.floor() as usize).min(src_len - 1);
+                let hi = (lo + 1).min(src_len - 1);
+                let frac = pos - (lo as f64);
+                let val = f64::from(ch[lo]) * (1.0 - frac) + f64::from(ch[hi]) * frac;
+                val.round().clamp(0.0, f64::from(u16::MAX)) as u16
+            })
+            .collect()
+    };
+    (
+        resample_channel(&lut[0..src_len]),
+        resample_channel(&lut[src_len..src_len * 2]),
+        resample_channel(&lut[src_len * 2..src_len * 3]),
+    )
+}
+
+/// Build an identity (linear neutral 6500 K) 16-bit RGB gamma ramp of `target_len` entries per channel.
+#[must_use]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn identity_gamma_lut(target_len: usize) -> (Vec<u16>, Vec<u16>, Vec<u16>) {
+    if target_len == 0 {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let denom = target_len.saturating_sub(1).max(1) as f64;
+    let ramp: Vec<u16> = (0..target_len)
+        .map(|i| ((i as f64) * f64::from(u16::MAX) / denom).round().clamp(0.0, f64::from(u16::MAX)) as u16)
+        .collect();
+    (ramp.clone(), ramp.clone(), ramp)
+}
+
+/// Compute a gentle warm overlay RGBA (`[r, g, b, a]`) approximating a Night Light LUT for display-only
+/// outputs (`DisplayLink` `evdi`, virtual CRTCs) whose DRM driver lacks hardware CRTC gamma LUT support.
+/// Returns `None` when the LUT is effectively neutral/identity.
+#[must_use]
+pub fn gamma_fallback_tint_rgba(lut: &[u16]) -> Option<[f32; 4]> {
+    if lut.len() < 6 || !lut.len().is_multiple_of(3) {
+        return None;
+    }
+    let n = lut.len() / 3;
+    let r_end = f32::from(lut[n - 1]) / f32::from(u16::MAX);
+    let g_end = f32::from(lut[2 * n - 1]) / f32::from(u16::MAX);
+    let b_end = f32::from(lut[3 * n - 1]) / f32::from(u16::MAX);
+    let warmth = (r_end - b_end).clamp(0.0, 1.0);
+    if warmth < 0.03 {
+        return None;
+    }
+    let alpha = (warmth * 0.28).clamp(0.04, 0.24);
+    let g_tint = (0.35 + 0.35 * g_end).clamp(0.35, 0.72);
+    Some([1.0, g_tint, 0.0, alpha])
 }
 
 fn find_output_by_wl(outputs: &[Output], wl: &WlOutput) -> Option<Output> {
@@ -1115,9 +1192,17 @@ impl Dispatch<ZwlrGammaControlV1, GammaControlData> for NeoDeskComp {
         match request {
             zwlr_gamma_control_v1::Request::SetGamma { fd } => {
                 if let Ok(lut) = read_gamma_lut(fd, GAMMA_RAMP_SIZE) {
+                    let n = GAMMA_RAMP_SIZE as usize;
+                    let (r_max, g_max, b_max) = (lut[n - 1], lut[2 * n - 1], lut[3 * n - 1]);
+                    crate::log_line(&format!(
+                        "gamma LUT applied for {} (peaks R={r_max}, G={g_max}, B={b_max})",
+                        data.output_name
+                    ));
                     state.protocols.output_gamma.insert(data.output_name.clone(), lut);
+                    state.protocols.gamma_generation = state.protocols.gamma_generation.wrapping_add(1).max(1);
                     state.needs_redraw = true;
                 } else {
+                    crate::log_line(&format!("gamma LUT read failed for {}", data.output_name));
                     state.protocols.gamma_owners.remove(&data.output_name);
                     resource.failed();
                 }
@@ -1125,8 +1210,10 @@ impl Dispatch<ZwlrGammaControlV1, GammaControlData> for NeoDeskComp {
             zwlr_gamma_control_v1::Request::Destroy
                 if state.protocols.gamma_owners.get(&data.output_name).is_some_and(|o| o == resource) =>
             {
+                crate::log_line(&format!("gamma LUT cleared for {}", data.output_name));
                 state.protocols.gamma_owners.remove(&data.output_name);
                 state.protocols.output_gamma.remove(&data.output_name);
+                state.protocols.gamma_generation = state.protocols.gamma_generation.wrapping_add(1).max(1);
                 state.needs_redraw = true;
             }
             _ => {}

@@ -4,6 +4,7 @@
 //! Smithay Wayland protocol handler implementations for [`NeoDeskComp`].
 
 use std::borrow::Cow;
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use neodesk_core::compositor::neodesk::Event;
@@ -40,22 +41,25 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
 use smithay::wayland::seat::WaylandFocus;
-use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
-    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+    ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, set_data_device_focus,
 };
 use smithay::wayland::selection::ext_data_control::{
     DataControlHandler as ExtDataControlHandler, DataControlState as ExtDataControlState,
 };
-use smithay::wayland::selection::primary_selection::{PrimarySelectionHandler, PrimarySelectionState};
+use smithay::wayland::selection::primary_selection::{
+    PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
+};
 use smithay::wayland::selection::wlr_data_control::{
     DataControlHandler as WlrDataControlHandler, DataControlState as WlrDataControlState,
 };
+use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker};
 use smithay::wayland::shell::wlr_layer::{
     KeyboardInteractivity, Layer, LayerSurface, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
 };
 use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
+use smithay::wayland::shell::xdg::dialog::XdgDialogHandler;
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
 };
@@ -71,8 +75,8 @@ use smithay::{
     delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
     delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock,
     delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
-    delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
-    delegate_xwayland_shell,
+    delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog,
+    delegate_xdg_shell, delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
@@ -644,6 +648,7 @@ impl KeyboardTarget<NeoDeskComp> for KeyboardFocusTarget {
     }
 
     fn modifiers(&self, seat: &Seat<NeoDeskComp>, data: &mut NeoDeskComp, modifiers: ModifiersState, serial: Serial) {
+        data.set_shift_held(modifiers.shift);
         match self {
             Self::Wayland(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
             Self::X11(surface) => KeyboardTarget::modifiers(surface, seat, data, modifiers, serial),
@@ -662,6 +667,17 @@ impl SeatHandler for NeoDeskComp {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&KeyboardFocusTarget>) {
         let focused_wl = focused.and_then(|target| target.wl_surface().map(Cow::into_owned));
+        // Deliver Wayland clipboard (`wl_data_device`) and primary selection (`zwp_primary_selection`)
+        // focus to the active client on every focus change so copy/paste works reliably across all
+        // native Wayland, GTK 4, Chrome/Electron, Wine, and XWayland apps (never while locked).
+        let focus_client = if self.is_locked() {
+            None
+        } else {
+            focused_wl.as_ref().and_then(|s| self.display_handle.get_client(s.id()).ok())
+        };
+        set_data_device_focus(&self.display_handle, seat, focus_client.clone());
+        set_primary_focus(&self.display_handle, seat, focus_client);
+
         let ti = seat.text_input();
         ti.leave();
         ti.set_focus(focused_wl.clone());
@@ -682,6 +698,26 @@ impl smithay::wayland::tablet_manager::TabletSeatHandler for NeoDeskComp {}
 
 impl SelectionHandler for NeoDeskComp {
     type SelectionUserData = ();
+
+    fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, _seat: Seat<Self>) {
+        if let Some(xwm) = self.xwm.as_mut() {
+            let mimes = source.map(|src| src.mime_types());
+            let _ = xwm.new_selection(ty, mimes);
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        ty: SelectionTarget,
+        mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &(),
+    ) {
+        if let Some(xwm) = self.xwm.as_mut() {
+            let _ = xwm.send_selection(ty, mime_type, fd, self.loop_handle.clone());
+        }
+    }
 }
 
 impl ClientDndGrabHandler for NeoDeskComp {}
@@ -758,6 +794,20 @@ impl PointerConstraintsHandler for NeoDeskComp {
     }
 }
 
+impl XdgDialogHandler for NeoDeskComp {
+    fn modal_changed(&mut self, toplevel: ToplevelSurface, is_modal: bool) {
+        if let Some(managed) = self
+            .windows
+            .iter_mut()
+            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == toplevel.wl_surface().id()))
+            && managed.modal_dialog != is_modal
+        {
+            managed.modal_dialog = is_modal;
+            self.relayout_workspace();
+        }
+    }
+}
+
 impl XdgActivationHandler for NeoDeskComp {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
@@ -772,13 +822,25 @@ impl XdgActivationHandler for NeoDeskComp {
         if self.is_locked() {
             return;
         }
-        // Only honour fresh, user-initiated activation tokens (`serial.is_some()`, <= 10 s old).
-        // Background/automated activations (e.g. Chrome/Electron tab automation or background apps)
-        // omit a seat input serial and must never yank windows or steal focus across workspaces (`H168`).
+        let target = self
+            .windows
+            .iter()
+            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()))
+            .map(|m| (m.address.clone(), m.workspace.clone(), m.minimised));
+        let Some((address, target_ws, is_minimised)) = target else {
+            return;
+        };
+        // Cross-workspace activation (e.g. an app on WS 2 opens a login link into Chrome on WS 1):
+        // NEVER yank Chrome onto WS 2 or hijack the active workspace — keep Chrome on WS 1 and flash
+        // WS 1's workspace indicator in the active theme colour so the user sees it needs attention.
+        if !is_minimised && target_ws != self.active_workspace {
+            self.mark_workspace_urgent(&target_ws);
+            return;
+        }
+        // Same-workspace activation requires a fresh user-initiated seat input serial (<= 10 s old).
         if token_data.serial.is_none() || token_data.timestamp.elapsed() > Duration::from_secs(10) {
             return;
         }
-        // Reject activations initiated from a surface on a hidden/background workspace.
         if let Some(ref req_surface) = token_data.surface
             && let Some(req_win) = self
                 .windows
@@ -788,16 +850,7 @@ impl XdgActivationHandler for NeoDeskComp {
         {
             return;
         }
-        let target_addr = self
-            .windows
-            .iter()
-            .find(|m| m.window.toplevel().is_some_and(|t| t.wl_surface().id() == surface.id()))
-            .map(|m| m.address.clone());
-        if let Some(address) = target_addr {
-            // Focus on the target's own workspace (or unminimise if minimised) — never forcibly
-            // pull a non-minimised window off another workspace onto the active workspace.
-            self.focus_window_by_address(&address);
-        }
+        self.focus_window_by_address(&address);
     }
 }
 
@@ -910,6 +963,7 @@ delegate_content_type!(NeoDeskComp);
 delegate_alpha_modifier!(NeoDeskComp);
 delegate_cursor_shape!(NeoDeskComp);
 delegate_xdg_activation!(NeoDeskComp);
+delegate_xdg_dialog!(NeoDeskComp);
 delegate_foreign_toplevel_list!(NeoDeskComp);
 delegate_presentation!(NeoDeskComp);
 delegate_output!(NeoDeskComp);

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use neodesk_core::compositor::monitors::{
@@ -51,13 +52,14 @@ use smithay::wayland::pointer_gestures::PointerGesturesState;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::seat::WaylandFocus;
-use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::data_device::{DataDeviceState, set_data_device_focus};
 use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataControlState;
-use smithay::wayland::selection::primary_selection::PrimarySelectionState;
+use smithay::wayland::selection::primary_selection::{PrimarySelectionState, set_primary_focus};
 use smithay::wayland::selection::wlr_data_control::DataControlState as WlrDataControlState;
 use smithay::wayland::session_lock::{LockSurface, SessionLockManagerState};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
+use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
@@ -95,6 +97,10 @@ pub const SCRATCHPAD_PREFIX: &str = "special:";
 /// `wl_registry.bind` are never killed by a race.
 const GLOBAL_REMOVAL_GRACE: Duration = Duration::from_secs(5);
 
+/// Set whenever any Wayland client disconnects so [`NeoDeskComp::reap_dead_selections`] sweeps
+/// orphaned clipboard / primary selection sources immediately (`H185`).
+static CLIENT_DISCONNECTED: AtomicBool = AtomicBool::new(false);
+
 /// Per-client Wayland state attached when a client connects to the compositor socket.
 #[derive(Default)]
 pub struct ClientState {
@@ -104,7 +110,9 @@ pub struct ClientState {
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {
+        CLIENT_DISCONNECTED.store(true, Ordering::Release);
+    }
 }
 
 /// Output and anchor rectangle used to constrain an `xdg_popup` within screen bounds.
@@ -144,6 +152,7 @@ pub struct PendingTileLocation {
 
 /// Metadata tracked alongside each mapped XDG toplevel window.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent window lifecycle & layout flags
 pub struct ManagedWindow {
     /// Numeric monotonic window identifier.
     pub id: u64,
@@ -185,6 +194,14 @@ pub struct ManagedWindow {
     pub pending_tile_loc: Option<PendingTileLocation>,
     /// Assigned tiled cell in global logical coordinates (`None` for floating/auxiliary windows).
     pub tile_rect: Option<Rectangle<i32, Logical>>,
+    /// True when the client declared this toplevel as a modal dialog via `xdg_dialog_v1::set_modal`.
+    pub modal_dialog: bool,
+    /// True when the user explicitly floated this window (e.g. Shift-menu Float/Tile toggle).
+    pub user_floating: bool,
+    /// User-dragged logical origin for a floating dialog/modal (`None` = auto-center over parent).
+    pub floating_pos: Option<Point<i32, Logical>>,
+    /// User-resized logical size for a floating dialog/modal (`None` = natural client size).
+    pub floating_size: Option<Size<i32, Logical>>,
 }
 
 impl ManagedWindow {
@@ -301,18 +318,24 @@ impl ManagedWindow {
         false
     }
 
-    /// True when this window is explicitly declared as a child, transient, modal dialog, splash, or popup
-    /// window (`xdg_toplevel::set_parent`, X11 `WM_TRANSIENT_FOR`, or X11 dialog/utility/splash/popup type).
+    /// True when this window is explicitly declared as a child, transient, modal dialog, file picker,
+    /// splash, or popup window (`xdg_toplevel::set_parent`, `xdg_dialog_v1::set_modal`, X11
+    /// `WM_TRANSIENT_FOR`, X11 dialog/utility/splash/popup types, portal/auth pickers, or user-floated).
     #[must_use]
     pub fn is_floating_child(&self) -> bool {
-        if let Some(toplevel) = self.window.toplevel() {
-            return toplevel.parent().is_some();
+        if self.modal_dialog || self.user_floating {
+            return true;
+        }
+        if let Some(toplevel) = self.window.toplevel()
+            && toplevel.parent().is_some()
+        {
+            return true;
         }
         if let Some(x11) = self.window.x11_surface() {
             if x11.is_transient_for().is_some() {
                 return true;
             }
-            return matches!(
+            if matches!(
                 x11.window_type(),
                 Some(
                     smithay::xwayland::xwm::WmWindowType::Dialog
@@ -324,9 +347,47 @@ impl ManagedWindow {
                         | smithay::xwayland::xwm::WmWindowType::Tooltip
                         | smithay::xwayland::xwm::WmWindowType::Notification
                 )
-            );
+            ) {
+                return true;
+            }
         }
-        false
+        Self::is_floating_dialog_identity(&self.app_id(), &self.title())
+    }
+
+    /// Recognize system file pickers, portal choosers, authentication prompts, and modal utilities
+    /// that spawn in a separate helper process (different PID, often without `set_parent`).
+    #[must_use]
+    pub fn is_floating_dialog_identity(app_id: &str, title: &str) -> bool {
+        let lower_id = app_id.trim().to_ascii_lowercase();
+        if matches!(lower_id.as_str(), "kdialog" | "zenity" | "yad" | "gcr-prompter" | "neodesk-filechooser")
+            || lower_id.starts_with("xdg-desktop-portal")
+            || lower_id.starts_with("org.freedesktop.impl.portal")
+            || lower_id.starts_with("polkit-")
+            || lower_id.starts_with("pinentry")
+            || lower_id.ends_with(".filechooser")
+        {
+            return true;
+        }
+        let lower_title = title.trim().to_ascii_lowercase();
+        matches!(
+            lower_title.as_str(),
+            "open file"
+                | "open files"
+                | "open folder"
+                | "save as"
+                | "save file"
+                | "choose file"
+                | "choose files"
+                | "select file"
+                | "select files"
+                | "select folder"
+                | "select directory"
+                | "pick a file"
+                | "authentication required"
+                | "print"
+                | "page setup"
+        ) || lower_title.starts_with("save as ")
+            || lower_title.starts_with("open file ")
     }
 
     /// True when this window is a popup, tooltip, menu, notification, splash overlay, or thin
@@ -667,6 +728,12 @@ pub struct NeoDeskComp {
     pub cursor_shape_state: CursorShapeManagerState,
     /// `xdg-activation-v1` launch focus activation state.
     pub xdg_activation_state: XdgActivationState,
+    /// `xdg-dialog-v1` modal dialog protocol state (`GTK 4`, `Qt 6`, portal file pickers).
+    pub xdg_dialog_state: XdgDialogState,
+    /// Non-active workspaces currently requesting user attention (flashed in `neodesk-bar`).
+    pub urgent_workspaces: HashSet<String>,
+    /// Whether physical `Shift` is currently held (broadcast to `neodesk-bar` for hover+Shift menu swap).
+    pub shift_held: bool,
     /// `wp-presentation-time` frame pacing feedback state.
     pub presentation_state: PresentationState,
     /// `zwp-linux-dmabuf-v1` zero-copy GPU buffer state.
@@ -857,6 +924,9 @@ impl NeoDeskComp {
             effects: EffectsState::load_or_default(),
             cursor_shape_state: CursorShapeManagerState::new::<Self>(&display_handle),
             xdg_activation_state: XdgActivationState::new::<Self>(&display_handle),
+            xdg_dialog_state: XdgDialogState::new::<Self>(&display_handle),
+            urgent_workspaces: HashSet::new(),
+            shift_held: false,
             presentation_state: PresentationState::new::<Self>(&display_handle, 1),
             dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
@@ -1792,6 +1862,7 @@ impl NeoDeskComp {
         self.focused_output_name = Some(name.to_owned());
         if workspace != self.active_workspace {
             self.active_workspace.clone_from(&workspace);
+            self.clear_workspace_urgent(&workspace);
             self.emit_event(&Event::WorkspaceChanged { workspace });
         }
     }
@@ -1958,17 +2029,27 @@ impl NeoDeskComp {
             close_requested_at: None,
             pending_tile_loc: None,
             tile_rect: None,
+            modal_dialog: false,
+            user_floating: false,
+            floating_pos: None,
+            floating_size: None,
         };
         managed.initial_class = managed.app_id();
+        let target_ws = managed.workspace.clone();
         let handle = self.foreign_toplevel_list_state.new_toplevel::<Self>(managed.title(), managed.app_id());
         // Capture looks windows up by the foreign-toplevel identifier, so the IPC stable id must be that value.
         managed.stable_id = handle.identifier();
         managed.foreign_handle = Some(handle);
         self.windows.push(managed);
         self.space.map_element(window, (0, 0), true);
-        self.relayout_workspace();
+        self.sync_space();
         let wire = self.windows.iter().find(|w| w.address == address).map(|m| self.wire_window_for(m));
-        self.focus_window_by_address(&address);
+        if target_ws == self.active_workspace {
+            self.focus_window_by_address(&address);
+        } else {
+            // Keep the user on their current workspace and pulse the background workspace indicator.
+            self.mark_workspace_urgent(&target_ws);
+        }
         if let Some(w) = wire {
             self.emit_event(&Event::WindowOpened { window: w });
         }
@@ -2055,6 +2136,7 @@ impl NeoDeskComp {
     }
 
     fn remove_window_at(&mut self, idx: usize) {
+        let parent_addr = self.windows.get(idx).and_then(|m| self.parent_address_for_window(&m.window));
         let removed = self.windows.remove(idx);
         self.space.unmap_elem(&removed.window);
         if let Some(ref handle) = removed.foreign_handle {
@@ -2065,8 +2147,56 @@ impl NeoDeskComp {
             self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
         }
         self.relayout_workspace();
-        self.focus_top_on_active_workspace();
+        // When a floating child/modal dialog closes, return keyboard focus directly to its parent window.
+        let focused_parent = parent_addr.as_deref().is_some_and(|addr| {
+            self.windows.iter().any(|m| m.address == addr && m.is_visible() && m.workspace == self.active_workspace)
+                && self.focus_window_by_address(addr)
+        });
+        if !focused_parent {
+            self.focus_top_on_active_workspace();
+        }
         self.needs_redraw = true;
+    }
+
+    /// Update compositor `Shift` held state and broadcast [`Event::ShiftStateChanged`] on transitions.
+    pub fn set_shift_held(&mut self, pressed: bool) {
+        let effective = !self.is_locked() && pressed;
+        if self.shift_held != effective {
+            self.shift_held = effective;
+            self.emit_event(&Event::ShiftStateChanged { pressed: effective });
+        }
+    }
+
+    /// Reap dead Wayland clipboard and primary selections immediately after any client disconnects
+    /// so `ext-data-control` / `zwlr-data-control` watchers (`ClipboardService`) receive
+    /// `Selection(None)` right away and take over persistence without a blank-paste window (`H185`).
+    pub fn reap_dead_selections(&mut self) {
+        if !CLIENT_DISCONNECTED.swap(false, Ordering::AcqRel) || self.is_locked() {
+            return;
+        }
+        let focused_client = self
+            .seat
+            .get_keyboard()
+            .and_then(|kb| kb.current_focus())
+            .and_then(|target| target.wl_surface().map(std::borrow::Cow::into_owned))
+            .and_then(|surface| self.display_handle.get_client(surface.id()).ok());
+        if let Some(client) = focused_client {
+            set_data_device_focus(&self.display_handle, &self.seat, None);
+            set_data_device_focus(&self.display_handle, &self.seat, Some(client.clone()));
+            set_primary_focus(&self.display_handle, &self.seat, None);
+            set_primary_focus(&self.display_handle, &self.seat, Some(client));
+        } else {
+            let probe_client = self.outputs.iter().find_map(|output| {
+                let map = layer_map_for_output(output);
+                map.layers().find_map(|layer| self.display_handle.get_client(layer.wl_surface().id()).ok())
+            });
+            if let Some(probe) = probe_client {
+                set_data_device_focus(&self.display_handle, &self.seat, Some(probe.clone()));
+                set_data_device_focus(&self.display_handle, &self.seat, None);
+                set_primary_focus(&self.display_handle, &self.seat, Some(probe));
+                set_primary_focus(&self.display_handle, &self.seat, None);
+            }
+        }
     }
 
     /// Remove any managed window or lock surface whose underlying Wayland object has been destroyed.
@@ -2137,6 +2267,13 @@ impl NeoDeskComp {
                     Reply::Ok
                 } else {
                     Reply::Error { message: format!("unknown window '{address}'") }
+                }
+            }
+            Request::ToggleFloating { address } => {
+                if self.toggle_floating_window(address.as_deref()) {
+                    Reply::Ok
+                } else {
+                    Reply::Error { message: "no target window to toggle floating".to_owned() }
                 }
             }
             Request::SwapWindow { address } => {
@@ -2713,7 +2850,8 @@ impl NeoDeskComp {
                 let shown_on = self.output_showing(&name);
                 let active = shown_on.is_some();
                 let monitor = shown_on.map_or_default(|o| o.name());
-                WireWorkspace { active, id, monitor, name, windows }
+                let urgent = self.urgent_workspaces.contains(&name);
+                WireWorkspace { active, id, monitor, name, windows, urgent }
             })
             .collect();
         list.sort_by_key(|w| w.id);
@@ -2781,6 +2919,56 @@ impl NeoDeskComp {
     }
 
     /// Focus a window by address, switching workspaces or restoring it if minimised.
+    /// Mark a background workspace as demanding attention (e.g. a link opened in Chrome on another
+    /// workspace, or an urgent/dialog window spawned elsewhere) without yanking focus away.
+    pub fn mark_workspace_urgent(&mut self, workspace: &str) {
+        if workspace.is_empty() || workspace == self.active_workspace || workspace.starts_with(SCRATCHPAD_PREFIX) {
+            return;
+        }
+        if self.urgent_workspaces.insert(workspace.to_owned()) {
+            self.emit_event(&Event::WorkspaceUrgent { workspace: workspace.to_owned(), urgent: true });
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Clear attention urgency on `workspace` once the user switches to or focuses it.
+    pub fn clear_workspace_urgent(&mut self, workspace: &str) {
+        if self.urgent_workspaces.remove(workspace) {
+            self.emit_event(&Event::WorkspaceUrgent { workspace: workspace.to_owned(), urgent: false });
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Toggle explicit floating vs tiled state on `address` (or the active focused window when `None`).
+    pub fn toggle_floating_window(&mut self, address: Option<&str>) -> bool {
+        let target_addr = address.map(str::to_owned).or_else(|| self.active_wire_window().map(|w| w.address));
+        let Some(addr) = target_addr else {
+            return false;
+        };
+        let Some(idx) = self.windows.iter().position(|w| w.address == addr) else {
+            return false;
+        };
+        if self.windows[idx].fullscreen {
+            return false;
+        }
+        let next = !self.windows[idx].user_floating;
+        self.windows[idx].user_floating = next;
+        if !next {
+            self.windows[idx].floating_pos = None;
+            self.windows[idx].floating_size = None;
+        } else if let Some(frame) = self.space.element_geometry(&self.windows[idx].window) {
+            let area = self.workspace_area(&self.windows[idx].workspace);
+            let w = (frame.size.w.min(area.size.w * 3 / 4)).max(360);
+            let h = (frame.size.h.min(area.size.h * 3 / 4)).max(240);
+            self.windows[idx].floating_size = Some((w, h).into());
+            self.windows[idx].floating_pos = None; // center cleanly on toggle-to-float
+        }
+        self.relayout_workspace();
+        self.needs_redraw = true;
+        true
+    }
+
+    /// Focus a managed window by compositor handle (switching workspaces or restoring from minimised as needed).
     pub fn focus_window_by_address(&mut self, address: &str) -> bool {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
@@ -2796,6 +2984,7 @@ impl NeoDeskComp {
                 self.switch_workspace(&target_ws);
             }
         }
+        self.clear_workspace_urgent(&target_ws);
         let rank = self.bump_focus_rank();
         self.windows[idx].focus_rank = rank;
         let window = self.windows[idx].window.clone();
@@ -2968,6 +3157,7 @@ impl NeoDeskComp {
 
         if current_ws == workspace {
             workspace.clone_into(&mut self.active_workspace);
+            self.clear_workspace_urgent(workspace);
             if focus_changed {
                 self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
             }
@@ -2985,6 +3175,7 @@ impl NeoDeskComp {
             self.output_workspaces.insert(target_name, workspace.to_owned());
             self.output_workspaces.insert(other_name, current_ws);
             workspace.clone_into(&mut self.active_workspace);
+            self.clear_workspace_urgent(workspace);
             self.sync_space();
             self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
             self.focus_top_on_active_workspace();
@@ -2997,6 +3188,7 @@ impl NeoDeskComp {
         let new_num = workspace.parse::<i64>().unwrap_or(1);
         workspace.clone_into(&mut self.active_workspace);
         self.output_workspaces.insert(target_name, workspace.to_owned());
+        self.clear_workspace_urgent(workspace);
         self.effects.start_workspace_slide(if new_num >= old_num { 1.0 } else { -1.0 });
         self.sync_space();
         self.emit_event(&Event::WorkspaceChanged { workspace: self.active_workspace.clone() });
@@ -3286,14 +3478,18 @@ impl NeoDeskComp {
                             .is_some_and(|d| d.initial_configure_sent)
                     });
                     let geo_sz = managed.window.geometry().size;
-                    let nat_w = if geo_sz.w > 0 {
+                    let nat_w = if let Some(usz) = managed.floating_size {
+                        usz.w
+                    } else if geo_sz.w > 0 {
                         geo_sz.w
                     } else if min_sz.w > 0 {
                         min_sz.w
                     } else {
                         max_sz.w
                     };
-                    let nat_h = if geo_sz.h > 0 {
+                    let nat_h = if let Some(usz) = managed.floating_size {
+                        usz.h
+                    } else if geo_sz.h > 0 {
                         geo_sz.h
                     } else if min_sz.h > 0 {
                         min_sz.h
@@ -3305,15 +3501,26 @@ impl NeoDeskComp {
                     let needs_clamp =
                         (nat_w > area.size.w && area.size.w > 0) || (nat_h > area.size.h && area.size.h > 0);
                     let place_loc = if clamped_w > 0 && clamped_h > 0 {
-                        let cx = anchor.loc.x + (anchor.size.w - clamped_w) / 2;
-                        let cy = anchor.loc.y + (anchor.size.h - clamped_h) / 2;
+                        let (raw_x, raw_y) = managed.floating_pos.map_or_else(
+                            || {
+                                (
+                                    anchor.loc.x + (anchor.size.w - clamped_w) / 2,
+                                    anchor.loc.y + (anchor.size.h - clamped_h) / 2,
+                                )
+                            },
+                            |p| (p.x, p.y),
+                        );
                         let max_x = (area.loc.x + area.size.w - clamped_w).max(area.loc.x);
                         let max_y = (area.loc.y + area.size.h - clamped_h).max(area.loc.y);
-                        Point::from((cx.clamp(area.loc.x, max_x), cy.clamp(area.loc.y, max_y)))
+                        Point::from((raw_x.clamp(area.loc.x, max_x), raw_y.clamp(area.loc.y, max_y)))
                     } else {
-                        Point::from((anchor.loc.x + anchor.size.w / 4, anchor.loc.y + anchor.size.h / 4))
+                        managed.floating_pos.unwrap_or_else(|| {
+                            Point::from((anchor.loc.x + anchor.size.w / 4, anchor.loc.y + anchor.size.h / 4))
+                        })
                     };
-                    let send_explicit = (needs_clamp || managed.is_fixed_size()) && clamped_w > 0 && clamped_h > 0;
+                    let send_explicit = (needs_clamp || managed.is_fixed_size() || managed.floating_size.is_some())
+                        && clamped_w > 0
+                        && clamped_h > 0;
                     toplevel.with_pending_state(|state| {
                         state.size = send_explicit.then(|| Size::from((clamped_w.max(1), clamped_h.max(1))));
                         state.bounds = Some(area.size);
@@ -3327,15 +3534,17 @@ impl NeoDeskComp {
                     }
                     self.space.map_element(managed.window.clone(), place_loc, false);
                 } else if let Some(x11) = managed.window.x11_surface() {
-                    let cur = x11.geometry().size;
+                    let cur = managed.floating_size.unwrap_or_else(|| x11.geometry().size);
                     let w = if cur.w > 0 { cur.w.min(area.size.w.max(1)) } else { (area.size.w / 2).max(1) };
                     let h = if cur.h > 0 { cur.h.min(area.size.h.max(1)) } else { (area.size.h / 2).max(1) };
-                    let cx = anchor.loc.x + (anchor.size.w - w) / 2;
-                    let cy = anchor.loc.y + (anchor.size.h - h) / 2;
+                    let (raw_x, raw_y) = managed.floating_pos.map_or_else(
+                        || (anchor.loc.x + (anchor.size.w - w) / 2, anchor.loc.y + (anchor.size.h - h) / 2),
+                        |p| (p.x, p.y),
+                    );
                     let max_x = (area.loc.x + area.size.w - w).max(area.loc.x);
                     let max_y = (area.loc.y + area.size.h - h).max(area.loc.y);
                     let target_rect = Rectangle::new(
-                        Point::from((cx.clamp(area.loc.x, max_x), cy.clamp(area.loc.y, max_y))),
+                        Point::from((raw_x.clamp(area.loc.x, max_x), raw_y.clamp(area.loc.y, max_y))),
                         (w, h).into(),
                     );
                     self.space.map_element(managed.window.clone(), target_rect.loc, false);
@@ -3572,51 +3781,108 @@ impl NeoDeskComp {
             self.active_grab = None;
             return;
         };
+        let is_floating = self.window_is_floating_child(managed);
+        let workspace = managed.workspace.clone();
         let window = managed.window.clone();
         match grab.mode {
             GrabMode::Move => {
-                let next_loc = Point::from((grab.initial_loc.x + dx, grab.initial_loc.y + dy));
+                let mut next_loc = Point::from((grab.initial_loc.x + dx, grab.initial_loc.y + dy));
+                if is_floating {
+                    let area = self.workspace_area(&workspace);
+                    let sz = window.geometry().size;
+                    let w = sz.w.max(1);
+                    let h = sz.h.max(1);
+                    let max_x = (area.loc.x + area.size.w - w).max(area.loc.x);
+                    let max_y = (area.loc.y + area.size.h - h).max(area.loc.y);
+                    next_loc = Point::from((next_loc.x.clamp(area.loc.x, max_x), next_loc.y.clamp(area.loc.y, max_y)));
+                    if let Some(m) = self.windows.iter_mut().find(|w| w.address == grab.address) {
+                        m.floating_pos = Some(next_loc);
+                    }
+                }
                 self.space.map_element(window, next_loc, false);
             }
             GrabMode::Resize { top, bottom, left, right } => {
-                let inc_x = dx - grab.applied_delta.0;
-                let inc_y = dy - grab.applied_delta.1;
-                let workspace = managed.workspace.clone();
                 let area = self.workspace_area(&workspace);
-                if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
+                if is_floating {
+                    let mut new_w = grab.initial_size.w;
+                    let mut new_h = grab.initial_size.h;
+                    let mut new_x = grab.initial_loc.x;
+                    let mut new_y = grab.initial_loc.y;
                     if right {
-                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, false, inc_x);
+                        new_w = (grab.initial_size.w + dx).clamp(240, area.size.w.max(240));
                     }
                     if left {
-                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, true, inc_x);
+                        let clamped = (grab.initial_size.w - dx).clamp(240, area.size.w.max(240));
+                        new_x = grab.initial_loc.x + (grab.initial_size.w - clamped);
+                        new_w = clamped;
                     }
                     if bottom {
-                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, false, inc_y);
+                        new_h = (grab.initial_size.h + dy).clamp(160, area.size.h.max(160));
                     }
                     if top {
-                        crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, true, inc_y);
+                        let clamped = (grab.initial_size.h - dy).clamp(160, area.size.h.max(160));
+                        new_y = grab.initial_loc.y + (grab.initial_size.h - clamped);
+                        new_h = clamped;
                     }
+                    if let Some(m) = self.windows.iter_mut().find(|w| w.address == grab.address) {
+                        m.floating_pos = Some(Point::from((new_x, new_y)));
+                        m.floating_size = Some(Size::from((new_w, new_h)));
+                    }
+                    self.relayout_workspace();
+                } else {
+                    let inc_x = dx - grab.applied_delta.0;
+                    let inc_y = dy - grab.applied_delta.1;
+                    if let Some(tree) = self.dwindle.get_mut(&workspace).and_then(Option::as_mut) {
+                        if right {
+                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, false, inc_x);
+                        }
+                        if left {
+                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, true, true, inc_x);
+                        }
+                        if bottom {
+                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, false, inc_y);
+                        }
+                        if top {
+                            crate::layout::resize_edge(tree, area, self.gaps, &grab.address, false, true, inc_y);
+                        }
+                    }
+                    if let Some(active) = self.active_grab.as_mut() {
+                        active.applied_delta = (dx, dy);
+                    }
+                    self.relayout_workspace();
                 }
-                if let Some(active) = self.active_grab.as_mut() {
-                    active.applied_delta = (dx, dy);
-                }
-                self.relayout_workspace();
             }
         }
         self.needs_redraw = true;
     }
 
-    /// Finish any active interactive window grab. A moved window dropped on another monitor joins the workspace
-    /// that monitor shows; on its own monitor it swaps cells with the window it was dropped on, and dropped
-    /// anywhere else it returns to its own cell.
+    /// Finish any active interactive window grab. Floating dialogs preserve their dropped position (and move
+    /// cleanly across monitors); tiled windows dropped on another monitor join that monitor's workspace, or
+    /// swap/split cells on their own monitor.
     pub fn end_window_grab(&mut self) {
         let Some(grab) = self.active_grab.take() else {
             return;
         };
+        let is_floating =
+            self.windows.iter().find(|w| w.address == grab.address).is_some_and(|m| self.window_is_floating_child(m));
         if grab.mode == GrabMode::Move {
             let source = self.windows.iter().find(|w| w.address == grab.address).map(|w| w.workspace.clone());
             let dropped_on =
                 self.output_at(self.pointer_location).and_then(|o| self.output_workspaces.get(&o.name()).cloned());
+            if is_floating {
+                if let (Some(source), Some(target_ws)) = (&source, &dropped_on)
+                    && source != target_ws
+                {
+                    if let Some(m) = self.windows.iter_mut().find(|w| w.address == grab.address) {
+                        m.floating_pos = None;
+                    }
+                    self.move_window_to_workspace(&grab.address, target_ws);
+                    self.focus_window_by_address(&grab.address);
+                    return;
+                }
+                self.relayout_workspace();
+                return;
+            }
             if let (Some(source), Some(target_ws)) = (&source, &dropped_on)
                 && source != target_ws
             {

@@ -53,6 +53,9 @@ impl NightLightManager {
     #[must_use]
     pub fn start(dirs: &XdgDirs) -> Self {
         let path = dirs.config_home.join("neodesk").join(CONFIG_FILE);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         let initial = match NightLightConfig::read_file(&path) {
             Ok(cfg) => cfg,
             Err(err) => {
@@ -133,6 +136,8 @@ impl NightLightManager {
         let (minute, second) = current_local_minute_and_second();
         let target = if !cfg.enabled {
             None
+        } else if !cfg.schedule {
+            effective_kelvin(&cfg, minute)
         } else if let (Ok(start), Ok(end)) = (parse_hhmm(&cfg.start), parse_hhmm(&cfg.end)) {
             effective_kelvin_smooth(minute, start, end, cfg.temperature, TWILIGHT_RAMP_MIN)
         } else {

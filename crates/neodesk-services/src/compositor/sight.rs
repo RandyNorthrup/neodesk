@@ -318,7 +318,7 @@ impl Sight {
                     inner.listeners.notify();
                 }
             }
-            CompEvent::EscapePressed => {}
+            CompEvent::EscapePressed | CompEvent::WorkspaceUrgent { .. } | CompEvent::ShiftStateChanged { .. } => {}
         }));
     }
 

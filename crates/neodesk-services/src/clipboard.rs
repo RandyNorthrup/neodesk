@@ -53,8 +53,8 @@ const OFFER_READ_TIMEOUT: Duration = Duration::from_millis(1500);
 const DB_FILE_MODE: u32 = 0o600;
 /// Directory permissions when creating the data folder.
 const DB_DIR_MODE: u32 = 0o700;
-/// Text MIME preference order.
-const TEXT_MIMES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+/// Text MIME preference order (includes legacy X11 `STRING`/`TEXT` for `XWayland` & Wine interoperability).
+const TEXT_MIMES: &[&str] = &["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
 /// Image MIME preference order.
 const IMAGE_MIMES: &[&str] = &["image/png"];
 /// MIME substrings that mark a clipboard offer as sensitive / from a password manager.
@@ -147,7 +147,7 @@ impl ClipPayload {
 
     fn offered_mimes(&self) -> Vec<&'static str> {
         match self {
-            Self::Text { .. } => vec!["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"],
+            Self::Text { .. } => vec!["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"],
             Self::Image { .. } => vec!["image/png"],
         }
     }
@@ -674,6 +674,7 @@ fn sha256_hex(prefix: &[u8], data: &[u8]) -> String {
 
 enum MonitorCmd {
     SetSelection(ClipPayload),
+    ClearPersisted,
     Shutdown,
 }
 
@@ -774,8 +775,15 @@ impl ClipboardService {
     /// # Errors
     /// Returns an error if SQLite fails.
     pub fn clear(&self, include_pinned: bool) -> Result<usize, String> {
-        let guard = self.store.lock().map_err(|_| "clipboard store lock poisoned".to_owned())?;
-        if include_pinned { guard.clear_all() } else { guard.clear_unpinned() }
+        let removed = {
+            let guard = self.store.lock().map_err(|_| "clipboard store lock poisoned".to_owned())?;
+            if include_pinned { guard.clear_all() } else { guard.clear_unpinned() }
+        }?;
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(MonitorCmd::ClearPersisted);
+        }
+        self.wake();
+        Ok(removed)
     }
 
     fn set_selection(&self, payload: ClipPayload) {
@@ -820,6 +828,11 @@ struct MonitorState {
     wlr_offers: HashMap<ObjectId, (ZwlrDataControlOfferV1, Vec<String>)>,
     active_source: Option<ActiveSource>,
     own_digest: Option<String>,
+    /// Most recent non-sensitive clipboard payload captured from any client, re-offered automatically
+    /// if the originating app closes so copy/paste never goes blank after closing a window.
+    last_captured: Arc<Mutex<Option<ClipPayload>>>,
+    /// Set whenever a password manager / sensitive offer is active so we never persist secrets.
+    last_was_sensitive: bool,
     store: Arc<Mutex<ClipboardStore>>,
     changed_tx: async_mpsc::UnboundedSender<()>,
 }
@@ -869,6 +882,7 @@ impl MonitorState {
 
     fn spawn_reader(&self, kind: ClipKind, mime: String, read_fd: OwnedFd) {
         let store = Arc::clone(&self.store);
+        let last_captured = Arc::clone(&self.last_captured);
         let changed = self.changed_tx.clone();
         let skip_digest = self.own_digest.clone();
         let _ = thread::Builder::new().name("neodesk-clip-read".to_owned()).spawn(move || {
@@ -882,6 +896,11 @@ impl MonitorState {
             match kind {
                 ClipKind::Text => {
                     let Ok(text) = String::from_utf8(bytes) else { return };
+                    if !text.is_empty()
+                        && let Ok(mut slot) = last_captured.lock()
+                    {
+                        *slot = Some(ClipPayload::Text { mime: mime.clone(), text: text.clone() });
+                    }
                     if skip_digest.as_deref() == Some(sha256_hex(b"text:", text.as_bytes()).as_str()) {
                         return;
                     }
@@ -891,6 +910,11 @@ impl MonitorState {
                     }
                 }
                 ClipKind::Image => {
+                    if !bytes.is_empty()
+                        && let Ok(mut slot) = last_captured.lock()
+                    {
+                        *slot = Some(ClipPayload::Image { mime: mime.clone(), bytes: bytes.clone() });
+                    }
                     if skip_digest.as_deref() == Some(sha256_hex(b"image:", &bytes).as_str()) {
                         return;
                     }
@@ -901,6 +925,17 @@ impl MonitorState {
                 }
             }
         });
+    }
+
+    fn persist_after_owner_exit(&mut self, conn: &WlConnection, qh: &QueueHandle<Self>) {
+        if self.active_source.is_some() || self.last_was_sensitive {
+            return;
+        }
+        let payload = self.last_captured.lock().ok().and_then(|slot| slot.clone());
+        if let Some(payload) = payload {
+            self.set_selection(payload, qh);
+            let _ = conn.flush();
+        }
     }
 }
 
@@ -977,6 +1012,8 @@ fn run_wayland_monitor(
         wlr_offers: HashMap::new(),
         active_source: None,
         own_digest: None,
+        last_captured: Arc::new(Mutex::new(None)),
+        last_was_sensitive: false,
         store,
         changed_tx,
     };
@@ -992,7 +1029,19 @@ fn run_wayland_monitor(
     loop {
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                MonitorCmd::SetSelection(payload) => state.set_selection(payload, &qh),
+                MonitorCmd::SetSelection(payload) => {
+                    state.last_was_sensitive = false;
+                    if let Ok(mut slot) = state.last_captured.lock() {
+                        *slot = Some(payload.clone());
+                    }
+                    state.set_selection(payload, &qh);
+                }
+                MonitorCmd::ClearPersisted => {
+                    state.last_was_sensitive = false;
+                    if let Ok(mut slot) = state.last_captured.lock() {
+                        *slot = None;
+                    }
+                }
                 MonitorCmd::Shutdown => return,
             }
         }
@@ -1065,7 +1114,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for MonitorState {
         event: ext_data_control_device_v1::Event,
         (): &(),
         conn: &WlConnection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
         match event {
             ext_data_control_device_v1::Event::DataOffer { id } => {
@@ -1082,15 +1131,25 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for MonitorState {
                     }
                 }
                 if let Some((offer, mimes)) = selected {
-                    if let Some((kind, mime)) = pick_capture_mime(&mimes)
-                        && let Ok((rd, wr)) = pipe2(OFlag::O_CLOEXEC)
-                    {
-                        offer.receive(mime.clone(), wr.as_fd());
-                        drop(wr);
-                        let _ = conn.flush();
-                        state.spawn_reader(kind, mime, rd);
+                    if is_sensitive_offer(&mimes) {
+                        state.last_was_sensitive = true;
+                        if let Ok(mut slot) = state.last_captured.lock() {
+                            *slot = None;
+                        }
+                    } else {
+                        state.last_was_sensitive = false;
+                        if let Some((kind, mime)) = pick_capture_mime(&mimes)
+                            && let Ok((rd, wr)) = pipe2(OFlag::O_CLOEXEC)
+                        {
+                            offer.receive(mime.clone(), wr.as_fd());
+                            drop(wr);
+                            let _ = conn.flush();
+                            state.spawn_reader(kind, mime, rd);
+                        }
                     }
                     offer.destroy();
+                } else {
+                    state.persist_after_owner_exit(conn, qh);
                 }
             }
             ext_data_control_device_v1::Event::Finished => {
@@ -1164,7 +1223,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for MonitorState {
         event: zwlr_data_control_device_v1::Event,
         (): &(),
         conn: &WlConnection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
         match event {
             zwlr_data_control_device_v1::Event::DataOffer { id } => {
@@ -1181,15 +1240,25 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for MonitorState {
                     }
                 }
                 if let Some((offer, mimes)) = selected {
-                    if let Some((kind, mime)) = pick_capture_mime(&mimes)
-                        && let Ok((rd, wr)) = pipe2(OFlag::O_CLOEXEC)
-                    {
-                        offer.receive(mime.clone(), wr.as_fd());
-                        drop(wr);
-                        let _ = conn.flush();
-                        state.spawn_reader(kind, mime, rd);
+                    if is_sensitive_offer(&mimes) {
+                        state.last_was_sensitive = true;
+                        if let Ok(mut slot) = state.last_captured.lock() {
+                            *slot = None;
+                        }
+                    } else {
+                        state.last_was_sensitive = false;
+                        if let Some((kind, mime)) = pick_capture_mime(&mimes)
+                            && let Ok((rd, wr)) = pipe2(OFlag::O_CLOEXEC)
+                        {
+                            offer.receive(mime.clone(), wr.as_fd());
+                            drop(wr);
+                            let _ = conn.flush();
+                            state.spawn_reader(kind, mime, rd);
+                        }
                     }
                     offer.destroy();
+                } else {
+                    state.persist_after_owner_exit(conn, qh);
                 }
             }
             zwlr_data_control_device_v1::Event::Finished => {

@@ -21,6 +21,7 @@ use neodesk_core::compositor::neodesk::Reply;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
 use smithay::backend::renderer::element::{AsRenderElements, Id, Kind, RenderElement};
@@ -56,6 +57,7 @@ smithay::backend::renderer::element::render_elements! {
     Surface = WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor = MemoryRenderBufferRenderElement<GlesRenderer>,
     Blur = BlurElement,
+    Tint = SolidColorRenderElement,
 }
 
 /// Target for an offscreen IPC PNG capture (`CaptureWindow` or `CaptureWorkspace`).
@@ -288,6 +290,22 @@ fn build_capture_output_elements(
         }
     }
     let cursor_count = elements.len();
+
+    // Apply Night Light warm tint on headless / non-CRTC capture outputs when a non-identity LUT is active (`H183`).
+    if let Some(lut) = state.protocols.output_gamma.get(&output.name())
+        && let Some(rgba) = crate::protocols::gamma_fallback_tint_rgba(lut)
+    {
+        let phys_rect = Rectangle::new(Point::from((0, 0)), out_geo.size.to_physical_precise_round(scale));
+        let a = rgba[3];
+        let color = Color32F::new(rgba[0] * a, rgba[1] * a, rgba[2] * a, a);
+        elements.push(CaptureOutputElement::Tint(SolidColorRenderElement::new(
+            Id::new(),
+            phys_rect,
+            0,
+            color,
+            Kind::Unspecified,
+        )));
+    }
 
     {
         let layer_map = layer_map_for_output(&render_output);

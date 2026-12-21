@@ -528,7 +528,7 @@ impl NetworkFlyout {
             }),
         });
         spec.settings_page = Some("network");
-        spec.top_widget = flyout.build_quick_hotspot_widget();
+        spec.bottom_widget = flyout.build_quick_hotspot_widget();
         let menu = Menu::new(NAME, anchor, spec);
         let weak = Rc::downgrade(&flyout.0);
         menu.flyout().on_close(Rc::new(move |action| {
@@ -626,13 +626,14 @@ impl NetworkFlyout {
         }
     }
 
-    /// Compact inline Quick Hotspot widget shown automatically inside the Network flyout whenever an
-    /// AP-capable Wi-Fi adapter is detected.
+    /// Compact inline Hotspot slide-toggle placed below Wi-Fi networks in the Network flyout whenever
+    /// an AP-capable Wi-Fi adapter is detected. Stays collapsed as a single slide-toggle row when off
+    /// and reveals profile/SSID/password/settings controls only when turned on.
     #[allow(clippy::too_many_lines)]
     fn build_quick_hotspot_widget(&self) -> Option<gtk4::Widget> {
         let wifi_on = self.0.client.manager_flag("WirelessEnabled");
         let adapter = self.current_adapter()?;
-        // Only render the inline quick card on genuine AP-capable hardware adapters (never on non-AP chips).
+        // Only render the inline hotspot row on genuine AP-capable hardware adapters (never on non-AP chips).
         let phy_file = Path::new(SYS_NET).join(&adapter.interface).join("phy80211").join("name");
         if !wifi_on || !phy_file.is_file() || !self.supports_ap(&adapter.interface) {
             return None;
@@ -644,15 +645,28 @@ impl NetworkFlyout {
 
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
         card.add_css_class("info-box");
-        card.set_margin_bottom(4);
+        card.set_margin_top(4);
 
-        let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let icon = gtk4::Image::from_icon_name("network-wireless-hotspot-symbolic");
-        let title = gtk4::Label::builder().label("Hotspot").xalign(0.0).build();
+        let title = gtk4::Label::builder().label("Hotspot").xalign(0.0).hexpand(true).build();
         title.add_css_class("setting-label");
+        let status_lbl = gtk4::Label::builder().label(if is_active { "On" } else { "Off" }).xalign(1.0).build();
+        status_lbl.add_css_class("setting-detail");
+
+        let toggle_sw = gtk4::Switch::builder().active(is_active).valign(gtk4::Align::Center).build();
+        toggle_sw.update_property(&[gtk4::accessible::Property::Label("Wi-Fi Hotspot")]);
+
         header.append(&icon);
         header.append(&title);
+        header.append(&status_lbl);
+        header.append(&toggle_sw);
+        card.append(&header);
 
+        let details = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+        details.set_margin_top(2);
+
+        let prof_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         let profile_names: Vec<String> = store.borrow().profiles.iter().map(|p| p.name.clone()).collect();
         let profile_refs: Vec<&str> = profile_names.iter().map(String::as_str).collect();
         let profile_dd = gtk4::DropDown::from_strings(&profile_refs);
@@ -661,7 +675,7 @@ impl NetworkFlyout {
         let initial_idx =
             store.borrow().profiles.iter().position(|p| p.id == store.borrow().active_profile_id).unwrap_or(0);
         profile_dd.set_selected(u32::try_from(initial_idx).unwrap_or(0));
-        header.append(&profile_dd);
+        prof_row.append(&profile_dd);
 
         let gear_btn = gtk4::Button::from_icon_name("emblem-system-symbolic");
         gear_btn.add_css_class("pill");
@@ -671,18 +685,19 @@ impl NetworkFlyout {
             let flyout = self.clone();
             gear_btn.connect_clicked(move |_| flyout.open_hotspot_settings());
         }
-        header.append(&gear_btn);
+        prof_row.append(&gear_btn);
 
-        let toggle_btn = gtk4::Button::with_label(if is_active { "Stop" } else { "Enable" });
-        toggle_btn.add_css_class("pill");
-        toggle_btn.add_css_class(if is_active { "destructive-action" } else { "primary" });
-        header.append(&toggle_btn);
-        card.append(&header);
+        let apply_btn = gtk4::Button::with_label("Apply");
+        apply_btn.add_css_class("pill");
+        apply_btn.add_css_class("primary");
+        apply_btn.set_tooltip_text(Some("Apply updated profile, SSID, or password to the active hotspot"));
+        prof_row.append(&apply_btn);
+        details.append(&prof_row);
 
         let active_prof = store.borrow().active().clone();
         let summary_lbl = gtk4::Label::builder().label(active_prof.summary()).xalign(0.0).wrap(true).build();
         summary_lbl.add_css_class("setting-detail");
-        card.append(&summary_lbl);
+        details.append(&summary_lbl);
 
         let fields = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         let ssid_entry =
@@ -699,7 +714,15 @@ impl NetworkFlyout {
         pw_entry.update_property(&[gtk4::accessible::Property::Label("Hotspot password")]);
         fields.append(&ssid_entry);
         fields.append(&pw_entry);
-        card.append(&fields);
+        details.append(&fields);
+
+        let revealer = gtk4::Revealer::builder()
+            .transition_type(gtk4::RevealerTransitionType::SlideDown)
+            .transition_duration(150)
+            .reveal_child(is_active)
+            .child(&details)
+            .build();
+        card.append(&revealer);
 
         {
             let store_sel = Rc::clone(&store);
@@ -726,27 +749,20 @@ impl NetworkFlyout {
             });
         }
 
-        {
+        let start_hotspot: Rc<dyn Fn(bool)> = {
             let flyout = self.clone();
             let store_act = Rc::clone(&store);
             let path_act = store_path;
             let dd_act = profile_dd;
             let ssid_act = ssid_entry;
             let pw_act = pw_entry;
+            let sw_act = toggle_sw.clone();
+            let rev_act = revealer.clone();
+            let status_act = status_lbl.clone();
+            let apply_act = apply_btn.clone();
             let dev_path = adapter.path;
-            let iface = adapter.interface;
-            toggle_btn.connect_clicked(move |btn| {
-                if flyout.0.client.active_hotspot().is_some() {
-                    btn.set_sensitive(false);
-                    let flyout = flyout.clone();
-                    let iface = iface.clone();
-                    dbus::spawn(async move {
-                        let _ = flyout.0.client.stop_hotspot().await;
-                        Self::apply_hotspot_limits(&iface, 0, 0);
-                        flyout.say("Wi-Fi Hotspot stopped", "", false);
-                    });
-                    return;
-                }
+            let iface = adapter.interface.clone();
+            Rc::new(move |open_qr_card: bool| {
                 let idx = usize::try_from(dd_act.selected()).unwrap_or(0);
                 let mut profile = {
                     let st = store_act.borrow();
@@ -777,12 +793,16 @@ impl NetworkFlyout {
                     let _ = st.save(&path_act);
                 }
                 let zone = Self::hotspot_zone_for(&profile.access_level);
-                btn.set_sensitive(false);
-                btn.set_label("Starting…");
+                sw_act.set_sensitive(false);
+                apply_act.set_sensitive(false);
+                status_act.set_label("Starting…");
                 let flyout = flyout.clone();
                 let dev_path = dev_path.clone();
                 let iface = iface.clone();
-                let btn = btn.clone();
+                let sw_done = sw_act.clone();
+                let rev_done = rev_act.clone();
+                let status_done = status_act.clone();
+                let apply_done = apply_act.clone();
                 dbus::spawn(async move {
                     match flyout
                         .0
@@ -792,20 +812,66 @@ impl NetworkFlyout {
                     {
                         Ok(_) => {
                             Self::apply_hotspot_limits(&iface, profile.download_mbps, profile.upload_mbps);
+                            sw_done.set_sensitive(true);
+                            apply_done.set_sensitive(true);
+                            status_done.set_label("On");
                             flyout.say(
                                 &format!("{} Hotspot started", profile.name),
                                 &format!("{} · {}", profile.ssid, profile.summary()),
                                 false,
                             );
-                            flyout.open_hotspot_active_card(&profile.ssid, &effective_pw);
+                            if open_qr_card {
+                                flyout.open_hotspot_active_card(&profile.ssid, &effective_pw);
+                            }
                         }
                         Err(err) => {
-                            btn.set_sensitive(true);
-                            btn.set_label("Enable");
+                            sw_done.set_sensitive(true);
+                            apply_done.set_sensitive(true);
+                            sw_done.set_active(false);
+                            rev_done.set_reveal_child(false);
+                            status_done.set_label("Off");
                             flyout.say("Could not start hotspot", &err.message, true);
                         }
                     }
                 });
+            })
+        };
+
+        {
+            let start = Rc::clone(&start_hotspot);
+            apply_btn.connect_clicked(move |_| start(true));
+        }
+
+        {
+            let flyout = self.clone();
+            let rev_sw = revealer;
+            let status_sw = status_lbl;
+            let start = start_hotspot;
+            let iface = adapter.interface;
+            toggle_sw.connect_state_set(move |sw, active| {
+                rev_sw.set_reveal_child(active);
+                if active {
+                    if flyout.0.client.active_hotspot().is_none() {
+                        start(false);
+                    } else {
+                        status_sw.set_label("On");
+                    }
+                } else {
+                    status_sw.set_label("Off");
+                    if flyout.0.client.active_hotspot().is_some() {
+                        sw.set_sensitive(false);
+                        let flyout = flyout.clone();
+                        let iface = iface.clone();
+                        let sw_done = sw.clone();
+                        dbus::spawn(async move {
+                            let _ = flyout.0.client.stop_hotspot().await;
+                            Self::apply_hotspot_limits(&iface, 0, 0);
+                            sw_done.set_sensitive(true);
+                            flyout.say("Wi-Fi Hotspot stopped", "", false);
+                        });
+                    }
+                }
+                glib::Propagation::Proceed
             });
         }
 

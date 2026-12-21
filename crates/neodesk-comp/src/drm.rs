@@ -38,6 +38,7 @@ use smithay::backend::renderer::Bind;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
+use smithay::backend::renderer::element::solid::{SolidColorBuffer, SolidColorRenderElement};
 use smithay::backend::renderer::element::surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree};
 use smithay::backend::renderer::multigpu::GpuManager;
 use smithay::backend::renderer::{Color32F, ImportDma, Offscreen};
@@ -97,6 +98,7 @@ smithay::backend::renderer::element::render_elements! {
     Rounded = RoundedSurface<'a>,
     Decoration = Decoration,
     Blur = crate::blur::BlurElement,
+    Solid = SolidColorRenderElement,
 }
 
 /// Choose an integer output scale from physical mode dimensions and EDID panel size in millimeters.
@@ -837,6 +839,8 @@ fn light_connector(
                         pending_redraw: true,
                         failed_frames: 0,
                         vrr_desired: None,
+                        gamma_generation: u64::MAX,
+                        hw_gamma_supported: true,
                     },
                 );
                 state.needs_redraw = true;
@@ -1122,6 +1126,44 @@ struct ActiveCrtc {
     failed_frames: u32,
     /// Last VRR state requested on this CRTC (prevents redundant KMS `use_vrr` calls and error spam).
     vrr_desired: Option<bool>,
+    /// Last `ProtocolState::gamma_generation` synced to this CRTC (`u64::MAX` forces initial sync).
+    gamma_generation: u64,
+    /// Whether this CRTC accepted hardware 16-bit gamma LUT programming via `drm.set_gamma`.
+    hw_gamma_supported: bool,
+}
+
+/// Apply the active Night Light gamma LUT (or reset to linear identity when cleared) on one DRM CRTC.
+///
+/// Updates `active.hw_gamma_supported`: real hardware GPUs (Intel, AMD, NVIDIA) apply lossless 16-bit
+/// CRTC LUTs with zero frame overhead; display-only drivers lacking CRTC gamma (e.g. `DisplayLink` `evdi`)
+/// automatically fall back to a soft warm overlay element in [`build_output_elements`].
+fn sync_crtc_gamma(device: &DrmDevice, crtc_handle: crtc::Handle, active: &mut ActiveCrtc, state: &NeoDeskComp) {
+    let target_gen = state.protocols.gamma_generation;
+    if active.gamma_generation == target_gen {
+        return;
+    }
+    active.gamma_generation = target_gen;
+    let gamma_len = device.get_crtc(crtc_handle).map_or(0, |info| usize::try_from(info.gamma_length()).unwrap_or(0));
+    if gamma_len < 2 {
+        active.hw_gamma_supported = false;
+        return;
+    }
+    let (r, g, b) = match state.protocols.output_gamma.get(&active.connector_name) {
+        Some(lut) => crate::protocols::resample_gamma_lut(lut, gamma_len),
+        None => crate::protocols::identity_gamma_lut(gamma_len),
+    };
+    match device.set_gamma(crtc_handle, &r, &g, &b) {
+        Ok(()) => active.hw_gamma_supported = true,
+        Err(err) => {
+            if active.hw_gamma_supported {
+                log_drm(&format!(
+                    "hardware gamma LUT unavailable on {} (len={gamma_len}): {err}; using warm tint fallback",
+                    active.connector_name
+                ));
+            }
+            active.hw_gamma_supported = false;
+        }
+    }
 }
 
 /// Maximum time to wait for a kernel page-flip `VBlank` event before recovering a stalled USB/DisplayLink/MST CRTC.
@@ -1693,14 +1735,40 @@ impl DrmRuntime {
                 if active.waiting_vblank || state.protocols.is_output_powered_off(&active.output.name()) {
                     continue;
                 }
+                let prev_hw_gamma = active.hw_gamma_supported;
+                sync_crtc_gamma(gpu.output_manager.device(), *crtc_handle, active, state);
+                if prev_hw_gamma != active.hw_gamma_supported {
+                    active.pending_redraw = true;
+                }
                 let has_screencopy =
                     state.protocols.pending_screencopies.iter().any(|p| p.output_name == active.connector_name);
                 if !active.pending_redraw && !has_screencopy {
                     continue;
                 }
                 active.pending_redraw = false;
-                let (elements, cursor_count) =
+                let (mut elements, mut cursor_count) =
                     build_output_elements(state, &active.output, gpu.shaders.as_ref(), &mut self.caches, &mut renderer);
+                // DisplayLink / virtual CRTCs without hardware gamma LUTs receive a warm software tint overlay.
+                if !active.hw_gamma_supported
+                    && !state.is_locked()
+                    && let Some(lut) = state.protocols.output_gamma.get(&active.connector_name)
+                    && let Some(rgba) = crate::protocols::gamma_fallback_tint_rgba(lut)
+                    && let Some(mode) = active.output.current_mode()
+                {
+                    let buf = SolidColorBuffer::new(
+                        mode.size.to_f64().to_logical(active.output.current_scale().fractional_scale()).to_i32_round(),
+                        Color32F::from(premultiplied(rgba)),
+                    );
+                    let tint = SolidColorRenderElement::from_buffer(
+                        &buf,
+                        smithay::utils::Point::from((0, 0)),
+                        active.output.current_scale().fractional_scale(),
+                        1.0,
+                        Kind::Unspecified,
+                    );
+                    elements.insert(0, DrmElement::Solid(tint));
+                    cursor_count += 1;
+                }
 
                 let clear =
                     Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
@@ -1881,6 +1949,7 @@ impl DrmRuntime {
             gpu.failed_connectors.clear();
             for active in gpu.crtcs.values_mut() {
                 active.waiting_vblank = false;
+                active.gamma_generation = u64::MAX;
                 active.vblank_submitted_at = None;
                 active.vblank_timeouts = 0;
                 if let Some(mut fb) = active.pending_presentation.take() {
@@ -2065,6 +2134,7 @@ fn register_drm_sources(
         .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), move |_, _, comp| {
             let mut disp = disp_cb.borrow_mut();
             let _ = disp.dispatch_clients(comp);
+            comp.reap_dead_selections();
             let _ = disp.flush_clients();
             Ok(PostAction::Continue)
         })

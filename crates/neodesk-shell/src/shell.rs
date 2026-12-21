@@ -27,10 +27,12 @@ use serde_json::{Map, Value, json};
 use crate::all_apps::sheet::{self, AllApps};
 use crate::apps::Apps;
 use crate::clipboard::ClipboardOverlay;
+use crate::cluster::ClusterSurface;
 use crate::colour_picker::ColourPicker;
 use crate::config_watch::Follow;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
+use crate::drive_share::DriveShareSurface;
 use crate::drives::DriveManager;
 use crate::emoji::EmojiPicker;
 use crate::help_overlay::HelpOverlay;
@@ -231,6 +233,10 @@ struct Surfaces {
     help_overlay: OnceCell<HelpOverlay>,
     /// Native On-Screen Keyboard (`zwp_virtual_keyboard_v1`, created lazily on first request).
     keyboard: OnceCell<OnScreenKeyboard>,
+    /// Native Thunderbolt / USB-C Target Drive Share surface (`neodesk drive-share`, `H178`).
+    drive_share: OnceCell<DriveShareSurface>,
+    /// Native Thunderbolt Daisy-Chain Supercomputer Cluster surface (`neodesk cluster`, `H188`).
+    cluster: OnceCell<ClusterSurface>,
     /// Visual frosted-glass Window Snap Zones overlay (`Super+Alt+S`, `neodesk snap`).
     snap: SnapZones,
     /// Shared active monitor tracker for lazily constructed surfaces.
@@ -420,6 +426,8 @@ impl Shell {
             emoji: OnceCell::new(),
             help_overlay: OnceCell::new(),
             keyboard: OnceCell::new(),
+            drive_share: OnceCell::new(),
+            cluster: OnceCell::new(),
             snap,
             outputs,
             dirs: dirs.clone(),
@@ -791,6 +799,14 @@ impl Surfaces {
         })
     }
 
+    fn drive_share(&self) -> &DriveShareSurface {
+        self.drive_share.get_or_init(|| DriveShareSurface::new(&self.dirs, &self.display))
+    }
+
+    fn cluster(&self) -> &ClusterSurface {
+        self.cluster.get_or_init(|| ClusterSurface::new(&self.dirs, &self.display))
+    }
+
     /// `stats`: the key-to-screen figures, and whether the orb can be seen and how many frames it has drawn.
     fn stats(&self) -> Value {
         let orb = self.dock.orb();
@@ -860,6 +876,8 @@ impl Surfaces {
         handlers.extend(self.screenshot_handler());
         handlers.extend(self.media_handler());
         handlers.insert(self.drives_handler().0, self.drives_handler().1);
+        handlers.insert(self.drive_share_handler().0, self.drive_share_handler().1);
+        handlers.insert(self.cluster_handler().0, self.cluster_handler().1);
         handlers.extend(self.clipboard_handler());
         handlers.insert(self.colour_picker_handler().0, self.colour_picker_handler().1);
         handlers.extend(self.notifications_handler());
@@ -927,6 +945,26 @@ impl Surfaces {
         let surfaces = Rc::clone(self);
         let handler: Handler = Box::new(move |args| surfaces.drives.handle_request(args));
         ("drives".to_owned(), handler)
+    }
+
+    fn drive_share_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "drive-share",
+            move |args| surfaces.drive_share().handle_request(&text_arg(args, "action")),
+            |s| s.drive_share().window().clone(),
+        );
+        ("drive-share".to_owned(), handler)
+    }
+
+    fn cluster_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "cluster",
+            move |args| surfaces.cluster().handle_request(&text_arg(args, "action")),
+            |s| s.cluster().window().clone(),
+        );
+        ("cluster".to_owned(), handler)
     }
 
     fn task_manager_handler(self: &Rc<Self>) -> (String, Handler) {

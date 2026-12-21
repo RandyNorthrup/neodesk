@@ -35,6 +35,8 @@ pub struct Workspace {
     pub name: String,
     /// Its monitor's connector.
     pub monitor: String,
+    /// Whether an application on this workspace wants the user's attention.
+    pub urgent: bool,
 }
 
 /// Every numbered workspace and which one each monitor shows.
@@ -135,7 +137,7 @@ pub fn parse_workspaces(listed: &str, monitors: &str) -> Result<Workspaces, Hypr
         let id = py_int(id).ok_or_else(|| missing("workspace number"))?;
         let name = workspace.get("name").map(py_str).ok_or_else(|| missing("workspace name"))?;
         let monitor = workspace.get("monitor").map(py_str).ok_or_else(|| missing("workspace monitor"))?;
-        all.push(Workspace { id, name, monitor });
+        all.push(Workspace { id, name, monitor, urgent: false });
     }
     let mut active = HashMap::new();
     for monitor in monitors.as_array().map_or_default(Vec::as_slice) {

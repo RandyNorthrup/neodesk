@@ -7,7 +7,9 @@
 //! Exit codes: `0` = success, `1` = action failed, `2` = invalid request refused (nothing done).
 
 mod android_ops;
+mod cluster_ops;
 mod disk_ops;
+mod drive_share_ops;
 mod keyring_ops;
 mod maint_ops;
 mod migrate_ops;
@@ -156,6 +158,7 @@ struct Environment<'a> {
     btrfs_bin: PathBuf,
     resolved_dropin_dir: PathBuf,
     nm_conf_dir: PathBuf,
+    drive_share_root: PathBuf,
     use_mock_stdin_exec: bool,
     run: &'a mut Runner<'a>,
 }
@@ -201,6 +204,7 @@ impl<'a> Environment<'a> {
             btrfs_bin: PathBuf::from("/usr/bin/btrfs"),
             resolved_dropin_dir: PathBuf::from("/etc/systemd/resolved.conf.d"),
             nm_conf_dir: PathBuf::from("/etc/NetworkManager/conf.d"),
+            drive_share_root: PathBuf::from(neodesk_core::drive_share::RUNTIME_DIR),
             use_mock_stdin_exec: false,
             run,
         }
@@ -1151,6 +1155,32 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             security_ops::sshd_toggle(mode, env)?;
             Ok(EXIT_OK)
         }
+        ["drive-share-start"] => {
+            let status = drive_share_ops::drive_share_start(env)?;
+            if let Ok(json) = status.to_json() {
+                let _ = writeln!(std::io::stdout(), "{json}");
+            }
+            Ok(EXIT_OK)
+        }
+        ["drive-share-stop"] => {
+            drive_share_ops::drive_share_stop(env)?;
+            Ok(EXIT_OK)
+        }
+        ["drive-share-status"] => {
+            let status = drive_share_ops::drive_share_status(env);
+            if let Ok(json) = status.to_json() {
+                let _ = writeln!(std::io::stdout(), "{json}");
+            }
+            Ok(EXIT_OK)
+        }
+        ["cluster-fabric-up", cidr] => {
+            cluster_ops::cluster_fabric_up(cidr, env)?;
+            Ok(EXIT_OK)
+        }
+        ["cluster-fabric-down"] => {
+            cluster_ops::cluster_fabric_down(env);
+            Ok(EXIT_OK)
+        }
         _ => Err(HelperError::Refused(format!("unknown request {words:?}"))),
     }
 }
@@ -1245,7 +1275,7 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    fn test_env<'a>(root: &Path, run: &'a mut Runner<'a>) -> Environment<'a> {
+    pub(crate) fn test_env<'a>(root: &Path, run: &'a mut Runner<'a>) -> Environment<'a> {
         let themes = root.join("themes");
         fs::create_dir_all(themes.join("arch-black")).expect("themes");
         let conf = root.join("sddm.conf.d");
@@ -1286,6 +1316,7 @@ mod tests {
             btrfs_bin: PathBuf::from("/usr/bin/btrfs"),
             resolved_dropin_dir: root.join("etc/systemd/resolved.conf.d"),
             nm_conf_dir: root.join("etc/NetworkManager/conf.d"),
+            drive_share_root: root.join("run-drive-share"),
             use_mock_stdin_exec: true,
             run,
         }

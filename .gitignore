@@ -21,3 +21,4 @@ coverage-data/
 *.profraw
 
 .wrangler/
+ideas.md

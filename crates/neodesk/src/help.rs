@@ -31,6 +31,8 @@ commands:
   notifications   inspect or control native desktop notifications
   media           list or safely eject removable media drives
   drives          list OS drive letters, resolve D:\\ paths, sync automount, or test AutoPlay
+  drive-share     open Target Drive Share (Thunderbolt / USB-C R/W drive sharing mode)
+  cluster         open Thunderbolt Supercomputer Cluster (pool multi-device CPU/RAM/GPU)
   snap            open Window Snap Zones or snap active window to a zone
   explorer        open File Explorer windows
   view            open Image & PDF Preview Viewer (--markup opens inline editor)
@@ -106,6 +108,12 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "drives" => {
             "usage: neodesk drives [-h] [list | path <X:\\...> | sync | autoplay [LETTER]]\n\nList mounted OS drive letters, resolve Windows-style drive paths, sync automounting, or trigger removable-media AutoPlay."
         }
+        "drive-share" => {
+            "usage: neodesk drive-share [-h] [toggle|open|close|stop|status]\n\nOpen Thunderbolt & USB-C Target Drive Share mode to expose selected drives with Read/Write access strictly while enabled (Windows, macOS, iOS, iPadOS, Linux)."
+        }
+        "cluster" => {
+            "usage: neodesk cluster [-h] [toggle|open|close|status|worker|encode <IN> <OUT> [--codec ... --peers ...]|llm <MODEL.gguf>]\n\nUnify chained Thunderbolt / USB4 devices into a pooled compute cluster for local LLMs, distributed video/audio encoding, and GPU offload."
+        }
         "media" => {
             "usage: neodesk media [-h] [list|eject TARGET]\n\nList mounted removable drives or safely unmount and power off TARGET."
         }
@@ -126,7 +134,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "edit" => "usage: neodesk edit [-h] [FILE...]\n\nOpen native frosted-glass tabbed Text & Codepad Editor.",
         "terminal" => "usage: neodesk terminal [-h] [-e CMD...]\n\nOpen native frosted-glass Wayland Terminal.",
         "comp" => {
-            "usage: neodesk comp [-h] [--headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay)."
+            "usage: neodesk comp [-h] [float [ADDR] | --headless | --nested] [--width W] [--height H] [--scale S] [--socket NAME] [--exec CMD...]\n\nRun NeoDesk's native pure-Rust Wayland compositor (Smithay), or toggle floating mode on a window."
         }
         "compat" => {
             "usage: neodesk compat [-h] [APP_OR_ROM] | [--configure FILE | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --launch APP_ID | --uninstall APP_ID]\n\nRun or install Windows apps and native console ROMs with slide-down controls, automatic optimization profiles, and your unified game library."
@@ -139,7 +147,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "warm" => "usage: neodesk warm [-h]\n\nRun the resident desktop process (started by neodesk-warm.service).",
         "bar" => {
-            "usage: neodesk bar [-h] [menubar {toggle,show,hide,state}]\n\nRun the native top bar, or toggle/inspect the 30 px slide-out App Menu Bar Tray."
+            "usage: neodesk bar [-h] [menubar {toggle,show,hide,state,shift-on,shift-off,shift-state,edit-shift}]\n\nRun the native top bar, or toggle/inspect/customize the stateful 30 px slide-out App Menu Bar Tray."
         }
         "ping" => "usage: neodesk ping [-h]\n\nCheck that the resident desktop host is running and answering.",
         "stats" => "usage: neodesk stats [-h]\n\nPrint key-to-screen latency measurements from the resident host.",

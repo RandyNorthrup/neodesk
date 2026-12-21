@@ -338,6 +338,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
         .insert_source(Generic::new(display_fd, Interest::READ, Mode::Level), move |_, _, state| {
             let mut disp = disp_cb.borrow_mut();
             let _ = disp.dispatch_clients(state);
+            state.reap_dead_selections();
             let _ = disp.flush_clients();
             Ok(PostAction::Continue)
         })
@@ -528,6 +529,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         }
 
         let _ = display.dispatch_clients(&mut state);
+        state.reap_dead_selections();
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
@@ -857,6 +859,10 @@ fn handle_keyboard_input<B: InputBackend>(
             return FilterResult::Intercept(());
         }
         let is_super_key = name.eq_ignore_ascii_case("Super_L") || name.eq_ignore_ascii_case("Super_R");
+        let is_shift_key = name.eq_ignore_ascii_case("Shift_L") || name.eq_ignore_ascii_case("Shift_R");
+        if is_shift_key {
+            comp.set_shift_held(key_state == KeyState::Pressed);
+        }
         if key_state == KeyState::Pressed {
             if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
                 comp.emit_event(&neodesk_core::compositor::neodesk::Event::EscapePressed);

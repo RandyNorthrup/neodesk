@@ -180,6 +180,9 @@ pub struct WireWorkspace {
     pub windows: usize,
     /// Whether this workspace is currently active.
     pub active: bool,
+    /// Whether an app on this workspace requested attention (e.g. opened link / background dialog).
+    #[serde(default)]
+    pub urgent: bool,
 }
 
 impl From<WireWindow> for Window {
@@ -253,6 +256,12 @@ pub enum Request {
     FocusWindow {
         /// Window handle (`Window::address`).
         address: String,
+    },
+    /// Toggle floating vs tiled mode on `address` (or the currently active window when `None`).
+    ToggleFloating {
+        /// Optional window handle (`Window::address`).
+        #[serde(default)]
+        address: Option<String>,
     },
     /// Swap the currently active window directly with `address` (exchanging cells or workspaces/slots).
     SwapWindow {
@@ -461,6 +470,13 @@ pub enum Event {
         /// Active workspace name.
         workspace: String,
     },
+    /// A workspace's attention/urgency state changed (e.g. background link opened in Chrome).
+    WorkspaceUrgent {
+        /// Workspace name (`"1"`..`"9"`).
+        workspace: String,
+        /// Whether this workspace currently demands attention.
+        urgent: bool,
+    },
     /// Session lock state transitioned.
     LockChanged {
         /// True when locked.
@@ -473,6 +489,11 @@ pub enum Event {
     },
     /// Physical Escape key was pressed (used by clipboard typing to abort immediately without stealing focus).
     EscapePressed,
+    /// Physical Shift modifier transitioned (used by the Top Bar slide-out menu hover+Shift alternate mode).
+    ShiftStateChanged {
+        /// True when Shift is currently pressed.
+        pressed: bool,
+    },
 }
 
 /// Client talking to a running `neodesk-comp` instance over its Unix socket.
@@ -568,6 +589,14 @@ impl NeoDeskComp {
         height: i32,
     ) -> Result<(), CompositorError> {
         self.expect_ok(&Request::SnapWindow { address: address.to_owned(), floating, x, y, width, height })
+    }
+
+    /// Toggle floating vs tiled mode on `address` (or the focused window when `None`).
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if no target window exists or `neodesk-comp` refuses.
+    pub fn toggle_floating(&self, address: Option<&str>) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::ToggleFloating { address: address.map(str::to_owned) })
     }
 
     /// Ask `neodesk-comp` to live-reload config, input/touchpad preferences, effects, and shortcuts.
@@ -885,8 +914,14 @@ mod tests {
             floating: false,
             fullscreen: false,
         };
-        let sample_ws =
-            WireWorkspace { id: 1, name: "1".into(), monitor: "HEADLESS-1".into(), windows: 1, active: true };
+        let sample_ws = WireWorkspace {
+            id: 1,
+            name: "1".into(),
+            monitor: "HEADLESS-1".into(),
+            windows: 1,
+            active: true,
+            urgent: false,
+        };
 
         let srv_mon = sample_wmon.clone();
         let srv_win = sample_wwin.clone();
