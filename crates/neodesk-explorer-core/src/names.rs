@@ -154,6 +154,11 @@ mod tests {
         assert_eq!(file_name_without_extension(".bashrc"), "");
         assert_eq!(extension("trailing."), "");
         assert_eq!(file_name_without_extension("archive.tar.gz"), "archive.tar");
+        assert_eq!(extension("backup.tar.zst"), ".zst");
+        assert_eq!(extension("release.v1.2/notes"), "");
+        assert_eq!(file_name_without_extension("release.v1.2/logs.tar.xz"), "logs.tar");
+        assert_eq!(extension("Résumé 履歴書.pdf"), ".pdf");
+        assert_eq!(file_name_without_extension("Résumé 履歴書.pdf"), "Résumé 履歴書");
     }
 
     #[test]
@@ -161,5 +166,14 @@ mod tests {
         let mut taken: HashSet<String> = ["a.txt", "a (1).txt"].map(String::from).into();
         assert_eq!(unique_copy_name("a.txt", |n| taken.insert(n.to_owned())), (Some("a (2).txt".to_owned()), 3));
         assert_eq!(unique_copy_name("b", |_| false), (None, 1023));
+    }
+
+    #[test]
+    fn a_copy_keeps_only_the_last_extension() {
+        let mut taken: HashSet<String> = ["backup.tar.zst", "Ünïcödé 文件.tar.xz"].map(String::from).into();
+        let mut create = |n: &str| taken.insert(n.to_owned());
+        assert_eq!(unique_copy_name("backup.tar.zst", &mut create).0.as_deref(), Some("backup.tar (1).zst"));
+        assert_eq!(unique_copy_name("Ünïcödé 文件.tar.xz", &mut create).0.as_deref(), Some("Ünïcödé 文件.tar (1).xz"));
+        assert_eq!(unique_copy_name("release.v1.2/notes", &mut create).0.as_deref(), Some("notes"));
     }
 }

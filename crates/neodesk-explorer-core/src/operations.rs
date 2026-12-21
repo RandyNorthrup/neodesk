@@ -1846,6 +1846,16 @@ mod tests {
         assert_eq!(windows_unique_name("a.txt", false, |n| !files.contains(&n)).as_deref(), Some("a (2).txt"));
         assert_eq!(windows_unique_name("x.y", true, |n| n != "x.y").as_deref(), Some("x.y (2)"));
         assert_eq!(windows_unique_name("z", false, |_| false), None);
+        assert_eq!(windows_unique_name("v1.2.3", true, |n| n != "v1.2.3").as_deref(), Some("v1.2.3 (2)"));
+        let archives = ["logs.tar.zst", "logs.tar (2).zst"];
+        assert_eq!(
+            windows_unique_name("logs.tar.zst", false, |n| !archives.contains(&n)).as_deref(),
+            Some("logs.tar (3).zst")
+        );
+        assert_eq!(
+            windows_unique_name("naïve 日本.md", false, |n| n != "naïve 日本.md").as_deref(),
+            Some("naïve 日本 (2).md")
+        );
     }
 
     #[test]
