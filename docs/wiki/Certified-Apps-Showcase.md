@@ -352,4 +352,44 @@ Installed directly via NeoDesk OS's native **`winget`** and **`choco` (PowerShel
       <sub><strong>BleachBit 6.0.6 (GTK3)</strong> — Crisp dark-themed Windows utility installed cleanly via <code>winget</code></sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/reason-13-daw.png" alt="Reason 13 DAW with Live ASIO WineASIO Driver on NeoDesk OS" width="100%"><br>
+      <sub><strong>Reason 13 DAW</strong> — Full Rack, Mixer &amp; Sequencer with live <code>ASIO WineASIO Driver</code> over PipeWire-JACK</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/q-sys-designer-910.png" alt="QSC Q-SYS Designer 9.10.0 WPF Schematic Studio Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>QSC Q-SYS Designer 9.10.0</strong> — Full-screen <code>.NET 4.8</code> WPF audio/DSP schematic studio on native Wayland</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/quicken-2016.png" alt="Quicken 2016 Home and Business Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Quicken 2016 Home &amp; Business</strong> — Full <code>.NET 4.8</code> ledger app &amp; native <code>.QDF</code> file dialog on Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/obs-studio-windows.png" alt="OBS Studio 31.0.1 Windows Edition Running at 30 FPS via Vulkan DXVK on NeoDesk OS" width="100%"><br>
+      <sub><strong>OBS Studio 31.0.1 (Windows)</strong> — Full studio canvas &amp; audio mixer at <code>30.00 / 30.00 FPS</code> (<code>CPU: 2.4%</code>) on Iris Xe Vulkan</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/3utools-v3.png" alt="3uTools V3.20 Qt5 WebEngine iOS Manager Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>3uTools V3.20 (x64)</strong> — Crisp Qt5 + WebEngine iOS device manager paired with NeoDesk's Apple USB bridge</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/cpu-z-211.png" alt="CPUID CPU-Z 2.11.2 Reading Bare-Metal Tiger Lake CPU Telemetry on NeoDesk OS" width="100%"><br>
+      <sub><strong>CPUID CPU-Z 2.11.2 (x64)</strong> — Real bare-metal Tiger Lake-U CPU, AVX-512, and L1/L2/L3 cache telemetry</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/drug-wars-underworld.png" alt="Drug Wars Underworld 1.31 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Drug Wars: Underworld 1.31</strong> — Classic Win32 strategy game running natively on NeoDesk Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/novalct-570.png" alt="NovaStar NovaLCT V5.7.0 LED Wall Controller Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>NovaStar NovaLCT V5.7.0</strong> — Full <code>.NET 4.8</code> LED wall controller &amp; live <code>MarsServerProvider</code> on <code>wine-neodesk 11.10.256-13</code></sub>
+    </td>
+  </tr>
 </table>
