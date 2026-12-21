@@ -1147,8 +1147,8 @@ fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(
     let stamp = pfx.join(".vcrun2022-installed");
     // Re-check native Microsoft msvcp140.dll in both system32 and syswow64 so Wine version
     // upgrades (`wineboot -u`) can never silently leave Wine builtin stubs behind.
-    let need_x64 = is_wine_builtin_dll(&sys32.join("msvcp140.dll"));
-    let need_x86 = is_wine_builtin_dll(&syswow64.join("msvcp140.dll"));
+    let need_x64 = is_wine_builtin_dll(&sys32.join("msvcp140.dll")) || !sys32.join("mfc140u.dll").is_file();
+    let need_x86 = is_wine_builtin_dll(&syswow64.join("msvcp140.dll")) || !syswow64.join("mfc140u.dll").is_file();
     if stamp.exists() && !need_x64 && !need_x86 {
         return;
     }

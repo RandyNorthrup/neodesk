@@ -665,8 +665,8 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
     AppRecipe {
         id: "vectric-aspire",
         display_name: "Vectric Aspire / VCarve",
-        tier: SupportTier::Supported,
-        match_tokens: &["aspirev", "aspire.exe", "vcarve", "vectric"],
+        tier: SupportTier::Verified,
+        match_tokens: &["aspirev", "aspiretrial", "aspire.exe", "vcarve", "vectric"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
         windows_version: "win10",
@@ -674,7 +674,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         dll_overrides: &[("opengl32", "builtin")],
         umu_id: None,
         realtime_audio: false,
-        notes: "Automatically configured with hardware-accelerated 3D OpenGL toolpath preview and CAD/CAM library access.",
+        notes: "Automatically configured with native Microsoft MFC/VC++ 2022 runtimes, hardware-accelerated 3D OpenGL toolpath preview, and CAD/CAM library access.",
         native_alternative: None,
     },
     AppRecipe {
@@ -725,7 +725,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
     AppRecipe {
         id: "transmac",
         display_name: "TransMac",
-        tier: SupportTier::Supported,
+        tier: SupportTier::Verified,
         match_tokens: &["transmac"],
         engine: WindowsEngine::Wine11,
         driver: GraphicsDriver::Wayland,
@@ -734,7 +734,7 @@ pub const BUILTIN_RECIPES: &[AppRecipe] = &[
         dll_overrides: &[],
         umu_id: None,
         realtime_audio: false,
-        notes: "Configured for macOS HFS+/APFS disk image inspection; NeoDesk File Explorer also supports HFS+, APFS, and DMG images natively.",
+        notes: "Verified for macOS HFS/HFS+ disk image browsing and inspection on NeoDesk Wayland; NeoDesk File Explorer also supports HFS+, APFS, and DMG images natively.",
         native_alternative: Some("NeoDesk File Explorer (built-in HFS+/APFS/DMG support)"),
     },
     // ── PC Gaming Storefronts & Launchers ──────────────────────────────────────

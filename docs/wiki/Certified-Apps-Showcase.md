@@ -389,7 +389,24 @@ Installed directly via NeoDesk OS's native **`winget`** and **`choco` (PowerShel
     </td>
     <td width="50%" align="center">
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/novalct-570.png" alt="NovaStar NovaLCT V5.7.0 LED Wall Controller Native on NeoDesk OS" width="100%"><br>
-      <sub><strong>NovaStar NovaLCT V5.7.0</strong> — Full <code>.NET 4.8</code> LED wall controller &amp; live <code>MarsServerProvider</code> on <code>wine-neodesk 11.10.256-13</code></sub>
+      <sub><strong>NovaStar NovaLCT V5.7.0</strong> — Full <code>.NET 4.8</code> LED wall controller &amp; live <code>MarsServerProvider</code> on <code>wine-neodesk</code></sub>
     </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/vectric-vcarve-pro-13.png" alt="Vectric VCarve Pro 13.006 2D and 3D CNC CAD CAM Studio Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Vectric VCarve Pro 13.006 (x64)</strong> — Full 2D/3D CNC CAD/CAM workspace, vector/3D modeling &amp; toolpath engine on native Wayland</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/vectric-aspire-13.png" alt="Vectric Aspire 13.006 3D Relief Sculpting and CNC Studio Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Vectric Aspire 13.006 (x64)</strong> — Full 3D relief sculpting, modeling tools &amp; hardware OpenGL CNC canvas on native Wayland</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/transmac-104.png" alt="Acute Systems TransMac v10.4 Browsing Live Apple HFS+ Volume on NeoDesk OS" width="100%"><br>
+      <sub><strong>Acute Systems TransMac v10.4</strong> — Live Apple HFS+ disk image volume &amp; file browser running cleanly on <code>wine-neodesk 11.10.256-14</code></sub>
+    </td>
+    <td width="50%" align="center"></td>
   </tr>
 </table>

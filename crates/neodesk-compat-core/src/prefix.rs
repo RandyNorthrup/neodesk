@@ -474,10 +474,15 @@ pub fn build_launch_env_with_system(
     if manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("vcrun2022")) {
         for dll in [
             "concrt140",
+            "mfc140",
+            "mfc140u",
+            "mfcm140",
+            "mfcm140u",
             "msvcp140",
             "msvcp140_1",
             "msvcp140_2",
             "msvcp140_atomic_wait",
+            "vcomp140",
             "vcruntime140",
             "vcruntime140_1",
         ] {

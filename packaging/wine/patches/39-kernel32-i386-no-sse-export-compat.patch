@@ -1,0 +1,52 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] kernel32: disable i386 SSE codegen to prevent legacy 32-bit protector disassembler crashes
+
+When Wine is cross-compiled with `--with-mingw=clang`, Clang auto-vectorizes
+32-bit struct copies in `dlls/kernel32` (notably `GetStartupInfoA`'s
+`*info = startup_infoA;` as well as `GetComputerNameA`, `GlobalMemoryStatus`,
+`_lopen`, `_lcreat`, `OpenFile`, `OutputDebugStringA`, and
+`BuildCommDCBAndTimeoutsW`) using 128-bit SSE `movups`/`movaps`
+(`0F 10`/`0F 11`/`0F 28`/`0F 29`) instructions.
+
+Legacy 32-bit Windows protectors and API-wrapping packers (including ASProtect,
+Armadillo, Themida, WinLicense, Enigma, and Acute Systems TransMac v10.4)
+disassemble and copy short `kernel32.dll` export bodies such as
+`GetStartupInfoA` into protected trampolines using a legacy x86-32 instruction
+length decoder that does not decode `0F 10` SSE opcodes (which Microsoft's
+Windows `kernel32.dll` never emits for these entry points). Mis-decoding
+`movups` corrupts the protector's argument/thunk state and crashes immediately
+in `ntdll!strlen(0x1)` (`STATUS_ACCESS_VIOLATION`) during startup.
+
+Allow per-module `<arch>_EXTRACFLAGS` in `tools/makedep.c` and set
+`i386_EXTRACFLAGS = -mno-sse -mno-sse2` in `dlls/kernel32/Makefile.in` so all
+32-bit `kernel32.dll` translation units compile with standard x86 integer
+instructions (`rep movsl` / `mov`) matching real Windows `kernel32.dll`, with
+zero impact on x86_64 builds.
+---
+ dlls/kernel32/Makefile.in | 1 +
+ tools/makedep.c           | 2 ++
+ 2 files changed, 3 insertions(+)
+
+diff --git a/tools/makedep.c b/tools/makedep.c
+--- a/tools/makedep.c
++++ b/tools/makedep.c
+@@ -3600,6 +3600,8 @@
+             strarray_addall( &cflags, remove_warning_flags( extra_cflags[arch] ));
+         else
+             strarray_addall( &cflags, extra_cflags[arch] );
++        if (arch)
++            strarray_addall( &cflags, get_expanded_arch_var_array( make, "EXTRACFLAGS", arch ));
+     }
+ 
+     if (!arch)
+diff --git a/dlls/kernel32/Makefile.in b/dlls/kernel32/Makefile.in
+--- a/dlls/kernel32/Makefile.in
++++ b/dlls/kernel32/Makefile.in
+@@ -6,6 +6,7 @@
+ EXTRADLLFLAGS = -nodefaultlibs -Wb,-F,KERNEL32.dll
+ i386_EXTRADLLFLAGS = -Wl,--image-base,0x7b800000
+ x86_64_EXTRADLLFLAGS = -Wl,--image-base,0x178000000
++i386_EXTRACFLAGS = -mno-sse -mno-sse2
+ 
+ SOURCES = \
+ 	atom.c \

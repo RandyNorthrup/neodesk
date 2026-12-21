@@ -1,0 +1,69 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] winebuild: emit standard Windows PE DOS header (e_cblp=0x0090, e_cp=0x0003)
+
+MSVC `link.exe`, GNU `ld` (MinGW-GCC), and every Microsoft Windows system DLL
+since Windows 95 emit the canonical 4-byte DOS header prefix `4D 5A 90 00`
+(`e_magic = 0x5A4D`, `e_cblp = 0x0090`, `e_cp = 0x0003`).
+
+When Wine is built with `--with-mingw=clang`, LLVM `lld-link` emits a minimal
+DOS stub with `e_cblp = 0x0078, e_cp = 0x0001` (`4D 5A 78 00`), and
+`winebuild`'s own `output_pe_file()` emits `e_cblp = 0x0040, e_cp = 0x0001`.
+
+64-bit Windows applications and anti-tamper loaders (including Vectric Aspire
+10.5 / 13.0 and Vectric VCarve Pro 12.0 / 13.0) locate `kernel32.dll`'s base
+address by scanning backwards in 64 KiB steps comparing the first 32-bit word
+against `0x00905A4D` (`cmpl $0x905a4d, (%rax)`). Against `4D 5A 78 00`, the
+scan walks past `kernel32.dll` into unmapped memory (`base - 0x10000`) and
+crashes with `STATUS_ACCESS_VIOLATION`.
+
+Normalize `e_cblp = 0x0090` and `e_cp = 0x0003` in both `output_pe_file()` and
+`make_builtin_files()` while preserving `e_lfanew` and the `"Wine builtin DLL"`
+signature at offset 0x40.
+---
+ tools/winebuild/spec32.c | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/tools/winebuild/spec32.c b/tools/winebuild/spec32.c
+--- a/tools/winebuild/spec32.c
++++ b/tools/winebuild/spec32.c
+@@ -1174,8 +1174,8 @@
+             data_size += pe.sec[i].file_size;
+ 
+     put_word( 0x5a4d );       /* e_magic */
+-    put_word( 0x40 );         /* e_cblp */
+-    put_word( 0x01 );         /* e_cp */
++    put_word( 0x0090 );       /* e_cblp */
++    put_word( 0x0003 );       /* e_cp */
+     put_word( 0 );            /* e_crlc */
+     put_word( lfanew / 16 );  /* e_cparhdr */
+     put_word( 0x0000 );       /* e_minalloc */
+@@ -1472,7 +1472,9 @@
+     struct
+     {
+         unsigned short e_magic;
+-        unsigned short unused[29];
++        unsigned short e_cblp;
++        unsigned short e_cp;
++        unsigned short unused[27];
+         unsigned int   e_lfanew;
+     } header;
+ 
+@@ -1490,6 +1492,18 @@
+         {
+             if (header.e_lfanew < sizeof(header) + sizeof(builtin_signature))
+                 fatal_error( "%s: Not enough space (%x) for Wine signature\n", file, header.e_lfanew );
++            /* Match standard Windows PE DOS stub header (0x00905A4D, e_cp=3) emitted by
++             * MSVC link.exe and GNU ld; LLVM lld-link otherwise writes e_cblp=0x78. */
++            if (header.e_cblp != 0x0090 || header.e_cp != 0x0003)
++            {
++                static const unsigned char std_dos_cblp_cp[4] = { 0x90, 0x00, 0x03, 0x00 };
++                if (lseek( fd, 2, SEEK_SET ) != 2 ||
++                    write( fd, std_dos_cblp_cp, sizeof(std_dos_cblp_cp) ) != sizeof(std_dos_cblp_cp) ||
++                    lseek( fd, sizeof(header), SEEK_SET ) != sizeof(header))
++                {
++                    fatal_perror( "Cannot normalize DOS header in %s", file );
++                }
++            }
+             write( fd, builtin_signature, sizeof(builtin_signature) );
+ 
+             if (prefer_native)
