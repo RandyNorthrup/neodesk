@@ -1702,4 +1702,177 @@ mod tests {
         assert!(!layout.manifest().exists());
         assert_eq!(fs::read_to_string(&lua_path).ok().as_deref(), Some(orig_lua));
     }
+
+    #[test]
+    fn bar_switch_and_desktop_switch_roundtrip_and_enforce_guards() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let config_home = tmp.path().join("config");
+        let data_home = tmp.path().join("data");
+        let state_dir = tmp.path().join("state").join("neodesk");
+        let hypr = config_home.join("hypr");
+        let waybar = config_home.join("waybar");
+        let units = config_home.join("systemd").join("user");
+        let bin = tmp.path().join(".local").join("bin");
+        let apps = data_home.join("applications");
+        let old_sw = tmp.path().join("state").join("window-switcher");
+        for d in [&hypr, &waybar, &units, &bin, &apps, &old_sw] {
+            fs::create_dir_all(d).unwrap();
+        }
+
+        let lua_path = hypr.join("hyprland.lua");
+        let orig_lua = "\
+hl.exec_cmd(\"waybar -c ~/.config/waybar/config.jsonc\") -- bar
+-- ~/.local/bin/osd volume (desktop-osd.service)
+hl.bind(\"XF86AudioRaiseVolume\", hl.dsp.exec_cmd(\"~/.local/bin/osd volume +5\"))
+hl.bind(\"SUPER + P\", hl.dsp.exec_cmd(\"~/.local/bin/power-menu\"))
+hl.bind(\"ALT + Tab\", hl.dsp.exec_cmd(\"~/.local/bin/window-switcher --next\"))
+hl.exec_cmd(\"systemctl --user start desktop-osd desktop-menus keep-me\")
+";
+        fs::write(&lua_path, orig_lua).unwrap();
+        fs::write(
+            waybar.join("config.jsonc"),
+            r##"{
+                // Waybar config with built-in and custom clicks
+                "clock": { "on-click": "clock-menu", "on-click-right": "calcurse" },
+                "bluetooth": { "on-click": "bt-menu", "on-click-right": "blueman-manager" },
+                "cffi/workspace-preview": { "width": 320, "wallpaper": "/tmp/w.png", "background": "#111111" },
+            }"##,
+        )
+        .unwrap();
+        let mime_path = config_home.join("mimeapps.list");
+        let orig_mime = "[Default Applications]\nimage/png=local.ImageViewer.desktop;\n";
+        fs::write(&mime_path, orig_mime).unwrap();
+        fs::write(units.join("desktop-osd.service"), "[Unit]\n").unwrap();
+        fs::write(bin.join("osd"), "#!/bin/sh\n").unwrap();
+        fs::write(apps.join(PROTOTYPE_VIEWER), "[Desktop Entry]\n").unwrap();
+        fs::write(old_sw.join("view"), "grid\n").unwrap();
+
+        let bar_layout = BarLayout { config_home: config_home.clone(), state_dir: state_dir.clone() };
+        let mut sc_missing = |_: &[&str]| 1;
+        let mut wb_running = || true;
+        let stopped = std::cell::Cell::new(0usize);
+        let started = std::cell::Cell::new(0usize);
+        let mut stop_wb = || stopped.set(stopped.get() + 1);
+        let mut start_wb = || started.set(started.get() + 1);
+        {
+            let mut bsw =
+                BarSwitch::new(bar_layout.clone(), &mut sc_missing, &mut wb_running, &mut stop_wb, &mut start_wb);
+            assert!(bsw.rollback().is_err());
+            assert!(bsw.run().is_err());
+        }
+
+        let mut sc_ok = |_: &[&str]| 0;
+        {
+            let mut bsw = BarSwitch::new(bar_layout.clone(), &mut sc_ok, &mut wb_running, &mut stop_wb, &mut start_wb);
+            let done = bsw.run().expect("bar switch run");
+            assert!(done.iter().any(|l| l.contains("stopped Waybar")));
+            assert!(bsw.run().is_err());
+        }
+        assert_eq!(stopped.get(), 1);
+
+        let desktop_layout = DesktopLayout {
+            home: tmp.path().to_path_buf(),
+            config_home: config_home.clone(),
+            data_home: data_home.clone(),
+            state_dir: state_dir.clone(),
+        };
+        let mut not_installed = |_: &str| false;
+        {
+            let mut dsw = DesktopSwitch::new(desktop_layout.clone(), &mut sc_ok, &mut not_installed);
+            assert!(dsw.rollback().is_err());
+            assert!(dsw.run().is_err());
+        }
+        let mut installed = |id: &str| id == NEODESK_VIEWER;
+        {
+            let mut dsw = DesktopSwitch::new(desktop_layout.clone(), &mut sc_ok, &mut installed);
+            let done = dsw.run().expect("desktop switch run");
+            assert!(done.iter().any(|l| l.contains("carried the switcher's view over")));
+            assert!(dsw.run().is_err());
+        }
+        // Bar rollback refuses while desktop is still retired.
+        {
+            let mut bsw = BarSwitch::new(bar_layout.clone(), &mut sc_ok, &mut wb_running, &mut stop_wb, &mut start_wb);
+            assert!(bsw.rollback().is_err());
+        }
+        {
+            let mut dsw = DesktopSwitch::new(desktop_layout.clone(), &mut sc_ok, &mut installed);
+            dsw.rollback().expect("desktop rollback");
+        }
+        {
+            let mut bsw = BarSwitch::new(bar_layout.clone(), &mut sc_ok, &mut wb_running, &mut stop_wb, &mut start_wb);
+            bsw.rollback().expect("bar rollback");
+        }
+        assert_eq!(started.get(), 1);
+        assert_eq!(fs::read_to_string(&lua_path).unwrap(), orig_lua);
+        assert_eq!(fs::read_to_string(&mime_path).unwrap(), orig_mime);
+    }
+
+    #[test]
+    fn migration_explorer_and_plan_undo_error_paths_are_enforced() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let config_home = tmp.path().join("config");
+        let data_home = tmp.path().join("data");
+        let state_dir = tmp.path().join("state").join("neodesk");
+        let hypr = config_home.join("hypr");
+        let units = config_home.join("systemd").join("user");
+        let bin = tmp.path().join(".local").join("bin");
+        for d in [&hypr, &units, &bin] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let lua_path = hypr.join("hyprland.lua");
+        let orig_lua = "\
+hl.exec_cmd(\"swaybg -i /tmp/wall.png -m fill\") -- wp
+hl.bind(\"SUPER + Space\", hl.dsp.exec_cmd(\"~/.local/bin/launcher\"))
+hl.exec_cmd(\"systemctl --user start password-agent keep-me\")
+";
+        fs::write(&lua_path, orig_lua).unwrap();
+        fs::write(units.join("password-agent.service"), "[Unit]\n").unwrap();
+        fs::write(bin.join("launcher"), "#!/bin/sh\n").unwrap();
+
+        let layout =
+            Layout { home: tmp.path().to_path_buf(), config_home: config_home.clone(), state_dir: state_dir.clone() };
+        let mut sc_missing = |_: &[&str]| 1;
+        {
+            let mut mig = Migration::new(layout.clone(), &mut sc_missing);
+            assert!(mig.rollback().is_err());
+            assert!(mig.run().is_err());
+        }
+        let mut sc_ok = |_: &[&str]| 0;
+        {
+            let mut mig = Migration::new(layout.clone(), &mut sc_ok);
+            let done = mig.run().expect("migration run");
+            assert!(done.iter().any(|l| l.contains("wallpaper")));
+            assert!(mig.run().is_err());
+            mig.rollback().expect("migration rollback");
+        }
+        assert_eq!(fs::read_to_string(&lua_path).unwrap(), orig_lua);
+
+        // Explorer errors: unsupported Thunar flag, Added Associations rewrite, missing desktop entry, wrong dbus service.
+        assert!(edit_explorer_keys("hl.bind(\"SUPER + F\", hl.dsp.exec_cmd(\"thunar --daemon\"))\n").is_err());
+        let added = "[Added Associations]\ninode/directory=thunar.desktop;other.desktop;\n";
+        let edited_added = edit_folder_default(added);
+        assert!(edited_added.contains("org.neodesk.FileExplorer.desktop;other.desktop;"));
+        assert!(edited_added.contains("[Default Applications]\ninode/directory=org.neodesk.FileExplorer.desktop\n"));
+
+        let exp_layout = ExplorerLayout { config_home, data_home, state_dir };
+        let dbus_svc = exp_layout.file_manager_service();
+        fs::create_dir_all(dbus_svc.parent().unwrap()).unwrap();
+        fs::write(&dbus_svc, "[D-BUS Service]\nName=other\n").unwrap();
+        let mut inst_ok = |id: &str| id == EXPLORER_ENTRY;
+        let mut sw = ExplorerSwitch::new(exp_layout.clone(), &mut sc_ok, &mut inst_ok);
+        assert!(sw.rollback().is_err());
+        assert!(sw.run().is_err());
+
+        // plan_undo & revert failure guards
+        assert!(plan_undo(&JsonValue::Null, BACKUP).is_err());
+        assert!(plan_undo(&serde_json::json!({ "edited": {} }), BACKUP).is_err());
+        assert!(plan_undo(&serde_json::json!({ "changes": 42 }), BACKUP).is_err());
+        assert!(revert("abc\n", &[Hunk { before: vec!["x\n".into()], after: vec!["missing\n".into()] }], "f").is_err());
+        let overlap = vec![
+            Hunk { before: vec!["x\n".into()], after: vec!["a\n".into(), "b\n".into()] },
+            Hunk { before: vec!["y\n".into()], after: vec!["b\n".into(), "c\n".into()] },
+        ];
+        assert!(revert("a\nb\nc\n", &overlap, "f").is_err());
+        assert_eq!(MigrationError("oops".to_owned()).to_string(), "oops");
+    }
 }

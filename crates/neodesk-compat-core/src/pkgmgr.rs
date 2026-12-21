@@ -1568,4 +1568,64 @@ Installers:
         assert_eq!(strip_yaml_scalar("\"a\\nb\\rc\\td\\\"e\\\\f\\x\""), "a\nb\rc\td\"e\\f\\x");
         assert_eq!(strip_yaml_scalar("value # inline comment"), "value");
     }
+
+    #[test]
+    fn parses_winget_manifest_block_scalars_and_locale_tags() {
+        // Full YAML manifest with block scalars, top-level switches/commands/nested files & skipped sub-blocks.
+        let full_yaml = "\
+PackageIdentifier: Example.Tool
+PackageVersion: 2.3.4
+PackageName: Example Tool
+Publisher: Example Corp
+ShortDescription: |
+  Multi-line description
+  that should be skipped cleanly.
+InstallerType: zip
+NestedInstallerType: portable
+Scope: user
+InstallerLocale: en-US
+MinimumOSVersion: 10.0.0.0
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /SP
+  Custom: /NORESTART
+  InstallLocation: /D=
+Commands:
+  - extool
+NestedInstallerFiles:
+  - RelativeFilePath: bin/extool.exe
+    PortableCommandAlias: extool
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://example.com/extool.zip
+    InstallerSha256: 0123456789ABCDEF
+    ProductCode: '{1111}'
+    InstallerSwitches:
+      Silent: /VERYSILENT
+    Commands:
+      - extool64
+    NestedInstallerFiles:
+      - RelativeFilePath: extool64.exe
+        PortableCommandAlias: extool64
+    AppsAndFeaturesEntries:
+      - DisplayName: Example Tool
+    UnknownSection:
+      Nested: true
+";
+        let m = parse_winget_manifest(full_yaml);
+        assert_eq!(m.package_identifier, "Example.Tool");
+        assert_eq!(m.default_switches.silent.as_deref(), Some("/S"));
+        assert_eq!(m.default_switches.install_location.as_deref(), Some("/D="));
+        assert_eq!(m.default_commands, vec!["extool"]);
+        assert_eq!(m.default_nested_files.len(), 1);
+        assert_eq!(m.installers.len(), 1);
+        assert_eq!(m.installers[0].commands, vec!["extool64"]);
+        assert_eq!(m.installers[0].nested_files.len(), 1);
+
+        let loc = parse_winget_locale(
+            "PackageName: Example Tool\nPublisher: Example\nDescription: |\n  skipped block\nTags:\n  - cli\n  - util\n",
+        );
+        assert_eq!(loc.package_name.as_deref(), Some("Example Tool"));
+        assert_eq!(loc.tags, vec!["cli", "util"]);
+    }
 }

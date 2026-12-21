@@ -776,9 +776,9 @@ impl GreeterWindow {
 
     fn set_busy(&self, busy: bool) {
         self.busy.set(busy);
-        self.user_entry.set_sensitive(!busy);
+        self.user_entry.set_editable(!busy);
         self.user_chip.set_sensitive(!busy);
-        self.password_entry.set_sensitive(!busy);
+        self.password_entry.set_editable(!busy);
         self.session_drop.set_sensitive(!busy);
         self.refresh_input_state();
     }

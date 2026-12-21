@@ -124,12 +124,12 @@ def test_greeter_authenticates_and_starts_session_over_greetd_ipc(tmp_path: Path
                 "XDG_DATA_DIRS": "/usr/share",
             },
         ) as shell:
-            assert wait_for(lambda: bool(shell.showing("Log In", "button"))), (
+            assert wait_for(lambda: bool(shell.showing("Sleep", "button"))), (
                 f"greeter never opened: {shell.output()[-1500:]}"
             )
-            assert shell.showing("Sleep", "button")
             assert shell.showing("Restart", "button")
             assert shell.showing("Shut down", "button")
+            assert shell.showing("Toggle Login Screen Keyboard", "button")
 
             # Username entry is focused when hide_users=true -> type username, Tab, wrong password -> PAM error.
             shell.type("alice")

@@ -1636,5 +1636,37 @@ mod tests {
         assert!(out.contains("\"Ver\"=dword:00000010"));
         assert!(out.contains("\"Bin\"=hex:de,ad"));
         assert!(out.contains("@=\"Hi\""));
+
+        // OfficeUpdateState serde defaults, version comparison, system.reg parser & suite display names.
+        let state: OfficeUpdateState = serde_json::from_str(
+            r#"{"product_id":"ProPlus2024Retail","suite_name":"Microsoft Office 2024","channel_guid":"492350f6-3a01-4f97-b9c0-c7c6ddf67d60","culture":"en-us","lcid":1033,"installed_version":"16.0.18526.20168"}"#,
+        )
+        .expect("parse update state");
+        assert!(state.auto_updates_enabled);
+        assert!(state.is_modern_win10);
+        assert!(is_newer_office_version("16.0.18526.20168", "16.0.18623.20156"));
+        assert!(!is_newer_office_version("16.0.18623.20156", "16.0.18526.20168"));
+        assert!(!is_newer_office_version("16.0.1", "invalid"));
+        assert!(is_newer_office_version("", "16.0.1"));
+
+        let reg = "[Software\\\\Microsoft\\\\Office\\\\ClickToRun\\\\Configuration]\n\"UpdatesEnabled\"=\"False\"\n";
+        assert_eq!(parse_updates_enabled_from_system_reg(reg), Some(false));
+        let reg_on = "[Software\\Microsoft\\Office\\ClickToRun\\Configuration]\n\"UpdatesEnabled\"=\"1\"\n";
+        assert_eq!(parse_updates_enabled_from_system_reg(reg_on), Some(true));
+
+        let patch = render_office_update_version_reg("16.0.19000.1", OFFICE_CDN_CURRENT_CHANNEL_GUID, false);
+        assert!(patch.contains("\"UpdatesEnabled\"=\"False\""));
+        assert!(patch.contains("\"VersionToReport\"=\"16.0.19000.1\""));
+
+        for (pid, expected) in [
+            ("O365ProPlusRetail", "Microsoft 365"),
+            ("ProPlus2024Retail", "Microsoft Office 2024"),
+            ("ProPlus2021Retail", "Microsoft Office 2021"),
+            ("ProPlus2019Retail", "Microsoft Office 2019"),
+        ] {
+            let src = OfficeC2rSource::DiskImage { image_path: PathBuf::from("o.img"), product_id: pid.to_owned() };
+            assert_eq!(src.product_id(), pid);
+            assert_eq!(src.suite_display_name(), expected);
+        }
     }
 }
