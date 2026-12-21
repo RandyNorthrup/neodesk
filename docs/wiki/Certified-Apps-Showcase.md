@@ -407,6 +407,9 @@ Installed directly via NeoDesk OS's native **`winget`** and **`choco` (PowerShel
       <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/transmac-104.png" alt="Acute Systems TransMac v10.4 Browsing Live Apple HFS+ Volume on NeoDesk OS" width="100%"><br>
       <sub><strong>Acute Systems TransMac v10.4</strong> — Live Apple HFS+ disk image volume &amp; file browser running cleanly on <code>wine-neodesk 11.10.256-14</code></sub>
     </td>
-    <td width="50%" align="center"></td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/logitech-unifying-252.png" alt="Logitech Unifying Software 2.52.33 Communicating With Real Physical USB Receiver on NeoDesk OS" width="100%"><br>
+      <sub><strong>Logitech Unifying Software 2.52.33</strong> — Real bare-metal USB HID++ passthrough to physical <code>046d:c52b</code> receiver (firmware <code>024.001.00023</code>, paired K330 &amp; M215, live pairing mode)</sub>
+    </td>
   </tr>
 </table>
