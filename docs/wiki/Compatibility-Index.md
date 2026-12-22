@@ -2,10 +2,10 @@
 
 NeoDesk OS maintains an **interactive, searchable 3-Device Hardware Fleet Compatibility Index for ALL apps, platforms, and hardware** — covering bare-metal verified **Windows applications** (`.exe`, `.msi`, ClickOnce, `winget`, `choco`), **Android apps** (`.apk`, `.xapk`, `.apkm`, `.apks` with ARM translation & GApps), **macOS & Apple ecosystem integration** (APFS/FileVault/Time Machine restore, iCloud Drive, HFS+ volumes, iTunes + USB iPhone, Target Drive Mode for Finder/iOS/iPadOS), **Native Linux apps**, **USB / Thunderbolt / Audio / VR hardware**, and **43 Console & Handheld systems**.
 
-Every featured entry reports per-device certification and real production stress benchmarks across our 3-machine NeoDesk OS hardware fleet:
-- **Intel UHD 617** — Apple MacBook Air T2 (`Core i5-8210Y`, `2560×1600@2×` Retina, physical iPhone / Samsung S20 Ultra / Logitech Unifying `046d:c52b` / Jabra Link 380 / Logitech C920)
-- **Intel Iris Xe** — Lenovo ThinkPad L14 Gen 2 (`Core i5-1135G7`, `1920×1080`, physical Meta Quest 2 USB 3.20 / Akai MPK mini 3)
-- **NVIDIA L40S 48 GB** — AMD EPYC 9124 (`15 vCPU`, `86 GiB RAM`, `46,068 MiB` CUDA / Vulkan)
+Every featured entry reports **strict, zero-extrapolation per-device certification** backed by concrete execution artifacts on each physical machine across our 3-machine NeoDesk OS hardware fleet (never extrapolated across GPUs — untested device cells stay explicitly `Pending`):
+- **Intel UHD 617** (`41/60` verified: `21` stress + `20` certified) — Apple MacBook Air T2 (`Core i5-8210Y`, `2560×1600@2×` Retina, physical iPhone / Samsung S20 Ultra / Logitech Unifying `046d:c52b` / Jabra Link 380 / Logitech C920)
+- **Intel Iris Xe** (`58/60` verified: `23` stress + `35` certified) — Lenovo ThinkPad L14 Gen 2 (`Core i5-1135G7`, `1920×1080`, physical Meta Quest 2 USB 3.20 / Akai MPK mini 3)
+- **NVIDIA L40S 48 GB** (`48/60` verified: `18` stress + `30` certified, `4` hardware/kernel N/A) — AMD EPYC 9124 (`15 vCPU`, `86 GiB RAM`, `46,068 MiB` CUDA / Vulkan)
 
 - **Launch Interactive Compatibility Index:** [randynorthrup.github.io/neodesk](https://randynorthrup.github.io/neodesk/) *(source in [`docs/compat-index/`](https://github.com/RandyNorthrup/neodesk/tree/main/docs/compat-index))*
 - **Submit a Compatibility Report or Problem:** [Open Compatibility Issue Form](https://github.com/RandyNorthrup/neodesk/issues/new?template=compat-report.yml)

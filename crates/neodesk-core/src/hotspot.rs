@@ -5,7 +5,7 @@
 //!
 //! Ships two carefully tuned built-in presets out of the box — **`Guest`** (isolated Internet-only
 //! firewall zone, client-to-client AP isolation, bandwidth caps, max client & session limits) and
-//! **`Private`** (full trusted LAN access, 5 GHz maximum throughput, unlimited thresholds) — while
+//! **`Private`** (full trusted LAN access, universal 2.4 GHz AP band, unlimited thresholds) — while
 //! letting users edit them or create unlimited custom profiles shared seamlessly between the Top Bar
 //! Network flyout and Settings → Network.
 
@@ -91,7 +91,8 @@ impl HotspotProfile {
         }
     }
 
-    /// Built-in **`Private`** preset: full trusted LAN permissions, 5 GHz maximum performance, zero caps.
+    /// Built-in **`Private`** preset: full trusted LAN permissions, universal 2.4 GHz AP band
+    /// (always beacons cleanly under default `00` regulatory domain), zero caps.
     #[must_use]
     pub fn private(host: &str) -> Self {
         let ssid: String = format!("{host}-Private").chars().take(MAX_SSID_BYTES).collect();
@@ -102,7 +103,7 @@ impl HotspotProfile {
             ssid,
             passphrase: String::new(),
             security: "wpa2".to_owned(),
-            band: "a".to_owned(),
+            band: "bg".to_owned(),
             hidden_ssid: false,
             ap_isolation: false,
             access_level: "trusted".to_owned(),
@@ -367,7 +368,7 @@ mod tests {
         assert_eq!(priv_p.ssid, "NeoBox-Private");
         assert_eq!(priv_p.access_level, "trusted");
         assert!(!priv_p.ap_isolation);
-        assert_eq!(priv_p.band, "a");
+        assert_eq!(priv_p.band, "bg");
         assert_eq!((priv_p.download_mbps, priv_p.upload_mbps, priv_p.max_clients), (0, 0, 0));
         assert!(priv_p.summary().contains("Full access"));
         assert!(priv_p.summary().contains("Unlimited speed"));

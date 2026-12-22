@@ -49,6 +49,10 @@ pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 pub const PREVIEW_CHARS: usize = 160;
 /// Timeout waiting for a source client to stream a clipboard offer.
 const OFFER_READ_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Short debounce before re-claiming an empty Wayland selection after a client clears it.
+/// Prevents racing apps (especially Wine's `EmptyClipboard()` -> `SetClipboardData()` sequence on
+/// `XWayland`) that briefly clear the selection milliseconds before claiming it with new data.
+const PERSIST_DEBOUNCE: Duration = Duration::from_millis(60);
 /// File permissions for the clipboard database (owner read/write only).
 const DB_FILE_MODE: u32 = 0o600;
 /// Directory permissions when creating the data folder.
@@ -833,6 +837,9 @@ struct MonitorState {
     last_captured: Arc<Mutex<Option<ClipPayload>>>,
     /// Set whenever a password manager / sensitive offer is active so we never persist secrets.
     last_was_sensitive: bool,
+    /// Deferred timestamp to re-offer `last_captured` after `Selection(None)` (cancelled if another
+    /// client claims the selection within [`PERSIST_DEBOUNCE`], e.g. Wine `EmptyClipboard` -> `SetClipboardData`).
+    pending_persist_at: Option<Instant>,
     store: Arc<Mutex<ClipboardStore>>,
     changed_tx: async_mpsc::UnboundedSender<()>,
 }
@@ -927,6 +934,25 @@ impl MonitorState {
         });
     }
 
+    fn schedule_persist_after_owner_exit(&mut self) {
+        if self.active_source.is_some() || self.last_was_sensitive {
+            self.pending_persist_at = None;
+            return;
+        }
+        self.pending_persist_at = Some(Instant::now() + PERSIST_DEBOUNCE);
+    }
+
+    fn flush_pending_persist(&mut self, conn: &WlConnection, qh: &QueueHandle<Self>) {
+        let Some(deadline) = self.pending_persist_at else {
+            return;
+        };
+        if Instant::now() < deadline {
+            return;
+        }
+        self.pending_persist_at = None;
+        self.persist_after_owner_exit(conn, qh);
+    }
+
     fn persist_after_owner_exit(&mut self, conn: &WlConnection, qh: &QueueHandle<Self>) {
         if self.active_source.is_some() || self.last_was_sensitive {
             return;
@@ -1014,6 +1040,7 @@ fn run_wayland_monitor(
         own_digest: None,
         last_captured: Arc::new(Mutex::new(None)),
         last_was_sensitive: false,
+        pending_persist_at: None,
         store,
         changed_tx,
     };
@@ -1031,6 +1058,7 @@ fn run_wayland_monitor(
             match cmd {
                 MonitorCmd::SetSelection(payload) => {
                     state.last_was_sensitive = false;
+                    state.pending_persist_at = None;
                     if let Ok(mut slot) = state.last_captured.lock() {
                         *slot = Some(payload.clone());
                     }
@@ -1038,6 +1066,7 @@ fn run_wayland_monitor(
                 }
                 MonitorCmd::ClearPersisted => {
                     state.last_was_sensitive = false;
+                    state.pending_persist_at = None;
                     if let Ok(mut slot) = state.last_captured.lock() {
                         *slot = None;
                     }
@@ -1048,6 +1077,7 @@ fn run_wayland_monitor(
         if queue.dispatch_pending(&mut state).is_err() {
             return;
         }
+        state.flush_pending_persist(&conn, &qh);
         if conn.flush().is_err() {
             return;
         }
@@ -1056,7 +1086,15 @@ fn run_wayland_monitor(
         };
         let wl_fd = guard.connection_fd();
         let mut fds = [PollFd::new(wl_fd, PollFlags::POLLIN), PollFd::new(wake_rd.as_fd(), PollFlags::POLLIN)];
-        match poll(&mut fds, PollTimeout::NONE) {
+        let timeout = state.pending_persist_at.map_or(PollTimeout::NONE, |deadline| {
+            let remaining_ms = deadline.saturating_duration_since(Instant::now()).as_millis();
+            PollTimeout::from(u16::try_from(remaining_ms).unwrap_or(u16::MAX).max(1))
+        });
+        match poll(&mut fds, timeout) {
+            Ok(0) => {
+                drop(guard);
+                state.flush_pending_persist(&conn, &qh);
+            }
             Ok(_) => {
                 let wl_ready = fds[0].revents().is_some_and(|r| r.contains(PollFlags::POLLIN));
                 let wl_err = fds[0].revents().is_some_and(|r| r.intersects(PollFlags::POLLERR | PollFlags::POLLHUP));
@@ -1114,7 +1152,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for MonitorState {
         event: ext_data_control_device_v1::Event,
         (): &(),
         conn: &WlConnection,
-        qh: &QueueHandle<Self>,
+        _qh: &QueueHandle<Self>,
     ) {
         match event {
             ext_data_control_device_v1::Event::DataOffer { id } => {
@@ -1131,6 +1169,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for MonitorState {
                     }
                 }
                 if let Some((offer, mimes)) = selected {
+                    state.pending_persist_at = None;
                     if is_sensitive_offer(&mimes) {
                         state.last_was_sensitive = true;
                         if let Ok(mut slot) = state.last_captured.lock() {
@@ -1149,7 +1188,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for MonitorState {
                     }
                     offer.destroy();
                 } else {
-                    state.persist_after_owner_exit(conn, qh);
+                    state.schedule_persist_after_owner_exit();
                 }
             }
             ext_data_control_device_v1::Event::Finished => {
@@ -1223,7 +1262,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for MonitorState {
         event: zwlr_data_control_device_v1::Event,
         (): &(),
         conn: &WlConnection,
-        qh: &QueueHandle<Self>,
+        _qh: &QueueHandle<Self>,
     ) {
         match event {
             zwlr_data_control_device_v1::Event::DataOffer { id } => {
@@ -1240,6 +1279,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for MonitorState {
                     }
                 }
                 if let Some((offer, mimes)) = selected {
+                    state.pending_persist_at = None;
                     if is_sensitive_offer(&mimes) {
                         state.last_was_sensitive = true;
                         if let Ok(mut slot) = state.last_captured.lock() {
@@ -1258,7 +1298,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for MonitorState {
                     }
                     offer.destroy();
                 } else {
-                    state.persist_after_owner_exit(conn, qh);
+                    state.schedule_persist_after_owner_exit();
                 }
             }
             zwlr_data_control_device_v1::Event::Finished => {

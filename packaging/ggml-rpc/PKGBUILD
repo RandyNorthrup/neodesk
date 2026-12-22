@@ -1,0 +1,47 @@
+# Maintainer: Randy Northrup
+# Distributed LLM tensor RPC backend (`libggml-rpc.so`) and worker daemon (`ggml-rpc-server` / `rpc-server`)
+# for the NeoDesk Thunderbolt Daisy-Chain Unified Compute Cluster (`H188` / `H204`).
+# Arch's official `ggml` package uses dynamic backend loading (`/usr/lib/ggml/libggml-*.so`) but omits
+# the RPC backend and `ggml-rpc-server` binary; this package builds both directly against system `ggml`.
+pkgname=ggml-rpc-neodesk
+pkgver=1.3.0
+_llama_ver=1.2.0
+pkgrel=1
+pkgdesc="GGML distributed RPC backend plugin and ggml-rpc-server daemon for NeoDesk Thunderbolt Clusters"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ggml-org/ggml"
+license=('MIT')
+depends=('ggml>=1.3.0' 'glibc' 'libgcc' 'libstdc++' 'libgomp')
+makedepends=('cmake' 'ninja' 'git')
+provides=('ggml-rpc' 'llama-cpp-rpc')
+options=('!debug')
+source=("ggml-${pkgver}.tar.gz::https://github.com/ggml-org/ggml/archive/refs/tags/v${pkgver}.tar.gz"
+        "llama.cpp-${_llama_ver}.tar.gz::https://github.com/ggml-org/llama.cpp/archive/refs/tags/v${_llama_ver}.tar.gz")
+sha256sums=('23607509b44d9a6ced6f0ebfbc19505c014a47395e8edd1082b1a9fc61322832'
+            '37b7738ab4410424bc0534720c39b9cfd0157f2ee99f971b2428f512c386f895')
+
+build() {
+	# Build only the dynamic `libggml-rpc.so` backend module linked against system `libggml-base.so.1`.
+	cmake -S "ggml-${pkgver}" -B build-ggml -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_SKIP_RPATH=ON \
+		-DGGML_BACKEND_DL=ON \
+		-DGGML_BACKEND_DIR=/usr/lib/ggml \
+		-DGGML_CPU=OFF \
+		-DGGML_RPC=ON \
+		-DGGML_RPC_RDMA=OFF
+	cmake --build build-ggml --target ggml-rpc
+
+	# Build the standalone `ggml-rpc-server` worker binary against system `libggml.so.1` + `libggml-base.so.1`.
+	g++ ${CXXFLAGS} ${LDFLAGS} -std=c++17 -O2 -DNDEBUG \
+		"llama.cpp-${_llama_ver}/tools/rpc/rpc-server.cpp" \
+		-lggml -lggml-base -o build-ggml/ggml-rpc-server
+}
+
+package() {
+	install -Dm755 build-ggml/bin/libggml-rpc.so "${pkgdir}/usr/lib/ggml/libggml-rpc.so"
+	install -Dm755 build-ggml/ggml-rpc-server "${pkgdir}/usr/bin/ggml-rpc-server"
+	ln -sf ggml-rpc-server "${pkgdir}/usr/bin/rpc-server"
+	install -Dm644 "ggml-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

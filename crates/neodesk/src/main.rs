@@ -809,7 +809,7 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
     let words: Vec<&str> = rest.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["status"] => {
-            let local = ClusterNodeInfo::probe_local(cfg.control_port, cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port));
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, None);
             let mut nodes = vec![local];
             for peer in &cfg.peers {
                 if let Ok(info) = cluster::probe_peer(peer, &cfg.shared_secret, Duration::from_secs(2)) {

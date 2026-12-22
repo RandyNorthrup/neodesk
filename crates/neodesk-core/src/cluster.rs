@@ -553,9 +553,11 @@ pub fn run_worker_daemon(
         .map_err(|err| format!("bind {bind_addr}:{control_port}: {err}"))?;
     listener.set_nonblocking(true).map_err(|err| format!("set_nonblocking: {err}"))?;
 
-    // Optionally spawn llama.cpp rpc-server when requested and binary is installed.
+    // Optionally spawn llama.cpp ggml-rpc-server / rpc-server when requested and binary is installed.
     let mut rpc_child = llm_rpc_port.and_then(|port| {
-        let bin = ["/usr/bin/rpc-server", "/usr/bin/llama-rpc-server"].into_iter().find(|p| Path::new(p).is_file())?;
+        let bin = ["/usr/bin/ggml-rpc-server", "/usr/bin/rpc-server", "/usr/bin/llama-rpc-server"]
+            .into_iter()
+            .find(|p| Path::new(p).is_file())?;
         Command::new(bin)
             .args(["-H", bind_addr, "-p", &port.to_string()])
             .stdin(Stdio::null())
@@ -682,6 +684,8 @@ fn encode_chunk_locally(input_bytes: &[u8], in_ext: &str, codec: ClusterCodec) -
     result
 }
 
+type ChunkOutcome = Result<(usize, String, u64, PathBuf), String>;
+
 /// Split `input` into parallel segments, dispatch them concurrently across `peer_endpoints`
 /// (each authenticated with `secret`), and losslessly concatenate into `output`.
 ///
@@ -703,8 +707,17 @@ pub fn distributed_encode(
     }
     let started = Instant::now();
     let duration = probe_media_duration(input)?;
-    let n_chunks = peer_endpoints.len().max(1);
-    let seg_secs = (duration / f64::from(u32::try_from(n_chunks).unwrap_or(1))).max(1.0);
+    // Use ETA-aware work-stealing with fine-grained segments (~2 s each, up to 8x peers) so
+    // heterogeneous Thunderbolt chains (e.g. 2-core + 8-thread laptops) keep every machine busy
+    // without letting a slow node grab a large tail segment right before completion.
+    let target_chunks = if peer_endpoints.len() <= 1 {
+        1
+    } else {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let max_by_duration = (duration / 2.0).floor().max(1.0) as usize;
+        (peer_endpoints.len() * 8).min(max_by_duration).max(peer_endpoints.len())
+    };
+    let seg_secs = (duration / f64::from(u32::try_from(target_chunks).unwrap_or(1))).max(1.0);
 
     let unique = format!(
         "neodesk-cluster-job-{}-{}",
@@ -741,40 +754,90 @@ pub fn distributed_encode(
         return Err("ffmpeg segment split produced no chunks".to_owned());
     }
 
-    // Dispatch all non-overlapping chunks in parallel round-robin across the cluster workers!
+    // Dispatch non-overlapping chunks using an ETA-aware work-stealing queue (one worker thread
+    // per cluster peer): faster machines absorb proportionally more segments, and near the tail
+    // slower nodes yield remaining chunks when a peer can finish them in less than half the time.
     let actual_chunks = chunk_files.len();
-    let mut results: Vec<Result<(usize, String, u64, PathBuf), String>> = Vec::with_capacity(actual_chunks);
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let fastest_chunk_ms = std::sync::atomic::AtomicU64::new(u64::MAX);
+    let failed = AtomicBool::new(false);
+    let results_mu: std::sync::Mutex<Vec<ChunkOutcome>> = std::sync::Mutex::new(Vec::with_capacity(actual_chunks));
     std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(actual_chunks);
-        for (idx, part_path) in chunk_files.iter().enumerate() {
-            let endpoint = &peer_endpoints[idx % peer_endpoints.len()];
+        for endpoint in peer_endpoints {
             let ext = in_ext.clone();
-            let out_chunk = work.join(format!("enc-{idx:03}.{}", codec.chunk_ext()));
-            handles.push(scope.spawn(move || -> Result<(usize, String, u64, PathBuf), String> {
-                let bytes = fs::read(part_path).map_err(|e| format!("read split chunk {idx}: {e}"))?;
-                let (worker, elapsed_ms, encoded) = send_chunk_to_peer(endpoint, secret, idx, &ext, codec, &bytes)?;
-                fs::write(&out_chunk, &encoded).map_err(|e| format!("write encoded chunk {idx}: {e}"))?;
-                Ok((idx, worker, elapsed_ms, out_chunk))
-            }));
-        }
-        for handle in handles {
-            results.push(handle.join().unwrap_or_else(|_| Err("worker thread panicked".to_owned())));
+            let chunk_files_ref = &chunk_files;
+            let work_ref = &work;
+            let next_ref = &next_idx;
+            let fastest_ref = &fastest_chunk_ms;
+            let failed_ref = &failed;
+            let results_ref = &results_mu;
+            scope.spawn(move || {
+                let mut my_chunks: u64 = 0;
+                let mut my_total_ms: u64 = 0;
+                loop {
+                    if failed_ref.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    // Tail straggler guard: if we already measured our per-chunk speed and only a
+                    // couple of chunks remain, yield to a >=2x faster peer instead of stalling the
+                    // whole job waiting on one slow tail chunk.
+                    let cur_next = next_ref.load(Ordering::Relaxed);
+                    let remaining = chunk_files_ref.len().saturating_sub(cur_next);
+                    if remaining == 0 {
+                        break;
+                    }
+                    if my_chunks > 0 && remaining <= 2 {
+                        let my_avg = my_total_ms / my_chunks;
+                        let best = fastest_ref.load(Ordering::Relaxed);
+                        if best < u64::MAX && my_avg > best.saturating_mul(2) {
+                            break;
+                        }
+                    }
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if idx >= chunk_files_ref.len() {
+                        break;
+                    }
+                    let part_path = &chunk_files_ref[idx];
+                    let out_chunk = work_ref.join(format!("enc-{idx:03}.{}", codec.chunk_ext()));
+                    let res = (|| -> Result<(usize, String, u64, PathBuf), String> {
+                        let bytes = fs::read(part_path).map_err(|e| format!("read split chunk {idx}: {e}"))?;
+                        let (worker, elapsed_ms, encoded) =
+                            send_chunk_to_peer(endpoint, secret, idx, &ext, codec, &bytes)?;
+                        fs::write(&out_chunk, &encoded).map_err(|e| format!("write encoded chunk {idx}: {e}"))?;
+                        Ok((idx, worker, elapsed_ms, out_chunk))
+                    })();
+                    if let Ok((_, _, elapsed_ms, _)) = &res {
+                        let ms = (*elapsed_ms).max(1);
+                        my_chunks += 1;
+                        my_total_ms = my_total_ms.saturating_add(ms);
+                        fastest_ref.fetch_min(ms, Ordering::Relaxed);
+                    } else {
+                        failed_ref.store(true, Ordering::Relaxed);
+                    }
+                    if let Ok(mut guard) = results_ref.lock() {
+                        guard.push(res);
+                    }
+                }
+            });
         }
     });
 
-    let mut encoded_paths = Vec::with_capacity(actual_chunks);
-    let mut chunk_workers = Vec::with_capacity(actual_chunks);
-    for item in results {
+    let mut completed = Vec::with_capacity(actual_chunks);
+    for item in results_mu.into_inner().unwrap_or_default() {
         match item {
-            Ok((idx, worker, elapsed_ms, path)) => {
-                chunk_workers.push((idx, worker, elapsed_ms));
-                encoded_paths.push(path);
-            }
+            Ok(tuple) => completed.push(tuple),
             Err(err) => {
                 let _ = fs::remove_dir_all(&work);
                 return Err(err);
             }
         }
+    }
+    completed.sort_by_key(|(idx, _, _, _)| *idx);
+    let mut encoded_paths = Vec::with_capacity(actual_chunks);
+    let mut chunk_workers = Vec::with_capacity(actual_chunks);
+    for (idx, worker, elapsed_ms, path) in completed {
+        chunk_workers.push((idx, worker, elapsed_ms));
+        encoded_paths.push(path);
     }
 
     // Losslessly stitch all encoded chunks in order via ffmpeg concat demuxer.
@@ -909,8 +972,29 @@ fn read_mem_mib() -> (u64, u64) {
 }
 
 fn detect_gpus(ram_total_mib: u64) -> Vec<NodeGpu> {
+    // Hardware GPU topology is static across a process's lifetime; cache it in a `OnceLock` so
+    // `Ping` telemetry RPCs reflect true sub-millisecond Thunderbolt RTT instead of spawning
+    // `llama-server --list-devices` (~150-250 ms Vulkan init) on every health check.
+    static CACHED_GPUS: std::sync::OnceLock<Vec<NodeGpu>> = std::sync::OnceLock::new();
+    CACHED_GPUS.get_or_init(|| detect_gpus_uncached(ram_total_mib)).clone()
+}
+
+fn detect_gpus_uncached(ram_total_mib: u64) -> Vec<NodeGpu> {
+    // Tier 1: Query `llama-server --list-devices`, which enumerates real ggml Vulkan/CUDA/ROCm
+    // devices alongside their exact allocatable VRAM in MiB (no `vulkaninfo` dependency needed).
+    if Path::new("/usr/bin/llama-server").is_file()
+        && let Ok(out) = Command::new("/usr/bin/llama-server").arg("--list-devices").output()
+        && out.status.success()
+    {
+        let combined = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let parsed = parse_llama_devices(&combined);
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+
+    // Tier 2: Fall back to `vulkaninfo --summary` when installed.
     let mut gpus = Vec::new();
-    // Prefer real Vulkan physical device list when vulkaninfo is installed.
     if Path::new("/usr/bin/vulkaninfo").is_file()
         && let Ok(out) = Command::new("/usr/bin/vulkaninfo").arg("--summary").output()
         && out.status.success()
@@ -933,6 +1017,98 @@ fn detect_gpus(ram_total_mib: u64) -> Vec<NodeGpu> {
         if let Some(name) = cur_name.take() {
             push_vulkan_gpu(&mut gpus, name, cur_discrete, ram_total_mib);
         }
+    }
+    if !gpus.is_empty() {
+        return gpus;
+    }
+
+    // Tier 3: Sysfs DRM hardware fallback so integrated/discrete GPUs are never reported as absent.
+    detect_gpus_from_sysfs(ram_total_mib)
+}
+
+fn parse_llama_devices(output: &str) -> Vec<NodeGpu> {
+    let mut gpus = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let Some((tag, rest)) = trimmed.split_once(':') else { continue };
+        let tag_lower = tag.trim().to_ascii_lowercase();
+        let is_gpu_backend = tag_lower.starts_with("vulkan")
+            || tag_lower.starts_with("cuda")
+            || tag_lower.starts_with("rocm")
+            || tag_lower.starts_with("hip")
+            || tag_lower.starts_with("sycl")
+            || tag_lower.starts_with("metal");
+        if !is_gpu_backend {
+            continue;
+        }
+        let rest = rest.trim();
+        let lower = rest.to_ascii_lowercase();
+        if lower.contains("llvmpipe") || lower.contains("lavapipe") {
+            continue;
+        }
+        // Expected format: "Intel(R) Iris(R) Xe Graphics (TGL GT2) (11730 MiB, 10557 MiB free)"
+        let Some(open_paren) = rest.rfind('(') else { continue };
+        let name = rest[..open_paren].trim().to_owned();
+        if name.is_empty() {
+            continue;
+        }
+        let mem_part = &rest[open_paren + 1..];
+        let vram_mib = mem_part
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|tok| !tok.is_empty())
+            .and_then(|tok| tok.parse::<u64>().ok())
+            .unwrap_or(0);
+        let name_lower = name.to_ascii_lowercase();
+        let vendor = if name_lower.contains("nvidia") {
+            "NVIDIA"
+        } else if name_lower.contains("amd") || name_lower.contains("radeon") {
+            "AMD"
+        } else if name_lower.contains("intel") {
+            "Intel"
+        } else {
+            "GPU"
+        };
+        let discrete = tag_lower.starts_with("cuda")
+            || vendor == "NVIDIA"
+            || (vendor == "Intel" && name_lower.contains("arc"))
+            || (vendor == "AMD" && (name_lower.contains("rx ") || name_lower.contains("pro ")));
+        gpus.push(NodeGpu { name, vendor: vendor.to_owned(), vram_mib, discrete });
+    }
+    gpus
+}
+
+fn detect_gpus_from_sysfs(ram_total_mib: u64) -> Vec<NodeGpu> {
+    let mut gpus = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else { return gpus };
+    let mut cards: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("card") && !n.contains('-') && n[4..].bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+        .collect();
+    cards.sort();
+    for card in cards {
+        let vendor_hex = fs::read_to_string(card.join("device/vendor")).unwrap_or_default();
+        let vendor_hex = vendor_hex.trim();
+        let (vendor, default_name, discrete_default) = match vendor_hex {
+            "0x8086" => ("Intel", "Intel Graphics", false),
+            "0x10de" => ("NVIDIA", "NVIDIA GPU", true),
+            "0x1002" => ("AMD", "AMD Radeon Graphics", false),
+            _ => continue,
+        };
+        let sysfs_vram = fs::read_to_string(card.join("device/mem_info_vram_total"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&b| b > 0)
+            .map(|b| b / (1024 * 1024));
+        let discrete = discrete_default || sysfs_vram.is_some_and(|v| v >= 2048);
+        let vram_mib = sysfs_vram
+            .or_else(|| probe_drm_vram_mib(vendor))
+            .unwrap_or_else(|| if discrete { 8192 } else { (ram_total_mib / 2).min(8192) });
+        gpus.push(NodeGpu { name: default_name.to_owned(), vendor: vendor.to_owned(), vram_mib, discrete });
     }
     gpus
 }
@@ -1086,5 +1262,25 @@ mod tests {
 
         stop.store(true, Ordering::Relaxed);
         let _ = handle.join();
+    }
+
+    #[test]
+    fn parses_llama_server_vulkan_and_cuda_device_vram_accurately() {
+        let sample = "\
+Available devices:
+  Vulkan0: Intel(R) Iris(R) Xe Graphics (TGL GT2) (11730 MiB, 10557 MiB free)
+  Vulkan1: llvmpipe (LLVM 21.1.0, 256 bits) (7600 MiB, 7600 MiB free)
+  CUDA0: NVIDIA L40S (46068 MiB, 45200 MiB free)
+";
+        let gpus = parse_llama_devices(sample);
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].name, "Intel(R) Iris(R) Xe Graphics (TGL GT2)");
+        assert_eq!(gpus[0].vendor, "Intel");
+        assert_eq!(gpus[0].vram_mib, 11_730);
+        assert!(!gpus[0].discrete);
+        assert_eq!(gpus[1].name, "NVIDIA L40S");
+        assert_eq!(gpus[1].vendor, "NVIDIA");
+        assert_eq!(gpus[1].vram_mib, 46_068);
+        assert!(gpus[1].discrete);
     }
 }

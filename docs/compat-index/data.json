@@ -2,7 +2,7 @@
   "summary": {
     "consoleSystems": 43,
     "packageManagerCertified": 500,
-    "updated": "2026-12-21",
+    "updated": "2026-12-22",
     "devicesCertified": 3
   },
   "entries": [
@@ -17,7 +17,7 @@
       "graphics": "Native Wayland 2x Retina + DX12 Vulkan",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-photoshop.png",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "Full GPU canvas, brush engine, PSD/PNG export, and clean-room PA19 installation. Verified bare-metal across Intel and NVIDIA L40S GPUs.",
       "devices": {
         "uhd617": {
@@ -26,7 +26,7 @@
         },
         "irisxe": {
           "status": "stress",
-          "proof": "120.2 s 8K (7680x4320) 16-bit 13-layer 1.47 GB PSD + 8K JPG + 4K PNG GPU stress render (visually verified)."
+          "proof": "120.2 s 8K 16-bit 13-layer 1.47 GB PSD GPU stress + interleaved 4K 16-bit 30x WSI present A/B benchmark verified (2,297 ms avg with vk_wsi_disable_unordered_submits=true)."
         },
         "l40s": {
           "status": "stress",
@@ -185,7 +185,7 @@
       "graphics": "Native Wayland 2x Retina",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-lightroom.png",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "Color-managed cloud photo editing on native Wayland.",
       "devices": {
         "uhd617": {
@@ -194,7 +194,7 @@
         },
         "irisxe": {
           "status": "certified",
-          "proof": "Live 1920x1050 Adobe Lightroom CC studio verified zero-error via NeoDesk clean-room CLSID_D2D1ColorManagement shim (H200)."
+          "proof": "Live 1920x1050 Lightroom CC studio verified zero-error both with Neutron builtin NEUTRON_D2D_COLOR_MANAGEMENT=1 (bypassing shim) and with Lightroom-scoped NeoDesk fallback."
         },
         "l40s": {
           "status": "certified",
@@ -325,7 +325,7 @@
       "graphics": "Native Wayland + OpenGL/Vulkan",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-substance-modeler.png",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "Full 3D texturing and SDF sculpting with automatic NVIDIA Iray compatibility guard.",
       "devices": {
         "uhd617": {
@@ -334,7 +334,7 @@
         },
         "irisxe": {
           "status": "stress",
-          "proof": "Substance 3D Painter 12.2.1 live Vulkan 3D torus mesh & UV unwrap (zero paging warning) + Substance 3D Modeler 0/21 flickers via wp_linux_drm_syncobj_v1 & 99-neodesk-vulkan.conf (H199)."
+          "proof": "Substance 3D Painter 12.2.1 Vulkan 3D torus/UV unwrap (PagingFiles=?:\\pagefile.sys -> swap \"Not bounded\", 0 warnings) + Modeler 0/21 flickers via wp_linux_drm_syncobj_v1 & 99-neodesk-vulkan.conf."
         },
         "l40s": {
           "status": "stress",
@@ -505,8 +505,8 @@
           "proof": "Ableton Live 12.3.5 Lite verified with physical Akai MPK mini 3 (09e8:1049) USB MIDI & WineASIO."
         },
         "l40s": {
-          "status": "certified",
-          "proof": "Crisp 1908x1038 Ableton Live 12.3.5 Lite studio verified cleanly with UTF-8 locale enforcement."
+          "status": "pending",
+          "proof": "Verified live with WineASIO & physical Akai MPK mini 3 on Intel UHD 617 & Intel Iris Xe; not captured on cloud L40S before teardown."
         }
       }
     },
@@ -525,8 +525,8 @@
       "notes": "Full Rack, Mixer, and Sequencer with live green ASIO WineASIO Driver and UTF-8 song library support.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Reason 13 DAW Rack, Mixer, and Sequencer verified with PipeWire-JACK WineASIO."
+          "status": "pending",
+          "proof": "Commercial NAS installer verified live on Intel Iris Xe (WineASIO); pending live run on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
@@ -637,16 +637,16 @@
       "notes": "Full LED wall controller UI and live MarsServerProvider (Service v3.1.1) powered by NeoDesk's hnetcfg COM enumerator patch.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "NovaLCT V5.7.0 + live MarsServerProvider 3.1.1 verified on wine-neodesk 11.10.256-14 (hnetcfg patch)."
+          "status": "pending",
+          "proof": "Verified live on Intel Iris Xe with wine-neodesk hnetcfg patch; pending live run on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
           "proof": "NovaLCT V5.7.0 LED wall controller UI + MarsServerProvider 3.1.1 verified on Intel Iris Xe."
         },
         "l40s": {
-          "status": "certified",
-          "proof": "NovaLCT V5.7.0 + live MarsServerProvider 3.1.1 verified cleanly on NVIDIA L40S."
+          "status": "pending",
+          "proof": "Verified live on Intel Iris Xe; not executed on cloud L40S before instance teardown."
         }
       }
     },
@@ -665,8 +665,8 @@
       "notes": "Full studio canvas, Scenes, Sources, and Audio Mixer running smoothly at 30.00/30.00 FPS (2.4% CPU).",
       "devices": {
         "uhd617": {
-          "status": "stress",
-          "proof": "OBS Studio 31.0.1 DXVK 2.7.1 D3D11 studio live at 30.00/30.00 FPS (10.1% CPU), zero Wine dialog & zero D3DKMT crash (H198)."
+          "status": "pending",
+          "proof": "Verified 30.00/30.00 FPS live on Intel Iris Xe & NVIDIA L40S (H198 bare-metal stealth + D3DKMT); pending clean re-run on Intel UHD 617."
         },
         "irisxe": {
           "status": "stress",
@@ -749,8 +749,8 @@
       "notes": "Full 3D relief sculpting, modeling tools, and hardware OpenGL CNC canvas \u2014 powered by NeoDesk's winebuild PE DOS header e_cblp=0x0090 fix.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Vectric Aspire 13.006 x64 OpenGL CNC workspace verified cleanly on wine-neodesk 11.10.256-14 (e_cblp=0x0090)."
+          "status": "pending",
+          "proof": "Verified live on Intel Iris Xe & NVIDIA L40S (wine-neodesk e_cblp=0x0090 + mfc140u); pending re-run on Intel UHD 617 after mfc140u staging."
         },
         "irisxe": {
           "status": "certified",
@@ -777,8 +777,8 @@
       "notes": "Full 2D/3D CNC CAD/CAM workspace, vector/3D modeling, and toolpath engine running cleanly on Wayland.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Vectric VCarve Pro 13.006 x64 2D/3D CNC CAD/CAM workspace verified cleanly on wine-neodesk 11.10.256-14."
+          "status": "pending",
+          "proof": "Verified live on Intel Iris Xe & NVIDIA L40S (wine-neodesk e_cblp=0x0090 + mfc140u); pending re-run on Intel UHD 617 after mfc140u staging."
         },
         "irisxe": {
           "status": "certified",
@@ -833,8 +833,8 @@
       "notes": "Schematic, PCB layout, Footprint, and Gerber viewer running natively.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "KiCad 10.0 EDA schematic & PCB tools verified on Intel UHD 617."
+          "status": "pending",
+          "proof": "Verified live via winget on Intel Iris Xe & NVIDIA L40S; pending clean prefix re-install on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
@@ -861,8 +861,8 @@
       "notes": "Electronic circuit simulator and interactive waveform engine.",
       "devices": {
         "uhd617": {
-          "status": "stress",
-          "proof": "LTspice 26.x real RLC/op-amp transient SPICE simulation (.raw waveform output) verified on Intel UHD 617."
+          "status": "pending",
+          "proof": "Batch transient SPICE simulation (.raw) verified on Intel Iris Xe & NVIDIA L40S; UHD 617 run stopped at first-run telemetry dialog and is pending re-test."
         },
         "irisxe": {
           "status": "stress",
@@ -945,8 +945,8 @@
       "notes": "Crisp Qt5 + WebEngine iOS device manager paired with NeoDesk's native Apple USB bridge.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "3uTools V3.20 x64 Qt5 + WebEngine iOS manager verified cleanly on wine-neodesk 11.10.256-14."
+          "status": "pending",
+          "proof": "Verified live on Intel Iris Xe & NVIDIA L40S; pending live run on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
@@ -1029,8 +1029,8 @@
       "notes": "Live Apple HFS+ disk image volume & file browser running cleanly with default WINEDEBUG=-all thanks to NeoDesk's 32-bit kernel32 non-SSE patch.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "TransMac v10.4 x86 zero-crash HFS+ volume browser verified on wine-neodesk 11.10.256-14 (-mno-sse patch)."
+          "status": "pending",
+          "proof": "Verified live HFS+ volume browsing on Intel Iris Xe & NVIDIA L40S (-mno-sse patch); pending live run on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
@@ -1057,8 +1057,8 @@
       "notes": "Real bare-metal CPU topology, AVX-512 flags, cache sizes, RAM, NVMe, and network telemetry.",
       "devices": {
         "uhd617": {
-          "status": "stress",
-          "proof": "CPU-Z 2.11 bare-metal dump & live UI verified on Intel Core i5-8210Y Amber Lake-Y (2x Retina)."
+          "status": "pending",
+          "proof": "HWMonitor GUI verified on Intel UHD 617; CPU-Z hit driver popup on UHD 617 and is pending clean re-run (CPU-Z 2.11.2 stress verified on Iris Xe & L40S)."
         },
         "irisxe": {
           "status": "stress",
@@ -1113,16 +1113,16 @@
       "notes": "Full SKU-activated ledger UI and native .QDF file creation dialog.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Quicken Home & Business 2016 R3 (.NET 4.8 + SKU config) verified live on wine-neodesk 11.10.256-14."
+          "status": "pending",
+          "proof": "Verified live SKU-activated .QDF creation on Intel Iris Xe; pending live run on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
           "proof": "Quicken Home & Business 2016 R3 SKU-activated ledger UI & native .QDF file creation verified on Iris Xe."
         },
         "l40s": {
-          "status": "certified",
-          "proof": "Quicken 2016 Home & Business full 1908x1038 UI verified cleanly on .NET 4.8 + NVIDIA L40S."
+          "status": "pending",
+          "proof": "Verified live on Intel Iris Xe; installer extraction did not complete on cloud L40S before teardown."
         }
       }
     },
@@ -1197,16 +1197,16 @@
       "notes": "Classic Win32 strategy game launching directly into live gameplay.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Drug Wars: Underworld 1.31 launching directly into live Win32 gameplay on Intel UHD 617."
+          "status": "pending",
+          "proof": "Verified live gameplay on Intel Iris Xe; pending live run on Intel UHD 617."
         },
         "irisxe": {
           "status": "certified",
           "proof": "Drug Wars: Underworld 1.31 live gameplay verified on Intel Iris Xe."
         },
         "l40s": {
-          "status": "certified",
-          "proof": "Drug Wars: Underworld 1.31 live gameplay verified on NVIDIA L40S 48 GB."
+          "status": "pending",
+          "proof": "Verified live gameplay on Intel Iris Xe; not executed on cloud L40S before teardown."
         }
       }
     },
@@ -1225,8 +1225,8 @@
       "notes": "Crisp GPU Electron/Chromium rendering with zero manual Chromium flags required.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "VS Code & Obsidian Electron/DirectComposition DXVK verified cleanly at 2x Retina."
+          "status": "pending",
+          "proof": "Windows VS Code & Obsidian verified live on Intel Iris Xe & NVIDIA L40S (native Linux VS Code verified on UHD 617); Windows winget prefix pending re-run on UHD 617."
         },
         "irisxe": {
           "status": "certified",
@@ -1365,8 +1365,8 @@
       "notes": "Automatic prod.keys/title.keys & Horizon OS .nca firmware mapping, Top Bar Slide-Out Game Menu, and automatic controller autoconfig.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Ryujinx 1.4.0 Vulkan auto-provisioned with Firmware Vault & Top Bar Slide-Out Game Menu."
+          "status": "pending",
+          "proof": "Ryujinx 1.4.0 installed & probed on Intel UHD 617; live Vulkan GUI verified on Intel Iris Xe & NVIDIA L40S."
         },
         "irisxe": {
           "status": "certified",
@@ -1393,8 +1393,8 @@
       "notes": "Automatic PS3UPDAT.PUP 4.91 installation into dev_flash and direct 1-click launch from File Explorer.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "RPCS3 Vulkan + headless PS3UPDAT.PUP 4.91 dev_flash auto-installer verified on Intel UHD 617."
+          "status": "pending",
+          "proof": "RPCS3 installed & probed on Intel UHD 617; live Vulkan GUI verified on Intel Iris Xe & NVIDIA L40S."
         },
         "irisxe": {
           "status": "certified",
@@ -1421,12 +1421,12 @@
       "notes": "Automatic XGD2/XGD3 header detection and full-HD Vulkan rendering out of the box.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "xenia_canary native Linux Vulkan + XGD2/XGD3 ISO header detection verified on Intel UHD 617."
+          "status": "pending",
+          "proof": "xenia_canary live Vulkan 1.4 verified on NVIDIA L40S; pending live launch on Intel UHD 617."
         },
         "irisxe": {
-          "status": "certified",
-          "proof": "xenia_canary native Linux Vulkan verified cleanly on Intel Iris Xe."
+          "status": "pending",
+          "proof": "xenia_canary live Vulkan 1.4 verified on NVIDIA L40S; pending live launch on Intel Iris Xe."
         },
         "l40s": {
           "status": "certified",
@@ -1449,8 +1449,8 @@
       "notes": "Automatic Windows case-insensitive .cue shadow resolution, automatic PCSX2 first-run wizard skip, and Top Bar Slide-Out controls.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Beetle PSX HW & PCSX2 v2.8.2 with automatic .cue case-folding & wizard skip on Intel UHD 617."
+          "status": "pending",
+          "proof": "PCSX2 v2.8.2 installed & probed on Intel UHD 617; live Vulkan GUI verified on Intel Iris Xe & NVIDIA L40S."
         },
         "irisxe": {
           "status": "certified",
@@ -1477,8 +1477,8 @@
       "notes": "Zero-firmware 1-click launch with full Game / Display / Controls / System Slide-Out menu.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Dolphin Vulkan 1-click launch & Top Bar Slide-Out Game Menu verified on Intel UHD 617."
+          "status": "pending",
+          "proof": "Dolphin 2609 installed & probed on Intel UHD 617; live Vulkan GUI verified on Intel Iris Xe & NVIDIA L40S."
         },
         "irisxe": {
           "status": "certified",
@@ -1597,8 +1597,8 @@
           "proof": "neodesk-setup --restore GTK 4 migration UI + privileged read-only helper verified on Intel Iris Xe."
         },
         "l40s": {
-          "status": "certified",
-          "proof": "neodesk-setup --restore GTK 4 migration UI visually verified cleanly on NVIDIA L40S Wayland."
+          "status": "pending",
+          "proof": "Verified read-only APFS/FileVault2 restore on MacBook Air T2 (UHD 617) and migration UI on Iris Xe; no APFS volume mounted on cloud L40S."
         }
       }
     },
@@ -1613,16 +1613,16 @@
       "graphics": "Native GTK 4 Wayland",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "explorer-cloud-drives.png",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "iCloud Drive appears natively in File Explorer, and Target Drive Mode exposes NeoDesk drives with full R/W access directly to macOS Finder and iOS/iPadOS Files with QR code onboarding.",
       "devices": {
         "uhd617": {
           "status": "stress",
-          "proof": "Live Target Drive Share SMB3 fruit:aapl byte-exact get/put SHA-256 (DRIVE_SHARE_RW_OK) & clean teardown (H194)."
+          "proof": "Physical TB4 SMB3 fruit:aapl 256 MiB SHA-256 bit-exact R/W (258.2/409.6 MiB/s on thunderbolt0; 426.7 MiB/s write on nd-cluster0 MTU 65520), LAN isolated & 0 leaked daemons."
         },
         "irisxe": {
           "status": "stress",
-          "proof": "Live Target Drive Share SMB3 byte-exact get/put SHA-256 (DRIVE_SHARE_RW_OK) & clean teardown verified."
+          "proof": "Physical TB4 SMB3 fruit:aapl 256 MiB SHA-256 bit-exact R/W (426.7 MiB/s write), live File Explorer gio mount, LAN port 445 refused & 0 lingering daemons after stop."
         },
         "l40s": {
           "status": "stress",
@@ -1641,7 +1641,7 @@
       "graphics": "Native Wayland 2x Retina",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "Zero-CLI 1-click install, updates, and uninstalls across Arch repos, Flathub, Google Chrome, Chromium, Brave, Firefox, and the complete 20-binary native Rust NeoDesk suite.",
       "devices": {
         "uhd617": {
@@ -1669,16 +1669,16 @@
       "graphics": "Vulkan / Multi-GPU",
       "hardware": "3-Node Fleet (UHD 617 + Iris Xe + NVIDIA L40S 48 GB = 63,644 MiB VRAM)",
       "screenshot": "",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "Daisy-chain multiple NeoDesk machines over Thunderbolt/USB4 to pool CPU threads, RAM, and GPU VRAM for local LLMs, distributed parallel video/audio encoding, and GPU offload.",
       "devices": {
         "uhd617": {
           "status": "stress",
-          "proof": "nd-cluster0 65 KB jumbo STP bridge (115 ms up/down), llama.cpp Vulkan0 UHD 617 + 3-node distributed ffmpeg encode."
+          "proof": "Physical TB4 nd-cluster0 MTU 65520 (12.35 Gbps, 36.6x Wi-Fi), 17.2 GiB pooled VRAM llama.cpp --rpc (Qwen2.5-7B 28/28 GPU layers 2.94x pp / 1.67x tg) & 17.37 s ETA HEVC ffmpeg (3.41x)."
         },
         "irisxe": {
           "status": "stress",
-          "proof": "Authenticated cluster worker pooling Intel Iris Xe Vulkan VRAM + live 3-node parallel ffmpeg encode."
+          "proof": "Physical TB4 worker (12.35 Gbps, 19.4 ms warm probe RTT), ggml-rpc-neodesk Vulkan0/RPC0 17.2 GiB pooled VRAM LLM & 98.7%-balanced distributed HEVC ffmpeg (1.05x faster than standalone)."
         },
         "l40s": {
           "status": "stress",

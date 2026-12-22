@@ -106,6 +106,8 @@ dnsmasq
 samba
 llama-cpp
 ggml-vulkan
+ggml-rpc-neodesk
+vulkan-tools
 distcc
 moonlight-qt
 bluez-obex

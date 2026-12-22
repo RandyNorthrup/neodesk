@@ -1,0 +1,235 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-22T15:05:00Z",
+  "campaign": "H204 Physical Thunderbolt 4 Networking, Target Drive Share, Supercomputer Cluster, Internet Sharing & Wi-Fi 6 Hotspot Benchmarks",
+  "physical_topology": {
+    "cable": "Direct physical Thunderbolt 4 cable (PCIe tunneling / thunderbolt_net, 20 Gbps per lane, 2 lanes)",
+    "coordinator": {
+      "hostname": "randys-air",
+      "model": "Apple MacBook Air (T2, 2018)",
+      "cpu": "Intel Core i5-8210Y (2C/4T)",
+      "ram_mib": 7561,
+      "gpu": "Intel(R) UHD Graphics 617 (AML-KBL)",
+      "vram_mib": 5846,
+      "vram_free_mib": 4465,
+      "mesa": "Mesa 26.3.1-arch1.3",
+      "kernel": "7.2.11-arch1-Watanare-T2-1-t2",
+      "wifi_ip": "10.10.11.171",
+      "tb_cluster_ip": "10.240.184.74"
+    },
+    "worker": {
+      "hostname": "neodesk",
+      "model": "Lenovo ThinkPad L14 Gen 2",
+      "cpu": "Intel Core i5-1135G7 (4C/8T)",
+      "ram_mib": 15875,
+      "gpu": "Intel(R) Iris(R) Xe Graphics (TGL GT2)",
+      "vram_mib": 11730,
+      "vram_free_mib": 10557,
+      "mesa": "Mesa 26.3.2-arch1.1",
+      "wifi_ip": "10.10.11.40",
+      "tb_cluster_ip": "10.240.51.150"
+    },
+    "pooled_cluster_totals": {
+      "nodes": 2,
+      "cpu_threads": 12,
+      "ram_mib": 23436,
+      "gpus": 2,
+      "vram_mib": 17576,
+      "bridge_interface": "nd-cluster0",
+      "bridge_mtu": 65520,
+      "stp_enabled": true,
+      "llm_rpc_endpoints": [
+        "10.240.51.150:50052"
+      ]
+    }
+  },
+  "raw_transport_tcp": {
+    "payload_gib": 2,
+    "wifi_lan_mtu_1500": {
+      "throughput_mib_s": 40.2,
+      "throughput_gbps": 0.34,
+      "notes": "802.11 LAN baseline (10.10.11.171 -> 10.10.11.40)"
+    },
+    "tb4_direct_mtu_1500": {
+      "throughput_mib_s": 665.5,
+      "throughput_gbps": 5.58,
+      "speedup_vs_wifi": 16.55
+    },
+    "tb4_nd_cluster0_mtu_65520_forward": {
+      "direction": "randys-air -> neodesk-pc",
+      "throughput_mib_s": 1472.6,
+      "throughput_gbps": 12.35,
+      "speedup_vs_wifi": 36.63,
+      "speedup_vs_mtu_1500": 2.21,
+      "jumbo_ping_65000_df": {
+        "packets_sent": 5,
+        "packets_received": 5,
+        "loss_pct": 0.0,
+        "avg_rtt_ms": 6.005
+      }
+    },
+    "tb4_nd_cluster0_mtu_65520_reverse": {
+      "direction": "neodesk-pc -> randys-air",
+      "throughput_mib_s": 583.1,
+      "throughput_gbps": 4.89,
+      "notes": "RX CPU-bound on 2-core 7W i5-8210Y"
+    }
+  },
+  "cluster_control_plane_probe": {
+    "cold_before_gpu_cache_ms": 275.3,
+    "warm_after_oncelock_gpu_cache_ms": 19.4,
+    "speedup": 14.19
+  },
+  "target_drive_share_smb3": {
+    "payload_mib": 256,
+    "sha256_verified": true,
+    "gvfs_gio_mount_verified": true,
+    "lan_isolation_verified": "NT_STATUS_CONNECTION_REFUSED on Wi-Fi LAN 10.10.11.40:445",
+    "lingering_daemons_after_stop": 0,
+    "thunderbolt0_mtu_1500": {
+      "read_mib_s": 258.2,
+      "read_mb_s": 270.8,
+      "read_gbps": 2.17,
+      "write_mib_s": 409.6,
+      "write_mb_s": 429.5,
+      "write_gbps": 3.44
+    },
+    "nd_cluster0_mtu_65520": {
+      "read_mib_s": 98.1,
+      "read_mb_s": 102.8,
+      "read_wire_mb_s": 110.6,
+      "write_mib_s": 426.7,
+      "write_mb_s": 447.4,
+      "write_wire_mb_s": 569.9,
+      "write_gbps": 3.58
+    }
+  },
+  "distributed_ffmpeg_encode": {
+    "source": "30 s 1080p30 testsrc2 + stereo AAC (73 MB MP4), ffprobe verified",
+    "h264_libx264_veryfast_crf21": {
+      "randys_air_only_ms": 12901,
+      "neodesk_pc_only_ms": 4400,
+      "tb4_cluster_8_chunks_ms": 5743,
+      "tb4_cluster_15_chunks_eta_ms": 5907,
+      "speedup_vs_air": 2.25
+    },
+    "hevc_libx265_fast_crf24": {
+      "randys_air_only_ms": 59217,
+      "neodesk_pc_only_ms": 18294,
+      "tb4_cluster_8_chunks_naive_ms": 22194,
+      "tb4_cluster_15_chunks_eta_work_stealing_ms": 17366,
+      "worker_distribution": {
+        "neodesk_pc_chunks": 11,
+        "neodesk_pc_busy_ms": 15981,
+        "randys_air_chunks": 4,
+        "randys_air_busy_ms": 16199,
+        "load_balance_efficiency_pct": 98.7
+      },
+      "speedup_vs_air": 3.41,
+      "speedup_vs_neodesk_pc_alone": 1.05
+    }
+  },
+  "distributed_vulkan_llm_rpc": {
+    "package": "ggml-rpc-neodesk 1.3.0-1 + ggml-vulkan 1.3.0-1 + llama-cpp 1.2.0-1",
+    "prompt_tokens": 31,
+    "generated_tokens": 63,
+    "qwen2_5_3b_instruct_q4_k_m_1_95_gib": {
+      "randys_air_local_uhd617": {
+        "load_ms": 3987,
+        "prompt_tok_s": 8.58,
+        "gen_tok_s": 4.83,
+        "infer_ms": 16699
+      },
+      "two_node_wifi_0_34_gbps": {
+        "load_ms": 32127,
+        "prompt_tok_s": 16.63,
+        "gen_tok_s": 2.22,
+        "infer_ms": 30404,
+        "wall_ms": 64493
+      },
+      "two_node_tb4_auto_split": {
+        "load_ms": 3999,
+        "prompt_tok_s": 24.8,
+        "gen_tok_s": 7.45,
+        "infer_ms": 9821,
+        "wall_ms": 14973,
+        "load_speedup_vs_wifi": 8.03,
+        "gen_speedup_vs_wifi": 3.36,
+        "gen_speedup_vs_air": 1.54
+      },
+      "two_node_tb4_tensor_split_85_15": {
+        "load_ms": 3422,
+        "prompt_tok_s": 32.97,
+        "gen_tok_s": 8.39,
+        "infer_ms": 8587,
+        "wall_ms": 13241,
+        "load_speedup_vs_wifi": 9.39,
+        "prompt_speedup_vs_air": 3.84,
+        "gen_speedup_vs_wifi": 3.78,
+        "gen_speedup_vs_air": 1.74,
+        "wall_speedup_vs_wifi": 4.87
+      },
+      "neodesk_pc_local_irisxe": {
+        "load_ms": 1321,
+        "prompt_tok_s": 74.33,
+        "gen_tok_s": 10.59,
+        "infer_ms": 6395
+      }
+    },
+    "qwen2_5_7b_instruct_q4_k_m_4_36_gib_exceeds_air_vram": {
+      "vram_offload_split": "28/28 layers 100% GPU-offloaded across pooled 17.2 GiB VRAM (RPC0 Iris Xe: 21 layers, Vulkan0 UHD 617: 7 layers)",
+      "randys_air_local_spills_to_cpu": {
+        "load_ms": 6599,
+        "prompt_tok_s": 5.17,
+        "gen_tok_s": 2.09,
+        "infer_ms": 30830,
+        "wall_ms": 38318
+      },
+      "two_node_tb4_pooled_vram": {
+        "load_ms": 6730,
+        "prompt_tok_s": 15.18,
+        "gen_tok_s": 3.48,
+        "infer_ms": 16379,
+        "prompt_speedup_vs_air": 2.94,
+        "gen_speedup_vs_air": 1.67,
+        "infer_speedup_vs_air": 1.88
+      },
+      "openai_api_server_verified": {
+        "endpoint": "neodesk cluster llm (/v1/chat/completions)",
+        "health": "ok",
+        "prompt_tok_s": 12.2,
+        "gen_tok_s": 3.4
+      }
+    }
+  },
+  "thunderbolt_internet_sharing": {
+    "host": "randys-air (Ethernet uplink -> thunderbolt0 10.42.0.1/24, firewalld zone neodesk-shared-isolated)",
+    "client": "neodesk-pc (Wi-Fi OFF, DHCP 10.42.0.190/24)",
+    "external_https_status": 200,
+    "download_mb_s": 47.93,
+    "download_mbps": 383.4,
+    "host_ssh_isolation": "BLOCKED (ConnectionRefusedError Errno 111)"
+  },
+  "wifi6_hotspot_profiles": {
+    "ap_adapter": "Realtek RTL8852AE (wlp9s0, AP-capable) on neodesk-pc",
+    "client": "randys-air wlan0",
+    "private_profile": {
+      "firewall_zone": "trusted",
+      "ap_isolation": false,
+      "bandwidth_cap_mbps": "unlimited",
+      "external_https_status": 200,
+      "download_mb_s": 6.9,
+      "download_mbps": 55.2,
+      "host_ssh_access": "ALLOWED (SSH-2.0-OpenSSH_10.6)"
+    },
+    "guest_profile": {
+      "firewall_zone": "neodesk-shared-isolated",
+      "ap_isolation": true,
+      "bandwidth_cap_mbps": "25 down / 10 up (tc tbf + ingress)",
+      "external_https_status": 200,
+      "download_mb_s": 2.14,
+      "download_mbps": 17.15,
+      "host_ssh_access": "BLOCKED (ConnectionRefusedError)"
+    }
+  }
+}

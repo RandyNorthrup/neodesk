@@ -165,6 +165,25 @@ install_powershell() {
 	fi
 }
 
+install_ggml_rpc() {
+	if [ -f /usr/lib/ggml/libggml-rpc.so ] && [ -x /usr/bin/ggml-rpc-server ]; then
+		return 0
+	fi
+	echo "==> Installing NeoDesk Thunderbolt Cluster LLM RPC backend (ggml-rpc-neodesk)..."
+	if sudo pacman -S --noconfirm --needed ggml-rpc-neodesk >/dev/null 2>&1; then
+		return 0
+	fi
+	local rpc_work="$WORK/ggml-rpc"
+	mkdir -p "$rpc_work"
+	if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/packaging/ggml-rpc/PKGBUILD" ]; then
+		cp "$SCRIPT_DIR/packaging/ggml-rpc/PKGBUILD" "$rpc_work/PKGBUILD"
+	else
+		curl -fsSL -o "$rpc_work/PKGBUILD" "${RAW_BASE}/packaging/ggml-rpc/PKGBUILD"
+	fi
+	(cd "$rpc_work" && makepkg --syncdeps --noconfirm)
+	sudo pacman -U --noconfirm "$rpc_work"/ggml-rpc-neodesk-*.pkg.tar.zst
+}
+
 enable_multilib_repo() {
 	if ! grep -Eq '^[[:space:]]*\[multilib\]' /etc/pacman.conf; then
 		echo "==> Enabling Arch [multilib] repository for 32-bit Windows & Vulkan support..."
@@ -208,7 +227,7 @@ configure_multilib_and_32bit() {
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk \
 		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
 		gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-dnssd \
-		networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan networkmanager-l2tp strongswan networkmanager-vpnc networkmanager-pptp wireguard-tools dnsmasq samba llama-cpp ggml-vulkan distcc moonlight-qt \
+		networkmanager-openvpn networkmanager-openconnect networkmanager-strongswan networkmanager-l2tp strongswan networkmanager-vpnc networkmanager-pptp wireguard-tools dnsmasq samba llama-cpp ggml-vulkan vulkan-tools distcc moonlight-qt \
 		dkms usbutils libgphoto2 gphoto2 dfu-util libmbim libqmi evdi-dkms displaylink \
 		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
 		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
@@ -384,6 +403,7 @@ fi
 configure_multilib_and_32bit
 install_win11_icons
 install_powershell
+install_ggml_rpc
 configure_services
 
 echo "==> Verifying installation..."

@@ -1582,7 +1582,14 @@ pub fn hotspot_settings(
         ("group".to_owned(), to_val(Value::from(vec!["ccmp".to_owned()]))?),
         ("psk".to_owned(), to_val(Value::from(password.to_owned()))?),
     ]);
-    let ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    let mut ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    if let Some(gw_ip) = choose_non_colliding_shared_gateway(interface) {
+        let addr_entry: HashMap<String, OwnedValue> = HashMap::from([
+            ("address".to_owned(), to_val(Value::from(gw_ip))?),
+            ("prefix".to_owned(), to_val(Value::from(24_u32))?),
+        ]);
+        ipv4.insert("address-data".to_owned(), to_val(Value::from(vec![addr_entry]))?);
+    }
     let ipv6 = HashMap::from([("method".to_owned(), to_val(Value::from("ignore".to_owned()))?)]);
     Ok(HashMap::from([
         ("connection".to_owned(), conn),
@@ -1643,7 +1650,14 @@ pub fn hotspot_profile_settings(
     if profile.ap_isolation {
         wireless.insert("ap-isolation".to_owned(), to_val(Value::from(1_i32))?);
     }
-    let ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    let mut ipv4 = HashMap::from([("method".to_owned(), to_val(Value::from("shared".to_owned()))?)]);
+    if let Some(gw_ip) = choose_non_colliding_shared_gateway(interface) {
+        let addr_entry: HashMap<String, OwnedValue> = HashMap::from([
+            ("address".to_owned(), to_val(Value::from(gw_ip))?),
+            ("prefix".to_owned(), to_val(Value::from(24_u32))?),
+        ]);
+        ipv4.insert("address-data".to_owned(), to_val(Value::from(vec![addr_entry]))?);
+    }
     let ipv6 = HashMap::from([("method".to_owned(), to_val(Value::from("ignore".to_owned()))?)]);
     let mut map = HashMap::from([
         ("connection".to_owned(), conn),
@@ -1669,6 +1683,44 @@ pub fn hotspot_profile_settings(
         map.insert("802-11-wireless-security".to_owned(), security);
     }
     Ok(map)
+}
+
+/// If `10.42.0.0/24` (NetworkManager's default `ipv4.method=shared` subnet) is already assigned to
+/// another interface — for example when this machine receives upstream Internet over Thunderbolt or
+/// USB Internet Sharing — choose the first free `10.42.<N>.1` gateway so chaining Sharing -> Hotspot
+/// never creates an overlapping route collision.
+fn choose_non_colliding_shared_gateway(exclude_iface: Option<&str>) -> Option<String> {
+    let out = std::process::Command::new("/usr/bin/ip").args(["-4", "-o", "addr", "show"]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    pick_non_colliding_shared_gateway(&String::from_utf8_lossy(&out.stdout), exclude_iface)
+}
+
+fn pick_non_colliding_shared_gateway(ip_output: &str, exclude_iface: Option<&str>) -> Option<String> {
+    let mut used_third_octets = std::collections::HashSet::new();
+    for line in ip_output.lines() {
+        let mut parts = line.split_whitespace();
+        let _idx = parts.next();
+        let Some(iface) = parts.next() else { continue };
+        if exclude_iface.is_some_and(|ex| ex == iface) {
+            continue;
+        }
+        let Some(cidr) = parts.skip_while(|t| *t != "inet").nth(1) else { continue };
+        let Some(ip) = cidr.split('/').next() else { continue };
+        let octets: Vec<&str> = ip.split('.').collect();
+        if octets.len() == 4
+            && octets[0] == "10"
+            && octets[1] == "42"
+            && let Ok(third) = octets[2].parse::<u8>()
+        {
+            used_third_octets.insert(third);
+        }
+    }
+    if !used_third_octets.contains(&0) {
+        return None;
+    }
+    (1_u8..=250).find(|n| !used_third_octets.contains(n)).map(|n| format!("10.42.{n}.1"))
 }
 
 #[cfg(test)]
@@ -1746,5 +1798,9 @@ mod tests {
             "Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\t\t * AP\n\tBand 1:\n"
         ));
         assert!(!parse_iw_supports_ap("Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\tBand 1:\n"));
+        // Chained sharing subnet collision avoidance:
+        let tb_uplink = "2: thunderbolt0    inet 10.42.0.190/24 brd 10.42.0.255 scope global thunderbolt0\n";
+        assert_eq!(pick_non_colliding_shared_gateway(tb_uplink, Some("wlp9s0")).as_deref(), Some("10.42.1.1"));
+        assert_eq!(pick_non_colliding_shared_gateway(tb_uplink, Some("thunderbolt0")), None);
     }
 }

@@ -49,6 +49,11 @@ mkdir -p "$work/powershell"
 cp "$root/packaging/powershell/PKGBUILD" "$root/packaging/powershell/powershell-neodesk.install" "$work/powershell/"
 (cd "$work/powershell" && makepkg --syncdeps --noconfirm)
 
+echo "==> Building ggml-rpc-neodesk Arch package (Thunderbolt Cluster LLM RPC backend & server)..."
+mkdir -p "$work/ggml-rpc"
+cp "$root/packaging/ggml-rpc/PKGBUILD" "$work/ggml-rpc/"
+(cd "$work/ggml-rpc" && makepkg --syncdeps --noconfirm)
+
 if [ -f "$root/packaging/repo/neodesk-keyring/neodesk.gpg" ] || [ -n "${NEODESK_GPG_KEY:-}" ]; then
 	echo "==> Building neodesk-keyring Arch package..."
 	mkdir -p "$work/neodesk-keyring"
@@ -127,6 +132,7 @@ cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/win11-icons/win11-icon-theme-neodesk-*.pkg.tar.zst "$out_dir/"
 cp "$work"/powershell/powershell-neodesk-*.pkg.tar.zst "$out_dir/"
+cp "$work"/ggml-rpc/ggml-rpc-neodesk-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/neodesk-keyring" ]; then
 	cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
 fi

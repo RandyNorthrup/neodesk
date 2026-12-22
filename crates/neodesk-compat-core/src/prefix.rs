@@ -917,11 +917,14 @@ pub fn render_registry_patch_with_options(
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
     out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
-    // Override Wine's 1999-era `C:\pagefile.sys 27 77` default with realistic modern virtual memory
-    // limits (16–32 GiB backed by NeoDesk zram + swap) so heavy 3D/creative apps such as Adobe
-    // Substance 3D Painter never emit bogus low-paging-file warnings.
+    // Override Wine's 1999-era `C:\pagefile.sys 27 77` default with Windows 11's modern
+    // system-managed `?:\pagefile.sys` (`REG_MULTI_SZ`, no fixed bounds — matching upstream
+    // Nico-LaFoucate/neutron-wine#24) so 3D/creative apps such as Adobe Substance 3D Painter
+    // report unbounded virtual memory and never emit spurious low-paging-file warnings.
     out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Session Manager\\Memory Management]\r\n");
-    out.push_str("\"PagingFiles\"=\"C:\\\\pagefile.sys 16384 32768\"\r\n\r\n");
+    out.push_str(
+        "\"PagingFiles\"=hex(7):3f,00,3a,00,5c,00,70,00,61,00,67,00,65,00,66,00,69,00,6c,00,65,00,2e,00,73,00,79,00,73,00,00,00,00,00\r\n\r\n",
+    );
     // Universal NeoDesk Windows compatibility runtime (Direct2D 1.1+ effects, DirectWrite Selawik/
     // Carlito/Caladea font substitution, WinRT ProtectionPolicyManager/Web.Http/Language/Json, UIA).
     out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows]\r\n");
@@ -1481,6 +1484,9 @@ mod tests {
         assert!(reg.contains("\"ShowCrashDialog\"=dword:00000000"));
         assert!(reg.contains("Windows NT\\CurrentVersion\\AeDebug]\r\n\"Auto\"=\"0\"\r\n\"Debugger\"=\"\""));
         assert!(reg.contains("\"LogPixels\"=dword:000000c0"));
+        assert!(reg.contains(
+            "\"PagingFiles\"=hex(7):3f,00,3a,00,5c,00,70,00,61,00,67,00,65,00,66,00,69,00,6c,00,65,00,2e,00,73,00,79,00,73,00,00,00,00,00"
+        ));
         assert!(reg.contains("\"Hilight\"=\"183 110 121\""));
 
         let x11_reg = render_registry_patch_with_dpi(GraphicsDriver::X11, None, 96);

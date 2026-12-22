@@ -630,7 +630,7 @@ fn hotspot_limits(
     if down_mbps > 0 {
         let rate = format!("{down_mbps}mbit");
         let code = (env.run)(&[
-            TC, "qdisc", "replace", "dev", interface, "root", "tbf", "rate", &rate, "burst", "64kbit", "latency",
+            TC, "qdisc", "replace", "dev", interface, "root", "tbf", "rate", &rate, "burst", "256kbit", "latency",
             "50ms",
         ]);
         if code != 0 {
@@ -645,7 +645,7 @@ fn hotspot_limits(
         let rate = format!("{up_mbps}mbit");
         let code = (env.run)(&[
             TC, "filter", "add", "dev", interface, "parent", "ffff:", "protocol", "all", "u32", "match", "u32", "0",
-            "0", "police", "rate", &rate, "burst", "64kbit", "drop", "flowid", ":1",
+            "0", "police", "rate", &rate, "burst", "256kbit", "drop", "flowid", ":1",
         ]);
         if code != 0 {
             return Err(HelperError::Failed(format!("tc ingress police filter failed with status {code}")));

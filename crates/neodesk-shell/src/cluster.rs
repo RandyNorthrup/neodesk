@@ -548,7 +548,8 @@ impl ClusterSurface {
         let cfg = self.0.config.borrow().clone();
         let (tx, rx) = std::sync::mpsc::channel::<Vec<ClusterNodeInfo>>();
         std::thread::spawn(move || {
-            let local = ClusterNodeInfo::probe_local(cfg.control_port, cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port));
+            let local_rpc = (cfg.role == ClusterRole::Worker && cfg.enable_llm_rpc).then_some(cfg.llm_rpc_port);
+            let local = ClusterNodeInfo::probe_local(cfg.control_port, local_rpc);
             let mut nodes = vec![local];
             for peer in &cfg.peers {
                 if let Ok(info) = cluster::probe_peer(peer, &cfg.shared_secret, Duration::from_secs(2)) {

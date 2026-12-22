@@ -1951,6 +1951,26 @@ static HRESULT WINAPI my_RegisterEffectFromString(
     return real_RegisterEffectFromString(f1, effect_id, xml, bindings, count, factory_fn);
 }
 
+/* Per Nico-LaFoucate/neutron-wine#23, registering a passthrough CLSID_D2D1ColorManagement
+ * globally can break Premiere Pro, After Effects, Photoshop, and Illustrator because they fall
+ * back to their own color-management pipeline when the D2D effect is absent. Scope our fallback
+ * strictly to Adobe Lightroom CC (or explicit NEODESK_D2D_COLOR_MANAGEMENT=1) and defer to
+ * Neutron Wine's builtin implementation whenever NEUTRON_D2D_COLOR_MANAGEMENT=1 is active. */
+static BOOL should_register_d2d_color_management(void)
+{
+    char env[16] = "";
+    if (GetEnvironmentVariableA("NEUTRON_D2D_COLOR_MANAGEMENT", env, sizeof(env)) > 0 && strcmp(env, "1") == 0)
+        return FALSE;
+    env[0] = '\0';
+    if (GetEnvironmentVariableA("NEODESK_D2D_COLOR_MANAGEMENT", env, sizeof(env)) > 0 && strcmp(env, "1") == 0)
+        return TRUE;
+    char exe[MAX_PATH] = "";
+    DWORD n = GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (!n || n >= sizeof(exe)) return FALSE;
+    exe[n] = '\0';
+    return contains_ci(exe, "lightroom.exe") != 0;
+}
+
 static void register_atlas_effect(void *factory)
 {
     static const WCHAR atlas_xml[] =
@@ -2096,11 +2116,15 @@ static void register_atlas_effect(void *factory)
     reg_fn(f1, &MY_CLSID_D2D1OpacityMetadata, opacity_meta_xml, opacity_meta_bindings, 1, atlas_create_effect);
     reg_fn(f1, &MY_CLSID_D2D1UnPremultiply, unpremul_xml, NULL, 0, atlas_create_effect);
     reg_fn(f1, &MY_CLSID_D2D1Opacity, opacity_xml, opacity_bindings, 1, atlas_create_effect);
-    if (FAILED(reg_fn(f1, &MY_CLSID_D2D1ColorManagement, cm_xml_cc, cm_bindings, 6, atlas_create_effect))) {
-        reg_fn(f1, &MY_CLSID_D2D1ColorManagement, cm_xml_unk, cm_bindings, 6, atlas_create_effect);
+    if (should_register_d2d_color_management()) {
+        if (FAILED(reg_fn(f1, &MY_CLSID_D2D1ColorManagement, cm_xml_cc, cm_bindings, 6, atlas_create_effect))) {
+            reg_fn(f1, &MY_CLSID_D2D1ColorManagement, cm_xml_unk, cm_bindings, 6, atlas_create_effect);
+        }
+        svg_log("ms365 ole32 shim: missing D2D1 built-in effects registered (Atlas/Tile/Border/DPI/Opacity/ColorManagement)");
+    } else {
+        svg_log("ms365 ole32 shim: missing D2D1 built-in effects registered (Atlas/Tile/Border/DPI/Opacity)");
     }
     COM_CALL(f1, 2, pUnkRelease)(f1);
-    svg_log("ms365 ole32 shim: missing D2D1 built-in effects registered (Atlas/Tile/Border/DPI/Opacity/ColorManagement)");
 }
 
 static HRESULT WINAPI my_D2D1CreateFactory(int type, REFIID iid, const void *opts, void **out)

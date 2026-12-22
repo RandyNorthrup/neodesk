@@ -604,8 +604,22 @@ impl NetworkFlyout {
     }
 
     fn apply_hotspot_limits(iface: &str, down_mbps: u32, up_mbps: u32) {
-        if !Path::new(HELPER).is_file() {
+        if iface.is_empty() || !Path::new(HELPER).is_file() {
             return;
+        }
+        // Avoid triggering an unnecessary Polkit prompt for `0 0` clear when no `tc` rate limit
+        // qdisc is currently attached to `iface`.
+        if down_mbps == 0 && up_mbps == 0 {
+            let has_limit = std::process::Command::new("/usr/bin/tc")
+                .args(["qdisc", "show", "dev", iface])
+                .output()
+                .is_ok_and(|o| {
+                    let s = String::from_utf8_lossy(&o.stdout);
+                    s.contains("qdisc tbf ") || s.contains("qdisc ingress ")
+                });
+            if !has_limit {
+                return;
+            }
         }
         let iface = iface.to_owned();
         let down = down_mbps.to_string();

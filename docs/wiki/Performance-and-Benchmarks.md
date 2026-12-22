@@ -1,6 +1,6 @@
 # Performance & Benchmarks
 
-Every number on this page is measured directly on real hardware and stamped with full provenance (UTC timestamp, Git commit, kernel, CPU, GPU, Mesa version, and starting/ending CPU temperatures) in [`reports/benchmarks-os.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-os.json), [`reports/benchmarks-compare.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-compare.json), and [`reports/benchmarks-vs-windows.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-vs-windows.json). No fabricated comparisons, no hidden thermal bias, and no cherry-picked metrics.
+Every number on this page is measured directly on real hardware and stamped with full provenance (UTC timestamp, Git commit, kernel, CPU, GPU, Mesa version, and starting/ending CPU temperatures) in [`reports/benchmarks-os.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-os.json), [`reports/benchmarks-compare.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-compare.json), [`reports/benchmarks-vs-windows.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/benchmarks-vs-windows.json), and [`reports/thunderbolt-cluster-benchmarks.json`](https://github.com/RandyNorthrup/neodesk/blob/main/reports/thunderbolt-cluster-benchmarks.json). No fabricated comparisons, no hidden thermal bias, and no cherry-picked metrics.
 
 **Reference test hardware:** Intel Core i5-8210Y @ 1.60 GHz (2C/4T, 7W fanless ultrabook), Intel UHD Graphics 617 (`Mesa 26.3.1`), 2560×1600 @ 2× HiDPI Retina + external display, Linux `7.2.11-arch1-Watanare-T2-1-t2`.
 
@@ -70,6 +70,62 @@ Measured on the exact same machine, kernel, and Mesa driver. To guarantee **zero
 - **Full Live Running NeoDesk Desktop Session** (`neodesk-comp` + `neodesk-bar` + `neodesk-shell` combined): **`128.09 MiB` PSS** (`41.99 MiB` comp + `24.53 MiB` bar + `61.57 MiB` shell), **`0.8%` idle CPU** (down from `261.3 MiB` PSS / `2.8%` CPU; bare-metal DRM idle wakeups have also been switched from 60 Hz polling to true event-driven `epoll` sleep in `drm.rs`).
 - **Cold System Boot (`systemd-analyze` on Apple T2 NVMe):** **`11.366 s`** total (`429 ms` kernel + `1.628 s` initrd + `9.307 s` userspace, including `3.48 s` Apple T2 hardware bridge init — down **2.27×** from `25.760 s`).
 - **User Session Login → Desktop (`systemd-analyze --user`):** **`169 ms`** (down **446×** from `75.4 s` after eliminating the GTK portal self-deadlock with `gtk::disable_portals()`).
+
+---
+
+## Physical Thunderbolt 4 Networking, Target Drive Share, Supercomputer Cluster & Wi-Fi 6 Hotspot Benchmarks (`reports/thunderbolt-cluster-benchmarks.json`)
+
+Measured directly across a **real physical Thunderbolt 4 cable** connecting two bare-metal NeoDesk OS laptops (`Apple MacBook Air T2`: `i5-8210Y` 2C/4T, `7.4 GiB` RAM, `Intel UHD 617` `5,846 MiB` VRAM ↔ `Lenovo ThinkPad L14 Gen 2`: `i5-1135G7` 4C/8T, `15.5 GiB` RAM, `Intel Iris Xe` `11,730 MiB` VRAM = **`2` nodes, `12` CPU threads, `22.9 GiB` RAM, `17.2 GiB` pooled Vulkan VRAM**).
+
+### 1. Raw Link Throughput & Jumbo-Frame Tuning (`2 GiB` TCP Stream)
+
+| Link & Configuration | Direction | Measured Throughput | Speedup vs Wi-Fi LAN | Notes |
+|---|---|---:|---:|---|
+| Wi-Fi LAN (`10.10.11.40`, `MTU 1500`) | Air → ThinkPad | `40.2 MiB/s` (`0.34 Gbps`) | `1.0×` | 802.11 baseline |
+| Physical TB4 `thunderbolt0` (`MTU 1500`) | Air → ThinkPad | `665.5 MiB/s` (`5.58 Gbps`) | **`16.6×`** | Default Ethernet-sized frames |
+| **Physical TB4 `nd-cluster0` (`MTU 65520` STP Bridge)** | **Air → ThinkPad** | **`1,472.6 MiB/s` (`12.35 Gbps`)** | **`36.6×`** | **`2.21×` faster than MTU 1500**; unfragmented `ping -M do -s 65000` 5/5 (0% loss, `6.005 ms` avg) |
+| Physical TB4 `nd-cluster0` (`MTU 65520` STP Bridge) | ThinkPad → Air | `583.1 MiB/s` (`4.89 Gbps`) | `14.5×` | RX CPU-bound on 7W 2-core i5-8210Y |
+
+*Why `MTU 65520` matters:* `thunderbolt_net` supports up to 64 KiB packets over PCIe DMA rings. Raising `nd-cluster0` and standalone Thunderbolt Target Drive Share links from `1500` to `65520` cuts per-byte kernel packet/interrupt overhead by **`~43×`**, lifting sustained single-stream throughput from **`5.58 Gbps` → `12.35 Gbps`** (`36.6×` Wi-Fi) without fragmenting packets.
+
+### 2. Target Drive Share Over Thunderbolt 4 (Ephemeral SMB3 `fruit:aapl`, `256 MiB` SHA-256 Bit-Exact)
+
+| Transport | Wall READ | Wall WRITE | Wire Peak WRITE | Security & Lifecycle Verification |
+|---|---:|---:|---:|---|
+| TB4 `thunderbolt0` (`MTU 1500`) | **`258.2 MiB/s` (`2.17 Gbps`)** | **`409.6 MiB/s` (`3.44 Gbps`)** | — | Bit-exact SHA-256, live File Explorer `gio mount`, LAN `10.10.11.40:445` `CONNECTION_REFUSED` |
+| TB4 `nd-cluster0` (`MTU 65520`) | `98.1 MiB/s` (`102.8 MB/s`) | **`426.7 MiB/s` (`3.58 Gbps`)** | **`569.9 MB/s`** | `drive-share-stop` kills isolated process group cleanly (`0` lingering `smbd`/`rpcd`/`avahi` daemons) |
+
+### 3. Distributed Supercomputer Video Encode (`neodesk cluster encode`, 30 s 1080p30 73 MB MP4, `ffprobe`-Verified)
+
+| Codec / Workload | `randys-air` Alone (4T) | `neodesk-pc` Alone (8T) | 2-Node TB4 Cluster (8 Chunks Naive) | **2-Node TB4 Cluster (15 Chunks ETA Work-Stealing)** | Speedup vs Air |
+|---|---:|---:|---:|---:|---:|
+| **H.264** (`libx264 veryfast crf 21`) | `12,901 ms` | `4,400 ms` | **`5,743 ms`** | `5,907 ms` | **`2.25×`** |
+| **HEVC** (`libx265 fast crf 24`) | `59,217 ms` | `18,294 ms` | `22,194 ms` | **`17,366 ms`** *(11 chunks PC `15.98 s` + 4 chunks Air `16.20 s` = `98.7%` balance)* | **`3.41×` (and `1.05×` faster than ThinkPad alone)** |
+
+*Why ETA-aware work-stealing beats static splitting:* With coarse 8-chunk static queues, a slow 7W node grabbing the final chunk stalls the entire job (`22.19 s`, slower than the ThinkPad alone!). NeoDesk's scheduler tracks each worker's measured per-chunk throughput and withholds tail chunks whenever a faster peer will finish sooner — achieving **`98.7%` load-balance efficiency** and beating even the faster standalone node (**`17.37 s` vs `18.29 s`**).
+
+### 4. Distributed Pooled-VRAM Local LLM Inference (`llama.cpp --rpc` via `ggml-rpc-neodesk` 1.3.0)
+
+| Model & Placement (`31` prompt / `63` gen tokens, bit-identical output) | Model Load | Prompt Eval | Token Gen | Infer Time | Total Wall | Key Takeaway |
+|---|---:|---:|---:|---:|---:|---|
+| **Qwen2.5-3B Q4_K_M (`1.95 GiB`)** — `randys-air` UHD 617 local | `3,987 ms` | `8.58 tok/s` | `4.83 tok/s` | `16,699 ms` | `20,686 ms` | Single 7W iGPU baseline |
+| Qwen2.5-3B — 2-Node **Wi-Fi** (`0.34 Gbps`) | `32,127 ms` | `16.63 tok/s` | `2.22 tok/s` | `30,404 ms` | `64,493 ms` | **Wi-Fi RPC is slower than local!** |
+| Qwen2.5-3B — 2-Node **TB4** (`12.35 Gbps`, auto split) | `3,999 ms` | `24.80 tok/s` | `7.45 tok/s` | `9,821 ms` | `14,973 ms` | **`8.03×` faster load / `3.36×` faster gen vs Wi-Fi** |
+| **Qwen2.5-3B — 2-Node TB4 (`--tensor-split 0.85,0.15`)** | **`3,422 ms`** | **`32.97 tok/s`** | **`8.39 tok/s`** | **`8,587 ms`** | **`13,241 ms`** | **`3.84×` prompt / `1.74×` gen vs Air; `4.87×` wall vs Wi-Fi** |
+| Qwen2.5-3B — `neodesk-pc` Iris Xe local | `1,321 ms` | `74.33 tok/s` | `10.59 tok/s` | `6,395 ms` | `7,716 ms` | Single Iris Xe local ceiling |
+| **Qwen2.5-7B Q4_K_M (`4.36 GiB`, exceeds Air free VRAM!)** — `randys-air` local (spills to CPU) | `6,599 ms` | `5.17 tok/s` | `2.09 tok/s` | `30,830 ms` | `38,318 ms` | Forced CPU spill on 4.4 GiB free VRAM |
+| **Qwen2.5-7B — 2-Node TB4 Pooled VRAM (`RPC0` 21L + `Vulkan0` 7L = 28/28 GPU)** | **`6,730 ms`** | **`15.18 tok/s`** | **`3.48 tok/s`** | **`16,379 ms`** | **`23,109 ms`** | **`2.94×` prompt / `1.67×` gen / `1.88×` faster infer; 100% GPU offloaded!** |
+
+- **Cluster control-plane latency:** Caching `llama-server --list-devices` GPU detection via `OnceLock` cut live TB4 cluster status probe RTT **`14.2×`** (`275.3 ms → 19.4 ms`).
+- **Live OpenAI API (`neodesk cluster llm`):** Verified `/health` (`{"status":"ok"}`) and `/v1/chat/completions` over `17.2 GiB` pooled VRAM (`12.20 pp / 3.40 tg tok/s` on Qwen2.5-7B).
+
+### 5. Real Hardware Thunderbolt Internet Sharing & Wi-Fi 6 Hotspot Profiles
+
+| Feature & Profile | Real Hardware Setup | External HTTPS | Measured Download | Host Firewall Isolation (`:22`) |
+|---|---|---:|---:|---|
+| **TB4 Internet Sharing** (`neodesk-shared-isolated`) | Air Ethernet → `thunderbolt0` → ThinkPad (Wi-Fi OFF) | `HTTP/2 200` | **`47.93 MB/s` (`383.4 Mbps`)** | **BLOCKED** (`ConnectionRefusedError`) |
+| **Wi-Fi 6 Hotspot — Private** (`trusted`, unlimited) | ThinkPad `RTL8852AE` AP → Air `wlan0` client | `HTTP/2 200` | **`6.90 MB/s` (`55.2 Mbps`)** | **ALLOWED** (`SSH-2.0-OpenSSH_10.6`) |
+| **Wi-Fi 6 Hotspot — Guest** (`neodesk-shared-isolated`, `ap-isolation 1`, `25/10 Mbps` `tc`) | ThinkPad `RTL8852AE` AP → Air `wlan0` client | `HTTP/2 200` | **`2.14 MB/s` (`17.15 Mbps` < `25 Mbps` cap)** | **BLOCKED** (`ConnectionRefusedError`) |
 
 ---
 

@@ -120,8 +120,19 @@ impl TransportCapabilities {
                     continue;
                 }
 
-                if driver == "thunderbolt-net" || subsystem == "thunderbolt" || iface.starts_with("thunderbolt") {
+                if iface == "nd-cluster0" {
                     caps.thunderbolt_ifaces.push(iface.to_owned());
+                } else if driver == "thunderbolt-net" || subsystem == "thunderbolt" || iface.starts_with("thunderbolt")
+                {
+                    // If this Thunderbolt port is enslaved to the `nd-cluster0` daisy-chain bridge,
+                    // expose the bridge itself instead of trying to bind a slave port directly.
+                    let enslaved_to_cluster = fs::read_link(entry.path().join("master"))
+                        .ok()
+                        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                        .is_some_and(|m| m == "nd-cluster0");
+                    if !enslaved_to_cluster {
+                        caps.thunderbolt_ifaces.push(iface.to_owned());
+                    }
                 } else if subsystem == "usb" || iface.starts_with("usb") {
                     caps.usb_ifaces.push(iface.to_owned());
                 } else if dev.exists() {
