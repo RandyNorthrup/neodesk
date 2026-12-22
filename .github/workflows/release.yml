@@ -45,9 +45,9 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed base-devel git rust python python-gobject gtk4 gtk4-layer-shell
           python-tomli-w python-cairo python-dbus sway grim wtype dbus uv just shellcheck shfmt actionlint zizmor
-          gitleaks osv-scanner libnm libsecret gnome-keyring util-linux pipewire wireplumber libwireplumber
-          ttf-dejavu gvfs wl-clipboard ffmpeg desktop-file-utils shared-mime-info bubblewrap papirus-icon-theme
-          hyprland wf-recorder upower noto-fonts-emoji github-cli
+          gitleaks osv-scanner libnm libsecret gnome-keyring util-linux pipewire pipewire-jack wireplumber
+          libwireplumber ttf-dejavu gvfs wl-clipboard ffmpeg desktop-file-utils shared-mime-info bubblewrap
+          papirus-icon-theme hyprland wf-recorder upower noto-fonts-emoji github-cli
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -58,7 +58,7 @@ jobs:
           # Ensure every mandatory runtime dependency declared in PKGBUILD is installed before unprivileged makepkg.
           deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]}")"
           # shellcheck disable=SC2086
-          pacman -Sy --noconfirm --needed $deps
+          pacman -Sy --noconfirm --needed --ask 4 $deps
           packaging/ci-prepare.sh
       # Resolve tag (git tag on tag push, or explicit/derived tag on manual workflow_dispatch) and verify alignment.
       - name: Verify tag, Cargo.toml version and CHANGELOG heading agree
