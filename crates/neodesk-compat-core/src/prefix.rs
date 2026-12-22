@@ -573,6 +573,11 @@ pub fn build_launch_env_with_system(
         // presents blank swapchain frames on Wine Wayland; OpenGL RHI renders full GPU-accelerated
         // Qt6 Quick UI crisply out of the box (overridable via `manifest.extra_env`).
         env.insert("QSG_RHI_BACKEND".to_owned(), "opengl".to_owned());
+        // Enforce strict Windows/NVIDIA in-order Vulkan WSI presentation semantics on Mesa drivers
+        // (prevents Mesa ANV unordered WSI submits from racing ahead of 2D UI overlay passes on
+        // Intel Iris Xe apps such as Adobe Substance 3D Modeler, `H199`; zero stall overhead and
+        // ignored by NVIDIA proprietary Vulkan; overridable via `manifest.extra_env`).
+        env.insert("vk_wsi_disable_unordered_submits".to_owned(), "true".to_owned());
         // Required by wine-neodesk's cross-process DirectComposition WebView2 bridge so DXVK's
         // `CreateSwapChainForComposition` succeeds for embedded `msedgewebview2.exe` hosts
         // (Microsoft 365 OneAuth sign-in, Adobe Creative Cloud, FL Studio, etc.).
@@ -912,6 +917,11 @@ pub fn render_registry_patch_with_options(
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
     out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]\r\n");
     let _ = write!(out, "\"LogPixels\"=dword:{clean_dpi:08x}\r\n\r\n");
+    // Override Wine's 1999-era `C:\pagefile.sys 27 77` default with realistic modern virtual memory
+    // limits (16–32 GiB backed by NeoDesk zram + swap) so heavy 3D/creative apps such as Adobe
+    // Substance 3D Painter never emit bogus low-paging-file warnings.
+    out.push_str("[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Session Manager\\Memory Management]\r\n");
+    out.push_str("\"PagingFiles\"=\"C:\\\\pagefile.sys 16384 32768\"\r\n\r\n");
     // Universal NeoDesk Windows compatibility runtime (Direct2D 1.1+ effects, DirectWrite Selawik/
     // Carlito/Caladea font substitution, WinRT ProtectionPolicyManager/Web.Http/Language/Json, UIA).
     out.push_str("[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows]\r\n");
@@ -1723,6 +1733,7 @@ mod tests {
         assert_eq!(env.get("DXVK_ENABLE_NVAPI").map(String::as_str), Some("1"));
         assert_eq!(env.get("MANGOHUD").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
+        assert_eq!(env.get("vk_wsi_disable_unordered_submits").map(String::as_str), Some("true"));
         assert_eq!(env.get("GAMEID").map(String::as_str), Some("umu-12345"));
         assert_eq!(env.get("PIPEWIRE_LATENCY").map(String::as_str), Some("128/48000"));
         assert_eq!(env.get("CUSTOM_FLAG").map(String::as_str), Some("1"));

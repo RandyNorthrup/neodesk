@@ -255,6 +255,7 @@ package() {
 		"$pkgdir/usr/lib/systemd/system/rustdesk.service.d/10-neodesk-wayland.conf"
 	install -Dm644 data/os/tmpfiles/99-neodesk-perf.conf "$pkgdir/usr/lib/tmpfiles.d/99-neodesk-perf.conf"
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
+	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
 	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
 	install -Dm644 data/os/firewalld/neodesk-shared-isolated.xml \

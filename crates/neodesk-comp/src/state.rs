@@ -41,6 +41,7 @@ use smithay::wayland::compositor::{
 use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
@@ -751,6 +752,8 @@ pub struct NeoDeskComp {
     pub dmabuf_state: DmabufState,
     /// Active `DmabufGlobal` once a GPU renderer advertises its supported formats.
     pub dmabuf_global: Option<DmabufGlobal>,
+    /// `wp_linux_drm_syncobj_v1` explicit GPU synchronization state for Vulkan / DXVK / EGL clients.
+    pub drm_syncobj_state: Option<DrmSyncobjState>,
     /// `ext-foreign-toplevel-list-v1` window list broadcast state.
     pub foreign_toplevel_list_state: ForeignToplevelListState,
     /// `xwayland-shell-v1` rootless `XWayland` surface association state.
@@ -942,6 +945,7 @@ impl NeoDeskComp {
             presentation_state: PresentationState::new::<Self>(&display_handle, 1),
             dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
+            drm_syncobj_state: None,
             foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,

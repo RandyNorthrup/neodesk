@@ -952,6 +952,7 @@ fn light_connector(
                         vblank_submitted_at: None,
                         vblank_timeouts: 0,
                         pending_presentation: None,
+                        pending_buffers: Vec::new(),
                         pending_redraw: true,
                         failed_frames: 0,
                         vrr_desired: None,
@@ -1147,6 +1148,64 @@ pub fn parse_vt_switch_keysym(modifiers: Modifiers, keysym_name: &str) -> Option
     None
 }
 
+/// Collect cloned [`smithay::backend::renderer::utils::Buffer`] handles for every surface in `surface`'s tree.
+///
+/// Reads [`RendererSurfaceStateUserData`](smithay::backend::renderer::utils::RendererSurfaceStateUserData)
+/// directly from the `SurfaceData` provided by `with_surface_tree_downward` (never calling `with_states`
+/// re-entrantly while the tree traversal already holds the surface lock).
+fn push_surface_tree_buffers(surface: &WlSurface, out: &mut Vec<smithay::backend::renderer::utils::Buffer>) {
+    smithay::wayland::compositor::with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, ()| smithay::wayland::compositor::TraversalAction::DoChildren(()),
+        |_, states, ()| {
+            if let Some(data) = states.data_map.get::<smithay::backend::renderer::utils::RendererSurfaceStateUserData>()
+                && let Ok(guard) = data.lock()
+                && let Some(buf) = guard.buffer()
+            {
+                out.push(buf.clone());
+            }
+        },
+        |_, _, ()| true,
+    );
+}
+
+/// Snapshot cloned [`Buffer`](smithay::backend::renderer::utils::Buffer) references for every mapped surface
+/// rendered on `output` during the current frame so `InnerBuffer::drop` cannot signal explicit-sync release
+/// points (`wp_linux_drm_syncobj_v1`) or `wl_buffer.release` until the GPU/KMS finishes consuming them (`H199`).
+fn collect_output_buffers(state: &NeoDeskComp, output: &Output) -> Vec<smithay::backend::renderer::utils::Buffer> {
+    let mut buffers = Vec::new();
+    let (render_output, _, _) = state.render_target_for_output(output);
+    if let CursorImageStatus::Surface(cursor_surf) = &state.cursor_status {
+        push_surface_tree_buffers(cursor_surf, &mut buffers);
+    }
+    if state.is_locked() {
+        if let Some(ls) = state.lock_surfaces.get(&render_output.name()) {
+            push_surface_tree_buffers(ls.wl_surface(), &mut buffers);
+        }
+        return buffers;
+    }
+    for window in state.space.elements() {
+        if state.window_belongs_to_output(window, &render_output)
+            && let Some(root) = window.wl_surface()
+        {
+            push_surface_tree_buffers(&root, &mut buffers);
+            for (popup, _) in smithay::desktop::PopupManager::popups_for_surface(&root) {
+                push_surface_tree_buffers(popup.wl_surface(), &mut buffers);
+            }
+        }
+    }
+    let layer_map = layer_map_for_output(&render_output);
+    for layer in layer_map.layers() {
+        let surf = layer.wl_surface();
+        push_surface_tree_buffers(surf, &mut buffers);
+        for (popup, _) in smithay::desktop::PopupManager::popups_for_surface(surf) {
+            push_surface_tree_buffers(popup.wl_surface(), &mut buffers);
+        }
+    }
+    buffers
+}
+
 /// Collect `wp_presentation` feedback callbacks from every surface belonging to `output` right before `queue_frame`.
 fn collect_output_presentation_feedback(
     state: &NeoDeskComp,
@@ -1236,6 +1295,11 @@ struct ActiveCrtc {
     vblank_timeouts: u32,
     /// `wp_presentation` feedback callbacks collected for the currently queued frame, delivered on real `VBlank`.
     pending_presentation: Option<OutputPresentationFeedback>,
+    /// Client buffers referenced by the queued frame; kept alive until `VBlank` so explicit-sync
+    /// `wp_linux_drm_syncobj_v1` release points and `wl_buffer.release` never fire while `GlesRenderer`
+    /// is still reading a client DMA-BUF (`H199`). Direct-scanout buffers are already retained by
+    /// Smithay's `DrmOutput` itself.
+    pending_buffers: Vec<smithay::backend::renderer::utils::Buffer>,
     /// Whether new client/compositor damage arrived for this CRTC while it was waiting for `VBlank`.
     pending_redraw: bool,
     /// Consecutive frames the kernel refused (`queue_frame`/`render_frame` errors); reset by a good frame.
@@ -1374,6 +1438,7 @@ impl DrmRuntime {
             .open(path, OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK)
             .map_err(|err| format!("libseat open {}: {err}", path.display()))?;
         let device_fd = DrmDeviceFd::new(DeviceFd::from(raw_fd));
+        let syncobj_fd = device_fd.clone();
         let (drm_device, notifier) =
             DrmDevice::new(device_fd.clone(), true).map_err(|err| format!("DrmDevice {}: {err}", path.display()))?;
         let gbm = GbmDevice::new(device_fd).map_err(|err| format!("GbmDevice {}: {err}", path.display()))?;
@@ -1410,6 +1475,15 @@ impl DrmRuntime {
                         }
                     };
                     state.dmabuf_global = Some(global);
+                }
+                if state.drm_syncobj_state.is_none()
+                    && smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&syncobj_fd)
+                {
+                    state.drm_syncobj_state = Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<NeoDeskComp>(
+                        &state.display_handle,
+                        syncobj_fd.clone(),
+                    ));
+                    log_drm(&format!("explicit sync (wp_linux_drm_syncobj_v1) enabled on {}", path.display()));
                 }
                 formats
             };
@@ -1512,6 +1586,7 @@ impl DrmRuntime {
                             && let Some(active) = gpu.crtcs.get_mut(&crtc_handle)
                         {
                             let _ = active.drm_output.frame_submitted();
+                            active.pending_buffers.clear();
                             active.waiting_vblank = false;
                             active.vblank_submitted_at = None;
                             active.vblank_timeouts = 0;
@@ -1539,6 +1614,7 @@ impl DrmRuntime {
                         if let Some(gpu) = rt.devices.get_mut(&dev_id) {
                             for active in gpu.crtcs.values_mut() {
                                 let _ = active.drm_output.frame_submitted();
+                                active.pending_buffers.clear();
                                 active.waiting_vblank = false;
                                 active.vblank_submitted_at = None;
                                 if let Some(mut fb) = active.pending_presentation.take() {
@@ -1716,6 +1792,7 @@ impl DrmRuntime {
             match switched {
                 Some(Ok(())) => {
                     if let Some(active) = gpu.crtcs.get_mut(&crtc_handle) {
+                        active.pending_buffers.clear();
                         active.waiting_vblank = false;
                         active.vblank_submitted_at = None;
                         active.vblank_timeouts = 0;
@@ -1793,6 +1870,7 @@ impl DrmRuntime {
                         ));
                     }
                     let _ = active.drm_output.frame_submitted();
+                    active.pending_buffers.clear();
                     active.waiting_vblank = false;
                     active.vblank_submitted_at = None;
                     if let Some(mut fb) = active.pending_presentation.take() {
@@ -1930,8 +2008,10 @@ impl DrmRuntime {
                             let _ = element.sync.wait();
                         }
                         let feedback = collect_output_presentation_feedback(state, &active.output, &res.states);
+                        let frame_buffers = collect_output_buffers(state, &active.output);
                         match active.drm_output.queue_frame(()) {
                             Ok(()) => {
+                                active.pending_buffers = frame_buffers;
                                 if let Some(mut old_fb) = active.pending_presentation.replace(feedback) {
                                     old_fb.discarded();
                                 }

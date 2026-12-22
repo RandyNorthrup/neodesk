@@ -55,6 +55,7 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -x /usr/lib/neodesk/neodesk-cpu-epp
 	test -f /usr/lib/tmpfiles.d/99-neodesk-perf.conf
 	test -f /usr/lib/environment.d/90-neodesk-perf.conf
+	test -f /usr/share/drirc.d/99-neodesk-vulkan.conf
 	grep -q "compression-algorithm = lz4" /usr/lib/systemd/zram-generator.conf.d/99-neodesk.conf
 	grep -q "kernel.split_lock_mitigate = 0" /usr/lib/sysctl.d/99-neodesk-gaming.conf
 	test -f /usr/share/applications/org.neodesk.PowerShell.desktop

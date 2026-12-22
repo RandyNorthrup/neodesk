@@ -27,10 +27,11 @@ use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState, get_children, get_parent,
-    is_sync_subsurface, with_states,
+    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SubsurfaceCachedState,
+    SurfaceAttributes, add_blocker, add_pre_commit_hook, get_children, get_parent, is_sync_subsurface, with_states,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
+use smithay::wayland::drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
@@ -70,13 +71,13 @@ use smithay::wayland::xdg_activation::{
 };
 use smithay::{
     delegate_alpha_modifier, delegate_compositor, delegate_content_type, delegate_cursor_shape, delegate_data_control,
-    delegate_data_device, delegate_dmabuf, delegate_ext_data_control, delegate_foreign_toplevel_list,
-    delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify, delegate_keyboard_shortcuts_inhibit,
-    delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
-    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_session_lock,
-    delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
-    delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog,
-    delegate_xdg_shell, delegate_xwayland_shell,
+    delegate_data_device, delegate_dmabuf, delegate_drm_syncobj, delegate_ext_data_control,
+    delegate_foreign_toplevel_list, delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify,
+    delegate_keyboard_shortcuts_inhibit, delegate_layer_shell, delegate_output, delegate_pointer_constraints,
+    delegate_pointer_gestures, delegate_presentation, delegate_primary_selection, delegate_relative_pointer,
+    delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager,
+    delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration,
+    delegate_xdg_dialog, delegate_xdg_shell, delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
@@ -122,6 +123,44 @@ fn apply_pending_desync_subsurface_positions(parent: &WlSurface) -> bool {
 impl CompositorHandler for NeoDeskComp {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.compositor_state
+    }
+
+    fn new_surface(&mut self, surface: &WlSurface) {
+        add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
+            let maybe_blocker = with_states(surface, |states| {
+                let has_new_buffer = matches!(
+                    states.cached_state.get::<SurfaceAttributes>().pending().buffer,
+                    Some(BufferAssignment::NewBuffer(_))
+                );
+                if !has_new_buffer {
+                    return None;
+                }
+                let mut guard = states.cached_state.get::<DrmSyncobjCachedState>();
+                let pending = guard.pending();
+                pending.release_point.as_ref()?;
+                pending.acquire_point.as_ref().and_then(|pt| pt.generate_blocker().ok())
+            });
+            if let Some((blocker, source)) = maybe_blocker {
+                let surf = surface.clone();
+                if state
+                    .loop_handle
+                    .insert_source(source, move |(), &mut (), comp| {
+                        let dh = comp.display_handle.clone();
+                        if let Some(client) = surf.client() {
+                            if let Some(data) = client.get_data::<ClientState>() {
+                                data.compositor_state.blocker_cleared(comp, &dh);
+                            } else if let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+                                data.compositor_state.blocker_cleared(comp, &dh);
+                            }
+                        }
+                        Ok(())
+                    })
+                    .is_ok()
+                {
+                    add_blocker(surface, blocker);
+                }
+            }
+        });
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
@@ -867,6 +906,12 @@ impl DmabufHandler for NeoDeskComp {
     }
 }
 
+impl DrmSyncobjHandler for NeoDeskComp {
+    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
+        self.drm_syncobj_state.as_mut()
+    }
+}
+
 impl ForeignToplevelListHandler for NeoDeskComp {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {
         &mut self.foreign_toplevel_list_state
@@ -945,6 +990,7 @@ impl KeyboardShortcutsInhibitHandler for NeoDeskComp {
 delegate_compositor!(NeoDeskComp);
 delegate_shm!(NeoDeskComp);
 delegate_dmabuf!(NeoDeskComp);
+delegate_drm_syncobj!(NeoDeskComp);
 delegate_xdg_shell!(NeoDeskComp);
 delegate_xdg_decoration!(NeoDeskComp);
 delegate_layer_shell!(NeoDeskComp);

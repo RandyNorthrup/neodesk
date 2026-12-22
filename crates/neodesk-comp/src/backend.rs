@@ -225,6 +225,19 @@ fn advertise_dmabuf(
         state.dmabuf_state.create_global::<NeoDeskComp>(&state.display_handle, formats)
     };
     state.dmabuf_global = Some(global);
+
+    if state.drm_syncobj_state.is_none()
+        && let Some(node) = render_node
+        && let Some(dev_path) = node.dev_path()
+        && let Ok(file) = fs::OpenOptions::new().read(true).write(true).open(&dev_path)
+    {
+        let fd =
+            smithay::backend::drm::DrmDeviceFd::new(smithay::utils::DeviceFd::from(std::os::fd::OwnedFd::from(file)));
+        if smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&fd) {
+            state.drm_syncobj_state =
+                Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<NeoDeskComp>(&state.display_handle, fd));
+        }
+    }
 }
 
 /// A GLES renderer on the first EGL device that can host one (a GPU render node or Mesa's software
