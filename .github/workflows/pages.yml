@@ -33,7 +33,7 @@ jobs:
       - name: Assemble static Compatibility Index site
         run: |
           mkdir -p _site/media/showcase
-          cp -r docs/compat-index/. _site/
+          cp -R docs/compat-index/. _site/
           cp docs/media/showcase/*.png _site/media/showcase/
 
       - name: Upload Pages artifact

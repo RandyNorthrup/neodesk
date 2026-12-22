@@ -1019,8 +1019,8 @@ impl MenuBarManager {
         let dirs = paths::resolve().ok();
         let state_path = dirs.as_ref().map(MenuBarSavedState::path);
         let shift_config_path = dirs.as_ref().map(ShiftMenuConfig::path);
-        let saved = state_path.as_deref().map(MenuBarSavedState::load_or_default).unwrap_or_default();
-        let shift_config = shift_config_path.as_deref().map(ShiftMenuConfig::load_or_default).unwrap_or_default();
+        let saved = state_path.as_deref().map_or_default(MenuBarSavedState::load_or_default);
+        let shift_config = shift_config_path.as_deref().map_or_default(ShiftMenuConfig::load_or_default);
         let shift_config_mtime = shift_config_path.as_deref().and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
 
         let registry = Arc::new(Mutex::new(MenuRegistry::with_manual_open(saved.manual_open)));

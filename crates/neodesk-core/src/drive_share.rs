@@ -675,4 +675,88 @@ mod tests {
         assert!(caps.smbd_available);
         assert!(caps.avahi_available);
     }
+
+    #[test]
+    fn request_status_uris_capacity_and_validation_edge_cases() {
+        let req = DriveShareRequest {
+            unix_user: "randy".to_owned(),
+            pin: "ABCD2345".to_owned(),
+            interfaces: vec!["nd-cluster0".to_owned()],
+            transport: ShareTransport::ThunderboltAndLan,
+            port: 4445,
+            advertise_mdns: false,
+            gadget_block_device: Some("/dev/sdb1".to_owned()),
+            shares: vec![ShareSpec { name: "ReadOnly".to_owned(), path: "/tmp".to_owned(), writable: false }],
+        };
+        let json = req.to_json().expect("serialize req");
+        assert_eq!(DriveShareRequest::from_json(&json).expect("parse req"), req);
+        assert!(DriveShareRequest::from_json("not-json").is_err());
+
+        let conf = render_ephemeral_smb_conf(&req, Path::new("/run/test-ds"), "!!!").expect("render conf");
+        assert!(conf.contains("netbios name = NEODESK"));
+        assert!(conf.contains("smb ports = 4445"));
+        assert!(conf.contains("read only = yes"));
+
+        // Invalid request paths must all be rejected cleanly.
+        let mut bad = req.clone();
+        bad.unix_user = "Root;bad".to_owned();
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+        let mut bad = req.clone();
+        bad.pin = "12".to_owned();
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+        let mut bad = req.clone();
+        bad.shares.clear();
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+        let mut bad = req.clone();
+        bad.interfaces.clear();
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+        let mut bad = req.clone();
+        bad.port = 80;
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+        let mut bad = req.clone();
+        bad.shares[0].name = "global".to_owned();
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+        let mut bad = req.clone();
+        bad.shares[0].path = "relative/path".to_owned();
+        assert!(render_ephemeral_smb_conf(&bad, Path::new("/run/t"), "h").is_err());
+
+        // DriveShareStatus serialization, SMB URIs, and Windows UNC paths.
+        let st = DriveShareStatus {
+            active: true,
+            hostname: "neodesk".to_owned(),
+            addresses: vec!["10.99.42.1".to_owned()],
+            port: DEFAULT_SMB_PORT,
+            interfaces: vec!["thunderbolt0".to_owned()],
+            shares: vec!["Home".to_owned()],
+            smbd_pid: Some(1234),
+            avahi_pid: None,
+            dnsmasq_pid: None,
+            gadget_udc: None,
+        };
+        let sjson = st.to_json().expect("serialize status");
+        assert_eq!(DriveShareStatus::from_json(&sjson).expect("parse status"), st);
+        assert!(DriveShareStatus::from_json("{").is_err());
+        assert_eq!(st.primary_smb_uri().as_deref(), Some("smb://10.99.42.1"));
+        assert_eq!(st.primary_windows_unc().as_deref(), Some(r"\\10.99.42.1\"));
+
+        let st_alt = DriveShareStatus { addresses: vec![], port: 4445, ..st.clone() };
+        assert_eq!(st_alt.primary_smb_uri().as_deref(), Some("smb://neodesk.local:4445"));
+        assert_eq!(st_alt.primary_windows_unc(), None);
+        assert_eq!(DriveShareStatus::default().primary_smb_uri(), None);
+
+        // Capacity formatting, share-name sanitization & drive discovery.
+        assert_eq!(format_capacity(0), "");
+        assert_eq!(format_capacity(512 * 1024), "512 KB");
+        assert_eq!(format_capacity(256 * 1024 * 1024), "256 MB");
+        assert_eq!(format_capacity(512 * 1024 * 1024 * 1024), "512 GB");
+        assert_eq!(format_capacity(4 * 1024 * 1024 * 1024 * 1024), "4.0 TB");
+        assert_eq!(sanitize_share_name("My/Drive: 4TB!"), "My Drive 4TB");
+        assert!(!is_valid_unix_user(""));
+        assert!(is_valid_unix_user("_neodesk-1"));
+
+        let td = tempfile::tempdir().unwrap();
+        let drives = discover_shareable_drives(td.path());
+        assert!(drives.iter().any(|d| d.name == "Home" && d.default_selected));
+        assert!(drives.iter().any(|d| d.is_system_root && !d.default_selected));
+    }
 }

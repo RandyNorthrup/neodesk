@@ -1283,4 +1283,134 @@ Available devices:
         assert_eq!(gpus[1].vram_mib, 46_068);
         assert!(gpus[1].discrete);
     }
+
+    #[test]
+    fn config_persistence_codecs_and_gpu_helpers() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let td = tempfile::tempdir().unwrap();
+        let cfg_path = td.path().join("neodesk/cluster.toml");
+        let default_cfg = ClusterConfig::load_or_default(&cfg_path);
+        assert_eq!(default_cfg.role, ClusterRole::Off);
+        assert_eq!(default_cfg.shared_secret.len(), 24);
+        assert!(constant_time_eq(&default_cfg.shared_secret, &default_cfg.shared_secret));
+        assert!(!constant_time_eq("abc", "abcd"));
+        assert!(!constant_time_eq("abc", "abd"));
+
+        let mut cfg = ClusterConfig {
+            role: ClusterRole::Coordinator,
+            cluster_name: "Studio TB4".to_owned(),
+            shared_secret: "SecretToken1234567890123".to_owned(),
+            control_port: DEFAULT_CONTROL_PORT,
+            llm_rpc_port: DEFAULT_LLM_RPC_PORT,
+            peers: vec!["10.240.51.150:44710".to_owned()],
+            enable_llm_rpc: true,
+            enable_media_encode: true,
+            enable_gpu_offload: true,
+        };
+        cfg.save(&cfg_path).expect("save cluster.toml");
+        let mode = fs::metadata(&cfg_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(ClusterConfig::load_or_default(&cfg_path), cfg);
+        cfg.role = ClusterRole::Worker;
+        assert!(
+            ClusterConfig::path(&XdgDirs {
+                home: td.path().to_path_buf(),
+                config_home: td.path().join("cfg"),
+                data_home: td.path().join("data"),
+                state_home: td.path().join("state"),
+                cache_home: td.path().join("cache"),
+                runtime_dir: None,
+            })
+            .ends_with("neodesk/cluster.toml")
+        );
+
+        for (raw, expected, ext) in [
+            ("h264", ClusterCodec::H264, "ts"),
+            ("x264", ClusterCodec::H264, "ts"),
+            ("hevc", ClusterCodec::Hevc, "ts"),
+            ("h265", ClusterCodec::Hevc, "ts"),
+            ("av1", ClusterCodec::Av1, "mkv"),
+            ("flac", ClusterCodec::Flac, "flac"),
+            ("opus", ClusterCodec::Opus, "ogg"),
+        ] {
+            let c = ClusterCodec::parse(raw).expect(raw);
+            assert_eq!(c, expected);
+            assert_eq!(c.chunk_ext(), ext);
+            assert_ne!(c.ffmpeg_args(), [] as [&str; 0]);
+        }
+        assert!(ClusterCodec::parse("raw-shell-inject").is_none());
+
+        let local = ClusterNodeInfo::probe_local(DEFAULT_CONTROL_PORT, Some(DEFAULT_LLM_RPC_PORT));
+        assert!(local.cpu_cores >= 1);
+        assert!(local.encode_weight() >= 1);
+        assert!(is_valid_cluster_cidr(&local_fabric_cidr()));
+
+        let mut gpus = Vec::new();
+        push_vulkan_gpu(&mut gpus, "llvmpipe (LLVM)".to_owned(), false, 16_384);
+        push_vulkan_gpu(&mut gpus, "Intel(R) Arc(TM) A770".to_owned(), true, 16_384);
+        push_vulkan_gpu(&mut gpus, "AMD Radeon RX 7800 XT".to_owned(), true, 16_384);
+        push_vulkan_gpu(&mut gpus, "Custom Accelerator".to_owned(), false, 8_192);
+        assert_eq!(gpus.len(), 3);
+        assert_eq!(gpus[0].vendor, "Intel");
+        assert_eq!(gpus[1].vendor, "AMD");
+        assert_eq!(gpus[2].vendor, "GPU");
+        assert!(resolve_socket_addr("127.0.0.1").is_ok());
+        assert!(resolve_socket_addr("127.0.0.1:44710").is_ok());
+    }
+
+    #[test]
+    fn distributed_encode_round_trip() {
+        let td = tempfile::tempdir().unwrap();
+        if Path::new("/usr/bin/ffmpeg").is_file() && Path::new("/usr/bin/ffprobe").is_file() {
+            let sample = td.path().join("sample.mp4");
+            let encoded = td.path().join("out.mp4");
+            let synth = Command::new("/usr/bin/ffmpeg")
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=duration=3:size=160x120:rate=15",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=frequency=440:duration=3",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-c:a",
+                    "aac",
+                ])
+                .arg(&sample)
+                .status();
+            if synth.is_ok_and(|s| s.success()) {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = listener.local_addr().unwrap().port();
+                drop(listener);
+                let stop = std::sync::Arc::new(AtomicBool::new(false));
+                let stop_bg = std::sync::Arc::clone(&stop);
+                let secret = "EncodeTestSecret12345678".to_owned();
+                let bg_secret = secret.clone();
+                let handle = std::thread::spawn(move || {
+                    let _ = run_worker_daemon("127.0.0.1", port, None, &bg_secret, &stop_bg);
+                });
+                std::thread::sleep(Duration::from_millis(80));
+
+                let ep = format!("127.0.0.1:{port}");
+                let rep = distributed_encode(&sample, &encoded, ClusterCodec::H264, &[ep], &secret)
+                    .expect("distributed encode succeeds");
+                assert!(rep.chunks >= 1);
+                assert!(encoded.is_file() && fs::metadata(&encoded).unwrap().len() > 0);
+                assert!(probe_media_duration(&encoded).unwrap_or(0.0) >= 2.0);
+
+                stop.store(true, Ordering::Relaxed);
+                let _ = handle.join();
+            }
+        }
+    }
 }

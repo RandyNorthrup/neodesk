@@ -189,6 +189,7 @@ exit 1
 def system_files(folder: Path) -> dict[str, Path]:
     """The scenery's own copies of the machine's files Settings reads, made in ``folder``: machine path → copy."""
     files = {
+        "/etc/hostname": "neodesk\n",
         "/etc/systemd/logind.conf": LOGIND,
         "/etc/UPower/UPower.conf": UPOWER_CONF,
         "/etc/security/faillock.conf": FAILLOCK,

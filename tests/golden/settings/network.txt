@@ -53,7 +53,7 @@ BASIC
   Choice 'Hotspot profiles' — Save & call reusable profiles (Guest with limits & isolation, Private with full permissions & max speed, or create new custom profiles)
     · '': Choose a hotspot profile to edit or start
     · 'guest': Guest — Isolated · Client isolation · 25M↓/10M↑ · Max 5 devices · 120m limit
-    · 'private': Private — Full access · 5 GHz · Unlimited speed
+    · 'private': Private — Full access · 2.4 GHz · Unlimited speed
     · '__new__': + Create new hotspot profile…
   Group 'Hotspot profile settings' empty='Select Guest, Private, or + Create new hotspot profile… above to customize limits & thresholds'
  Login pages

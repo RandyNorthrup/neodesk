@@ -4256,51 +4256,52 @@ fn background_xdg_activation_never_yanks_windows_across_workspaces() -> TestResu
     queue.roundtrip(&mut st)?;
     assert_eq!(client.workspaces()?.1, "1");
 
+    let mut activate_with =
+        |serial: Option<u32>, src: Option<&wl_surface::WlSurface>, target: &wl_surface::WlSurface| -> TestResult {
+            st.last_activation_token = None;
+            let tok = act.get_activation_token(&qh, ());
+            if let Some(s) = serial {
+                tok.set_serial(s, &seat);
+            }
+            if let Some(surf) = src {
+                tok.set_surface(surf);
+            }
+            tok.commit();
+            queue.roundtrip(&mut st)?;
+            let token = st.last_activation_token.clone().ok_or("missing activation token")?;
+            act.activate(token, target);
+            queue.roundtrip(&mut st)?;
+            Ok(())
+        };
+
+    let bg_ws = || -> Result<String, Box<dyn Error>> {
+        Ok(client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?.workspace)
+    };
+
     // 1) Un-serialed activation (e.g. Chrome/Electron automated tab focus) must NEVER yank BgBrowser or switch workspaces.
-    st.last_activation_token = None;
-    let tok_no_serial = act.get_activation_token(&qh, ());
-    tok_no_serial.commit();
-    queue.roundtrip(&mut st)?;
-    let t1 = st.last_activation_token.clone().ok_or("missing token 1")?;
-    act.activate(t1, &surf2);
-    queue.roundtrip(&mut st)?;
+    activate_with(None, None, &surf2)?;
     assert_eq!(client.workspaces()?.1, "1", "un-serialed activation must not switch workspaces");
-    let bg_after1 = client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?;
-    assert_eq!(bg_after1.workspace, "2", "un-serialed activation must never pull BgBrowser onto workspace 1");
+    assert_eq!(bg_ws()?, "2", "un-serialed activation must never pull BgBrowser onto workspace 1");
 
     // 2) Activation initiated from a hidden workspace surface (BgBrowser on ws 2) must also be ignored.
-    st.last_activation_token = None;
-    let tok_from_bg = act.get_activation_token(&qh, ());
-    tok_from_bg.set_serial(42, &seat);
-    tok_from_bg.set_surface(&surf2);
-    tok_from_bg.commit();
-    queue.roundtrip(&mut st)?;
-    let t2 = st.last_activation_token.clone().ok_or("missing token 2")?;
-    act.activate(t2, &surf2);
-    queue.roundtrip(&mut st)?;
+    activate_with(Some(42), Some(&surf2), &surf2)?;
     assert_eq!(client.workspaces()?.1, "1", "background-workspace activation must not steal active workspace");
-    let bg_after2 = client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?;
-    assert_eq!(bg_after2.workspace, "2", "background-workspace activation must keep BgBrowser on workspace 2");
+    assert_eq!(bg_ws()?, "2", "background-workspace activation must keep BgBrowser on workspace 2");
 
-    // 3) Genuine user-clicked activation from ActiveTerm on ws 1 switches cleanly to ws 2 WITHOUT yanking BgBrowser off ws 2.
-    st.last_activation_token = None;
-    let tok_user = act.get_activation_token(&qh, ());
-    tok_user.set_serial(99, &seat);
-    tok_user.set_surface(&surf1);
-    tok_user.commit();
+    // 3) Cross-workspace activation from ActiveTerm on ws 1 targeting BgBrowser on ws 2 (H180):
+    // keep ws 1 focused, keep BgBrowser on ws 2, mark ws 2 urgent, and clear urgency on visit.
+    activate_with(Some(99), Some(&surf1), &surf2)?;
+    let (ws_list, active_ws) = client.workspaces()?;
+    assert_eq!(active_ws, "1", "H180 cross-workspace activation must never hijack the active workspace");
+    assert!(ws_list.iter().any(|w| w.name == "2" && w.urgent), "target workspace 2 must be marked urgent: {ws_list:?}");
+    assert_eq!(bg_ws()?, "2", "BgBrowser must stay on workspace 2 instead of being yanked to workspace 1");
+    client.switch_workspace("2")?;
     queue.roundtrip(&mut st)?;
-    let t3 = st.last_activation_token.clone().ok_or("missing token 3")?;
-    act.activate(t3, &surf2);
-    queue.roundtrip(&mut st)?;
-    assert_eq!(
-        client.workspaces()?.1,
-        "2",
-        "user-initiated activation from active workspace should switch to target workspace"
-    );
-    let bg_after3 = client.windows()?.into_iter().find(|w| w.address == bg_win.address).ok_or("missing bg")?;
-    assert_eq!(
-        bg_after3.workspace, "2",
-        "BgBrowser must stay on its own workspace 2 instead of being yanked to workspace 1"
+    let (ws_after, active_after) = client.workspaces()?;
+    assert_eq!(active_after, "2");
+    assert!(
+        ws_after.iter().any(|w| w.name == "2" && !w.urgent),
+        "visiting workspace 2 must clear urgency: {ws_after:?}"
     );
 
     top2.destroy();

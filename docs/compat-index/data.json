@@ -1417,16 +1417,16 @@
       "graphics": "Vulkan Wayland",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-21",
+      "verified": "2026-12-22",
       "notes": "Automatic XGD2/XGD3 header detection and full-HD Vulkan rendering out of the box.",
       "devices": {
         "uhd617": {
           "status": "pending",
-          "proof": "xenia_canary live Vulkan 1.4 verified on NVIDIA L40S; pending live launch on Intel UHD 617."
+          "proof": "xenia_canary live Vulkan 1.4 verified on Intel Iris Xe & NVIDIA L40S; pending live launch on Intel UHD 617."
         },
         "irisxe": {
-          "status": "pending",
-          "proof": "xenia_canary live Vulkan 1.4 verified on NVIDIA L40S; pending live launch on Intel Iris Xe."
+          "status": "certified",
+          "proof": "xenia_canary (02d2cb5cc) live Vulkan 1.4.370 ImGui + Xenia dialog rendered on Intel Iris Xe (TGL GT2) and verified via grim + aimed C920 webcam."
         },
         "l40s": {
           "status": "certified",
