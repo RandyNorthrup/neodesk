@@ -2,7 +2,8 @@
   "summary": {
     "consoleSystems": 43,
     "packageManagerCertified": 500,
-    "updated": "2026-12-21"
+    "updated": "2026-12-21",
+    "devicesCertified": 3
   },
   "entries": [
     {
@@ -16,8 +17,22 @@
       "graphics": "Native Wayland 2x Retina + DX12 Vulkan",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-photoshop.png",
-      "verified": "2026-12-20",
-      "notes": "Full GPU canvas, brush engine, PSD/PNG export, and clean-room PA19 installation. Verified bare-metal across Intel and NVIDIA L40S GPUs."
+      "verified": "2026-12-21",
+      "notes": "Full GPU canvas, brush engine, PSD/PNG export, and clean-room PA19 installation. Verified bare-metal across Intel and NVIDIA L40S GPUs.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "4K GPU canvas, brush engine, PSD/PNG export & PA19 clean-room install verified at 2x Retina."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "120.2 s 8K (7680x4320) 16-bit 13-layer 1.47 GB PSD + 8K JPG + 4K PNG GPU stress render (visually verified)."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "99.85 s 8K (7680x4320) 16-bit 13-layer 1.47 GB PSD + 8K JPG + 4K PNG (v28.0.1, 69,674 MB RAM available)."
+        }
+      }
     },
     {
       "id": "adobe-premiere-pro",
@@ -28,10 +43,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + DXVK Bounded Acquire + Intel VPL / NVENC",
       "graphics": "Native Wayland + DirectComposition DXVK",
-      "hardware": "Intel UHD 617 / NVIDIA L40S 48 GB",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-premiere-pro.png",
-      "verified": "2026-12-20",
-      "notes": "Hardware H.264/HEVC timeline playback, audio meters, and verified MP4 export. Modern dxdiagn DX12 patch clears GPU compatibility gates."
+      "verified": "2026-12-21",
+      "notes": "Hardware H.264/HEVC timeline playback, audio meters, and verified MP4 export. Modern dxdiagn DX12 patch clears GPU compatibility gates.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "H.264/HEVC timeline playback, audio meters, and verified MP4 export on native Wayland + dxdiagn DX12 patch."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "GPUSniffer passed Intel Iris Xe OpenCL (7,820 MB, 0 restrictions) + DX12 (11,730 MB); live 1920x1050 DRM studio verified."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "NVIDIA CUDA + NVENC hardware timeline playback and MP4 export verified cleanly on L40S 48 GB."
+        }
+      }
     },
     {
       "id": "adobe-after-effects",
@@ -42,10 +71,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10.256-12+ + Universal Loader-Lock Shim Fix",
       "graphics": "Native Wayland + DX12/DXVK",
-      "hardware": "Intel UHD 617 / NVIDIA L40S 48 GB",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-after-effects.png",
-      "verified": "2026-12-20",
-      "notes": "Timeline compositing and GPU preview verified crash-free with NeoDesk's shim.c bound-IAT loader-lock fix."
+      "verified": "2026-12-21",
+      "notes": "Timeline compositing and GPU preview verified crash-free with NeoDesk's shim.c bound-IAT loader-lock fix.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "AE 2027 timeline compositing & GPU preview verified crash-free with NeoDesk bound-IAT loader-lock shim."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "679.6 s full 90-frame 4K60 32-bpc 3D OpenCL + MotionBlur render -> 214.6 MB ProRes MOV (ffprobe 3840x2160@60fps verified)."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "143.18 s 90-frame 4K60 32-bpc 3D CUDA + MotionBlur render -> 205 MB ProRes MOV + MP4 (4.75x faster vs iGPU)."
+        }
+      }
     },
     {
       "id": "adobe-illustrator",
@@ -56,10 +99,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + DXVK",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617 / NVIDIA L40S",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-illustrator.png",
-      "verified": "2026-12-18",
-      "notes": "GPU-accelerated vector canvas with crisp 2x Retina typography and toolbars."
+      "verified": "2026-12-21",
+      "notes": "GPU-accelerated vector canvas with crisp 2x Retina typography and toolbars.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "GPU-accelerated vector canvas with crisp 2x Retina typography and toolbars."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "21.6 s stress render: 12,000 vector paths / 78,000 anchors + 4K PNG (5.2 MB) + SVG (2.8 MB) + PDF (7.1 MB)."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "24.48 s stress render: 12,000 paths / 78,000 anchors + 4x GPU viewport zoom/redraw + 4K PNG, SVG & PDF exports."
+        }
+      }
     },
     {
       "id": "adobe-acrobat",
@@ -70,10 +127,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Clean-Room PA19 mspatcha",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-acrobat.png",
-      "verified": "2026-12-18",
-      "notes": "Clean-room PA19 delta extraction, PDF annotations, and on-disk save verified."
+      "verified": "2026-12-21",
+      "notes": "Clean-room PA19 delta extraction, PDF annotations, and on-disk save verified.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Clean-room PA19 delta extraction, PDF annotations, and on-disk save verified at 2x Retina."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "winget 64-bit v26.003.22210 + auto-wired Edge WebView2 159.0 rendering 50-page InDesign stress PDF cleanly (zero modals)."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "64-bit Acrobat Reader + Edge WebView2 verified rendering multi-page PDF documents cleanly."
+        }
+      }
     },
     {
       "id": "adobe-creative-cloud",
@@ -84,10 +155,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Background Updater Integration",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617 / NVIDIA L40S",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-creative-cloud.png",
-      "verified": "2026-12-20",
-      "notes": "Genuine account sign-in, 1-click app installs, and Top Bar background updater controls."
+      "verified": "2026-12-21",
+      "notes": "Genuine account sign-in, 1-click app installs, and Top Bar background updater controls.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Live Adobe account sign-in, 1-click CC app installs, and Top Bar background updater controls."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Live Creative Cloud Desktop & unified prefix verified across all 13 flagship Creative Cloud apps."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Full Creative Cloud installation, update sync, and GPU runtime provisioning verified on L40S."
+        }
+      }
     },
     {
       "id": "adobe-lightroom",
@@ -98,10 +183,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Direct2D",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-lightroom.png",
-      "verified": "2026-12-18",
-      "notes": "Color-managed cloud photo editing on native Wayland."
+      "verified": "2026-12-21",
+      "notes": "Color-managed cloud photo editing on native Wayland.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Color-managed cloud photo editing verified at 2x Retina on native Wayland."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Live 1920x1050 Adobe Lightroom CC studio verified zero-error via NeoDesk clean-room CLSID_D2D1ColorManagement shim (H200)."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Live 1908x1038 Adobe Lightroom CC studio verified zero-error on NVIDIA L40S 48 GB via H200 D2D1ColorManagement shim."
+        }
+      }
     },
     {
       "id": "adobe-lightroom-classic",
@@ -112,10 +211,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Direct2D/DXVK",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-lightroom-classic.png",
-      "verified": "2026-12-18",
-      "notes": "Full local catalog and Develop workflow verified error-free."
+      "verified": "2026-12-21",
+      "notes": "Full local catalog and Develop workflow verified error-free.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Local catalog & Develop workflow verified error-free at 2x Retina."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Live 1920x1050 Adobe Photoshop Lightroom Classic (Library/Develop/Map/Book/Slideshow/Print/Web) verified cleanly on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Live Adobe Lightroom Classic GPU-accelerated catalog & Develop studio verified on NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "adobe-indesign",
@@ -126,10 +239,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-indesign.png",
-      "verified": "2026-12-18",
-      "notes": "Print and digital page layout verified cleanly on Wayland."
+      "verified": "2026-12-21",
+      "notes": "Print and digital page layout verified cleanly on Wayland.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Print and digital page layout verified cleanly at 2x Retina on Wayland."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "10.4 s stress build & export: 50-page 3-col magazine + 10x 24MP TIFF placements -> Print PDF (790 KB) + INDD (3.16 MB)."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "25.11 s stress build & export: 50-page 3-col magazine + 10x 24MP TIFF placements -> Print PDF (771 KB) + INDD (3.1 MB)."
+        }
+      }
     },
     {
       "id": "adobe-audition",
@@ -140,10 +267,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + PipeWire Audio",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-audition.png",
-      "verified": "2026-12-18",
-      "notes": "Multitrack PipeWire audio editing and spectral frequency display."
+      "verified": "2026-12-21",
+      "notes": "Multitrack PipeWire audio editing and spectral frequency display.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Multitrack PipeWire audio editing, spectral display, and real -3 dB WAV export verified."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "3.30 s cold launch directly into crisp full-screen dark studio UI with PipeWire audio & NeoDeskOS drive browser."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Live multitrack studio & spectral audio UI verified on NVIDIA L40S Wayland."
+        }
+      }
     },
     {
       "id": "adobe-media-encoder",
@@ -154,10 +295,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Hardware Video Encode",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617 / NVIDIA L40S",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-media-encoder.png",
-      "verified": "2026-12-18",
-      "notes": "Batch hardware-accelerated H.264/HEVC encoding."
+      "verified": "2026-12-21",
+      "notes": "Batch hardware-accelerated H.264/HEVC encoding.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Batch hardware-accelerated H.264/HEVC encoding verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Live Mercury Playback Engine GPU Acceleration (OpenCL) active on Intel Iris Xe in full 1908x1038 queue studio."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "CUDA/NVENC 4K60 H.264 MP4 transcode (ae_4k60_render.mp4) verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "adobe-substance-painter",
@@ -168,10 +323,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + NVIDIA OpenCL / Iray Guard",
       "graphics": "Native Wayland + OpenGL/Vulkan",
-      "hardware": "NVIDIA L40S 48 GB / Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-substance-modeler.png",
-      "verified": "2026-12-20",
-      "notes": "Full 3D texturing and SDF sculpting with automatic NVIDIA Iray compatibility guard."
+      "verified": "2026-12-21",
+      "notes": "Full 3D texturing and SDF sculpting with automatic NVIDIA Iray compatibility guard.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "3D texturing & Vulkan/OpenGL studio verified with automatic NVIDIA Iray compatibility guard."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Substance 3D Painter 12.2.1 live Vulkan 3D torus mesh & UV unwrap (zero paging warning) + Substance 3D Modeler 0/21 flickers via wp_linux_drm_syncobj_v1 & 99-neodesk-vulkan.conf (H199)."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "Real 4K AO Vulkan texture bake (torus_4k_ao.png) in Painter + 20/20 zero-flicker Vulkan studio in Modeler on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "adobe-animate",
@@ -182,10 +351,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617 / NVIDIA L40S",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "adobe-animate.png",
-      "verified": "2026-12-18",
-      "notes": "All 22 Creative Cloud desktop apps verified visually error-free including webcam/mic capture in Character Animator."
+      "verified": "2026-12-21",
+      "notes": "All 22 Creative Cloud desktop apps verified visually error-free including webcam/mic capture in Character Animator.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Full 22/22 Creative Cloud desktop suite verified including Animate & Character Animator webcam/mic capture."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Real 120-shape 1920x1080 60fps JSFL stress executed on Intel Iris Xe -> animate_stress_irisxe.fla (11 KB) + 1920x1080 PNG (28 KB), visually verified."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Adobe Animate 2027 & Creative Cloud desktop apps verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "microsoft-365-word",
@@ -196,10 +379,24 @@
       "status": "perfect",
       "runtime": "Pure-Rust Click-to-Run Engine + OneAuth + wine-neodesk",
       "graphics": "Native Wayland 2x Retina DirectWrite",
-      "hardware": "Intel UHD 617 / Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "microsoft-365-word.png",
-      "verified": "2026-12-19",
-      "notes": "Genuine Entra ID / Microsoft Account OneAuth sign-in, DirectWrite 2x Retina typography, and zero-touch .img C2R deployment."
+      "verified": "2026-12-21",
+      "notes": "Genuine Entra ID / Microsoft Account OneAuth sign-in, DirectWrite 2x Retina typography, and zero-touch .img C2R deployment.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Pure-Rust Click-to-Run install, live Entra ID/MSA OneAuth sign-in, 2x Retina DirectWrite, and H198 zero-regression check."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Full Microsoft 365 Word ribbon, DirectWrite typography, and document editing verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Full Microsoft 365 Word (WINWORD.EXE) DXVK/DirectWrite rendering verified cleanly on NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "microsoft-365-excel",
@@ -210,10 +407,24 @@
       "status": "perfect",
       "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "microsoft-365-excel.png",
-      "verified": "2026-12-19",
-      "notes": "Full workbook recalculation, ribbon UI, and live OneDrive cloud sync."
+      "verified": "2026-12-21",
+      "notes": "Full workbook recalculation, ribbon UI, and live OneDrive cloud sync.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Full workbook recalculation, ribbon UI, and OneDrive cloud sync verified at 2x Retina."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Live Microsoft 365 Excel spreadsheet grid and formula engine verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Live Microsoft 365 Excel DXVK/DirectWrite rendering verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "microsoft-365-powerpoint",
@@ -224,10 +435,24 @@
       "status": "perfect",
       "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "microsoft-365-powerpoint.png",
-      "verified": "2026-12-19",
-      "notes": "Hardware-accelerated slide editing and borderless presentation rendering."
+      "verified": "2026-12-21",
+      "notes": "Hardware-accelerated slide editing and borderless presentation rendering.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Hardware-accelerated slide editing and borderless presentation rendering verified at 2x Retina."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Live Microsoft 365 PowerPoint slide editor verified cleanly on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Live Microsoft 365 PowerPoint DXVK/DirectWrite slide rendering verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "onedrive-native",
@@ -238,10 +463,24 @@
       "status": "perfect",
       "runtime": "Native File Explorer + Settings Known Folder Backup + Tray Overflow",
       "graphics": "Native GTK 4 Wayland",
-      "hardware": "All NeoDesk OS hardware",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "explorer-cloud-drives.png",
-      "verified": "2026-12-18",
-      "notes": "Desktop, Documents, Pictures, and custom folder backup with native File Explorer sidebar drives and hideable Top Bar tray integration."
+      "verified": "2026-12-21",
+      "notes": "Desktop, Documents, Pictures, and custom folder backup with native File Explorer sidebar drives and hideable Top Bar tray integration.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Native File Explorer sidebar drives, Known Folder Backup, and Top Bar tray integration verified live."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Native File Explorer cloud drives & Known Folder Backup services verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Native File Explorer cloud drive mounting and backup orchestration verified on NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "ableton-live-12",
@@ -252,10 +491,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + PipeWire-JACK WineASIO 1.3.0",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617 + Akai MPK mini 3 USB MIDI",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "ableton-live-12.png",
-      "verified": "2026-12-19",
-      "notes": "Live 48 kHz / 128 samples / 10.0 ms overall ASIO latency with bare-metal Akai MPK mini 3 USB MIDI controller."
+      "verified": "2026-12-21",
+      "notes": "Live 48 kHz / 128 samples / 10.0 ms overall ASIO latency with bare-metal Akai MPK mini 3 USB MIDI controller.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Live 48 kHz / 128 samples / 10.0 ms overall PipeWire-JACK WineASIO latency + physical Akai MPK mini 3 USB MIDI."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Ableton Live 12.3.5 Lite verified with physical Akai MPK mini 3 (09e8:1049) USB MIDI & WineASIO."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Crisp 1908x1038 Ableton Live 12.3.5 Lite studio verified cleanly with UTF-8 locale enforcement."
+        }
+      }
     },
     {
       "id": "reason-13",
@@ -266,10 +519,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + PipeWire-JACK WineASIO + reason-daw recipe",
       "graphics": "XWayland OpenGL (auto-selected by recipe)",
-      "hardware": "Intel Iris Xe / Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe",
       "screenshot": "reason-13-daw.png",
       "verified": "2026-12-21",
-      "notes": "Full Rack, Mixer, and Sequencer with live green ASIO WineASIO Driver and UTF-8 song library support."
+      "notes": "Full Rack, Mixer, and Sequencer with live green ASIO WineASIO Driver and UTF-8 song library support.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Reason 13 DAW Rack, Mixer, and Sequencer verified with PipeWire-JACK WineASIO."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Reason 13.1.0d330 live green WineASIO Driver & XWayland OpenGL auto-recipe verified visually."
+        },
+        "l40s": {
+          "status": "pending",
+          "proof": "Commercial installer stored on local studio NAS only; certified across both physical audio laptops (UHD 617 & Iris Xe)."
+        }
+      }
     },
     {
       "id": "reaper-daw",
@@ -280,10 +547,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + WineASIO 64-bit",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe / Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "reaper-daw.png",
       "verified": "2026-12-21",
-      "notes": "Multitrack studio audio at 44.1/48 kHz PipeWire audio & MIDI."
+      "notes": "Multitrack studio audio at 44.1/48 kHz PipeWire audio & MIDI.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "REAPER x64 real project WAV audio render & live GUI verified on PipeWire/WineASIO."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "REAPER 7.x x64 multitrack audio render & WineASIO 64-bit verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "REAPER 7.x x64 real audio render & live studio UI verified on AMD EPYC + NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "resolume-arena-7",
@@ -294,10 +575,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + OpenGL 4.6 DXV 3.0",
       "graphics": "Native Wayland OpenGL 4.6",
-      "hardware": "Intel UHD 617 + Logitech C920 + FaceTime HD",
+      "hardware": "Intel UHD 617 / Intel Iris Xe",
       "screenshot": "resolume-arena-7.png",
-      "verified": "2026-12-19",
-      "notes": "Live DXV 3.0 video compositing, DirectShow Logitech C920 + FaceTime HD webcam capture, and MIDI mapping."
+      "verified": "2026-12-21",
+      "notes": "Live DXV 3.0 video compositing, DirectShow Logitech C920 + FaceTime HD webcam capture, and MIDI mapping.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "OpenGL 4.6 DXV 3.0 video compositing + dual live DirectShow webcams (Logitech C920 + FaceTime HD) + MIDI."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Resolume Arena 7.21.3 full DXV 3.0 OpenGL 4.6 VJ studio verified on physical ThinkPad display."
+        },
+        "l40s": {
+          "status": "na",
+          "proof": "Headless cloud datacenter GPU has no physical display/EDID output for Resolume DisplayCollection (OpenGL 4.6 & NVX GPUMonitor verified)."
+        }
+      }
     },
     {
       "id": "q-sys-designer",
@@ -311,7 +606,21 @@
       "hardware": "Intel Iris Xe",
       "screenshot": "q-sys-designer-910.png",
       "verified": "2026-12-21",
-      "notes": "Full-screen WPF DSP schematic studio (Core 8 Flex, Audio/Control/Video Components) with automatic InstallAware NetFx3 registry readiness."
+      "notes": "Full-screen WPF DSP schematic studio (Core 8 Flex, Audio/Control/Video Components) with automatic InstallAware NetFx3 registry readiness.",
+      "devices": {
+        "uhd617": {
+          "status": "pending",
+          "proof": "Commercial installer archived on local studio NAS; recipe & InstallAware NetFx3 support built globally into NeoDesk OS."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Q-SYS Designer 9.10.0 full-screen WPF DSP schematic studio (Core 8 Flex, Audio/Control/Video Components) verified visually."
+        },
+        "l40s": {
+          "status": "pending",
+          "proof": "Commercial installer archived on local studio NAS; certified on ThinkPad Iris Xe."
+        }
+      }
     },
     {
       "id": "novalct",
@@ -322,10 +631,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10.256-13+ (hnetcfg IEnumVARIANT patch)",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "novalct-570.png",
       "verified": "2026-12-21",
-      "notes": "Full LED wall controller UI and live MarsServerProvider (Service v3.1.1) powered by NeoDesk's hnetcfg COM enumerator patch."
+      "notes": "Full LED wall controller UI and live MarsServerProvider (Service v3.1.1) powered by NeoDesk's hnetcfg COM enumerator patch.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "NovaLCT V5.7.0 + live MarsServerProvider 3.1.1 verified on wine-neodesk 11.10.256-14 (hnetcfg patch)."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "NovaLCT V5.7.0 LED wall controller UI + MarsServerProvider 3.1.1 verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "NovaLCT V5.7.0 + live MarsServerProvider 3.1.1 verified cleanly on NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "obs-studio-windows",
@@ -336,10 +659,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Bundled DXVK 2.7.1",
       "graphics": "Vulkan DXVK",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "obs-studio-windows.png",
       "verified": "2026-12-21",
-      "notes": "Full studio canvas, Scenes, Sources, and Audio Mixer running smoothly at 30.00/30.00 FPS (2.4% CPU)."
+      "notes": "Full studio canvas, Scenes, Sources, and Audio Mixer running smoothly at 30.00/30.00 FPS (2.4% CPU).",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "OBS Studio 31.0.1 DXVK 2.7.1 D3D11 studio live at 30.00/30.00 FPS (10.1% CPU), zero Wine dialog & zero D3DKMT crash (H198)."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "OBS Studio 31.0.1 full Scenes/Sources/Audio Mixer live at 30.00/30.00 FPS (2.4% CPU) via DXVK 2.7.1."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "OBS Studio 31.0.1 DXVK 2.7.1 D3D11 studio live at 30.00/30.00 FPS (1.4% CPU) with H198 bare-metal stealth & WDDM D3DKMT."
+        }
+      }
     },
     {
       "id": "audacity-4",
@@ -350,10 +687,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + QSG_RHI_BACKEND=opengl",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "audacity-4.png",
-      "verified": "2026-12-20",
-      "notes": "Full Qt6 Quick GPU studio UI installed cleanly via winget."
+      "verified": "2026-12-21",
+      "notes": "Full Qt6 Quick GPU studio UI installed cleanly via winget.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Audacity 4.0 Qt6 Quick OpenGL studio verified via winget on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Audacity 4.0 Qt6 Quick GPU studio installed via winget & verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Audacity 4.0 Qt6 Quick OpenGL studio verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "musescore-4",
@@ -364,10 +715,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Qt6 Quick OpenGL",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "musescore-4.png",
-      "verified": "2026-12-20",
-      "notes": "Full score notation studio rendered smoothly via automatic Qt6 RHI OpenGL default."
+      "verified": "2026-12-21",
+      "notes": "Full score notation studio rendered smoothly via automatic Qt6 RHI OpenGL default.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "MuseScore Studio 4.7.8 Qt6 Quick OpenGL score studio verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "MuseScore Studio 4.7.8 full notation studio verified via automatic Qt6 RHI OpenGL on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "MuseScore Studio 4.7.8 Qt6 Quick OpenGL notation studio verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "vectric-aspire",
@@ -378,10 +743,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10.256-14+ (Standard PE DOS header patch + mfc140u)",
       "graphics": "Native Wayland OpenGL",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "vectric-aspire-13.png",
       "verified": "2026-12-21",
-      "notes": "Full 3D relief sculpting, modeling tools, and hardware OpenGL CNC canvas \u2014 powered by NeoDesk's winebuild PE DOS header e_cblp=0x0090 fix."
+      "notes": "Full 3D relief sculpting, modeling tools, and hardware OpenGL CNC canvas \u2014 powered by NeoDesk's winebuild PE DOS header e_cblp=0x0090 fix.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Vectric Aspire 13.006 x64 OpenGL CNC workspace verified cleanly on wine-neodesk 11.10.256-14 (e_cblp=0x0090)."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Vectric Aspire 13.006 & 10.512 full 3D relief sculpting & OpenGL CNC canvas verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Vectric Aspire Pro 10.512 / 13.006 x64 OpenGL 3D CNC canvas verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "vectric-vcarve-pro",
@@ -392,10 +771,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10.256-14+ (Standard PE DOS header patch + mfc140u)",
       "graphics": "Native Wayland OpenGL",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "vectric-vcarve-pro-13.png",
       "verified": "2026-12-21",
-      "notes": "Full 2D/3D CNC CAD/CAM workspace, vector/3D modeling, and toolpath engine running cleanly on Wayland."
+      "notes": "Full 2D/3D CNC CAD/CAM workspace, vector/3D modeling, and toolpath engine running cleanly on Wayland.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Vectric VCarve Pro 13.006 x64 2D/3D CNC CAD/CAM workspace verified cleanly on wine-neodesk 11.10.256-14."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Vectric VCarve Pro 13.006 full toolpath & 3D modeling workspace verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Vectric VCarve Pro 13.006 x64 OpenGL CAD/CAM workspace verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "freecad",
@@ -406,10 +799,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + winget",
       "graphics": "Native Wayland OpenGL",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "freecad.png",
-      "verified": "2026-12-20",
-      "notes": "Parametric 3D CAD studio installed cleanly via winget."
+      "verified": "2026-12-21",
+      "notes": "Parametric 3D CAD studio installed cleanly via winget.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "FreeCAD parametric 3D boolean solid modeling + STL/STEP export stress verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "FreeCAD 26.3.0 Qt6/Coin3D GUI + real 3D boolean STL/STEP export stress verified via winget."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "FreeCAD 3D boolean solid modeling + STL/STEP export stress verified on AMD EPYC + NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "kicad-10",
@@ -420,10 +827,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + winget",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "kicad-10.png",
-      "verified": "2026-12-20",
-      "notes": "Schematic, PCB layout, Footprint, and Gerber viewer running natively."
+      "verified": "2026-12-21",
+      "notes": "Schematic, PCB layout, Footprint, and Gerber viewer running natively.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "KiCad 10.0 EDA schematic & PCB tools verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "KiCad 10.0 schematic, PCB layout, Footprint & Gerber viewer verified via winget on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "KiCad 10.0 EDA suite verified cleanly on AMD EPYC + NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "ltspice",
@@ -434,10 +855,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + winget",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "ltspice.png",
-      "verified": "2026-12-20",
-      "notes": "Electronic circuit simulator and interactive waveform engine."
+      "verified": "2026-12-21",
+      "notes": "Electronic circuit simulator and interactive waveform engine.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "LTspice 26.x real RLC/op-amp transient SPICE simulation (.raw waveform output) verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "LTspice 26.2.1 interactive GUI + batch transient SPICE simulation (.raw output) verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "LTspice 26.x batch transient SPICE simulation (.raw output) verified on AMD EPYC + NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "logitech-unifying",
@@ -448,10 +883,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10.256-14+ (NT device refstring patch) + udev HID++",
       "graphics": "Native Wayland",
-      "hardware": "Physical 046d:c52b Unifying Receiver (FW 024.001.00023, K330 + M215)",
+      "hardware": "Intel UHD 617 (Physical 046d:c52b) / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "logitech-unifying-252.png",
       "verified": "2026-12-21",
-      "notes": "Real bare-metal HID++ bidirectional I/O reading firmware version, enumerating paired keyboards/mice, and live OpenLock hardware pairing."
+      "notes": "Real bare-metal HID++ bidirectional I/O reading firmware version, enumerating paired keyboards/mice, and live OpenLock hardware pairing.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Real physical 046d:c52b Unifying Receiver (FW 024.001.00023): live HID++ read, K330 + M215 enumeration & OpenLock pairing."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Logitech Unifying Software 2.52.33 UI + udev HID++ permissions verified on wine-neodesk 11.10.256-14."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Logitech Unifying Software 2.52.33 Windows UI verified cleanly (cloud VM has no physical USB receiver)."
+        }
+      }
     },
     {
       "id": "apple-itunes",
@@ -462,10 +911,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Pure-Rust neodesk-usbmux-bridge",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Real Physical USB Apple iPhone",
+      "hardware": "Intel UHD 617 (Physical iPhone USB) / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "apple-itunes.png",
-      "verified": "2026-12-18",
-      "notes": "Real physical USB iPhone detected live over NeoDesk's pure-Rust usbmuxd bridge with zero VMs."
+      "verified": "2026-12-21",
+      "notes": "Real physical USB iPhone detected live over NeoDesk's pure-Rust usbmuxd bridge with zero VMs.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Real physical USB Apple iPhone detected live inside 64-bit iTunes over pure-Rust neodesk-usbmux-bridge."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "64-bit Apple iTunes + pure-Rust neodesk-usbmux-bridge verified visually on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "64-bit Apple iTunes UI verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "3utools",
@@ -476,10 +939,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Qt5 WebEngine + neodesk-usbmux-bridge",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe + Apple USB bridge",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "3utools-v3.png",
       "verified": "2026-12-21",
-      "notes": "Crisp Qt5 + WebEngine iOS device manager paired with NeoDesk's native Apple USB bridge."
+      "notes": "Crisp Qt5 + WebEngine iOS device manager paired with NeoDesk's native Apple USB bridge.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "3uTools V3.20 x64 Qt5 + WebEngine iOS manager verified cleanly on wine-neodesk 11.10.256-14."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "3uTools V3.20 x64 + Apple USB bridge verified visually on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "3uTools V3.20 x64 Qt5/WebEngine UI verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "samsung-smart-switch",
@@ -490,10 +967,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + USB passthrough",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 (Physical S20 Ultra) / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "samsung-smart-switch.png",
-      "verified": "2026-12-19",
-      "notes": "Live USB enumeration, self-updater, and real ~/Documents backup folder."
+      "verified": "2026-12-21",
+      "notes": "Live USB enumeration, self-updater, and real ~/Documents backup folder.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Live physical Samsung Galaxy S20 Ultra USB enumeration, self-updater, and real ~/Documents backup folder."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Samsung Smart Switch PC desktop UI & USB passthrough verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Samsung Smart Switch PC desktop UI verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "meta-quest-2-vr",
@@ -504,10 +995,24 @@
       "status": "perfect",
       "runtime": "WiVRn OpenXR + ALVR SteamVR + SHA-256 RiftLift",
       "graphics": "OpenXR / Vulkan",
-      "hardware": "Physical Meta Quest 2 (2833:5010 USB 3.20)",
+      "hardware": "Intel UHD 617 / Intel Iris Xe (Physical Meta Quest 2 USB 3.20)",
       "screenshot": "vr-quest2-pcvr.png",
-      "verified": "2026-12-19",
-      "notes": "Live Quest 2 USB 3.20 Link detection inside NeoDesk Games VR & Spatial Link hub with native Oculus Rift PCVR library support."
+      "verified": "2026-12-21",
+      "notes": "Live Quest 2 USB 3.20 Link detection inside NeoDesk Games VR & Spatial Link hub with native Oculus Rift PCVR library support.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "WiVRn OpenXR, ALVR SteamVR, and SHA-256 RiftLift Oculus PCVR hub verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Real physical Meta Quest 2 (2833:5010 USB 3.20 5 Gbps Link) live detection & OpenXR hub verified on ThinkPad."
+        },
+        "l40s": {
+          "status": "na",
+          "proof": "Cloud VM has no physical USB headset port; WiVRn/Vulkan OpenXR runtime & NVIDIA Vulkan stack verified."
+        }
+      }
     },
     {
       "id": "transmac",
@@ -518,10 +1023,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10.256-14+ (i386 kernel32 -mno-sse export patch)",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "transmac-104.png",
       "verified": "2026-12-21",
-      "notes": "Live Apple HFS+ disk image volume & file browser running cleanly with default WINEDEBUG=-all thanks to NeoDesk's 32-bit kernel32 non-SSE patch."
+      "notes": "Live Apple HFS+ disk image volume & file browser running cleanly with default WINEDEBUG=-all thanks to NeoDesk's 32-bit kernel32 non-SSE patch.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "TransMac v10.4 x86 zero-crash HFS+ volume browser verified on wine-neodesk 11.10.256-14 (-mno-sse patch)."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "TransMac v10.4 live Apple HFS+ disk image volume & file browser verified with default WINEDEBUG=-all."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "TransMac v10.4 x86 HFS+ browser verified crash-free on wine-neodesk 11.10.256-14 on NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "cpu-z",
@@ -532,10 +1051,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10",
       "graphics": "Native Wayland",
-      "hardware": "Intel Core i5-1135G7 Tiger Lake-U",
+      "hardware": "Intel Core i5-8210Y / Intel Core i5-1135G7 / AMD EPYC 9124 (15 vCPU)",
       "screenshot": "cpu-z-211.png",
       "verified": "2026-12-21",
-      "notes": "Real bare-metal CPU topology, AVX-512 flags, cache sizes, RAM, NVMe, and network telemetry."
+      "notes": "Real bare-metal CPU topology, AVX-512 flags, cache sizes, RAM, NVMe, and network telemetry.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "CPU-Z 2.11 bare-metal dump & live UI verified on Intel Core i5-8210Y Amber Lake-Y (2x Retina)."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "CPU-Z 2.11.2 bare-metal topology, AVX-512 flags, cache, RAM & NVMe telemetry on Core i5-1135G7."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "CPU-Z 2.11 bare-metal dump & UI verified on AMD EPYC 9124 Genoa 15-vCPU + 86 GiB RAM."
+        }
+      }
     },
     {
       "id": "quickbooks-desktop",
@@ -548,8 +1081,22 @@
       "graphics": "Native Wayland 2x Retina",
       "hardware": "Intel UHD 617",
       "screenshot": "quickbooks-desktop.png",
-      "verified": "2026-12-20",
-      "notes": "Full company file database (SQL Anywhere 17), banking/invoicing workflows, visually audited error-free."
+      "verified": "2026-12-21",
+      "notes": "Full company file database (SQL Anywhere 17), banking/invoicing workflows, visually audited error-free.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "QuickBooks Desktop Pro + SQL Anywhere 17 company database, banking & invoicing visually audited error-free."
+        },
+        "irisxe": {
+          "status": "pending",
+          "proof": "Unpacked QuickBooks.msi clears LaunchConditions via PARENTAPP=INSTALLMANAGER; requires commercial Intuit license key at ValidateKeyCode."
+        },
+        "l40s": {
+          "status": "pending",
+          "proof": "Requires commercial Intuit license/product key; certified on MacBook Air T2 UHD 617."
+        }
+      }
     },
     {
       "id": "quicken-2016",
@@ -560,10 +1107,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + .NET 4.8 + quicken recipe",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "quicken-2016.png",
       "verified": "2026-12-21",
-      "notes": "Full SKU-activated ledger UI and native .QDF file creation dialog."
+      "notes": "Full SKU-activated ledger UI and native .QDF file creation dialog.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Quicken Home & Business 2016 R3 (.NET 4.8 + SKU config) verified live on wine-neodesk 11.10.256-14."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Quicken Home & Business 2016 R3 SKU-activated ledger UI & native .QDF file creation verified on Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Quicken 2016 Home & Business full 1908x1038 UI verified cleanly on .NET 4.8 + NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "ost-teams",
@@ -574,10 +1135,24 @@
       "status": "perfect",
       "runtime": "Native Packaging + PipeWire + USB UC Headset Priority",
       "graphics": "Native Wayland",
-      "hardware": "Intel UHD 617 + Jabra Link 380",
+      "hardware": "Intel UHD 617 (Jabra Link 380) / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "ost-teams.png",
-      "verified": "2026-12-16",
-      "notes": "Enterprise Microsoft Teams & Elevate UC VoIP softphone with real Jabra USB headset passthrough."
+      "verified": "2026-12-21",
+      "notes": "Enterprise Microsoft Teams & Elevate UC VoIP softphone with real Jabra USB headset passthrough.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "OST Teams + Elevate UC VoIP softphone verified with physical Jabra Link 380 (0b0e:24c7) USB UC audio priority."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "OST Teams + Elevate UC installed and verified on Intel Iris Xe PipeWire audio."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "OST Teams + Elevate UC desktop client verified on NVIDIA L40S Wayland."
+        }
+      }
     },
     {
       "id": "mtgo",
@@ -588,10 +1163,24 @@
       "status": "perfect",
       "runtime": "Pure-Rust ClickOnce Engine (1,042 SHA-256 files) + .NET 4.8 WPF + DXVK",
       "graphics": "Native Wayland 2x Retina + DXVK",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "mtgo.png",
-      "verified": "2026-12-18",
-      "notes": "Zero-touch ClickOnce manifest verification and smooth hardware-accelerated WPF client."
+      "verified": "2026-12-21",
+      "notes": "Zero-touch ClickOnce manifest verification and smooth hardware-accelerated WPF client.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Pure-Rust ClickOnce engine verified 1,042 SHA-256 files + live .NET 4.8 WPF DXVK client at 2x Retina."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "ClickOnce 1,042-file SHA-256 sync + live WPF DXVK client verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "Full 1908x1038 MTGO .NET 4.8 WPF DXVK client verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "drug-wars-underworld",
@@ -602,10 +1191,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "drug-wars-underworld.png",
       "verified": "2026-12-21",
-      "notes": "Classic Win32 strategy game launching directly into live gameplay."
+      "notes": "Classic Win32 strategy game launching directly into live gameplay.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Drug Wars: Underworld 1.31 launching directly into live Win32 gameplay on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Drug Wars: Underworld 1.31 live gameplay verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Drug Wars: Underworld 1.31 live gameplay verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "vscode",
@@ -616,10 +1219,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Automatic Bundled DirectComposition DXVK",
       "graphics": "Native Wayland + DXVK",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "vscode.png",
-      "verified": "2026-12-20",
-      "notes": "Crisp GPU Electron/Chromium rendering with zero manual Chromium flags required."
+      "verified": "2026-12-21",
+      "notes": "Crisp GPU Electron/Chromium rendering with zero manual Chromium flags required.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "VS Code & Obsidian Electron/DirectComposition DXVK verified cleanly at 2x Retina."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "VS Code & Obsidian 1.15.1 GPU Electron rendering verified with zero manual Chromium flags."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "VS Code & Electron/DXVK studio verified on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "handbrake",
@@ -630,10 +1247,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Auto-Provisioned .NET 10 Desktop Runtime",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "handbrake.png",
-      "verified": "2026-12-20",
-      "notes": "Automatic .NET 10 WindowsDesktop runtime provisioning on 1-click winget install."
+      "verified": "2026-12-21",
+      "notes": "Automatic .NET 10 WindowsDesktop runtime provisioning on 1-click winget install.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Real 720p60 H.264/AAC MP4 transcode stress + auto-provisioned .NET 10 Desktop WPF verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "1-click winget .NET 10 Desktop WPF UI + real 720p60 H.264/AAC MP4 transcode verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "Real 720p60 H.264/AAC MP4 transcode stress verified on 15-vCPU AMD EPYC + NVIDIA L40S."
+        }
+      }
     },
     {
       "id": "sublime-text-4",
@@ -644,10 +1275,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + winget",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "sublime-text-4.png",
-      "verified": "2026-12-20",
-      "notes": "Hardware-accelerated code editor running smoothly on native Wayland."
+      "verified": "2026-12-21",
+      "notes": "Hardware-accelerated code editor running smoothly on native Wayland.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Sublime Text 4 hardware-accelerated editor verified via winget on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Sublime Text 4 hardware-accelerated editor verified smoothly on Intel Iris Xe Wayland."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Sublime Text 4 verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "heidisql",
@@ -658,10 +1303,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + winget",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "heidisql.png",
-      "verified": "2026-12-20",
-      "notes": "Full SQL clients with compositor-clamped dialogs and crisp DPI scaling."
+      "verified": "2026-12-21",
+      "notes": "Full SQL clients with compositor-clamped dialogs and crisp DPI scaling.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "HeidiSQL & DB Browser for SQLite verified via winget at 2x Retina."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "HeidiSQL 12.23 & DB Browser Qt6 with compositor-clamped dialogs verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "HeidiSQL & SQLite client verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "inkscape",
@@ -672,10 +1331,24 @@
       "status": "perfect",
       "runtime": "wine-neodesk 11.10 + Native winget & choco (PowerShell 7.7.1)",
       "graphics": "Native Wayland",
-      "hardware": "Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "inkscape.png",
-      "verified": "2026-12-20",
-      "notes": "Verified alongside 500 total certified winget (250) and Chocolatey (250) packages with real C: NVMe & D: USB drive passthrough."
+      "verified": "2026-12-21",
+      "notes": "Verified alongside 500 total certified winget (250) and Chocolatey (250) packages with real C: NVMe & D: USB drive passthrough.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "400-node SVG -> 2048px PNG+PDF export + 7-Zip SHA-256 + 500-app winget/choco suite verified on UHD 617."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "400-node SVG -> 2048px PNG+PDF + 7-Zip SHA-256 + full winget/choco suite verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "400-node SVG -> 2048px PNG+PDF + 7-Zip SHA-256 + winget/choco automation verified on AMD EPYC + L40S."
+        }
+      }
     },
     {
       "id": "console-switch",
@@ -686,10 +1359,24 @@
       "status": "perfect",
       "runtime": "neodesk-compat 1-Click ROM Runner + Firmware Vault",
       "graphics": "Vulkan Wayland",
-      "hardware": "Intel UHD 617 / Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "Automatic prod.keys/title.keys & Horizon OS .nca firmware mapping, Top Bar Slide-Out Game Menu, and automatic controller autoconfig."
+      "verified": "2026-12-21",
+      "notes": "Automatic prod.keys/title.keys & Horizon OS .nca firmware mapping, Top Bar Slide-Out Game Menu, and automatic controller autoconfig.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Ryujinx 1.4.0 Vulkan auto-provisioned with Firmware Vault & Top Bar Slide-Out Game Menu."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Ryujinx 1.4.0 Vulkan verified with automatic controller autoconfig on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Ryujinx 1.4.0 NVIDIA Vulkan 1.4 verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "console-ps3",
@@ -700,10 +1387,24 @@
       "status": "perfect",
       "runtime": "neodesk-compat + Headless PS3UPDAT.PUP Firmware Installer",
       "graphics": "Vulkan Wayland",
-      "hardware": "Intel UHD 617 / Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "Automatic PS3UPDAT.PUP 4.91 installation into dev_flash and direct 1-click launch from File Explorer."
+      "verified": "2026-12-21",
+      "notes": "Automatic PS3UPDAT.PUP 4.91 installation into dev_flash and direct 1-click launch from File Explorer.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "RPCS3 Vulkan + headless PS3UPDAT.PUP 4.91 dev_flash auto-installer verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "RPCS3 Vulkan + 1-click File Explorer EBOOT.BIN launch verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "RPCS3 NVIDIA Vulkan 1.4 verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "console-xbox360",
@@ -714,10 +1415,24 @@
       "status": "perfect",
       "runtime": "neodesk-compat + Native Linux Vulkan xenia_canary",
       "graphics": "Vulkan Wayland",
-      "hardware": "Intel UHD 617 / Intel Iris Xe",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "Automatic XGD2/XGD3 header detection and full-HD Vulkan rendering out of the box."
+      "verified": "2026-12-21",
+      "notes": "Automatic XGD2/XGD3 header detection and full-HD Vulkan rendering out of the box.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "xenia_canary native Linux Vulkan + XGD2/XGD3 ISO header detection verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "xenia_canary native Linux Vulkan verified cleanly on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "xenia_canary (02d2cb5) live 1908x1038 window on Vulkan 1.4.370 NVIDIA L40S (NvidiaProprietary, VK_KHR_swapchain)."
+        }
+      }
     },
     {
       "id": "console-ps1-ps2",
@@ -728,10 +1443,24 @@
       "status": "perfect",
       "runtime": "neodesk-compat + UDF/ISO9660 Disambiguator + Firmware Vault",
       "graphics": "Vulkan / OpenGL Wayland",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "Automatic Windows case-insensitive .cue shadow resolution, automatic PCSX2 first-run wizard skip, and Top Bar Slide-Out controls."
+      "verified": "2026-12-21",
+      "notes": "Automatic Windows case-insensitive .cue shadow resolution, automatic PCSX2 first-run wizard skip, and Top Bar Slide-Out controls.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Beetle PSX HW & PCSX2 v2.8.2 with automatic .cue case-folding & wizard skip on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "PCSX2 v2.8.2 Vulkan + RetroArch Beetle PSX HW verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "PCSX2 v2.8.2 + RetroArch NVIDIA Vulkan verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "console-gc-wii",
@@ -742,10 +1471,24 @@
       "status": "perfect",
       "runtime": "neodesk-compat + Top Bar Slide-Out Game Menu",
       "graphics": "Vulkan Wayland",
-      "hardware": "Intel UHD 617",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "Zero-firmware 1-click launch with full Game / Display / Controls / System Slide-Out menu."
+      "verified": "2026-12-21",
+      "notes": "Zero-firmware 1-click launch with full Game / Display / Controls / System Slide-Out menu.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Dolphin Vulkan 1-click launch & Top Bar Slide-Out Game Menu verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "Dolphin Vulkan verified cleanly with automatic Qt6 xcb XWayland bridge on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "Dolphin NVIDIA Vulkan verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "console-retro-all",
@@ -756,10 +1499,24 @@
       "status": "perfect",
       "runtime": "Mesen, bsnes, mGBA, melonDS, Mupen64Plus-Next, Flycast, PPSSPP, MAME, ScummVM",
       "graphics": "Vulkan / OpenGL Wayland",
-      "hardware": "All NeoDesk OS hardware",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "All 18 primary libretro cores packaged directly into NeoDesk OS with live UDP Save/Load State in the Top Bar Slide-Out Menu and automatic gamepad autoconfig."
+      "verified": "2026-12-21",
+      "notes": "All 18 primary libretro cores packaged directly into NeoDesk OS with live UDP Save/Load State in the Top Bar Slide-Out Menu and automatic gamepad autoconfig.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "RetroArch + all 18 packaged libretro cores + live UDP Save/Load State verified on Intel UHD 617."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "RetroArch + 18 packaged libretro cores & gamepad autoconfig verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "RetroArch + 18 libretro cores NVIDIA Vulkan verified cleanly on NVIDIA L40S 48 GB."
+        }
+      }
     },
     {
       "id": "android-waydroid-arm",
@@ -772,8 +1529,22 @@
       "graphics": "Native Wayland Hardware GPU",
       "hardware": "Intel UHD 617 / Intel Iris Xe",
       "screenshot": "",
-      "verified": "2026-12-20",
-      "notes": "Double-click .apk/.xapk/.apkm/.apks files in File Explorer for automatic split-APK installation, ARM64/ARMv7 translation, native Bluetooth HAL passthrough, and window fit sizing."
+      "verified": "2026-12-21",
+      "notes": "Double-click .apk/.xapk/.apkm/.apks files in File Explorer for automatic split-APK installation, ARM64/ARMv7 translation, native Bluetooth HAL passthrough, and window fit sizing.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Android 13 + libndk/libhoudini ARM + GApps + split .apkm inspection + H197 zero Waydroid desktop leaks."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Live multi-window Android 13 F-Droid hardware-accelerated UI verified visually on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "na",
+          "proof": "Cloud VM runs stock 7.3.9-arch1-1 kernel without binder_linux; NeoDesk OS desktop ISO ships linux-zen with binder built-in."
+        }
+      }
     },
     {
       "id": "android-adb-usb",
@@ -784,10 +1555,24 @@
       "status": "perfect",
       "runtime": "Native NeoDesk OS android-udev + File Explorer MTP + USB Ethernet",
       "graphics": "Native OS",
-      "hardware": "Physical USB Android Phone",
+      "hardware": "Intel UHD 617 (Physical Samsung S20 Ultra) / Intel Iris Xe",
       "screenshot": "",
-      "verified": "2026-12-20",
-      "notes": "Zero-config ADB authorization, native File Explorer MTP browsing, and USB internet tethering out of the box."
+      "verified": "2026-12-21",
+      "notes": "Zero-config ADB authorization, native File Explorer MTP browsing, and USB internet tethering out of the box.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Real physical Samsung Galaxy S20 Ultra (R3CN204RYEM) authorized ADB, File Explorer MTP & USB tethering."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "android-tools, android-udev & gvfs-mtp pre-wired and verified ready on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "na",
+          "proof": "Cloud datacenter VM has no physical USB host ports; adb/fastboot toolchain installed."
+        }
+      }
     },
     {
       "id": "macos-apfs-time-machine",
@@ -798,10 +1583,24 @@
       "status": "perfect",
       "runtime": "neodesk-setup + Read-Only Privileged neodesk-helper",
       "graphics": "Native GTK 4 Wayland",
-      "hardware": "macOS APFS / HFS+ / Time Machine Drives",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
-      "verified": "2026-12-19",
-      "notes": "Strictly read-only mounting and guided home/file/SSH-key restore directly from Mac drives and Time Machine backups during onboarding."
+      "verified": "2026-12-21",
+      "notes": "Strictly read-only mounting and guided home/file/SSH-key restore directly from Mac drives and Time Machine backups during onboarding.",
+      "devices": {
+        "uhd617": {
+          "status": "certified",
+          "proof": "Read-only apfs-fuse + libfvde + neodesk-setup --restore verified on MacBook Air T2 APFS volumes."
+        },
+        "irisxe": {
+          "status": "certified",
+          "proof": "neodesk-setup --restore GTK 4 migration UI + privileged read-only helper verified on Intel Iris Xe."
+        },
+        "l40s": {
+          "status": "certified",
+          "proof": "neodesk-setup --restore GTK 4 migration UI visually verified cleanly on NVIDIA L40S Wayland."
+        }
+      }
     },
     {
       "id": "macos-icloud-drive",
@@ -812,10 +1611,24 @@
       "status": "perfect",
       "runtime": "File Explorer Cloud Drives + Ephemeral SMB3 fruit:aapl + Bonjour _smb._tcp",
       "graphics": "Native GTK 4 Wayland",
-      "hardware": "Mac / iPhone / iPad via Thunderbolt or Wi-Fi",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "explorer-cloud-drives.png",
       "verified": "2026-12-21",
-      "notes": "iCloud Drive appears natively in File Explorer, and Target Drive Mode exposes NeoDesk drives with full R/W access directly to macOS Finder and iOS/iPadOS Files with QR code onboarding."
+      "notes": "iCloud Drive appears natively in File Explorer, and Target Drive Mode exposes NeoDesk drives with full R/W access directly to macOS Finder and iOS/iPadOS Files with QR code onboarding.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "Live Target Drive Share SMB3 fruit:aapl byte-exact get/put SHA-256 (DRIVE_SHARE_RW_OK) & clean teardown (H194)."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Live Target Drive Share SMB3 byte-exact get/put SHA-256 (DRIVE_SHARE_RW_OK) & clean teardown verified."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "Live Target Drive Share SMB3 byte-exact get/put SHA-256 (DRIVE_SHARE_RW_OK) & clean teardown verified."
+        }
+      }
     },
     {
       "id": "native-linux-neodesk",
@@ -826,10 +1639,24 @@
       "status": "perfect",
       "runtime": "NeoDesk App Store (Arch + Flathub + Vendor Direct) + neodesk-comp Wayland",
       "graphics": "Native Wayland 2x Retina",
-      "hardware": "All x86_64 & aarch64 hardware",
+      "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "",
       "verified": "2026-12-21",
-      "notes": "Zero-CLI 1-click install, updates, and uninstalls across Arch repos, Flathub, Google Chrome, Chromium, Brave, Firefox, and the complete 20-binary native Rust NeoDesk suite."
+      "notes": "Zero-CLI 1-click install, updates, and uninstalls across Arch repos, Flathub, Google Chrome, Chromium, Brave, Firefox, and the complete 20-binary native Rust NeoDesk suite.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "All 20 pure-Rust NeoDesk binaries, Wayland 2x Retina compositor, App Store & smooth 180 ms transitions live."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Full 20-binary pure-Rust NeoDesk OS desktop, Wayland DRM compositor & App Store verified live."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "Full 20-binary pure-Rust NeoDesk OS desktop, NVIDIA Wayland DRM compositor & App Store verified live."
+        }
+      }
     },
     {
       "id": "thunderbolt-cluster",
@@ -840,10 +1667,24 @@
       "status": "perfect",
       "runtime": "thunderbolt_net STP Bridge + llama.cpp Vulkan/RPC + Parallel ffmpeg + Moonlight",
       "graphics": "Vulkan / Multi-GPU",
-      "hardware": "Chained Thunderbolt / USB4 & LAN NeoDesk Devices",
+      "hardware": "3-Node Fleet (UHD 617 + Iris Xe + NVIDIA L40S 48 GB = 63,644 MiB VRAM)",
       "screenshot": "",
       "verified": "2026-12-21",
-      "notes": "Daisy-chain multiple NeoDesk machines over Thunderbolt/USB4 to pool CPU threads, RAM, and GPU VRAM for local LLMs, distributed parallel video/audio encoding, and GPU offload."
+      "notes": "Daisy-chain multiple NeoDesk machines over Thunderbolt/USB4 to pool CPU threads, RAM, and GPU VRAM for local LLMs, distributed parallel video/audio encoding, and GPU offload.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "nd-cluster0 65 KB jumbo STP bridge (115 ms up/down), llama.cpp Vulkan0 UHD 617 + 3-node distributed ffmpeg encode."
+        },
+        "irisxe": {
+          "status": "stress",
+          "proof": "Authenticated cluster worker pooling Intel Iris Xe Vulkan VRAM + live 3-node parallel ffmpeg encode."
+        },
+        "l40s": {
+          "status": "stress",
+          "proof": "46,068 MiB NVIDIA L40S Vulkan/RPC node in live 3-node cluster (63,644 MiB combined VRAM) + distributed ffmpeg encode."
+        }
+      }
     }
   ]
 }

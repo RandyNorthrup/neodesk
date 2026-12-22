@@ -45,7 +45,7 @@
   <main class="container">
     <section class="controls" aria-label="Search and filter entries">
       <div class="search-wrap">
-        <input id="search-input" type="search" placeholder="Search any app, platform, or device (Windows, Android APK, macOS, Photoshop, Office, Reason, Vectric, iPhone, USB)…" autocomplete="off">
+        <input id="search-input" type="search" placeholder="Search any app, platform, GPU, or device (Windows, Android APK, macOS, Photoshop, Office, Reason, Vectric, iPhone, USB)…" autocomplete="off">
         <select id="platform-filter" aria-label="Filter by platform">
           <option value="all">All Platforms</option>
           <option value="Windows">Windows (.exe / .msi / winget / choco)</option>
@@ -54,6 +54,12 @@
           <option value="Native Linux">Native Linux</option>
           <option value="Hardware & OS">Hardware, USB, Audio &amp; VR</option>
           <option value="Console & Handheld">Console &amp; Handheld Systems</option>
+        </select>
+        <select id="device-filter" aria-label="Filter by certified hardware device">
+          <option value="all">All Hardware (3 Devices)</option>
+          <option value="uhd617">Intel UHD 617 (MacBook Air T2)</option>
+          <option value="irisxe">Intel Iris Xe (ThinkPad L14 Gen 2)</option>
+          <option value="l40s">NVIDIA L40S 48 GB (EPYC Workstation)</option>
         </select>
         <select id="status-filter" aria-label="Filter by status">
           <option value="all">All Status Tiers</option>
@@ -85,7 +91,7 @@
               <th>Category</th>
               <th>Platform &amp; Runtime</th>
               <th>Status</th>
-              <th>Hardware Tested</th>
+              <th>Hardware Fleet Matrix</th>
               <th class="col-actions">Actions</th>
             </tr>
           </thead>
@@ -124,6 +130,10 @@
       </div>
       <div class="modal-body">
         <dl class="detail-grid" id="modal-meta"></dl>
+        <div id="modal-devices-wrap" class="detail-devices" hidden>
+          <h4>Multi-Device Functional &amp; Stress Certification</h4>
+          <div id="modal-devices" class="device-matrix-list"></div>
+        </div>
         <div class="detail-notes">
           <h4>Verification &amp; Runtime Notes</h4>
           <p id="modal-notes"></p>
