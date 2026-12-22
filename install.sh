@@ -283,6 +283,7 @@ configure_services() {
 	sudo sysctl --system >/dev/null 2>&1 || true
 	sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/99-neodesk-perf.conf >/dev/null 2>&1 || true
 	[ -x /usr/lib/neodesk/neodesk-cpu-epp ] && sudo /usr/lib/neodesk/neodesk-cpu-epp >/dev/null 2>&1 || true
+	[ -x /usr/lib/neodesk/neodesk-sync-wine-mono ] && sudo /usr/lib/neodesk/neodesk-sync-wine-mono >/dev/null 2>&1 || true
 	sudo systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
 	sudo rm -f /etc/udev/rules.d/70-neodesk-hardware.rules >/dev/null 2>&1 || true
 	sudo udevadm control --reload-rules >/dev/null 2>&1 || true

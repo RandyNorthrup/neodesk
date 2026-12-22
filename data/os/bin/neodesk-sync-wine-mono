@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# Ensure wine-neodesk's expected wine-mono-<ver> directory resolves cleanly whenever
+# Arch Linux rolls wine-mono ahead of wine-neodesk's embedded MONO_VERSION string.
+
+set -eu
+
+MONO_DIR="/usr/share/wine/mono"
+MSCOREE="/usr/lib/wine/x86_64-windows/mscoree.dll"
+
+[ -d "$MONO_DIR" ] || exit 0
+[ -f "$MSCOREE" ] || exit 0
+
+if command -v strings >/dev/null 2>&1; then
+	EXPECTED="$(strings "$MSCOREE" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+else
+	EXPECTED="$(tr -cd '0-9.\n' <"$MSCOREE" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+fi
+[ -n "$EXPECTED" ] || exit 0
+
+TARGET="$MONO_DIR/wine-mono-$EXPECTED"
+if [ -d "$TARGET" ] && [ ! -L "$TARGET" ]; then
+	exit 0
+fi
+
+# Pick the newest real (non-symlink) installed wine-mono-* directory.
+LATEST=""
+for d in "$MONO_DIR"/wine-mono-*; do
+	if [ -d "$d" ] && [ ! -L "$d" ]; then
+		LATEST="$d"
+	fi
+done
+[ -n "$LATEST" ] || exit 0
+
+ln -sfn "$(basename "$LATEST")" "$TARGET"

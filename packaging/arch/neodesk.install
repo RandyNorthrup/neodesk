@@ -47,6 +47,9 @@ post_install() {
 		if [ -x /usr/lib/neodesk/neodesk-cpu-epp ]; then
 			/usr/lib/neodesk/neodesk-cpu-epp >/dev/null 2>&1 || true
 		fi
+		if [ -x /usr/lib/neodesk/neodesk-sync-wine-mono ]; then
+			/usr/lib/neodesk/neodesk-sync-wine-mono >/dev/null 2>&1 || true
+		fi
 		# Never block graphical boot waiting 6-10s for Wi-Fi DHCP; NetworkManager connects asynchronously.
 		systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
 		if command -v udevadm >/dev/null 2>&1; then

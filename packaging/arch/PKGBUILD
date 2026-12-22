@@ -125,6 +125,8 @@ package() {
 	install -Dm644 data/os/pacman/neodesk-mirrorlist "$pkgdir/etc/pacman.d/neodesk-mirrorlist"
 	install -Dm644 data/os/pacman/10-neodesk-pre-update-snapshot.hook \
 		"$pkgdir/usr/share/libalpm/hooks/10-neodesk-pre-update-snapshot.hook"
+	install -Dm644 data/os/pacman/90-neodesk-wine-mono-compat.hook \
+		"$pkgdir/usr/share/libalpm/hooks/90-neodesk-wine-mono-compat.hook"
 	install -Dm644 data/systemd/80-neodesk.preset "$pkgdir/usr/lib/systemd/user-preset/80-neodesk.preset"
 	install -Dm644 data/autostart/neodesk-setup.desktop "$pkgdir/etc/xdg/autostart/neodesk-setup.desktop"
 	# File Explorer, resident (neodesk-explorer.service); `neodesk explorer` opens its windows, and runs it from the
@@ -246,6 +248,7 @@ package() {
 	install -Dm644 data/os/udev/60-neodesk-ioschedulers.rules "$pkgdir/usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules"
 	install -Dm644 data/os/udev/61-neodesk-power-perf.rules "$pkgdir/usr/lib/udev/rules.d/61-neodesk-power-perf.rules"
 	install -Dm755 data/os/bin/neodesk-cpu-epp "$pkgdir/usr/lib/neodesk/neodesk-cpu-epp"
+	install -Dm755 data/os/bin/neodesk-sync-wine-mono "$pkgdir/usr/lib/neodesk/neodesk-sync-wine-mono"
 	install -Dm755 data/os/bin/neodesk-headless-audio "$pkgdir/usr/lib/neodesk/neodesk-headless-audio"
 	install -Dm755 data/os/bin/neodesk-rustdesk-defaults "$pkgdir/usr/lib/neodesk/neodesk-rustdesk-defaults"
 	install -Dm644 data/os/systemd/rustdesk-neodesk.conf \

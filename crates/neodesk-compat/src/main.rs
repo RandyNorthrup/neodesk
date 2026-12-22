@@ -73,8 +73,12 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["-h" | "--help"] => {
             write_stdout(
-                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
+                "Usage: neodesk-compat [FILE.exe|FILE.msi|FILE.lnk|ROM|Office.img] | [--version | --configure FILE | --install-office PATH | --update-office-prefix [PFX] [--quiet] | --update-office-all [--quiet] | --warm-base-prefix | --install-script FILE.yml|json | --install-storefront SLUG | --search-games QUERY | --runners | --launchers | --inspect FILE | --list | --games | --caps | --recipes | --systems | --firmware | --import-firmware SYS PATH | --usbmux-bridge | --probe-usbmux | --ble-bridge [SOCK] | --ble-scan [SECS] | --ble-probe MAC [public|random] | --vr-status | --vr-bridge | --vr-link | --vr-install wivrn|alvr|riftlift|all | --vr-runtime wivrn|steamvr | --vr-hub | --install-browser-compat SRC ROOT | --thumbnail IN.exe OUT.png [SIZE] | --launch APP_ID | --launch-in APP_ID EXE [ARGS...] | --uninstall APP_ID]",
             );
+            return ExitCode::SUCCESS;
+        }
+        ["-V" | "--version"] => {
+            write_stdout(concat!("neodesk-compat ", env!("CARGO_PKG_VERSION")));
             return ExitCode::SUCCESS;
         }
         ["--search-games" | "search-games", query] => {
@@ -570,6 +574,10 @@ fn main() -> ExitCode {
         }
         ["--vr-hub" | "vr-hub"] => window::OpenMode::VrHub,
         ["--configure" | "configure", file] => window::OpenMode::Configure(PathBuf::from(file)),
+        [flag] if flag.starts_with('-') && !Path::new(flag).exists() => {
+            write_stderr(&format!("neodesk-compat: unknown option '{flag}' (try --help)"));
+            return ExitCode::from(2);
+        }
         [file] => window::OpenMode::NativeOpen(PathBuf::from(file)),
         _ => window::OpenMode::Hub,
     };
