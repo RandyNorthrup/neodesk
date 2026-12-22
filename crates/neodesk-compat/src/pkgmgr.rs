@@ -943,7 +943,9 @@ fn finalize_pkg_registration(
     manifest.source = Some(source.as_str().to_owned());
 
     // Wire zero-config modern .NET 6–10 Desktop & WebView2 runtimes detected on the installed
-    // primary executable so winget/choco apps (e.g. HandBrake .NET 10) never prompt for runtimes.
+    // primary executable or its installation directory (e.g. HandBrake .NET 10, Adobe Acrobat
+    // 64-bit plugin/COM WebView2) so winget/choco apps never prompt users to install runtimes.
+    let mut needs_webview2 = false;
     if let Some(info) = pe_info.as_ref() {
         if let Some(major) = info.dotnet_desktop_major {
             let verb = format!("dotnetdesktop{major}");
@@ -951,11 +953,18 @@ fn finalize_pkg_registration(
                 manifest.runtime_verbs.push(verb);
             }
         }
-        if info.imported_dlls.iter().any(|d| d == "webview2loader.dll")
-            && !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("webview2"))
-        {
-            manifest.runtime_verbs.push("webview2".to_owned());
+        if info.imported_dlls.iter().any(|d| d == "webview2loader.dll") {
+            needs_webview2 = true;
         }
+    }
+    if !needs_webview2
+        && let Some(app_dir) = primary_exe.parent()
+        && dir_references_webview2(app_dir, 2)
+    {
+        needs_webview2 = true;
+    }
+    if needs_webview2 && !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("webview2")) {
+        manifest.runtime_verbs.push("webview2".to_owned());
     }
 
     if let Some(icon) = pe_info.as_ref().and_then(|p| p.best_icon.as_ref())
@@ -1014,6 +1023,24 @@ fn finalize_pkg_registration(
     ledger.upsert(record.clone());
     ledger.save(&ledger_path)?;
     Ok(record)
+}
+
+fn dir_references_webview2(dir: &Path, depth: usize) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if matches!(name.as_str(), "webview2loader.dll" | "webview2.tlb" | "webviewinstaller.exe") {
+                return true;
+            }
+        } else if depth > 0 && path.is_dir() && dir_references_webview2(&path, depth - 1) {
+            return true;
+        }
+    }
+    false
 }
 
 fn find_relative_file_ci(root: &Path, rel: &str) -> Option<PathBuf> {
@@ -2649,4 +2676,24 @@ fn run_choco_uninstall(dirs: &XdgDirs, args: &[String]) -> ExitCode {
         }
     }
     if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+#[cfg(test)]
+mod webview2_detection_tests {
+    use super::dir_references_webview2;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn detects_webview2_markers_in_install_directory() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let root = std::env::temp_dir().join(format!("neodesk-pkgmgr-wv2-{nanos}"));
+        let sub = root.join("plugins");
+        fs::create_dir_all(&sub).expect("create temp test dir");
+        assert!(!dir_references_webview2(&root, 2));
+
+        fs::write(sub.join("WebView2.tlb"), b"stub").expect("write marker");
+        assert!(dir_references_webview2(&root, 2));
+        let _ = fs::remove_dir_all(&root);
+    }
 }
