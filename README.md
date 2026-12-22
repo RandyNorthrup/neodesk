@@ -272,7 +272,7 @@ Both ISOs are QEMU-verified to boot silently (zero GRUB, zero VT text flash) thr
 
 | Edition | Size | Best For | Direct Download |
 |---|---:|---|---|
-| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (completes full gaming/console stack online during install) | [**`neodesk-os-online-0.2.0-x86_64.iso`**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/neodesk-os-online-0.2.0-x86_64.iso) |
+| **Direct Online Live ISO** | **1.6 GiB** | Fast download directly from GitHub Releases (automatically installs the latest `v0.2.1` NeoDesk packages &amp; full gaming/console stack online from `[neodesk]` during setup) | [**`neodesk-os-online-0.2.0-x86_64.iso`**](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/neodesk-os-online-0.2.0-x86_64.iso) |
 | **Full Offline Live ISO** | **4.2 GiB** | Air-gapped / 100% offline installs (dual kernels, NVIDIA/AMD/Intel drivers, Steam, Wine &amp; emulators preloaded) | [**`neodesk-os-0.2.0-x86_64.iso`**](https://pub-892d3117c73547cd9810eb3cced6b052.r2.dev/releases/v0.2.0/neodesk-os-0.2.0-x86_64.iso) *(Cloudflare R2)* |
 
 Verify your ISO with [`SHA512SUMS`](https://github.com/RandyNorthrup/neodesk/releases/download/v0.2.0/SHA512SUMS) (`sha512sum -c --ignore-missing SHA512SUMS`) and flash to USB with `dd`, Rufus, Ventoy, or balenaEtcher.

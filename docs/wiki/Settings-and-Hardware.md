@@ -14,7 +14,7 @@ Jump straight to any page from the CLI (e.g., `neodesk settings display`):
 | `dock` | Dock | Pinned apps, Super-tap wake, pointer approach distance, orb & tile size, magnification, arc spacing, monitor |
 | `bar` | Bar | Top bar toggle, workspace preview width/wallpaper, custom click overrides |
 | `gaming` | Gaming & Consoles | Game Mode toggle, Per-Monitor Empty-Screen OLED Screensaver (`arc-drift` / `clock-drift` / `blackout`, idle delay, Game Mode blackout), and Optional Console Firmware Setup Guides & 1-Click Import |
-| `network` | Network | NetworkManager Wi-Fi, saved profiles, VPN (WireGuard/OpenVPN/L2TP), captive-portal toggle, default Wi-Fi interface |
+| `network` | Network | NetworkManager Wi-Fi, saved profiles, universal 7-protocol VPN setup (WireGuard, OpenVPN, IKEv2/strongSwan, L2TP, OpenConnect, VPNC, PPTP + `.ovpn`/`.conf`/`.pcf` importer), Multi-Adapter Internet Sharing (Wi-Fi/Ethernet/Thunderbolt/USB/Bluetooth PAN with enforced `firewalld` privacy zones), saved Hotspot profiles (`Guest`/`Private`/custom with kernel `tc` bandwidth caps), captive-portal toggle, default Wi-Fi interface |
 | `bluetooth` | Bluetooth | BlueZ adapter toggle, pairing, battery levels, trusted/forget devices |
 | `sound` | Sound | PipeWire / WirePlumber outputs, inputs, device priority (`51-neodesk-priority.conf`), per-app streams |
 | `display` | Display | Multi-monitor arrangement, **Primary display** selection (lock & login screens), **Monitor Mirroring** (1-to-many scaled mirror with root-chain resolution & safe disconnect promotion), resolution, refresh rate, VRR, HiDPI scale, rotation, **Night Light** (`wlr-gamma-control-v1` hardware CRTC gamma LUT + DisplayLink/virtual fallback tint, instant manual warmth or scheduled twilight ramp) |

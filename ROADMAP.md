@@ -6,9 +6,9 @@ This roadmap describes what **NeoDesk OS** intends to build and deliver over the
 
 ## Planned Milestones (Next 12–18 Months)
 
-### `v0.2.x` — Stability, Supply Chain & Community Readiness (Q1 2027)
+### `v0.2.x` — Stability, Supply Chain & Community Readiness (`v0.2.1` Shipped 2026-12-22)
 - **Cryptographic Git Tags & Commits:** Enable GPG/SSH-signed release tags (`v0.2.1+`) and signed commit verification alongside existing keyless Sigstore `cosign` bundles, SLSA v1.0 provenance, and CycloneDX 1.6 SBOMs.
-- **Core Test Coverage (`>= 90%`) — Completed (`90.06%`):** Expanded unit, property, and malformed-input parser test coverage across `neodesk-core`, `neodesk-explorer-core`, and `neodesk-compat-core` from `80.37%` to **`90.06%`** (`26,081 / 28,961` lines; `--fail-under-lines 90` enforced in `justfile`), satisfying OpenSSF Best Practices Gold `test_statement_coverage90` (closes `#93`).
+- **Core Test Coverage (`>= 90%`) — Completed (`>= 90%` Docker & Bare-Metal):** Expanded unit, property, and malformed-input parser test coverage across `neodesk-core`, `neodesk-explorer-core`, and `neodesk-compat-core` past the `90%` floor (`--fail-under-lines 90` enforced in `justfile` and Docker CI), satisfying OpenSSF Best Practices Gold `test_statement_coverage90` (closes `#93`).
 - **Co-Maintainer Onboarding (`bus_factor >= 2`):** Onboard at least one independent co-maintainer and activate mandatory two-person non-author PR review (`GOVERNANCE.md`) for OpenSSF Best Practices Gold.
 - **Expanded Localization & Input Layouts — Completed:** Shipped 6 native UI string bundles (`en`, `es`, `fr`, `de`, `ja`, `ko` in `neodesk-core::i18n`, closes `#92`) and 5 native On-Screen Keyboard layouts (`QWERTY`, `AZERTY`, `QWERTZ`, `Dvorak`, `Colemak` with persistent layout selector in `neodesk-shell`, closes `#91`).
 
