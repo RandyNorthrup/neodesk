@@ -21,6 +21,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -307,13 +308,20 @@ def _download(url: str) -> bytes:
     if not url.startswith("https://"):
         msg = f"refusing a non-HTTPS reference URL: {url}"
         raise UpstreamUnavailableError(msg)
-    try:
-        with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # noqa: S310 - HTTPS checked above
-            data: bytes = response.read()
-    except OSError as error:
-        msg = f"could not fetch {url}: {error}"
-        raise UpstreamUnavailableError(msg) from error
-    return data
+    last_error: OSError | None = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # noqa: S310 - HTTPS checked above
+                data: bytes = response.read()
+        except OSError as error:
+            last_error = error
+            if attempt < 2:
+                time.sleep(attempt + 1)
+                continue
+        else:
+            return data
+    msg = f"could not fetch {url}: {last_error}"
+    raise UpstreamUnavailableError(msg) from last_error
 
 
 def _fetch_tree(upstream: Upstream, into: Path) -> None:

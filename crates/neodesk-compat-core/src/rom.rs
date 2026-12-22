@@ -2067,7 +2067,7 @@ fn find_standalone_bin(dirs: &XdgDirs, bin: &str) -> Option<String> {
         return Some(bin.to_owned());
     }
     let runners = dirs.data_home.join(paths::APP_NAME).join("compat/runners");
-    for candidate in [runners.join("xenia").join(bin), runners.join(bin)] {
+    for candidate in [runners.join("xenia").join(bin), runners.join("rpcs3").join(bin), runners.join(bin)] {
         if candidate.is_file() {
             return Some(candidate.to_string_lossy().into_owned());
         }
@@ -3163,5 +3163,11 @@ mod tests {
         let mut buf = [0u8; 32];
         let (n, _) = listener.recv_from(&mut buf).expect("recv udp");
         assert_eq!(&buf[..n], b"PAUSE_TOGGLE\n");
+
+        // Official managed RPCS3 AppImage takes priority over unofficial Flatpak fallback (H207)
+        let rpcs3_bin = dirs.data_home.join(paths::APP_NAME).join("compat/runners/rpcs3/rpcs3");
+        fs::create_dir_all(rpcs3_bin.parent().unwrap()).expect("rpcs3 dir");
+        fs::write(&rpcs3_bin, b"#!/bin/sh\n").expect("rpcs3 stub");
+        assert_eq!(find_standalone_bin(&dirs, "rpcs3"), Some(rpcs3_bin.to_string_lossy().into_owned()));
     }
 }

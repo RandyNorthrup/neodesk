@@ -1413,4 +1413,98 @@ Available devices:
             }
         }
     }
+
+    #[test]
+    fn rpc_error_paths_and_gpu_sysfs_fallback() {
+        let td = tempfile::tempdir().unwrap();
+        let missing = td.path().join("nope.mp4");
+        let out = td.path().join("out.mp4");
+        assert!(distributed_encode(&missing, &out, ClusterCodec::H264, &["127.0.0.1:1".to_owned()], "s").is_err());
+        fs::write(&missing, b"not-media").unwrap();
+        assert!(distributed_encode(&missing, &out, ClusterCodec::H264, &[], "s").is_err());
+        assert!(probe_peer("127.0.0.1:1", "s", Duration::from_millis(50)).is_err());
+
+        // Mock TCP server exercising send_chunk_to_peer (Encoded, Error, Pong, oversized) + probe_peer unexpected Encoded
+        let mock_reply = |resp: RpcResponse, trailing: &'static [u8]| -> (String, std::thread::JoinHandle<()>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let ep = listener.local_addr().unwrap().to_string();
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut br = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    let _ = br.read_line(&mut line);
+                    let _ = writeln!(stream, "{}", serde_json::to_string(&resp).unwrap());
+                    let _ = stream.write_all(trailing);
+                    let _ = stream.flush();
+                }
+            });
+            (ep, handle)
+        };
+
+        let (ep_ok, h1) = mock_reply(
+            RpcResponse::Encoded {
+                chunk_index: 0,
+                worker_hostname: "peer-a".to_owned(),
+                elapsed_ms: 12,
+                payload_len: 4,
+            },
+            b"DATA",
+        );
+        let (host, ms, bytes) = send_chunk_to_peer(&ep_ok, "sec", 0, "mp4", ClusterCodec::H264, b"IN").unwrap();
+        assert_eq!((host.as_str(), ms, bytes.as_slice()), ("peer-a", 12, b"DATA".as_slice()));
+        h1.join().unwrap();
+
+        let (ep_err, h2) = mock_reply(RpcResponse::Error { message: "bad".to_owned() }, b"");
+        assert!(send_chunk_to_peer(&ep_err, "sec", 0, "mp4", ClusterCodec::Hevc, b"IN").is_err());
+        h2.join().unwrap();
+
+        let (ep_pong, h3) =
+            mock_reply(RpcResponse::Pong { node: ClusterNodeInfo::probe_local(DEFAULT_CONTROL_PORT, None) }, b"");
+        assert!(send_chunk_to_peer(&ep_pong, "sec", 0, "mp4", ClusterCodec::Av1, b"IN").is_err());
+        h3.join().unwrap();
+
+        let (ep_big, h4) = mock_reply(
+            RpcResponse::Encoded {
+                chunk_index: 0,
+                worker_hostname: "peer-a".to_owned(),
+                elapsed_ms: 1,
+                payload_len: MAX_CHUNK_BYTES + 1,
+            },
+            b"",
+        );
+        assert!(send_chunk_to_peer(&ep_big, "sec", 0, "mp4", ClusterCodec::Opus, b"IN").is_err());
+        h4.join().unwrap();
+
+        let (ep_unexp, h5) = mock_reply(
+            RpcResponse::Encoded {
+                chunk_index: 0,
+                worker_hostname: "peer-a".to_owned(),
+                elapsed_ms: 1,
+                payload_len: 0,
+            },
+            b"",
+        );
+        assert!(probe_peer(&ep_unexp, "sec", Duration::from_secs(2)).is_err());
+        h5.join().unwrap();
+
+        // Real worker rejecting EncodeChunk with bad secret & zero-length payload
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stop_bg = std::sync::Arc::clone(&stop);
+        let wh = std::thread::spawn(move || {
+            let _ = run_worker_daemon("127.0.0.1", port, None, "GoodSecret12345678901234", &stop_bg);
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        let ep = format!("127.0.0.1:{port}");
+        assert!(send_chunk_to_peer(&ep, "WrongSecret", 0, "mp4", ClusterCodec::Flac, b"x").is_err());
+        assert!(send_chunk_to_peer(&ep, "GoodSecret12345678901234", 0, "mp4", ClusterCodec::Flac, b"").is_err());
+        stop.store(true, Ordering::Relaxed);
+        wh.join().unwrap();
+
+        let _ = detect_gpus_from_sysfs(8192);
+        let parsed = parse_llama_devices("CPU: ignore\nVulkan0: llvmpipe (100 MiB)\nVulkan1: no-parens\n");
+        assert_eq!(parsed.len(), 0);
+    }
 }

@@ -32,6 +32,7 @@ const GITHUB_GE_PROTON_LATEST: &str = "https://api.github.com/repos/GloriousEggr
 const GITHUB_DXVK_LATEST: &str = "https://api.github.com/repos/doitsujin/dxvk/releases/latest";
 const GITHUB_VKD3D_LATEST: &str = "https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases/latest";
 const GITHUB_XENIA_LATEST: &str = "https://api.github.com/repos/xenia-canary/xenia-canary-releases/releases/latest";
+const GITHUB_RPCS3_LATEST: &str = "https://api.github.com/repos/RPCS3/rpcs3-binaries-linux/releases/latest";
 const WINETRICKS_RAW_URL: &str = "https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks";
 const VCREDIST_X64_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 const VCREDIST_X86_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x86.exe";
@@ -1632,6 +1633,28 @@ fn provision_xenia_canary(dirs: &XdgDirs) -> Result<PathBuf, String> {
     Err("Xbox 360 runtime extraction produced no xenia_canary executable".to_owned())
 }
 
+fn provision_rpcs3_official(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    let rpcs3_dir = runners_dir(dirs).join("rpcs3");
+    let dest = rpcs3_dir.join("rpcs3");
+    if dest.is_file() {
+        return Ok(dest);
+    }
+    let assets = fetch_github_release_assets(GITHUB_RPCS3_LATEST)?;
+    let (_name, url) = assets
+        .iter()
+        .find(|(n, _)| {
+            let low = n.to_ascii_lowercase();
+            low.contains("linux64") && low.ends_with(".appimage")
+        })
+        .ok_or_else(|| "no official Linux PlayStation 3 AppImage found upstream".to_owned())?;
+    fs::create_dir_all(&rpcs3_dir).map_err(|err| format!("create rpcs3 dir: {err}"))?;
+    let tmp = rpcs3_dir.join("rpcs3.AppImage.part");
+    curl_download(url, &tmp)?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|err| format!("chmod rpcs3: {err}"))?;
+    fs::rename(&tmp, &dest).map_err(|err| format!("install rpcs3 AppImage: {err}"))?;
+    Ok(dest)
+}
+
 fn pick_ps2_bios_filename(bios_dir: &Path) -> Option<String> {
     let mut bins: Vec<String> = fs::read_dir(bios_dir)
         .ok()?
@@ -1695,7 +1718,7 @@ fn ensure_rpcs3_firmware_installed(dirs: &XdgDirs, plan: &RomLaunchPlan, progres
     {
         let _ = fs::write(
             &gui_cfg,
-            "[main_window]\ninfoBoxEnabledWelcome=false\nconfirmationBoxExitGame=false\n\n[Meta]\nshowWelcomeScreen=false\ncheckUpdateStart=false\n",
+            "[main_window]\ninfoBoxEnabledWelcome=false\nconfirmationBoxExitGame=false\n\n[Meta]\nshowWelcomeScreen=false\ncheckUpdateStart=false\ncurrentStylesheet=\"Darker Style by TheMitoSan\"\n",
         );
     }
 
@@ -1782,6 +1805,17 @@ pub fn ensure_rom_runtime(
         if provision_xenia_canary(dirs).is_ok()
             && let Ok(plan) = rom::resolve_rom_runtime(dirs, settings)
         {
+            return Ok(plan);
+        }
+    }
+
+    // 0a. Official upstream Linux AppImage for PlayStation 3 (avoids Flathub's "unofficial build" red warning popup)
+    if settings.system == ConsoleSystem::PlayStation3 {
+        progress("Setting up official PlayStation 3 runtime…");
+        if provision_rpcs3_official(dirs).is_ok()
+            && let Ok(plan) = rom::resolve_rom_runtime(dirs, settings)
+        {
+            ensure_rpcs3_firmware_installed(dirs, &plan, progress);
             return Ok(plan);
         }
     }
