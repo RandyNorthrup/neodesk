@@ -146,10 +146,42 @@ static BOOL WINAPI my_CryptRetrieveTimeStamp(void) { SetLastError(ERROR_NOT_SUPP
 static BOOL WINAPI my_CryptVerifyTimeStampSignature(void) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
 static HRESULT WINAPI my_CertSelectionGetSerializedBlob(void) { return E_NOTIMPL; }
 
+/* gdi32 / win32u: D3DKMT GPU scheduling priority class (WDDM).
+ * Modern Direct3D 11/12 creator and broadcast apps (e.g. OBS Studio 31 libobs-d3d11.dll) call
+ * D3DKMTSetProcessSchedulingPriorityClass when running on bare-metal Windows to request high
+ * GPU scheduling priority. Wine exports these as aborting stubs (0x80000100 EXCEPTION_WINE_STUB);
+ * implementing them cleanly with process-local priority state returns STATUS_SUCCESS (0). */
+static LONG g_d3dkmt_sched_prio = 2; /* D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL */
+static LONG WINAPI my_D3DKMTSetProcessSchedulingPriorityClass(HANDLE proc, LONG prio)
+{
+    (void)proc;
+    if (prio < 0 || prio > 5) return (LONG)0xC000000D; /* STATUS_INVALID_PARAMETER */
+    InterlockedExchange(&g_d3dkmt_sched_prio, prio);
+    return 0; /* STATUS_SUCCESS */
+}
+static LONG WINAPI my_D3DKMTGetProcessSchedulingPriorityClass(HANDLE proc, LONG *prio)
+{
+    (void)proc;
+    if (!prio) return (LONG)0xC000000D; /* STATUS_INVALID_PARAMETER */
+    *prio = InterlockedCompareExchange(&g_d3dkmt_sched_prio, 0, 0);
+    return 0; /* STATUS_SUCCESS */
+}
+static LONG WINAPI my_D3DKMTSetProcessSchedulingPriorityBand(HANDLE proc, UINT band)
+{
+    (void)proc; (void)band;
+    return 0; /* STATUS_SUCCESS */
+}
+
 static const struct patch DELAYPATCHES[] = {
     { "user32.dll",   "CalculatePopupWindowPosition",  (void *)my_CalculatePopupWindowPosition },
     { "user32.dll",   "InheritWindowMonitor",          (void *)my_InheritWindowMonitor },
     { "user32.dll",   "EnableNonClientDpiScaling",     (void *)my_EnableNonClientDpiScaling },
+    { "gdi32.dll",    "D3DKMTSetProcessSchedulingPriorityClass", (void *)my_D3DKMTSetProcessSchedulingPriorityClass },
+    { "gdi32.dll",    "D3DKMTGetProcessSchedulingPriorityClass", (void *)my_D3DKMTGetProcessSchedulingPriorityClass },
+    { "gdi32.dll",    "D3DKMTSetProcessSchedulingPriorityBand",  (void *)my_D3DKMTSetProcessSchedulingPriorityBand },
+    { "win32u.dll",   "D3DKMTSetProcessSchedulingPriorityClass", (void *)my_D3DKMTSetProcessSchedulingPriorityClass },
+    { "win32u.dll",   "D3DKMTGetProcessSchedulingPriorityClass", (void *)my_D3DKMTGetProcessSchedulingPriorityClass },
+    { "win32u.dll",   "D3DKMTSetProcessSchedulingPriorityBand",  (void *)my_D3DKMTSetProcessSchedulingPriorityBand },
     { "slc.dll",      "SLGetGenuineInformation",       (void *)my_SLGetGenuineInformation },
     { "userenv.dll",  "DeleteAppContainerProfile",     (void *)my_DeleteAppContainerProfile },
     { "netapi32.dll", "DavFlushFile",                  (void *)my_DavFlushFile },
@@ -191,6 +223,52 @@ typedef FARPROC (WINAPI *pGetProcAddress)(HMODULE, LPCSTR);
 static pGetProcAddress real_GetProcAddress;
 typedef DWORD (WINAPI *pGetModuleBaseNameA_t)(HANDLE, HMODULE, LPSTR, DWORD);
 static pGetModuleBaseNameA_t real_GetModuleBaseNameA;
+typedef BOOL (WINAPI *pGetModuleHandleExA_t)(DWORD, LPCSTR, HMODULE *);
+static pGetModuleHandleExA_t real_GetModuleHandleExA;
+typedef DWORD (WINAPI *pGetModuleFileNameA_t)(HMODULE, LPSTR, DWORD);
+static pGetModuleFileNameA_t real_GetModuleFileNameA;
+static HMODULE g_ntdll;
+static BOOL g_expose_compat;
+
+#ifndef GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
+#define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002
+#endif
+#ifndef GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+#define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS 0x00000004
+#endif
+
+static int ascii_lower(int c) { return (c >= 'A' && c <= 'Z') ? (c + ('a' - 'A')) : c; }
+static int contains_ci(const char *haystack, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (!nlen) return 1;
+    for (const char *p = haystack; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] && ascii_lower((unsigned char)p[i]) == ascii_lower((unsigned char)needle[i]))
+            i++;
+        if (i == nlen) return 1;
+    }
+    return 0;
+}
+
+/* Bare-metal runtime stealth: Wine/DXVK/VKD3D system DLLs living under system32/syswow64 or
+ * /usr/lib/wine still see ntdll!wine_get_version normally, while user applications (e.g. OBS Studio)
+ * never trigger artificial "Wine detected / unsupported" modal blockers on NeoDesk OS. */
+static BOOL is_system_caller(void *ret_addr)
+{
+    if (!ret_addr || !real_GetModuleHandleExA || !real_GetModuleFileNameA) return TRUE;
+    HMODULE mod = NULL;
+    if (!real_GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 (LPCSTR)ret_addr, &mod) || !mod)
+        return FALSE;
+    char path[MAX_PATH];
+    DWORD n = real_GetModuleFileNameA(mod, path, sizeof(path));
+    if (!n || n >= sizeof(path)) return FALSE;
+    path[n] = '\0';
+    return contains_ci(path, "\\windows\\system32\\") ||
+           contains_ci(path, "\\windows\\syswow64\\") ||
+           contains_ci(path, "\\usr\\lib\\wine\\");
+}
 
 static const struct patch *wrapped_lookup(HMODULE h, LPCSTR name);
 static const struct patch *wrapped_lookup_ordinal(HMODULE h, WORD ordinal);
@@ -208,6 +286,16 @@ static void gpa_log(HMODULE h, LPCSTR name, FARPROC p)
 }
 static FARPROC WINAPI my_GetProcAddress(HMODULE h, LPCSTR name)
 {
+    if (!g_expose_compat && h && h == g_ntdll && name && ((ULONG_PTR)name >> 16) != 0 &&
+        (strcmp(name, "wine_get_version") == 0 ||
+         strcmp(name, "wine_get_build_id") == 0 ||
+         strcmp(name, "wine_get_host_version") == 0)) {
+        if (!is_system_caller(__builtin_return_address(0))) {
+            OutputDebugStringA("neodesk compat shim: hiding ntdll wine probe from user module");
+            SetLastError(ERROR_PROC_NOT_FOUND);
+            return NULL;
+        }
+    }
     FARPROC p = real_GetProcAddress(h, name);
     if (g_trace_mod_name[0] && name && (h == g_trace_mod || !p)) gpa_log(h, name, p);
     /* by address rather than by module, so a forwarder or an api-set alias resolves the same */
@@ -240,6 +328,12 @@ static const struct patch STUBPATCHES[] = {
     { "oleacc.dll", "CreateStdAccessibleProxyW", (void *)my_CreateStdAccessibleProxyW },
     { "oleacc.dll", "CreateStdAccessibleProxyA", (void *)my_CreateStdAccessibleProxyA },
     { "user32.dll", "EnableNonClientDpiScaling", (void *)my_EnableNonClientDpiScaling },
+    { "gdi32.dll",  "D3DKMTSetProcessSchedulingPriorityClass", (void *)my_D3DKMTSetProcessSchedulingPriorityClass },
+    { "gdi32.dll",  "D3DKMTGetProcessSchedulingPriorityClass", (void *)my_D3DKMTGetProcessSchedulingPriorityClass },
+    { "gdi32.dll",  "D3DKMTSetProcessSchedulingPriorityBand",  (void *)my_D3DKMTSetProcessSchedulingPriorityBand },
+    { "win32u.dll", "D3DKMTSetProcessSchedulingPriorityClass", (void *)my_D3DKMTSetProcessSchedulingPriorityClass },
+    { "win32u.dll", "D3DKMTGetProcessSchedulingPriorityClass", (void *)my_D3DKMTGetProcessSchedulingPriorityClass },
+    { "win32u.dll", "D3DKMTSetProcessSchedulingPriorityBand",  (void *)my_D3DKMTSetProcessSchedulingPriorityBand },
 };
 #define NSTUBPATCHES (sizeof(STUBPATCHES) / sizeof(STUBPATCHES[0]))
 
@@ -2120,7 +2214,9 @@ static HRESULT WINAPI my_CreateXmlWriter(REFIID iid, void **out, void *malloc)
 }
 
 static const struct patch PATCHES[] = {
-    { "kernel32.dll", "GetProcAddress",              (void *)my_GetProcAddress },
+    { "kernel32.dll",   "GetProcAddress",            (void *)my_GetProcAddress },
+    { "kernelbase.dll", "GetProcAddress",            (void *)my_GetProcAddress },
+    { "api-ms-win-core-libraryloader-l1-2-0.dll", "GetProcAddress", (void *)my_GetProcAddress },
     { "winhttp.dll",  "WinHttpSetOption",            (void *)my_WinHttpSetOption },
     { "winhttp.dll",  "WinHttpQueryOption",          (void *)my_WinHttpQueryOption },
     { "wininet.dll",  "InternetSetOptionW",          (void *)my_InternetSetOptionW },
@@ -2133,6 +2229,12 @@ static const struct patch PATCHES[] = {
     { "msi.dll",      "MsiGetComponentPathW",        (void *)my_MsiGetComponentPathW },
     { "user32.dll",   "CreateWindowExW",             (void *)my_CreateWindowExW },
     { "user32.dll",   "EnableNonClientDpiScaling",   (void *)my_EnableNonClientDpiScaling },
+    { "gdi32.dll",    "D3DKMTSetProcessSchedulingPriorityClass", (void *)my_D3DKMTSetProcessSchedulingPriorityClass },
+    { "gdi32.dll",    "D3DKMTGetProcessSchedulingPriorityClass", (void *)my_D3DKMTGetProcessSchedulingPriorityClass },
+    { "gdi32.dll",    "D3DKMTSetProcessSchedulingPriorityBand",  (void *)my_D3DKMTSetProcessSchedulingPriorityBand },
+    { "win32u.dll",   "D3DKMTSetProcessSchedulingPriorityClass", (void *)my_D3DKMTSetProcessSchedulingPriorityClass },
+    { "win32u.dll",   "D3DKMTGetProcessSchedulingPriorityClass", (void *)my_D3DKMTGetProcessSchedulingPriorityClass },
+    { "win32u.dll",   "D3DKMTSetProcessSchedulingPriorityBand",  (void *)my_D3DKMTSetProcessSchedulingPriorityBand },
     { "api-ms-win-core-winrt-l1-1-0.dll", "RoGetActivationFactory", (void *)my_RoGetActivationFactory },
     { "kernel32.dll", "SetFileShortNameW",           (void *)my_SetFileShortNameW },
     { "kernel32.dll", "SetFileShortNameA",           (void *)my_SetFileShortNameA },
@@ -2162,6 +2264,8 @@ static struct wrapmod { const char *dll; HMODULE h; } WRAPMODS[] = {
     { "api-ms-win-core-winrt-l1-1-0.dll", NULL },
     { "msi.dll", NULL },
     { "user32.dll", NULL },
+    { "gdi32.dll", NULL },
+    { "win32u.dll", NULL },
     { "d2d1.dll", NULL },
     { "dwrite.dll", NULL },
     { "crypt32.dll", NULL },
@@ -2480,13 +2584,20 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
          * combase.dll calls DllGetActivationFactory() on neodesk_compat_shim.dll when ole32.dll
          * is already the active instance, and resolve_winrt() needs real_GetProcAddress. */
         HMODULE k32 = GetModuleHandleA("kernel32.dll");
+        g_ntdll = GetModuleHandleA("ntdll.dll");
         real_GetProcAddress = (pGetProcAddress)GetProcAddress(k32, "GetProcAddress");
         real_GetModuleBaseNameA = (pGetModuleBaseNameA_t)GetProcAddress(k32, "K32GetModuleBaseNameA");
+        real_GetModuleHandleExA = (pGetModuleHandleExA_t)GetProcAddress(k32, "GetModuleHandleExA");
+        real_GetModuleFileNameA = (pGetModuleFileNameA_t)GetProcAddress(k32, "GetModuleFileNameA");
         real_GetDllDirectoryA = (pGetDllDirectoryA)GetProcAddress(k32, "GetDllDirectoryA");
         real_GetDllDirectoryW = (pGetDllDirectoryW)GetProcAddress(k32, "GetDllDirectoryW");
+        char expose_buf[16];
+        if (GetEnvironmentVariableA("NEODESK_EXPOSE_COMPAT", expose_buf, sizeof(expose_buf)) > 0 &&
+            expose_buf[0] != '0' && expose_buf[0] != '\0')
+            g_expose_compat = TRUE;
         if (other_instance_active(inst)) { OutputDebugStringA("ms365 ole32 shim: second instance, passive"); return TRUE; }
         GetEnvironmentVariableA("MS365_TRACE_MODULE", g_trace_mod_name, sizeof(g_trace_mod_name));
-        HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+        HMODULE ntdll = g_ntdll;
         pLdrRegisterDllNotification reg = ntdll ? (pLdrRegisterDllNotification)GetProcAddress(ntdll, "LdrRegisterDllNotification") : NULL;
         if (reg) reg(0, on_dll_notify, NULL, &notify_cookie);
         else OutputDebugStringA("ms365 ole32 shim: LdrRegisterDllNotification unavailable");

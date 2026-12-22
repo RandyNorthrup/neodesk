@@ -79,6 +79,7 @@ EXPORTS
     GetLocalTime
     GetModuleFileNameA
     GetModuleHandleA
+    GetModuleHandleExA
     GetModuleHandleW
     GetProcAddress
     GetProcessHeap
