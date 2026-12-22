@@ -46,7 +46,7 @@ jobs:
           printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
           pacman -Syu --noconfirm --needed \
             base-devel rust git python aws-cli-v2 gnupg pacman-contrib sudo \
-            gtk4 gtk4-layer-shell libnm libsecret wireplumber libsoup3 \
+            gtk4 gtk4-layer-shell libnm libsecret pipewire-jack wireplumber libsoup3 \
             libseccomp pam polkit libdrm libinput mesa seatd libxkbcommon
 
       - name: Import NeoDesk GPG signing key (when configured)
@@ -71,7 +71,7 @@ jobs:
           sudo -u builder env \
             NEODESK_BUILD_WINE="$NEODESK_BUILD_WINE" \
             NEODESK_GPG_KEY="${NEODESK_GPG_KEY:-}" \
-            bash -euo pipefail -c 'cd "$1" && ./packaging/repo/build-repo.sh /tmp/neodesk-repo' _ "$GITHUB_WORKSPACE"
+            bash -euo pipefail -c 'git config --global --add safe.directory "$1" && cd "$1" && ./packaging/repo/build-repo.sh /tmp/neodesk-repo' _ "$GITHUB_WORKSPACE"
 
       - name: Atomically publish repository to Cloudflare R2
         env:
