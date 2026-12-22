@@ -1507,4 +1507,23 @@ Available devices:
         let parsed = parse_llama_devices("CPU: ignore\nVulkan0: llvmpipe (100 MiB)\nVulkan1: no-parens\n");
         assert_eq!(parsed.len(), 0);
     }
+
+    #[test]
+    fn gpu_probe_and_argv_helpers_cover_error_and_empty_paths() {
+        let _ = detect_gpus_uncached(8192);
+        assert!(resolve_socket_addr("invalid host name:::99999").is_err());
+        assert!(probe_media_duration(Path::new("/nonexistent/neodesk-missing.mp4")).is_err());
+        assert!(encode_chunk_locally(b"not-valid-media", "mp4", ClusterCodec::H264).is_err());
+        assert!(!is_valid_cluster_cidr("not-a-cidr"));
+        assert!(!is_valid_cluster_cidr("192.168.1.1/24"));
+        assert!(!is_valid_cluster_cidr("10.240.1.1/99"));
+
+        let mut pool = ClusterPoolSummary::aggregate(&[ClusterNodeInfo::probe_local(DEFAULT_CONTROL_PORT, None)]);
+        let argv_solo = pool.build_llama_server_argv(Path::new("/models/a.gguf"), 8080);
+        assert!(!argv_solo.contains(&"--rpc".to_owned()));
+        pool.llm_rpc_endpoints.push("10.240.51.150:50052".to_owned());
+        let argv_rpc = pool.build_llama_server_argv(Path::new("/models/a.gguf"), 8080);
+        assert!(argv_rpc.contains(&"--rpc".to_owned()));
+        assert!(argv_rpc.contains(&"10.240.51.150:50052".to_owned()));
+    }
 }
