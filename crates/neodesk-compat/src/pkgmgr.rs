@@ -1926,7 +1926,7 @@ pub fn run_winget_cli(dirs: &XdgDirs, args: &[String]) -> ExitCode {
         }
         Some("--info") => {
             out_line(&format!("Windows Package Manager {WINGET_VERSION}"));
-            out_line("OS: NeoDesk OS (Linux x86_64 + Wine 11 Wayland)");
+            out_line("OS: NeoDesk OS (x86_64 Native)");
             out_line("Architecture: X64");
             out_line(&format!("Catalog: {}", winget_index_path(dirs).display()));
             out_line(&format!("Ledger:  {}", package_ledger_path(dirs).display()));

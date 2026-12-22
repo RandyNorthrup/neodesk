@@ -5,11 +5,12 @@ Operation = Install
 Operation = Upgrade
 Type = Package
 Target = wine-mono
+Target = wine-gecko
 Target = wine-neodesk
 Target = wine
 Target = wine-staging
 
 [Action]
-Description = Synchronizing NeoDesk Wine Mono version compatibility link...
+Description = Synchronizing NeoDesk Wine Mono and Gecko version compatibility links...
 When = PostTransaction
 Exec = /usr/lib/neodesk/neodesk-sync-wine-mono

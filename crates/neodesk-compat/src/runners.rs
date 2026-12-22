@@ -40,12 +40,12 @@ impl RunnerKind {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::GeProton => "GE-Proton (Gaming)",
-            Self::SteamProton => "Steam Proton",
-            Self::SystemWine => "System Wine 11",
-            Self::Dxvk => "DXVK (DirectX 8–11)",
-            Self::Vkd3d => "VKD3D-Proton (DirectX 12)",
-            Self::Umu => "Unified Launcher (umu)",
+            Self::GeProton => "Gaming Performance Engine",
+            Self::SteamProton => "Steam Gaming Engine",
+            Self::SystemWine => "Standard Desktop Engine",
+            Self::Dxvk => "DirectX 8–11 Graphics",
+            Self::Vkd3d => "DirectX 12 Graphics",
+            Self::Umu => "Unified Game Engine",
         }
     }
 }

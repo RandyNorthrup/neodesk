@@ -1218,14 +1218,14 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     let root = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10).build();
     root.append(
         &gtk::Label::builder()
-            .label("Runners & Graphics Runtimes")
+            .label("App & Graphics Engines")
             .halign(gtk::Align::Start)
             .css_classes(["compat-title"])
             .build(),
     );
     root.append(
         &gtk::Label::builder()
-            .label("Manage GE-Proton, Steam Proton, System Wine 11, DXVK, VKD3D-Proton, and umu-run directly in NeoDesk OS.")
+            .label("Manage NeoDesk OS gaming performance engines and DirectX hardware graphics pipelines.")
             .wrap(true)
             .halign(gtk::Align::Start)
             .css_classes(["compat-subtitle"])
@@ -1234,9 +1234,9 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
 
     let action_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
     let fetch_ge_btn =
-        gtk::Button::builder().label("Browse GE-Proton Versions").css_classes(["compat-primary"]).build();
-    let dxvk_btn = gtk::Button::builder().label("Install / Update DXVK").build();
-    let vkd3d_btn = gtk::Button::builder().label("Install / Update VKD3D-Proton").build();
+        gtk::Button::builder().label("Browse Gaming Engine Updates").css_classes(["compat-primary"]).build();
+    let dxvk_btn = gtk::Button::builder().label("Update DirectX 8–11 Graphics").build();
+    let vkd3d_btn = gtk::Button::builder().label("Update DirectX 12 Graphics").build();
     action_row.append(&fetch_ge_btn);
     action_row.append(&dxvk_btn);
     action_row.append(&vkd3d_btn);
@@ -1256,7 +1256,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         let st = status_lbl.clone();
         fetch_ge_btn.connect_clicked(move |btn| {
             btn.set_sensitive(false);
-            st.set_label("Fetching latest GE-Proton releases…");
+            st.set_label("Fetching latest gaming engine releases…");
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = tx.send(runners::fetch_ge_proton_releases());
@@ -1268,7 +1268,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
             glib::timeout_add_local(std::time::Duration::from_millis(120), move || match rx.try_recv() {
                 Ok(Ok(releases)) => {
                     b_done.set_sensitive(true);
-                    st_done.set_label("Select a GE-Proton build to download and verify (SHA-512):");
+                    st_done.set_label("Select an engine release to download and verify (SHA-512):");
                     while let Some(ch) = avail_done.first_child() {
                         avail_done.remove(&ch);
                     }
@@ -1294,7 +1294,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         let st = status_lbl.clone();
         dxvk_btn.connect_clicked(move |btn| {
             btn.set_sensitive(false);
-            st.set_label("Downloading latest DXVK…");
+            st.set_label("Downloading latest DirectX 8–11 graphics update…");
             let dirs_bg = c.dirs.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
@@ -1306,7 +1306,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
             glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
                 Ok(Ok(p)) => {
                     b_done.set_sensitive(true);
-                    st_done.set_label(&format!("DXVK ready at {}", p.display()));
+                    st_done.set_label(&format!("DirectX 8–11 graphics ready at {}", p.display()));
                     c_done.rebuild_content();
                     glib::ControlFlow::Break
                 }
@@ -1327,7 +1327,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
         let st = status_lbl.clone();
         vkd3d_btn.connect_clicked(move |btn| {
             btn.set_sensitive(false);
-            st.set_label("Downloading latest VKD3D-Proton…");
+            st.set_label("Downloading latest DirectX 12 graphics update…");
             let dirs_bg = c.dirs.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
@@ -1339,7 +1339,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
             glib::timeout_add_local(std::time::Duration::from_millis(150), move || match rx.try_recv() {
                 Ok(Ok(p)) => {
                     b_done.set_sensitive(true);
-                    st_done.set_label(&format!("VKD3D-Proton ready at {}", p.display()));
+                    st_done.set_label(&format!("DirectX 12 graphics ready at {}", p.display()));
                     c_done.rebuild_content();
                     glib::ControlFlow::Break
                 }
@@ -1365,7 +1365,7 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
     if installed.is_empty() {
         root.append(
             &gtk::Label::builder()
-                .label("No compatibility runtimes detected yet.")
+                .label("No additional performance engines installed yet.")
                 .halign(gtk::Align::Start)
                 .css_classes(["compat-subtitle"])
                 .build(),
@@ -1448,7 +1448,7 @@ fn build_available_ge_row(ctx: &HubCtx, rel: AvailableRelease, status_lbl: &gtk:
         let st_done = st.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(200), move || match rx.try_recv() {
             Ok(Ok(_)) => {
-                st_done.set_label("GE-Proton installed and ready.");
+                st_done.set_label("Gaming engine installed and ready.");
                 c_done.rebuild_content();
                 glib::ControlFlow::Break
             }
@@ -1520,7 +1520,7 @@ fn open_add_local_game_dialog(ctx: &HubCtx) {
     exe_row.append(&exe_entry);
     exe_row.append(&browse);
 
-    let linux_check = gtk::CheckButton::with_label("Native Linux binary (skip Windows compatibility layer)");
+    let linux_check = gtk::CheckButton::with_label("Native Linux executable");
     let status = gtk::Label::builder().label("").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build();
 
     let actions =
@@ -1615,11 +1615,7 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
             .css_classes(["compat-section-heading"])
             .build(),
     );
-    let engine_dd = gtk::DropDown::from_strings(&[
-        "High-Performance Gaming (GE-Proton)",
-        "Standard Desktop (Wine 11)",
-        "Native Linux",
-    ]);
+    let engine_dd = gtk::DropDown::from_strings(&["High-Performance Gaming", "Standard Desktop", "Native Linux"]);
     engine_dd.set_selected(if manifest.is_native_linux {
         2
     } else {
@@ -1640,20 +1636,18 @@ fn open_game_config_dialog(ctx: &HubCtx, app_id: &str) {
     drv_dd.set_selected(u32::from(manifest.driver == GraphicsDriver::X11));
 
     let dxvk_chk =
-        gtk::CheckButton::builder().label("DXVK (DirectX 8/9/10/11 → Vulkan)").active(manifest.enable_dxvk).build();
+        gtk::CheckButton::builder().label("DirectX 8–11 Hardware Acceleration").active(manifest.enable_dxvk).build();
     let vkd3d_chk =
-        gtk::CheckButton::builder().label("VKD3D-Proton (DirectX 12 → Vulkan)").active(manifest.enable_vkd3d).build();
+        gtk::CheckButton::builder().label("DirectX 12 Hardware Acceleration").active(manifest.enable_vkd3d).build();
     let nvapi_chk = gtk::CheckButton::builder()
-        .label("DXVK-NVAPI (DLSS / Reflex on NVIDIA)")
+        .label("NVIDIA DLSS & Reflex Acceleration")
         .active(manifest.enable_dxvk_nvapi)
         .build();
-    let ntsync_chk = gtk::CheckButton::builder()
-        .label("Kernel NTSync (fallback: Fsync/Esync)")
-        .active(manifest.enable_ntsync)
-        .build();
+    let ntsync_chk =
+        gtk::CheckButton::builder().label("Direct Kernel Sync (NTSync)").active(manifest.enable_ntsync).build();
 
-    run_card.append(&labeled_row("Runner Engine", &engine_dd));
-    run_card.append(&labeled_row("Proton Version", &proton_dd));
+    run_card.append(&labeled_row("Execution Profile", &engine_dd));
+    run_card.append(&labeled_row("Engine Version", &proton_dd));
     run_card.append(&labeled_row("Display Pipeline", &drv_dd));
     run_card.append(&dxvk_chk);
     run_card.append(&vkd3d_chk);

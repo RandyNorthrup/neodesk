@@ -1,36 +1,61 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Randy Northrup
-# Ensure wine-neodesk's expected wine-mono-<ver> directory resolves cleanly whenever
-# Arch Linux rolls wine-mono ahead of wine-neodesk's embedded MONO_VERSION string.
+# Ensure wine-neodesk's expected wine-mono and wine-gecko directories resolve cleanly whenever
+# Arch Linux rolls wine-mono or wine-gecko ahead of wine-neodesk's embedded version strings.
 
 set -eu
 
+# 1. Sync wine-mono
 MONO_DIR="/usr/share/wine/mono"
 MSCOREE="/usr/lib/wine/x86_64-windows/mscoree.dll"
 
-[ -d "$MONO_DIR" ] || exit 0
-[ -f "$MSCOREE" ] || exit 0
-
-if command -v strings >/dev/null 2>&1; then
-	EXPECTED="$(strings "$MSCOREE" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
-else
-	EXPECTED="$(tr -cd '0-9.\n' <"$MSCOREE" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
-fi
-[ -n "$EXPECTED" ] || exit 0
-
-TARGET="$MONO_DIR/wine-mono-$EXPECTED"
-if [ -d "$TARGET" ] && [ ! -L "$TARGET" ]; then
-	exit 0
-fi
-
-# Pick the newest real (non-symlink) installed wine-mono-* directory.
-LATEST=""
-for d in "$MONO_DIR"/wine-mono-*; do
-	if [ -d "$d" ] && [ ! -L "$d" ]; then
-		LATEST="$d"
+if [ -d "$MONO_DIR" ] && [ -f "$MSCOREE" ]; then
+	if command -v strings >/dev/null 2>&1; then
+		EXPECTED="$(strings "$MSCOREE" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+	else
+		EXPECTED="$(tr -cd '0-9.\n' <"$MSCOREE" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
 	fi
-done
-[ -n "$LATEST" ] || exit 0
+	if [ -n "$EXPECTED" ]; then
+		TARGET="$MONO_DIR/wine-mono-$EXPECTED"
+		if [ ! -d "$TARGET" ] || [ -L "$TARGET" ]; then
+			LATEST=""
+			for d in "$MONO_DIR"/wine-mono-*; do
+				if [ -d "$d" ] && [ ! -L "$d" ]; then
+					LATEST="$d"
+				fi
+			done
+			if [ -n "$LATEST" ]; then
+				ln -sfn "$(basename "$LATEST")" "$TARGET"
+			fi
+		fi
+	fi
+fi
 
-ln -sfn "$(basename "$LATEST")" "$TARGET"
+# 2. Sync wine-gecko (both x86 and x86_64)
+GECKO_DIR="/usr/share/wine/gecko"
+MSHTML="/usr/lib/wine/x86_64-windows/mshtml.dll"
+
+if [ -d "$GECKO_DIR" ] && [ -f "$MSHTML" ]; then
+	if command -v strings >/dev/null 2>&1; then
+		EXPECTED_GECKO="$(strings "$MSHTML" 2>/dev/null | sed -n 's/^Wine Gecko \([0-9][0-9.]*\)$/\1/p' | head -n1 || true)"
+	else
+		EXPECTED_GECKO=""
+	fi
+	if [ -n "$EXPECTED_GECKO" ]; then
+		for arch in x86 x86_64; do
+			GTARGET="$GECKO_DIR/wine-gecko-$EXPECTED_GECKO-$arch"
+			if [ ! -d "$GTARGET" ] || [ -L "$GTARGET" ]; then
+				GLATEST=""
+				for d in "$GECKO_DIR"/wine-gecko-*-"$arch"; do
+					if [ -d "$d" ] && [ ! -L "$d" ]; then
+						GLATEST="$d"
+					fi
+				done
+				if [ -n "$GLATEST" ]; then
+					ln -sfn "$(basename "$GLATEST")" "$GTARGET"
+				fi
+			fi
+		done
+	fi
+fi
