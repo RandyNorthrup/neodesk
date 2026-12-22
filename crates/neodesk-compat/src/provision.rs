@@ -982,7 +982,8 @@ fn extract_vcredist_dlls_via_cabextract(installer: &Path, dest_dir: &Path) -> bo
     if !binary_in_path("cabextract") || fs::create_dir_all(dest_dir).is_err() {
         return false;
     }
-    let tmp = std::env::temp_dir().join(format!("neodesk-vcr-{}", std::process::id()));
+    // Keep CAB extraction strictly on disk alongside the cache rather than RAM-backed `/tmp` tmpfs (`H195`).
+    let tmp = dest_dir.parent().unwrap_or(dest_dir).join(format!(".neodesk-vcr-tmp-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     let out_dir = tmp.join("out");
     if fs::create_dir_all(&out_dir).is_err() {
@@ -1120,7 +1121,7 @@ fn copy_all_dlls_in_dir(src_dir: &Path, dst_dir: &Path) -> usize {
 
 fn ensure_vcredist_extracted_cache(dirs: &XdgDirs, url: &str, exe_name: &str, arch_tag: &str) -> Option<PathBuf> {
     let cache_dir = runners_dir(dirs).join("vcredist/extracted").join(arch_tag);
-    if !is_wine_builtin_dll(&cache_dir.join("msvcp140.dll")) {
+    if !is_wine_builtin_dll(&cache_dir.join("msvcp140.dll")) && cache_dir.join("mfc140u.dll").is_file() {
         return Some(cache_dir);
     }
     let installer = runners_dir(dirs).join("vcredist").join(exe_name);
@@ -1133,6 +1134,49 @@ fn ensure_vcredist_extracted_cache(dirs: &XdgDirs, url: &str, exe_name: &str, ar
         return Some(cache_dir);
     }
     None
+}
+
+/// Universally stage genuine Microsoft VC++ 2015–2022 & MFC 140 DLLs (`vcruntime140`, `msvcp140`,
+/// `mfc140u`, `mfc140`, `concrt140`, `vcomp140`, etc.) into `pfx` for both x64 and x86 so EVERY
+/// Windows application and installer — known or unknown to recipes — runs out of the box without
+/// `STATUS_DLL_NOT_FOUND` (`rc=53`) crashes (`H195`).
+#[must_use]
+pub fn stage_universal_vcredist(dirs: &XdgDirs, pfx: &Path, allow_download: bool) -> bool {
+    let wine_pfx = wine_prefix_dir(pfx);
+    let sys32 = wine_pfx.join("drive_c/windows/system32");
+    let syswow64 = wine_pfx.join("drive_c/windows/syswow64");
+    let x64_ready = !is_wine_builtin_dll(&sys32.join("msvcp140.dll")) && sys32.join("mfc140u.dll").is_file();
+    let x86_ready = !is_wine_builtin_dll(&syswow64.join("msvcp140.dll")) && syswow64.join("mfc140u.dll").is_file();
+    if x64_ready && x86_ready {
+        return true;
+    }
+    let mut staged_all = true;
+    for (url, exe_name, arch_tag, dst, ready) in [
+        (VCREDIST_X64_URL, "vc_redist.x64.exe", "x64", &sys32, x64_ready),
+        (VCREDIST_X86_URL, "vc_redist.x86.exe", "x86", &syswow64, x86_ready),
+    ] {
+        if ready {
+            continue;
+        }
+        let cache_dir = runners_dir(dirs).join("vcredist/extracted").join(arch_tag);
+        let src = if !is_wine_builtin_dll(&cache_dir.join("msvcp140.dll")) && cache_dir.join("mfc140u.dll").is_file() {
+            Some(cache_dir)
+        } else if allow_download {
+            ensure_vcredist_extracted_cache(dirs, url, exe_name, arch_tag)
+        } else {
+            None
+        };
+        if let Some(src_dir) = src {
+            let copied = copy_all_dlls_in_dir(&src_dir, dst);
+            staged_all &= copied > 0 && !is_wine_builtin_dll(&dst.join("msvcp140.dll"));
+        } else {
+            staged_all = false;
+        }
+    }
+    if staged_all {
+        let _ = fs::write(pfx.join(".vcrun2022-installed"), b"ok\n");
+    }
+    staged_all
 }
 
 fn install_vcrun2022_if_needed<S: std::hash::BuildHasher>(

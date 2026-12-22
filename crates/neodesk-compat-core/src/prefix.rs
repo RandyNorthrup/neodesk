@@ -761,7 +761,57 @@ pub fn render_registry_patch_with_options(
     out.push_str("\"libmfx64-gen\"=\"native\"\r\n");
     out.push_str("\"amfrt64\"=\"native\"\r\n");
     out.push_str("\"appxdeploymentclient\"=\"\"\r\n");
-    out.push_str("\"hvsimanagementapi\"=\"\"\r\n\r\n");
+    out.push_str("\"hvsimanagementapi\"=\"\"\r\n");
+    // Prefer NeoDesk's universally staged genuine Microsoft VC++ 2015-2022 & MFC 140 DLLs
+    // (`native,builtin` safely falls back to Wine builtins if a DLL has not been staged yet).
+    for dll in [
+        "concrt140",
+        "mfc140",
+        "mfc140u",
+        "mfcm140",
+        "mfcm140u",
+        "msvcp140",
+        "msvcp140_1",
+        "msvcp140_2",
+        "msvcp140_atomic_wait",
+        "vcomp140",
+        "vcruntime140",
+        "vcruntime140_1",
+    ] {
+        let _ = write!(out, "\"{dll}\"=\"native,builtin\"\r\n");
+    }
+    out.push_str("\r\n");
+    // Universal VC++ 2015-2022 and .NET Framework 2.0-4.8 prerequisite registry markers in both
+    // 64-bit and WOW6432Node views so installers (InstallAware, InstallShield, WiX, MSI, NSIS)
+    // never hang on `dism.exe /FeatureName:NetFx3` or redundant vc_redist prerequisite checks (`H195`).
+    for vc_root in [
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes",
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes",
+    ] {
+        for arch in ["x64", "x86"] {
+            let _ = write!(
+                out,
+                "[{vc_root}\\{arch}]\r\n\
+                 \"Installed\"=dword:00000001\r\n\
+                 \"Major\"=dword:0000000e\r\n\
+                 \"Minor\"=dword:0000002a\r\n\
+                 \"Bld\"=dword:000086ca\r\n\
+                 \"Version\"=\"v14.42.34433.00\"\r\n\r\n"
+            );
+        }
+    }
+    for ndp_root in [
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP",
+        "HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\NET Framework Setup\\NDP",
+    ] {
+        let _ = write!(
+            out,
+            "[{ndp_root}\\v2.0.50727]\r\n\"Install\"=dword:00000001\r\n\"SP\"=dword:00000002\r\n\r\n\
+             [{ndp_root}\\v3.0]\r\n\"Install\"=dword:00000001\r\n\"SP\"=dword:00000002\r\n\r\n\
+             [{ndp_root}\\v3.5]\r\n\"Install\"=dword:00000001\r\n\"SP\"=dword:00000001\r\n\"Version\"=\"3.5.30729.4926\"\r\n\r\n\
+             [{ndp_root}\\v4\\Full]\r\n\"Install\"=dword:00000001\r\n\"Release\"=dword:00080eb8\r\n\"Version\"=\"4.8.03761\"\r\n\r\n"
+        );
+    }
     if driver == GraphicsDriver::Wayland {
         // On native Wayland, wine-neodesk's DirectComposition bridge presents cross-process Edge
         // WebView2 surfaces directly into their host window (`OneAuthWebView2Browser`, Adobe
@@ -1409,6 +1459,10 @@ mod tests {
         assert!(reg.contains("\"Graphics\"=\"wayland,x11\""));
         assert!(reg.contains("\"winemenubuilder.exe\"=\"\""));
         assert!(reg.contains("\"libmfx64-gen\"=\"native\""));
+        assert!(reg.contains("\"mfc140u\"=\"native,builtin\""));
+        assert!(reg.contains("\"vcruntime140\"=\"native,builtin\""));
+        assert!(reg.contains("VisualStudio\\14.0\\VC\\Runtimes\\x64"));
+        assert!(reg.contains("NET Framework Setup\\NDP\\v3.5"));
         assert!(reg.contains("AppDefaults\\msedgewebview2.exe]\r\n\"Version\"=-"));
         assert!(reg.contains("AppDefaults\\msedgewebview2.exe\\DllOverrides]\r\n\"dcomp\"=-"));
         assert!(reg.contains("AdditionalBrowserArguments]\r\n\"*\"=\"--no-sandbox\""));

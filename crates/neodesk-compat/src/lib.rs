@@ -47,9 +47,9 @@ use neodesk_compat_core::recipes;
 use neodesk_compat_core::rom::{RomLaunchPlan, RomSettings};
 use neodesk_core::compositor::Backend as _;
 use neodesk_core::compositor::neodesk::{NeoDeskComp, Request as CompRequest};
+use neodesk_core::config;
 use neodesk_core::paths::XdgDirs;
 use neodesk_core::theme::model as theme_model;
-use neodesk_core::{config, launching};
 
 fn binary_in_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
@@ -844,7 +844,11 @@ fn base_prefix_fingerprint() -> String {
     let shim = Path::new("/usr/share/neodesk/compat/shims/neodesk_compat_shim.dll");
     let shim_len = fs::metadata(shim).map_or(0, |m| m.len());
     let shim_mt = mtime_nanos(shim);
-    format!("v2|inf:{inf_len}:{inf_mt}|mono:{mono}|shim:{shim_len}:{shim_mt}")
+    let vcr = neodesk_core::paths::resolve().is_ok_and(|d| {
+        provision::runners_dir(&d).join("vcredist/extracted/x64/mfc140u.dll").is_file()
+            && provision::runners_dir(&d).join("vcredist/extracted/x86/mfc140u.dll").is_file()
+    });
+    format!("v3|inf:{inf_len}:{inf_mt}|mono:{mono}|shim:{shim_len}:{shim_mt}|vcr:{}", u8::from(vcr))
 }
 
 fn has_enough_disk_for_base_prefix(parent: &Path) -> bool {
@@ -912,6 +916,9 @@ fn ensure_base_prefix_template<S: std::hash::BuildHasher>(
         return false;
     }
     provision::stage_universal_shims_and_fonts(&tmp_base);
+    if let Ok(resolved_dirs) = neodesk_core::paths::resolve() {
+        let _ = provision::stage_universal_vcredist(&resolved_dirs, &tmp_base, true);
+    }
     // Pre-apply NeoDesk's default Wayland + active theme + active DPI registry policy directly
     // into `.base-prefix` ONCE so cloned prefixes whose `neodesk.reg` matches skip the 4.5 s
     // `regedit /s` + `wineserver -w` pass completely (`H146`).
@@ -1194,6 +1201,29 @@ fn spawn_native_linux_child(manifest: &AppManifest) -> Result<Child, String> {
         .map_err(|err| format!("could not start {}: {err}", manifest.name))
 }
 
+/// Resolve the working directory for a Windows launch: use `manifest.working_dir` when present
+/// and valid, otherwise automatically fall back to the executable's own directory (resolving both
+/// host Unix paths and `C:\...` Windows paths inside `pfx/pfx/drive_c`) so apps that load relative
+/// `locale/`, `data/`, or sibling DLLs (such as OBS Studio `bin/64bit/obs64.exe`) never fail (`H195`).
+fn effective_working_dir(manifest: &AppManifest, pfx: &Path) -> Option<PathBuf> {
+    if let Some(wd) = &manifest.working_dir
+        && wd.is_dir()
+    {
+        return Some(wd.clone());
+    }
+    let raw = Path::new(&manifest.executable);
+    if raw.is_absolute()
+        && let Some(parent) = raw.parent()
+        && parent.is_dir()
+    {
+        return Some(parent.to_path_buf());
+    }
+    let drive_c = pfx.join("pfx/drive_c");
+    neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, &manifest.executable)
+        .and_then(|resolved| resolved.parent().map(Path::to_path_buf))
+        .filter(|parent| parent.is_dir())
+}
+
 /// Assemble the effective runtime component verbs for a Windows launch, self-healing pre-existing
 /// `.NET 6–10` prefixes (gated by a one-time stamp) and staging NeoDesk's bundled `DirectComposition`
 /// DXVK DLLs for all DXVK-enabled apps when `/usr/lib/wine/dxvk` is present on disk (`H163`/`H166`).
@@ -1274,6 +1304,7 @@ pub fn spawn_windows_child_with_progress(
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
     office_c2r::sync_office_vreg_if_needed(&pfx, &env, progress);
+    let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
     if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
@@ -1325,9 +1356,7 @@ pub fn spawn_windows_child_with_progress(
     // Use env_clear() + envs(&env) so explicitly removed keys (such as DISPLAY when running on
     // native Wayland) are never silently inherited from the parent desktop session.
     cmd.args(rest).env_clear().envs(&env);
-    if let Some(wd) = &manifest.working_dir
-        && wd.is_dir()
-    {
+    if let Some(wd) = effective_working_dir(&normalized_manifest, &pfx) {
         cmd.current_dir(wd);
     }
     if manifest.is_game && manifest.enable_gamemode {
@@ -1372,11 +1401,16 @@ pub fn run_installer_and_register_with_progress(
     progress("Preparing isolated application space…");
     let mut manifest = install_windows_app(dirs, inspection, name, engine, driver)?;
     let pfx = prefix_dir(dirs, &manifest.app_id);
+    let bundled_dxvk_ready = Path::new("/usr/lib/wine/dxvk/x86_64-windows").is_dir();
+    let mut normalized_manifest = manifest.clone();
+    let verbs = effective_launch_runtime_verbs(&pfx, &manifest, &mut normalized_manifest, bundled_dxvk_ready);
+    manifest = normalized_manifest;
     let mut env = build_windows_env(&manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &manifest, progress)?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
-    provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, progress);
+    let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
+    provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
     if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
     }
@@ -1446,7 +1480,11 @@ pub fn run_installer_and_register_with_progress(
     if let Some(primary) = shortcuts.first() {
         manifest.executable = primary.executable.to_string_lossy().into_owned();
         manifest.args.clone_from(&primary.args);
-        manifest.working_dir.clone_from(&primary.working_dir);
+        manifest.working_dir = primary
+            .working_dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .or_else(|| primary.executable.parent().map(Path::to_path_buf));
         manifest.name.clone_from(&primary.name);
         if let Ok(pe_info) = pe::inspect_path(&primary.executable) {
             if let Some(best_name) = pe_info.version.best_display_name() {
@@ -1584,12 +1622,17 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
     ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
     office_c2r::normalize_office_dll_overrides(&pfx, &mut manifest);
     refresh_neodesk_reg_if_changed(dirs, &pfx, &manifest);
+    let bundled_dxvk_ready = Path::new("/usr/lib/wine/dxvk/x86_64-windows").is_dir();
+    let mut normalized_manifest = manifest.clone();
+    let verbs = effective_launch_runtime_verbs(&pfx, &manifest, &mut normalized_manifest, bundled_dxvk_ready);
+    manifest = normalized_manifest;
     let mut env = build_windows_env(&manifest, &pfx);
     let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, &mut |_| {});
     office_c2r::sync_office_vreg_if_needed(&pfx, &env, &mut |_| {});
-    provision::apply_runtime_components(dirs, &pfx, &manifest.runtime_verbs, &env, &mut |_| {});
+    let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
+    provision::apply_runtime_components(dirs, &pfx, &verbs, &env, &mut |_| {});
     if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
     }
@@ -1601,14 +1644,34 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
         argv.push("mangohud".to_owned());
     }
     argv.push(runner.program.clone());
-    argv.push(manifest.executable);
-    argv.extend(manifest.args.into_iter().filter(|a| !a.is_empty() && !a.contains('\0')));
+    argv.push(manifest.executable.clone());
+    let exe_lower = manifest.executable.to_ascii_lowercase();
+    let is_resolume_app = (exe_lower.ends_with("\\arena.exe")
+        || exe_lower.ends_with("/arena.exe")
+        || exe_lower.ends_with("\\avenue.exe")
+        || exe_lower.ends_with("/avenue.exe"))
+        && exe_lower.contains("resolume");
+    if is_resolume_app && !manifest.args.iter().any(|a| a.eq_ignore_ascii_case("--nosplash")) {
+        argv.push("--nosplash".to_owned());
+    }
+    argv.extend(manifest.args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
     argv.extend(extra_args.iter().filter(|a| !a.is_empty() && !a.contains('\0')).cloned());
     if !runner.is_umu {
         warm_wineserver_keepalive(&pfx, &env);
     }
     disable_wine_coredumps();
-    launching::spawn(&argv, Some(&env)).map_err(|err| format!("launch failed ({}): {err}", runner.program))
+    let (prog, rest) = argv.split_first().ok_or_else(|| "empty launch command".to_owned())?;
+    let mut cmd = Command::new(prog);
+    cmd.args(rest).env_clear().envs(&env);
+    if let Some(wd) = effective_working_dir(&manifest, &pfx) {
+        cmd.current_dir(wd);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("launch failed ({}): {err}", runner.program))
 }
 
 /// Run a low-priority, headless background update check for installed Adobe Creative Cloud / AGS
@@ -2739,5 +2802,31 @@ WINE REGISTRY Version 2
         ensure_utf8_locale(&mut custom_utf8);
         assert_eq!(custom_utf8.get("LANG").map(String::as_str), Some("ja_JP.UTF-8"));
         assert!(!custom_utf8.contains_key("LC_CTYPE"));
+    }
+
+    #[test]
+    fn effective_working_dir_falls_back_to_unix_and_windows_exe_parent() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("obs");
+        let bin64 = pfx.join("pfx/drive_c/Program Files/obs-studio/bin/64bit");
+        fs::create_dir_all(&bin64).expect("mkdir bin64");
+        let obs_exe = bin64.join("obs64.exe");
+        fs::write(&obs_exe, b"MZ").expect("write exe");
+
+        let unix_manifest = AppManifest {
+            app_id: "obs".to_owned(),
+            executable: obs_exe.to_string_lossy().into_owned(),
+            working_dir: None,
+            ..AppManifest::default()
+        };
+        assert_eq!(effective_working_dir(&unix_manifest, &pfx).as_deref(), Some(bin64.as_path()));
+
+        let win_manifest = AppManifest {
+            app_id: "obs".to_owned(),
+            executable: "C:\\Program Files\\obs-studio\\bin\\64bit\\obs64.exe".to_owned(),
+            working_dir: None,
+            ..AppManifest::default()
+        };
+        assert_eq!(effective_working_dir(&win_manifest, &pfx).as_deref(), Some(bin64.as_path()));
     }
 }

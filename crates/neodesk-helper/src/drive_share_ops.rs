@@ -11,6 +11,7 @@
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -242,6 +243,7 @@ pub(crate) fn drive_share_start(env: &mut Environment<'_>) -> Result<DriveShareS
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
+                    .process_group(0)
                     .spawn();
                 if let Ok(c) = child {
                     dnsmasq_pid = Some(c.id());
@@ -306,13 +308,16 @@ pub(crate) fn drive_share_start(env: &mut Environment<'_>) -> Result<DriveShareS
             let _ = (env.run)(&[FIREWALL_CMD, "--add-port", &port_spec]);
         }
 
-        // Launch isolated ephemeral smbd in foreground child mode with stdin/stdout/stderr closed.
+        // Launch isolated ephemeral smbd in its own process group (`.process_group(0)`) so
+        // Samba's SIGTERM shutdown (`kill(0, SIGTERM)`) only signals its own worker children and
+        // never terminates the caller's process group (e.g. `neodesk-settings` or an SSH session).
         let child = Command::new(SMBD)
             .args(["--foreground", "--no-process-group", "--configfile"])
             .arg(&smb_conf)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .process_group(0)
             .spawn()?;
         let pid = child.id();
         std::thread::sleep(std::time::Duration::from_millis(250));
@@ -331,6 +336,7 @@ pub(crate) fn drive_share_start(env: &mut Environment<'_>) -> Result<DriveShareS
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
+                .process_group(0)
                 .spawn()
             {
                 avahi_pid = Some(pub_child.id());

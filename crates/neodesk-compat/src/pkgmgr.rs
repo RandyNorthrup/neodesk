@@ -442,6 +442,7 @@ fn prepare_isolated_pkg_prefix(
     let runner = provision::ensure_windows_runtime(dirs, &manifest, &mut |_| {})?;
     env.extend(runner.extra_env);
     sync_registry_if_needed(&pfx, &env, runner.is_umu, &mut |_| {});
+    let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
     if !runtime_verbs.is_empty() {
         provision::apply_runtime_components(dirs, &pfx, runtime_verbs, &env, &mut |_| {});
     }
