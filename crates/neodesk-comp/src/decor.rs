@@ -12,10 +12,12 @@
 //! Both shaders work on signed distance to a rounded rectangle, so edges are anti-aliased at any scale.
 
 use smithay::backend::drm::DrmDeviceFd;
+use smithay::backend::renderer::Texture;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::{Element, Id, Kind, RenderElement, UnderlyingStorage};
 use smithay::backend::renderer::gles::{
-    GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, Uniform, UniformName, UniformType,
+    GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName,
+    UniformType,
 };
 use smithay::backend::renderer::multigpu::gbm::GbmGlesBackend;
 use smithay::backend::renderer::multigpu::{Error as MultiError, MultiRenderer};
@@ -59,6 +61,7 @@ uniform float tint;
 uniform vec2 elem_size;
 uniform vec4 clip_rect;
 uniform float radius;
+uniform float extra_alpha;
 
 float rounded_sdf(vec2 p, vec4 r, float rad) {
     vec2 half_size = r.zw * 0.5;
@@ -78,7 +81,7 @@ void main() {
         color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
 #endif
     float coverage = clamp(0.5 - rounded_sdf(v_coords * elem_size, clip_rect, radius), 0.0, 1.0);
-    gl_FragColor = color * coverage;
+    gl_FragColor = color * (coverage * extra_alpha);
 }
 ";
 
@@ -143,6 +146,7 @@ impl Shaders {
                 UniformName::new("elem_size", UniformType::_2f),
                 UniformName::new("clip_rect", UniformType::_4f),
                 UniformName::new("radius", UniformType::_1f),
+                UniformName::new("extra_alpha", UniformType::_1f),
             ],
         )?;
         let decoration = renderer.compile_custom_pixel_shader(
@@ -176,12 +180,13 @@ pub fn premultiplied(rgba: [f32; 4]) -> [f32; 4] {
 }
 
 /// Uniforms of [`ROUNDED_TEXTURE_SHADER`] for a surface drawn at `dst`, clipped to `clip` (both output physical
-/// pixels) with corners of `radius` physical pixels.
+/// pixels) with corners of `radius` physical pixels and transition multiplier `extra_alpha` (`0.0..=1.0`).
 #[allow(clippy::cast_possible_truncation)] // physical pixel values fit in f32
 fn rounded_uniforms(
     clip: Rectangle<f64, Physical>,
     dst: Rectangle<i32, Physical>,
     radius: f32,
+    extra_alpha: f32,
 ) -> Vec<Uniform<'static>> {
     vec![
         Uniform::new("elem_size", (px(dst.size.w), px(dst.size.h))),
@@ -195,16 +200,22 @@ fn rounded_uniforms(
             ),
         ),
         Uniform::new("radius", radius),
+        Uniform::new("extra_alpha", extra_alpha.clamp(0.0, 1.0)),
     ]
 }
 
-/// One window surface drawn through the rounded-corner texture shader.
+/// One window surface drawn through the rounded-corner texture shader, optionally morphed smoothly
+/// between `base` and `anim` rectangles with a cross-dissolve alpha multiplier (`H190`).
 pub struct RoundedSurface<'a> {
     inner: WaylandSurfaceRenderElement<DrmRenderer<'a>>,
     program: GlesTexProgram,
     /// The window's content rectangle in output physical pixels.
     clip: Rectangle<f64, Physical>,
     radius: f32,
+    /// Optional `(base_content_phys, anim_content_phys)` morph mapping for smooth resize/shape transitions.
+    morph: Option<(Rectangle<i32, Physical>, Rectangle<i32, Physical>)>,
+    /// Extra shader alpha multiplier (`1.0` at rest; `0.0..=1.0` during resize cross-dissolve).
+    alpha_mul: f32,
 }
 
 impl<'a> RoundedSurface<'a> {
@@ -216,7 +227,43 @@ impl<'a> RoundedSurface<'a> {
         clip: Rectangle<f64, Physical>,
         radius: f32,
     ) -> Self {
-        Self { inner, program: shaders.rounded.clone(), clip, radius }
+        Self { inner, program: shaders.rounded.clone(), clip, radius, morph: None, alpha_mul: 1.0 }
+    }
+
+    /// Clip and smoothly morph `inner` proportionally from `base_content` to `anim_content` with
+    /// rounded corners `radius` and cross-dissolve multiplier `alpha_mul` (`H190`).
+    #[must_use]
+    pub fn new_morphed(
+        inner: WaylandSurfaceRenderElement<DrmRenderer<'a>>,
+        shaders: &Shaders,
+        base_content: Rectangle<i32, Physical>,
+        anim_content: Rectangle<i32, Physical>,
+        radius: f32,
+        alpha_mul: f32,
+    ) -> Self {
+        Self {
+            inner,
+            program: shaders.rounded.clone(),
+            clip: anim_content.to_f64(),
+            radius,
+            morph: Some((base_content, anim_content)),
+            alpha_mul: alpha_mul.clamp(0.0, 1.0),
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // physical output coordinates fit in i32
+    fn mapped_geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        let orig = self.inner.geometry(scale);
+        let Some((base, anim)) = self.morph else {
+            return orig;
+        };
+        let sx = f64::from(anim.size.w.max(1)) / f64::from(base.size.w.max(1));
+        let sy = f64::from(anim.size.h.max(1)) / f64::from(base.size.h.max(1));
+        let x = anim.loc.x + (f64::from(orig.loc.x - base.loc.x) * sx).round() as i32;
+        let y = anim.loc.y + (f64::from(orig.loc.y - base.loc.y) * sy).round() as i32;
+        let w = (f64::from(orig.size.w) * sx).round().max(1.0) as i32;
+        let h = (f64::from(orig.size.h) * sy).round().max(1.0) as i32;
+        Rectangle::new(Point::from((x, y)), (w, h).into())
     }
 }
 
@@ -270,25 +317,31 @@ impl Element for RoundedSurface<'_> {
         self.inner.src()
     }
     fn geometry(&self, scale: Scale<f64>) -> Rectangle<i32, Physical> {
-        self.inner.geometry(scale)
+        self.mapped_geometry(scale)
     }
     fn location(&self, scale: Scale<f64>) -> Point<i32, Physical> {
-        self.inner.location(scale)
+        self.mapped_geometry(scale).loc
     }
     fn transform(&self) -> Transform {
         self.inner.transform()
     }
     fn damage_since(&self, scale: Scale<f64>, commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
+        if self.morph.is_some() || self.alpha_mul < 0.999 {
+            return DamageSet::from_slice(&[Rectangle::from_size(self.mapped_geometry(scale).size)]);
+        }
         self.inner.damage_since(scale, commit)
     }
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        if self.morph.is_some() || self.alpha_mul < 0.999 {
+            return OpaqueRegions::default();
+        }
         // Honor the client's `wl_surface.set_opaque_region` across the interior while keeping the four rounded
         // corners (and 1 px AA margin) alpha-blended so wallpaper/windows behind never bleed through opaque
         // ARGB8888 client surfaces and GPU overdraw behind opaque windows is avoided.
         rounded_opaque_regions(&self.inner.opaque_regions(scale), self.inner.geometry(scale), self.clip, self.radius)
     }
     fn alpha(&self) -> f32 {
-        self.inner.alpha()
+        self.inner.alpha() * self.alpha_mul
     }
     fn kind(&self) -> Kind {
         self.inner.kind()
@@ -304,9 +357,10 @@ impl<'a> RenderElement<DrmRenderer<'a>> for RoundedSurface<'a> {
         damage: &[Rectangle<i32, Physical>],
         opaque_regions: &[Rectangle<i32, Physical>],
     ) -> Result<(), <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Error> {
-        frame
-            .as_mut()
-            .override_default_tex_program(self.program.clone(), rounded_uniforms(self.clip, dst, self.radius));
+        frame.as_mut().override_default_tex_program(
+            self.program.clone(),
+            rounded_uniforms(self.clip, dst, self.radius, self.alpha_mul),
+        );
         let drawn = self.inner.draw(frame, src, dst, damage, opaque_regions);
         frame.as_mut().clear_tex_program_override();
         drawn
@@ -314,6 +368,93 @@ impl<'a> RenderElement<DrmRenderer<'a>> for RoundedSurface<'a> {
 
     fn underlying_storage(&self, _renderer: &mut DrmRenderer<'a>) -> Option<UnderlyingStorage<'_>> {
         None // never scanned out on a plane: the clip only exists in this shader
+    }
+}
+
+/// Pre-resize GPU snapshot of a window drawn smoothly scaled through [`ROUNDED_TEXTURE_SHADER`]
+/// while the client repaints and cross-dissolves into its new size (`H190`).
+pub struct SnapshotSurface {
+    id: Id,
+    commit: CommitCounter,
+    texture: GlesTexture,
+    dst: Rectangle<i32, Physical>,
+    radius: f32,
+    alpha: f32,
+    program: GlesTexProgram,
+}
+
+impl SnapshotSurface {
+    /// Wrap a pre-resize `texture` to draw smoothly scaled into `dst` with rounded corners `radius`.
+    #[must_use]
+    pub fn new(
+        id: Id,
+        commit: CommitCounter,
+        texture: GlesTexture,
+        dst: Rectangle<i32, Physical>,
+        radius: f32,
+        alpha: f32,
+        shaders: &Shaders,
+    ) -> Self {
+        Self { id, commit, texture, dst, radius, alpha: alpha.clamp(0.0, 1.0), program: shaders.rounded.clone() }
+    }
+}
+
+impl Element for SnapshotSurface {
+    fn id(&self) -> &Id {
+        &self.id
+    }
+    fn current_commit(&self) -> CommitCounter {
+        self.commit
+    }
+    fn src(&self) -> Rectangle<f64, BufferCoord> {
+        let sz = self.texture.size();
+        Rectangle::from_size((f64::from(sz.w), f64::from(sz.h)).into())
+    }
+    fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.dst
+    }
+    fn damage_since(&self, _scale: Scale<f64>, _commit: Option<CommitCounter>) -> DamageSet<i32, Physical> {
+        DamageSet::from_slice(&[Rectangle::from_size(self.dst.size)])
+    }
+    fn opaque_regions(&self, _scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        OpaqueRegions::default()
+    }
+    fn alpha(&self) -> f32 {
+        self.alpha
+    }
+    fn kind(&self) -> Kind {
+        Kind::Unspecified
+    }
+}
+
+impl<'a> RenderElement<DrmRenderer<'a>> for SnapshotSurface {
+    fn draw(
+        &self,
+        frame: &mut <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Frame<'_, '_>,
+        src: Rectangle<f64, BufferCoord>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+    ) -> Result<(), <DrmRenderer<'a> as smithay::backend::renderer::RendererSuper>::Error> {
+        let uniforms = rounded_uniforms(dst.to_f64(), dst, self.radius, self.alpha);
+        frame
+            .as_mut()
+            .render_texture_from_to(
+                &self.texture,
+                src,
+                dst,
+                damage,
+                opaque_regions,
+                Transform::Normal,
+                1.0,
+                Some(&self.program),
+                &uniforms,
+            )
+            .map_err(MultiError::Render)
+    }
+
+    fn underlying_storage(&self, _renderer: &mut DrmRenderer<'a>) -> Option<UnderlyingStorage<'_>> {
+        None
     }
 }
 
@@ -494,7 +635,7 @@ mod tests {
         let size: Size<i32, Physical> = (W, H).into();
         let white = upload(&mut gles, W, H, |_, _| [OPAQUE; 4]);
         let dst = Rectangle::from_size(size);
-        let uniforms = rounded_uniforms(dst.to_f64(), dst, 8.0);
+        let uniforms = rounded_uniforms(dst.to_f64(), dst, 8.0, 1.0);
         let mut out = draw_into(&mut gles, &white, size, size, Some(&shaders.rounded), &uniforms);
         let rows = read_top_down(&mut gles, &mut out, size);
         for (x, y) in [(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)] {
@@ -503,6 +644,62 @@ mod tests {
         assert_eq!(pixel(&rows, W, W / 2, H / 2), [OPAQUE; 4], "the middle is untouched");
         assert_eq!(pixel(&rows, W, W / 2, 0)[3], OPAQUE, "the straight top edge stays");
         assert_eq!(pixel(&rows, W, 0, H / 2)[3], OPAQUE, "the straight left edge stays");
+    }
+
+    #[test]
+    fn rounded_shader_crossfade_blends_smoothly_at_constant_opacity() {
+        const W: i32 = 40;
+        const H: i32 = 30;
+        let mut gles = renderer();
+        let shaders = Shaders::compile(&mut gles).expect("shaders");
+        let size: Size<i32, Physical> = (W, H).into();
+        let red_old = upload(&mut gles, W, H, |_, _| [OPAQUE, 0, 0, OPAQUE]);
+        let blue_new = upload(&mut gles, W, H, |_, _| [0, 0, OPAQUE, OPAQUE]);
+        let dst = Rectangle::from_size(size);
+        let src = Rectangle::from_size((f64::from(W), f64::from(H)).into());
+        let mut target = gles.create_buffer(Fourcc::Abgr8888, (W, H).into()).expect("target");
+        {
+            let mut fb = gles.bind(&mut target).expect("bind");
+            let mut frame = gles.render(&mut fb, size, Transform::Normal).expect("frame");
+            frame.clear(Color32F::TRANSPARENT, &[dst]).expect("clear");
+            // Bottom: pre-resize snapshot at alpha 1.0; top: new resized buffer at extra_alpha 0.5.
+            let u_old = rounded_uniforms(dst.to_f64(), dst, 8.0, 1.0);
+            frame
+                .render_texture_from_to(
+                    &red_old,
+                    src,
+                    dst,
+                    &[dst],
+                    &[],
+                    Transform::Normal,
+                    1.0,
+                    Some(&shaders.rounded),
+                    &u_old,
+                )
+                .expect("draw old");
+            let u_new = rounded_uniforms(dst.to_f64(), dst, 8.0, 0.5);
+            frame
+                .render_texture_from_to(
+                    &blue_new,
+                    src,
+                    dst,
+                    &[dst],
+                    &[],
+                    Transform::Normal,
+                    1.0,
+                    Some(&shaders.rounded),
+                    &u_new,
+                )
+                .expect("draw new");
+            let _ = frame.finish().expect("finish");
+        }
+        let rows = read_top_down(&mut gles, &mut target, size);
+        let mid = pixel(&rows, W, W / 2, H / 2);
+        assert!(
+            mid[0].abs_diff(128) <= 3 && mid[2].abs_diff(128) <= 3 && mid[3] == OPAQUE,
+            "midpoint crossfade must stay opaque purple: {mid:?}"
+        );
+        assert_eq!(pixel(&rows, W, 0, 0)[3], 0, "rounded corner stays cut cleanly during crossfade");
     }
 
     /// Draw `look` and read it back top-down; pixel coordinates are relative to `look.area()`.

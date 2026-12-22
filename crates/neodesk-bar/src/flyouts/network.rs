@@ -626,95 +626,151 @@ impl NetworkFlyout {
         }
     }
 
-    /// Compact inline Hotspot slide-toggle placed below Wi-Fi networks in the Network flyout whenever
-    /// an AP-capable Wi-Fi adapter is detected. Stays collapsed as a single slide-toggle row when off
-    /// and reveals profile/SSID/password/settings controls only when turned on.
+    /// Whether this flyout renders the native inline `HOTSPOT` section (requires Wi-Fi on and real AP hardware).
+    fn has_inline_hotspot(&self) -> bool {
+        let wifi_on = self.0.client.manager_flag("WirelessEnabled");
+        let Some(adapter) = self.current_adapter() else { return false };
+        let phy_file = Path::new(SYS_NET).join(&adapter.interface).join("phy80211").join("name");
+        wifi_on && phy_file.is_file() && self.supports_ap(&adapter.interface)
+    }
+
+    /// Native `HOTSPOT` section integrated seamlessly into the Network flyout whenever an AP-capable Wi-Fi
+    /// adapter is detected. Uses the exact `.section` heading, hairline divider, `10 px` horizontal inset,
+    /// and vertically centered row alignment shared by all other flyout sections — collapsing to a single
+    /// toggle row when off and smoothly revealing aligned form controls only when turned on.
     #[allow(clippy::too_many_lines)]
     fn build_quick_hotspot_widget(&self) -> Option<gtk4::Widget> {
-        let wifi_on = self.0.client.manager_flag("WirelessEnabled");
-        let adapter = self.current_adapter()?;
-        // Only render the inline hotspot row on genuine AP-capable hardware adapters (never on non-AP chips).
-        let phy_file = Path::new(SYS_NET).join(&adapter.interface).join("phy80211").join("name");
-        if !wifi_on || !phy_file.is_file() || !self.supports_ap(&adapter.interface) {
+        if !self.has_inline_hotspot() {
             return None;
         }
+        let adapter = self.current_adapter()?;
         let store_path = Self::hotspot_store_path();
         let store = Rc::new(RefCell::new(neodesk_core::hotspot::HotspotProfileStore::load_or_default(&store_path)));
         let active_hs = self.0.client.active_hotspot();
         let is_active = active_hs.is_some();
 
-        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-        card.add_css_class("info-box");
-        card.set_margin_top(4);
+        let section = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
 
-        let header = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
-        let icon = gtk4::Image::from_icon_name("network-wireless-hotspot-symbolic");
-        let title = gtk4::Label::builder().label("Hotspot").xalign(0.0).hexpand(true).build();
-        title.add_css_class("setting-label");
-        let status_lbl = gtk4::Label::builder().label(if is_active { "On" } else { "Off" }).xalign(1.0).build();
-        status_lbl.add_css_class("setting-detail");
+        let heading = gtk4::Label::builder().label("HOTSPOT").xalign(0.0).build();
+        heading.add_css_class("section");
+        section.append(&heading);
+
+        let header = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(10)
+            .valign(gtk4::Align::Center)
+            .build();
+        header.add_css_class("hotspot-row");
+        let title =
+            gtk4::Label::builder().label("Wi-Fi Hotspot").xalign(0.0).hexpand(true).valign(gtk4::Align::Center).build();
+        title.add_css_class("control-label");
+        let status_lbl = gtk4::Label::builder()
+            .label(if is_active { "On" } else { "Off" })
+            .xalign(1.0)
+            .valign(gtk4::Align::Center)
+            .build();
+        status_lbl.add_css_class("control-value");
 
         let toggle_sw = gtk4::Switch::builder().active(is_active).valign(gtk4::Align::Center).build();
         toggle_sw.update_property(&[gtk4::accessible::Property::Label("Wi-Fi Hotspot")]);
 
-        header.append(&icon);
         header.append(&title);
         header.append(&status_lbl);
         header.append(&toggle_sw);
-        card.append(&header);
+        section.append(&header);
 
-        let details = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
-        details.set_margin_top(2);
+        let details = gtk4::Grid::builder()
+            .column_spacing(12)
+            .row_spacing(8)
+            .margin_top(4)
+            .margin_bottom(2)
+            .margin_start(10)
+            .margin_end(10)
+            .build();
 
-        let prof_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let prof_label = gtk4::Label::builder().label("Profile").xalign(0.0).valign(gtk4::Align::Center).build();
+        prof_label.add_css_class("info-label");
+        let prof_controls = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(6)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .build();
         let profile_names: Vec<String> = store.borrow().profiles.iter().map(|p| p.name.clone()).collect();
         let profile_refs: Vec<&str> = profile_names.iter().map(String::as_str).collect();
         let profile_dd = gtk4::DropDown::from_strings(&profile_refs);
         profile_dd.set_hexpand(true);
+        profile_dd.set_valign(gtk4::Align::Center);
         profile_dd.update_property(&[gtk4::accessible::Property::Label("Hotspot profile")]);
         let initial_idx =
             store.borrow().profiles.iter().position(|p| p.id == store.borrow().active_profile_id).unwrap_or(0);
         profile_dd.set_selected(u32::try_from(initial_idx).unwrap_or(0));
-        prof_row.append(&profile_dd);
+        prof_controls.append(&profile_dd);
 
         let gear_btn = gtk4::Button::from_icon_name("emblem-system-symbolic");
-        gear_btn.add_css_class("pill");
+        gear_btn.add_css_class("icon-button");
+        gear_btn.set_valign(gtk4::Align::Center);
         gear_btn.set_tooltip_text(Some("Advanced hotspot & profile settings"));
         gear_btn.update_property(&[gtk4::accessible::Property::Label("Advanced hotspot settings")]);
         {
             let flyout = self.clone();
             gear_btn.connect_clicked(move |_| flyout.open_hotspot_settings());
         }
-        prof_row.append(&gear_btn);
-
-        let apply_btn = gtk4::Button::with_label("Apply");
-        apply_btn.add_css_class("pill");
-        apply_btn.add_css_class("primary");
-        apply_btn.set_tooltip_text(Some("Apply updated profile, SSID, or password to the active hotspot"));
-        prof_row.append(&apply_btn);
-        details.append(&prof_row);
+        prof_controls.append(&gear_btn);
+        details.attach(&prof_label, 0, 0, 1, 1);
+        details.attach(&prof_controls, 1, 0, 1, 1);
 
         let active_prof = store.borrow().active().clone();
-        let summary_lbl = gtk4::Label::builder().label(active_prof.summary()).xalign(0.0).wrap(true).build();
-        summary_lbl.add_css_class("setting-detail");
-        details.append(&summary_lbl);
-
-        let fields = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        let ssid_entry =
-            gtk4::Entry::builder().text(&active_prof.ssid).placeholder_text("Hotspot name").hexpand(true).build();
+        let name_label = gtk4::Label::builder().label("Network").xalign(0.0).valign(gtk4::Align::Center).build();
+        name_label.add_css_class("info-label");
+        let ssid_entry = gtk4::Entry::builder()
+            .text(&active_prof.ssid)
+            .placeholder_text("Hotspot name")
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .build();
         ssid_entry.update_property(&[gtk4::accessible::Property::Label("Hotspot network name")]);
-        let pw_entry = gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
+        details.attach(&name_label, 0, 1, 1, 1);
+        details.attach(&ssid_entry, 1, 1, 1, 1);
+
+        let pw_label = gtk4::Label::builder().label("Password").xalign(0.0).valign(gtk4::Align::Center).build();
+        pw_label.add_css_class("info-label");
+        let pw_entry =
+            gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).valign(gtk4::Align::Center).build();
         pw_entry.set_text(&active_prof.passphrase);
         pw_entry.set_placeholder_text(Some(if active_prof.security == "open" {
             "Open (no password)"
         } else {
-            "Password (auto if blank)"
+            "Auto-generated if blank"
         }));
         pw_entry.set_sensitive(active_prof.security != "open");
         pw_entry.update_property(&[gtk4::accessible::Property::Label("Hotspot password")]);
-        fields.append(&ssid_entry);
-        fields.append(&pw_entry);
-        details.append(&fields);
+        details.attach(&pw_label, 0, 2, 1, 1);
+        details.attach(&pw_entry, 1, 2, 1, 1);
+
+        let action_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(10)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .margin_top(2)
+            .build();
+        let summary_lbl = gtk4::Label::builder()
+            .label(active_prof.summary())
+            .xalign(0.0)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .wrap(true)
+            .build();
+        summary_lbl.add_css_class("setting-detail");
+        let apply_btn = gtk4::Button::with_label("Apply");
+        apply_btn.add_css_class("pill");
+        apply_btn.add_css_class("primary");
+        apply_btn.set_valign(gtk4::Align::Center);
+        apply_btn.set_tooltip_text(Some("Apply profile, name, or password and show QR code"));
+        action_row.append(&summary_lbl);
+        action_row.append(&apply_btn);
+        details.attach(&action_row, 0, 3, 2, 1);
 
         let revealer = gtk4::Revealer::builder()
             .transition_type(gtk4::RevealerTransitionType::SlideDown)
@@ -722,7 +778,20 @@ impl NetworkFlyout {
             .reveal_child(is_active)
             .child(&details)
             .build();
-        card.append(&revealer);
+        revealer.connect_child_revealed_notify(|rev| {
+            if rev.is_child_revealed() {
+                let rev = rev.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(sw) =
+                        rev.ancestor(gtk4::ScrolledWindow::static_type()).and_downcast::<gtk4::ScrolledWindow>()
+                    {
+                        let vadj = sw.vadjustment();
+                        vadj.set_value((vadj.upper() - vadj.page_size()).max(0.0));
+                    }
+                });
+            }
+        });
+        section.append(&revealer);
 
         {
             let store_sel = Rc::clone(&store);
@@ -742,7 +811,7 @@ impl NetworkFlyout {
                     pw_sel.set_placeholder_text(Some(if p.security == "open" {
                         "Open (no password)"
                     } else {
-                        "Password (auto if blank)"
+                        "Auto-generated if blank"
                     }));
                     sum_sel.set_label(&p.summary());
                 }
@@ -875,7 +944,7 @@ impl NetworkFlyout {
             });
         }
 
-        Some(card.upcast())
+        Some(section.upcast())
     }
 
     /// The menu.
@@ -1134,7 +1203,8 @@ impl NetworkFlyout {
                 label: "Network info, password & QR…".into(),
                 action: self.act(NetworkFlyout::show_network_info),
             });
-            if let Some(adapter) = self.current_adapter()
+            if !self.has_inline_hotspot()
+                && let Some(adapter) = self.current_adapter()
                 && self.supports_ap(&adapter.interface)
             {
                 let hotspot_label = if client.active_hotspot().is_some() {
@@ -1208,10 +1278,12 @@ impl NetworkFlyout {
             let on = self.0.client.manager_flag("WwanEnabled");
             rows.push((format!("{} WWAN", if on { "Disable" } else { "Enable" }), self.act(move |f| f.set_wwan(!on))));
         }
-        let hotspots: Vec<Profile> = connections.iter().filter(|c| is_hotspot(c)).cloned().collect();
-        for (connection, name) in hotspots.iter().zip(unique_names(&hotspots)) {
-            let ssid = connection.wireless_ssid().map_or_default(|s| nm::ssid_to_utf8(&s));
-            rows.push((format!("{name} '{ssid}':Hotspot"), self.toggle_profile(connection, active)));
+        if !self.has_inline_hotspot() {
+            let hotspots: Vec<Profile> = connections.iter().filter(|c| is_hotspot(c)).cloned().collect();
+            for (connection, name) in hotspots.iter().zip(unique_names(&hotspots)) {
+                let ssid = connection.wireless_ssid().map_or_default(|s| nm::ssid_to_utf8(&s));
+                rows.push((format!("{name} '{ssid}':Hotspot"), self.toggle_profile(connection, active)));
+            }
         }
         rows
     }

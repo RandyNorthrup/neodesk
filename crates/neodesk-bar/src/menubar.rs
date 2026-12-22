@@ -702,10 +702,12 @@ impl TraySurface {
         } else {
             self.hovered.set(false);
             self.close_dropdown();
+            // Release exclusive zone immediately as the slide-up begins so windows underneath
+            // smoothly glide back up in synchronized 180 ms lockstep instead of jumping afterward (`H190`).
+            self.window.set_exclusive_zone(0);
             self.revealer.set_reveal_child(false);
             if reduced_motion {
                 self.flip_card.show_front();
-                self.window.set_exclusive_zone(0);
                 self.window.set_visible(false);
             }
         }

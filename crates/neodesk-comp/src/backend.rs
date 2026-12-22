@@ -377,7 +377,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             need_flush = true;
         }
         let mut frame_wait: Option<Duration> = None;
-        if state.needs_redraw {
+        if state.needs_redraw || state.has_active_window_transitions() {
             let elapsed = last_frame.elapsed();
             if elapsed >= crate::FRAME_INTERVAL {
                 state.needs_redraw = false;
@@ -535,6 +535,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
         state.prune_closed_windows();
 
         if state.needs_redraw
+            || state.has_active_window_transitions()
             || !state.protocols.pending_captures.is_empty()
             || !state.pending_file_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()

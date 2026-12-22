@@ -249,6 +249,7 @@ pub(crate) fn fulfill_pending_screencopies(
 /// Build the front-to-back render elements for `output` on headless/nested backends (cursor, Overlay/Top layers,
 /// windows overlapping `output`, Bottom/Background layers, plus frosted-glass backdrop blur matching bare-metal DRM).
 /// Returns `(elements, cursor_count)`.
+#[allow(clippy::too_many_lines)] // full front-to-back scene assembly across layers, windows, tint, and blur
 fn build_capture_output_elements(
     state: &NeoDeskComp,
     output: &Output,
@@ -313,6 +314,7 @@ fn build_capture_output_elements(
         push_capture_layer_elements(&layer_map, Layer::Top, scale, renderer, &mut elements, &mut markers);
     }
 
+    let now = std::time::Instant::now();
     for window in state.space.elements().rev() {
         if !state.window_belongs_to_output(window, &render_output) {
             continue;
@@ -320,17 +322,23 @@ fn build_capture_output_elements(
         let Some(win_loc) = state.space.element_location(window) else {
             continue;
         };
+        let visual_loc = state
+            .windows
+            .iter()
+            .find(|m| m.window == *window)
+            .and_then(|m| m.active_visual_rect(now))
+            .map_or(win_loc, |r| r.loc);
         let mut bbox = window.bbox_with_popups();
         let geom_loc = window.geometry().loc;
-        bbox.loc += win_loc - geom_loc;
+        bbox.loc += visual_loc - geom_loc;
         if !out_geo.overlaps(bbox) {
             continue;
         }
         let Some(surface) = window.wl_surface() else { continue };
-        let render_loc: Point<i32, Physical> = (win_loc - geom_loc - out_geo.loc).to_physical_precise_round(scale);
+        let render_loc: Point<i32, Physical> = (visual_loc - geom_loc - out_geo.loc).to_physical_precise_round(scale);
         for (popup, popup_offset) in PopupManager::popups_for_surface(&surface) {
             let popup_loc: Point<i32, Physical> =
-                (win_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
+                (visual_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
             elements.extend(
                 render_elements_from_surface_tree(
                     renderer,

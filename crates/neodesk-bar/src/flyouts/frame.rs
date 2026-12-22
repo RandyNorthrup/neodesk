@@ -28,7 +28,7 @@ use crate::{layer, log, theming};
 pub const NAME_MAX: usize = 28;
 /// Uniform logical width shared by every bar flyout panel (Clock, Sound, Wi-Fi, Bluetooth, Power, Notifications).
 pub const FLYOUT_WIDTH: i32 = 420;
-const MAX_LIST_HEIGHT: i32 = 460;
+const MAX_LIST_HEIGHT: i32 = 620;
 /// Timeout for asking the warm process to open Settings before launching it directly.
 const SETTINGS_CALL_TIMEOUT: Duration = Duration::from_millis(500);
 /// Settle window before a focus check may dismiss the flyout.
@@ -630,7 +630,7 @@ impl Flyout {
         if let Some(display) = self.display() {
             install_css(&display);
         }
-        let popup = gtk4::Window::builder().child(panel).build();
+        let popup = gtk4::Window::builder().child(panel).resizable(false).build();
         popup.add_css_class("dropdown");
         layer::init(&popup, &self.0.name, Layer::Overlay, KeyboardMode::OnDemand);
         if let Some(anchor) = &self.0.anchor {
@@ -1432,13 +1432,27 @@ impl Menu {
                 inner.flyout.close(None);
             }
         });
+        let max_list_height = self
+            .0
+            .flyout
+            .0
+            .anchor
+            .as_ref()
+            .map_or(MAX_LIST_HEIGHT, |a| (a.monitor.geometry().height() - 170).clamp(320, MAX_LIST_HEIGHT));
         let scroller = gtk4::ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .propagate_natural_height(true)
             .propagate_natural_width(false)
-            .max_content_height(MAX_LIST_HEIGHT)
+            .max_content_height(max_list_height)
             .build();
-        scroller.set_child(Some(&self.0.listbox));
+        if let Some(bottom) = &spec.bottom_widget {
+            let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+            content.append(&self.0.listbox);
+            content.append(bottom);
+            scroller.set_child(Some(&content));
+        } else {
+            scroller.set_child(Some(&self.0.listbox));
+        }
         let heading = gtk4::Label::builder().label(&spec.title).xalign(0.0).hexpand(true).build();
         heading.add_css_class("title");
         let panel = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
@@ -1493,9 +1507,6 @@ impl Menu {
             panel.append(&self.0.search);
         }
         panel.append(&scroller);
-        if let Some(bottom) = &spec.bottom_widget {
-            panel.append(bottom);
-        }
         if !spec.footer_actions.is_empty() {
             self.footer(&panel, &spec.footer_actions);
         }

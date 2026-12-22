@@ -154,10 +154,11 @@ window.dropdown checkbutton { color: #e0bfb8; }
 window.dropdown checkbutton check { background: rgba(26, 16, 19, 0.92); border: 1px solid rgba(183, 110, 121, 0.55);
                                     border-radius: 5px; box-shadow: none; }
 window.dropdown checkbutton:checked check { background: #b76e79; border-color: #b76e79; color: #1a0f12; }
-window.dropdown entry { background: rgba(26, 16, 19, 0.94); color: #e0bfb8; border: 1px solid rgba(183, 110, 121, 0.48);
-        border-radius: 8px; min-height: 30px; caret-color: #b76e79; box-shadow: none; outline: none; }
-window.dropdown entry:focus-within { border-color: #b76e79; }
-window.dropdown entry image { color: #b76e79; }
+window.dropdown entry, window.dropdown passwordentry { background: rgba(26, 16, 19, 0.94); color: #e0bfb8;
+        border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 8px; min-height: 30px; caret-color: #b76e79;
+        box-shadow: none; outline: none; }
+window.dropdown entry:focus-within, window.dropdown passwordentry:focus-within { border-color: #b76e79; }
+window.dropdown entry image, window.dropdown passwordentry image { color: #b76e79; }
 window.dropdown scrolledwindow, window.dropdown list { background: transparent; }
 window.dropdown .section { color: #b76e79; font-weight: bold; font-size: 9pt; letter-spacing: 1px;
            margin: 14px 4px 4px 4px; padding-bottom: 4px; border-bottom: 1px solid rgba(183, 110, 121, 0.35); }
@@ -179,6 +180,7 @@ window.dropdown .control-value { color: rgba(224, 191, 184, 0.6); }
 window.dropdown .info { padding: 2px 10px; }
 window.dropdown .info-label { color: rgba(224, 191, 184, 0.6); }
 window.dropdown .info-value { color: #e0bfb8; }
+window.dropdown .hotspot-row { padding: 4px 10px; }
 /* GTK's own theme outlines a slider's trough and focused fields in its blue accent: none of it in the flyouts. */
 window.dropdown scale { outline: none; }
 window.dropdown scale trough { background: rgba(224, 191, 184, 0.18); min-height: 4px; border-radius: 2px;
@@ -203,14 +205,14 @@ window.dropdown spinbutton:focus-within { border-color: #b76e79; outline: none; 
 window.dropdown selection { background: rgba(183, 110, 121, 0.55); color: #ffffff; }
 window.dropdown *:focus-visible { outline-color: rgba(224, 191, 184, 0.55); }
 window.dropdown button.pill { background: rgba(26, 16, 19, 0.92); color: #e0bfb8;
-              border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 8px; box-shadow: none; min-height: 28px;
+              border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 8px; box-shadow: none; min-height: 30px;
               padding: 0 12px; }
 window.dropdown button.pill:checked, window.dropdown button.pill.primary { background: #b76e79; color: #1a0f12;
                                                                           font-weight: bold; }
 window.dropdown button.pill:hover { border-color: #e0bfb8; }
 window.dropdown dropdown > button { background: rgba(26, 16, 19, 0.92); color: #e0bfb8;
-              border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 8px; box-shadow: none; min-height: 28px;
-              padding: 0 10px; }
+              border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 8px; box-shadow: none; min-height: 30px;
+              padding: 0 8px 0 1px; }
 window.dropdown dropdown > button:hover { border-color: #e0bfb8; }
 window.dropdown dropdown popover.background > contents { background: rgba(24, 15, 18, 0.97); color: #e0bfb8;
               border: 1px solid rgba(183, 110, 121, 0.48); border-radius: 10px; padding: 4px; box-shadow: none; }

@@ -70,7 +70,7 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::X11Wm;
 
-use crate::effects::EffectsState;
+use crate::effects::{EffectsState, WindowTransition};
 use crate::protocols::ProtocolState;
 
 /// Compositor protocol revision returned by `Ping`.
@@ -146,6 +146,8 @@ pub struct PendingTileLocation {
     pub location: Point<i32, Logical>,
     /// Target logical size sent in the configure.
     pub size: Size<i32, Logical>,
+    /// Target tile clip rectangle applied atomically alongside `location` so the old buffer is never clipped early.
+    pub tile_rect: Option<Rectangle<i32, Logical>>,
     /// Timestamp when the synchronized relocate was queued.
     pub queued_at: Instant,
 }
@@ -202,9 +204,16 @@ pub struct ManagedWindow {
     pub floating_pos: Option<Point<i32, Logical>>,
     /// User-resized logical size for a floating dialog/modal (`None` = natural client size).
     pub floating_size: Option<Size<i32, Logical>>,
+    /// Active smooth geometry morph & GPU snapshot cross-dissolve transition (`H190`).
+    pub transition: Option<WindowTransition>,
 }
 
 impl ManagedWindow {
+    /// Current interpolated visual rectangle when a smooth resize/shape transition is active (`H190`).
+    #[must_use]
+    pub fn active_visual_rect(&self, now: Instant) -> Option<Rectangle<i32, Logical>> {
+        self.transition.filter(|tr| tr.is_active(now)).map(|tr| tr.current_rect_i32(now))
+    }
     /// Whether this window is currently visible (neither minimised nor unmapped by a null buffer).
     #[must_use]
     pub const fn is_visible(&self) -> bool {
@@ -724,6 +733,8 @@ pub struct NeoDeskComp {
     pub(crate) pending_file_captures: Vec<crate::capture_render::PendingFileCapture>,
     /// Theme-matched frosted-glass tint & zero-idle-CPU cubic ease-out animation controller.
     pub effects: EffectsState,
+    /// Monotonic counter identifying each window geometry transition for GPU snapshot caching (`H190`).
+    pub transition_generation: u64,
     /// `wp-cursor-shape-v1` `HiDPI` cursor shape state.
     pub cursor_shape_state: CursorShapeManagerState,
     /// `xdg-activation-v1` launch focus activation state.
@@ -922,6 +933,7 @@ impl NeoDeskComp {
             protocols: ProtocolState::register(&display_handle),
             pending_file_captures: Vec::new(),
             effects: EffectsState::load_or_default(),
+            transition_generation: 0,
             cursor_shape_state: CursorShapeManagerState::new::<Self>(&display_handle),
             xdg_activation_state: XdgActivationState::new::<Self>(&display_handle),
             xdg_dialog_state: XdgDialogState::new::<Self>(&display_handle),
@@ -2033,6 +2045,7 @@ impl NeoDeskComp {
             user_floating: false,
             floating_pos: None,
             floating_size: None,
+            transition: None,
         };
         managed.initial_class = managed.app_id();
         let target_ws = managed.workspace.clone();
@@ -3454,7 +3467,49 @@ impl NeoDeskComp {
         let mut pending_updates: Vec<(String, Option<PendingTileLocation>)> = Vec::new();
         let mut tile_rects: Vec<(String, Option<Rectangle<i32, Logical>>)> = Vec::new();
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
+        let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
+        let now = Instant::now();
+        let animate_windows = self.effects.motion.enabled() && !self.game_mode.enabled;
+        let grabbed_addr = self.active_grab.as_ref().map(|g| g.address.clone());
+        let mut next_gen = self.transition_generation;
         for managed in self.windows.iter().filter(|m| m.is_visible() && m.workspace == workspace) {
+            let current_loc = self.space.element_location(&managed.window);
+            let current_size = managed.window.geometry().size;
+            let same_output = current_loc.is_some_and(|loc| output_rect.contains(loc));
+            let prev_visual_f64 = if managed.mapping == SurfaceMappingState::Mapped
+                && same_output
+                && current_size.w > 0
+                && current_size.h > 0
+            {
+                managed
+                    .transition
+                    .filter(|tr| tr.is_active(now))
+                    .map(|tr| tr.current_rect(now))
+                    .or_else(|| managed.tile_rect.map(Rectangle::to_f64))
+                    .or_else(|| current_loc.map(|loc| Rectangle::new(loc, current_size).to_f64()))
+            } else {
+                None
+            };
+            let maybe_transition = |prev: Option<Rectangle<f64, Logical>>,
+                                    target: Rectangle<i32, Logical>,
+                                    addr: &str,
+                                    gen_counter: &mut u64|
+             -> Option<WindowTransition> {
+                if !animate_windows || grabbed_addr.as_deref() == Some(addr) {
+                    return None;
+                }
+                let from = prev?;
+                let to = target.to_f64();
+                let changed = (from.loc.x - to.loc.x).abs() >= 1.0
+                    || (from.loc.y - to.loc.y).abs() >= 1.0
+                    || (from.size.w - to.size.w).abs() >= 1.0
+                    || (from.size.h - to.size.h).abs() >= 1.0;
+                if !changed {
+                    return None;
+                }
+                *gen_counter = gen_counter.wrapping_add(1).max(1);
+                Some(WindowTransition::start(from, to, *gen_counter, now))
+            };
             if !managed.fullscreen && !managed.is_auxiliary_tiny() && self.window_is_floating_child(managed) {
                 let anchor = self
                     .parent_address_for_window(&managed.window)
@@ -3626,22 +3681,29 @@ impl NeoDeskComp {
                     }
                 });
                 let configured_serial = if initial_done { toplevel.send_pending_configure() } else { None };
-                tile_rects.push((managed.address.clone(), Some(Rectangle::new(place_loc, target_size))));
+                let target_rect = Rectangle::new(place_loc, target_size);
+                let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
+                if transition.is_some() {
+                    transition_updates.push((managed.address.clone(), transition));
+                }
                 if defer_relocate && let Some(serial) = configured_serial {
-                    // Hold the window at its existing origin until the client commits the matching resized
-                    // buffer so exclusive-zone changes (e.g. top slide-down menu) swap atomically with zero jump.
+                    // Hold the window at its existing origin and keep its prior clip rect until the client
+                    // commits the matching resized buffer so exclusive-zone changes (e.g. slide-down menu)
+                    // never clip prematurely and glide/cross-dissolve smoothly (`H190`).
                     pending_updates.push((
                         managed.address.clone(),
                         Some(PendingTileLocation {
                             serial,
                             location: place_loc,
                             size: target_size,
+                            tile_rect: Some(target_rect),
                             queued_at: Instant::now(),
                         }),
                     ));
                 } else {
                     self.space.map_element(managed.window.clone(), place_loc, false);
                     pending_updates.push((managed.address.clone(), None));
+                    tile_rects.push((managed.address.clone(), Some(target_rect)));
                 }
             } else if let Some(x11) = managed.window.x11_surface() {
                 let target_rect = x11
@@ -3662,6 +3724,10 @@ impl NeoDeskComp {
                         _ => None,
                     })
                     .unwrap_or(rect);
+                let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
+                if transition.is_some() {
+                    transition_updates.push((managed.address.clone(), transition));
+                }
                 self.space.map_element(managed.window.clone(), target_rect.loc, false);
                 pending_updates.push((managed.address.clone(), None));
                 tile_rects.push((managed.address.clone(), Some(target_rect)));
@@ -3669,6 +3735,7 @@ impl NeoDeskComp {
                 let _ = x11.configure(target_rect);
             }
         }
+        self.transition_generation = next_gen;
         floating_children.sort_by_key(|(rank, _)| *rank);
         for (_, child_win) in floating_children {
             self.space.raise_element(&child_win, false);
@@ -3686,6 +3753,11 @@ impl NeoDeskComp {
         for (addr, tile_rect) in tile_rects {
             if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
                 m.tile_rect = tile_rect;
+            }
+        }
+        for (addr, transition) in transition_updates {
+            if let Some(m) = self.windows.iter_mut().find(|w| w.address == addr) {
+                m.transition = transition;
             }
         }
         self.needs_redraw = true;
@@ -3709,12 +3781,62 @@ impl NeoDeskComp {
         if acked || size_matches || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT {
             let window = self.windows[idx].window.clone();
             self.windows[idx].pending_tile_loc = None;
+            if pending.tile_rect.is_some() {
+                self.windows[idx].tile_rect = pending.tile_rect;
+            }
+            if let Some(tr) = self.windows[idx].transition.as_mut() {
+                tr.mark_new_buffer(Instant::now());
+            }
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
                 self.space.map_element(window, pending.location, false);
                 self.needs_redraw = true;
             }
         }
+    }
+
+    /// Notify any active [`WindowTransition`] when a Wayland or `XWayland` window commits a buffer
+    /// matching its destination size so the GPU snapshot cross-dissolve begins on that exact frame (`H190`).
+    pub fn note_window_buffer_commit(&mut self, root: &WlSurface) {
+        let now = Instant::now();
+        for m in &mut self.windows {
+            let matches_surface = m.window.wl_surface().is_some_and(|s| s.id() == root.id());
+            if !matches_surface {
+                continue;
+            }
+            if let Some(tr) = m.transition.as_mut()
+                && tr.new_buffer_at.is_none()
+            {
+                let cur = m.window.geometry().size;
+                let dst = tr.to_size_i32();
+                if (cur.w - dst.w).abs() <= 2 && (cur.h - dst.h).abs() <= 2 {
+                    tr.mark_new_buffer(now);
+                    self.needs_redraw = true;
+                }
+            }
+            break;
+        }
+    }
+
+    /// Prune any completed window geometry transitions and return whether at least one is still animating (`H190`).
+    pub fn has_active_window_transitions(&mut self) -> bool {
+        let now = Instant::now();
+        let mut any_active = false;
+        let mut any_finished = false;
+        for m in &mut self.windows {
+            if let Some(tr) = m.transition {
+                if tr.is_active(now) {
+                    any_active = true;
+                } else {
+                    m.transition = None;
+                    any_finished = true;
+                }
+            }
+        }
+        if any_finished {
+            self.needs_redraw = true;
+        }
+        any_active
     }
 
     /// Whether any window is currently awaiting a synchronized resized buffer commit.
@@ -3726,20 +3848,26 @@ impl NeoDeskComp {
     /// Settle any synchronized tile relocation whose client did not acknowledge within [`PENDING_TILE_SYNC_TIMEOUT`].
     pub fn flush_expired_pending_tile_locations(&mut self) {
         let now = Instant::now();
-        let mut expired: Vec<(usize, Point<i32, Logical>)> = Vec::new();
+        let mut expired: Vec<(usize, PendingTileLocation)> = Vec::new();
         for (idx, m) in self.windows.iter().enumerate() {
             if let Some(pending) = m.pending_tile_loc
                 && now.saturating_duration_since(pending.queued_at) >= PENDING_TILE_SYNC_TIMEOUT
             {
-                expired.push((idx, pending.location));
+                expired.push((idx, pending));
             }
         }
-        for (idx, loc) in expired {
+        for (idx, pending) in expired {
             let window = self.windows[idx].window.clone();
             self.windows[idx].pending_tile_loc = None;
+            if pending.tile_rect.is_some() {
+                self.windows[idx].tile_rect = pending.tile_rect;
+            }
+            if let Some(tr) = self.windows[idx].transition.as_mut() {
+                tr.mark_new_buffer(now);
+            }
             let workspace = self.windows[idx].workspace.clone();
             if self.windows[idx].is_visible() && self.output_workspaces.values().any(|w| w == &workspace) {
-                self.space.map_element(window, loc, false);
+                self.space.map_element(window, pending.location, false);
                 self.needs_redraw = true;
             }
         }

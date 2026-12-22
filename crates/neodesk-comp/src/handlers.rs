@@ -158,6 +158,7 @@ impl CompositorHandler for NeoDeskComp {
         {
             window.on_commit();
             self.apply_pending_tile_location(&root);
+            self.note_window_buffer_commit(&root);
             let initial_done = with_states(&root, |states| {
                 states
                     .data_map
@@ -173,6 +174,8 @@ impl CompositorHandler for NeoDeskComp {
             }
             self.sync_wayland_surface_mapping(&root);
             self.refresh_window_metadata(&root);
+        } else {
+            self.note_window_buffer_commit(&root);
         }
 
         // Send initial configure for XDG popups.

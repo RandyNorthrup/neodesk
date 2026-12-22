@@ -73,7 +73,8 @@ use crate::backend::{
 };
 use crate::cursor::CursorThemeCache;
 use crate::decor::{
-    self, Decoration, DecorationLook, DrmRenderer, GbmMultiBackend, RoundedSurface, Shaders, premultiplied,
+    self, Decoration, DecorationLook, DrmRenderer, GbmMultiBackend, RoundedSurface, Shaders, SnapshotSurface,
+    premultiplied,
 };
 use crate::ipc;
 use crate::state::{DrmMonitorChange, NeoDeskComp, OutputMeta};
@@ -96,6 +97,7 @@ smithay::backend::renderer::element::render_elements! {
     Surface = WaylandSurfaceRenderElement<DrmRenderer<'a>>,
     Cursor = MemoryRenderBufferRenderElement<DrmRenderer<'a>>,
     Rounded = RoundedSurface<'a>,
+    Snapshot = SnapshotSurface,
     Decoration = Decoration,
     Blur = crate::blur::BlurElement,
     Solid = SolidColorRenderElement,
@@ -334,6 +336,38 @@ pub(crate) struct DecorCacheEntry {
     look: Option<DecorationLook>,
 }
 
+/// Pre-resize GPU snapshot held solely for the duration of one smooth [`crate::effects::WindowTransition`] (`H190`).
+pub(crate) struct ResizeSnapshotEntry {
+    generation: u64,
+    id: Id,
+    commit: CommitCounter,
+    texture: smithay::backend::renderer::gles::GlesTexture,
+}
+
+/// Capture a window's pre-resize surfaces into an offscreen GPU texture for smooth morphing & cross-dissolve (`H190`).
+fn capture_window_snapshot<'a>(
+    surfaces: &[WaylandSurfaceRenderElement<DrmRenderer<'a>>],
+    bbox: Rectangle<i32, Physical>,
+    scale: f64,
+    renderer: &mut DrmRenderer<'a>,
+) -> Option<smithay::backend::renderer::gles::GlesTexture> {
+    if bbox.size.w <= 0 || bbox.size.h <= 0 || surfaces.is_empty() {
+        return None;
+    }
+    let relocated: Vec<RelocateRenderElement<&WaylandSurfaceRenderElement<DrmRenderer<'a>>>> = surfaces
+        .iter()
+        .map(|e| RelocateRenderElement::from_element(e, (-bbox.loc.x, -bbox.loc.y), Relocate::Relative))
+        .collect();
+    let mut texture: smithay::backend::renderer::gles::GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, (bbox.size.w, bbox.size.h).into()).ok()?;
+    {
+        let mut framebuffer = renderer.bind(&mut texture).ok()?;
+        let mut tracker = OutputDamageTracker::new(bbox.size, scale, Transform::Normal);
+        tracker.render_output(renderer, &mut framebuffer, 0, &relocated, Color32F::TRANSPARENT).ok()?;
+    }
+    Some(texture)
+}
+
 /// Everything needed to draw one window as it looked under Hyprland: rounded content, border, glow.
 struct WindowLook<'s> {
     shaders: &'s Shaders,
@@ -342,30 +376,39 @@ struct WindowLook<'s> {
     light: [f32; 4],
 }
 
-/// Append one window front-to-back: its popups, its rounded content, then its border and glow underneath.
-#[allow(clippy::too_many_arguments)] // one call site in the frame builder, grouped per-window geometry
+/// Append one window front-to-back: its popups, its rounded content (or smoothly morphed & cross-dissolved
+/// resize transition), then its border and glow underneath.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)] // one call site in the frame builder, grouped per-window geometry
 fn push_window_elements<'a>(
     window: &Window,
     address: &str,
     win_loc: smithay::utils::Point<i32, smithay::utils::Logical>,
     tile_clip: Option<Rectangle<i32, smithay::utils::Logical>>,
+    transition: Option<crate::effects::WindowTransition>,
+    now: std::time::Instant,
     out_geo: Rectangle<i32, smithay::utils::Logical>,
     scale: f64,
     look: Option<&WindowLook<'_>>,
     decor_cache: &mut HashMap<String, DecorCacheEntry>,
+    resize_snapshots: &mut HashMap<String, ResizeSnapshotEntry>,
     renderer: &mut DrmRenderer<'a>,
     out: &mut Vec<DrmElement<'a>>,
 ) {
     let Some(surface) = window.wl_surface() else { return };
     let geo = window.geometry();
+    let active_tr = transition.filter(|tr| tr.is_active(now));
+    if active_tr.is_none() && !address.is_empty() {
+        resize_snapshots.remove(address);
+    }
     let render_loc: smithay::utils::Point<i32, Physical> =
         (win_loc - geo.loc - out_geo.loc).to_physical_precise_round(scale);
+    let popup_origin = active_tr.map_or(win_loc, |tr| tr.current_rect_i32(now).loc);
     // Popups (menus, tooltips) above the window and never clipped. `popup_offset` from Smithay's
     // `PopupManager::popups_for_surface` is relative to the parent window's geometry origin (`win_loc`),
     // NOT `win_loc - geo.loc` (matching `Window::render_elements` and `Window::surface_under`).
     for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(&surface) {
         let popup_loc: smithay::utils::Point<i32, Physical> =
-            (win_loc + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
+            (popup_origin + popup_offset - popup.geometry().loc - out_geo.loc).to_physical_precise_round(scale);
         out.extend(
             render_elements_from_surface_tree(renderer, popup.wl_surface(), popup_loc, scale, 1.0, Kind::Unspecified)
                 .into_iter()
@@ -377,23 +420,91 @@ fn push_window_elements<'a>(
         out.extend(surfaces.into_iter().map(DrmElement::Surface));
         return;
     };
-    // Clamp the rendered clip & decoration box strictly to the window's assigned tile cell (when
-    // tiled) and output bounds so no client surface or DXVK/DComp subsurface can ever overflow
-    // off-screen or bleed into adjacent tiles, while keeping smaller fixed dialogs at their natural size.
     let raw_logical = Rectangle::new(win_loc, geo.size);
-    let clamped_tile = tile_clip.and_then(|tile| raw_logical.intersection(tile)).unwrap_or(raw_logical);
-    let content_logical = clamped_tile.intersection(out_geo).unwrap_or(clamped_tile);
-    let content_loc: smithay::utils::Point<i32, Physical> =
-        (content_logical.loc - out_geo.loc).to_physical_precise_round(scale);
-    let content_size = content_logical.size.to_f64().to_physical(scale).to_i32_round();
-    let content = Rectangle::new(content_loc, content_size);
+    let raw_clamped = raw_logical.intersection(out_geo).unwrap_or(raw_logical);
+    let base_phys = Rectangle::new(
+        (raw_clamped.loc - out_geo.loc).to_physical_precise_round(scale),
+        raw_clamped.size.to_f64().to_physical(scale).to_i32_round(),
+    );
+
     #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
     let radius = (f64::from(crate::layout::ROUNDING) * scale) as f32;
-    out.extend(
-        surfaces
-            .into_iter()
-            .map(|e| DrmElement::Rounded(RoundedSurface::new(e, look.shaders, content.to_f64(), radius))),
-    );
+
+    let content = if let Some(tr) = active_tr {
+        let anim_logical_raw = tr.current_rect_i32(now);
+        let anim_logical = anim_logical_raw.intersection(out_geo).unwrap_or(anim_logical_raw);
+        let anim_phys = Rectangle::new(
+            (anim_logical.loc - out_geo.loc).to_physical_precise_round(scale),
+            anim_logical.size.to_f64().to_physical(scale).to_i32_round(),
+        );
+        // Capture pre-resize snapshot once while the client still holds its old buffer (`H190`).
+        let dst_sz = tr.to_size_i32();
+        let still_old_buffer = (geo.size.w - dst_sz.w).abs() > 2 || (geo.size.h - dst_sz.h).abs() > 2;
+        if !tr.is_pure_move()
+            && !address.is_empty()
+            && still_old_buffer
+            && resize_snapshots.get(address).is_none_or(|e| e.generation != tr.generation)
+            && let Some(tex) = capture_window_snapshot(&surfaces, base_phys, scale, renderer)
+        {
+            let entry = resize_snapshots.entry(address.to_owned()).or_insert_with(|| ResizeSnapshotEntry {
+                generation: tr.generation,
+                id: Id::new(),
+                commit: CommitCounter::default(),
+                texture: tex.clone(),
+            });
+            entry.generation = tr.generation;
+            entry.texture = tex;
+            entry.commit.increment();
+        }
+        if let Some(snap) = resize_snapshots.get_mut(address).filter(|e| e.generation == tr.generation) {
+            let fade = tr.crossfade_alpha(now);
+            if fade > 0.005 {
+                out.extend(surfaces.into_iter().map(|e| {
+                    DrmElement::Rounded(RoundedSurface::new_morphed(
+                        e,
+                        look.shaders,
+                        base_phys,
+                        anim_phys,
+                        radius,
+                        fade,
+                    ))
+                }));
+            }
+            if fade < 0.995 {
+                snap.commit.increment();
+                out.push(DrmElement::Snapshot(SnapshotSurface::new(
+                    snap.id.clone(),
+                    snap.commit,
+                    snap.texture.clone(),
+                    anim_phys,
+                    radius,
+                    1.0,
+                    look.shaders,
+                )));
+            }
+        } else {
+            out.extend(surfaces.into_iter().map(|e| {
+                DrmElement::Rounded(RoundedSurface::new_morphed(e, look.shaders, base_phys, anim_phys, radius, 1.0))
+            }));
+        }
+        anim_phys
+    } else {
+        // Clamp the rendered clip & decoration box strictly to the window's assigned tile cell (when
+        // tiled) and output bounds so no client surface or DXVK/DComp subsurface can ever overflow
+        // off-screen or bleed into adjacent tiles, while keeping smaller fixed dialogs at their natural size.
+        let clamped_tile = tile_clip.and_then(|tile| raw_logical.intersection(tile)).unwrap_or(raw_logical);
+        let content_logical = clamped_tile.intersection(out_geo).unwrap_or(clamped_tile);
+        let content_loc: smithay::utils::Point<i32, Physical> =
+            (content_logical.loc - out_geo.loc).to_physical_precise_round(scale);
+        let content_size = content_logical.size.to_f64().to_physical(scale).to_i32_round();
+        let content = Rectangle::new(content_loc, content_size);
+        out.extend(
+            surfaces
+                .into_iter()
+                .map(|e| DrmElement::Rounded(RoundedSurface::new(e, look.shaders, content.to_f64(), radius))),
+        );
+        content
+    };
     #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
     let border = (f64::from(crate::layout::BORDER_SIZE) * scale) as f32;
     #[allow(clippy::cast_possible_truncation)] // small positive physical pixel values
@@ -528,6 +639,7 @@ fn build_output_elements<'a>(
         let fullscreen = managed.is_some_and(|m| m.fullscreen);
         let undecorated_popup = managed.is_some_and(crate::state::ManagedWindow::is_undecorated_popup);
         let tile_clip = managed.filter(|m| !m.fullscreen).and_then(|m| m.tile_rect);
+        let transition = managed.filter(|m| !m.fullscreen).and_then(|m| m.transition);
         let address = managed.map_or_else(String::new, |m| m.address.clone());
         let focused = focused_id.as_ref().zip(window.wl_surface()).is_some_and(|(id, top)| top.id() == *id);
         let look = shaders
@@ -543,10 +655,13 @@ fn build_output_elements<'a>(
             &address,
             win_loc,
             tile_clip,
+            transition,
+            std::time::Instant::now(),
             out_geo,
             scale,
             look.as_ref(),
             &mut caches.decor,
+            &mut caches.resize_snapshots,
             renderer,
             &mut out_elements,
         );
@@ -577,6 +692,7 @@ pub(crate) struct RenderCaches {
     cursor_generation: u64,
     decor: HashMap<String, DecorCacheEntry>,
     blur: HashMap<ObjectId, BlurCacheEntry>,
+    resize_snapshots: HashMap<String, ResizeSnapshotEntry>,
 }
 
 type DrmOutMgr = DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
@@ -1647,7 +1763,12 @@ impl DrmRuntime {
         }
         // Always refuse queued captures immediately while locked, even if every CRTC is waiting for vblank.
         let _ = crate::capture_render::fail_if_locked(state);
-        if state.needs_redraw {
+        // Keep DRM frames ticking at monitor refresh rate ONLY while a smooth window transition is in flight (`H190`).
+        let animating_windows = state.has_active_window_transitions();
+        self.caches
+            .resize_snapshots
+            .retain(|addr, _| state.windows.iter().any(|m| m.address == *addr && m.transition.is_some()));
+        if state.needs_redraw || animating_windows {
             for gpu in self.devices.values_mut() {
                 for active in gpu.crtcs.values_mut() {
                     active.pending_redraw = true;
@@ -2352,6 +2473,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
             cursor_generation: state.cursor_generation,
             decor: HashMap::new(),
             blur: HashMap::new(),
+            resize_snapshots: HashMap::new(),
         },
         keyboards: Vec::new(),
         pointers: Vec::new(),
@@ -2435,6 +2557,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         let idle_timeout = if greeter_child.is_some()
             || state.needs_redraw
             || state.has_pending_tile_locations()
+            || state.has_active_window_transitions()
             || !state.protocols.pending_captures.is_empty()
             || !state.pending_file_captures.is_empty()
             || !state.protocols.pending_screencopies.is_empty()
