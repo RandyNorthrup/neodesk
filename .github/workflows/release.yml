@@ -203,7 +203,25 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          args=(release create "$TAG" -R "$REPO" --title "NeoDesk $TAG" --notes-file CHANGELOG.md)
+          python3 - "${TAG#v}" "$REPO" "$TAG" <<'PY'
+          import pathlib, sys
+          ver, repo, tag = sys.argv[1:4]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          marker = f"## [{ver}]"
+          start = text.find(marker)
+          if start != -1:
+              rest = text[start:]
+              nxt = rest.find("\n## [", 1)
+              body = (rest[:nxt] if nxt != -1 else rest).strip()
+          else:
+              body = f"NeoDesk {tag}"
+          footer = f"\n\n---\nFull changelog: https://github.com/{repo}/blob/{tag}/CHANGELOG.md\n"
+          max_len = 120000 - len(footer)
+          if len(body) > max_len:
+              body = body[:max_len].rstrip() + "\n\n*(Truncated to fit GitHub Releases limit; see full changelog link below.)*"
+          pathlib.Path("/tmp/release-notes.md").write_text(body + footer, encoding="utf-8")
+          PY
+          args=(release create "$TAG" -R "$REPO" --title "NeoDesk $TAG" --notes-file /tmp/release-notes.md)
           if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
             args+=(--verify-tag)
           fi
