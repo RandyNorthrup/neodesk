@@ -1771,6 +1771,7 @@ static const GUID MY_CLSID_D2D1DpiCompensation = { 0x6c26c5c7, 0x34e0, 0x46fc, {
 static const GUID MY_CLSID_D2D1OpacityMetadata = { 0x6c53006a, 0x4450, 0x4199, { 0xaa,0x5b,0xad,0x16,0x56,0xfe,0xce,0x5e } };
 static const GUID MY_CLSID_D2D1UnPremultiply = { 0xfb9ac489, 0xad8d, 0x41ed, { 0x99,0x99,0xbb,0x63,0x47,0xd1,0x10,0xf7 } };
 static const GUID MY_CLSID_D2D1Opacity = { 0x811d79a4, 0xde28, 0x4454, { 0x80,0x94,0xc6,0x46,0x85,0xf8,0xbd,0x4c } };
+static const GUID MY_CLSID_D2D1ColorManagement = { 0x1a28524c, 0xfdd6, 0x4aa4, { 0xae,0x8f,0x83,0x7e,0xb8,0x26,0x7b,0x37 } };
 static const GUID MY_CLSID_AirSpaceBlend = { 0xf82ea997, 0x8fa9, 0x490a, { 0x84,0x93,0x5b,0xc0,0xb3,0xa6,0x40,0xb7 } };
 static const GUID MY_CLSID_AirSpaceCrossFade = { 0x571c592b, 0x2acf, 0x4d81, { 0xb3,0xf2,0xc5,0xc4,0xc6,0x68,0xb5,0xad } };
 
@@ -1792,6 +1793,9 @@ typedef struct {
     float padding_rect[4];
     DWORD blend_mode;
     float weight;
+    IUnknown *src_color_ctx;
+    IUnknown *dst_color_ctx;
+    DWORD cm_props[4];
 } atlas_effect_impl;
 
 static HRESULT WINAPI atlas_QI(void *iface, REFIID riid, void **out)
@@ -1811,7 +1815,11 @@ static ULONG WINAPI atlas_Release(void *iface)
 {
     atlas_effect_impl *self = (atlas_effect_impl *)iface;
     ULONG r = (ULONG)InterlockedDecrement(&self->ref);
-    if (!r) HeapFree(GetProcessHeap(), 0, self);
+    if (!r) {
+        if (self->src_color_ctx) COM_CALL(self->src_color_ctx, 2, pUnkRelease)(self->src_color_ctx);
+        if (self->dst_color_ctx) COM_CALL(self->dst_color_ctx, 2, pUnkRelease)(self->dst_color_ctx);
+        HeapFree(GetProcessHeap(), 0, self);
+    }
     return r;
 }
 static HRESULT WINAPI atlas_Initialize(void *iface, void *ctx, void *graph) { (void)iface; (void)ctx; (void)graph; return S_OK; }
@@ -1864,6 +1872,50 @@ static HRESULT WINAPI airspace_get_prop4(const IUnknown *effect, BYTE *data, UIN
     if (actual) *actual = 4;
     if (!effect) return E_INVALIDARG;
     if (data && size >= 4) memcpy(data, &((const atlas_effect_impl *)effect)->blend_mode, 4);
+    return S_OK;
+}
+static HRESULT WINAPI cm_set_src_ctx(IUnknown *effect, const BYTE *data, UINT32 size)
+{
+    if (!effect || !data || size != sizeof(IUnknown *)) return E_INVALIDARG;
+    atlas_effect_impl *self = (atlas_effect_impl *)effect;
+    IUnknown *unk = NULL;
+    memcpy(&unk, data, sizeof(unk));
+    if (unk) COM_CALL(unk, 1, pUnkRelease)(unk);
+    if (self->src_color_ctx) COM_CALL(self->src_color_ctx, 2, pUnkRelease)(self->src_color_ctx);
+    self->src_color_ctx = unk;
+    return S_OK;
+}
+static HRESULT WINAPI cm_get_src_ctx(const IUnknown *effect, BYTE *data, UINT32 size, UINT32 *actual)
+{
+    if (actual) *actual = sizeof(IUnknown *);
+    if (!effect) return E_INVALIDARG;
+    const atlas_effect_impl *self = (const atlas_effect_impl *)effect;
+    if (data && size >= sizeof(IUnknown *)) {
+        if (self->src_color_ctx) COM_CALL(self->src_color_ctx, 1, pUnkRelease)(self->src_color_ctx);
+        memcpy(data, &self->src_color_ctx, sizeof(IUnknown *));
+    }
+    return S_OK;
+}
+static HRESULT WINAPI cm_set_dst_ctx(IUnknown *effect, const BYTE *data, UINT32 size)
+{
+    if (!effect || !data || size != sizeof(IUnknown *)) return E_INVALIDARG;
+    atlas_effect_impl *self = (atlas_effect_impl *)effect;
+    IUnknown *unk = NULL;
+    memcpy(&unk, data, sizeof(unk));
+    if (unk) COM_CALL(unk, 1, pUnkRelease)(unk);
+    if (self->dst_color_ctx) COM_CALL(self->dst_color_ctx, 2, pUnkRelease)(self->dst_color_ctx);
+    self->dst_color_ctx = unk;
+    return S_OK;
+}
+static HRESULT WINAPI cm_get_dst_ctx(const IUnknown *effect, BYTE *data, UINT32 size, UINT32 *actual)
+{
+    if (actual) *actual = sizeof(IUnknown *);
+    if (!effect) return E_INVALIDARG;
+    const atlas_effect_impl *self = (const atlas_effect_impl *)effect;
+    if (data && size >= sizeof(IUnknown *)) {
+        if (self->dst_color_ctx) COM_CALL(self->dst_color_ctx, 1, pUnkRelease)(self->dst_color_ctx);
+        memcpy(data, &self->dst_color_ctx, sizeof(IUnknown *));
+    }
     return S_OK;
 }
 static HRESULT WINAPI atlas_create_effect(IUnknown **out)
@@ -1989,6 +2041,42 @@ static void register_atlas_effect(void *factory)
     static const struct my_d2d1_binding opacity_bindings[] = {
         { L"Opacity", airspace_set_prop4, airspace_get_prop4 },
     };
+    static const WCHAR cm_xml_cc[] =
+        L"<?xml version='1.0'?><Effect>"
+        L"<Property name='DisplayName' type='string' value='Color Management'/>"
+        L"<Property name='Author' type='string' value='NeoDesk'/>"
+        L"<Property name='Category' type='string' value='Color'/>"
+        L"<Property name='Description' type='string' value='Color Management'/>"
+        L"<Inputs><Input name='Source'/></Inputs>"
+        L"<Property name='SourceColorContext' type='colorcontext'/>"
+        L"<Property name='SourceRenderingIntent' type='enum'/>"
+        L"<Property name='DestinationColorContext' type='colorcontext'/>"
+        L"<Property name='DestinationRenderingIntent' type='enum'/>"
+        L"<Property name='AlphaMode' type='enum'/>"
+        L"<Property name='Quality' type='enum'/>"
+        L"</Effect>";
+    static const WCHAR cm_xml_unk[] =
+        L"<?xml version='1.0'?><Effect>"
+        L"<Property name='DisplayName' type='string' value='Color Management'/>"
+        L"<Property name='Author' type='string' value='NeoDesk'/>"
+        L"<Property name='Category' type='string' value='Color'/>"
+        L"<Property name='Description' type='string' value='Color Management'/>"
+        L"<Inputs><Input name='Source'/></Inputs>"
+        L"<Property name='SourceColorContext' type='iunknown'/>"
+        L"<Property name='SourceRenderingIntent' type='enum'/>"
+        L"<Property name='DestinationColorContext' type='iunknown'/>"
+        L"<Property name='DestinationRenderingIntent' type='enum'/>"
+        L"<Property name='AlphaMode' type='enum'/>"
+        L"<Property name='Quality' type='enum'/>"
+        L"</Effect>";
+    static const struct my_d2d1_binding cm_bindings[] = {
+        { L"SourceColorContext",         cm_set_src_ctx,     cm_get_src_ctx },
+        { L"SourceRenderingIntent",      airspace_set_prop4, airspace_get_prop4 },
+        { L"DestinationColorContext",    cm_set_dst_ctx,     cm_get_dst_ctx },
+        { L"DestinationRenderingIntent", airspace_set_prop4, airspace_get_prop4 },
+        { L"AlphaMode",                  airspace_set_prop4, airspace_get_prop4 },
+        { L"Quality",                    airspace_set_prop4, airspace_get_prop4 },
+    };
     void *f1 = NULL;
     if (FAILED(COM_CALL(factory, 0, pUnkQI)(factory, &MY_IID_ID2D1Factory1, &f1)) || !f1) return;
     void **vt = *(void ***)f1;
@@ -2008,8 +2096,11 @@ static void register_atlas_effect(void *factory)
     reg_fn(f1, &MY_CLSID_D2D1OpacityMetadata, opacity_meta_xml, opacity_meta_bindings, 1, atlas_create_effect);
     reg_fn(f1, &MY_CLSID_D2D1UnPremultiply, unpremul_xml, NULL, 0, atlas_create_effect);
     reg_fn(f1, &MY_CLSID_D2D1Opacity, opacity_xml, opacity_bindings, 1, atlas_create_effect);
+    if (FAILED(reg_fn(f1, &MY_CLSID_D2D1ColorManagement, cm_xml_cc, cm_bindings, 6, atlas_create_effect))) {
+        reg_fn(f1, &MY_CLSID_D2D1ColorManagement, cm_xml_unk, cm_bindings, 6, atlas_create_effect);
+    }
     COM_CALL(f1, 2, pUnkRelease)(f1);
-    svg_log("ms365 ole32 shim: missing D2D1 built-in effects registered (Atlas/Tile/Border/DPI/Opacity)");
+    svg_log("ms365 ole32 shim: missing D2D1 built-in effects registered (Atlas/Tile/Border/DPI/Opacity/ColorManagement)");
 }
 
 static HRESULT WINAPI my_D2D1CreateFactory(int type, REFIID iid, const void *opts, void **out)
