@@ -1,20 +1,20 @@
 # Maintainer: Randy Northrup
 # NeoDesk OS unified Windows compatibility runtime (`wine-neodesk`):
 # - Wine 11.10 + Wine-Staging v11.10 + NTsync + pure WoW64 (i386 + x86_64)
-# - 582 clean patches & open-source DXVK/dxvk-dxgi/VKD3D-Proton/Intel libmfx64-gen/AMD amfrt64/NVIDIA
-#   bridges from Nico-LaFoucate/neutron-wine v11.10-256 (LGPL-2.1-or-later, strictly excluding
-#   non-clean-room patch 173-mspatcha-pa19-lindobe-0097)
-# - NeoDesk OS original patches (100% clean-room mspatcha PA19 PE32 + >32 MiB engine, winhttp
-#   gzip_fill_buffer heap fix, AGS taskschd/advapi32/wow64, mshtml file:// script & X-UA-Compatible,
-#   XWayland WebView2 focus/flush/cross-process child clipping, Mesa Rusticl Intel OpenCL
-#   presentation (all sub-buffer image & compiler fixes live natively in opencl-mesa-neodesk),
-#   and Wayland wp_viewport out_of_buffer + pure-WoW64 reader-thread, PS_ATTRIBUTE_GROUP_AFFINITY,
-#   and merged-HKCR KEY_WOW64_* inheritance fixes)
+# - Upstream Nico-LaFoucate/neutron-wine v11.10-269 patches & open-source DXVK / dxvk-dxgi /
+#   VKD3D-Proton (with D3D_FEATURE_LEVEL_1_0_CORE DirectML for Photoshop AI) / Intel libmfx64-gen /
+#   AMD amfrt64 / NVIDIA bridges (LGPL-2.1-or-later, strictly excluding non-clean-room patch 173)
+# - NeoDesk OS original patches (MSO_BORDEREFFECT_WINDOW_CLASS shadow suppression, opt-in perf
+#   caches/THP/AVX2, DirectComposition Wayland overlap/sync, PS_ATTRIBUTE_GROUP_AFFINITY,
+#   Logitech HID reference string, hnetcfg empty enum, i386 kernel32 no-SSE, standard PE DOS
+#   header, DXVK DirectComposition bridges) plus 5 upstream Wine/GE-Proton hotfixes (RFC 3161
+#   Authenticode timestamps, owned ntsync mutex abandonment, exiting-wineserver reconnect,
+#   WinINet Max-Age cookies, RtlWaitOnAddress timeout alert).
 pkgname=wine-neodesk
-_neutron_ver=11.10-256
+_neutron_ver=11.10-269
 _wineasio_ver=1.3.0
-pkgver=11.10.256
-pkgrel=14
+pkgver=11.10.269
+pkgrel=1
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -113,8 +113,8 @@ source=(
 	"https://github.com/wineasio/wineasio/releases/download/v${_wineasio_ver}/wineasio-${_wineasio_ver}.tar.gz"
 )
 sha256sums=(
-	'defd0e2dd694a52c3961ba6fef97d850cd49e5b8f89d66404493f8eee1348438'
-	'da2185ccda49dfed2088b8e0b2a5c9c7382d0e9afd725113493392a87382d0cc'
+	'd3acf74ad456d564579d39cb7aa6c97f17b69c3bc3355408e3a3df1121725763'
+	'9f061b19b23769e06bb9bfd4ab022c4cb3ce2383fa609b341694523851edcb06'
 	'e9ec7cee76c09ac8d70b1e54ad3f44ae2d472a3441cec3ca4f34ef00b2a0b377'
 	'f8bf74c871233f65e5befecc7b4f2629f2566f84e951e363af0ad51eae516a4c'
 )
@@ -176,27 +176,14 @@ for hdr in ("wine/neutronui.h", "wine/neutron_wicgpu.h"):
 open(p, "w").write(s)
 PY
 
-	# 6. Apply NeoDesk OS original patches (including 100% clean-room mspatcha PA19 engine).
+	# 6. Apply NeoDesk OS original patches + curated upstream Wine/GE-Proton hotfixes
+	#    (patches 09/10/13/14/16/17/20-27/35/36 are now upstreamed directly in Neutron 11.10-269).
 	local patch_dir="${startdir}/patches"
 	for p in \
 		06-mshtml-ua-compatible-chrome.patch \
 		07-winex11-child-show-redraw.patch \
 		08-server-clip-cross-process-children.patch \
-		09-taskschd-principal.patch \
-		10-advapi32-label-security-info.patch \
 		12-wow64-token-linked-token.patch \
-		13-mshtml-file-script-onload.patch \
-		14-winhttp-decompression-raw-headers.patch \
-		16-mspatcha-pe32.patch \
-		17-opencl-rusticl-intel.patch \
-		20-winewayland-viewport-out-of-buffer.patch \
-		21-winewayland-wow64-reader-thread.patch \
-		22-d2d1-push-layer-stencil-params.patch \
-		23-ntdll-declspec-align-clang.patch \
-		24-win32u-scaled-surface-layered-alpha.patch \
-		25-ntdll-wow64-laa-default-and-top-guard.patch \
-		26-msi-query-feature-state-registry-keypath.patch \
-		27-windows-web-json-collections-and-stringify.patch \
 		28-winewayland-suppress-detached-office-shadow.patch \
 		29-ntdll-fast-dircache.patch \
 		30-ntdll-virtual-thp-2mb.patch \
@@ -204,12 +191,15 @@ PY
 		32-ntdll-fast-regcache.patch \
 		33-dcomp-wayland-overlap-and-sync.patch \
 		34-wow64-ps-attribute-group-affinity.patch \
-		35-kernelbase-hkcr-inherit-wow64.patch \
-		36-dxdiagn-modern-dx12-and-driver-date.patch \
 		37-server-device-reference-string.patch \
 		38-hnetcfg-empty-enum-variant.patch \
 		39-kernel32-i386-no-sse-export-compat.patch \
-		40-winebuild-standard-pe-dos-header.patch; do
+		40-winebuild-standard-pe-dos-header.patch \
+		41-wintrust-record-rfc3161-timestamps.patch \
+		42-server-keep-owned-ntsync-mutex.patch \
+		43-ntdll-reconnect-on-exiting-server-reset.patch \
+		44-wininet-keep-max-age-cookies.patch \
+		45-ntdll-wait-on-address-timeout-alert.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

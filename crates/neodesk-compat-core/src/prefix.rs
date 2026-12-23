@@ -423,21 +423,100 @@ pub fn has_local_wine_gecko() -> bool {
     fs::read_dir("/usr/share/wine/gecko").is_ok_and(|mut it| it.next().is_some())
 }
 
+/// Detected host GPU topology from `/sys/class/drm` and Mesa GLVND ICDs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // flat 4-bit hardware capability summary
+pub struct HostGpuProfile {
+    /// True when an Intel GPU (`0x8086`) exposes a DRM node.
+    pub has_intel_drm: bool,
+    /// True when an AMD GPU (`0x1002`) exposes a DRM node.
+    pub has_amd_drm: bool,
+    /// True when an NVIDIA GPU (`0x10de`) has an active proprietary `nvidia` DRM node.
+    pub has_nvidia_proprietary_drm: bool,
+    /// True when `/usr/share/glvnd/egl_vendor.d/50_mesa.json` is installed on the host.
+    pub mesa_egl_icd_present: bool,
+}
+
+/// Detect the host's active DRM GPU topology and Mesa GLVND presence (read-only `/sys/class/drm`).
+#[must_use]
+pub fn detect_host_gpu_profile() -> HostGpuProfile {
+    let mut profile = HostGpuProfile {
+        mesa_egl_icd_present: Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json").is_file(),
+        ..HostGpuProfile::default()
+    };
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else {
+        return profile;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("card") || name_str.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let Ok(vendor) = fs::read_to_string(dev.join("vendor")) else {
+            continue;
+        };
+        let vendor = vendor.trim();
+        if vendor.eq_ignore_ascii_case("0x8086") {
+            profile.has_intel_drm = true;
+        } else if vendor.eq_ignore_ascii_case("0x1002") {
+            profile.has_amd_drm = true;
+        } else if vendor.eq_ignore_ascii_case("0x10de") {
+            let uevent = fs::read_to_string(dev.join("uevent")).unwrap_or_default();
+            if uevent.lines().any(|l| l.trim().eq_ignore_ascii_case("DRIVER=nvidia")) {
+                profile.has_nvidia_proprietary_drm = true;
+            }
+        }
+    }
+    profile
+}
+
 /// Build the launch environment variables for `manifest` inside `prefix_path`.
 #[must_use]
 pub fn build_launch_env(manifest: &AppManifest, prefix_path: &Path, has_ntsync: bool) -> BTreeMap<String, String> {
-    build_launch_env_with_system(manifest, prefix_path, has_ntsync, has_local_wine_mono(), has_local_wine_gecko())
+    build_launch_env_with_profile(
+        manifest,
+        prefix_path,
+        has_ntsync,
+        has_local_wine_mono(),
+        has_local_wine_gecko(),
+        &detect_host_gpu_profile(),
+    )
 }
 
-/// Build launch environment variables with explicit system Mono/Gecko availability flags.
+/// Build launch environment variables with explicit system Mono/Gecko availability flags
+/// (uses an empty [`HostGpuProfile`] for deterministic host-independent unit testing).
 #[must_use]
-#[allow(clippy::too_many_lines)] // cohesive Wine/DXVK/VKD3D/Audio/LAA launch environment builder
 pub fn build_launch_env_with_system(
     manifest: &AppManifest,
     prefix_path: &Path,
     has_ntsync: bool,
     local_mono: bool,
     local_gecko: bool,
+) -> BTreeMap<String, String> {
+    build_launch_env_with_profile(
+        manifest,
+        prefix_path,
+        has_ntsync,
+        local_mono,
+        local_gecko,
+        &HostGpuProfile::default(),
+    )
+}
+
+/// Build launch environment variables with explicit system Mono/Gecko flags and host GPU profile.
+#[must_use]
+#[allow(clippy::too_many_lines)] // cohesive Wine/DXVK/VKD3D/Audio/LAA/GPU launch environment builder
+pub fn build_launch_env_with_profile(
+    manifest: &AppManifest,
+    prefix_path: &Path,
+    has_ntsync: bool,
+    local_mono: bool,
+    local_gecko: bool,
+    gpu: &HostGpuProfile,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     env.insert("WINEPREFIX".to_owned(), prefix_path.join("pfx").to_string_lossy().into_owned());
@@ -560,6 +639,29 @@ pub fn build_launch_env_with_system(
     if manifest.enable_dxvk_nvapi {
         env.insert("PROTON_ENABLE_NVAPI".to_owned(), "1".to_owned());
         env.insert("DXVK_ENABLE_NVAPI".to_owned(), "1".to_owned());
+    }
+    // Upstream Neutron#76: when no NVIDIA GPU exposes a proprietary DRM node alongside an Intel/AMD
+    // display GPU, pin Mesa EGL/GLX explicitly so installed `nvidia-utils` never hijacks OpenGL
+    // initialization in After Effects, Premiere, Media Encoder, or CAD apps.
+    if !gpu.has_nvidia_proprietary_drm && (gpu.has_intel_drm || gpu.has_amd_drm) && gpu.mesa_egl_icd_present {
+        env.insert(
+            "__EGL_VENDOR_LIBRARY_FILENAMES".to_owned(),
+            "/usr/share/glvnd/egl_vendor.d/50_mesa.json".to_owned(),
+        );
+        env.insert("__GLX_VENDOR_LIBRARY_NAME".to_owned(), "mesa".to_owned());
+    }
+    // Upstream Neutron#78: on hybrid laptops with both an Intel/AMD iGPU and an active NVIDIA dGPU,
+    // steer DXVK/VKD3D device selection to the discrete NVIDIA GPU so creative/gaming apps never
+    // bind the iGPU or fail swapchain creation.
+    if gpu.has_nvidia_proprietary_drm && (gpu.has_intel_drm || gpu.has_amd_drm) {
+        env.insert("DXVK_FILTER_DEVICE_NAME".to_owned(), "NVIDIA".to_owned());
+        env.insert("VKD3D_FILTER_DEVICE_NAME".to_owned(), "NVIDIA".to_owned());
+    }
+    // Upstream GE-Proton#1075 / vkd3d-proton#3583: disable VK_EXT_descriptor_heap by default on
+    // proprietary NVIDIA drivers to prevent black DX12 scenes (HUD-only) and Xid 13 MMU faults
+    // (overridable via `manifest.extra_env` VKD3D_CONFIG).
+    if gpu.has_nvidia_proprietary_drm && manifest.enable_vkd3d {
+        env.insert("VKD3D_CONFIG".to_owned(), "no_descriptor_heap".to_owned());
     }
     if manifest.show_fps_overlay {
         env.insert("MANGOHUD".to_owned(), "1".to_owned());
@@ -1800,5 +1902,57 @@ mod tests {
         assert_eq!(shortcuts[0].name, "Super Tool");
         assert_eq!(shortcuts[0].executable, target_exe);
         assert_eq!(shortcuts[0].args, vec!["--fast"]);
+    }
+
+    #[test]
+    fn host_gpu_profile_applies_upstream_mesa_hybrid_and_nvidia_guards() {
+        let pfx = Path::new("/tmp/gpu-test-pfx");
+        let manifest = sample_manifest("photoshop", "Photoshop", "Photoshop.exe", WindowsEngine::Wine11);
+
+        // Intel-only / no-DRM-NVIDIA host with Mesa ICD pins Mesa EGL/GLX (Neutron#76).
+        let intel = HostGpuProfile {
+            has_intel_drm: true,
+            has_amd_drm: false,
+            has_nvidia_proprietary_drm: false,
+            mesa_egl_icd_present: true,
+        };
+        let env_intel = build_launch_env_with_profile(&manifest, pfx, true, true, true, &intel);
+        assert_eq!(
+            env_intel.get("__EGL_VENDOR_LIBRARY_FILENAMES").map(String::as_str),
+            Some("/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+        );
+        assert_eq!(env_intel.get("__GLX_VENDOR_LIBRARY_NAME").map(String::as_str), Some("mesa"));
+        assert!(!env_intel.contains_key("DXVK_FILTER_DEVICE_NAME"));
+        assert!(!env_intel.contains_key("VKD3D_CONFIG"));
+
+        // Hybrid Intel + active proprietary NVIDIA dGPU selects NVIDIA & guards descriptor_heap (Neutron#78, GE-Proton#1075).
+        let hybrid = HostGpuProfile {
+            has_intel_drm: true,
+            has_amd_drm: false,
+            has_nvidia_proprietary_drm: true,
+            mesa_egl_icd_present: true,
+        };
+        let env_hybrid = build_launch_env_with_profile(&manifest, pfx, true, true, true, &hybrid);
+        assert!(!env_hybrid.contains_key("__EGL_VENDOR_LIBRARY_FILENAMES"));
+        assert_eq!(env_hybrid.get("DXVK_FILTER_DEVICE_NAME").map(String::as_str), Some("NVIDIA"));
+        assert_eq!(env_hybrid.get("VKD3D_FILTER_DEVICE_NAME").map(String::as_str), Some("NVIDIA"));
+        assert_eq!(env_hybrid.get("VKD3D_CONFIG").map(String::as_str), Some("no_descriptor_heap"));
+
+        // Pure NVIDIA desktop guards descriptor_heap without forcing hybrid device filter.
+        let nvidia_only = HostGpuProfile {
+            has_intel_drm: false,
+            has_amd_drm: false,
+            has_nvidia_proprietary_drm: true,
+            mesa_egl_icd_present: true,
+        };
+        let env_nv = build_launch_env_with_profile(&manifest, pfx, true, true, true, &nvidia_only);
+        assert!(!env_nv.contains_key("DXVK_FILTER_DEVICE_NAME"));
+        assert_eq!(env_nv.get("VKD3D_CONFIG").map(String::as_str), Some("no_descriptor_heap"));
+
+        // Per-app extra_env always overrides defaults cleanly.
+        let mut custom = manifest;
+        custom.extra_env.insert("VKD3D_CONFIG".to_owned(), "descriptor_heap".to_owned());
+        let env_custom = build_launch_env_with_profile(&custom, pfx, true, true, true, &nvidia_only);
+        assert_eq!(env_custom.get("VKD3D_CONFIG").map(String::as_str), Some("descriptor_heap"));
     }
 }

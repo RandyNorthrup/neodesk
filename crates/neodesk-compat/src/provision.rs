@@ -231,6 +231,21 @@ pub(crate) fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_ge_proton_version(name: &str) -> Option<(u32, u32)> {
+    let rest = name.strip_prefix("GE-Proton")?;
+    let (maj, min) = rest.split_once('-')?;
+    let maj_num = maj.parse::<u32>().ok()?;
+    let min_digits: String = min.chars().take_while(char::is_ascii_digit).collect();
+    let min_num = min_digits.parse::<u32>().ok()?;
+    Some((maj_num, min_num))
+}
+
+fn is_known_broken_ge_proton(name: &str) -> bool {
+    // Upstream marked GE-Proton11-18 broken (shipped without lsteamclient, steam/umu helpers,
+    // Wayland overlay controller focus, and NVIDIA descriptor-heap guard); replaced by 11-19.
+    parse_ge_proton_version(name) == Some((11, 18))
+}
+
 pub(crate) fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
     let search_roots = [
         runners_dir(dirs).join("ge-proton"),
@@ -238,7 +253,7 @@ pub(crate) fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
         dirs.data_home.join("Steam/compatibilitytools.d"),
         PathBuf::from("/usr/share/steam/compatibilitytools.d"),
     ];
-    let mut found: Vec<PathBuf> = Vec::new();
+    let mut found: Vec<(Option<(u32, u32)>, PathBuf)> = Vec::new();
     for root in search_roots {
         let Ok(entries) = fs::read_dir(&root) else {
             continue;
@@ -246,13 +261,17 @@ pub(crate) fn find_ge_proton_dir(dirs: &XdgDirs) -> Option<PathBuf> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() && name.starts_with("GE-Proton") && path.join("proton").is_file() {
-                found.push(path);
+            if path.is_dir()
+                && name.starts_with("GE-Proton")
+                && !is_known_broken_ge_proton(&name)
+                && path.join("proton").is_file()
+            {
+                found.push((parse_ge_proton_version(&name), path));
             }
         }
     }
-    found.sort();
-    found.pop()
+    found.sort_by(|(va, pa), (vb, pb)| va.cmp(vb).then_with(|| pa.cmp(pb)));
+    found.pop().map(|(_, p)| p)
 }
 
 pub(crate) fn find_umu_binary(dirs: &XdgDirs) -> Option<String> {
@@ -483,14 +502,15 @@ pub(crate) fn stage_graphics_dlls_with_system_root(
     }
     if wants_vkd3d {
         let stamp = pfx.join(".vkd3d-staged");
-        let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == "bundled-neodesk");
+        let expected_stamp = bundled_dll_fingerprint(&bundled_vkd3d_64, &["d3d12.dll", "d3d12core.dll"]);
+        let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == expected_stamp);
         if bundled_vkd3d_64.is_dir() && !stamp_is_bundled {
             progress("Preparing DirectX 12 graphics acceleration…");
             let dlls = ["d3d12.dll", "d3d12core.dll"];
             let c64 = copy_dlls_into(&bundled_vkd3d_64, &sys32, &dlls);
             let c32 = copy_dlls_into(&bundled_vkd3d_32, &syswow64, &dlls);
             if c64 > 0 || c32 > 0 {
-                let _ = fs::write(&stamp, b"bundled-neodesk\n");
+                let _ = fs::write(&stamp, format!("{expected_stamp}\n"));
             }
         } else if !stamp.exists() {
             progress("Preparing DirectX 12 graphics acceleration…");
@@ -2275,5 +2295,66 @@ mod tests {
         mscorlib.set_len(5_600_000).expect("set len");
         assert_eq!(verb_artifacts_present(pfx, "dotnet48"), Some(true));
         assert!(verb_already_installed(pfx, "dotnet48"));
+    }
+
+    #[test]
+    fn ge_proton_discovery_sorts_numerically_and_skips_broken_11_18() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("config"),
+            data_home: tmp.path().join("data"),
+            state_home: tmp.path().join("state"),
+            cache_home: tmp.path().join("cache"),
+            runtime_dir: None,
+        };
+        let proton_root = runners_dir(&dirs).join("ge-proton");
+        for ver in ["GE-Proton11-9", "GE-Proton11-18", "GE-Proton11-17"] {
+            let d = proton_root.join(ver);
+            fs::create_dir_all(&d).expect("mkdir");
+            fs::write(d.join("proton"), b"#!/bin/sh\n").expect("proton");
+        }
+        // Broken 11-18 must be skipped, and 11-17 must sort above 11-9 numerically.
+        let picked = find_ge_proton_dir(&dirs).expect("picked proton");
+        assert_eq!(picked.file_name().and_then(|n| n.to_str()), Some("GE-Proton11-17"));
+
+        let d19 = proton_root.join("GE-Proton11-19");
+        fs::create_dir_all(&d19).expect("mkdir 19");
+        fs::write(d19.join("proton"), b"#!/bin/sh\n").expect("proton 19");
+        let picked2 = find_ge_proton_dir(&dirs).expect("picked 19");
+        assert_eq!(picked2.file_name().and_then(|n| n.to_str()), Some("GE-Proton11-19"));
+    }
+
+    #[test]
+    fn vkd3d_staging_invalidates_stamp_when_bundled_d3d12core_upgrades() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dirs = XdgDirs {
+            home: tmp.path().join("home"),
+            config_home: tmp.path().join("config"),
+            data_home: tmp.path().join("data"),
+            state_home: tmp.path().join("state"),
+            cache_home: tmp.path().join("cache"),
+            runtime_dir: None,
+        };
+        let wine_lib = tmp.path().join("wine");
+        let vkd64 = wine_lib.join("vkd3d-proton/x86_64-windows");
+        let pfx = tmp.path().join("app");
+        fs::create_dir_all(&vkd64).expect("vkd64");
+        fs::create_dir_all(pfx.join("pfx/drive_c/windows/system32")).expect("sys32");
+        fs::write(vkd64.join("d3d12.dll"), b"d3d12-v1").expect("d3d12");
+        fs::write(vkd64.join("d3d12core.dll"), b"d3d12core-v1").expect("d3d12core");
+
+        let verbs = vec!["vkd3d".to_owned()];
+        stage_graphics_dlls_with_system_root(&dirs, &pfx, &verbs, &wine_lib, &mut |_| {});
+        assert_eq!(fs::read(pfx.join("pfx/drive_c/windows/system32/d3d12core.dll")).expect("v1"), b"d3d12core-v1");
+
+        // Upgrading bundled d3d12core.dll (e.g. DirectML FL_1_0_CORE fix in wine-neodesk 11.10.269)
+        // must automatically re-stage into existing user prefixes.
+        fs::write(vkd64.join("d3d12core.dll"), b"d3d12core-v2-directml-fl10core").expect("v2");
+        stage_graphics_dlls_with_system_root(&dirs, &pfx, &verbs, &wine_lib, &mut |_| {});
+        assert_eq!(
+            fs::read(pfx.join("pfx/drive_c/windows/system32/d3d12core.dll")).expect("v2"),
+            b"d3d12core-v2-directml-fl10core"
+        );
     }
 }
