@@ -942,30 +942,7 @@ fn finalize_pkg_registration(
     manifest.working_dir = primary_exe.parent().map(Path::to_path_buf);
     manifest.source = Some(source.as_str().to_owned());
 
-    // Wire zero-config modern .NET 6–10 Desktop & WebView2 runtimes detected on the installed
-    // primary executable or its installation directory (e.g. HandBrake .NET 10, Adobe Acrobat
-    // 64-bit plugin/COM WebView2) so winget/choco apps never prompt users to install runtimes.
-    let mut needs_webview2 = false;
-    if let Some(info) = pe_info.as_ref() {
-        if let Some(major) = info.dotnet_desktop_major {
-            let verb = format!("dotnetdesktop{major}");
-            if !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case(&verb)) {
-                manifest.runtime_verbs.push(verb);
-            }
-        }
-        if info.imported_dlls.iter().any(|d| d == "webview2loader.dll") {
-            needs_webview2 = true;
-        }
-    }
-    if !needs_webview2
-        && let Some(app_dir) = primary_exe.parent()
-        && dir_references_webview2(app_dir, 2)
-    {
-        needs_webview2 = true;
-    }
-    if needs_webview2 && !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("webview2")) {
-        manifest.runtime_verbs.push("webview2".to_owned());
-    }
+    detect_and_append_runtime_verbs(&mut manifest, pe_info.as_ref(), primary_exe);
 
     if let Some(icon) = pe_info.as_ref().and_then(|p| p.best_icon.as_ref())
         && let Ok(icon_path) = write_extracted_icon(dirs, &manifest.app_id, icon)
@@ -1041,6 +1018,72 @@ fn dir_references_webview2(dir: &Path, depth: usize) -> bool {
         }
     }
     false
+}
+
+/// Auto-detect required Windows runtime verbs (`.NET 6-10`, `WebView2`, `JRE`, `VB6`, `MFC42`)
+/// from PE import tables and the app's install tree so users never hit missing-runtime dialogs.
+fn detect_and_append_runtime_verbs(manifest: &mut AppManifest, pe_info: Option<&pe::PeInfo>, primary_exe: &Path) {
+    let mut push_unique = |verb: &str| {
+        if !manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case(verb)) {
+            manifest.runtime_verbs.push(verb.to_owned());
+        }
+    };
+    let mut needs_webview2 = false;
+    if let Some(info) = pe_info {
+        if let Some(major) = info.dotnet_desktop_major {
+            push_unique(&format!("dotnetdesktop{major}"));
+        }
+        if info.imported_dlls.iter().any(|d| d == "webview2loader.dll") {
+            needs_webview2 = true;
+        }
+        if info.imported_dlls.iter().any(|d| d == "msvbvm60.dll") {
+            push_unique("vb6run");
+        }
+        if info.imported_dlls.iter().any(|d| d == "mfc42.dll" || d == "mfc42u.dll") {
+            push_unique("mfc42");
+        }
+    }
+    if let Some(app_dir) = primary_exe.parent() {
+        if !needs_webview2 && dir_references_webview2(app_dir, 2) {
+            needs_webview2 = true;
+        }
+        if dir_needs_windows_jre(app_dir) {
+            push_unique("jre");
+        }
+    }
+    if needs_webview2 {
+        push_unique("webview2");
+    }
+}
+
+/// Detect Java/Launch4j desktop apps that ship `.jar` archives without a bundled `jvm.dll` so
+/// NeoDesk auto-provisions the shared Windows JRE (`jre`) instead of showing Launch4j's missing
+/// JRE popup.
+fn dir_needs_windows_jre(dir: &Path) -> bool {
+    fn scan(d: &Path, depth: usize, has_jar: &mut bool, has_bundled_jvm: &mut bool) {
+        let Ok(entries) = fs::read_dir(d) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jar")) {
+                    *has_jar = true;
+                } else {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    if name == "jvm.dll" || name == "java.exe" {
+                        *has_bundled_jvm = true;
+                    }
+                }
+            } else if depth > 0 && path.is_dir() {
+                scan(&path, depth - 1, has_jar, has_bundled_jvm);
+            }
+        }
+    }
+    let mut has_jar = false;
+    let mut has_bundled_jvm = false;
+    scan(dir, 2, &mut has_jar, &mut has_bundled_jvm);
+    has_jar && !has_bundled_jvm
 }
 
 fn find_relative_file_ci(root: &Path, rel: &str) -> Option<PathBuf> {

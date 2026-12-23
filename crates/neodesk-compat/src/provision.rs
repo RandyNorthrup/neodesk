@@ -680,6 +680,135 @@ fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progr
     let _ = fs::write(&stamp, b"ok\n");
 }
 
+const TEMURIN_JRE21_API: &str =
+    "https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse";
+
+const JAVASOFT_REGISTRY_PATCH: &str = "Windows Registry Editor Version 5.00\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\JavaSoft\\Java Runtime Environment]\r\n\
+\"CurrentVersion\"=\"1.8\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\JavaSoft\\Java Runtime Environment\\1.8]\r\n\
+\"JavaHome\"=\"C:\\\\Program Files\\\\Java\\\\jre\"\r\n\
+\"RuntimeLib\"=\"C:\\\\Program Files\\\\Java\\\\jre\\\\bin\\\\server\\\\jvm.dll\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\JavaSoft\\JRE]\r\n\
+\"CurrentVersion\"=\"21\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\JavaSoft\\JRE\\21]\r\n\
+\"JavaHome\"=\"C:\\\\Program Files\\\\Java\\\\jre\"\r\n\
+\"RuntimeLib\"=\"C:\\\\Program Files\\\\Java\\\\jre\\\\bin\\\\server\\\\jvm.dll\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\JavaSoft\\Java Runtime Environment]\r\n\
+\"CurrentVersion\"=\"1.8\"\r\n\r\n\
+[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\JavaSoft\\Java Runtime Environment\\1.8]\r\n\
+\"JavaHome\"=\"C:\\\\Program Files\\\\Java\\\\jre\"\r\n\
+\"RuntimeLib\"=\"C:\\\\Program Files\\\\Java\\\\jre\\\\bin\\\\server\\\\jvm.dll\"\r\n";
+
+fn fetch_temurin_jre21_url() -> Result<String, String> {
+    let out = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", "NeoDesk/0.1", TEMURIN_JRE21_API])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|err| format!("query Eclipse Adoptium JRE 21 metadata: {err}"))?;
+    if !out.status.success() {
+        return Err("could not reach Eclipse Adoptium release API".to_owned());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&out.stdout).map_err(|err| format!("invalid Adoptium metadata: {err}"))?;
+    parsed
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|item| item.get("binary"))
+        .and_then(|bin| bin.get("package"))
+        .and_then(|pkg| pkg.get("link"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "Adoptium metadata contained no Windows x64 JRE link".to_owned())
+}
+
+fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    let root = runners_dir(dirs).join("jre/x64");
+    if root.join("bin/java.exe").is_file() {
+        return Ok(root);
+    }
+    fs::create_dir_all(&root).map_err(|err| format!("create Windows JRE dir: {err}"))?;
+    let url = fetch_temurin_jre21_url()?;
+    let tmp_dir = runners_dir(dirs).join("jre/.unpack");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    let zip_path = runners_dir(dirs).join("jre/temurin-jre21-win-x64.zip");
+    curl_download(&url, &zip_path)?;
+    let extract_res = extract_zip(&zip_path, &tmp_dir);
+    let _ = fs::remove_file(&zip_path);
+    extract_res?;
+    let extracted_root = fs::read_dir(&tmp_dir)
+        .ok()
+        .and_then(|mut it| it.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.join("bin/java.exe").is_file())))
+        .unwrap_or_else(|| tmp_dir.clone());
+    if extracted_root != root {
+        let _ = fs::remove_dir_all(&root);
+        if fs::rename(&extracted_root, &root).is_err() {
+            let _ = copy_dir_recursive(&extracted_root, &root);
+        }
+    }
+    let _ = fs::remove_dir_all(&tmp_dir);
+    if root.join("bin/java.exe").is_file() {
+        Ok(root)
+    } else {
+        Err("extracted Windows JRE did not contain bin/java.exe".to_owned())
+    }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn install_windows_jre_if_needed<S: std::hash::BuildHasher>(
+    dirs: &XdgDirs,
+    pfx: &Path,
+    env: &HashMap<String, String, S>,
+    progress: &mut dyn FnMut(&str),
+) {
+    let link_path = wine_prefix_dir(pfx).join("drive_c/Program Files/Java/jre");
+    let stamp = pfx.join(".jre21-installed");
+    if stamp.exists() && link_path.exists() {
+        return;
+    }
+    progress("Preparing Java Runtime Environment…");
+    let Ok(shared_root) = ensure_windows_jre_root(dirs) else {
+        return;
+    };
+    if let Some(parent) = link_path.parent()
+        && fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    if link_path.symlink_metadata().is_err() && std::os::unix::fs::symlink(&shared_root, &link_path).is_err() {
+        return;
+    }
+    let reg_path = pfx.join("javasoft-jre.reg");
+    if fs::write(&reg_path, JAVASOFT_REGISTRY_PATCH).is_ok() {
+        let headless = crate::headless_wine_env(env);
+        let _ = Command::new("wine")
+            .args(["regedit", "/S"])
+            .arg(&reg_path)
+            .env_clear()
+            .envs(&headless)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        crate::run_wineserver_wait(&headless);
+    }
+    let _ = fs::write(&stamp, b"ok\n");
+}
+
 const WEBVIEW2_X64_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
 
 const SHIM_DLLS: [&str; 8] = [
@@ -1051,27 +1180,27 @@ const VCRUN2022_REGISTRY_PATCH: &str = "Windows Registry Editor Version 5.00\r\n
 [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]\r\n\
 \"Installed\"=dword:00000001\r\n\
 \"Major\"=dword:0000000e\r\n\
-\"Minor\"=dword:0000002a\r\n\
-\"Bld\"=dword:000086ca\r\n\
-\"Version\"=\"v14.42.34433.00\"\r\n\r\n\
+\"Minor\"=dword:0000002c\r\n\
+\"Bld\"=dword:0000898b\r\n\
+\"Version\"=\"v14.44.35211.00\"\r\n\r\n\
 [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86]\r\n\
 \"Installed\"=dword:00000001\r\n\
 \"Major\"=dword:0000000e\r\n\
-\"Minor\"=dword:0000002a\r\n\
-\"Bld\"=dword:000086ca\r\n\
-\"Version\"=\"v14.42.34433.00\"\r\n\r\n\
+\"Minor\"=dword:0000002c\r\n\
+\"Bld\"=dword:0000898b\r\n\
+\"Version\"=\"v14.44.35211.00\"\r\n\r\n\
 [HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]\r\n\
 \"Installed\"=dword:00000001\r\n\
 \"Major\"=dword:0000000e\r\n\
-\"Minor\"=dword:0000002a\r\n\
-\"Bld\"=dword:000086ca\r\n\
-\"Version\"=\"v14.42.34433.00\"\r\n\r\n\
+\"Minor\"=dword:0000002c\r\n\
+\"Bld\"=dword:0000898b\r\n\
+\"Version\"=\"v14.44.35211.00\"\r\n\r\n\
 [HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86]\r\n\
 \"Installed\"=dword:00000001\r\n\
 \"Major\"=dword:0000000e\r\n\
-\"Minor\"=dword:0000002a\r\n\
-\"Bld\"=dword:000086ca\r\n\
-\"Version\"=\"v14.42.34433.00\"\r\n";
+\"Minor\"=dword:0000002c\r\n\
+\"Bld\"=dword:0000898b\r\n\
+\"Version\"=\"v14.44.35211.00\"\r\n";
 
 /// Standard Windows `.NET Framework 2.0/3.0/3.5/4.8` registry markers in both 64-bit and
 /// `WOW6432Node` views so `InstallAware` / MSI prerequisites (e.g. Q-SYS Designer 9.10) recognize
@@ -1423,6 +1552,8 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
     for verb in verbs {
         if let Some(major) = parse_dotnet_desktop_major(verb) {
             install_dotnet_desktop_if_needed(dirs, pfx, major, progress);
+        } else if verb.eq_ignore_ascii_case("jre") || verb.eq_ignore_ascii_case("java") {
+            install_windows_jre_if_needed(dirs, pfx, env, progress);
         } else if verb.eq_ignore_ascii_case("vcrun2022") {
             install_vcrun2022_if_needed(dirs, pfx, env, progress);
         } else if verb.eq_ignore_ascii_case("webview2") {
@@ -1445,6 +1576,8 @@ pub fn apply_runtime_components<S: std::hash::BuildHasher>(
                 || v.eq_ignore_ascii_case("vcrun2022")
                 || v.eq_ignore_ascii_case("webview2")
                 || v.eq_ignore_ascii_case("wineasio")
+                || v.eq_ignore_ascii_case("jre")
+                || v.eq_ignore_ascii_case("java")
                 || parse_dotnet_desktop_major(v).is_some()
                 || (local_mono_covers_dotnet48 && v.eq_ignore_ascii_case("dotnet48"))
                 || (has_system_fonts && v.eq_ignore_ascii_case("corefonts")))
@@ -2068,7 +2201,10 @@ mod tests {
         assert!(!is_wine_builtin_dll(&dst.join("msvcp140.dll")));
         assert!(!dst.join("readme.txt").exists());
         assert!(VCRUN2022_REGISTRY_PATCH.contains("VC\\Runtimes\\x64"));
+        assert!(VCRUN2022_REGISTRY_PATCH.contains("\"Version\"=\"v14.44.35211.00\""));
         assert!(VCRUN2022_REGISTRY_PATCH.contains("WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86"));
+        assert!(JAVASOFT_REGISTRY_PATCH.contains("JavaSoft\\Java Runtime Environment\\1.8"));
+        assert!(JAVASOFT_REGISTRY_PATCH.contains("JavaSoft\\JRE\\21"));
     }
 
     #[test]

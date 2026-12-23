@@ -799,9 +799,9 @@ pub fn render_registry_patch_with_options(
                 "[{vc_root}\\{arch}]\r\n\
                  \"Installed\"=dword:00000001\r\n\
                  \"Major\"=dword:0000000e\r\n\
-                 \"Minor\"=dword:0000002a\r\n\
-                 \"Bld\"=dword:000086ca\r\n\
-                 \"Version\"=\"v14.42.34433.00\"\r\n\r\n"
+                 \"Minor\"=dword:0000002c\r\n\
+                 \"Bld\"=dword:0000898b\r\n\
+                 \"Version\"=\"v14.44.35211.00\"\r\n\r\n"
             );
         }
     }

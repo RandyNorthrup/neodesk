@@ -1224,6 +1224,85 @@ fn effective_working_dir(manifest: &AppManifest, pfx: &Path) -> Option<PathBuf> 
         .filter(|parent| parent.is_dir())
 }
 
+/// Collect nested subdirectories (up to depth 2, capped at 16) under an executable's directory
+/// that contain `.dll` files and format them as Windows paths suitable for `WINEPATH`.
+///
+/// Many portable Windows applications (Qt6/Qt5, SDL2, OpenSSL, MinGW, Scoop/winget zips) place
+/// their primary `.exe` in the app root or a `bin/` folder while storing shared libraries in
+/// sibling `bin/`, `lib/`, `dll/`, or `runtimes/` subdirectories; automatically surfacing those
+/// directories on `WINEPATH` eliminates `err:module:import_dll` failures with zero user setup.
+fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
+    let drive_c = pfx.join("pfx/drive_c");
+    let exe_path = neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, executable)
+        .unwrap_or_else(|| PathBuf::from(executable));
+    let Some(parent) = exe_path.parent().filter(|p| p.is_dir()) else {
+        return Vec::new();
+    };
+    let mut dirs_found: Vec<PathBuf> = Vec::new();
+    let mut queue: std::collections::VecDeque<(PathBuf, usize)> = std::collections::VecDeque::new();
+    queue.push_back((parent.to_path_buf(), 0));
+    while let Some((dir, depth)) = queue.pop_front() {
+        if dirs_found.len() >= 16 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut has_dll = false;
+        let mut subdirs = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if depth < 2 {
+                    subdirs.push(p);
+                }
+            } else if !has_dll && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
+                has_dll = true;
+            }
+        }
+        if has_dll && dir != parent {
+            dirs_found.push(dir);
+        }
+        subdirs.sort();
+        for sub in subdirs {
+            queue.push_back((sub, depth + 1));
+        }
+    }
+    dirs_found
+        .into_iter()
+        .map(|d| {
+            if let Ok(rel) = d.strip_prefix(&drive_c) {
+                format!("C:\\{}", rel.to_string_lossy().replace('/', "\\"))
+            } else {
+                unix_to_wine_path(&d.to_string_lossy())
+            }
+        })
+        .collect()
+}
+
+/// Inject shared runtime environment variables (`DOTNET_ROOT`, `JAVA_HOME`, and `WINEPATH` with
+/// JRE `bin/` + nested app DLL directories) into a Windows launch environment.
+fn inject_runtime_env_paths(pfx: &Path, executable: &str, env: &mut HashMap<String, String>) {
+    let drive_c = pfx.join("pfx/drive_c");
+    if drive_c.join("Program Files/dotnet").exists() {
+        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
+    }
+    let mut extra_paths = Vec::new();
+    if drive_c.join("Program Files/Java/jre/bin/java.exe").is_file() {
+        env.insert("JAVA_HOME".to_owned(), "C:\\Program Files\\Java\\jre".to_owned());
+        extra_paths.push("C:\\Program Files\\Java\\jre\\bin".to_owned());
+    }
+    extra_paths.extend(collect_app_dll_winepath(pfx, executable));
+    if !extra_paths.is_empty() {
+        let mut combined = extra_paths.join(";");
+        if let Some(existing) = env.get("WINEPATH").filter(|s| !s.is_empty()) {
+            combined.push(';');
+            combined.push_str(existing);
+        }
+        env.insert("WINEPATH".to_owned(), combined);
+    }
+}
+
 /// Assemble the effective runtime component verbs for a Windows launch, self-healing pre-existing
 /// `.NET 6–10` prefixes (gated by a one-time stamp) and staging NeoDesk's bundled `DirectComposition`
 /// DXVK DLLs for all DXVK-enabled apps when `/usr/lib/wine/dxvk` is present on disk (`H163`/`H166`).
@@ -1306,9 +1385,7 @@ pub fn spawn_windows_child_with_progress(
     office_c2r::sync_office_vreg_if_needed(&pfx, &env, progress);
     let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
-    if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
-        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
-    }
+    inject_runtime_env_paths(&pfx, &normalized_manifest.executable, &mut env);
 
     let exe_path = Path::new(&manifest.executable);
     let is_msi = exe_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
@@ -1411,9 +1488,7 @@ pub fn run_installer_and_register_with_progress(
     sync_registry_if_needed(&pfx, &env, runner.is_umu, progress);
     let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, progress);
-    if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
-        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
-    }
+    inject_runtime_env_paths(&pfx, &inspection.source_path.to_string_lossy(), &mut env);
 
     let handled_clickonce = clickonce::install_clickonce_if_applicable(&inspection.source_path, &pfx, progress)?;
     let handled_apple = if handled_clickonce.is_some() {
@@ -1633,9 +1708,7 @@ pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: 
     office_c2r::sync_office_vreg_if_needed(&pfx, &env, &mut |_| {});
     let _ = provision::stage_universal_vcredist(dirs, &pfx, true);
     provision::apply_runtime_components(dirs, &pfx, &verbs, &env, &mut |_| {});
-    if pfx.join("pfx/drive_c/Program Files/dotnet").exists() {
-        env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
-    }
+    inject_runtime_env_paths(&pfx, &manifest.executable, &mut env);
     if manifest.is_game {
         set_compositor_game_mode(true);
     }
@@ -2828,5 +2901,30 @@ WINE REGISTRY Version 2
             ..AppManifest::default()
         };
         assert_eq!(effective_working_dir(&win_manifest, &pfx).as_deref(), Some(bin64.as_path()));
+    }
+
+    #[test]
+    fn inject_runtime_env_paths_discovers_nested_dll_dirs_and_jre() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("app");
+        let app_root = pfx.join("pfx/drive_c/NeoDeskApp");
+        let bin_dir = app_root.join("bin");
+        let lib_dir = app_root.join("lib/qt6");
+        let jre_bin = pfx.join("pfx/drive_c/Program Files/Java/jre/bin");
+        fs::create_dir_all(&bin_dir).expect("bin");
+        fs::create_dir_all(&lib_dir).expect("lib");
+        fs::create_dir_all(&jre_bin).expect("jre");
+        fs::write(app_root.join("app.exe"), b"MZ").expect("exe");
+        fs::write(bin_dir.join("Qt6Core.dll"), b"MZ").expect("qt6");
+        fs::write(lib_dir.join("SDL2.dll"), b"MZ").expect("sdl2");
+        fs::write(jre_bin.join("java.exe"), b"MZ").expect("java");
+
+        let mut env = HashMap::new();
+        inject_runtime_env_paths(&pfx, "C:\\NeoDeskApp\\app.exe", &mut env);
+        assert_eq!(env.get("JAVA_HOME").map(String::as_str), Some("C:\\Program Files\\Java\\jre"));
+        let wp = env.get("WINEPATH").expect("WINEPATH set");
+        assert!(wp.contains("C:\\Program Files\\Java\\jre\\bin"), "wp={wp}");
+        assert!(wp.contains("C:\\NeoDeskApp\\bin"), "wp={wp}");
+        assert!(wp.contains("C:\\NeoDeskApp\\lib\\qt6"), "wp={wp}");
     }
 }
