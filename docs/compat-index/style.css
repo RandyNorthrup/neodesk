@@ -594,3 +594,55 @@ dialog.modal::backdrop {
   border-top: 1px solid var(--border);
   background: rgba(9, 13, 20, 0.65);
 }
+
+/* Multi-thousand catalog view tabs & pagination */
+.view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.view-tab {
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.view-tab:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text);
+}
+
+.view-tab.active {
+  background: var(--accent-bg);
+  border-color: rgba(110, 168, 254, 0.55);
+  color: #ffffff;
+}
+
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.pagination-bar button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.page-info {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}

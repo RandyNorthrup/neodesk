@@ -1,0 +1,90 @@
+{
+  "updated": "2026-12-23T07:43:05Z",
+  "per_device": {
+    "uhd617": {
+      "total": 17,
+      "pass": 12,
+      "gui_pass": 12,
+      "cli_pass": 0,
+      "fail": 3,
+      "skip": 2,
+      "error": 0
+    },
+    "irisxe": {
+      "total": 66,
+      "pass": 46,
+      "gui_pass": 45,
+      "cli_pass": 1,
+      "fail": 13,
+      "skip": 7,
+      "error": 0
+    },
+    "gtx1650": {
+      "total": 81,
+      "pass": 55,
+      "gui_pass": 54,
+      "cli_pass": 1,
+      "fail": 17,
+      "skip": 9,
+      "error": 0
+    }
+  },
+  "unique_verified_apps": 557,
+  "unique_verified_gui": 220,
+  "unique_verified_cli": 337,
+  "multi_gpu_verified": 44,
+  "all_three_gpu_verified": 12,
+  "total_hardware_verifications": 613,
+  "toolkits": {
+    "Qt6": {
+      "pass": 13,
+      "fail": 4
+    },
+    "3D/GPU": {
+      "pass": 16,
+      "fail": 9
+    },
+    "Win32": {
+      "pass": 71,
+      "fail": 19
+    },
+    "Java": {
+      "pass": 14,
+      "fail": 2
+    },
+    "SDL": {
+      "pass": 5,
+      "fail": 1
+    },
+    "Flutter": {
+      "pass": 4,
+      "fail": 0
+    },
+    "WebView2/Tauri": {
+      "pass": 4,
+      "fail": 2
+    },
+    "Qt5": {
+      "pass": 4,
+      "fail": 0
+    },
+    "Electron/Chromium": {
+      "pass": 8,
+      "fail": 6
+    },
+    ".NET": {
+      "pass": 0,
+      "fail": 4
+    }
+  },
+  "top_failures": {
+    "no_window_mapped": 22,
+    "ui_defect:flat_canvas": 6,
+    "missing_dll": 3,
+    "crash_before_window": 2
+  },
+  "top_missing_dlls": {
+    "msvbvm60.dll": 2,
+    "webauthn.dll": 1
+  }
+}

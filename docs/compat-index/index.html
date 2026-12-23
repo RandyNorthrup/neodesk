@@ -56,9 +56,10 @@
           <option value="Console & Handheld">Console &amp; Handheld Systems</option>
         </select>
         <select id="device-filter" aria-label="Filter by certified hardware device">
-          <option value="all">All Hardware (3 Devices)</option>
+          <option value="all">All Hardware (4 GPUs)</option>
           <option value="uhd617">Intel UHD 617 (MacBook Air T2)</option>
           <option value="irisxe">Intel Iris Xe (ThinkPad L14 Gen 2)</option>
+          <option value="gtx1650">NVIDIA GTX 1650 4 GB (Acer TC-865)</option>
           <option value="l40s">NVIDIA L40S 48 GB (EPYC Workstation)</option>
         </select>
         <select id="status-filter" aria-label="Filter by status">
@@ -75,10 +76,16 @@
           <option value="status">Status Tier</option>
         </select>
       </div>
+      <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Catalog view">
+        <button type="button" class="view-tab active" data-view="all">All Verified Apps</button>
+        <button type="button" class="view-tab" data-view="featured">Flagship Stress Showcase</button>
+        <button type="button" class="view-tab" data-view="gui">Modern GUI Apps</button>
+        <button type="button" class="view-tab" data-view="cli">CLI &amp; Dev Tools</button>
+      </div>
       <div class="chip-row" id="category-chips" role="tablist" aria-label="Categories"></div>
       <div class="results-meta">
         <span id="results-count">Loading compatibility index…</span>
-        <span class="meta-hint">Click any entry for verified screenshots, hardware notes, or to report a problem.</span>
+        <span class="meta-hint">Click any entry for verified screenshots, per-GPU proof, or to report a problem.</span>
       </div>
     </section>
 
@@ -91,12 +98,17 @@
               <th>Category</th>
               <th>Platform &amp; Runtime</th>
               <th>Status</th>
-              <th>Hardware Fleet Matrix</th>
+              <th>Hardware Fleet Matrix (4 GPUs)</th>
               <th class="col-actions">Actions</th>
             </tr>
           </thead>
           <tbody id="compat-tbody"></tbody>
         </table>
+      </div>
+      <div id="pagination-bar" class="pagination-bar" hidden>
+        <button id="page-prev" class="btn btn-ghost btn-sm" type="button">&larr; Previous</button>
+        <span id="page-info" class="page-info"></span>
+        <button id="page-next" class="btn btn-ghost btn-sm" type="button">Next &rarr;</button>
       </div>
       <div id="empty-state" class="empty-state" hidden>
         <h3>No matching entries found</h3>

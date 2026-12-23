@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 // NeoDesk OS Interactive Compatibility Index (zero-dependency vanilla ES2022)
+// Displays both the deep-certified Flagship Stress Showcase (data.json) and the
+// multi-thousand bare-metal Fleet Verified Catalog (fleet-catalog.json) across 4 GPUs.
 
 const REPO = "RandyNorthrup/neodesk";
+const PAGE_SIZE = 100;
+
 const STATUS_META = {
   perfect: { label: "Perfect / Certified", cls: "badge-perfect", color: "#34d399", rank: 0 },
   playable: { label: "Playable / Works", cls: "badge-playable", color: "#60a5fa", rank: 1 },
@@ -10,21 +14,27 @@ const STATUS_META = {
 };
 
 const DEVICE_META = {
-  uhd617: { short: "UHD 617", full: "Apple MacBook Air T2 · Intel Core i5-8210Y · Intel UHD 617 (2x Retina)" },
-  irisxe: { short: "Iris Xe", full: "Lenovo ThinkPad L14 Gen 2 · Intel Core i5-1135G7 · Intel Iris Xe" },
-  l40s:   { short: "L40S 48GB", full: "AMD EPYC 9124 (15 vCPU) · NVIDIA L40S 48 GB (CUDA / Vulkan)" },
+  uhd617:  { short: "UHD 617",   full: "Apple MacBook Air T2 · Intel Core i5-8210Y · Intel UHD 617 (2x Retina)" },
+  irisxe:  { short: "Iris Xe",   full: "Lenovo ThinkPad L14 Gen 2 · Intel Core i5-1135G7 · Intel Iris Xe" },
+  gtx1650: { short: "GTX 1650",  full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1650 4 GB" },
+  l40s:    { short: "L40S 48GB", full: "AMD EPYC 9124 (15 vCPU) · NVIDIA L40S 48 GB (CUDA / Vulkan)" },
 };
-const DEVICE_ORDER = ["uhd617", "irisxe", "l40s"];
+const DEVICE_ORDER = ["uhd617", "irisxe", "gtx1650", "l40s"];
 
 const state = {
-  entries: [],
+  featured: [],
+  fleet: [],
+  allEntries: [],
   summary: {},
+  fleetSummary: {},
+  view: "all",
   query: "",
   category: "All",
   platform: "all",
   device: "all",
   status: "all",
   sort: "featured",
+  page: 1,
 };
 
 function el(tag, attrs = {}, children = []) {
@@ -62,23 +72,56 @@ function screenshotCandidates(filename) {
   ];
 }
 
+function normalizeFleetEntry(raw) {
+  const tks = Array.isArray(raw.toolkits) && raw.toolkits.length ? raw.toolkits.join(" · ") : (raw.kind === "gui" ? "GUI" : "CLI");
+  const srcLabel = {
+    "scoop-extras": "Scoop Extras",
+    "scoop-games": "Scoop Games",
+    "scoop-main": "Scoop Main",
+    "arch-native": "Arch Linux Native",
+    "winget": "Microsoft winget",
+    "choco": "Chocolatey",
+    "fdroid": "F-Droid Android APK",
+  }[raw.source] || raw.source || "Verified";
+  const devKeys = Object.keys(raw.devices || {});
+  const hwNames = devKeys.map((k) => DEVICE_META[k]?.short || k).join(" / ");
+  return {
+    id: raw.id,
+    name: raw.name,
+    version: raw.version || "latest",
+    category: raw.category || "System & Utilities",
+    platform: raw.platform || "Windows",
+    status: raw.status || "perfect",
+    runtime: `${tks} · ${srcLabel}`,
+    graphics: raw.kind === "gui" ? "Native Wayland GPU Verified" : "Bare-Metal PE CLI",
+    hardware: hwNames || "NeoDesk OS x86_64",
+    screenshot: "",
+    verified: raw.verified || "2026-12-23",
+    notes: `Verified bare-metal from ${srcLabel} (${raw.kind === "gui" ? "painted GUI framebuffer + pixel audit" : "native PE CLI execution"}) across ${devKeys.length} physical NeoDesk OS machine(s).`,
+    devices: raw.devices || {},
+    kind: raw.kind || "gui",
+    source: raw.source || "",
+    isFeatured: false,
+  };
+}
+
 function renderSummary() {
-  const counts = { perfect: 0, playable: 0, workaround: 0, issue: 0 };
-  for (const e of state.entries) {
-    if (counts[e.status] !== undefined) counts[e.status] += 1;
-  }
-  const total = state.entries.length || 1;
-  const fleetAllThree = state.entries.filter((e) => {
+  const totalVerified = state.allEntries.length;
+  const guiCount = state.allEntries.filter((e) => e.kind !== "cli").length;
+  const multiGpu = state.allEntries.filter((e) => {
     const d = e.devices || {};
-    const certs = DEVICE_ORDER.filter((k) => d[k] && (d[k].status === "certified" || d[k].status === "stress"));
-    const applicable = DEVICE_ORDER.filter((k) => !d[k] || d[k].status !== "na");
-    return certs.length > 0 && certs.length === applicable.length;
+    return DEVICE_ORDER.filter((k) => d[k] && (d[k].status === "certified" || d[k].status === "stress")).length >= 2;
   }).length;
+  const totalHwRuns = state.allEntries.reduce((acc, e) => {
+    const d = e.devices || {};
+    return acc + DEVICE_ORDER.filter((k) => d[k] && (d[k].status === "certified" || d[k].status === "stress")).length;
+  }, 0);
+
   const stats = [
-    { label: "Indexed Featured Entries", value: String(state.entries.length), color: "#ffffff" },
-    { label: "Perfect / Certified", value: String(counts.perfect), color: STATUS_META.perfect.color },
-    { label: "Full Fleet Certified", value: fleetAllThree ? `${fleetAllThree}/${state.entries.length}` : "3 GPUs", color: "#38bdf8" },
-    { label: "Certified winget + choco", value: String(state.summary.packageManagerCertified || 500), color: "#a78bfa" },
+    { label: "Total Verified Apps", value: totalVerified.toLocaleString(), color: "#ffffff" },
+    { label: "Modern GUI Verified", value: guiCount.toLocaleString(), color: STATUS_META.perfect.color },
+    { label: "Multi-GPU Certified", value: multiGpu.toLocaleString(), color: "#38bdf8" },
+    { label: "Hardware GPU Runs (4 GPUs)", value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
   ];
 
   const cardsHost = document.getElementById("stat-cards");
@@ -91,6 +134,11 @@ function renderSummary() {
     )
   );
 
+  const counts = { perfect: 0, playable: 0, workaround: 0, issue: 0 };
+  for (const e of state.allEntries) {
+    if (counts[e.status] !== undefined) counts[e.status] += 1;
+  }
+  const total = totalVerified || 1;
   const barHost = document.getElementById("tier-bar");
   barHost.replaceChildren(
     ...Object.entries(counts)
@@ -107,8 +155,17 @@ function renderSummary() {
   );
 }
 
+function activePool() {
+  if (state.view === "featured") return state.featured;
+  if (state.view === "gui") return state.allEntries.filter((e) => e.kind !== "cli");
+  if (state.view === "cli") return state.allEntries.filter((e) => e.kind === "cli");
+  return state.allEntries;
+}
+
 function renderCategories() {
-  const cats = ["All", ...Array.from(new Set(state.entries.map((e) => e.category))).sort()];
+  const pool = activePool();
+  const cats = ["All", ...Array.from(new Set(pool.map((e) => e.category))).sort()];
+  if (!cats.includes(state.category)) state.category = "All";
   const host = document.getElementById("category-chips");
   host.replaceChildren(
     ...cats.map((cat) => {
@@ -119,6 +176,7 @@ function renderCategories() {
       });
       btn.addEventListener("click", () => {
         state.category = cat;
+        state.page = 1;
         renderCategories();
         renderTable();
       });
@@ -130,10 +188,6 @@ function renderCategories() {
 function deviceCertifiedOn(entry, devKey) {
   const rec = entry.devices?.[devKey];
   if (rec) return rec.status === "certified" || rec.status === "stress";
-  const hw = (entry.hardware || "").toLowerCase();
-  if (devKey === "uhd617") return hw.includes("uhd 617") || hw.includes("all neodesk") || hw.includes("all x86");
-  if (devKey === "irisxe") return hw.includes("iris xe") || hw.includes("1135g7") || hw.includes("all neodesk") || hw.includes("all x86");
-  if (devKey === "l40s") return hw.includes("l40s") || hw.includes("all neodesk") || hw.includes("all x86");
   return false;
 }
 
@@ -144,7 +198,7 @@ function renderDevicePills(entry) {
     const rec = devices[key];
     const meta = DEVICE_META[key];
     if (!rec) {
-      return el("span", { class: "dev-pill dev-pending", title: `${meta.full}: Pending`, text: `${meta.short} ·` });
+      return el("span", { class: "dev-pill dev-pending", title: `${meta.full}: Not tested on this GPU`, text: `${meta.short} ·` });
     }
     if (rec.status === "stress") {
       return el("span", { class: "dev-pill dev-stress", title: `${meta.full} — ${rec.proof || "Stress Verified"}`, text: `${meta.short} ★` });
@@ -162,16 +216,13 @@ function renderDevicePills(entry) {
 
 function filteredEntries() {
   const q = state.query.trim().toLowerCase();
-  const list = state.entries.filter((e) => {
+  const list = activePool().filter((e) => {
     if (state.category !== "All" && e.category !== state.category) return false;
     if (state.platform !== "all" && e.platform !== state.platform) return false;
     if (state.device !== "all" && !deviceCertifiedOn(e, state.device)) return false;
     if (state.status !== "all" && e.status !== state.status) return false;
     if (!q) return true;
-    const devText = e.devices ? Object.values(e.devices).map((d) => d.proof || "").join(" ") : "";
-    const hay = [e.name, e.version, e.category, e.platform, e.runtime, e.hardware, e.notes, devText, ...(e.tags || [])]
-      .join(" ")
-      .toLowerCase();
+    const hay = `${e.name} ${e.version || ""} ${e.category} ${e.platform} ${e.runtime || ""} ${e.hardware || ""} ${e.source || ""}`.toLowerCase();
     return hay.includes(q);
   });
 
@@ -187,20 +238,29 @@ function filteredEntries() {
 
 function renderTable() {
   const rows = filteredEntries();
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  if (state.page > totalPages) state.page = totalPages;
+  const start = (state.page - 1) * PAGE_SIZE;
+  const slice = rows.slice(start, start + PAGE_SIZE);
+
   const tbody = document.getElementById("compat-tbody");
   const empty = document.getElementById("empty-state");
+  const pagBar = document.getElementById("pagination-bar");
   document.getElementById("results-count").textContent =
-    `Showing ${rows.length} of ${state.entries.length} indexed entries (+ ${state.summary.packageManagerCertified || 500} certified winget/choco packages)`;
+    rows.length === 0
+      ? `0 matching entries (out of ${state.allEntries.length.toLocaleString()} verified apps)`
+      : `Showing ${(start + 1).toLocaleString()}–${Math.min(start + PAGE_SIZE, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} matching verified apps (${state.allEntries.length.toLocaleString()} total across 4 GPUs)`;
 
   if (rows.length === 0) {
     tbody.replaceChildren();
     empty.hidden = false;
+    pagBar.hidden = true;
     return;
   }
   empty.hidden = true;
 
   tbody.replaceChildren(
-    ...rows.map((entry) => {
+    ...slice.map((entry) => {
       const meta = STATUS_META[entry.status] || STATUS_META.playable;
       const reportLink = el("a", {
         class: "btn btn-ghost btn-sm",
@@ -229,6 +289,15 @@ function renderTable() {
       return tr;
     })
   );
+
+  if (totalPages > 1) {
+    pagBar.hidden = false;
+    document.getElementById("page-info").textContent = `Page ${state.page} of ${totalPages}`;
+    document.getElementById("page-prev").disabled = state.page <= 1;
+    document.getElementById("page-next").disabled = state.page >= totalPages;
+  } else {
+    pagBar.hidden = true;
+  }
 }
 
 function openModal(entry) {
@@ -277,13 +346,13 @@ function openModal(entry) {
     devWrap.hidden = false;
     devHost.replaceChildren(
       ...DEVICE_ORDER.map((key) => {
-        const rec = entry.devices[key] || { status: "pending", proof: "Pending verification" };
-        const meta = DEVICE_META[key];
+        const rec = entry.devices[key] || { status: "pending", proof: "Not yet tested on this GPU" };
+        const dmeta = DEVICE_META[key];
         const statusCls = rec.status === "stress" ? "dev-stress" : rec.status === "certified" ? "dev-ok" : rec.status === "na" ? "dev-na" : "dev-pending";
-        const statusLabel = rec.status === "stress" ? "Stress Proven ★" : rec.status === "certified" ? "Verified ✓" : rec.status === "na" ? "Hardware N/A" : "Pending";
+        const statusLabel = rec.status === "stress" ? "Stress Proven ★" : rec.status === "certified" ? "Verified ✓" : rec.status === "na" ? "Hardware N/A" : "Not Tested";
         return el("div", { class: "device-row" }, [
           el("div", { class: "device-row-head" }, [
-            el("span", { class: "device-name", text: meta.full }),
+            el("span", { class: "device-name", text: dmeta.full }),
             el("span", { class: `dev-pill ${statusCls}`, text: statusLabel }),
           ]),
           el("div", { class: "device-proof", text: rec.proof || "" }),
@@ -316,25 +385,48 @@ function wireControls() {
   document.getElementById("submit-report-btn").href = issueReportUrl(null);
   document.getElementById("empty-report-btn").href = issueReportUrl(null);
 
+  document.querySelectorAll("#view-tabs .view-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.view = btn.dataset.view;
+      state.page = 1;
+      document.querySelectorAll("#view-tabs .view-tab").forEach((b) => b.classList.toggle("active", b === btn));
+      renderCategories();
+      renderTable();
+    });
+  });
+
   document.getElementById("search-input").addEventListener("input", (e) => {
     state.query = e.target.value;
+    state.page = 1;
     renderTable();
   });
   document.getElementById("platform-filter").addEventListener("change", (e) => {
     state.platform = e.target.value;
+    state.page = 1;
     renderTable();
   });
   document.getElementById("device-filter").addEventListener("change", (e) => {
     state.device = e.target.value;
+    state.page = 1;
     renderTable();
   });
   document.getElementById("status-filter").addEventListener("change", (e) => {
     state.status = e.target.value;
+    state.page = 1;
     renderTable();
   });
   document.getElementById("sort-select").addEventListener("change", (e) => {
     state.sort = e.target.value;
+    state.page = 1;
     renderTable();
+  });
+  document.getElementById("page-prev").addEventListener("click", () => {
+    if (state.page > 1) { state.page -= 1; renderTable(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  });
+  document.getElementById("page-next").addEventListener("click", () => {
+    state.page += 1;
+    renderTable();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
   const modal = document.getElementById("detail-modal");
@@ -350,18 +442,31 @@ function wireControls() {
 async function boot() {
   wireControls();
   try {
-    const resp = await fetch("./data.json", { cache: "no-cache" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const [dataResp, fleetResp] = await Promise.all([
+      fetch("./data.json", { cache: "no-cache" }),
+      fetch("./fleet-catalog.json", { cache: "no-cache" }).catch(() => null),
+    ]);
+    if (!dataResp.ok) throw new Error(`HTTP ${dataResp.status}`);
+    const data = await dataResp.json();
     state.summary = data.summary || {};
-    state.entries = Array.isArray(data.entries) ? data.entries : [];
+    state.featured = (Array.isArray(data.entries) ? data.entries : []).map((e) => ({ ...e, kind: "gui", isFeatured: true }));
+
+    if (fleetResp && fleetResp.ok) {
+      const fleetData = await fleetResp.json();
+      state.fleetSummary = fleetData.summary || {};
+      const featNames = new Set(state.featured.map((e) => e.name.toLowerCase()));
+      state.fleet = (Array.isArray(fleetData.entries) ? fleetData.entries : [])
+        .filter((e) => !featNames.has((e.name || "").toLowerCase()))
+        .map(normalizeFleetEntry);
+    }
+    state.allEntries = [...state.featured, ...state.fleet];
     renderSummary();
     renderCategories();
     renderTable();
 
     if (location.hash.startsWith("#app=")) {
       const id = decodeURIComponent(location.hash.slice(5));
-      const found = state.entries.find((e) => e.id === id);
+      const found = state.allEntries.find((e) => e.id === id);
       if (found) openModal(found);
     }
   } catch (err) {

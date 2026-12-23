@@ -3,7 +3,10 @@
     "consoleSystems": 43,
     "packageManagerCertified": 500,
     "updated": "2026-12-22",
-    "devicesCertified": 3
+    "devicesCertified": 4,
+    "fleetCatalogCertified": 539,
+    "fleetGuiCertified": 202,
+    "totalHardwareRuns": 578
   },
   "entries": [
     {
