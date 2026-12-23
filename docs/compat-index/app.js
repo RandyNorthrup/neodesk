@@ -120,8 +120,8 @@ function renderSummary() {
 
   const stats = [
     { label: "Total Verified Apps", value: totalVerified.toLocaleString(), color: "#ffffff" },
-    { label: "Modern GUI Verified", value: guiCount.toLocaleString(), color: STATUS_META.perfect.color },
-    { label: "Multi-GPU Certified", value: multiGpu.toLocaleString(), color: "#38bdf8" },
+    { label: "Modern GUI Verified", value: guiCount.toLocaleString(), color: STATUS_META.high_confidence.color },
+    { label: "Multi-GPU Tested", value: multiGpu.toLocaleString(), color: "#38bdf8" },
     { label: "Hardware GPU Runs (4 GPUs)", value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
   ];
 
