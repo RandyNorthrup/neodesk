@@ -2937,7 +2937,10 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn nmcli(folder: &Path, script: &str) -> String {
-        let path = folder.join("nmcli");
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = folder.join(format!("nmcli-{id}"));
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path.display().to_string()
