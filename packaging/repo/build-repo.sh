@@ -27,7 +27,13 @@ version="$(sed -n 's/^pkgver=//p' "$root/packaging/arch/PKGBUILD")"
 echo "==> Building neodesk ($version) Arch package..."
 mkdir -p "$work/neodesk"
 cp "$root/packaging/arch/PKGBUILD" "$root/packaging/arch/neodesk.install" "$work/neodesk/"
-git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk/neodesk-$version.tar.gz" HEAD
+if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+	git -C "$root" archive --format=tar.gz --prefix="neodesk-$version/" -o "$work/neodesk/neodesk-$version.tar.gz" HEAD
+else
+	tar --exclude='.git' --exclude='target' --exclude='dist' --exclude='.venv' \
+		--transform="s,^\.,neodesk-$version," \
+		-czf "$work/neodesk/neodesk-$version.tar.gz" -C "$root" .
+fi
 (
 	cd "$work/neodesk"
 	CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm

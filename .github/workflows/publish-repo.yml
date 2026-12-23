@@ -36,18 +36,21 @@ jobs:
       NEODESK_ARCH: x86_64
       NEODESK_BUILD_WINE: ${{ github.event.inputs.include_wine == true && '1' || '0' }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Enable [multilib] and install build/publish dependencies
+      - name: Enable [multilib] and install base build/publish dependencies
         run: |
           printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
           pacman -Syu --noconfirm --needed \
             base-devel rust git python aws-cli-v2 gnupg pacman-contrib sudo cmake ninja curl \
             gtk4 gtk4-layer-shell libnm libsecret pipewire-jack wireplumber libsoup3 \
             libseccomp pam polkit libdrm libinput mesa seatd libxkbcommon
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install PKGBUILD runtime dependencies
+        run: |
           deps="$(source packaging/arch/PKGBUILD && echo "${depends[*]} ${depends_x86_64[*]}")"
           # shellcheck disable=SC2086
           pacman -Sy --noconfirm --needed --ask 4 $deps
@@ -72,6 +75,7 @@ jobs:
           mkdir -p /tmp/neodesk-repo
           chown builder:builder /tmp/neodesk-repo
           sudo -u builder env \
+            CARGO_BUILD_JOBS="$(nproc)" \
             NEODESK_BUILD_WINE="$NEODESK_BUILD_WINE" \
             NEODESK_GPG_KEY="${NEODESK_GPG_KEY:-}" \
             bash -euo pipefail -c 'git config --global --add safe.directory "$1" && cd "$1" && ./packaging/repo/build-repo.sh /tmp/neodesk-repo' _ "$GITHUB_WORKSPACE"
