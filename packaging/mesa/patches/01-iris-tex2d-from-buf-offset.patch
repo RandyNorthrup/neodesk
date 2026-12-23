@@ -18,9 +18,10 @@ images on Intel iris accessed byte 0 of the parent buffer instead of the
 sub-buffer origin (corrupting unrelated planes in multi-planar video
 buffers such as NV12/P010 UV planes in Adobe Premiere Pro).
 
-Verified on Intel UHD Graphics 617 (AML-KBL, Gen9.5) across 10/10
-combinations of R8_UI and RGBA8_UI with sub-buffer origins from 128 B to
-64 KiB.
+Verified on Intel UHD Graphics 617 (AML-KBL, Gen9.5, Mesa 26.3.1) and
+independently confirmed on Intel Iris Xe (RPL-P, Gen12, Mesa 26.3.2) across
+10/10 combinations of R8_UI and RGBA8_UI with sub-buffer origins from 128 B
+to 64 KiB, plus live Adobe Premiere Pro 2027 OpenCL timeline rendering.
 
 Signed-off-by: Randy Northrup <randy@neodesk.dev>
 ---

@@ -11,6 +11,12 @@ list of still-overlapping intervals, producing the exact same interference
 graph in O(V log V + E) time while preserving payload interference and
 empty-range edge cases identically.
 
+Verified alongside the NIR top-down inliner and Rusticl lazy CSO patches on
+Intel UHD Graphics 617 (Gen9.5, Mesa 26.3.1) and Intel Iris Xe (RPL-P,
+Gen12, Mesa 26.3.2), reducing cold compilation across 118 Adobe Premiere Pro
+2027 OpenCL programs from 301 s to 27.5 s (all 309/309 programs in 88 s
+cold / 12 s warm).
+
 Signed-off-by: Randy Northrup <randy@neodesk.dev>
 ---
 --- a/src/intel/compiler/brw/brw_reg_allocate.cpp	2026-12-16 14:03:59.572332594 -0800

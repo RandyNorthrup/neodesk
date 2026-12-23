@@ -16,6 +16,14 @@ rounds so dead branches containing large callees are pruned before cloning.
 Falls back to the existing pass if any calls remain after 64 rounds or for
 multi-entrypoint / driver_functions shaders.
 
+Together with the brw sweep-line RA and Rusticl lazy CSO patches, verified
+on Intel UHD Graphics 617 (Gen9.5, Mesa 26.3.1) and independently on Intel
+Iris Xe (RPL-P, Gen12, Mesa 26.3.2) launching Adobe Premiere Pro 2027 from a
+cold shader cache: 118 comparable OpenCL programs dropped from 301 s to
+27.5 s (10.9x speedup), TurbulentDisplaceFrac1DKernel dropped from 99.4 s to
+0.3 s (331x), VRFractalNoiseGPU from 26.6 s to 0.7 s (38x), and all 309/309
+Premiere OpenCL programs compiled without error in 88 s cold / 12 s warm.
+
 Signed-off-by: Randy Northrup <randy@neodesk.dev>
 ---
 --- a/src/compiler/nir/nir_functions.c	2026-11-18 07:56:09.000000000 -0800

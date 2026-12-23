@@ -15,11 +15,18 @@ Subject: [PATCH] rusticl: Lazy SharedCSOWrapper compilation and skip redundant b
    second time despite skipping compilation/linking. Skip the redundant
    rebuild when the binary's kernels are already built.
 
-On Intel UHD Graphics 617 (iris) loading Adobe Premiere Pro's 16-kernel
-PixelFormatConvert_BiPlanar_Frame program:
+On Intel UHD Graphics 617 (iris, Gen9.5, Mesa 26.3.1) loading Adobe Premiere
+Pro's 16-kernel PixelFormatConvert_BiPlanar_Frame program:
 - Cold WithBinary + BuildProgram: 91.2s -> 5.64s (16x faster)
 - Warm WithBinary + BuildProgram: -> 0.089s
 - Peak RSS: 621 MiB -> <350 MiB
+
+Independently confirmed on Intel Iris Xe (RPL-P, Gen12, Mesa 26.3.2) across
+all 309 Adobe Premiere Pro 2027 OpenCL programs from a cold shader cache:
+- 118 directly comparable programs: 301s -> 27.5s (10.9x faster)
+- PixelFormatConvert_AYUV_4444_16u_601_To_BGRA_4444_32f (32 kernels): 31.7s -> 4.3s
+- TurbulentDisplaceFrac1DKernel (2 kernels): 99.4s -> 0.3s (331x faster)
+- All 309/309 programs complete in 88s cold / 12s warm with live OpenCL playback.
 
 Signed-off-by: Randy Northrup <randy@neodesk.dev>
 ---
