@@ -238,9 +238,9 @@ def test_one_click_opens_a_folder_when_asked(tmp_path: Path) -> None:
 
 
 def test_startup_and_the_open_window(tmp_path: Path) -> None:
-    """SET-GEN-03 brings the closed window's tabs back; SET-GEN-04 opens a folder from elsewhere as a tab.
+    """SET-GEN-03 opens Home by default (H213), restores tabs on 'continue', and opens chosen 'pages'.
 
-    "Continue where you left off" is Files' default; "Open tab in existing instance" too.
+    SET-GEN-04 opens a folder from elsewhere as a tab in the existing window.
     """
     with running(tmp_path) as explorer:
         explorer.go(explorer.home / "Documents")
@@ -250,6 +250,14 @@ def test_startup_and_the_open_window(tmp_path: Path) -> None:
         explorer.key("w", "ctrl")  # the Music tab
         wait_title(explorer, "Documents")
         explorer.key("w", "ctrl")  # the last tab: the window closes
+        assert explorer.wait(lambda: explorer.titles() == [])
+        explorer.open()
+        wait_title(explorer, "Home")
+        configure(explorer, '[explorer]\nstartup = "continue"\n')
+        time.sleep(SCROLL_ENDS_S)
+        explorer.go(explorer.home / "Documents")
+        wait_title(explorer, "Documents")
+        explorer.key("w", "ctrl")
         assert explorer.wait(lambda: explorer.titles() == [])
         explorer.open()
         wait_title(explorer, "Documents")

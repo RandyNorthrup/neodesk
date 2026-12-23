@@ -8,3 +8,10 @@ ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*|vd[a-z]", ATTR{queue/rotatio
 
 # Rotational HDDs use BFQ to keep the desktop responsive during background installs.
 ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+
+# Cap USB mass-storage (BOT) SCSI transfer & readahead sizes so USB-SATA bridges (JMicron JMS567/578/583,
+# Seagate, etc.) never hang or offline on Linux's 1024 KiB default transfer ceiling (H211).
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]*", ENV{DEVTYPE}=="disk", SUBSYSTEMS=="usb", DRIVERS=="usb-storage", ATTR{queue/max_sectors_kb}="120", ATTR{queue/read_ahead_kb}="128"
+
+# Keep USB-SATA bridge enclosures out of aggressive USB autosuspend while connected (H211).
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="152d|0bc2", TEST=="power/control", ATTR{power/control}="on"

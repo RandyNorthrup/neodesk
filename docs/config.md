@@ -116,7 +116,7 @@ Dual-pane native File Explorer (`neodesk-explorer.service`). All settings hot-re
 | `backdrop` | `"mica-alt"` | `solid`, `acrylic`, `thin-acrylic`, `mica`, `mica-alt` | Window backdrop material |
 | `show_hidden_items`, `show_dot_files` | `false` | `true`, `false` | Show hidden attributes (`Ctrl+H`) / dotfiles |
 | `date_format` | `"application"` | `application`, `system`, `universal` | Relative ("5 minutes ago"), locale, or ISO-8601 |
-| `startup` | `"continue"` | `new-tab`, `continue`, `pages` | Initial tab set on launch |
+| `startup` | `"new-tab"` | `new-tab`, `continue`, `pages` | Initial tab set on launch (Home by default) |
 | `startup_pages` | `[]` | absolute paths or `"Home"` | Tabs opened when `startup = "pages"` |
 | `show_quick_access_widget`, `show_drives_widget`, `show_favorites_widget` | `true` | `true`, `false` | Visibility of Home page widgets |
 | `quick_access_widget_expanded`, `drives_widget_expanded`, `favorites_widget_expanded` | `true` | `true`, `false` | Collapse state of Home page widgets |

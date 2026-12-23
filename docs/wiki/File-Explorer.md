@@ -10,7 +10,7 @@
 
 ## Key Capabilities
 
-- **Dual-Pane & Multi-Tab Browsing:** Split any tab into side-by-side panes, drag-and-drop between panes/tabs, and restore your previous tab session on startup (`startup = "continue"`).
+- **Dual-Pane & Multi-Tab Browsing:** Split any tab into side-by-side panes, drag-and-drop between panes/tabs, open cleanly to the **Home** tab on every launch (`startup = "new-tab"` default; optional `"continue"` / `"pages"` in Settings), and reopen prior tabs anytime with `Ctrl+Shift+T`.
 - **Home Page Widgets:** Quick Access, Favorites, and **live Drive Capacity Bars** showing mounted disks and removable UDisks2 media.
 - **Views & Natural Sorting:** Switch seamlessly between **Details** (5 row densities, reorderable & resizable columns) and **Grid** (12 icon sizes), sorted with full Unicode **ICU4X** collation (`CompareOptions.IgnoreCase`).
 - **Spacebar Quick Look:** Tap `Space` on any selected image, text/code file, or document for an instant inline preview.

@@ -607,9 +607,13 @@ impl Services {
         }
     }
 
-    /// Belt-and-suspenders automounter so any connected non-hidden disk mounts immediately even if File Explorer
-    /// starts before `neodesk-shell` finishes mounting (`H210`).
+    /// Belt-and-suspenders automounter when running standalone without `neodesk-shell` (`neodesk-warm.service`).
+    /// When `neodesk-warm.sock` is present, `neodesk-shell`'s `DriveManager` is the single authoritative automounter
+    /// so the two services never race `udisksd` with duplicate `Mount` calls (`H210`, `H211`).
     fn automount_connected_volumes(&self) {
+        if self.dirs.runtime_dir.as_ref().is_some_and(|rt| rt.join("neodesk-warm.sock").exists()) {
+            return;
+        }
         for volume in self.monitor.volumes() {
             if volume.get_mount().is_some() || !volume.can_mount() {
                 continue;

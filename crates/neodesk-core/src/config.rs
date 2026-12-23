@@ -556,7 +556,7 @@ section! {
         show_hidden_items: bool = false, Kind::Bool, "Show items with the Hidden attribute in File Explorer";
         show_dot_files: bool = false, Kind::Bool, "Show files whose name starts with a dot in File Explorer";
         date_format: String = s("application"), Kind::Str(Some(EXPLORER_DATE_FORMATS)), "How File Explorer says dates";
-        startup: String = s("continue"), Kind::Str(Some(EXPLORER_STARTUPS)),
+        startup: String = s("new-tab"), Kind::Str(Some(EXPLORER_STARTUPS)),
             "What a File Explorer window opened with nothing given shows";
         startup_pages: Vec<String> = Vec::new(), Kind::List(None),
             "The pages it shows then, when startup is 'pages' (folders, or Home)";

@@ -363,12 +363,16 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let session = Keeper::new(state.path());
         let mut options = ExplorerConfig::default();
-        assert_eq!(options.startup, "continue", "the default");
+        assert_eq!(options.startup, "new-tab", "the default opens to Home each time");
         assert_eq!(startup(&options, &session), (vec![Place::Home], 0), "no session yet: Home");
         session.keep(&[Place::Settings, Place::Home], 1);
+        assert_eq!(
+            startup(&options, &session),
+            (vec![Place::Home], 0),
+            "default opens to Home even with prior session"
+        );
+        options.startup = "continue".to_owned();
         assert_eq!(startup(&options, &session), (vec![Place::Settings, Place::Home], 1));
-        options.startup = "new-tab".to_owned();
-        assert_eq!(startup(&options, &session), (vec![Place::Home], 0));
         options.startup = "pages".to_owned();
         options.startup_pages = vec!["Home".to_owned(), "/srv".to_owned()];
         assert_eq!(startup(&options, &session), (vec![Place::Home, Place::path(Path::new("/srv"))], 0));
@@ -393,7 +397,7 @@ mod tests {
     #[test]
     fn a_window_opens_the_tabs_kept_last_on_disk_or_not() {
         let state = tempfile::tempdir().unwrap();
-        let options = ExplorerConfig::default();
+        let options = ExplorerConfig { startup: "continue".to_owned(), ..ExplorerConfig::default() };
         save(state.path(), &[Place::Settings], 0);
         // a state folder that cannot be written: what is kept now never reaches the disk
         let unwritable = state.path().join("not-a-folder");
@@ -419,7 +423,7 @@ mod tests {
 
         // And "continue where you left off" falls back to Home when all saved local paths vanished.
         let keeper = Keeper::new(state.path());
-        let options = ExplorerConfig::default();
+        let options = ExplorerConfig { startup: "continue".to_owned(), ..ExplorerConfig::default() };
         assert_eq!(startup(&options, &keeper), (vec![Place::Home], 0));
     }
 }

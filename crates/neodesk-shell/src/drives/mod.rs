@@ -389,6 +389,39 @@ impl DriveManager {
         let lower = msg.to_ascii_lowercase();
         let fs_lower = fs_type.to_ascii_lowercase();
 
+        if lower.contains("already mounted") {
+            self.inner.mounting.borrow_mut().remove(dev);
+            self.inner.retries.borrow_mut().remove(dev);
+            self.sync_drives();
+            return;
+        }
+
+        // Transient / concurrent mount errors (`An operation is already pending`, spin-up, busy): never launch a
+        // competing `force`/`ro` UDisks2 mount or blacklist the drive — wait briefly and re-check (`H211`).
+        let transient = lower.contains("already pending")
+            || lower.contains("busy")
+            || lower.contains("already mounting")
+            || lower.contains("not ready")
+            || lower.contains("temporarily");
+        if transient {
+            self.inner.mounting.borrow_mut().remove(dev);
+            let attempt = {
+                let mut map = self.inner.retries.borrow_mut();
+                let entry = map.entry(dev.to_owned()).or_insert(0);
+                *entry += 1;
+                *entry
+            };
+            if attempt <= 3 {
+                let weak = Rc::downgrade(&self.inner);
+                glib::timeout_add_local_once(Duration::from_millis(2000), move || {
+                    if let Some(inner) = weak.upgrade() {
+                        Self { inner }.automount_all_volumes();
+                    }
+                });
+            }
+            return;
+        }
+
         // Dirty Windows NTFS (Fast Startup / unclean eject) or journaled macOS HFS+: retry via UDisks2 with `force`,
         // then `ro`, off the GTK main thread so valid user disks always mount cleanly on connect (`H210`).
         let supports_force_fallback = matches!(fs_lower.as_str(), "ntfs" | "ntfs3" | "hfsplus");
@@ -422,30 +455,6 @@ impl DriveManager {
         }
 
         self.inner.mounting.borrow_mut().remove(dev);
-
-        // Transient spin-up / busy errors: schedule up to 2 short retries before giving up.
-        let transient = lower.contains("busy")
-            || lower.contains("already mounting")
-            || lower.contains("not ready")
-            || lower.contains("temporarily");
-        if transient {
-            let attempt = {
-                let mut map = self.inner.retries.borrow_mut();
-                let entry = map.entry(dev.to_owned()).or_insert(0);
-                *entry += 1;
-                *entry
-            };
-            if attempt <= 2 {
-                let weak = Rc::downgrade(&self.inner);
-                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
-                    if let Some(inner) = weak.upgrade() {
-                        Self { inner }.automount_all_volumes();
-                    }
-                });
-                return;
-            }
-        }
-
         self.inner.unmountable.borrow_mut().insert(dev.to_owned());
         glib::g_message!("neodesk-shell", "automount skipped/failed for {dev}: {msg}");
     }
