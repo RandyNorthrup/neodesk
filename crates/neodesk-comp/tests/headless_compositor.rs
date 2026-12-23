@@ -41,9 +41,12 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
+use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
+use wayland_protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
@@ -235,6 +238,10 @@ struct ProtoClient {
     xdg_wm_base: Option<xdg_wm_base::XdgWmBase>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+    fifo_mgr: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
+    system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
+    toplevel_tag_mgr: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
+    advertised_globals: Vec<String>,
     last_activation_token: Option<String>,
     configure_count: u32,
     last_configure_size: (i32, i32),
@@ -254,6 +261,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
         qh: &QueueHandle<Self>,
     ) {
         if let wl_registry::Event::Global { name, interface, version } = event {
+            state.advertised_globals.push(interface.clone());
             match interface.as_str() {
                 "wl_compositor" => state.compositor = Some(registry.bind(name, version.min(5), qh, ())),
                 "wl_output" => state.output = Some(registry.bind(name, version.min(4), qh, ())),
@@ -262,6 +270,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "xdg_wm_base" => state.xdg_wm_base = Some(registry.bind(name, version.min(5), qh, ())),
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
+                "wp_fifo_manager_v1" => state.fifo_mgr = Some(registry.bind(name, 1, qh, ())),
+                "xdg_system_bell_v1" => state.system_bell = Some(registry.bind(name, 1, qh, ())),
+                "xdg_toplevel_tag_manager_v1" => state.toplevel_tag_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
         }
@@ -270,6 +281,54 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
 
 impl Dispatch<wl_seat::WlSeat, ()> for ProtoClient {
     fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<wp_fifo_manager_v1::WpFifoManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fifo_manager_v1::WpFifoManagerV1,
+        _: wp_fifo_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_fifo_v1::WpFifoV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_fifo_v1::WpFifoV1,
+        _: wp_fifo_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_system_bell_v1::XdgSystemBellV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_system_bell_v1::XdgSystemBellV1,
+        _: xdg_system_bell_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1,
+        _: xdg_toplevel_tag_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<xdg_activation_v1::XdgActivationV1, ()> for ProtoClient {
@@ -4304,6 +4363,138 @@ fn background_xdg_activation_never_yanks_windows_across_workspaces() -> TestResu
         "visiting workspace 2 must clear urgency: {ws_after:?}"
     );
 
+    top2.destroy();
+    xdg2.destroy();
+    surf2.destroy();
+    top1.destroy();
+    xdg1.destroy();
+    surf1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+impl ProtoClient {
+    fn map_shm_toplevel(
+        &mut self,
+        queue: &mut EventQueue<Self>,
+        title: &str,
+        fill: u8,
+    ) -> Result<
+        (wl_surface::WlSurface, xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, tempfile::NamedTempFile),
+        Box<dyn Error>,
+    > {
+        let qh = queue.handle();
+        let comp = self.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+        let shm = self.shm.as_ref().ok_or("missing wl_shm")?.clone();
+        let wm = self.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+        let surf = comp.create_surface(&qh, ());
+        let xdg = wm.get_xdg_surface(&surf, &qh, ());
+        let top = xdg.get_toplevel(&qh, ());
+        top.set_title(title.to_owned());
+        surf.commit();
+        queue.roundtrip(self)?;
+        let (w, h) = self.last_configure_size;
+        let f = tempfile::NamedTempFile::new()?;
+        let len = usize::try_from(w)? * usize::try_from(h)? * 4;
+        std::io::Write::write_all(&mut f.as_file(), &vec![fill; len])?;
+        let pool = shm.create_pool(std::os::fd::AsFd::as_fd(f.as_file()), i32::try_from(len)?, &qh, ());
+        let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
+        surf.attach(Some(&buf), 0, 0);
+        surf.commit();
+        queue.roundtrip(self)?;
+        Ok((surf, xdg, top, f))
+    }
+}
+
+#[test]
+fn modern_wayland_protocols_advertised_fifo_releases_and_bell_marks_urgent() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-modern-protos";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+
+    // 1) Verify all newly wired modern Wayland protocol globals are advertised to normal Wayland clients
+    //    (while `zwp_xwayland_keyboard_grab_manager_v1` stays security-filtered exclusively to XWayland).
+    for required in [
+        "wp_fifo_manager_v1",
+        "wp_commit_timing_manager_v1",
+        "zwp_tablet_manager_v2",
+        "zxdg_exporter_v2",
+        "zxdg_importer_v2",
+        "xdg_toplevel_icon_manager_v1",
+        "xdg_toplevel_tag_manager_v1",
+        "xdg_system_bell_v1",
+    ] {
+        assert!(
+            st.advertised_globals.iter().any(|g| g == required),
+            "missing required Wayland protocol global '{required}' in {:?}",
+            st.advertised_globals
+        );
+    }
+    assert!(
+        !st.advertised_globals.iter().any(|g| g == "zwp_xwayland_keyboard_grab_manager_v1"),
+        "XWayland keyboard grab global must stay restricted to the trusted XWayland client"
+    );
+
+    let fifo_mgr = st.fifo_mgr.as_ref().ok_or("missing wp_fifo_manager_v1")?.clone();
+    let bell = st.system_bell.as_ref().ok_or("missing xdg_system_bell_v1")?.clone();
+    let tag_mgr = st.toplevel_tag_mgr.as_ref().ok_or("missing xdg_toplevel_tag_manager_v1")?.clone();
+
+    let (surf1, xdg1, top1, _f1) = st.map_shm_toplevel(&mut queue, "FifoClient", 0x30)?;
+    let (surf2, xdg2, top2, _f2) = st.map_shm_toplevel(&mut queue, "BellClient", 0x60)?;
+
+    // 2) Exercise xdg_toplevel_tag_v1 cleanly (no protocol error).
+    tag_mgr.set_toplevel_tag(&top1, "main-editor".to_owned());
+    tag_mgr.set_toplevel_description(&top1, "Primary workspace editor".to_owned());
+
+    // 3) Exercise wp_fifo_v1 barrier queueing & release: queue a barrier commit then a gated commit
+    //    that updates the window title; the compositor must release the barrier on frame completion.
+    let fifo = fifo_mgr.get_fifo(&surf1, &qh, ());
+    fifo.set_barrier();
+    surf1.commit();
+    queue.roundtrip(&mut st)?;
+    fifo.wait_barrier();
+    top1.set_title("FifoReleased".to_owned());
+    surf1.commit();
+    queue.roundtrip(&mut st)?;
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut released = false;
+    while Instant::now() < deadline {
+        if client.windows()?.iter().any(|w| w.title == "FifoReleased") {
+            released = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(released, "wp_fifo_v1 wait_barrier commit must be released on frame tick (never stall)");
+
+    // 4) Move BellClient to inactive workspace 2 and ring xdg_system_bell_v1: workspace 2 must be
+    //    marked urgent without stealing focus from workspace 1, and visiting 2 clears urgency.
+    let bell_win = client.windows()?.into_iter().find(|w| w.title == "BellClient").ok_or("missing BellClient")?;
+    client.move_window_to_workspace(&bell_win, "2")?;
+    queue.roundtrip(&mut st)?;
+    bell.ring(Some(&surf2));
+    queue.roundtrip(&mut st)?;
+    let (ws_list, active_ws) = client.workspaces()?;
+    assert_eq!(active_ws, "1", "xdg_system_bell_v1 must never hijack active workspace");
+    assert!(ws_list.iter().any(|w| w.name == "2" && w.urgent), "background bell must mark workspace 2 urgent");
+    client.switch_workspace("2")?;
+    queue.roundtrip(&mut st)?;
+    assert!(client.workspaces()?.0.iter().any(|w| w.name == "2" && !w.urgent), "visiting ws 2 clears bell urgency");
+
+    fifo.destroy();
     top2.destroy();
     xdg2.destroy();
     surf2.destroy();

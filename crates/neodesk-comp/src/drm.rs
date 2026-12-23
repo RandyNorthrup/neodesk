@@ -65,6 +65,7 @@ use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
+use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::CompConfig;
 use crate::backend::{
@@ -2071,25 +2072,40 @@ impl DrmRuntime {
     /// never cross-fire out-of-phase `VBlank` callbacks into windows on other monitors. Mirrors do not duplicate
     /// callbacks already driven by their primary output. Uses `Duration::ZERO` throttling because hardware DRM
     /// `VBlank` already paces scanout to the panel's exact refresh rate.
-    fn send_output_frames(state: &NeoDeskComp, output: &Output) {
+    fn send_output_frames(state: &mut NeoDeskComp, output: &Output) {
         let (render_output, _, _) = state.render_target_for_output(output);
         if render_output != *output {
             // Mirrored output: its source primary output owns frame pacing for the mirrored windows/layers.
             return;
         }
         let time = state.start_time.elapsed();
+        let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
         let no_throttle = Some(std::time::Duration::ZERO);
+        let mut barrier_released = false;
         for window in state.space.elements() {
             if state.window_belongs_to_output(window, output) {
+                if let Some(surf) = window.wl_surface()
+                    && NeoDeskComp::release_surface_frame_barriers(&surf, now)
+                {
+                    barrier_released = true;
+                }
                 window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
             }
         }
-        state.send_background_frames(output, time);
+        if state.send_background_frames(output, time) {
+            barrier_released = true;
+        }
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
+            if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
+                barrier_released = true;
+            }
             layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
         if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
+            if NeoDeskComp::release_surface_frame_barriers(lock_surface.wl_surface(), now) {
+                barrier_released = true;
+            }
             smithay::desktop::utils::send_frames_surface_tree(
                 lock_surface.wl_surface(),
                 output,
@@ -2104,6 +2120,9 @@ impl DrmRuntime {
             smithay::desktop::utils::send_frames_surface_tree(cursor_surf, output, time, no_throttle, |_, _| {
                 Some(output.clone())
             });
+        }
+        if barrier_released {
+            state.needs_redraw = true;
         }
     }
 
@@ -2226,6 +2245,9 @@ fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: 
             crate::touch::TouchDevice { size_mm: device.size(), output_hint: device.output_name().map(str::to_owned) };
         comp.add_touch_device(smithay::backend::input::Device::id(device), touch);
     }
+    if device.has_capability(DeviceCapability::TabletTool) {
+        comp.seat.tablet_seat().add_tablet::<NeoDeskComp>(&comp.display_handle, &TabletDescriptor::from(&*device));
+    }
     if device.has_capability(DeviceCapability::Keyboard) {
         runtime.keyboards.push(device.clone());
         return true;
@@ -2294,6 +2316,9 @@ fn register_drm_sources(
                     rt.keyboards.retain(|d| d != device);
                     rt.pointers.retain(|d| d != device);
                     comp.remove_touch_device(&smithay::backend::input::Device::id(device));
+                    if device.has_capability(DeviceCapability::TabletTool) {
+                        comp.seat.tablet_seat().remove_tablet(&TabletDescriptor::from(&*device));
+                    }
                 }
                 InputEvent::Keyboard { .. } => {
                     is_keyboard_event = true;
@@ -2375,6 +2400,20 @@ pub fn session_env_pairs(
         ("NEODESK_COMP_SOCKET", control_socket.to_string_lossy().into_owned()),
         ("NEODESK_COMP_EVENTS_SOCKET", events_socket.to_string_lossy().into_owned()),
     ];
+    // Wayland-first toolkit defaults with automatic XWayland fallback, matching
+    // `/usr/lib/environment.d/90-neodesk-perf.conf` so apps spawned under `greetd`
+    // (before `systemd --user` environment propagation) still render crisp native Wayland.
+    for (key, default_val) in [
+        ("QT_QPA_PLATFORM", "wayland;xcb"),
+        ("QT_AUTO_SCREEN_SCALE_FACTOR", "1"),
+        ("SDL_VIDEODRIVER", "wayland,x11"),
+        ("ELECTRON_OZONE_PLATFORM_HINT", "auto"),
+        ("MOZ_ENABLE_WAYLAND", "1"),
+        ("GDK_BACKEND", "wayland,x11,*"),
+    ] {
+        let value = std::env::var(key).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default_val.to_owned());
+        pairs.push((key, value));
+    }
     if let Some(disp) = x11_display.filter(|d| !d.is_empty()) {
         pairs.push(("DISPLAY", disp.to_owned()));
     }
@@ -2787,6 +2826,10 @@ mod tests {
         assert!(base.contains(&("XDG_SESSION_TYPE", "wayland".to_owned())));
         assert!(base.contains(&("NEODESK_COMP_SOCKET", ctrl.display().to_string())));
         assert!(base.contains(&("NEODESK_COMP_EVENTS_SOCKET", ev.display().to_string())));
+        assert!(base.iter().any(|(k, v)| *k == "QT_QPA_PLATFORM" && !v.is_empty()));
+        assert!(base.iter().any(|(k, v)| *k == "SDL_VIDEODRIVER" && !v.is_empty()));
+        assert!(base.iter().any(|(k, v)| *k == "ELECTRON_OZONE_PLATFORM_HINT" && !v.is_empty()));
+        assert!(base.iter().any(|(k, v)| *k == "MOZ_ENABLE_WAYLAND" && !v.is_empty()));
         assert!(!base.iter().any(|(k, _)| *k == "DISPLAY"));
 
         let with_x11 = session_env_pairs("wayland-1", Some(":0"), ctrl, ev);

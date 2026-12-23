@@ -65,19 +65,27 @@ use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
 };
 use smithay::wayland::shm::{ShmHandler, ShmState};
+use smithay::wayland::tablet_manager::TabletSeatHandler;
 use smithay::wayland::text_input::TextInputSeat;
 use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
+use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
+use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
+use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
+use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
+use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabHandler;
 use smithay::{
-    delegate_alpha_modifier, delegate_compositor, delegate_content_type, delegate_cursor_shape, delegate_data_control,
-    delegate_data_device, delegate_dmabuf, delegate_drm_syncobj, delegate_ext_data_control,
-    delegate_foreign_toplevel_list, delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify,
-    delegate_keyboard_shortcuts_inhibit, delegate_layer_shell, delegate_output, delegate_pointer_constraints,
-    delegate_pointer_gestures, delegate_presentation, delegate_primary_selection, delegate_relative_pointer,
-    delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager,
-    delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration,
-    delegate_xdg_dialog, delegate_xdg_shell, delegate_xwayland_shell,
+    delegate_alpha_modifier, delegate_commit_timing, delegate_compositor, delegate_content_type, delegate_cursor_shape,
+    delegate_data_control, delegate_data_device, delegate_dmabuf, delegate_drm_syncobj, delegate_ext_data_control,
+    delegate_fifo, delegate_foreign_toplevel_list, delegate_fractional_scale, delegate_idle_inhibit,
+    delegate_idle_notify, delegate_keyboard_shortcuts_inhibit, delegate_layer_shell, delegate_output,
+    delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation, delegate_primary_selection,
+    delegate_relative_pointer, delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
+    delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
+    delegate_xdg_system_bell, delegate_xdg_toplevel_icon, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab,
+    delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
@@ -736,8 +744,6 @@ impl SeatHandler for NeoDeskComp {
     }
 }
 
-impl smithay::wayland::tablet_manager::TabletSeatHandler for NeoDeskComp {}
-
 impl SelectionHandler for NeoDeskComp {
     type SelectionUserData = ();
 
@@ -987,10 +993,64 @@ impl KeyboardShortcutsInhibitHandler for NeoDeskComp {
     }
 }
 
+impl TabletSeatHandler for NeoDeskComp {
+    fn tablet_tool_image(
+        &mut self,
+        _tool: &smithay::backend::input::TabletToolDescriptor,
+        image: smithay::input::pointer::CursorImageStatus,
+    ) {
+        self.cursor_status = image;
+        self.needs_redraw = true;
+    }
+}
+
+impl XWaylandKeyboardGrabHandler for NeoDeskComp {
+    fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<Self::KeyboardFocus> {
+        Some(KeyboardFocusTarget::Wayland(surface.clone()))
+    }
+}
+
+impl XdgForeignHandler for NeoDeskComp {
+    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
+        &mut self.xdg_foreign_state
+    }
+}
+
+impl XdgToplevelIconHandler for NeoDeskComp {}
+
+impl XdgToplevelTagHandler for NeoDeskComp {}
+
+impl XdgSystemBellHandler for NeoDeskComp {
+    fn ring(&mut self, surface: Option<WlSurface>) {
+        if let Some(surf) = surface {
+            let mut root = surf;
+            while let Some(parent) = get_parent(&root) {
+                root = parent;
+            }
+            if let Some(ws) = self
+                .windows
+                .iter()
+                .find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))
+                .map(|m| m.workspace.clone())
+            {
+                self.mark_workspace_urgent(&ws);
+            }
+        }
+    }
+}
+
 delegate_compositor!(NeoDeskComp);
 delegate_shm!(NeoDeskComp);
 delegate_dmabuf!(NeoDeskComp);
 delegate_drm_syncobj!(NeoDeskComp);
+delegate_fifo!(NeoDeskComp);
+delegate_commit_timing!(NeoDeskComp);
+delegate_tablet_manager!(NeoDeskComp);
+delegate_xwayland_keyboard_grab!(NeoDeskComp);
+delegate_xdg_foreign!(NeoDeskComp);
+delegate_xdg_toplevel_icon!(NeoDeskComp);
+delegate_xdg_toplevel_tag!(NeoDeskComp);
+delegate_xdg_system_bell!(NeoDeskComp);
 delegate_xdg_shell!(NeoDeskComp);
 delegate_xdg_decoration!(NeoDeskComp);
 delegate_layer_shell!(NeoDeskComp);

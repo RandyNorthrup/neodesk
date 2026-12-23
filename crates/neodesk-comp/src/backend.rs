@@ -17,7 +17,8 @@ use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, GestureBeginEvent, GestureEndEvent,
     GesturePinchUpdateEvent as BackendPinchUpdate, GestureSwipeUpdateEvent as BackendSwipeUpdate, InputBackend,
-    InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
+    TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
 };
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::damage::OutputDamageTracker;
@@ -38,11 +39,12 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
+use smithay::utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::cursor::CursorThemeCache;
 use crate::drm::{self, parse_vt_switch_keysym};
@@ -260,23 +262,41 @@ pub(crate) fn software_renderer() -> Option<GlesRenderer> {
     None
 }
 
-fn send_headless_frames(state: &NeoDeskComp) {
+fn send_headless_frames(state: &mut NeoDeskComp) {
     let time = state.start_time.elapsed();
+    let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
     let no_throttle = Some(Duration::ZERO);
+    let mut barrier_released = false;
     for output in &state.outputs {
         for window in state.space.elements() {
+            if let Some(surf) = window.wl_surface()
+                && NeoDeskComp::release_surface_frame_barriers(&surf, now)
+            {
+                barrier_released = true;
+            }
             window.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
-        state.send_background_frames(output, time);
+        if state.send_background_frames(output, time) {
+            barrier_released = true;
+        }
         let layer_map = layer_map_for_output(output);
         for layer in layer_map.layers() {
+            if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
+                barrier_released = true;
+            }
             layer.send_frame(output, time, no_throttle, |_, _| Some(output.clone()));
         }
         if let Some(ls) = state.lock_surfaces.get(&output.name()) {
+            if NeoDeskComp::release_surface_frame_barriers(ls.wl_surface(), now) {
+                barrier_released = true;
+            }
             smithay::desktop::utils::send_frames_surface_tree(ls.wl_surface(), output, time, no_throttle, |_, _| {
                 Some(output.clone())
             });
         }
+    }
+    if barrier_released {
+        state.needs_redraw = true;
     }
 }
 
@@ -395,7 +415,7 @@ pub fn run_headless(config: &CompConfig) -> Result<(), String> {
             if elapsed >= crate::FRAME_INTERVAL {
                 state.needs_redraw = false;
                 last_frame = std::time::Instant::now();
-                send_headless_frames(&state);
+                send_headless_frames(&mut state);
                 need_flush = true;
             } else {
                 frame_wait = Some(crate::FRAME_INTERVAL.saturating_sub(elapsed));
@@ -1159,8 +1179,121 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         InputEvent::TouchUp { event } => crate::touch::up::<B>(state, &event),
         InputEvent::TouchCancel { .. } => crate::touch::cancel(state),
         InputEvent::TouchFrame { .. } => crate::touch::frame(state),
+        InputEvent::TabletToolAxis { event } => handle_tablet_axis::<B>(state, &event),
+        InputEvent::TabletToolProximity { event } => handle_tablet_proximity::<B>(state, &event),
+        InputEvent::TabletToolTip { event } => handle_tablet_tip::<B>(state, &event),
+        InputEvent::TabletToolButton { event } => handle_tablet_button::<B>(state, &event),
         _ => {}
     }
+}
+
+fn tablet_pos<B: InputBackend, E: AbsolutePositionEvent<B>>(state: &NeoDeskComp, event: &E) -> Point<f64, Logical> {
+    let output_geo = state
+        .focused_output()
+        .or_else(|| state.outputs.first().cloned())
+        .as_ref()
+        .and_then(|o| state.space.output_geometry(o))
+        .unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
+    clamp_pointer(state, event.position_transformed(output_geo.size) + output_geo.loc.to_f64())
+}
+
+fn apply_tablet_axes<B: InputBackend, E: TabletToolEvent<B>>(
+    tool: &smithay::wayland::tablet_manager::TabletToolHandle,
+    event: &E,
+) {
+    if event.pressure_has_changed() {
+        tool.pressure(event.pressure());
+    }
+    if event.distance_has_changed() {
+        tool.distance(event.distance());
+    }
+    if event.tilt_has_changed() {
+        tool.tilt(event.tilt());
+    }
+    if event.rotation_has_changed() {
+        tool.rotation(event.rotation());
+    }
+    if event.slider_has_changed() {
+        tool.slider_position(event.slider_position());
+    }
+    if event.wheel_has_changed() {
+        tool.wheel(event.wheel_delta(), event.wheel_delta_discrete());
+    }
+}
+
+fn handle_tablet_proximity<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolProximityEvent) {
+    let tablet_seat = state.seat.tablet_seat();
+    let tablet_desc = TabletDescriptor::from(&event.device());
+    let tablet = tablet_seat
+        .get_tablet(&tablet_desc)
+        .unwrap_or_else(|| tablet_seat.add_tablet::<NeoDeskComp>(&state.display_handle, &tablet_desc));
+    let tool_desc = event.tool();
+    let tool = tablet_seat
+        .get_tool(&tool_desc)
+        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
+    let time = InputEventTrait::time_msec(event);
+    match event.state() {
+        ProximityState::In => {
+            let pos = tablet_pos::<B, _>(state, event);
+            state.pointer_location = pos;
+            if let Some(under) = surface_under(state, pos) {
+                tool.proximity_in(pos, under, &tablet, SERIAL_COUNTER.next_serial(), time);
+                apply_tablet_axes::<B, _>(&tool, event);
+            }
+            state.needs_redraw = true;
+        }
+        ProximityState::Out => {
+            tool.proximity_out(time);
+            state.needs_redraw = true;
+        }
+    }
+}
+
+fn handle_tablet_axis<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolAxisEvent) {
+    let tablet_seat = state.seat.tablet_seat();
+    let tablet_desc = TabletDescriptor::from(&event.device());
+    let tablet = tablet_seat
+        .get_tablet(&tablet_desc)
+        .unwrap_or_else(|| tablet_seat.add_tablet::<NeoDeskComp>(&state.display_handle, &tablet_desc));
+    let tool_desc = event.tool();
+    let tool = tablet_seat
+        .get_tool(&tool_desc)
+        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
+    let pos = tablet_pos::<B, _>(state, event);
+    state.pointer_location = pos;
+    let under = surface_under(state, pos);
+    apply_tablet_axes::<B, _>(&tool, event);
+    tool.motion(pos, under, &tablet, SERIAL_COUNTER.next_serial(), InputEventTrait::time_msec(event));
+    state.needs_redraw = true;
+}
+
+fn handle_tablet_tip<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolTipEvent) {
+    let tablet_seat = state.seat.tablet_seat();
+    let tool_desc = event.tool();
+    let tool = tablet_seat
+        .get_tool(&tool_desc)
+        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
+    let time = InputEventTrait::time_msec(event);
+    match event.tip_state() {
+        TabletToolTipState::Down => {
+            let pos = tablet_pos::<B, _>(state, event);
+            state.pointer_location = pos;
+            focus_at(state, pos);
+            tool.tip_down(SERIAL_COUNTER.next_serial(), time);
+        }
+        TabletToolTipState::Up => tool.tip_up(time),
+    }
+    state.needs_redraw = true;
+}
+
+fn handle_tablet_button<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TabletToolButtonEvent) {
+    let tablet_seat = state.seat.tablet_seat();
+    let tool_desc = event.tool();
+    let tool = tablet_seat
+        .get_tool(&tool_desc)
+        .unwrap_or_else(|| tablet_seat.add_tool::<NeoDeskComp>(state, &state.display_handle.clone(), &tool_desc));
+    tool.button(event.button(), event.button_state(), SERIAL_COUNTER.next_serial(), InputEventTrait::time_msec(event));
+    state.needs_redraw = true;
 }
 
 fn render_nested_frame(
@@ -1231,15 +1364,30 @@ fn render_nested_frame(
     let _ = backend.submit(Some(&[damage]));
 
     let elapsed = Duration::from_millis(u64::from(state.elapsed_ms()));
+    let now: smithay::wayland::commit_timing::Timestamp = Clock::<Monotonic>::new().now().into();
+    let mut barrier_released = false;
     for window in state.space.elements() {
+        if let Some(surf) = window.wl_surface()
+            && NeoDeskComp::release_surface_frame_barriers(&surf, now)
+        {
+            barrier_released = true;
+        }
         window.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
-    state.send_background_frames(output, elapsed);
+    if state.send_background_frames(output, elapsed) {
+        barrier_released = true;
+    }
     let layer_map = layer_map_for_output(output);
     for layer in layer_map.layers() {
+        if NeoDeskComp::release_surface_frame_barriers(layer.wl_surface(), now) {
+            barrier_released = true;
+        }
         layer.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
     if let Some(lock_surface) = state.lock_surfaces.get(&output.name()) {
+        if NeoDeskComp::release_surface_frame_barriers(lock_surface.wl_surface(), now) {
+            barrier_released = true;
+        }
         smithay::desktop::utils::send_frames_surface_tree(
             lock_surface.wl_surface(),
             output,
@@ -1247,6 +1395,9 @@ fn render_nested_frame(
             Some(Duration::ZERO),
             |_, _| Some(output.clone()),
         );
+    }
+    if barrier_released {
+        state.needs_redraw = true;
     }
 }
 

@@ -49,6 +49,7 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "gamescope",
     "mangohud",
     "cage",
+    "qt5-wayland",
     "qt6-wayland",
     "wf-recorder",
     "ffmpeg",

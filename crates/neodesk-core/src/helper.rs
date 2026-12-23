@@ -123,6 +123,7 @@ const CORE_OS_PACKAGES: &[&str] = &[
     "xdg-desktop-portal",
     "xdg-desktop-portal-gtk",
     "xdg-user-dirs",
+    "qt5-wayland",
     "qt6-wayland",
     "innoextract",
     "ffmpegthumbnailer",

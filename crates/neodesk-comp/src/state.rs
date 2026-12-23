@@ -33,8 +33,9 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
-use smithay::utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
+use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
 use smithay::wayland::alpha_modifier::AlphaModifierState;
+use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState, Timestamp};
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorState, TraversalAction, get_parent, with_states, with_surface_tree_downward,
 };
@@ -42,6 +43,7 @@ use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
 use smithay::wayland::drm_syncobj::DrmSyncobjState;
+use smithay::wayland::fifo::{FifoBarrierCachedState, FifoManagerState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
@@ -64,10 +66,16 @@ use smithay::wayland::shell::xdg::dialog::XdgDialogState;
 use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
+use smithay::wayland::tablet_manager::TabletManagerState;
 use smithay::wayland::text_input::{TextInputManagerState, TextInputSeat};
 use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
+use smithay::wayland::xdg_foreign::XdgForeignState;
+use smithay::wayland::xdg_system_bell::XdgSystemBellState;
+use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager;
+use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager;
+use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
 use smithay::xwayland::X11Wm;
 
@@ -759,6 +767,22 @@ pub struct NeoDeskComp {
     pub dmabuf_global: Option<DmabufGlobal>,
     /// `wp_linux_drm_syncobj_v1` explicit GPU synchronization state for Vulkan / DXVK / EGL clients.
     pub drm_syncobj_state: Option<DrmSyncobjState>,
+    /// `wp_fifo_v1` modern Vulkan / DXVK / Mesa `VSync` frame-pacing barrier manager.
+    pub fifo_manager_state: FifoManagerState,
+    /// `wp_commit_timing_v1` presentation-timestamp commit scheduling manager.
+    pub commit_timing_manager_state: CommitTimingManagerState,
+    /// `zwp_tablet_manager_v2` graphics tablet (pen pressure, tilt, eraser, barrel buttons) manager.
+    pub tablet_manager_state: TabletManagerState,
+    /// `zwp_xwayland_keyboard_grab_manager_v1` `XWayland` game / VM / remote-desktop keyboard grab manager.
+    pub xwayland_keyboard_grab_state: XWaylandKeyboardGrabState,
+    /// `zxdg_exporter_v2` / `zxdg_importer_v2` cross-process portal modal dialog parenting state.
+    pub xdg_foreign_state: XdgForeignState,
+    /// `xdg_toplevel_icon_v1` native app-provided window icon manager.
+    pub xdg_toplevel_icon_state: XdgToplevelIconManager,
+    /// `xdg_toplevel_tag_v1` window role / session tag manager.
+    pub xdg_toplevel_tag_state: XdgToplevelTagManager,
+    /// `xdg_system_bell_v1` system bell / attention alert manager.
+    pub xdg_system_bell_state: XdgSystemBellState,
     /// `ext-foreign-toplevel-list-v1` window list broadcast state.
     pub foreign_toplevel_list_state: ForeignToplevelListState,
     /// `xwayland-shell-v1` rootless `XWayland` surface association state.
@@ -951,6 +975,14 @@ impl NeoDeskComp {
             dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
             drm_syncobj_state: None,
+            fifo_manager_state: FifoManagerState::new::<Self>(&display_handle),
+            commit_timing_manager_state: CommitTimingManagerState::new::<Self>(&display_handle),
+            tablet_manager_state: TabletManagerState::new::<Self>(&display_handle),
+            xwayland_keyboard_grab_state: XWaylandKeyboardGrabState::new::<Self>(&display_handle),
+            xdg_foreign_state: XdgForeignState::new::<Self>(&display_handle),
+            xdg_toplevel_icon_state: XdgToplevelIconManager::new::<Self>(&display_handle),
+            xdg_toplevel_tag_state: XdgToplevelTagManager::new::<Self>(&display_handle),
+            xdg_system_bell_state: XdgSystemBellState::new::<Self>(&display_handle),
             foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
@@ -2471,17 +2503,53 @@ impl NeoDeskComp {
         window.send_frame(output, time, Some(Duration::ZERO), |_, _| Some(output.clone()));
     }
 
-    /// Gently tick pending `wl_surface.frame` callbacks for off-workspace (non-minimised) windows
-    /// on `output` so background GTK 4 / Wine / Electron apps finish committing after off-workspace
-    /// input or while running on an inactive workspace (no-op for idle clients with no pending callback).
-    pub fn send_background_frames(&self, output: &Output, time: Duration) {
+    /// Release any queued `wp_fifo_v1` barrier and due `wp_commit_timing_v1` timers on `root`
+    /// and all subsurfaces beneath it. Returns `true` when at least one blocked commit was released
+    /// so the backend schedules a follow-up redraw immediately.
+    #[must_use]
+    pub fn release_surface_frame_barriers(root: &WlSurface, now: Timestamp) -> bool {
+        let mut released = false;
+        with_surface_tree_downward(
+            root,
+            (),
+            |_, _, ()| TraversalAction::DoChildren(()),
+            |_, states, ()| {
+                if let Some(barrier) = states.cached_state.get::<FifoBarrierCachedState>().current().barrier.take() {
+                    barrier.signal();
+                    released = true;
+                }
+                if let Some(timer_cell) = states.data_map.get::<CommitTimerBarrierStateUserData>()
+                    && let Ok(mut timer) = timer_cell.lock()
+                    && timer.signal_until(now)
+                {
+                    released = true;
+                }
+            },
+            |_, _, ()| true,
+        );
+        released
+    }
+
+    /// Gently tick pending `wl_surface.frame` callbacks and release `wp_fifo_v1` / `wp_commit_timing_v1`
+    /// barriers for off-workspace (non-minimised) windows on `output` so background GTK 4 / Wine / Vulkan /
+    /// Electron apps never deadlock waiting on `VSync` while on an inactive workspace (`GE-Proton#1120` class).
+    #[must_use]
+    pub fn send_background_frames(&self, output: &Output, time: Duration) -> bool {
         let bg_throttle = Some(Duration::from_millis(120));
+        let now: Timestamp = Clock::<Monotonic>::new().now().into();
+        let mut released = false;
         for managed in &self.windows {
             if managed.minimised || self.space.elements().any(|w| *w == managed.window) {
                 continue;
             }
+            if let Some(surface) = managed.window.wl_surface()
+                && Self::release_surface_frame_barriers(&surface, now)
+            {
+                released = true;
+            }
             managed.window.send_frame(output, time, bg_throttle, |_, _| Some(output.clone()));
         }
+        released
     }
 
     /// Deliver a pointer click directly to a window on ANY workspace (active or background) at window-local
