@@ -7,14 +7,21 @@
 # - NeoDesk OS original patches (MSO_BORDEREFFECT_WINDOW_CLASS shadow suppression, opt-in perf
 #   caches/THP/AVX2, DirectComposition Wayland overlap/sync, PS_ATTRIBUTE_GROUP_AFFINITY,
 #   Logitech HID reference string, hnetcfg empty enum, i386 kernel32 no-SSE, standard PE DOS
-#   header, DXVK DirectComposition bridges) plus 5 upstream Wine/GE-Proton hotfixes (RFC 3161
-#   Authenticode timestamps, owned ntsync mutex abandonment, exiting-wineserver reconnect,
-#   WinINet Max-Age cookies, RtlWaitOnAddress timeout alert).
+#   header, DXVK DirectComposition bridges) plus 27 curated upstream Wine / GE-Proton / DXVK /
+#   VKD3D-Proton fixes (RFC 3161 Authenticode + CryptSIPVerifyIndirectData, owned ntsync mutex
+#   abandonment & in-process close, exiting-wineserver reconnect, WinINet Max-Age cookies,
+#   RtlWaitOnAddress timeout alert, PerfOS Processor "238", layered window alpha hit-testing,
+#   cmd time/CMDEXTVERSION/CMDCMDLINE, NCryptDecrypt, crypt32 CNG/double-close, async power
+#   status, CheckTokenMembershipEx, OpenGL exit context cleanup, wineserver handle/session/fd
+#   fixes, urlmon message pump, user32 accel cache, ws2_32 connect validation, xinput deadlock,
+#   Bluetooth LE radio search, DXVK WebView2 CreateDeviceContextState +
+#   OpenSharedResourceByName + deferred queue threads + Blackwell guard, and VKD3D-Proton
+#   NULL root-signature & D3D12GetDebugInterface validation).
 pkgname=wine-neodesk
 _neutron_ver=11.10-269
 _wineasio_ver=1.3.0
 pkgver=11.10.269
-pkgrel=1
+pkgrel=2
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -199,22 +206,56 @@ PY
 		42-server-keep-owned-ntsync-mutex.patch \
 		43-ntdll-reconnect-on-exiting-server-reset.patch \
 		44-wininet-keep-max-age-cookies.patch \
-		45-ntdll-wait-on-address-timeout-alert.patch; do
+		45-ntdll-wait-on-address-timeout-alert.patch \
+		46-perfos-processor-238.patch \
+		47-win32u-layered-window-alpha-hittest.patch \
+		48-cmd-preserve-time-hundredths.patch \
+		49-cmd-expand-cmdextversion-and-cmdcmdline.patch \
+		50-ncrypt-implement-ncryptdecrypt.patch \
+		51-crypt32-dont-close-cert-file-twice.patch \
+		52-crypt32-reject-ncrypt-only-private-keys.patch \
+		53-wintrust-implement-cryptsipverifyindirectdata.patch \
+		54-kernel32-profile-empty-section-name.patch \
+		55-kernel32-refresh-power-status-async.patch \
+		56-kernelbase-implement-checktokenmembershipex.patch \
+		57-opengl32-release-context-on-thread-exit.patch \
+		58-server-dont-touch-freed-handle-table.patch \
+		59-server-keep-inproc-mutex-closed-while-in-use.patch \
+		60-server-keep-request-status-on-stale-fd.patch \
+		61-server-keep-session-on-admin-token.patch \
+		62-urlmon-pump-messages-during-sync-bind.patch \
+		63-user32-cache-accelerator-tables.patch \
+		64-ws2_32-validate-connect-address.patch \
+		65-xinput-no-loader-lock-wait.patch \
+		66-bluetoothapis-search-all-radios-null-hradio.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
 		fi
 	done
 
-	# 7. Apply NeoDesk DXVK / dxvk-dxgi patches (post-CopyForwardDirtyRegion dcomp hook,
-	#    dynamic bounded acquire, and merged buffer rotation for hidden bridged chains).
+	# 7. Apply NeoDesk + curated upstream DXVK, dxvk-dxgi, and VKD3D-Proton patches.
 	if [ -d "$srcdir/src/external/dxvk-dxgi" ] && [ -f "$patch_dir/dxvk-dxgi-post-present-dcomp.patch" ]; then
 		msg2 "Applying NeoDesk dxvk-dxgi patch"
 		patch --batch -Np1 -d "$srcdir/src/external/dxvk-dxgi" -i "$patch_dir/dxvk-dxgi-post-present-dcomp.patch"
 	fi
-	if [ -d "$srcdir/src/external/dxvk" ] && [ -f "$patch_dir/dxvk-dynamic-bounded-and-below-rotate.patch" ]; then
-		msg2 "Applying NeoDesk dxvk patch"
-		patch --batch -Np1 -d "$srcdir/src/external/dxvk" -i "$patch_dir/dxvk-dynamic-bounded-and-below-rotate.patch"
+	if [ -d "$srcdir/src/external/dxvk" ]; then
+		for p in \
+			dxvk-dynamic-bounded-and-below-rotate.patch \
+			dxvk-webview2-create-device-context-state.patch \
+			dxvk-defer-queue-thread-init.patch \
+			dxvk-disable-descriptor-heap-blackwell.patch \
+			dxvk-open-shared-resource-by-name.patch; do
+			if [ -f "$patch_dir/$p" ]; then
+				msg2 "Applying DXVK patch $p"
+				patch --batch -Np1 -d "$srcdir/src/external/dxvk" -i "$patch_dir/$p"
+			fi
+		done
+	fi
+	if [ -d "$srcdir/src/external/vkd3d-proton" ] && [ -f "$patch_dir/vkd3d-null-root-signature-and-debug-interface.patch" ]; then
+		msg2 "Applying VKD3D-Proton patch vkd3d-null-root-signature-and-debug-interface.patch"
+		patch --batch -Np1 -d "$srcdir/src/external/vkd3d-proton" \
+			-i "$patch_dir/vkd3d-null-root-signature-and-debug-interface.patch"
 	fi
 
 	./tools/make_requests
@@ -259,7 +300,10 @@ build() {
 	fi
 	make -j"${CARGO_BUILD_JOBS:-1}"
 
-	# Rebuild patched 64-bit DXVK dxgi.dll + d3d11.dll matching our dcomp/winewayland bridge.
+	# Rebuild patched DXVK dxgi.dll (64-bit) + d3d11.dll/d3d9.dll (64-bit & 32-bit) and
+	# VKD3D-Proton d3d12.dll/d3d12core.dll (64-bit & 32-bit) so both WoW64 & x64 apps get
+	# our DirectComposition bridge, WebView2 CreateDeviceContextState (#6089), OpenSharedResourceByName
+	# (#6101), deferred queue threads (#6092), Blackwell guard (#6067), and VKD3D-Proton PR #3571.
 	# Clear host Linux ELF flags (e.g. -Wl,-z,relro) before invoking mingw-w64 PE cross-compilation.
 	if [ -d "$srcdir/src/external/dxvk-dxgi" ]; then
 		rm -rf "$srcdir/dxvk-dxgi64-build"
@@ -270,12 +314,28 @@ build() {
 		ninja -C "$srcdir/dxvk-dxgi64-build" -j"${CARGO_BUILD_JOBS:-1}"
 	fi
 	if [ -d "$srcdir/src/external/dxvk" ]; then
-		rm -rf "$srcdir/dxvk64-build"
+		rm -rf "$srcdir/dxvk64-build" "$srcdir/dxvk32-build"
 		env -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS meson setup "$srcdir/dxvk64-build" "$srcdir/src/external/dxvk" \
 			--cross-file "$srcdir/src/external/dxvk/build-win64.txt" \
 			--buildtype release --strip \
-			-Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false
-		ninja -C "$srcdir/dxvk64-build" -j"${CARGO_BUILD_JOBS:-1}" src/d3d11/d3d11.dll
+			-Denable_d3d8=false -Denable_d3d10=false
+		ninja -C "$srcdir/dxvk64-build" -j"${CARGO_BUILD_JOBS:-1}" src/d3d11/d3d11.dll src/d3d9/d3d9.dll
+		env -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS meson setup "$srcdir/dxvk32-build" "$srcdir/src/external/dxvk" \
+			--cross-file "$srcdir/src/external/dxvk/build-win32.txt" \
+			--buildtype release --strip \
+			-Denable_d3d8=false -Denable_d3d10=false
+		ninja -C "$srcdir/dxvk32-build" -j"${CARGO_BUILD_JOBS:-1}" src/d3d11/d3d11.dll src/d3d9/d3d9.dll
+	fi
+	if [ -d "$srcdir/src/external/vkd3d-proton" ]; then
+		rm -rf "$srcdir/vkd3d64-build" "$srcdir/vkd3d32-build"
+		env -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS meson setup "$srcdir/vkd3d64-build" "$srcdir/src/external/vkd3d-proton" \
+			--cross-file "$srcdir/src/external/vkd3d-proton/build-win64.txt" \
+			--buildtype release --strip -Denable_tests=false
+		ninja -C "$srcdir/vkd3d64-build" -j"${CARGO_BUILD_JOBS:-1}" libs/d3d12/d3d12.dll libs/d3d12core/d3d12core.dll
+		env -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS meson setup "$srcdir/vkd3d32-build" "$srcdir/src/external/vkd3d-proton" \
+			--cross-file "$srcdir/src/external/vkd3d-proton/build-win32.txt" \
+			--buildtype release --strip -Denable_tests=false
+		ninja -C "$srcdir/vkd3d32-build" -j"${CARGO_BUILD_JOBS:-1}" libs/d3d12/d3d12.dll libs/d3d12core/d3d12core.dll
 	fi
 }
 
@@ -293,10 +353,26 @@ package() {
 		x86_64-w64-mingw32-strip "$srcdir/dxvk-dxgi64-build/src/dxgi/dxgi.dll"
 		install -Dm755 "$srcdir/dxvk-dxgi64-build/src/dxgi/dxgi.dll" "$pkgdir/usr/lib/wine/dxvk/x86_64-windows/dxgi.dll"
 	fi
-	if [ -f "$srcdir/dxvk64-build/src/d3d11/d3d11.dll" ]; then
-		x86_64-w64-mingw32-strip "$srcdir/dxvk64-build/src/d3d11/d3d11.dll"
-		install -Dm755 "$srcdir/dxvk64-build/src/d3d11/d3d11.dll" "$pkgdir/usr/lib/wine/dxvk/x86_64-windows/d3d11.dll"
-	fi
+	for dll in d3d11 d3d9; do
+		if [ -f "$srcdir/dxvk64-build/src/$dll/$dll.dll" ]; then
+			x86_64-w64-mingw32-strip "$srcdir/dxvk64-build/src/$dll/$dll.dll"
+			install -Dm755 "$srcdir/dxvk64-build/src/$dll/$dll.dll" "$pkgdir/usr/lib/wine/dxvk/x86_64-windows/$dll.dll"
+		fi
+		if [ -f "$srcdir/dxvk32-build/src/$dll/$dll.dll" ]; then
+			i686-w64-mingw32-strip "$srcdir/dxvk32-build/src/$dll/$dll.dll"
+			install -Dm755 "$srcdir/dxvk32-build/src/$dll/$dll.dll" "$pkgdir/usr/lib/wine/dxvk/i386-windows/$dll.dll"
+		fi
+	done
+	for dll in d3d12 d3d12core; do
+		if [ -f "$srcdir/vkd3d64-build/libs/$dll/$dll.dll" ]; then
+			x86_64-w64-mingw32-strip "$srcdir/vkd3d64-build/libs/$dll/$dll.dll"
+			install -Dm755 "$srcdir/vkd3d64-build/libs/$dll/$dll.dll" "$pkgdir/usr/lib/wine/vkd3d-proton/x86_64-windows/$dll.dll"
+		fi
+		if [ -f "$srcdir/vkd3d32-build/libs/$dll/$dll.dll" ]; then
+			i686-w64-mingw32-strip "$srcdir/vkd3d32-build/libs/$dll/$dll.dll"
+			install -Dm755 "$srcdir/vkd3d32-build/libs/$dll/$dll.dll" "$pkgdir/usr/lib/wine/vkd3d-proton/i386-windows/$dll.dll"
+		fi
+	done
 	if [ -d "$srcdir/externals/share/neutron" ]; then
 		install -dm755 "$pkgdir/usr/share/neutron"
 		cp -a "$srcdir/externals/share/neutron/." "$pkgdir/usr/share/neutron/"
@@ -337,6 +413,20 @@ package() {
 			"$pkgdir/usr/lib/wine/x86_64-windows/ole32.dll" \
 			"$pkgdir/usr/include/wine"
 	fi
+
+	# Stage open-source MinGW-w64 fallback runtime DLLs (GPL-3.0-with-GCC-exception / MIT) into a
+	# tail-WINEPATH fallback directory so portable Windows apps that omit libgcc/libwinpthread/libstdc++
+	# run cleanly without ever overriding app-bundled DLL copies.
+	for dll in libgcc_s_seh-1.dll libwinpthread-1.dll libstdc++-6.dll libatomic-1.dll libgomp-1.dll libssp-0.dll libquadmath-0.dll; do
+		if [ -f "/usr/x86_64-w64-mingw32/bin/$dll" ]; then
+			install -Dm755 "/usr/x86_64-w64-mingw32/bin/$dll" "$pkgdir/usr/share/neodesk/compat/runtime-fallback/x64/$dll"
+		fi
+	done
+	for dll in libgcc_s_dw2-1.dll libwinpthread-1.dll libstdc++-6.dll libatomic-1.dll libgomp-1.dll libssp-0.dll libquadmath-0.dll; do
+		if [ -f "/usr/i686-w64-mingw32/bin/$dll" ]; then
+			install -Dm755 "/usr/i686-w64-mingw32/bin/$dll" "$pkgdir/usr/share/neodesk/compat/runtime-fallback/x86/$dll"
+		fi
+	done
 
 	# Install full license & attribution notices.
 	install -dm755 "$pkgdir/usr/share/licenses/$pkgname"

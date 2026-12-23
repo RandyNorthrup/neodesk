@@ -158,9 +158,19 @@ Measured directly across a **real physical Thunderbolt 4 cable** connecting two 
 ### Verified Host Gaming Stack Probes (`gaming_stack`)
 
 - **Direct Kernel Windows Sync (`/dev/ntsync`):** Active (`true`)
-- **BPF Extensible Scheduler (`/sys/kernel/sched_ext` + `scx_lavd`):** Available & on-demand toggleable via `neodesk-helper sched-mode lavd`
+- **BPF Extensible Scheduler (`/sys/kernel/sched_ext` + `scx_lavd`):** Active across all 3 physical fleet machines (`lavd_1.1.5`)
 - **Micro-Compositor & HUD (`gamescope`, `mangohud`):** Installed & wired into Game Mode
 - **Memory Map Ceiling (`vm.max_map_count`):** `2,147,483,642` (prevents Steam/AAA/Star Citizen VMA exhaustion)
+
+### Multi-Hardware Bare-Metal Fleet Telemetry (`v0.2.3`, 2026-12-23)
+
+Measured directly on all 3 physical NeoDesk OS fleet machines (zero VMs, zero synthetic stubs):
+
+| Machine | GPU & Driver | Kernel | Userspace Boot (`graphical.target`) | Scheduler / Memory / Network | Resident Idle Footprint (`comp` / `bar` / `shell` / `explorer`) | Failed Systemd Units |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Lenovo ThinkPad L14 Gen 2** (`neodesk-pc`, i5-1135G7) | Intel Iris Xe · Mesa `26.3.2` (Vulkan `1.4.363`) | `7.3.9-zen1-1-zen` | **`2.162 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0` `15.3G` · `bbr`+`cake` · `/dev/ntsync` | `16.4 MiB` (`0.0%`) / `28.9 MiB` (`0.1%`) / `61.7 MiB` (`0.2%`) / `2.7 MiB` (`0.0%`) | **`0`** |
+| **Acer Aspire TC-865** (`neodesk-acer`, i5-8400) | NVIDIA GeForce GTX 1650 · `620.85.02` (Vulkan `1.4.357`) | `7.3.9-zen1-1-zen` | **`5.971 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0 lz4` `15.5G` · `bbr`+`cake` · `/dev/ntsync` | GPU idle `0%` (`341 MiB`) · `neodesk-explorer` `13.9 MiB` (`0.0%`) | **`0`** |
+| **Apple MacBook Air 8,2** (`randys-air`, i5-8210Y, T2) | Intel UHD 617 · Mesa `26.3.1` (Vulkan `1.4.363`) | `7.2.11-t2` | **`10.181 s`** | `scx_lavd 1.1.5` · MGLRU `0x0007` · THP `always` · `zram0 lz4` `7.6G` · `bbr`+`cake` · `/dev/ntsync` | `56.9 MiB` / `30.9 MiB` / `40.7 MiB` (`0.0%`) / `9.2 MiB` (`0.0%`) | `0` OS units (`oad-awdl` owner side-project) |
 
 Reproduce both suites anytime:
 

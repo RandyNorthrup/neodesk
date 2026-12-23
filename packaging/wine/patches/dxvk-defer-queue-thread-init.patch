@@ -1,0 +1,25 @@
+# Ported from doitsujin/dxvk commit 736e80bede (Fixes #6092): defer queue thread startup.
+--- a/src/dxvk/dxvk_queue.cpp	2026-11-05 16:42:22.000000000 +0000
++++ b/src/dxvk/dxvk_queue.cpp	2026-12-23 20:03:00.766251627 +0000
+@@ -4,9 +4,7 @@
+ namespace dxvk {
+   
+   DxvkSubmissionQueue::DxvkSubmissionQueue(DxvkDevice* device, const DxvkQueueCallback& callback)
+-  : m_device(device), m_callback(callback),
+-    m_submitThread([this] () { submitCmdLists(); }),
+-    m_finishThread([this] () { finishCmdLists(); }) {
++  : m_device(device), m_callback(callback) {
+     auto vk = m_device->vkd();
+ 
+     VkSemaphoreTypeCreateInfo semaphoreType = { VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO };
+@@ -21,6 +19,10 @@
+       throw DxvkError(str::format("Failed to create timeline semaphores: ",
+         vrGraphics > vrTransfer ? vrGraphics : vrTransfer));
+     }
++
++    // Start threads only when timeline semaphores are initialized (doitsujin/dxvk#6092).
++    m_submitThread = dxvk::thread([this] () { submitCmdLists(); });
++    m_finishThread = dxvk::thread([this] () { finishCmdLists(); });
+   }
+   
+   

@@ -1,0 +1,44 @@
+# Ported from doitsujin/dxvk commit 6e41ebf323 (Fixes #6067): disable descriptor heaps on NVIDIA Blackwell.
+--- a/src/dxvk/dxvk_device_info.cpp	2026-11-05 16:42:22.000000000 +0000
++++ b/src/dxvk/dxvk_device_info.cpp	2026-12-23 20:03:00.767355162 +0000
+@@ -363,6 +363,17 @@
+         return !std::strcmp(ext.extensionName, VK_AMD_SHADER_FRAGMENT_MASK_EXTENSION_NAME);
+       }) != extensions.end();
+ 
++    // HACK: Use KHR_compute_shader_derivatives properties to detect Blackwell (doitsujin/dxvk#6067).
++    if (std::find_if(extensions.begin(), extensions.end(),
++        [] (const VkExtensionProperties& ext) {
++          return !std::strcmp(ext.extensionName, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
++        }) != extensions.end()) {
++      VkPhysicalDeviceComputeShaderDerivativesPropertiesKHR derivativeProperties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_PROPERTIES_KHR };
++      VkPhysicalDeviceProperties2 properties = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &derivativeProperties };
++      vk->vkGetPhysicalDeviceProperties2(adapter, &properties);
++      m_hasMeshShaderDerivatives = derivativeProperties.meshAndTaskShaderDerivatives;
++    }
++
+     // Use the supported spec version as a way to indicate extension support.
+     // We may ignore certain extensions if the spec version is too old.
+     for (const auto& f : getFeatureList()) {
+@@ -491,9 +502,10 @@
+                                || m_properties.vk12.driverID == VK_DRIVER_ID_MESA_LLVMPIPE
+                                || m_properties.vk12.driverID == VK_DRIVER_ID_AMD_PROPRIETARY;
+ 
+-      // Heap regresses performance on the initial NV driver releases
++      // Heap regresses performance on initial NV releases and triggers Blackwell shader-cache issues (#6067).
+       if (m_properties.vk12.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY)
+-        enableDescriptorHeap = m_featuresSupported.khrMaintenance11.maintenance11;
++        enableDescriptorHeap = m_featuresSupported.khrMaintenance11.maintenance11
++          && !m_hasMeshShaderDerivatives;
+ 
+       applyTristate(enableDescriptorHeap, instance.options().enableDescriptorHeap);
+ 
+--- a/src/dxvk/dxvk_device_info.h	2026-11-05 16:42:22.000000000 +0000
++++ b/src/dxvk/dxvk_device_info.h	2026-12-23 20:03:00.767410143 +0000
+@@ -380,6 +380,7 @@
+     DxvkDeviceQueueMapping                m_queueMapping = { };
+ 
+     bool                                  m_hasMeshShader = false;
++    bool                                  m_hasMeshShaderDerivatives = false;
+     bool                                  m_hasFmask = false;
+ 
+     std::vector<const VkExtensionProperties*> m_extensionList;

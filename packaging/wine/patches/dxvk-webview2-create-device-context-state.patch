@@ -1,0 +1,28 @@
+From 069a0ce158b54319d29efdf89d847346624755d4 Mon Sep 17 00:00:00 2001
+From: Philip Rebohle <philip.rebohle@tu-dortmund.de>
+Date: Thu, 3 Dec 2026 22:37:27 +0100
+Subject: [PATCH] [d3d11] Also allow newer interfaces in
+ CreateDeviceContextState
+
+Native accepts these too, docs are outdated. Fixes #6089.
+---
+ src/d3d11/d3d11_device.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index d29fc0ed231..141dc725619 100644
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1333,7 +1333,11 @@ namespace dxvk {
+     if (EmulatedInterface != __uuidof(ID3D10Device)
+      && EmulatedInterface != __uuidof(ID3D10Device1)
+      && EmulatedInterface != __uuidof(ID3D11Device)
+-     && EmulatedInterface != __uuidof(ID3D11Device1))
++     && EmulatedInterface != __uuidof(ID3D11Device1)
++     && EmulatedInterface != __uuidof(ID3D11Device2)
++     && EmulatedInterface != __uuidof(ID3D11Device3)
++     && EmulatedInterface != __uuidof(ID3D11Device4)
++     && EmulatedInterface != __uuidof(ID3D11Device5))
+       return E_INVALIDARG;
+ 
+     D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL();
