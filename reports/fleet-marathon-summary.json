@@ -1,98 +1,102 @@
 {
-  "updated": "2026-12-23T07:53:09Z",
+  "updated": "2026-12-23T07:59:30Z",
   "per_device": {
     "uhd617": {
-      "total": 29,
-      "pass": 18,
-      "gui_pass": 18,
+      "total": 60,
+      "pass": 40,
+      "gui_pass": 40,
       "cli_pass": 0,
-      "fail": 6,
-      "skip": 5,
+      "fail": 14,
+      "skip": 6,
       "error": 0
     },
     "irisxe": {
-      "total": 95,
-      "pass": 58,
-      "gui_pass": 56,
-      "cli_pass": 2,
-      "fail": 26,
-      "skip": 11,
+      "total": 201,
+      "pass": 120,
+      "gui_pass": 116,
+      "cli_pass": 4,
+      "fail": 61,
+      "skip": 20,
       "error": 0
     },
     "gtx1650": {
-      "total": 123,
-      "pass": 78,
-      "gui_pass": 76,
-      "cli_pass": 2,
-      "fail": 31,
-      "skip": 14,
+      "total": 244,
+      "pass": 150,
+      "gui_pass": 146,
+      "cli_pass": 4,
+      "fail": 59,
+      "skip": 35,
       "error": 0
     }
   },
-  "unique_verified_apps": 579,
-  "unique_verified_gui": 241,
-  "unique_verified_cli": 338,
-  "multi_gpu_verified": 58,
-  "all_three_gpu_verified": 17,
-  "total_hardware_verifications": 654,
+  "unique_verified_apps": 653,
+  "unique_verified_gui": 313,
+  "unique_verified_cli": 340,
+  "multi_gpu_verified": 122,
+  "all_three_gpu_verified": 35,
+  "total_hardware_verifications": 810,
   "toolkits": {
     "Qt6": {
-      "pass": 21,
-      "fail": 4
+      "pass": 38,
+      "fail": 9
     },
     "3D/GPU": {
-      "pass": 31,
-      "fail": 12
+      "pass": 67,
+      "fail": 24
     },
     "Win32": {
-      "pass": 86,
-      "fail": 39
+      "pass": 155,
+      "fail": 86
     },
     "Java": {
-      "pass": 15,
-      "fail": 4
+      "pass": 34,
+      "fail": 7
     },
     "SDL": {
-      "pass": 8,
+      "pass": 19,
       "fail": 1
     },
     "Flutter": {
-      "pass": 7,
+      "pass": 10,
       "fail": 0
     },
     "WebView2/Tauri": {
-      "pass": 5,
-      "fail": 2
+      "pass": 9,
+      "fail": 4
     },
     "Qt5": {
-      "pass": 4,
-      "fail": 1
+      "pass": 15,
+      "fail": 2
     },
     "Electron/Chromium": {
-      "pass": 14,
-      "fail": 11
+      "pass": 35,
+      "fail": 18
     },
     ".NET": {
-      "pass": 5,
-      "fail": 3
+      "pass": 14,
+      "fail": 8
     },
     "GTK": {
-      "pass": 1,
-      "fail": 1
+      "pass": 5,
+      "fail": 3
     }
   },
   "top_failures": {
-    "no_window_mapped": 30,
-    "error_dialog": 10,
+    "no_window_mapped": 65,
+    "error_dialog": 21,
+    "ui_defect:blank_solid": 15,
+    "missing_dll": 11,
+    "crash_before_window": 9,
     "ui_defect:flat_canvas": 6,
-    "ui_defect:blank_solid": 6,
-    "missing_dll": 5,
-    "crash_before_window": 3,
-    "ui_defect:blank_white": 2,
+    "ui_defect:blank_white": 3,
+    "cli_crash_seh": 2,
+    "cli_no_output": 1,
     "ui_defect:blank_black": 1
   },
   "top_missing_dlls": {
+    "mfc42.dll": 4,
     "msvbvm60.dll": 3,
-    "webauthn.dll": 2
+    "webauthn.dll": 2,
+    "mfc42u.dll": 2
   }
 }
