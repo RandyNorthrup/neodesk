@@ -646,3 +646,9 @@ dialog.modal::backdrop {
   color: var(--muted);
   font-weight: 500;
 }
+
+.badge-launch {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+}

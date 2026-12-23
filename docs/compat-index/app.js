@@ -7,10 +7,11 @@ const REPO = "RandyNorthrup/neodesk";
 const PAGE_SIZE = 100;
 
 const STATUS_META = {
-  perfect: { label: "Perfect / Certified", cls: "badge-perfect", color: "#34d399", rank: 0 },
-  playable: { label: "Playable / Works", cls: "badge-playable", color: "#60a5fa", rank: 1 },
-  workaround: { label: "Needs Workaround", cls: "badge-workaround", color: "#fbbf24", rank: 2 },
-  issue: { label: "Known Issue", cls: "badge-issue", color: "#f87171", rank: 3 },
+  high_confidence: { label: "High Confidence · Working", cls: "badge-perfect", color: "#34d399", rank: 0 },
+  launch_verified: { label: "Launch & UI Verified", cls: "badge-launch", color: "#38bdf8", rank: 1 },
+  playable: { label: "Playable / Partial", cls: "badge-playable", color: "#60a5fa", rank: 2 },
+  workaround: { label: "Needs Workaround", cls: "badge-workaround", color: "#fbbf24", rank: 3 },
+  issue: { label: "Known Issue", cls: "badge-issue", color: "#f87171", rank: 4 },
 };
 
 const DEVICE_META = {
@@ -91,13 +92,13 @@ function normalizeFleetEntry(raw) {
     version: raw.version || "latest",
     category: raw.category || "System & Utilities",
     platform: raw.platform || "Windows",
-    status: raw.status || "perfect",
+    status: raw.status || "launch_verified",
     runtime: `${tks} · ${srcLabel}`,
-    graphics: raw.kind === "gui" ? "Native Wayland GPU Verified" : "Bare-Metal PE CLI",
+    graphics: raw.kind === "gui" ? "Native Wayland GPU Render Checked" : "Bare-Metal PE CLI Checked",
     hardware: hwNames || "NeoDesk OS x86_64",
     screenshot: "",
     verified: raw.verified || "2026-12-23",
-    notes: `Verified bare-metal from ${srcLabel} (${raw.kind === "gui" ? "painted GUI framebuffer + pixel audit" : "native PE CLI execution"}) across ${devKeys.length} physical NeoDesk OS machine(s).`,
+    notes: `Automated bare-metal test from ${srcLabel} (${raw.kind === "gui" ? "real GPU launch, client-interior pixel UI check & zero crash/Wine dialogs" : "native PE CLI execution check"}) across ${devKeys.length} physical NeoDesk OS machine(s). Exhaustive per-button/shortcut testing is not claimed — report any edge-case issue via GitHub.`,
     devices: raw.devices || {},
     kind: raw.kind || "gui",
     source: raw.source || "",
@@ -134,7 +135,7 @@ function renderSummary() {
     )
   );
 
-  const counts = { perfect: 0, playable: 0, workaround: 0, issue: 0 };
+  const counts = { high_confidence: 0, launch_verified: 0, playable: 0, workaround: 0, issue: 0 };
   for (const e of state.allEntries) {
     if (counts[e.status] !== undefined) counts[e.status] += 1;
   }
@@ -349,7 +350,7 @@ function openModal(entry) {
         const rec = entry.devices[key] || { status: "pending", proof: "Not yet tested on this GPU" };
         const dmeta = DEVICE_META[key];
         const statusCls = rec.status === "stress" ? "dev-stress" : rec.status === "certified" ? "dev-ok" : rec.status === "na" ? "dev-na" : "dev-pending";
-        const statusLabel = rec.status === "stress" ? "Stress Proven ★" : rec.status === "certified" ? "Verified ✓" : rec.status === "na" ? "Hardware N/A" : "Not Tested";
+        const statusLabel = rec.status === "stress" ? "Stress Tested ★" : rec.status === "certified" ? "Observed Working ✓" : rec.status === "na" ? "Hardware N/A" : "Not Tested";
         return el("div", { class: "device-row" }, [
           el("div", { class: "device-row-head" }, [
             el("span", { class: "device-name", text: dmeta.full }),
