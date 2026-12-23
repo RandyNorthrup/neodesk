@@ -43,8 +43,10 @@ ensure_drm_capture() {
 
 ensure_drm_capture /root/.config/rustdesk/RustDesk2.toml ""
 
-for home_cfg in /home/*/.config/rustdesk/RustDesk2.toml; do
-	[ -f "$home_cfg" ] || continue
-	owner="$(stat -c '%u:%g' "$home_cfg" 2>/dev/null || true)"
-	ensure_drm_capture "$home_cfg" "$owner"
+for home_dir in /home/*; do
+	[ -d "$home_dir" ] || continue
+	uid="$(stat -c '%u' "$home_dir" 2>/dev/null || echo 0)"
+	[ "$uid" -ge 1000 ] || continue
+	owner="$(stat -c '%u:%g' "$home_dir" 2>/dev/null || true)"
+	ensure_drm_capture "$home_dir/.config/rustdesk/RustDesk2.toml" "$owner"
 done

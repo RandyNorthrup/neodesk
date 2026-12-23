@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+# shellcheck shell=bash
+# Native Arch package for official Google Chrome Stable hosted in the [neodesk] repository.
+# Eliminates chroot Flatpak extra-data/bwrap failures and 1.5 GiB Flatpak runtime bloat,
+# and activates NeoDesk's native /etc/opt/chrome/policies/managed & browser-compat MV3 wiring.
+pkgname=google-chrome
+pkgver=159.0.8154.112
+pkgrel=1
+pkgdesc="The popular web browser by Google (Stable Channel)"
+arch=('x86_64')
+url="https://www.google.com/chrome"
+license=('LicenseRef-google-chrome')
+depends=(
+	'alsa-lib'
+	'gtk3'
+	'libcups'
+	'libxss'
+	'libxtst'
+	'nss'
+	'ttf-liberation'
+	'xdg-utils'
+)
+optdepends=(
+	'pipewire: WebRTC desktop sharing under Wayland'
+	'gnome-keyring: storing passwords in GNOME Keyring'
+	'kwallet: storing passwords in KWallet'
+)
+options=('!emptydirs' '!strip')
+source=("https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${pkgver}-1_amd64.deb")
+sha256sums=('41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84')
+
+package() {
+	bsdtar -xf data.tar.xz -C "$pkgdir/"
+
+	# Install standard hicolor desktop icons
+	local size
+	for size in 16 24 32 48 64 128 256; do
+		if [ -f "$pkgdir/opt/google/chrome/product_logo_${size}.png" ]; then
+			install -Dm644 \
+				"$pkgdir/opt/google/chrome/product_logo_${size}.png" \
+				"$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/google-chrome.png"
+		fi
+	done
+
+	# Provide convenient /usr/bin/google-chrome alias alongside google-chrome-stable
+	ln -sf /usr/bin/google-chrome-stable "$pkgdir/usr/bin/google-chrome"
+
+	# Strip Debian-only apt/cron/menu files
+	rm -rf \
+		"$pkgdir/etc/cron.daily" \
+		"$pkgdir/opt/google/chrome/cron" \
+		"$pkgdir/opt/google/chrome/product_logo_"*.png \
+		"$pkgdir/usr/share/menu" \
+		"$pkgdir/usr/share/doc"
+}

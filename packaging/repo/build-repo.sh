@@ -127,6 +127,21 @@ sed -i -e "s/^pkgver=.*/pkgver=${ost_ver}/" -e "s/^sha256sums_x86_64=.*/sha256su
 echo "==> Building ost-bin ($ost_ver) Arch package from upstream RandyNorthrup/ost..."
 (cd "$work/ost-bin" && makepkg --syncdeps --noconfirm)
 
+echo "==> Resolving latest official Google Chrome Stable release..."
+chrome_meta="$(curl -fsSL https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages | awk '/^Package: google-chrome-stable$/{p=1} p{print} p && /^$/{exit}')"
+chrome_deb_ver="$(printf '%s\n' "$chrome_meta" | awk '/^Version:/{print $2; exit}')"
+chrome_ver="${chrome_deb_ver%-*}"
+chrome_sha256="$(printf '%s\n' "$chrome_meta" | awk '/^SHA256:/{print $2; exit}')"
+if [[ ! "$chrome_ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ ! "$chrome_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+	echo "build-repo: failed to resolve google-chrome-stable metadata (ver='$chrome_ver' sha256='$chrome_sha256')" >&2
+	exit 1
+fi
+mkdir -p "$work/google-chrome"
+cp "$root/packaging/google-chrome/PKGBUILD" "$work/google-chrome/"
+sed -i -e "s/^pkgver=.*/pkgver=${chrome_ver}/" -e "s/^sha256sums=.*/sha256sums=('${chrome_sha256}')/" "$work/google-chrome/PKGBUILD"
+echo "==> Building google-chrome ($chrome_ver) native Arch package..."
+(cd "$work/google-chrome" && makepkg --nodeps --noconfirm)
+
 mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
@@ -137,6 +152,7 @@ if [ -d "$work/neodesk-keyring" ]; then
 	cp "$work"/neodesk-keyring/neodesk-keyring-*.pkg.tar.zst "$out_dir/"
 fi
 cp "$work"/ost-bin/ost-bin-*.pkg.tar.zst "$out_dir/"
+cp "$work"/google-chrome/google-chrome-*.pkg.tar.zst "$out_dir/"
 if [ -d "$work/wine-neodesk" ]; then
 	cp "$work"/wine-neodesk/wine-neodesk-*.pkg.tar.zst "$out_dir/"
 fi

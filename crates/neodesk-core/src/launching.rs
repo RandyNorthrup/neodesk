@@ -44,11 +44,47 @@ fn find_program(name: &str, path_var: Option<OsString>) -> Option<PathBuf> {
         .find(|candidate| candidate.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
+/// Resolve a live X11/`XWayland` `DISPLAY` string (e.g. `":0"`) when the caller's environment does not
+/// carry one (for example, resident services started by `neodesk-comp` in parallel before `XWayland`
+/// finished initializing). Queries `systemctl --user show-environment` first and falls back to the
+/// first active `/tmp/.X11-unix/X<n>` socket.
+fn resolve_session_display() -> Option<String> {
+    if let Ok(out) = Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        && out.status.success()
+        && let Some(disp) = parse_display_from_env_output(&String::from_utf8_lossy(&out.stdout))
+    {
+        return Some(disp);
+    }
+    first_x11_socket_display(Path::new("/tmp/.X11-unix"))
+}
+
+fn parse_display_from_env_output(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let val = line.strip_prefix("DISPLAY=")?.trim();
+        (!val.is_empty()).then(|| val.to_owned())
+    })
+}
+
+fn first_x11_socket_display(dir: &Path) -> Option<String> {
+    let mut nums: Vec<u32> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok()?.strip_prefix('X')?.parse::<u32>().ok())
+        .collect();
+    nums.sort_unstable();
+    nums.first().map(|n| format!(":{n}"))
+}
+
 /// Start `argv` in its own systemd scope under app.slice (as GNOME does), detached from NeoDesk.
 ///
 /// In its own scope the program lives on when NeoDesk (or the bar) restarts: a service's own processes are stopped
 /// with it. A thread collects the process the moment it ends, so none is ever left behind as a zombie. `env`
-/// replaces the environment (None: NeoDesk's own); `systemd-run` is looked up in its `PATH`, else in NeoDesk's.
+/// replaces the environment (None: NeoDesk's own, automatically injecting the live `XWayland` `DISPLAY` if missing);
+/// `systemd-run` is looked up in its `PATH`, else in NeoDesk's.
 ///
 /// # Errors
 /// `systemd-run` cannot be found or started.
@@ -64,6 +100,10 @@ pub fn spawn<S: std::hash::BuildHasher>(argv: &[String], env: Option<&HashMap<St
     command.args(&SYSTEMD_RUN[1..]).args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(env) = env {
         command.env_clear().envs(env);
+    } else if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
+        && let Some(disp) = resolve_session_display()
+    {
+        command.env("DISPLAY", disp);
     }
     let mut child = command.spawn()?;
     std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {
@@ -87,14 +127,20 @@ pub fn spawn_here(argv: &[String]) -> io::Result<()> {
 pub fn spawn_in(argv: &[String], folder: &Path) -> io::Result<()> {
     let program = find_program(SYSTEMD_RUN[0], std::env::var_os("PATH"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{} cannot be found", SYSTEMD_RUN[0])))?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(&SYSTEMD_RUN[1..])
         .args(argv)
         .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    if std::env::var_os("DISPLAY").is_none_or(|v| v.is_empty())
+        && let Some(disp) = resolve_session_display()
+    {
+        command.env("DISPLAY", disp);
+    }
+    let mut child = command.spawn()?;
     std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {
         let _ = child.wait(); // holds the process until it ends, then collects it
     })?;
@@ -276,5 +322,19 @@ mod tests {
         let mut env = HashMap::new();
         env.insert("PATH".to_owned(), bin_dir.path().to_string_lossy().into_owned());
         spawn(&["echo".to_owned(), "ok".to_owned()], Some(&env)).expect("spawn with fake systemd-run");
+    }
+
+    #[test]
+    fn resolves_xwayland_display_from_systemd_env_and_x11_sockets() {
+        assert_eq!(parse_display_from_env_output("WAYLAND_DISPLAY=wayland-1\nDISPLAY=:0\n"), Some(":0".to_owned()));
+        assert_eq!(parse_display_from_env_output("DISPLAY=\nWAYLAND_DISPLAY=wayland-1\n"), None);
+        assert_eq!(parse_display_from_env_output("WAYLAND_DISPLAY=wayland-1\n"), None);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(first_x11_socket_display(dir.path()), None);
+        std::fs::write(dir.path().join("X2"), b"").unwrap();
+        std::fs::write(dir.path().join("X0"), b"").unwrap();
+        std::fs::write(dir.path().join("ignored"), b"").unwrap();
+        assert_eq!(first_x11_socket_display(dir.path()), Some(":0".to_owned()));
     }
 }

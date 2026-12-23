@@ -2487,10 +2487,10 @@ fn start_drm_session_clients(
         }
         return child;
     }
-    // Launch resident desktop services BEFORE XWayland so the bar, wallpaper, dock, and File Explorer paint
-    // immediately in parallel instead of waiting behind XWayland bootstrap.
-    start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
+    // Start XWayland first so its DISPLAY=:0 socket initializes concurrently while resident desktop
+    // services boot (and `export_env_pairs` publishes DISPLAY as soon as XWayland signals Ready).
     let _ = crate::xwayland::start_xwayland(state);
+    start_bare_metal_session_services(&state.wayland_socket_name, control_path, events_path);
     if !config.startup_command.is_empty() {
         state.spawn_client(&config.startup_command);
     } else if Path::new("/usr/bin/neodesk-setup").is_file() {

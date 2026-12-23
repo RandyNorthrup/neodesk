@@ -9,6 +9,8 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -29,8 +31,10 @@ pub const AGENT_PATH: &str = "/org/neodesk/PolicyKit1/AuthenticationAgent";
 pub const AGENT_INTERFACE: &str = "org.freedesktop.PolicyKit1.AuthenticationAgent";
 /// D-Bus error name returned when the user cancels authentication.
 pub const ERROR_CANCELLED: &str = "org.freedesktop.PolicyKit1.Error.Cancelled";
-/// Standard Arch/Linux setuid PAM helper shipped with polkit.
+/// Standard Arch/Linux setuid PAM helper shipped with polkit (legacy pre-127 fallback).
 pub const HELPER_PATH: &str = "/usr/lib/polkit-1/polkit-agent-helper-1";
+/// Socket-activated polkit agent helper Unix stream socket (polkit 127+, non-setuid).
+pub const HELPER_SOCKET_PATH: &str = "/run/polkit/agent-helper.socket";
 
 /// D-Bus introspection XML for `org.freedesktop.PolicyKit1.AuthenticationAgent`.
 pub const AGENT_XML: &str = r#"
@@ -341,18 +345,68 @@ pub fn current_uid() -> u32 {
     0
 }
 
-/// Active `polkit-agent-helper-1` child session; kills and reaps the child when dropped or cancelled.
+enum HelperWriter {
+    Pipe(ChildStdin),
+    Socket(UnixStream),
+}
+
+impl HelperWriter {
+    fn write_line(&mut self, line: &str) -> std::io::Result<()> {
+        match self {
+            Self::Pipe(stdin) => {
+                writeln!(stdin, "{line}")?;
+                stdin.flush()
+            }
+            Self::Socket(stream) => {
+                writeln!(stream, "{line}")?;
+                stream.flush()
+            }
+        }
+    }
+
+    fn close(self) {
+        if let Self::Socket(stream) = self {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+/// Active `polkit-agent-helper-1` session (socket-activated on polkit 127+ or legacy setuid child);
+/// shuts down the socket or kills and reaps the child when dropped or cancelled.
 pub struct HelperSession {
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    writer: Arc<Mutex<Option<HelperWriter>>>,
     child: Arc<Mutex<Option<Child>>>,
 }
 
 impl HelperSession {
-    /// Spawn `helper_path` for `username`, send `cookie`, and stream parsed [`HelperEvent`]s to `on_event`.
+    /// Start a PAM authentication session for `username` and `cookie`, streaming parsed [`HelperEvent`]s
+    /// to `on_event`.
+    ///
+    /// When `helper_path` is the system [`HELPER_PATH`] (matching upstream `libpolkit-agent-1`), this
+    /// connects to [`HELPER_SOCKET_PATH`] (`/run/polkit/agent-helper.socket`, polkit 127+ non-setuid
+    /// socket activation) first and falls back to spawning `helper_path` only if the socket is
+    /// unavailable. Custom `helper_path` overrides skip the system socket and spawn `helper_path` directly.
     ///
     /// # Errors
-    /// Returns an error if the helper cannot be spawned or the cookie cannot be written.
+    /// Returns an error if neither transport can be opened or the initial handshake cannot be written.
     pub fn start(
+        helper_path: &Path,
+        username: &str,
+        cookie: &str,
+        on_event: impl Fn(HelperEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        let socket_path = (helper_path == Path::new(HELPER_PATH)).then(|| Path::new(HELPER_SOCKET_PATH));
+        Self::start_with_socket(socket_path, helper_path, username, cookie, on_event)
+    }
+
+    /// Start a PAM authentication session, preferring `socket_path` (polkit 127+ `--socket-activated`
+    /// protocol: sends `<username>\n<cookie>\n`) and falling back to spawning `helper_path` if `socket_path`
+    /// is `None` or cannot be connected.
+    ///
+    /// # Errors
+    /// Returns an error if username is invalid, neither transport can be started, or the handshake fails.
+    pub fn start_with_socket(
+        socket_path: Option<&Path>,
         helper_path: &Path,
         username: &str,
         cookie: &str,
@@ -361,6 +415,63 @@ impl HelperSession {
         if username.is_empty() || username.contains('\n') || username.contains('\0') {
             return Err("invalid username for polkit helper".to_owned());
         }
+        if cookie.contains('\n') || cookie.contains('\0') {
+            return Err("invalid cookie for polkit helper".to_owned());
+        }
+        if let Some(sock) = socket_path
+            && let Ok(stream) = UnixStream::connect(sock)
+        {
+            return Self::start_from_socket(stream, username, cookie, on_event);
+        }
+        Self::start_from_child(helper_path, username, cookie, on_event)
+    }
+
+    fn start_from_socket(
+        mut stream: UnixStream,
+        username: &str,
+        cookie: &str,
+        on_event: impl Fn(HelperEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        let reader_stream = stream.try_clone().map_err(|err| format!("failed to clone polkit socket: {err}"))?;
+        writeln!(stream, "{username}")
+            .and_then(|()| writeln!(stream, "{cookie}"))
+            .and_then(|()| stream.flush())
+            .map_err(|err| {
+                let _ = stream.shutdown(Shutdown::Both);
+                format!("failed to send handshake to polkit helper socket: {err}")
+            })?;
+
+        let writer = Arc::new(Mutex::new(Some(HelperWriter::Socket(stream))));
+        let child = Arc::new(Mutex::new(None));
+
+        thread::Builder::new()
+            .name("neodesk-polkit-helper".to_owned())
+            .spawn(move || {
+                let reader = BufReader::new(reader_stream);
+                let mut saw_terminal = false;
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Some(event) = parse_helper_line(&line) {
+                        if matches!(event, HelperEvent::Success | HelperEvent::Failure) {
+                            saw_terminal = true;
+                        }
+                        on_event(event);
+                    }
+                }
+                if !saw_terminal {
+                    on_event(HelperEvent::Failure);
+                }
+            })
+            .map_err(|err| format!("failed to spawn polkit socket reader thread: {err}"))?;
+
+        Ok(Self { writer, child })
+    }
+
+    fn start_from_child(
+        helper_path: &Path,
+        username: &str,
+        cookie: &str,
+        on_event: impl Fn(HelperEvent) + Send + 'static,
+    ) -> Result<Self, String> {
         let mut child = Command::new(helper_path)
             .arg(username)
             .stdin(Stdio::piped())
@@ -378,7 +489,7 @@ impl HelperSession {
             format!("failed to send cookie to polkit helper: {err}")
         })?;
 
-        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let writer = Arc::new(Mutex::new(Some(HelperWriter::Pipe(stdin))));
         let child = Arc::new(Mutex::new(Some(child)));
         let child_wait = Arc::clone(&child);
 
@@ -407,28 +518,28 @@ impl HelperSession {
             })
             .map_err(|err| format!("failed to spawn polkit reader thread: {err}"))?;
 
-        Ok(Self { stdin, child })
+        Ok(Self { writer, child })
     }
 
-    /// Write a user response line (e.g. password) to the helper's stdin pipe.
+    /// Write a user response line (e.g. password) to the helper's socket or stdin pipe.
     ///
     /// # Errors
-    /// Returns an error if the pipe is closed or the write fails.
+    /// Returns an error if the connection is closed or the write fails.
     pub fn respond(&self, response: &str) -> Result<(), String> {
-        let mut guard = self.stdin.lock().map_err(|_| "polkit stdin lock poisoned".to_owned())?;
-        let Some(stdin) = guard.as_mut() else {
-            return Err("polkit helper stdin already closed".to_owned());
+        let mut guard = self.writer.lock().map_err(|_| "polkit writer lock poisoned".to_owned())?;
+        let Some(writer) = guard.as_mut() else {
+            return Err("polkit helper connection already closed".to_owned());
         };
         let sanitized = response.replace(['\r', '\n'], "");
-        writeln!(stdin, "{sanitized}")
-            .and_then(|()| stdin.flush())
-            .map_err(|err| format!("failed to send response to polkit helper: {err}"))
+        writer.write_line(&sanitized).map_err(|err| format!("failed to send response to polkit helper: {err}"))
     }
 
-    /// Terminate and reap the helper child immediately (idempotent).
+    /// Close the helper socket or terminate and reap the helper child immediately (idempotent).
     pub fn cancel(&self) {
-        if let Ok(mut stdin) = self.stdin.lock() {
-            stdin.take();
+        if let Ok(mut guard) = self.writer.lock()
+            && let Some(writer) = guard.take()
+        {
+            writer.close();
         }
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut proc) = guard.take()
@@ -595,5 +706,85 @@ mod tests {
             HelperEvent::ErrorMsg("Wrong password".to_owned())
         );
         assert_eq!(rx2.recv_timeout(Duration::from_secs(3)).expect("fail"), HelperEvent::Failure);
+    }
+
+    #[test]
+    fn helper_session_uses_polkit_128_socket_activation_and_falls_back_cleanly() {
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock_path = dir.path().join("agent-helper.socket");
+        let listener = UnixListener::bind(&sock_path).expect("bind mock polkit socket");
+        let server = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(conn.try_clone().expect("clone"));
+            let mut user = String::new();
+            let mut cookie = String::new();
+            let _ = reader.read_line(&mut user);
+            let _ = reader.read_line(&mut cookie);
+            assert_eq!(user.trim(), "randy");
+            assert_eq!(cookie.trim(), "sock-cookie-42");
+            writeln!(conn, "PAM_PROMPT_ECHO_OFF Password: ").expect("write prompt");
+            conn.flush().expect("flush");
+            let mut pw = String::new();
+            let _ = reader.read_line(&mut pw);
+            if pw.trim() == "secret-ok" {
+                writeln!(conn, "SUCCESS").expect("write success");
+            } else {
+                writeln!(conn, "PAM_ERROR_MSG Authentication failure").expect("write err");
+                writeln!(conn, "FAILURE").expect("write failure");
+            }
+            conn.flush().expect("flush");
+        });
+
+        let missing_helper = dir.path().join("nonexistent-helper");
+        let (tx, rx) = mpsc::channel();
+        let session =
+            HelperSession::start_with_socket(Some(&sock_path), &missing_helper, "randy", "sock-cookie-42", move |ev| {
+                let _ = tx.send(ev);
+            })
+            .expect("start via socket even when setuid helper missing");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(3)).expect("prompt"),
+            HelperEvent::PromptEchoOff("Password:".to_owned())
+        );
+        session.respond("secret-ok").expect("respond over socket");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(3)).expect("success"), HelperEvent::Success);
+        server.join().expect("server thread");
+
+        // When socket path is missing, falls back cleanly to setuid helper binary.
+        let helper = dir.path().join("fallback-helper");
+        std::fs::write(&helper, "#!/bin/sh\nread -r c\nprintf 'SUCCESS\\n'\n").expect("write fallback");
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let missing_sock = dir.path().join("missing.socket");
+        let (tx2, rx2) = mpsc::channel();
+        let _fallback = HelperSession::start_with_socket(Some(&missing_sock), &helper, "randy", "c2", move |ev| {
+            let _ = tx2.send(ev);
+        })
+        .expect("fallback to child spawn");
+        assert_eq!(rx2.recv_timeout(Duration::from_secs(3)).expect("fallback success"), HelperEvent::Success);
+    }
+
+    #[test]
+    fn helper_session_connects_to_live_polkit_socket_when_present() {
+        let sock = Path::new(HELPER_SOCKET_PATH);
+        if !sock.exists() || UnixStream::connect(sock).is_err() {
+            return;
+        }
+        let user = std::env::var("USER").unwrap_or_default();
+        if user.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let session = HelperSession::start(&default_helper_path(), &user, "neodesk-live-probe", move |ev| {
+            let _ = tx.send(ev);
+        })
+        .expect("connect to live /run/polkit/agent-helper.socket");
+        let first = rx.recv_timeout(Duration::from_secs(3)).expect("live polkit socket PAM prompt");
+        assert!(
+            matches!(first, HelperEvent::PromptEchoOff(_) | HelperEvent::TextInfo(_)),
+            "expected live PAM prompt from polkit-agent-helper.socket, got {first:?}"
+        );
+        session.cancel();
     }
 }

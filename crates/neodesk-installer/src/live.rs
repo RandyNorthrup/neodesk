@@ -1336,6 +1336,7 @@ pub fn finalize_live_target(
     install_missing_target_packages(root, &gpus, is_online_iso, extra_packages, emit);
 
     finalize_target_services_and_caches(root, &flatpak_apps, emit)?;
+    configure_target_browser_selection(root, account, extra_packages);
 
     emit(0.93, "Staging Linux kernels & building fast boot image (mkinitcpio)…");
     let staged_kernels = stage_target_kernels(root)?;
@@ -1613,11 +1614,16 @@ fn finalize_target_services_and_caches(
         None,
     );
     if !flatpak_apps.is_empty() {
-        emit(0.92, &format!("Installing {} Flathub app(s) (e.g. Google Chrome)…", flatpak_apps.len()));
+        emit(0.92, &format!("Installing {} Flathub app(s)…", flatpak_apps.len()));
         let mut argv =
             vec![TARGET_MOUNT, "/usr/bin/flatpak", "install", "--system", "-y", "--noninteractive", "flathub"];
         argv.extend(flatpak_apps.iter().copied());
-        let _ = run_logged("/usr/bin/arch-chroot", &argv, None);
+        if let Err(err) = run_logged("/usr/bin/arch-chroot", &argv, None) {
+            log_line(&format!(
+                "Chroot flatpak install deferred to first boot ({err}); scheduling neodesk-firstboot-flatpak.service."
+            ));
+            schedule_firstboot_flatpak_install(root, flatpak_apps);
+        }
     }
     let _ = run_logged(
         "/usr/bin/arch-chroot",
@@ -1632,6 +1638,205 @@ fn finalize_target_services_and_caches(
         None,
     );
     Ok(())
+}
+
+/// Curated installer browser packages mapped in default priority order to their desktop IDs.
+const INSTALLER_BROWSER_DESKTOPS: &[(&str, &str)] = &[
+    ("google-chrome", "google-chrome.desktop"),
+    ("flatpak:com.google.Chrome", "com.google.Chrome.desktop"),
+    ("firefox", "firefox.desktop"),
+    ("vivaldi", "vivaldi-stable.desktop"),
+    ("chromium", "chromium.desktop"),
+];
+
+/// Web MIME/scheme handlers updated in `mimeapps.list` when the user chooses a browser.
+const BROWSER_MIME_KEYS: &[&str] = &[
+    "text/html",
+    "application/xhtml+xml",
+    "x-scheme-handler/http",
+    "x-scheme-handler/https",
+    "x-scheme-handler/about",
+    "x-scheme-handler/unknown",
+];
+
+/// Determine which installed browser `.desktop` file should become the system default
+/// based on the user's installer selections (`extra_packages`) and the desktop files
+/// actually present in the target root (`installed_desktops`).
+#[must_use]
+pub fn chosen_browser_desktop(extra_packages: &[&str], installed_desktops: &BTreeSet<String>) -> Option<&'static str> {
+    for &(pkg, desktop_id) in INSTALLER_BROWSER_DESKTOPS {
+        if extra_packages.contains(&pkg) && installed_desktops.contains(desktop_id) {
+            return Some(desktop_id);
+        }
+    }
+    None
+}
+
+/// Whether pre-installed `chromium` should be removed from the target OS because the user
+/// explicitly chose a different browser (e.g. Google Chrome, Firefox, Vivaldi) without
+/// also selecting Chromium, and that chosen browser installed cleanly.
+#[must_use]
+pub fn should_remove_preinstalled_chromium(extra_packages: &[&str], chosen_desktop: Option<&str>) -> bool {
+    matches!(chosen_desktop, Some(desktop) if desktop != "chromium.desktop") && !extra_packages.contains(&"chromium")
+}
+
+/// Rewrite web handler entries under `[Default Applications]` in `mimeapps.list` to `desktop_id`,
+/// preserving all non-browser defaults (File Explorer, PDF, images, media, text editor).
+#[must_use]
+pub fn rewrite_mimeapps_default_browser(content: &str, desktop_id: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_defaults = false;
+    let mut seen_defaults = false;
+    let mut seen_keys: BTreeSet<&str> = BTreeSet::new();
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_defaults {
+                for &key in BROWSER_MIME_KEYS {
+                    if !seen_keys.contains(key) {
+                        out.push(format!("{key}={desktop_id}"));
+                    }
+                }
+            }
+            in_defaults = trimmed == "[Default Applications]";
+            if in_defaults {
+                seen_defaults = true;
+            }
+            out.push(line.to_owned());
+            continue;
+        }
+        if in_defaults && let Some((k, _)) = line.split_once('=') {
+            let key = k.trim();
+            if let Some(&canonical) = BROWSER_MIME_KEYS.iter().find(|&&candidate| candidate == key) {
+                seen_keys.insert(canonical);
+                out.push(format!("{canonical}={desktop_id}"));
+                continue;
+            }
+        }
+        out.push(line.to_owned());
+    }
+
+    if !seen_defaults {
+        if !out.is_empty() && !out.last().is_some_and(String::is_empty) {
+            out.push(String::new());
+        }
+        out.push("[Default Applications]".to_owned());
+    }
+    if !seen_defaults || in_defaults {
+        for &key in BROWSER_MIME_KEYS {
+            if !seen_keys.contains(key) {
+                out.push(format!("{key}={desktop_id}"));
+            }
+        }
+    }
+
+    out.join("\n") + "\n"
+}
+
+fn collect_installed_desktop_ids(root: &Path) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for rel in ["usr/share/applications", "var/lib/flatpak/exports/share/applications"] {
+        if let Ok(entries) = fs::read_dir(root.join(rel)) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.ends_with(".desktop")
+                {
+                    ids.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn update_target_mimeapps_browser(path: &Path, desktop_id: &str) {
+    let existing = fs::read_to_string(path).unwrap_or_default();
+    let updated = rewrite_mimeapps_default_browser(&existing, desktop_id);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(path, updated);
+}
+
+fn configure_target_browser_selection(root: &Path, account: &AccountSpec<'_>, extra_packages: &[&str]) {
+    let installed_desktops = collect_installed_desktop_ids(root);
+    let Some(chosen_desktop) = chosen_browser_desktop(extra_packages, &installed_desktops) else {
+        return;
+    };
+
+    log_line(&format!("Setting default web browser to {chosen_desktop}."));
+    update_target_mimeapps_browser(&root.join("etc/skel/.config/mimeapps.list"), chosen_desktop);
+
+    let mut users: Vec<&str> = vec![account.username];
+    for extra in account.extra_users {
+        users.push(&extra.username);
+    }
+    if account.enable_guest {
+        users.push(GUEST_USERNAME);
+    }
+    for username in users {
+        let mime_path = root.join("home").join(username).join(".config/mimeapps.list");
+        update_target_mimeapps_browser(&mime_path, chosen_desktop);
+        let owner = format!("{username}:{username}");
+        let chroot_mime = format!("/home/{username}/.config/mimeapps.list");
+        let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/chown", &owner, &chroot_mime], None);
+    }
+
+    if should_remove_preinstalled_chromium(extra_packages, Some(chosen_desktop)) {
+        log_line(&format!("Removing pre-installed chromium because user selected {chosen_desktop}."));
+        if run_logged(
+            "/usr/bin/arch-chroot",
+            &[TARGET_MOUNT, "/usr/bin/pacman", "-Rns", "--noconfirm", "chromium"],
+            None,
+        )
+        .is_err()
+        {
+            let _ = run_logged(
+                "/usr/bin/arch-chroot",
+                &[TARGET_MOUNT, "/usr/bin/pacman", "-R", "--noconfirm", "chromium"],
+                None,
+            );
+        }
+        let _ = run_logged(
+            "/usr/bin/arch-chroot",
+            &[TARGET_MOUNT, "/usr/bin/update-desktop-database", "/usr/share/applications"],
+            None,
+        );
+    }
+}
+
+fn schedule_firstboot_flatpak_install(root: &Path, flatpak_apps: &[&str]) {
+    if flatpak_apps.is_empty() {
+        return;
+    }
+    let apps = flatpak_apps.join(" ");
+    let unit = format!(
+        "\
+[Unit]
+Description=Complete NeoDesk OS First-Boot Flathub App Installs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak install --system -y --noninteractive flathub {apps}
+ExecStartPost=/usr/bin/systemctl disable neodesk-firstboot-flatpak.service
+
+[Install]
+WantedBy=multi-user.target
+"
+    );
+    let unit_dir = root.join("etc/systemd/system");
+    let wants_dir = unit_dir.join("multi-user.target.wants");
+    if fs::create_dir_all(&wants_dir).is_ok()
+        && fs::write(unit_dir.join("neodesk-firstboot-flatpak.service"), unit).is_ok()
+    {
+        let _ = std::os::unix::fs::symlink(
+            "/etc/systemd/system/neodesk-firstboot-flatpak.service",
+            wants_dir.join("neodesk-firstboot-flatpak.service"),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1857,11 +2062,46 @@ Boot000A  NeoDesk OS\tHD(1,GPT,...)/File(\\EFI\\BOOT\\BOOTX64.EFI)
 
     #[test]
     fn splits_pacman_and_flatpak_selected_packages() {
-        let (pacman, flatpak) = split_target_packages(&["chromium", "flatpak:com.google.Chrome", "firefox"]);
-        assert_eq!(pacman, vec!["chromium", "firefox"]);
-        assert_eq!(flatpak, vec!["com.google.Chrome"]);
-        let resolved = target_install_packages(&[], false, &["chromium", "flatpak:com.google.Chrome"]);
-        assert!(resolved.contains(&"chromium"));
-        assert!(!resolved.iter().any(|p| p.contains("flatpak:") || p.contains("com.google.Chrome")));
+        let (pacman, flatpak) = split_target_packages(&["google-chrome", "flatpak:com.brave.Browser", "firefox"]);
+        assert_eq!(pacman, vec!["firefox", "google-chrome"]);
+        assert_eq!(flatpak, vec!["com.brave.Browser"]);
+        let resolved = target_install_packages(&[], false, &["google-chrome", "flatpak:com.brave.Browser"]);
+        assert!(resolved.contains(&"google-chrome"));
+        assert!(!resolved.iter().any(|p| p.contains("flatpak:") || p.contains("com.brave.Browser")));
+    }
+
+    #[test]
+    fn browser_selection_sets_chrome_default_and_removes_unwanted_chromium() {
+        let installed = BTreeSet::from(["google-chrome.desktop".to_owned(), "chromium.desktop".to_owned()]);
+        let chosen = chosen_browser_desktop(&["google-chrome"], &installed);
+        assert_eq!(chosen, Some("google-chrome.desktop"));
+        assert!(should_remove_preinstalled_chromium(&["google-chrome"], chosen));
+
+        // If user explicitly checked both Chrome and Chromium, keep Chromium installed.
+        assert!(!should_remove_preinstalled_chromium(&["google-chrome", "chromium"], chosen));
+
+        // If Chrome failed to install (desktop file absent), never remove Chromium.
+        let only_chromium = BTreeSet::from(["chromium.desktop".to_owned()]);
+        let fallback = chosen_browser_desktop(&["google-chrome"], &only_chromium);
+        assert_eq!(fallback, None);
+        assert!(!should_remove_preinstalled_chromium(&["google-chrome"], fallback));
+
+        let before = "\
+[Default Applications]
+inode/directory=org.neodesk.FileExplorer.desktop
+text/html=chromium.desktop
+application/xhtml+xml=chromium.desktop
+x-scheme-handler/http=chromium.desktop
+x-scheme-handler/https=chromium.desktop
+x-scheme-handler/about=chromium.desktop
+x-scheme-handler/unknown=chromium.desktop
+application/pdf=org.neodesk.DocumentViewer.desktop
+";
+        let after = rewrite_mimeapps_default_browser(before, "google-chrome.desktop");
+        assert!(after.contains("inode/directory=org.neodesk.FileExplorer.desktop"));
+        assert!(after.contains("text/html=google-chrome.desktop"));
+        assert!(after.contains("x-scheme-handler/https=google-chrome.desktop"));
+        assert!(after.contains("application/pdf=org.neodesk.DocumentViewer.desktop"));
+        assert!(!after.contains("chromium.desktop"));
     }
 }

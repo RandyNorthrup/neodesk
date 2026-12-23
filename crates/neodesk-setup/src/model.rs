@@ -177,8 +177,12 @@ pub fn apply_choices(dirs: &XdgDirs, choices: &SetupChoices) -> Result<(), Strin
     let lock_toml = format!("image = {}\nfingerprint = {}\n", toml_quote(&lock_image), choices.fingerprint);
     fs::write(cfg_dir.join("lock.toml"), lock_toml).map_err(|err| format!("write lock.toml: {err}"))?;
 
-    let screen_off = if choices.lock_timeout_s == 0 { 0 } else { choices.lock_timeout_s.saturating_add(120) };
-    let idle_toml = format!("lock_timeout_s = {}\nscreen_off_timeout_s = {}\n", choices.lock_timeout_s, screen_off);
+    let lock_minutes = i64::from(choices.lock_timeout_s) / 60;
+    let screen_off_minutes = if lock_minutes == 0 { 0 } else { lock_minutes.saturating_add(2) };
+    let idle_toml = format!(
+        "lock_minutes = {lock_minutes}\nscreen_off_minutes = {screen_off_minutes}\nsleep_minutes = 0\nlock_on_suspend = {}\n",
+        lock_minutes > 0
+    );
     fs::write(cfg_dir.join("idle.toml"), idle_toml).map_err(|err| format!("write idle.toml: {err}"))?;
 
     let nl_toml = format!(
@@ -242,7 +246,8 @@ mod tests {
         let lock_txt = fs::read_to_string(dirs.config_home.join("neodesk/lock.toml")).expect("lock");
         assert!(lock_txt.contains("fingerprint = true"));
         let idle_txt = fs::read_to_string(dirs.config_home.join("neodesk/idle.toml")).expect("idle");
-        assert!(idle_txt.contains("lock_timeout_s = 600"));
+        assert!(idle_txt.contains("lock_minutes = 10"));
+        assert!(idle_txt.contains("screen_off_minutes = 12"));
     }
 
     #[test]

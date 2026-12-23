@@ -279,7 +279,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
         title: "Browsers & Communication",
         summary: "Google Chrome, Chromium, Firefox, Vivaldi, Tor Browser, Signal, Telegram, and Element",
         packages: &[
-            "flatpak:com.google.Chrome",
+            "google-chrome",
             "chromium",
             "firefox",
             "vivaldi",
@@ -289,7 +289,7 @@ pub const CURATED_BUNDLES: &[AppBundle] = &[
             "element-desktop",
         ],
         apps: &[
-            AppOption { package: "flatpak:com.google.Chrome", label: "Google Chrome" },
+            AppOption { package: "google-chrome", label: "Google Chrome" },
             AppOption { package: "chromium", label: "Chromium" },
             AppOption { package: "firefox", label: "Firefox" },
             AppOption { package: "vivaldi", label: "Vivaldi" },
@@ -608,7 +608,7 @@ mod tests {
         ]);
         let pkgs = collect_selected_packages(&picked);
         assert_eq!(pkgs, vec!["openai-codex", "ost-bin", "steam", "zed"]);
-        assert!(packages_for_bundle("browsers").contains(&"flatpak:com.google.Chrome"));
+        assert!(packages_for_bundle("browsers").contains(&"google-chrome"));
         assert!(packages_for_bundle("browsers").contains(&"chromium"));
         assert!(packages_for_bundle("productivity").contains(&"ost-bin"));
         assert!(packages_for_bundle("devtools").contains(&"openai-codex"));

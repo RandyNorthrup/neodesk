@@ -1023,19 +1023,20 @@ pub const STOREFRONT_PROFILES: &[StorefrontProfile] = &[
         accent_rgb: (0.00, 0.47, 0.84),
         reviews: REVIEWS_GENERAL,
     },
-    // Verified Flathub Sandboxed Apps
+    // Native Google Chrome from the [neodesk] repository
     StorefrontProfile {
-        package: "com.google.Chrome",
+        package: "google-chrome",
         oem_icon: "google-chrome",
         developer: "Google LLC",
         rating_tenths: 48,
         rating_count: "148K",
         age_rating: "4+",
-        description: "Official Google Chrome desktop browser installed cleanly via verified Flathub with full Google account sync, DRM streaming, hardware video acceleration, and Chrome Web Store extensions.",
-        highlights: ["Official Google Chrome Build", "Google Account Sync & DRM", "Verified Flathub Auto-Updates"],
+        description: "Official Google Chrome desktop browser installed natively from the NeoDesk repository with full Google account sync, DRM streaming, hardware video acceleration, and Chrome Web Store extensions.",
+        highlights: ["Official Native Google Chrome", "Google Account Sync & DRM", "Zero-Sandbox Wayland & Extensions"],
         accent_rgb: (0.26, 0.52, 0.96),
         reviews: REVIEWS_GENERAL,
     },
+    // Verified Flathub Sandboxed Apps
     StorefrontProfile {
         package: "com.brave.Browser",
         oem_icon: "brave-browser",

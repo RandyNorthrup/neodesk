@@ -156,14 +156,6 @@ pub struct FlathubApp {
 /// Curated popular verified Flathub desktop applications not in Arch `extra`.
 pub const FLATHUB_APPS: &[FlathubApp] = &[
     FlathubApp {
-        app_id: "com.google.Chrome",
-        title: "Google Chrome",
-        summary: "Official Google Chrome web browser with Google account sync and wide web compatibility",
-        category: Category::Internet,
-        featured: true,
-        icon: "web-browser-symbolic",
-    },
-    FlathubApp {
         app_id: "com.brave.Browser",
         title: "Brave Browser",
         summary: "Fast Chromium-based browser with built-in ad, tracker, and fingerprint shields",
@@ -273,6 +265,14 @@ pub struct CuratedApp {
 /// Curated desktop applications across all discover categories.
 pub const CURATED_APPS: &[CuratedApp] = &[
     // Browsers & Chat
+    CuratedApp {
+        package: "google-chrome",
+        title: "Google Chrome",
+        summary: "Official Google Chrome web browser with Google account sync and wide web compatibility",
+        category: Category::Internet,
+        featured: true,
+        icon: "web-browser-symbolic",
+    },
     CuratedApp {
         package: "firefox",
         title: "Firefox",

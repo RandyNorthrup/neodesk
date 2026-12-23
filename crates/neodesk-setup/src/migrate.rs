@@ -904,7 +904,7 @@ fn inspect_user_profile(name: &str, home: &Path, kind: SourceKind, existing: &BT
 /// Curated cross-OS app name substring -> verified official Arch package name.
 const NATIVE_APP_MAP: &[(&str, &str)] = &[
     ("firefox", "firefox"),
-    ("google chrome", "chromium"),
+    ("google chrome", "google-chrome"),
     ("chromium", "chromium"),
     ("brave", "brave-bin"),
     ("visual studio code", "code"),
