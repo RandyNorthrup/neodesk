@@ -14,12 +14,13 @@
 //!   1-click actions (`Open folder`, `Import Photos & Videos`, `Play Media`, `Open in Terminal`, `Safely Eject`).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gio::prelude::*;
@@ -151,6 +152,11 @@ struct Inner {
     started_at: Instant,
     drives: RefCell<Vec<MountedDrive>>,
     mounting: RefCell<HashSet<String>>,
+    ejected: RefCell<HashSet<String>>,
+    unmountable: RefCell<HashSet<String>>,
+    retries: RefCell<HashMap<String, u8>>,
+    usage_cache: RefCell<HashMap<PathBuf, (u64, u64)>>,
+    usage_in_flight: Arc<Mutex<HashSet<PathBuf>>>,
     toasted_mounts: RefCell<HashSet<PathBuf>>,
 }
 
@@ -184,6 +190,11 @@ impl DriveManager {
                 started_at: Instant::now(),
                 drives: RefCell::new(Vec::new()),
                 mounting: RefCell::new(HashSet::new()),
+                ejected: RefCell::new(HashSet::new()),
+                unmountable: RefCell::new(HashSet::new()),
+                retries: RefCell::new(HashMap::new()),
+                usage_cache: RefCell::new(HashMap::new()),
+                usage_in_flight: Arc::new(Mutex::new(HashSet::new())),
                 toasted_mounts: RefCell::new(HashSet::new()),
             }),
         };
@@ -211,9 +222,33 @@ impl DriveManager {
             }
         });
 
+        // udev frequently populates ID_FS_TYPE / ID_FS_LABEL milliseconds after `volume_added`, firing
+        // `volume_changed`; listening here ensures hotplugged disks never miss automounting (`H210`).
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.monitor.connect_volume_changed(move |_, volume| {
+            if let Some(inner) = weak.upgrade() {
+                Self { inner }.maybe_automount_volume(volume);
+            }
+        });
+
+        let weak = Rc::downgrade(&self.inner);
+        self.inner.monitor.connect_drive_connected(move |_, _| {
+            let deferred = weak.clone();
+            glib::timeout_add_local_once(Duration::from_millis(250), move || {
+                if let Some(inner) = deferred.upgrade() {
+                    Self { inner }.automount_all_volumes();
+                }
+            });
+        });
+
         let weak = Rc::downgrade(&self.inner);
         self.inner.monitor.connect_mount_added(move |_, mount| {
             if let Some(inner) = weak.upgrade() {
+                if let Some(dev) = mount.volume().and_then(|v| v.identifier(UNIX_DEVICE)) {
+                    inner.retries.borrow_mut().remove(dev.as_str());
+                    inner.unmountable.borrow_mut().remove(dev.as_str());
+                    inner.ejected.borrow_mut().remove(dev.as_str());
+                }
                 let this = Self { inner };
                 this.sync_drives();
                 this.maybe_notify_removable(mount);
@@ -223,9 +258,15 @@ impl DriveManager {
         let weak = Rc::downgrade(&self.inner);
         self.inner.monitor.connect_mount_removed(move |_, mount| {
             if let Some(inner) = weak.upgrade() {
+                if let Some(dev) = mount.volume().and_then(|v| v.identifier(UNIX_DEVICE)) {
+                    // Remember intentional unmounts/ejects (or pre-format unmounts) while the device remains
+                    // physically attached; `volume_removed` clears this on unplug so replugging always automounts.
+                    inner.ejected.borrow_mut().insert(dev.to_string());
+                }
                 let this = Self { inner };
                 if let Some(path) = mount.root().path() {
                     this.inner.toasted_mounts.borrow_mut().remove(&path);
+                    this.inner.usage_cache.borrow_mut().remove(&path);
                 }
                 this.sync_drives();
             }
@@ -237,6 +278,9 @@ impl DriveManager {
                 let this = Self { inner };
                 if let Some(dev) = volume.identifier(UNIX_DEVICE) {
                     this.inner.mounting.borrow_mut().remove(dev.as_str());
+                    this.inner.ejected.borrow_mut().remove(dev.as_str());
+                    this.inner.unmountable.borrow_mut().remove(dev.as_str());
+                    this.inner.retries.borrow_mut().remove(dev.as_str());
                 }
                 this.sync_drives();
             }
@@ -278,12 +322,17 @@ impl DriveManager {
         }
         let dev_str = volume.identifier(UNIX_DEVICE).map(|s| s.to_string());
         let label = volume.name().to_string();
+        let mut fs_type = String::new();
         if let Some(ref dev) = dev_str {
+            if self.inner.ejected.borrow().contains(dev) || self.inner.unmountable.borrow().contains(dev) {
+                return;
+            }
             let dev_path = Path::new(dev);
             let props = udev_props(dev_path);
             let hint_ignore = props.get("UDISKS_IGNORE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            fs_type = props.get("ID_FS_TYPE").cloned().unwrap_or_default();
             if is_hidden_partition(
-                props.get("ID_FS_TYPE").map(String::as_str),
+                if fs_type.is_empty() { None } else { Some(fs_type.as_str()) },
                 props.get("ID_PART_ENTRY_TYPE").map(String::as_str),
                 props.get("ID_FS_LABEL").map(String::as_str).or(Some(label.as_str())),
                 None,
@@ -295,30 +344,110 @@ impl DriveManager {
                 return;
             }
         } else {
-            // Non-block volumes (e.g. MTP phone/camera): only automount if explicitly flagged should_automount.
-            if !volume.should_automount() {
+            let key = format!("vol:{label}");
+            if self.inner.ejected.borrow().contains(&key)
+                || self.inner.unmountable.borrow().contains(&key)
+                || !self.inner.mounting.borrow_mut().insert(key)
+            {
                 return;
             }
         }
 
         let weak = Rc::downgrade(&self.inner);
         let dev_key = dev_str.clone();
+        let non_block_key = (dev_str.is_none()).then(|| format!("vol:{label}"));
         volume.mount(gio::MountMountFlags::NONE, None::<&gio::MountOperation>, gio::Cancellable::NONE, move |res| {
             let Some(inner) = weak.upgrade() else { return };
-            if let Some(ref k) = dev_key {
-                inner.mounting.borrow_mut().remove(k);
+            let mgr = Self { inner };
+            if let Some(ref k) = non_block_key {
+                mgr.inner.mounting.borrow_mut().remove(k);
             }
-            if let Err(err) = res {
-                glib::g_message!(
-                    "neodesk-shell",
-                    "automount skipped/failed for {}: {}",
-                    dev_key.as_deref().unwrap_or("volume"),
-                    err.message()
-                );
+            match res {
+                Ok(()) => {
+                    if let Some(ref k) = dev_key {
+                        mgr.inner.mounting.borrow_mut().remove(k);
+                        mgr.inner.retries.borrow_mut().remove(k);
+                    }
+                    mgr.sync_drives();
+                }
+                Err(err) => {
+                    let msg = err.message().to_string();
+                    if let Some(dev) = dev_key {
+                        mgr.handle_mount_failure(&dev, &fs_type, &msg);
+                    } else {
+                        if let Some(k) = non_block_key {
+                            mgr.inner.unmountable.borrow_mut().insert(k);
+                        }
+                        glib::g_message!("neodesk-shell", "automount skipped/failed for {label}: {msg}");
+                    }
+                }
+            }
+        });
+    }
+
+    fn handle_mount_failure(&self, dev: &str, fs_type: &str, msg: &str) {
+        let lower = msg.to_ascii_lowercase();
+        let fs_lower = fs_type.to_ascii_lowercase();
+
+        // Dirty Windows NTFS (Fast Startup / unclean eject) or journaled macOS HFS+: retry via UDisks2 with `force`,
+        // then `ro`, off the GTK main thread so valid user disks always mount cleanly on connect (`H210`).
+        let supports_force_fallback = matches!(fs_lower.as_str(), "ntfs" | "ntfs3" | "hfsplus");
+        if supports_force_fallback && let Some(obj_path) = neodesk_services::udisks::block_object_path(Path::new(dev)) {
+            let weak = Rc::downgrade(&self.inner);
+            let dev_clone = dev.to_owned();
+            let first_err = msg.to_owned();
+            let task = gio::spawn_blocking(move || {
+                let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+                    .map_err(|e| format!("system bus unavailable: {}", e.message()))?;
+                if let Ok(mp) = neodesk_services::udisks::mount_volume_with_options(&bus, &obj_path, Some("force")) {
+                    return Ok(mp);
+                }
+                neodesk_services::udisks::mount_volume_with_options(&bus, &obj_path, Some("ro"))
+            });
+            glib::spawn_future_local(async move {
+                let Some(inner) = weak.upgrade() else { return };
+                inner.mounting.borrow_mut().remove(&dev_clone);
+                if let Ok(Ok(_mp)) = task.await {
+                    inner.retries.borrow_mut().remove(&dev_clone);
+                    Self { inner }.sync_drives();
+                } else {
+                    inner.unmountable.borrow_mut().insert(dev_clone.clone());
+                    glib::g_message!(
+                        "neodesk-shell",
+                        "automount skipped/failed for {dev_clone} (even after force/ro fallback): {first_err}"
+                    );
+                }
+            });
+            return;
+        }
+
+        self.inner.mounting.borrow_mut().remove(dev);
+
+        // Transient spin-up / busy errors: schedule up to 2 short retries before giving up.
+        let transient = lower.contains("busy")
+            || lower.contains("already mounting")
+            || lower.contains("not ready")
+            || lower.contains("temporarily");
+        if transient {
+            let attempt = {
+                let mut map = self.inner.retries.borrow_mut();
+                let entry = map.entry(dev.to_owned()).or_insert(0);
+                *entry += 1;
+                *entry
+            };
+            if attempt <= 2 {
+                let weak = Rc::downgrade(&self.inner);
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    if let Some(inner) = weak.upgrade() {
+                        Self { inner }.automount_all_volumes();
+                    }
+                });
                 return;
             }
-            Self { inner }.sync_drives();
-        });
+        }
+
+        self.inner.unmountable.borrow_mut().insert(dev.to_owned());
+        glib::g_message!("neodesk-shell", "automount skipped/failed for {dev}: {msg}");
     }
 
     /// Reconcile mounted drives against the canonical drive-letter ledger and mirror live symlinks into
@@ -457,9 +586,21 @@ impl DriveManager {
 
         let mut mounted = Vec::new();
         let mut links = Vec::new();
+        let mut async_stat_targets = Vec::new();
         for (cand, letter_opt) in candidates.into_iter().zip(assigned) {
             let Some(letter) = letter_opt else { continue };
-            let (total_bytes, free_bytes) = statvfs_bytes(&cand.mount_point);
+            // Never block `neodesk-shell`'s GTK main thread on external/USB `statvfs(2)` (`H209`): query `/` inline
+            // and probe all other mount points off-thread with in-flight deduplication.
+            let (total_bytes, free_bytes) = if cand.mount_point == Path::new("/") {
+                statvfs_bytes(&cand.mount_point)
+            } else {
+                async_stat_targets.push(cand.mount_point.clone());
+                self.inner
+                    .usage_cache
+                    .borrow()
+                    .get(&cand.mount_point)
+                    .map_or((None, None), |&(t, f)| (Some(t), Some(f)))
+            };
             links.push((letter, cand.mount_point.clone()));
             mounted.push(MountedDrive {
                 letter,
@@ -477,7 +618,40 @@ impl DriveManager {
             glib::g_warning!("neodesk-shell", "could not sync runtime drive links: {err}");
         }
         (*self.inner.drives.borrow_mut()).clone_from(&mounted);
+        self.refresh_usage_async(async_stat_targets);
         mounted
+    }
+
+    fn refresh_usage_async(&self, targets: Vec<PathBuf>) {
+        for mp in targets {
+            let Ok(mut busy) = self.inner.usage_in_flight.lock() else { continue };
+            if !busy.insert(mp.clone()) {
+                continue;
+            }
+            drop(busy);
+            let weak = Rc::downgrade(&self.inner);
+            let in_flight = Arc::clone(&self.inner.usage_in_flight);
+            let task = gio::spawn_blocking(move || {
+                let res = statvfs_bytes(&mp);
+                if let Ok(mut busy) = in_flight.lock() {
+                    busy.remove(&mp);
+                }
+                (mp, res)
+            });
+            glib::spawn_future_local(async move {
+                if let Ok((mp, (Some(total), Some(free)))) = task.await
+                    && let Some(inner) = weak.upgrade()
+                {
+                    inner.usage_cache.borrow_mut().insert(mp.clone(), (total, free));
+                    for drive in inner.drives.borrow_mut().iter_mut() {
+                        if drive.mount_point == mp {
+                            drive.total_bytes = Some(total);
+                            drive.free_bytes = Some(free);
+                        }
+                    }
+                }
+            });
+        }
     }
 
     fn maybe_notify_removable(&self, mount: &gio::Mount) {
@@ -499,84 +673,26 @@ impl DriveManager {
     }
 
     /// Display the interactive Windows `AutoPlay`-style frosted-glass toast asking the user what to do with `drive`.
+    /// Inspects removable media contents and `statvfs` off the GTK main thread so slow USB drives never stall shell UI.
     pub fn show_autoplay_toast(&self, drive: &MountedDrive, gio_mount: Option<gio::Mount>) {
         let Some(notifications) = self.inner.notifications.clone() else { return };
-        let category = classify_removable_media(&drive.mount_point);
-        let size_text = match (drive.free_bytes, drive.total_bytes) {
-            (Some(free), Some(total)) => format!("{} free of {}", format_bytes(free), format_bytes(total)),
-            (None, Some(total)) => format_bytes(total),
-            _ => "Ready to use".to_owned(),
-        };
-
-        let mut actions = vec![
-            Action { key: "default".to_owned(), label: String::new() },
-            Action { key: "open".to_owned(), label: format!("Open folder ({}:)", drive.letter) },
-        ];
-        match category {
-            MediaCategory::PhotosAndVideos => {
-                actions.push(Action { key: "import".to_owned(), label: "Import Photos & Videos".to_owned() });
-            }
-            MediaCategory::Audio => {
-                actions.push(Action { key: "play".to_owned(), label: "Play Media".to_owned() });
-            }
-            MediaCategory::GamesAndApps | MediaCategory::Files => {}
-        }
-        actions.push(Action { key: "terminal".to_owned(), label: "Open in Terminal".to_owned() });
-        actions.push(Action { key: "eject".to_owned(), label: "Safely Eject".to_owned() });
-
-        let incoming = IncomingNotification {
-            app_name: "Removable Media".to_owned(),
-            replaces_id: 0,
-            app_icon: "drive-removable-media-usb".to_owned(),
-            summary: format!("{} ({}:) connected", drive.label, drive.letter),
-            body: format!("{size_text} · {}\nChoose what happens with this removable drive.", category.summary()),
-            actions,
-            urgency: Urgency::Normal,
-            progress: None,
-            transient: false,
-            resident: false,
-            desktop_entry: Some("org.neodesk.FileExplorer".to_owned()),
-            image_path: None,
-            image_data: None,
-            synchronous_tag: Some(format!("neodesk-autoplay-{}", drive.letter)),
-            expire_timeout: AUTOPLAY_TIMEOUT_MS,
-        };
-
-        let mp = drive.mount_point.clone();
-        let label = drive.label.clone();
-        let letter = drive.letter;
-        let home = self.inner.dirs.home.clone();
-        let notif_for_cb = notifications.clone();
         let weak = Rc::downgrade(&self.inner);
-
-        notifications.post_local(
-            incoming,
-            Some(Rc::new(move |action_key| match action_key {
-                "default" | "open" => {
-                    spawn_detached("neodesk", &["explorer", &mp.to_string_lossy()]);
-                }
-                "terminal" => {
-                    spawn_detached("neodesk", &["terminal", "--cwd", &mp.to_string_lossy()]);
-                }
-                "play" => {
-                    spawn_detached("neodesk", &["play", &mp.to_string_lossy()]);
-                }
-                "import" => {
-                    import_media_async(mp.clone(), home.clone(), label.clone(), notif_for_cb.clone());
-                }
-                "eject" => {
-                    eject_drive(
-                        gio_mount.clone(),
-                        mp.clone(),
-                        label.clone(),
-                        letter,
-                        notif_for_cb.clone(),
-                        weak.clone(),
-                    );
-                }
-                _ => {}
-            })),
-        );
+        let mut drive_owned = drive.clone();
+        let mp_probe = drive.mount_point.clone();
+        let home = self.inner.dirs.home.clone();
+        let task = gio::spawn_blocking(move || {
+            let category = classify_removable_media(&mp_probe);
+            let usage = statvfs_bytes(&mp_probe);
+            (category, usage)
+        });
+        glib::spawn_future_local(async move {
+            let Ok((category, (total_bytes, free_bytes))) = task.await else { return };
+            if total_bytes.is_some() {
+                drive_owned.total_bytes = total_bytes;
+                drive_owned.free_bytes = free_bytes;
+            }
+            post_autoplay_toast(&notifications, &drive_owned, category, gio_mount, home, weak);
+        });
     }
 
     /// Dispatch a warm-socket `drives` IPC request (`list`, `sync`, `path`, `autoplay`).
@@ -591,6 +707,9 @@ impl DriveManager {
                 Ok(json!({ "drives": drives.iter().map(drive_to_json).collect::<Vec<_>>() }))
             }
             "sync" => {
+                self.inner.ejected.borrow_mut().clear();
+                self.inner.unmountable.borrow_mut().clear();
+                self.inner.retries.borrow_mut().clear();
                 self.automount_all_volumes();
                 let drives = self.sync_drives();
                 Ok(json!({ "synced": true, "drives": drives.iter().map(drive_to_json).collect::<Vec<_>>() }))
@@ -628,6 +747,82 @@ impl DriveManager {
             other => Err(format!("drives: unknown action '{other}' (list, sync, path, autoplay)")),
         }
     }
+}
+
+fn post_autoplay_toast(
+    notifications: &NotificationDaemon,
+    drive: &MountedDrive,
+    category: MediaCategory,
+    gio_mount: Option<gio::Mount>,
+    home: PathBuf,
+    weak: Weak<Inner>,
+) {
+    let size_text = match (drive.free_bytes, drive.total_bytes) {
+        (Some(free), Some(total)) => format!("{} free of {}", format_bytes(free), format_bytes(total)),
+        (None, Some(total)) => format_bytes(total),
+        _ => "Ready to use".to_owned(),
+    };
+
+    let mut actions = vec![
+        Action { key: "default".to_owned(), label: String::new() },
+        Action { key: "open".to_owned(), label: format!("Open folder ({}:)", drive.letter) },
+    ];
+    match category {
+        MediaCategory::PhotosAndVideos => {
+            actions.push(Action { key: "import".to_owned(), label: "Import Photos & Videos".to_owned() });
+        }
+        MediaCategory::Audio => {
+            actions.push(Action { key: "play".to_owned(), label: "Play Media".to_owned() });
+        }
+        MediaCategory::GamesAndApps | MediaCategory::Files => {}
+    }
+    actions.push(Action { key: "terminal".to_owned(), label: "Open in Terminal".to_owned() });
+    actions.push(Action { key: "eject".to_owned(), label: "Safely Eject".to_owned() });
+
+    let incoming = IncomingNotification {
+        app_name: "Removable Media".to_owned(),
+        replaces_id: 0,
+        app_icon: "drive-removable-media-usb".to_owned(),
+        summary: format!("{} ({}:) connected", drive.label, drive.letter),
+        body: format!("{size_text} · {}\nChoose what happens with this removable drive.", category.summary()),
+        actions,
+        urgency: Urgency::Normal,
+        progress: None,
+        transient: false,
+        resident: false,
+        desktop_entry: Some("org.neodesk.FileExplorer".to_owned()),
+        image_path: None,
+        image_data: None,
+        synchronous_tag: Some(format!("neodesk-autoplay-{}", drive.letter)),
+        expire_timeout: AUTOPLAY_TIMEOUT_MS,
+    };
+
+    let mp = drive.mount_point.clone();
+    let label = drive.label.clone();
+    let letter = drive.letter;
+    let notif_for_cb = notifications.clone();
+
+    notifications.post_local(
+        incoming,
+        Some(Rc::new(move |action_key| match action_key {
+            "default" | "open" => {
+                spawn_detached("neodesk", &["explorer", &mp.to_string_lossy()]);
+            }
+            "terminal" => {
+                spawn_detached("neodesk", &["terminal", "--cwd", &mp.to_string_lossy()]);
+            }
+            "play" => {
+                spawn_detached("neodesk", &["play", &mp.to_string_lossy()]);
+            }
+            "import" => {
+                import_media_async(mp.clone(), home.clone(), label.clone(), notif_for_cb.clone());
+            }
+            "eject" => {
+                eject_drive(gio_mount.clone(), mp.clone(), label.clone(), letter, notif_for_cb.clone(), weak.clone());
+            }
+            _ => {}
+        })),
+    );
 }
 
 fn drive_to_json(d: &MountedDrive) -> Value {
@@ -736,6 +931,11 @@ fn eject_drive(
     notifications: NotificationDaemon,
     weak: Weak<Inner>,
 ) {
+    let ejected_dev =
+        gio_mount.as_ref().and_then(MountExt::volume).and_then(|v| v.identifier(UNIX_DEVICE)).map(|s| s.to_string());
+    if let (Some(dev), Some(inner)) = (&ejected_dev, weak.upgrade()) {
+        inner.ejected.borrow_mut().insert(dev.clone());
+    }
     let loop_dev = gio_mount
         .as_ref()
         .and_then(MountExt::volume)

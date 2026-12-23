@@ -30,7 +30,6 @@ from tests.ui import fuse_stick
 from tests.ui.explorer_driver import Explorer, explorer_built, running
 from tests.ui.shell_driver import wait_for
 from tests.ui.test_explorer import row, select, wait_title
-from tests.ui.test_explorer_commands import sidebar_menu
 from tests.ui.test_explorer_look import Box, Screen, origin
 from tests.ui.test_explorer_operations import MEDIA, on_a_stick, stick_gone
 from tests.ui.test_explorer_views import click, config
@@ -368,28 +367,18 @@ def root_device() -> str:
     return NO_DEVICE
 
 
-def test_a_volume_not_mounted_on_the_systems_disk_has_no_cleanup_and_a_fixed_name(tmp_path: Path) -> None:
-    """PROP-04: a partition of the system's disk not mounted has Properties alone, without Clean up or a new name.
+def test_unmounted_local_volumes_are_never_shown_as_click_to_mount(tmp_path: Path) -> None:
+    """H210: disks always automount on connect; unmounted local volumes never appear as '(click to mount)' cards.
 
-    As the owner's Mac partition, which Linux cannot mount: its page has no Clean up (nothing is there to clean until
-    it is mounted), no Format, and a read-only name (the owner's rule: nothing on the system's disk is relabelled).
-    GIO lists it from fstab (``LIBMOUNT_FSTAB``, read by libmount for GLib): a "user" entry, not mounted.
+    An unmounted fstab/foreign partition (``LIBMOUNT_FSTAB`` ``noauto,user``) stays hidden from the Drives grid
+    and sidebar instead of offering a manual click-to-mount entry.
     """
     fstab = tmp_path / "fstab"
     fstab.write_text(f"{root_device()} {MEDIA / NOT_MOUNTED} ext4 noauto,user 0 0\n", encoding="utf-8")
     with running(tmp_path, extra_env={"LIBMOUNT_FSTAB": str(fstab)}) as explorer:
-        assert sidebar_menu(explorer, NOT_MOUNTED) == [
-            PROPERTIES,
-            "Create Drive Image…",
-            "Clone Drive to Another Disk…",
-        ], "only Properties and disk imaging"
-        assert explorer.act(PROPERTIES, "menu item")
-        assert explorer.wait(lambda: PROPERTIES in explorer.titles()), explorer.titles()
-        assert explorer.wait(lambda: explorer.has("Type: Unmounted Drive", "label")), "the drive's own page"
-        shoot(explorer, "prop-not-mounted")
-        assert not explorer.showing("Cleanup your drive contents"), "nothing to clean on a volume not mounted"
-        assert not explorer.showing("Format drive"), "on the system's disk"
-        name_stays(explorer, NOT_MOUNTED)
+        assert explorer.wait(lambda: explorer.showing(SYSTEM_DRIVE)), "system drive is shown"
+        assert not explorer.showing(NOT_MOUNTED), "unmounted local volume must not appear as a click-to-mount drive"
+        assert not explorer.showing("click to mount"), "click-to-mount wording must never appear"
 
 
 @pytest.mark.parametrize("theme", THEMES)

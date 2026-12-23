@@ -268,6 +268,8 @@ package() {
 		"$pkgdir/usr/lib/modprobe.d/neodesk-rtlsdr-blacklist.conf"
 	install -Dm644 data/os/modprobe/99-neodesk-nvidia.conf \
 		"$pkgdir/usr/lib/modprobe.d/99-neodesk-nvidia.conf"
+	install -Dm644 data/os/modprobe/90-neodesk-usb-storage-quirks.conf \
+		"$pkgdir/usr/lib/modprobe.d/90-neodesk-usb-storage-quirks.conf"
 	install -Dm644 data/os/fontconfig/60-neodesk-windows-fonts.conf "$pkgdir/etc/fonts/conf.d/60-neodesk-windows-fonts.conf"
 	install -Dm644 -t "$pkgdir/usr/share/fonts/neodesk-selawik" data/os/fonts/selawik/*.ttf data/os/fonts/selawik/OFL.txt
 	install -Dm644 data/os/profile.d/neodesk-drives.sh "$pkgdir/etc/profile.d/neodesk-drives.sh"

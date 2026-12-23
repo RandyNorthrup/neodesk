@@ -5,8 +5,11 @@
 //! access (pinned folders as cards), Drives (each with its capacity bar, red above 90 %), and Favorites (pinned
 //! files, as Windows 11's Home shows them). Each widget folds under its header.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -37,6 +40,7 @@ type Cards = RefCell<Vec<(glib::WeakRef<gtk::Button>, Entry)>>;
 /// Live handles to a rendered drive card's storage meter so capacity updates in place without rebuilding Home.
 struct DriveMeter {
     root: Option<String>,
+    mount_point: Option<PathBuf>,
     button: gtk::Button,
     bar: Option<gtk::LevelBar>,
     detail: Option<gtk::Label>,
@@ -57,15 +61,72 @@ pub fn usage_metrics(usage: drives::Usage) -> (f64, String, bool) {
     (share, label, usage.nearly_full)
 }
 
+fn apply_usage_update(
+    meters: &RefCell<Vec<DriveMeter>>,
+    cache: &RefCell<HashMap<String, drives::Usage>>,
+    root: &str,
+    usage: drives::Usage,
+) {
+    cache.borrow_mut().insert(root.to_owned(), usage);
+    let mut meters = meters.borrow_mut();
+    for meter in meters.iter_mut() {
+        if meter.root.as_deref() != Some(root) {
+            continue;
+        }
+        let key = (usage.free, usage.total);
+        if meter.last == Some(key) {
+            continue;
+        }
+        meter.last = Some(key);
+        let (share, label, nearly_full) = usage_metrics(usage);
+        if let Some(ref bar) = meter.bar {
+            bar.set_value(share);
+            if nearly_full {
+                bar.remove_css_class("explorer-drive-bar");
+                bar.add_css_class("explorer-drive-full");
+            } else {
+                bar.remove_css_class("explorer-drive-full");
+                bar.add_css_class("explorer-drive-bar");
+            }
+            bar.update_property(&[gtk::accessible::Property::Label(&label)]);
+        }
+        if let Some(ref detail) = meter.detail {
+            detail.set_label(&label);
+        }
+        meter.button.set_tooltip_text(Some(&label));
+    }
+}
+
+fn drive_fallback_metrics(drive: &drives::DriveInfo) -> Option<(f64, String, bool)> {
+    drive
+        .block_size_bytes
+        .filter(|&b| b > 0)
+        .map(|bytes| {
+            let cap = size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), crate::display::size_unit());
+            (0.0_f64, cap, false)
+        })
+        .or_else(|| {
+            if drive.root.is_some() {
+                Some((0.0_f64, "Checking space…".to_owned(), false))
+            } else if drive.kind == drives::DriveKind::Network {
+                Some((0.0_f64, "Network drive · Offline".to_owned(), false))
+            } else {
+                None
+            }
+        })
+}
+
 /// The Home page.
 pub struct HomePage {
     /// The scrolled page.
     pub widget: gtk::ScrolledWindow,
     content: gtk::Box,
     cards: Cards,
-    drive_meters: RefCell<Vec<DriveMeter>>,
+    drive_meters: Rc<RefCell<Vec<DriveMeter>>>,
+    usage_cache: Rc<RefCell<HashMap<String, drives::Usage>>>,
+    usage_in_flight: Arc<Mutex<HashSet<String>>>,
     /// Its menu (`HomePageContextMenu`) is wired.
-    menu: std::cell::Cell<bool>,
+    menu: Cell<bool>,
 }
 
 /// A widget of Home, open or folded as `key` of `[explorer]` says, which a fold keeps (`FoldersWidgetExpanded`,
@@ -197,38 +258,74 @@ impl HomePage {
             widget,
             content,
             cards: RefCell::default(),
-            drive_meters: RefCell::default(),
-            menu: std::cell::Cell::new(false),
+            drive_meters: Rc::new(RefCell::new(Vec::new())),
+            usage_cache: Rc::new(RefCell::new(HashMap::new())),
+            usage_in_flight: Arc::new(Mutex::new(HashSet::new())),
+            menu: Cell::new(false),
         }
     }
 
-    /// Re-query live filesystem capacity for each rendered drive card and update bars/labels in place.
+    /// Re-query live filesystem capacity for each rendered drive card off the GTK main thread and update bars/labels
+    /// in place so slow/failing USB enclosures or unreachable network mounts never freeze File Explorer (`H209`).
     pub fn refresh_drive_usage(&self) {
-        for meter in self.drive_meters.borrow_mut().iter_mut() {
-            let Some(root) = meter.root.as_deref() else { continue };
-            let Some(usage) = drives::usage(&gio::File::for_uri(root)) else { continue };
-            let key = (usage.free, usage.total);
-            if meter.last == Some(key) {
+        let targets: Vec<(String, Option<PathBuf>)> = self
+            .drive_meters
+            .borrow()
+            .iter()
+            .filter_map(|meter| {
+                let root = meter.root.clone()?;
+                if meter.mount_point.as_deref() == Some(Path::new("/")) {
+                    return None;
+                }
+                Some((root, meter.mount_point.clone()))
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel::<(String, drives::Usage)>();
+        let mut spawned = false;
+        for (root, mount_point) in targets {
+            let Ok(mut busy) = self.usage_in_flight.lock() else { continue };
+            if !busy.insert(root.clone()) {
                 continue;
             }
-            meter.last = Some(key);
-            let (share, label, nearly_full) = usage_metrics(usage);
-            if let Some(ref bar) = meter.bar {
-                bar.set_value(share);
-                if nearly_full {
-                    bar.remove_css_class("explorer-drive-bar");
-                    bar.add_css_class("explorer-drive-full");
-                } else {
-                    bar.remove_css_class("explorer-drive-full");
-                    bar.add_css_class("explorer-drive-bar");
+            drop(busy);
+            spawned = true;
+            let tx = tx.clone();
+            let in_flight = Arc::clone(&self.usage_in_flight);
+            let _ = std::thread::Builder::new().name("explorer-drive-usage".to_owned()).spawn(move || {
+                let usage = drives::usage(&gio::File::for_uri(&root))
+                    .or_else(|| mount_point.as_deref().and_then(drives::statvfs_usage));
+                if let Ok(mut busy) = in_flight.lock() {
+                    busy.remove(&root);
                 }
-                bar.update_property(&[gtk::accessible::Property::Label(&label)]);
-            }
-            if let Some(ref detail) = meter.detail {
-                detail.set_label(&label);
-            }
-            meter.button.set_tooltip_text(Some(&label));
+                if let Some(usage) = usage {
+                    let _ = tx.send((root, usage));
+                }
+            });
         }
+        drop(tx);
+        if !spawned {
+            return;
+        }
+
+        let meters_ref = Rc::downgrade(&self.drive_meters);
+        let cache_ref = Rc::downgrade(&self.usage_cache);
+
+        glib::timeout_add_local(std::time::Duration::from_millis(30), move || {
+            let (Some(meters), Some(cache)) = (meters_ref.upgrade(), cache_ref.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            loop {
+                match rx.try_recv() {
+                    Ok((root, usage)) => apply_usage_update(&meters, &cache, &root, usage),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return glib::ControlFlow::Break,
+                }
+            }
+        });
     }
 
     /// What the card that is `widget` is, if one is.
@@ -295,53 +392,7 @@ impl HomePage {
                 ("quick_access_widget_expanded", options.quick_access_widget_expanded),
             );
         }
-        let drive_cards = flow(DRIVES_PER_LINE, false);
-        for (index, drive) in services.drives.borrow().iter().enumerate() {
-            let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
-            names.push("drive-harddisk");
-            let usage = drives::drive_usage(drive);
-            let unmounted_fallback = if usage.is_none() {
-                drive
-                    .block_size_bytes
-                    .filter(|&b| b > 0)
-                    .map(|bytes| {
-                        let cap =
-                            size::size_string(i64::try_from(bytes).unwrap_or(i64::MAX), crate::display::size_unit());
-                        let label = match drive.fstype.as_deref() {
-                            Some(fs) if !fs.is_empty() => {
-                                format!("{cap} · {} (click to mount)", fs.to_ascii_uppercase())
-                            }
-                            _ => format!("{cap} (click to mount)"),
-                        };
-                        (0.0_f64, label, false)
-                    })
-                    .or_else(|| {
-                        (drive.kind == drives::DriveKind::Network && drive.root.is_none())
-                            .then(|| (0.0_f64, "Network drive · Click to reconnect".to_owned(), false))
-                    })
-            } else {
-                None
-            };
-            let metrics = usage.map(usage_metrics).or(unmounted_fallback);
-            let free = metrics.as_ref().map(|(_, label, _)| label.as_str());
-            let bar = metrics.as_ref().map(|(share, _, nearly_full)| (*share, *nearly_full));
-            let (button, level_bar, detail_lbl) = drive_card(&themed(&names), &drive.display_name(), free, bar);
-            self.drive_meters.borrow_mut().push(DriveMeter {
-                root: drive.root.clone(),
-                button: button.clone(),
-                bar: level_bar,
-                detail: detail_lbl,
-                last: usage.map(|u| (u.free, u.total)),
-            });
-            let weak = Rc::downgrade(host);
-            button.connect_clicked(move |_| {
-                if let Some(host) = weak.upgrade() {
-                    host.mount_drive(index, false);
-                }
-            });
-            with_menu(&self.cards, &button, Entry::Drive(index), host);
-            append(&drive_cards, &button);
-        }
+        let (drive_cards, needs_async_usage) = self.build_drive_cards(services, host);
         if options.show_drives_widget {
             append_onedrive_card(&self.cards, &drive_cards, services, host);
             self.add_widget(
@@ -350,6 +401,9 @@ impl HomePage {
                 services,
                 ("drives_widget_expanded", options.drives_widget_expanded),
             );
+        }
+        if needs_async_usage {
+            self.refresh_drive_usage();
         }
         let favorites = gtk::Box::new(gtk::Orientation::Vertical, 0);
         favorites.add_css_class("explorer-favorites");
@@ -366,6 +420,51 @@ impl HomePage {
                 ("favorites_widget_expanded", options.favorites_widget_expanded),
             );
         }
+    }
+
+    fn build_drive_cards<H: Host>(&self, services: &Rc<Services>, host: &Rc<H>) -> (gtk::FlowBox, bool) {
+        let drive_cards = flow(DRIVES_PER_LINE, false);
+        let mut needs_async_usage = false;
+        for (index, drive) in services.drives.borrow().iter().enumerate() {
+            let mut names: Vec<&str> = drive.icon_names.iter().map(String::as_str).collect();
+            names.push("drive-harddisk");
+            // Never block the GTK main thread on external USB or network mounts (`H209`): query `/` inline
+            // (in-memory VFS, <5 us) and probe all other mounted drives asynchronously via `refresh_drive_usage`.
+            let usage = if drive.mount_point.as_deref() == Some(Path::new("/")) {
+                let u = drives::statvfs_usage(Path::new("/"));
+                if let (Some(uri), Some(val)) = (drive.root.as_ref(), u) {
+                    self.usage_cache.borrow_mut().insert(uri.clone(), val);
+                }
+                u
+            } else if let Some(uri) = drive.root.as_deref() {
+                needs_async_usage = true;
+                self.usage_cache.borrow().get(uri).copied()
+            } else {
+                None
+            };
+            let fallback = if usage.is_none() { drive_fallback_metrics(drive) } else { None };
+            let metrics = usage.map(usage_metrics).or(fallback);
+            let free = metrics.as_ref().map(|(_, label, _)| label.as_str());
+            let bar = metrics.as_ref().map(|(share, _, nearly_full)| (*share, *nearly_full));
+            let (button, level_bar, detail_lbl) = drive_card(&themed(&names), &drive.display_name(), free, bar);
+            self.drive_meters.borrow_mut().push(DriveMeter {
+                root: drive.root.clone(),
+                mount_point: drive.mount_point.clone(),
+                button: button.clone(),
+                bar: level_bar,
+                detail: detail_lbl,
+                last: usage.map(|u| (u.free, u.total)),
+            });
+            let weak = Rc::downgrade(host);
+            button.connect_clicked(move |_| {
+                if let Some(host) = weak.upgrade() {
+                    host.mount_drive(index, false);
+                }
+            });
+            with_menu(&self.cards, &button, Entry::Drive(index), host);
+            append(&drive_cards, &button);
+        }
+        (drive_cards, needs_async_usage)
     }
 }
 

@@ -12,9 +12,9 @@ Restart=on-failure
 RestartSec=2
 KillMode=process
 MemoryLow=64M
-MemoryHigh=512M
-MemoryMax=1024M
-TasksMax=128
+MemoryHigh=1536M
+MemoryMax=2560M
+TasksMax=256
 
 [Install]
 WantedBy=graphical-session.target

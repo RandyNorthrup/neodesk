@@ -256,12 +256,20 @@ fn extract_mount_points(fs_props: &Variant) -> Vec<String> {
     out
 }
 
-/// Mount `UDisks2` filesystem `object_path` and return its mount point path.
+/// Mount `UDisks2` filesystem `object_path` with optional comma-separated mount `options` (e.g. `"force"`, `"ro"`)
+/// and return its mount point path.
 ///
 /// # Errors
 /// Returns an error if `UDisks2` refuses or fails to mount the filesystem.
-pub fn mount_volume(system_bus: &gio::DBusConnection, object_path: &str) -> Result<String, String> {
+pub fn mount_volume_with_options(
+    system_bus: &gio::DBusConnection,
+    object_path: &str,
+    options: Option<&str>,
+) -> Result<String, String> {
     let opts = glib::VariantDict::new(None);
+    if let Some(opt_str) = options.filter(|s| !s.is_empty()) {
+        opts.insert("options", opt_str);
+    }
     let params = Variant::tuple_from_iter([opts.end()]);
     let reply = system_bus
         .call_sync(
@@ -277,6 +285,25 @@ pub fn mount_volume(system_bus: &gio::DBusConnection, object_path: &str) -> Resu
         )
         .map_err(|err| format!("mount {object_path} failed: {}", err.message()))?;
     reply.child_value(0).str().map(str::to_owned).ok_or_else(|| "UDisks2 Mount returned unexpected reply".to_owned())
+}
+
+/// Mount `UDisks2` filesystem `object_path` and return its mount point path.
+///
+/// # Errors
+/// Returns an error if `UDisks2` refuses or fails to mount the filesystem.
+pub fn mount_volume(system_bus: &gio::DBusConnection, object_path: &str) -> Result<String, String> {
+    mount_volume_with_options(system_bus, object_path, None)
+}
+
+/// Build the canonical `UDisks2` block object path for a Linux block device (`/dev/sda1` →
+/// `"/org/freedesktop/UDisks2/block_devices/sda1"`).
+#[must_use]
+pub fn block_object_path(device: &std::path::Path) -> Option<String> {
+    let name = device.strip_prefix("/dev").ok()?.to_str()?;
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return None;
+    }
+    Some(format!("{UDISKS_ROOT}/block_devices/{name}"))
 }
 
 /// Unmount `volume` (if mounted) and power off its removable drive (if supported).
@@ -398,5 +425,11 @@ mod tests {
         assert_eq!(format_size(32_000_000_000), "32.0 GB");
         assert_eq!(format_size(512_000_000), "512 MB");
         assert_eq!(format_size(2_000_000_000_000), "2.0 TB");
+        assert_eq!(
+            block_object_path(std::path::Path::new("/dev/sda3")).as_deref(),
+            Some("/org/freedesktop/UDisks2/block_devices/sda3")
+        );
+        assert_eq!(block_object_path(std::path::Path::new("/dev/mapper/crypt")), None);
+        assert_eq!(block_object_path(std::path::Path::new("/tmp/foo")), None);
     }
 }

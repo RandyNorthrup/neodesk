@@ -23,6 +23,10 @@ pub const BORDER_SIZE: i32 = 2;
 pub const ROUNDING: i32 = 7;
 /// Smallest content size a tiled window is configured to.
 const MIN_CELL: i32 = 40;
+/// Minimum cell span along its longer axis before `reconcile` splits that leaf; smaller leaves fall back
+/// to splitting the largest cell in the workspace so opening many windows never crushes cells to tiny slivers
+/// or `0x0` Vulkan surfaces (`H209`).
+const MIN_SPLIT_SPAN: i32 = 360;
 /// Share of a split given to its first child.
 const SPLIT_RATIO: f64 = 0.5;
 /// Smallest share an edge drag can give a split's first child.
@@ -536,11 +540,27 @@ pub fn reconcile(
         match tree {
             None => *tree = Some(Node::Leaf(address.clone())),
             Some(t) => {
-                let leaves = t.leaves();
-                let target = focused
-                    .filter(|f| *f != address && leaves.iter().any(|l| l == f))
+                let mut current_cells = Vec::new();
+                t.cells(area, &mut current_cells);
+                let preferred = focused
+                    .filter(|f| *f != address && current_cells.iter().any(|(l, _)| l == f))
                     .map(str::to_owned)
-                    .or_else(|| leaves.last().cloned());
+                    .or_else(|| current_cells.last().map(|(l, _)| l.clone()));
+                let preferred_ok = preferred.as_deref().and_then(|p| {
+                    current_cells
+                        .iter()
+                        .find(|(l, _)| l == p)
+                        .filter(|(_, r)| r.size.w.max(r.size.h) >= MIN_SPLIT_SPAN)
+                        .map(|(l, _)| l.clone())
+                });
+                let target = preferred_ok
+                    .or_else(|| {
+                        current_cells
+                            .iter()
+                            .max_by_key(|(_, r)| i64::from(r.size.w.max(0)) * i64::from(r.size.h.max(0)))
+                            .map(|(l, _)| l.clone())
+                    })
+                    .or(preferred);
                 if let Some(target) = target {
                     t.split_leaf(&target, address, area);
                 }
@@ -691,5 +711,27 @@ mod tests {
         let c_rect = after.iter().find(|(id, _)| id == "c").unwrap().1;
         let a_rect = after.iter().find(|(id, _)| id == "a").unwrap().1;
         assert!(c_rect.loc.y < a_rect.loc.y && c_rect.loc.x == a_rect.loc.x);
+    }
+
+    #[test]
+    fn many_windows_split_largest_cell_instead_of_shrinking_to_zero() {
+        let mut tree = None;
+        let mut windows = Vec::new();
+        let mut focused: Option<String> = None;
+        for idx in 0..12 {
+            let addr = format!("0x{:x}", idx + 1);
+            windows.push(addr.clone());
+            let got = reconcile(&mut tree, &windows, focused.as_deref(), area(), Gaps::default());
+            assert_eq!(got.len(), idx + 1);
+            for (win, rect) in &got {
+                assert!(
+                    rect.size.w >= 160 && rect.size.h >= 160,
+                    "window {win} shrank below usable minimum ({:?}) with {} windows open",
+                    rect.size,
+                    idx + 1
+                );
+            }
+            focused = Some(addr);
+        }
     }
 }

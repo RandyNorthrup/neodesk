@@ -192,6 +192,8 @@ pub struct Services {
     listeners: RefCell<Vec<Listener>>,
     touch_listeners: RefCell<Vec<TouchListener>>,
     watches: RefCell<Vec<gio::FileMonitor>>,
+    drives_refresh_pending: Cell<bool>,
+    automount_attempted: RefCell<std::collections::HashSet<String>>,
 }
 
 impl Services {
@@ -240,6 +242,8 @@ impl Services {
             listeners: RefCell::default(),
             touch_listeners: RefCell::default(),
             watches: RefCell::default(),
+            drives_refresh_pending: Cell::new(false),
+            automount_attempted: RefCell::default(),
             dirs,
         });
         crate::display::set(&services.config.borrow().explorer);
@@ -247,6 +251,12 @@ impl Services {
         Self::follow(&services);
         Self::follow_config(&services);
         Self::follow_onedrive(&services);
+        let weak = Rc::downgrade(&services);
+        glib::idle_add_local_once(move || {
+            if let Some(services) = weak.upgrade() {
+                services.automount_connected_volumes();
+            }
+        });
         services
     }
 
@@ -451,14 +461,47 @@ impl Services {
     }
 
     fn follow(this: &Rc<Self>) {
+        let weak = Rc::downgrade(this);
+        this.monitor.connect_mount_added(move |_, mount| {
+            if let Some(services) = weak.upgrade()
+                && let Some(dev) = mount.volume().and_then(|v| v.identifier("unix-device"))
+            {
+                services.automount_attempted.borrow_mut().insert(dev.to_string());
+            }
+        });
+        let weak = Rc::downgrade(this);
+        this.monitor.connect_volume_removed(move |_, volume| {
+            if let Some(services) = weak.upgrade()
+                && let Some(dev) = volume.identifier("unix-device")
+            {
+                services.automount_attempted.borrow_mut().remove(dev.as_str());
+            }
+        });
+        for signal in ["volume-added", "volume-changed"] {
+            let weak = Rc::downgrade(this);
+            this.monitor.connect_local(signal, false, move |_| {
+                if let Some(services) = weak.upgrade() {
+                    services.automount_connected_volumes();
+                }
+                None
+            });
+        }
         for signal in
             ["mount-added", "mount-removed", "mount-changed", "volume-added", "volume-removed", "volume-changed"]
         {
             let weak = Rc::downgrade(this);
             this.monitor.connect_local(signal, false, move |_| {
-                if let Some(services) = weak.upgrade() {
-                    services.refresh_drives();
-                    services.notify(Change::Drives);
+                if let Some(services) = weak.upgrade()
+                    && !services.drives_refresh_pending.replace(true)
+                {
+                    let deferred = Rc::downgrade(&services);
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(100), move || {
+                        if let Some(services) = deferred.upgrade() {
+                            services.drives_refresh_pending.set(false);
+                            services.refresh_drives();
+                            services.notify(Change::Drives);
+                        }
+                    });
                 }
                 None
             });
@@ -564,6 +607,35 @@ impl Services {
         }
     }
 
+    /// Belt-and-suspenders automounter so any connected non-hidden disk mounts immediately even if File Explorer
+    /// starts before `neodesk-shell` finishes mounting (`H210`).
+    fn automount_connected_volumes(&self) {
+        for volume in self.monitor.volumes() {
+            if volume.get_mount().is_some() || !volume.can_mount() {
+                continue;
+            }
+            let Some(dev) = volume.identifier("unix-device").map(|s| s.to_string()) else {
+                continue;
+            };
+            let props = read_udev_props(std::path::Path::new(&dev));
+            let hint_ignore = props.get("UDISKS_IGNORE").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+            let label = volume.name().to_string();
+            if neodesk_core::drives::is_hidden_partition(
+                props.get("ID_FS_TYPE").map(String::as_str),
+                props.get("ID_PART_ENTRY_TYPE").map(String::as_str),
+                props.get("ID_FS_LABEL").map(String::as_str).or(Some(label.as_str())),
+                None,
+                hint_ignore,
+            ) {
+                continue;
+            }
+            if !self.automount_attempted.borrow_mut().insert(dev) {
+                continue;
+            }
+            volume.mount(gio::MountMountFlags::NONE, None::<&gio::MountOperation>, gio::Cancellable::NONE, |_| {});
+        }
+    }
+
     /// List the drives again (and keep their letters).
     pub fn refresh_drives(&self) {
         let mut book = self.letters.borrow_mut();
@@ -666,4 +738,29 @@ fn first_run(pins: Pins) -> Pins {
         glib::g_warning!("neodesk-explorer", "the default folders are not pinned: {err}");
     }
     pins
+}
+
+fn read_udev_props(dev_path: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut map = std::collections::BTreeMap::new();
+    let Ok(meta) = std::fs::metadata(dev_path) else {
+        return map;
+    };
+    let rdev = meta.rdev();
+    if rdev == 0 {
+        return map;
+    }
+    let maj = ((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff);
+    let min = (rdev & 0xff) | ((rdev >> 12) & !0xff);
+    let Ok(text) = std::fs::read_to_string(format!("/run/udev/data/b{maj}:{min}")) else {
+        return map;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("E:")
+            && let Some((k, v)) = rest.split_once('=')
+        {
+            map.insert(k.to_owned(), v.to_owned());
+        }
+    }
+    map
 }

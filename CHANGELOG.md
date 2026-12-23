@@ -5,6 +5,13 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **USB External Drive Hang/Freeze Resilience (`H209`) & Unconditional Auto-Mount / Zero "Click to Mount" UX (`H210`) (`data/os/modprobe/90-neodesk-usb-storage-quirks.conf`, `data/systemd/neodesk-explorer.service`, `crates/neodesk-comp/src/layout.rs`, `crates/neodesk-services/src/udisks.rs`, `crates/neodesk-shell/src/drives/mod.rs`, `crates/neodesk-explorer-core/src/drives.rs`, `crates/neodesk-explorer/src/{home,services}.rs`, `packaging/arch/{PKGBUILD,check-in-container.sh}`):**
+  - **UAS-Broken USB-SATA Bridge Quirks:** Packaged `/usr/lib/modprobe.d/90-neodesk-usb-storage-quirks.conf` forcing reliable `usb-storage` BOT (`:u`) on notoriously UAS-hanging JMicron (`152d:0562`, `0567`, `0578`, `0583`, `1561`, `9561`, `a578`) and Seagate (`0bc2:ab20`, `ab21`, `2322`) USB-SATA enclosures so plugged-in external drives never stall for 40 s and go offline.
+  - **Non-Blocking Off-Thread Storage Probing & `neodesk-explorer.service` Headroom:** Moved all non-`/` `statvfs(2)` and removable-media classification off GTK main threads across both `neodesk-explorer` and `neodesk-shell` with per-drive in-flight deduplication and 100 ms debounced `VolumeMonitor` refreshes, and raised `neodesk-explorer.service` cgroup limits (`MemoryHigh=1536M`, `MemoryMax=2560M`, `TasksMax=256`) so multi-window bursts never trap File Explorer in kernel `D`-state memory throttling.
+  - **Balanced Multi-Window Tiling Fallback (`neodesk-comp`):** Added `MIN_SPLIT_SPAN = 360` in `crates/neodesk-comp/src/layout.rs` so opening many windows automatically splits the largest-area cell instead of spiraling down to `0×0` Vulkan surfaces.
+  - **Always Auto-Mount Connected Disks & Remove `(click to mount)` (`H210`):** Upgraded `DriveManager` (`neodesk-shell`) to react to `volume_added`, `volume_changed`, and `drive_connected`, retry dirty Windows NTFS / journaled HFS+ volumes via `UDisks2` `force` then `ro` off-thread, retry transient spin-up errors, and respect explicit Safely Eject until unplug; added belt-and-suspenders automounting in `neodesk-explorer::Services` and removed `(click to mount)` / unmounted local block partitions from File Explorer so every mountable disk appears mounted automatically on connect while encrypted/hidden OS partitions stay cleanly out of the way.
+
 ## [0.2.1] - 2026-12-22
 
 ### Added

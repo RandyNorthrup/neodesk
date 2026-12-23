@@ -75,7 +75,7 @@ pub struct DriveInfo {
     pub letter: Option<char>,
     /// Its own name (the volume label, or "Local Disk").
     pub label: String,
-    /// Where it is mounted (None for a volume not mounted yet: a click mounts it, DRV-02).
+    /// Where it is mounted (`None` only for an offline mapped network share waiting to reconnect).
     pub root: Option<String>,
     /// Its local mount point.
     pub mount_point: Option<PathBuf>,
@@ -559,12 +559,7 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             .and_then(|p| table.iter().rev().find(|m| m.point == p).map(|m| m.fstype.clone()))
             .filter(|s| !s.is_empty())
             .or_else(|| device.as_deref().and_then(block_device_fstype))
-            .or_else(|| {
-                root.query_filesystem_info("filesystem::type", gio::Cancellable::NONE)
-                    .ok()
-                    .and_then(|i| i.attribute_string("filesystem::type"))
-                    .map(|s| s.to_string())
-            });
+            .or_else(|| root.uri_scheme().map(|s| s.to_string()).filter(|s| s != "file"));
         let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
         let is_loop = device.as_deref().is_some_and(neodesk_core::drives::is_loop_device);
         let mut icon_names = crate::item::icon_names(Some(&mount.icon()));
@@ -586,28 +581,10 @@ pub fn discover(monitor: &gio::VolumeMonitor, book: &mut LetterBook) -> Vec<Driv
             block_size_bytes,
         });
     }
-    for volume in monitor.volumes() {
-        if volume.get_mount().is_some() {
-            continue; // listed with its mount
-        }
-        let id = volume.identifier("uuid").and_then(|u| DriveId::filesystem(&u));
-        let device = volume.identifier(UNIX_DEVICE).map(|d| PathBuf::from(d.as_str()));
-        let fstype = device.as_deref().and_then(block_device_fstype);
-        let block_size_bytes = device.as_deref().and_then(block_device_size_bytes);
-        found.push(DriveInfo {
-            id,
-            letter: None,
-            label: volume.name().to_string(),
-            kind: kind_of(volume.drive().as_ref(), None),
-            root: None,
-            mount_point: None,
-            can_eject: volume.can_eject(),
-            icon_names: crate::item::icon_names(Some(&volume.icon())),
-            device,
-            fstype,
-            block_size_bytes,
-        });
-    }
+    // Unmounted local block volumes are never exposed as "click to mount" cards (`H210`): NeoDesk's resident
+    // `DriveManager` (and Explorer's volume watcher) automounts every mountable non-hidden disk as soon as it is
+    // connected, while hidden/encrypted OS partitions (EFI, WinRE, swap, FileVault APFS, BitLocker) stay cleanly
+    // hidden instead of cluttering the Drives grid.
 
     // Integrate persistent user-mapped network drives from `~/.config/neodesk/network-drives.toml` (`H88`):
     // - Pin their chosen drive letter (`M:`-`Z:`) and friendly label on live GVFS mounts.
