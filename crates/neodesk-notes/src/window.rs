@@ -221,6 +221,7 @@ impl NotesWindow {
             .tooltip_text("Create New Note (Ctrl+N)")
             .css_classes(["accent-btn"])
             .build();
+        new_note_btn.update_property(&[gtk::accessible::Property::Label("Create new note")]);
         header.pack_start(&compact_back_btn);
         header.pack_start(&folders_toggle_btn);
         header.pack_start(&new_note_btn);
@@ -579,6 +580,7 @@ impl NotesWindow {
                 .tooltip_text("Delete Folder (Keeps Notes)")
                 .css_classes(["folder-row", "danger-btn"])
                 .build();
+            del.update_property(&[gtk::accessible::Property::Label(&format!("Delete folder {}", folder.name))]);
             let s_del = Rc::clone(self);
             let fid = folder.id;
             del.connect_clicked(move |_| {
@@ -916,11 +918,13 @@ fn build_sidebar() -> (gtk::Box, gtk::Box, gtk::Entry, gtk::Button) {
     new_folder_box.add_css_class("new-folder-box");
     let new_folder_entry =
         gtk::Entry::builder().placeholder_text("New Folder…").hexpand(true).css_classes(["new-folder-entry"]).build();
+    new_folder_entry.update_property(&[gtk::accessible::Property::Label("New folder name")]);
     let add_folder_btn = gtk::Button::builder()
         .icon_name("list-add-symbolic")
         .tooltip_text("Create Folder")
         .css_classes(["folder-row"])
         .build();
+    add_folder_btn.update_property(&[gtk::accessible::Property::Label("Create folder")]);
     new_folder_box.append(&new_folder_entry);
     new_folder_box.append(&add_folder_btn);
 
@@ -958,18 +962,25 @@ fn build_editor_pane() -> EditorParts {
     let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     toolbar.add_css_class("notes-toolbar");
     let checklist_btn = gtk::Button::builder().label("☑").tooltip_text("Toggle Checklist (Ctrl+Shift+L)").build();
+    checklist_btn.update_property(&[gtk::accessible::Property::Label("Toggle checklist")]);
     let heading_btn = gtk::Button::builder().label("H").tooltip_text("Heading (Ctrl+Shift+H)").build();
+    heading_btn.update_property(&[gtk::accessible::Property::Label("Heading")]);
     let bold_btn = gtk::Button::builder().label("B").tooltip_text("Bold (Ctrl+B)").build();
+    bold_btn.update_property(&[gtk::accessible::Property::Label("Bold")]);
     let italic_btn = gtk::Button::builder().label("I").tooltip_text("Italic (Ctrl+I)").build();
+    italic_btn.update_property(&[gtk::accessible::Property::Label("Italic")]);
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
     let pin_btn = gtk::Button::builder().icon_name("view-pin-symbolic").tooltip_text("Pin Note (Ctrl+P)").build();
+    pin_btn.update_property(&[gtk::accessible::Property::Label("Pin note")]);
     let export_btn = gtk::Button::builder().label("Copy MD").tooltip_text("Copy as Markdown").build();
+    export_btn.update_property(&[gtk::accessible::Property::Label("Copy note as Markdown")]);
     let trash_btn = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
         .tooltip_text("Move to Recently Deleted")
         .css_classes(["danger-btn"])
         .build();
+    trash_btn.update_property(&[gtk::accessible::Property::Label("Move note to Recently Deleted")]);
     let restore_btn = gtk::Button::builder().label("Restore").css_classes(["accent-btn"]).visible(false).build();
     let purge_btn = gtk::Button::builder().label("Delete Forever").css_classes(["danger-btn"]).visible(false).build();
 
@@ -1093,5 +1104,33 @@ fn buffer_text(buffer: &gtk::TextBuffer) -> String {
 fn clear_children(container: &gtk::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_icon_or_glyph_button_and_input_exposes_atspi_accessible_label() {
+        let src = include_str!("window.rs");
+        for widget_var in [
+            "folders_toggle_btn",
+            "compact_back_btn",
+            "new_note_btn",
+            "new_folder_entry",
+            "add_folder_btn",
+            "del",
+            "search_entry",
+            "checklist_btn",
+            "heading_btn",
+            "bold_btn",
+            "italic_btn",
+            "pin_btn",
+            "export_btn",
+            "trash_btn",
+            "text_view",
+        ] {
+            let needle = format!("{widget_var}.update_property(&[gtk::accessible::Property::Label(");
+            assert!(src.contains(&needle), "neodesk-notes widget '{widget_var}' is missing an AT-SPI accessible label");
+        }
     }
 }

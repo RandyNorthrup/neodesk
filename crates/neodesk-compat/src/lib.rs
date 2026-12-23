@@ -1224,13 +1224,28 @@ fn effective_working_dir(manifest: &AppManifest, pfx: &Path) -> Option<PathBuf> 
         .filter(|parent| parent.is_dir())
 }
 
-/// Collect nested subdirectories (up to depth 2, capped at 16) under an executable's directory
-/// that contain `.dll` files and format them as Windows paths suitable for `WINEPATH`.
+/// Returns `true` when `dir` is a shared OS/root directory whose children belong to unrelated
+/// applications and must never be scanned upward as a single app's parent folder.
+fn is_shared_root_dir(dir: &Path, drive_c: &Path) -> bool {
+    if dir == drive_c || dir.parent().is_none() {
+        return true;
+    }
+    if let Ok(rel) = dir.strip_prefix(drive_c) {
+        let lower = rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        matches!(lower.as_str(), "" | "program files" | "program files (x86)" | "windows" | "users" | "programdata")
+    } else {
+        let lower = dir.to_string_lossy().to_ascii_lowercase();
+        matches!(lower.as_str(), "/" | "/home" | "/usr" | "/opt" | "/tmp" | "/var")
+    }
+}
+
+/// Collect nested (up to depth 3) and sibling/parent subdirectories (capped at 24) around an
+/// executable's directory that contain `.dll` files and format them as Windows paths for `WINEPATH`.
 ///
 /// Many portable Windows applications (Qt6/Qt5, SDL2, OpenSSL, MinGW, Scoop/winget zips) place
-/// their primary `.exe` in the app root or a `bin/` folder while storing shared libraries in
-/// sibling `bin/`, `lib/`, `dll/`, or `runtimes/` subdirectories; automatically surfacing those
-/// directories on `WINEPATH` eliminates `err:module:import_dll` failures with zero user setup.
+/// their primary `.exe` in `bin/` while storing shared libraries in `../`, `../lib/`, `dll/`,
+/// or `runtimes/` subdirectories; automatically surfacing those directories on `WINEPATH`
+/// eliminates `err:module:import_dll` failures with zero user setup.
 fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
     let drive_c = pfx.join("pfx/drive_c");
     let exe_path = neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, executable)
@@ -1239,10 +1254,21 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
         return Vec::new();
     };
     let mut dirs_found: Vec<PathBuf> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut queue: std::collections::VecDeque<(PathBuf, usize)> = std::collections::VecDeque::new();
+    seen.insert(parent.to_path_buf());
     queue.push_back((parent.to_path_buf(), 0));
+
+    // If the executable lives inside a nested `bin/` or arch folder (`App/bin/foo.exe`), also
+    // check the immediate app root (`App/`) and its sibling library folders (`App/lib/`, etc.).
+    if let Some(grandparent) = parent.parent().filter(|p| p.is_dir() && !is_shared_root_dir(p, &drive_c))
+        && seen.insert(grandparent.to_path_buf())
+    {
+        queue.push_back((grandparent.to_path_buf(), 1));
+    }
+
     while let Some((dir, depth)) = queue.pop_front() {
-        if dirs_found.len() >= 16 {
+        if dirs_found.len() >= 24 {
             break;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -1253,7 +1279,7 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                if depth < 2 {
+                if depth < 3 {
                     subdirs.push(p);
                 }
             } else if !has_dll && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
@@ -1265,7 +1291,9 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
         }
         subdirs.sort();
         for sub in subdirs {
-            queue.push_back((sub, depth + 1));
+            if seen.insert(sub.clone()) {
+                queue.push_back((sub, depth + 1));
+            }
         }
     }
     dirs_found
@@ -1280,9 +1308,36 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
         .collect()
 }
 
+/// Optional OS-provided fallback MinGW runtime DLL directory (`/usr/share/neodesk/compat/runtime-fallback/{x64,x86}`),
+/// appended strictly at the END of `WINEPATH` so app-bundled DLLs always take precedence while
+/// portable apps missing `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`, or `libstdc++-6.dll` still boot cleanly.
+fn fallback_runtime_dll_winepath_with_root(pfx: &Path, executable: &str, fallback_root: &Path) -> Option<String> {
+    let drive_c = pfx.join("pfx/drive_c");
+    let exe_path = neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, executable)
+        .unwrap_or_else(|| PathBuf::from(executable));
+    let is_64bit = pe::inspect_path(&exe_path).map_or(true, |info| info.is_64bit);
+    let arch_dir = fallback_root.join(if is_64bit { "x64" } else { "x86" });
+    arch_dir.is_dir().then(|| unix_to_wine_path(&arch_dir.to_string_lossy()))
+}
+
 /// Inject shared runtime environment variables (`DOTNET_ROOT`, `JAVA_HOME`, and `WINEPATH` with
-/// JRE `bin/` + nested app DLL directories) into a Windows launch environment.
+/// JRE `bin/`, nested/sibling app DLL directories, and tail fallback runtime DLLs) into a Windows
+/// launch environment.
 fn inject_runtime_env_paths(pfx: &Path, executable: &str, env: &mut HashMap<String, String>) {
+    inject_runtime_env_paths_with_fallback(
+        pfx,
+        executable,
+        env,
+        Path::new("/usr/share/neodesk/compat/runtime-fallback"),
+    );
+}
+
+fn inject_runtime_env_paths_with_fallback(
+    pfx: &Path,
+    executable: &str,
+    env: &mut HashMap<String, String>,
+    fallback_root: &Path,
+) {
     let drive_c = pfx.join("pfx/drive_c");
     if drive_c.join("Program Files/dotnet").exists() {
         env.insert("DOTNET_ROOT".to_owned(), "C:\\Program Files\\dotnet".to_owned());
@@ -1303,13 +1358,15 @@ fn inject_runtime_env_paths(pfx: &Path, executable: &str, env: &mut HashMap<Stri
             .or_insert_with(|| "--no-sandbox --disable-gpu-sandbox".to_owned());
     }
     extra_paths.extend(collect_app_dll_winepath(pfx, executable));
+    let existing = env.get("WINEPATH").filter(|s| !s.is_empty()).cloned();
+    if let Some(ex) = existing {
+        extra_paths.push(ex);
+    }
+    if let Some(fb) = fallback_runtime_dll_winepath_with_root(pfx, executable, fallback_root) {
+        extra_paths.push(fb);
+    }
     if !extra_paths.is_empty() {
-        let mut combined = extra_paths.join(";");
-        if let Some(existing) = env.get("WINEPATH").filter(|s| !s.is_empty()) {
-            combined.push(';');
-            combined.push_str(existing);
-        }
-        env.insert("WINEPATH".to_owned(), combined);
+        env.insert("WINEPATH".to_owned(), extra_paths.join(";"));
     }
 }
 
@@ -2943,5 +3000,35 @@ WINE REGISTRY Version 2
         assert!(wp.contains("C:\\Program Files\\Java\\jre\\bin"), "wp={wp}");
         assert!(wp.contains("C:\\NeoDeskApp\\bin"), "wp={wp}");
         assert!(wp.contains("C:\\NeoDeskApp\\lib\\qt6"), "wp={wp}");
+    }
+
+    #[test]
+    fn inject_runtime_env_paths_discovers_sibling_lib_and_appends_fallback_last() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("app");
+        let app_root = pfx.join("pfx/drive_c/Program Files/PortableSuite");
+        let bin_dir = app_root.join("bin");
+        let sibling_lib = app_root.join("lib");
+        let fallback_x64 = td.path().join("fallback/x64");
+        fs::create_dir_all(&bin_dir).expect("bin");
+        fs::create_dir_all(&sibling_lib).expect("lib");
+        fs::create_dir_all(&fallback_x64).expect("fallback");
+        fs::write(bin_dir.join("suite.exe"), b"MZ").expect("exe");
+        fs::write(app_root.join("root_shared.dll"), b"MZ").expect("root dll");
+        fs::write(sibling_lib.join("libcrypto-3-x64.dll"), b"MZ").expect("sibling dll");
+        fs::write(fallback_x64.join("libgcc_s_seh-1.dll"), b"MZ").expect("fallback dll");
+
+        let mut env = HashMap::new();
+        inject_runtime_env_paths_with_fallback(
+            &pfx,
+            "C:\\Program Files\\PortableSuite\\bin\\suite.exe",
+            &mut env,
+            &td.path().join("fallback"),
+        );
+        let wp = env.get("WINEPATH").expect("WINEPATH set");
+        assert!(wp.contains("C:\\Program Files\\PortableSuite"), "parent app root must be discovered: {wp}");
+        assert!(wp.contains("C:\\Program Files\\PortableSuite\\lib"), "sibling lib dir must be discovered: {wp}");
+        let expected_tail = unix_to_wine_path(&fallback_x64.to_string_lossy());
+        assert!(wp.ends_with(&expected_tail), "fallback runtime dir must be strictly last in WINEPATH: {wp}");
     }
 }

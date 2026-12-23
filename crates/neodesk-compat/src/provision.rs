@@ -478,7 +478,7 @@ pub(crate) fn stage_graphics_dlls_with_system_root(
 
     if wants_dxvk {
         let stamp = pfx.join(".dxvk-staged");
-        let expected_stamp = bundled_dll_fingerprint(&bundled_dxvk_64, &["dxgi.dll", "d3d11.dll"]);
+        let expected_stamp = bundled_dll_fingerprint(&bundled_dxvk_64, &["dxgi.dll", "d3d11.dll", "d3d9.dll"]);
         let stamp_is_bundled = fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == expected_stamp);
         if bundled_dxvk_64.is_dir() && !stamp_is_bundled {
             progress("Preparing DirectX graphics acceleration…");

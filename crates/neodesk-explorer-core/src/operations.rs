@@ -2041,4 +2041,41 @@ mod tests {
         assert!(matches!(record_of(Operation::DeletePermanently, &mut pairs, &cancel), Some(Record::Delete(_))));
         assert!(record_of(Operation::Copy, &mut [], &cancel).is_none());
     }
+
+    #[test]
+    fn windows_unique_name_preserves_dotted_folders_archives_unicode_and_long_names() {
+        let mut taken: std::collections::HashSet<String> = [
+            "release.v2.0.final",
+            "release.v2.0.final (2)",
+            "snapshot.tar.zst",
+            "snapshot.tar (2).zst",
+            "café_档案.tar.xz",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+        // Dotted folder keeps its entire dotted name as stem (never splits `.final` as extension).
+        assert_eq!(
+            windows_unique_name("release.v2.0.final", true, |c| !taken.contains(c)),
+            Some("release.v2.0.final (3)".to_owned())
+        );
+        // Multi-extension archive keeps `.zst` suffix and increments cleanly from (2) -> (3).
+        assert_eq!(
+            windows_unique_name("snapshot.tar.zst", false, |c| !taken.contains(c)),
+            Some("snapshot.tar (3).zst".to_owned())
+        );
+        // Unicode archive filename collision.
+        assert_eq!(
+            windows_unique_name("café_档案.tar.xz", false, |c| !taken.contains(c)),
+            Some("café_档案.tar (2).xz".to_owned())
+        );
+        // Long filename collision-safe duplicate naming.
+        let long_name = format!("{}.tar.zst", "x".repeat(200));
+        taken.insert(long_name.clone());
+        assert_eq!(
+            windows_unique_name(&long_name, false, |c| !taken.contains(c)),
+            Some(format!("{}.tar (2).zst", "x".repeat(200)))
+        );
+    }
 }

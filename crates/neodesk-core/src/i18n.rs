@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Native localized UI string bundles (`en`, `es`, `fr`, `de`, `ja`, `ko`) with automatic POSIX / BCP-47 locale
-//! resolution and graceful English fallback.
+//! Native localized UI string bundles (`en`, `es`, `fr`, `de`, `ja`, `ko`, `pt-BR`, `zh-CN`) with
+//! automatic POSIX / BCP-47 locale resolution and graceful English fallback.
 
 /// Supported desktop UI locales.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,13 +20,17 @@ pub enum Locale {
     Ja,
     /// Korean (`한국어`).
     Ko,
+    /// Brazilian Portuguese (`Português (Brasil)`).
+    PtBr,
+    /// Simplified Chinese (`简体中文`).
+    ZhCn,
 }
 
 impl Locale {
     /// All supported locales in presentation order.
-    pub const ALL: [Self; 6] = [Self::En, Self::Es, Self::Fr, Self::De, Self::Ja, Self::Ko];
+    pub const ALL: [Self; 8] = [Self::En, Self::Es, Self::Fr, Self::De, Self::Ja, Self::Ko, Self::PtBr, Self::ZhCn];
 
-    /// Canonical BCP-47 primary language tag.
+    /// Canonical BCP-47 language tag.
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
@@ -36,6 +40,8 @@ impl Locale {
             Self::De => "de",
             Self::Ja => "ja",
             Self::Ko => "ko",
+            Self::PtBr => "pt-BR",
+            Self::ZhCn => "zh-CN",
         }
     }
 
@@ -49,10 +55,13 @@ impl Locale {
             Self::De => "Deutsch",
             Self::Ja => "日本語",
             Self::Ko => "한국어",
+            Self::PtBr => "Português (Brasil)",
+            Self::ZhCn => "简体中文",
         }
     }
 
-    /// Parse a POSIX (`es_MX.UTF-8`, `fr_FR`, `de_DE.UTF-8@euro`) or BCP-47 (`ja-JP`, `ko`) language tag.
+    /// Parse a POSIX (`es_MX.UTF-8`, `pt_BR.UTF-8`, `zh_CN.UTF-8`, `de_DE.UTF-8@euro`) or BCP-47
+    /// (`ja-JP`, `pt-BR`, `zh-Hans`, `ko`) language tag.
     #[must_use]
     pub fn from_tag(tag: &str) -> Option<Self> {
         let trimmed = tag.trim();
@@ -67,6 +76,8 @@ impl Locale {
             "de" => Some(Self::De),
             "ja" => Some(Self::Ja),
             "ko" => Some(Self::Ko),
+            "pt" => Some(Self::PtBr),
+            "zh" => Some(Self::ZhCn),
             _ => None,
         }
     }
@@ -398,6 +409,78 @@ const KO: UiStrings = UiStrings {
     action_cancel: "취소",
 };
 
+const PT_BR: UiStrings = UiStrings {
+    locale: Locale::PtBr,
+    launcher_placeholder: "Pesquisar apps, arquivos, web ou calcular…",
+    launcher_no_results: "Nenhum resultado encontrado",
+    power_lock: "Bloquear",
+    power_sleep: "Suspender",
+    power_restart: "Reiniciar",
+    power_shutdown: "Desligar",
+    power_logout: "Sair",
+    bar_network: "Rede",
+    bar_bluetooth: "Bluetooth",
+    bar_sound: "Som",
+    bar_battery: "Bateria",
+    bar_notifications: "Notificações",
+    settings: "Configurações",
+    osk_title: "Teclado na tela",
+    osk_title_compact: "Teclado",
+    osk_emoji_title: "Emojis e símbolos",
+    osk_emoji_btn: "Emoji",
+    osk_keys_btn: "Teclas",
+    osk_float_btn: "Flutuar",
+    osk_dock_btn: "Fixar",
+    osk_hide_tooltip: "Ocultar teclado (Super+Ctrl+K)",
+    osk_layout_tooltip: "Layout do teclado",
+    screenshot_annotate: "Anotar e recortar",
+    tool_crop: "Recortar",
+    tool_pen: "Caneta",
+    tool_arrow: "Seta",
+    tool_rect: "Caixa",
+    tool_redact: "Ocultar",
+    action_undo: "Desfazer",
+    action_copy: "Copiar",
+    action_save: "Salvar",
+    action_cancel: "Cancelar",
+};
+
+const ZH_CN: UiStrings = UiStrings {
+    locale: Locale::ZhCn,
+    launcher_placeholder: "搜索应用、文件、网页或计算…",
+    launcher_no_results: "无匹配结果",
+    power_lock: "锁定",
+    power_sleep: "睡眠",
+    power_restart: "重新启动",
+    power_shutdown: "关机",
+    power_logout: "注销",
+    bar_network: "网络",
+    bar_bluetooth: "蓝牙",
+    bar_sound: "声音",
+    bar_battery: "电池",
+    bar_notifications: "通知",
+    settings: "设置",
+    osk_title: "屏幕键盘",
+    osk_title_compact: "键盘",
+    osk_emoji_title: "表情与符号",
+    osk_emoji_btn: "表情",
+    osk_keys_btn: "按键",
+    osk_float_btn: "悬浮",
+    osk_dock_btn: "停靠",
+    osk_hide_tooltip: "隐藏键盘 (Super+Ctrl+K)",
+    osk_layout_tooltip: "键盘布局",
+    screenshot_annotate: "标注与裁剪",
+    tool_crop: "裁剪",
+    tool_pen: "画笔",
+    tool_arrow: "箭头",
+    tool_rect: "方框",
+    tool_redact: "遮挡",
+    action_undo: "撤销",
+    action_copy: "复制",
+    action_save: "保存",
+    action_cancel: "取消",
+};
+
 /// Fetch the static localized [`UiStrings`] bundle for `locale`.
 #[must_use]
 pub const fn strings_for(locale: Locale) -> &'static UiStrings {
@@ -408,6 +491,8 @@ pub const fn strings_for(locale: Locale) -> &'static UiStrings {
         Locale::De => &DE,
         Locale::Ja => &JA,
         Locale::Ko => &KO,
+        Locale::PtBr => &PT_BR,
+        Locale::ZhCn => &ZH_CN,
     }
 }
 
@@ -429,11 +514,17 @@ mod tests {
         assert_eq!(Locale::from_tag("de_DE.UTF-8@euro"), Some(Locale::De));
         assert_eq!(Locale::from_tag("ja_JP.UTF-8"), Some(Locale::Ja));
         assert_eq!(Locale::from_tag("ko-KR"), Some(Locale::Ko));
+        assert_eq!(Locale::from_tag("pt_BR.UTF-8"), Some(Locale::PtBr));
+        assert_eq!(Locale::from_tag("pt-PT"), Some(Locale::PtBr));
+        assert_eq!(Locale::from_tag("zh_CN.UTF-8"), Some(Locale::ZhCn));
+        assert_eq!(Locale::from_tag("zh-Hans"), Some(Locale::ZhCn));
         assert_eq!(Locale::from_tag("C.UTF-8"), None);
         assert_eq!(Locale::from_tag("POSIX"), None);
         assert_eq!(Locale::from_tag("zz_ZZ"), None);
 
         assert_eq!(Locale::resolve_with_env(Some("auto"), None, None, None, Some("fr_FR.UTF-8")), Locale::Fr);
+        assert_eq!(Locale::resolve_with_env(Some("auto"), None, None, None, Some("pt_BR.UTF-8")), Locale::PtBr);
+        assert_eq!(Locale::resolve_with_env(Some("auto"), None, Some("zh_CN.UTF-8"), None, Some("en")), Locale::ZhCn);
         assert_eq!(Locale::resolve_with_env(Some("ja"), Some("es"), Some("de"), None, Some("en")), Locale::Ja);
         assert_eq!(Locale::resolve_with_env(None, None, None, None, Some("C")), Locale::En);
     }

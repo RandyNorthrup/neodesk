@@ -817,4 +817,25 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), Some("theme = \"rose-gold\"\n"));
         assert!(!path.with_extension("toml.neodesk-tmp").exists());
     }
+
+    #[test]
+    fn every_icon_button_input_and_modal_dialog_exposes_atspi_accessible_label() {
+        let src = include_str!("window.rs");
+        for widget_var in [
+            "new_btn",
+            "open_btn",
+            "save_btn",
+            "find_btn",
+            "wrap_toggle",
+            "view",
+            "close_tab",
+            "find_entry",
+            "replace_entry",
+        ] {
+            let needle = format!("{widget_var}.update_property(&[gtk::accessible::Property::Label(");
+            assert!(src.contains(&needle), "neodesk-edit widget '{widget_var}' is missing an AT-SPI accessible label");
+        }
+        assert!(src.contains("FileDialog::builder().title(\"Open Text File\").modal(true)"));
+        assert!(src.contains("FileDialog::builder().title(\"Save File\").modal(true)"));
+    }
 }

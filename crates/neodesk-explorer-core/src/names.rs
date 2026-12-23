@@ -176,4 +176,31 @@ mod tests {
         assert_eq!(unique_copy_name("Ünïcödé 文件.tar.xz", &mut create).0.as_deref(), Some("Ünïcödé 文件.tar (1).xz"));
         assert_eq!(unique_copy_name("release.v1.2/notes", &mut create).0.as_deref(), Some("notes"));
     }
+
+    #[test]
+    fn archive_unicode_long_path_and_reserved_name_edge_cases() {
+        // Multi-extension archive suffixes & dotted folder paths.
+        assert_eq!(extension("pkg-0.2.3-x86_64.pkg.tar.zst"), ".zst");
+        assert_eq!(file_name_without_extension("pkg-0.2.3-x86_64.pkg.tar.zst"), "pkg-0.2.3-x86_64.pkg.tar");
+        assert_eq!(extension("/srv/releases.v2.0.final/source.tar.bz2"), ".bz2");
+        assert_eq!(file_name_without_extension("/srv/releases.v2.0.final/source.tar.bz2"), "source.tar");
+        assert_eq!(extension("/home/user/project.2026.12/README"), "");
+        assert_eq!(file_name_without_extension("/home/user/project.2026.12/README"), "README");
+
+        // Reserved device names with multi-extension archives remain refused; safe prefixes pass.
+        assert!(!is_valid_for_filename("CON.tar.zst", false));
+        assert!(!is_valid_for_filename("nul.tar.xz", false));
+        assert!(!is_valid_for_filename("COM1.log.gz", false));
+        assert!(is_valid_for_filename("console.tar.zst", false));
+        assert!(is_valid_for_filename("📦 backup 2026 — 日本語.tar.zst", false));
+
+        // Long UTF-8 path + repeated collisions keep exact stem/extension integrity.
+        let long_stem = "a".repeat(220);
+        let long_archive = format!("/deep/nested.v1/sub.v2/{long_stem}.tar.zst");
+        let mut taken: HashSet<String> =
+            [format!("{long_stem}.tar.zst"), format!("{long_stem}.tar (1).zst")].into_iter().collect();
+        let (made, attempts) = unique_copy_name(&long_archive, |n| taken.insert(n.to_owned()));
+        assert_eq!(made.as_deref(), Some(format!("{long_stem}.tar (2).zst").as_str()));
+        assert_eq!(attempts, 3);
+    }
 }
