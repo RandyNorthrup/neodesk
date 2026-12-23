@@ -2,11 +2,11 @@
   "summary": {
     "consoleSystems": 43,
     "packageManagerCertified": 500,
-    "updated": "2026-12-22",
+    "updated": "2026-12-23",
     "devicesCertified": 4,
-    "fleetCatalogCertified": 653,
-    "fleetGuiCertified": 313,
-    "totalHardwareRuns": 810
+    "fleetCatalogCertified": 1027,
+    "fleetGuiCertified": 676,
+    "totalHardwareRuns": 1543
   },
   "entries": [
     {
