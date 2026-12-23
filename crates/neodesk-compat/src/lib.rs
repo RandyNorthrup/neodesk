@@ -1292,6 +1292,16 @@ fn inject_runtime_env_paths(pfx: &Path, executable: &str, env: &mut HashMap<Stri
         env.insert("JAVA_HOME".to_owned(), "C:\\Program Files\\Java\\jre".to_owned());
         extra_paths.push("C:\\Program Files\\Java\\jre\\bin".to_owned());
     }
+    let wv2_root = drive_c.join("Program Files (x86)/Microsoft/EdgeWebView/Application");
+    if let Ok(entries) = fs::read_dir(&wv2_root)
+        && let Some(ver_dir) = entries.flatten().map(|e| e.path()).find(|p| p.join("msedgewebview2.exe").is_file())
+        && let Some(ver_name) = ver_dir.file_name().and_then(|n| n.to_str())
+    {
+        env.entry("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER".to_owned())
+            .or_insert_with(|| format!("C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\{ver_name}"));
+        env.entry("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS".to_owned())
+            .or_insert_with(|| "--no-sandbox --disable-gpu-sandbox".to_owned());
+    }
     extra_paths.extend(collect_app_dll_winepath(pfx, executable));
     if !extra_paths.is_empty() {
         let mut combined = extra_paths.join(";");
@@ -2911,17 +2921,24 @@ WINE REGISTRY Version 2
         let bin_dir = app_root.join("bin");
         let lib_dir = app_root.join("lib/qt6");
         let jre_bin = pfx.join("pfx/drive_c/Program Files/Java/jre/bin");
+        let wv2_ver = pfx.join("pfx/drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application/159.0.4402.55");
         fs::create_dir_all(&bin_dir).expect("bin");
         fs::create_dir_all(&lib_dir).expect("lib");
         fs::create_dir_all(&jre_bin).expect("jre");
+        fs::create_dir_all(&wv2_ver).expect("wv2");
         fs::write(app_root.join("app.exe"), b"MZ").expect("exe");
         fs::write(bin_dir.join("Qt6Core.dll"), b"MZ").expect("qt6");
         fs::write(lib_dir.join("SDL2.dll"), b"MZ").expect("sdl2");
         fs::write(jre_bin.join("java.exe"), b"MZ").expect("java");
+        fs::write(wv2_ver.join("msedgewebview2.exe"), b"MZ").expect("wv2");
 
         let mut env = HashMap::new();
         inject_runtime_env_paths(&pfx, "C:\\NeoDeskApp\\app.exe", &mut env);
         assert_eq!(env.get("JAVA_HOME").map(String::as_str), Some("C:\\Program Files\\Java\\jre"));
+        assert_eq!(
+            env.get("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").map(String::as_str),
+            Some("C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55")
+        );
         let wp = env.get("WINEPATH").expect("WINEPATH set");
         assert!(wp.contains("C:\\Program Files\\Java\\jre\\bin"), "wp={wp}");
         assert!(wp.contains("C:\\NeoDeskApp\\bin"), "wp={wp}");
