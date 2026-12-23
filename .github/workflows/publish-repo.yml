@@ -40,7 +40,8 @@ jobs:
         run: |
           printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >>/etc/pacman.conf
           pacman -Syu --noconfirm --needed \
-            base-devel rust git python aws-cli-v2 gnupg pacman-contrib sudo cmake ninja curl \
+            base-devel rust git python pybind11 python-setuptools aws-cli-v2 gnupg pacman-contrib \
+            sudo cmake ninja curl wget bzip2 \
             gtk4 gtk4-layer-shell libnm libsecret pipewire-jack wireplumber libsoup3 \
             libseccomp pam polkit libdrm libinput mesa seatd libxkbcommon
 
