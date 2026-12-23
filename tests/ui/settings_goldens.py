@@ -77,8 +77,9 @@ SCROLLBAR = (1146, 100, 14, 622)
 SIDEBAR_SCROLLBAR = (357, 145, 9, 588)
 MASKS: dict[str, list[tuple[int, int, int, int]]] = {
     "about": [(VALUES[0], 250, VALUES[1] - VALUES[0], 125), (VALUES[0], 400, VALUES[1] - VALUES[0], 295)],
-    # Host root filesystem type (ext4/btrfs/overlay), Secure Boot & Kernel Lockdown depend on the runner kernel.
-    "updates": [(600, 315, 540, 56)],
+    # Installed release version string (`NeoDesk vX.Y.Z`) and host root filesystem/Secure Boot/Lockdown
+    # status vary across releases and runner kernels.
+    "updates": [(600, 185, 540, 28), (600, 315, 540, 56)],
     "updates-1": [(600, 222, 540, 56)],
     "privacy": [(600, 182, 540, 34), (600, 472, 540, 80)],
     "privacy-1": [(600, 352, 540, 80)],
