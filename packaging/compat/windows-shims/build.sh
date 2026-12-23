@@ -225,6 +225,12 @@ clang "${CFLAGS[@]}" -c "$SCRIPT_DIR/appv_bridge.c" -o "$TMP_BUILD/appv_bridge.o
     /out:"$OUT_DIR/AppVIsvSubsystems64.dll" \
     "$TMP_BUILD/appv_bridge.obj" >/dev/null
 
+# 6b. Compile clean-room Windows 10/11 WebAuthn shim (`webauthn.dll`)
+clang "${CFLAGS[@]}" -c "$SCRIPT_DIR/webauthn.c" -o "$TMP_BUILD/webauthn.obj"
+"$LLD_LINK" /dll /nodefaultlib /entry:DllMain \
+    /out:"$OUT_DIR/webauthn.dll" \
+    "$TMP_BUILD/webauthn.obj" >/dev/null
+
 # 7. Compile OfficeC2RClient.exe native Click-to-Run update client bridge
 cat > "$TMP_BUILD/advapi32.def" <<'EOF'
 LIBRARY advapi32.dll

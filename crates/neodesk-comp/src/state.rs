@@ -287,12 +287,17 @@ impl ManagedWindow {
         if (max_sz.w > 0 && max_sz.w <= 4) || (max_sz.h > 0 && max_sz.h <= 4) {
             return true;
         }
-        // Wine spawns a tiny untitled `explorer.exe` system-tray dock pill (~147x47 / 160x20)
-        // whenever any Windows app registers a notification icon; exclude it from tiling so it
-        // never splits workspaces in half.
+        // Wine spawns an untitled `explorer.exe` system-tray dock window whenever any Windows app
+        // registers a notification icon (real Wine Explorer windows always carry a non-empty title).
+        // Excluding it unconditionally (regardless of any subsequent tiled configure size) ensures
+        // tray-icon stubs can never split a workspace in half with a giant white box.
         if self.app_id().eq_ignore_ascii_case("explorer.exe") && self.title().trim().is_empty() {
+            return true;
+        }
+        // Any untitled Windows `.exe` tray/notification icon surface (<= 48x48) must stay auxiliary.
+        if self.app_id().to_ascii_lowercase().ends_with(".exe") && self.title().trim().is_empty() {
             let sz = self.window.geometry().size;
-            if sz.w <= 260 && sz.h <= 96 {
+            if sz.w > 0 && sz.h > 0 && sz.w <= 48 && sz.h <= 48 {
                 return true;
             }
         }

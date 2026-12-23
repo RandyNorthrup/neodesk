@@ -636,6 +636,19 @@ fn ensure_dotnet_desktop_root(dirs: &XdgDirs, major: u8) -> Result<PathBuf, Stri
     let _ = fs::remove_file(&desk_zip);
     desk_res?;
 
+    // Best-effort ASP.NET Core Runtime (`Microsoft.AspNetCore.App`) for modern .NET desktop apps
+    // that embed a local web server or Blazor/SignalR host (e.g. ColorControl, media managers).
+    if let Ok(asp_ver) = fetch_dotnet_latest_version("aspnetcore/Runtime", major) {
+        let asp_zip = root.join(format!("aspnetcore-runtime-{asp_ver}-win-x64.zip"));
+        let asp_url = format!(
+            "https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/{asp_ver}/aspnetcore-runtime-{asp_ver}-win-x64.zip"
+        );
+        if curl_download(&asp_url, &asp_zip).is_ok() {
+            let _ = extract_zip(&asp_zip, &root);
+            let _ = fs::remove_file(&asp_zip);
+        }
+    }
+
     let _ = fs::write(&ready_stamp, format!("{rt_ver}\n{desk_ver}\n"));
     Ok(root)
 }
@@ -669,12 +682,13 @@ fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progr
 
 const WEBVIEW2_X64_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
 
-const SHIM_DLLS: [&str; 7] = [
+const SHIM_DLLS: [&str; 8] = [
     "ole32.dll",
     "ole32_wine.dll",
     "neodesk_compat_shim.dll",
     "sppc.dll",
     "neodesk_uia.dll",
+    "webauthn.dll",
     "winget.exe",
     "choco.exe",
 ];
