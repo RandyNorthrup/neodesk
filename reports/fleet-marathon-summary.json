@@ -1,84 +1,84 @@
 {
-  "updated": "2026-12-23T08:28:25Z",
+  "updated": "2026-12-23T09:04:52Z",
   "per_device": {
     "uhd617": {
-      "total": 220,
-      "pass": 138,
-      "gui_pass": 135,
-      "cli_pass": 3,
-      "fail": 61,
-      "skip": 21,
+      "total": 431,
+      "pass": 280,
+      "gui_pass": 264,
+      "cli_pass": 7,
+      "fail": 99,
+      "skip": 52,
       "error": 0
     },
     "irisxe": {
-      "total": 620,
-      "pass": 386,
-      "gui_pass": 372,
-      "cli_pass": 14,
-      "fail": 169,
-      "skip": 65,
+      "total": 1188,
+      "pass": 715,
+      "gui_pass": 651,
+      "cli_pass": 31,
+      "fail": 331,
+      "skip": 142,
       "error": 0
     },
     "gtx1650": {
-      "total": 773,
-      "pass": 519,
-      "gui_pass": 504,
-      "cli_pass": 15,
-      "fail": 172,
-      "skip": 82,
+      "total": 1399,
+      "pass": 870,
+      "gui_pass": 806,
+      "cli_pass": 34,
+      "fail": 307,
+      "skip": 222,
       "error": 0
     }
   },
-  "unique_verified_apps": 1027,
-  "unique_verified_gui": 676,
-  "unique_verified_cli": 351,
-  "multi_gpu_verified": 392,
-  "all_three_gpu_verified": 124,
-  "total_hardware_verifications": 1543,
+  "unique_verified_apps": 1356,
+  "unique_verified_gui": 986,
+  "unique_verified_cli": 370,
+  "multi_gpu_verified": 702,
+  "all_three_gpu_verified": 235,
+  "total_hardware_verifications": 2293,
   "toolkits": {
     "Qt6": {
-      "pass": 127,
-      "fail": 16
-    },
-    "3D/GPU": {
-      "pass": 259,
-      "fail": 76
-    },
-    "Win32": {
-      "pass": 507,
-      "fail": 238
-    },
-    "Java": {
-      "pass": 89,
+      "pass": 191,
       "fail": 26
     },
+    "3D/GPU": {
+      "pass": 411,
+      "fail": 139
+    },
+    "Win32": {
+      "pass": 949,
+      "fail": 461
+    },
+    "Java": {
+      "pass": 154,
+      "fail": 33
+    },
     "SDL": {
-      "pass": 55,
-      "fail": 4
+      "pass": 72,
+      "fail": 10
     },
     "Flutter": {
-      "pass": 29,
-      "fail": 11
+      "pass": 40,
+      "fail": 18
     },
     "WebView2/Tauri": {
-      "pass": 32,
-      "fail": 16
+      "pass": 47,
+      "fail": 28
     },
     "Qt5": {
-      "pass": 57,
-      "fail": 12
+      "pass": 117,
+      "fail": 19
     },
     "Electron/Chromium": {
-      "pass": 149,
-      "fail": 64
+      "pass": 237,
+      "fail": 116
     },
     ".NET": {
-      "pass": 60,
-      "fail": 29
+      "pass": 77,
+      "fail": 48
     },
     "GTK": {
-      "pass": 17,
-      "fail": 8
+      "pass": 40,
+      "fail": 10
     },
     "Unity": {
       "pass": 1,
@@ -86,28 +86,37 @@
     }
   },
   "top_failures": {
-    "no_window_mapped": 200,
-    "ui_defect:blank_solid": 58,
-    "error_dialog": 52,
-    "crash_before_window": 28,
-    "missing_dll": 24,
-    "ui_defect:flat_canvas": 17,
-    "cli_crash_seh": 9,
-    "ui_defect:blank_black": 6,
-    "ui_defect:blank_white": 5,
-    "cli_no_output": 3
+    "no_window_mapped": 366,
+    "ui_defect:blank_solid": 98,
+    "error_dialog": 90,
+    "crash_before_window": 67,
+    "ui_defect:flat_canvas": 38,
+    "missing_dll": 35,
+    "ui_defect:blank_black": 12,
+    "cli_no_output": 11,
+    "cli_crash_seh": 11,
+    "ui_defect:blank_white": 9
   },
   "top_missing_dlls": {
-    "msvbvm60.dll": 6,
+    "msvbvm60.dll": 8,
     "mfc42.dll": 6,
+    "mfc42u.dll": 5,
     "webauthn.dll": 3,
-    "mfc42u.dll": 3,
-    "qt6core.dll": 2,
-    "qt6gui.dll": 2,
-    "qt6svgwidgets.dll": 2,
-    "qt6widgets.dll": 2,
-    "windows.data.pdf.dll": 2,
+    "qt6core.dll": 3,
+    "qt6gui.dll": 3,
+    "qt6svgwidgets.dll": 3,
+    "qt6widgets.dll": 3,
+    "windows.data.pdf.dll": 3,
     "bcp47mrm.dll": 2,
-    "libcrypto-3.dll": 1
+    "qt5core.dll": 2,
+    "qt5gui.dll": 2,
+    "qt5network.dll": 2,
+    "qt5widgets.dll": 2,
+    "sdl2.dll": 2,
+    "libgcc_s_seh-1.dll": 2,
+    "mfc100.dll": 2,
+    "libcrypto-3.dll": 1,
+    "libgio-2.0-0.dll": 1,
+    "libglib-2.0-0.dll": 1
   }
 }
