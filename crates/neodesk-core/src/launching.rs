@@ -79,6 +79,14 @@ fn first_x11_socket_display(dir: &Path) -> Option<String> {
     nums.first().map(|n| format!(":{n}"))
 }
 
+fn spawn_reaped(command: &mut Command) -> io::Result<()> {
+    let mut child = command.spawn()?;
+    std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {
+        let _ = child.wait(); // holds the process until it ends, then collects it
+    })?;
+    Ok(())
+}
+
 /// Start `argv` in its own systemd scope under app.slice (as GNOME does), detached from NeoDesk.
 ///
 /// In its own scope the program lives on when NeoDesk (or the bar) restarts: a service's own processes are stopped
@@ -105,11 +113,7 @@ pub fn spawn<S: std::hash::BuildHasher>(argv: &[String], env: Option<&HashMap<St
     {
         command.env("DISPLAY", disp);
     }
-    let mut child = command.spawn()?;
-    std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {
-        let _ = child.wait(); // holds the process until it ends, then collects it
-    })?;
-    Ok(())
+    spawn_reaped(&mut command)
 }
 
 /// [`spawn`] with NeoDesk's own environment, as a [`Spawner`] takes it.
@@ -140,11 +144,7 @@ pub fn spawn_in(argv: &[String], folder: &Path) -> io::Result<()> {
     {
         command.env("DISPLAY", disp);
     }
-    let mut child = command.spawn()?;
-    std::thread::Builder::new().name("neodesk-reaper".to_owned()).spawn(move || {
-        let _ = child.wait(); // holds the process until it ends, then collects it
-    })?;
-    Ok(())
+    spawn_reaped(&mut command)
 }
 
 /// The desktop-entry category of terminals.

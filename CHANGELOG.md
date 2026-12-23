@@ -5,6 +5,8 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-23
+
 ### Fixed
 - **USB External Drive Hang/Freeze Resilience (`H209`) & Unconditional Auto-Mount / Zero "Click to Mount" UX (`H210`) (`data/os/modprobe/90-neodesk-usb-storage-quirks.conf`, `data/systemd/neodesk-explorer.service`, `crates/neodesk-comp/src/layout.rs`, `crates/neodesk-services/src/udisks.rs`, `crates/neodesk-shell/src/drives/mod.rs`, `crates/neodesk-explorer-core/src/drives.rs`, `crates/neodesk-explorer/src/{home,services}.rs`, `packaging/arch/{PKGBUILD,check-in-container.sh}`):**
   - **UAS-Broken USB-SATA Bridge Quirks:** Packaged `/usr/lib/modprobe.d/90-neodesk-usb-storage-quirks.conf` forcing reliable `usb-storage` BOT (`:u`) on notoriously UAS-hanging JMicron (`152d:0562`, `0567`, `0578`, `0583`, `1561`, `9561`, `a578`) and Seagate (`0bc2:ab20`, `ab21`, `2322`) USB-SATA enclosures so plugged-in external drives never stall for 40 s and go offline.
