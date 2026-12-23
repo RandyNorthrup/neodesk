@@ -473,6 +473,9 @@ fn clipboard_type_end_to_end() -> TestResult {
 
     // ── AC-CLIPTYPE-2: Empty clipboard & non-text PNG clipboard notify without typing ──
     clear_target_buffer(&clear_path, &out_path)?;
+    // Clear NeoDesk's clipboard-persistence manager (`H185`) before clearing the Wayland selection
+    // so it does not re-offer the closed `wl-copy` source's text.
+    let _ = shell_call(&warm_sock, &ShellRequest::new("clipboard").with("action", "clear-all"))?;
     clear_wl_clipboard(&runtime, wayland_name)?;
     let before_empty_notifs = notification_total(&warm_sock);
     let empty_reply = shell_call(&warm_sock, &ShellRequest::new("clipboard").with("action", "type"))?;
