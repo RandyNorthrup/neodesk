@@ -1,122 +1,127 @@
 {
-  "updated": "2026-12-23T09:04:52Z",
+  "updated": "2026-12-23T09:50:56Z",
   "per_device": {
     "uhd617": {
-      "total": 431,
-      "pass": 280,
-      "gui_pass": 264,
-      "cli_pass": 7,
-      "fail": 99,
-      "skip": 52,
+      "total": 671,
+      "pass": 449,
+      "gui_pass": 419,
+      "cli_pass": 13,
+      "fail": 152,
+      "skip": 70,
       "error": 0
     },
     "irisxe": {
-      "total": 1188,
-      "pass": 715,
-      "gui_pass": 651,
-      "cli_pass": 31,
-      "fail": 331,
-      "skip": 142,
+      "total": 1799,
+      "pass": 994,
+      "gui_pass": 911,
+      "cli_pass": 36,
+      "fail": 467,
+      "skip": 338,
       "error": 0
     },
     "gtx1650": {
-      "total": 1399,
-      "pass": 870,
-      "gui_pass": 806,
-      "cli_pass": 34,
-      "fail": 307,
-      "skip": 222,
+      "total": 1977,
+      "pass": 1162,
+      "gui_pass": 1075,
+      "cli_pass": 38,
+      "fail": 447,
+      "skip": 368,
       "error": 0
     }
   },
-  "unique_verified_apps": 1356,
-  "unique_verified_gui": 986,
-  "unique_verified_cli": 370,
-  "multi_gpu_verified": 702,
-  "all_three_gpu_verified": 235,
-  "total_hardware_verifications": 2293,
+  "unique_verified_apps": 1639,
+  "unique_verified_gui": 1265,
+  "unique_verified_cli": 374,
+  "multi_gpu_verified": 974,
+  "all_three_gpu_verified": 379,
+  "total_hardware_verifications": 2992,
   "toolkits": {
     "Qt6": {
-      "pass": 191,
-      "fail": 26
+      "pass": 234,
+      "fail": 39
     },
     "3D/GPU": {
-      "pass": 411,
-      "fail": 139
+      "pass": 534,
+      "fail": 189
     },
     "Win32": {
-      "pass": 949,
-      "fail": 461
+      "pass": 1352,
+      "fail": 675
     },
     "Java": {
-      "pass": 154,
-      "fail": 33
+      "pass": 169,
+      "fail": 37
     },
     "SDL": {
-      "pass": 72,
-      "fail": 10
+      "pass": 91,
+      "fail": 12
     },
     "Flutter": {
-      "pass": 40,
-      "fail": 18
+      "pass": 42,
+      "fail": 21
     },
     "WebView2/Tauri": {
-      "pass": 47,
-      "fail": 28
+      "pass": 59,
+      "fail": 34
     },
     "Qt5": {
-      "pass": 117,
-      "fail": 19
+      "pass": 172,
+      "fail": 27
     },
     "Electron/Chromium": {
-      "pass": 237,
-      "fail": 116
+      "pass": 324,
+      "fail": 158
     },
     ".NET": {
-      "pass": 77,
-      "fail": 48
+      "pass": 99,
+      "fail": 56
     },
     "GTK": {
-      "pass": 40,
-      "fail": 10
+      "pass": 54,
+      "fail": 11
     },
     "Unity": {
-      "pass": 1,
+      "pass": 2,
       "fail": 1
+    },
+    "Native Wayland": {
+      "pass": 71,
+      "fail": 12
     }
   },
   "top_failures": {
-    "no_window_mapped": 366,
-    "ui_defect:blank_solid": 98,
-    "error_dialog": 90,
-    "crash_before_window": 67,
-    "ui_defect:flat_canvas": 38,
-    "missing_dll": 35,
-    "ui_defect:blank_black": 12,
-    "cli_no_output": 11,
-    "cli_crash_seh": 11,
-    "ui_defect:blank_white": 9
+    "no_window_mapped": 482,
+    "error_dialog": 143,
+    "ui_defect:blank_solid": 136,
+    "crash_before_window": 104,
+    "ui_defect:flat_canvas": 57,
+    "missing_dll": 54,
+    "cli_no_output": 23,
+    "no_wayland_window": 20,
+    "cli_crash_seh": 18,
+    "ui_defect:blank_black": 15,
+    "ui_defect:blank_white": 14
   },
   "top_missing_dlls": {
-    "msvbvm60.dll": 8,
+    "qt6core.dll": 15,
+    "qt6gui.dll": 15,
+    "qt6widgets.dll": 15,
+    "qt6network.dll": 12,
+    "msvbvm60.dll": 9,
+    "libcrypto-3-x64.dll": 8,
     "mfc42.dll": 6,
+    "qt6core5compat.dll": 6,
+    "qt6qml.dll": 6,
+    "qt6quick.dll": 6,
+    "qt6svg.dll": 6,
     "mfc42u.dll": 5,
-    "webauthn.dll": 3,
-    "qt6core.dll": 3,
-    "qt6gui.dll": 3,
-    "qt6svgwidgets.dll": 3,
-    "qt6widgets.dll": 3,
-    "windows.data.pdf.dll": 3,
-    "bcp47mrm.dll": 2,
-    "qt5core.dll": 2,
-    "qt5gui.dll": 2,
-    "qt5network.dll": 2,
-    "qt5widgets.dll": 2,
-    "sdl2.dll": 2,
-    "libgcc_s_seh-1.dll": 2,
-    "mfc100.dll": 2,
-    "libcrypto-3.dll": 1,
-    "libgio-2.0-0.dll": 1,
-    "libglib-2.0-0.dll": 1
+    "qt6svgwidgets.dll": 5,
+    "qt5core.dll": 4,
+    "qt5gui.dll": 4,
+    "qt5widgets.dll": 4,
+    "libgcc_s_seh-1.dll": 4,
+    "qt6opengl.dll": 4,
+    "qt6quickcontrols2.dll": 4,
+    "qt6xml.dll": 4
   }
 }
