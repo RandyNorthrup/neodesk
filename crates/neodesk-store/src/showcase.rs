@@ -1146,6 +1146,18 @@ pub const STOREFRONT_PROFILES: &[StorefrontProfile] = &[
         reviews: REVIEWS_GENERAL,
     },
     StorefrontProfile {
+        package: "com.core447.StreamController",
+        oem_icon: "com.core447.StreamController",
+        developer: "Core447 (StreamController Team)",
+        rating_tenths: 48,
+        rating_count: "4.6K",
+        age_rating: "4+",
+        description: "Native Linux control app for Elgato Stream Deck hardware featuring customizable LCD keys, dial pages, OBS Studio & PipeWire plugins, and built-in NeoDesk HID udev integration.",
+        highlights: ["Native Elgato Stream Deck HID", "Custom LCD Key & Dial Pages", "OBS, Media & System Plugins"],
+        accent_rgb: (0.14, 0.48, 0.92),
+        reviews: REVIEWS_GENERAL,
+    },
+    StorefrontProfile {
         package: "battle-net",
         oem_icon: "org.neodesk.Games",
         developer: "Blizzard Entertainment (via NeoDesk)",

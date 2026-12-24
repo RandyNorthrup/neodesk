@@ -23,6 +23,7 @@ work="$(mktemp -d -p "${TMPDIR:-/var/tmp}" neodesk-repo-XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 
 version="$(sed -n 's/^pkgver=//p' "$root/packaging/arch/PKGBUILD")"
+pkgrel="$(sed -n 's/^pkgrel=//p' "$root/packaging/arch/PKGBUILD")"
 
 echo "==> Building neodesk ($version) Arch package..."
 mkdir -p "$work/neodesk"
@@ -39,9 +40,10 @@ fi
 	CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" makepkg --syncdeps --noconfirm
 )
 
-echo "==> Building neodesk-live ($version) lean online-ISO package..."
+echo "==> Building neodesk-live ($version-$pkgrel) lean online-ISO package..."
 mkdir -p "$work/neodesk-live"
 cp "$root/packaging/repo/neodesk-live/PKGBUILD" "$root/packaging/arch/neodesk.install" "$work/neodesk-live/"
+sed -i -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=$pkgrel/" "$work/neodesk-live/PKGBUILD"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$work/neodesk-live/"
 (cd "$work/neodesk-live" && makepkg --nodeps --noconfirm)
 

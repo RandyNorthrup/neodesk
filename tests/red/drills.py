@@ -1612,7 +1612,11 @@ DRILLS = [
         "explorer-no-bin-found",
         "an item on a filesystem with no Recycle Bin is told apart from a failure",
         "crates/neodesk-explorer-core/src/operations.rs",
-        "        Err(err) if err.matches(gio::IOErrorEnum::NotSupported) => {\n            not_trashable.push",
+        (
+            "        Err(err) if err.matches(gio::IOErrorEnum::NotSupported)"
+            " || err.matches(gio::IOErrorEnum::NoSpace) => {\n"
+            "            not_trashable.push"
+        ),
         "        Err(err) if err.matches(gio::IOErrorEnum::Busy) => {\n            not_trashable.push",
         _pytest("tests/ui/test_explorer_operations.py", "-k", "bin_refuses"),
         r"it is offered to be deleted permanently",
