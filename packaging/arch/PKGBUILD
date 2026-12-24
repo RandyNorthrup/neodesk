@@ -1,7 +1,7 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
-pkgver=0.2.4
-pkgrel=2
+pkgver=0.2.5
+pkgrel=1
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -12,7 +12,7 @@ license=('MIT')
 depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'libsecret' 'libwireplumber' 'graphene' 'gdk-pixbuf2' 'pango' 'fontconfig' 'freetype2' 'harfbuzz'
          'pixman' 'sqlite' 'libsoup3' 'libseccomp' 'pam' 'polkit' 'noto-fonts-emoji' 'ttf-dejavu'
-         'libdrm' 'libinput' 'mesa' 'ocl-icd' 'opencl-mesa' 'seatd' 'libxkbcommon' 'systemd-libs'
+         'libdrm' 'libinput' 'mesa' 'ocl-icd' 'opencl-mesa' 'unixodbc' 'xcb-util-cursor' 'seatd' 'libxkbcommon' 'systemd-libs'
          'ttf-carlito' 'ttf-caladea' 'ttf-liberation' 'cups' 'udisks2'
          'xorg-xwayland' 'cabextract' '7zip' 'unzip' 'innoextract' 'xdg-utils' 'xdg-user-dirs' 'xdg-desktop-portal'
          'scx-scheds' 'gamemode' 'gamescope' 'mangohud' 'greetd' 'cage' 'plymouth' 'qt5-wayland' 'qt6-wayland'
@@ -25,7 +25,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
          'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'openxr'
-         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'dkms' 'usbutils' 'dfu-util'
+         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'dkms' 'hwdata' 'pciutils' 'usbutils' 'dfu-util'
          'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
          'libretro-mesen' 'libretro-nestopia' 'libretro-bsnes' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
@@ -106,6 +106,8 @@ package() {
 	install -Dm644 -t "$pkgdir/usr/share/backgrounds/neodesk" data/wallpapers/neodesk-*.png
 	install -Dm644 -t "$pkgdir/usr/share/neodesk/wallpapers" data/wallpapers/neodesk-*.png data/wallpapers/neodesk-*.svg
 	install -Dm644 data/systemd/scx_lavd.service "$pkgdir/usr/lib/systemd/system/scx_lavd.service"
+	install -Dm644 data/systemd/neodesk-davinci-fix.path "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.path"
+	install -Dm644 data/systemd/neodesk-davinci-fix.service "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.service"
 	install -Dm644 data/systemd/neodesk-session.target "$pkgdir/usr/lib/systemd/user/neodesk-session.target"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"
@@ -162,6 +164,7 @@ package() {
 	install -Dm644 data/polkit/50-neodesk-trusted.rules "$pkgdir/usr/share/polkit-1/rules.d/50-neodesk-trusted.rules"
 	install -Dm644 data/applications/neodesk-settings.desktop "$pkgdir/usr/share/applications/neodesk-settings.desktop"
 	install -Dm644 data/applications/neodesk-task-manager.desktop "$pkgdir/usr/share/applications/neodesk-task-manager.desktop"
+	install -Dm644 data/applications/org.neodesk.DeviceManager.desktop "$pkgdir/usr/share/applications/org.neodesk.DeviceManager.desktop"
 	install -Dm644 data/applications/org.neodesk.DriveShare.desktop "$pkgdir/usr/share/applications/org.neodesk.DriveShare.desktop"
 	install -Dm644 data/applications/org.neodesk.Cluster.desktop "$pkgdir/usr/share/applications/org.neodesk.Cluster.desktop"
 	# The native image & PDF viewer (`neodesk view`).
@@ -251,6 +254,7 @@ package() {
 	install -Dm644 data/os/udev/60-neodesk-ioschedulers.rules "$pkgdir/usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules"
 	install -Dm644 data/os/udev/61-neodesk-power-perf.rules "$pkgdir/usr/lib/udev/rules.d/61-neodesk-power-perf.rules"
 	install -Dm755 data/os/bin/neodesk-cpu-epp "$pkgdir/usr/lib/neodesk/neodesk-cpu-epp"
+	install -Dm755 data/os/bin/neodesk-davinci-compat "$pkgdir/usr/lib/neodesk/neodesk-davinci-compat"
 	install -Dm755 data/os/bin/neodesk-sync-wine-mono "$pkgdir/usr/lib/neodesk/neodesk-sync-wine-mono"
 	install -Dm755 data/os/bin/neodesk-headless-audio "$pkgdir/usr/lib/neodesk/neodesk-headless-audio"
 	install -Dm755 data/os/bin/neodesk-rustdesk-defaults "$pkgdir/usr/lib/neodesk/neodesk-rustdesk-defaults"

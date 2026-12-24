@@ -49,6 +49,7 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 |---|---|
 | `neodesk explorer [PATH...]` | Open File Explorer window(s) or tabs |
 | `neodesk settings [PAGE]` | Open Settings (optionally jumping to any of the 23 page slugs, including `gaming`) |
+| `neodesk devices [toggle\|open\|close\|scan\|list [--all\|--json]]` | Open the native frosted-glass Windows-style Device Manager, trigger a hardware rescan, or print the live hardware inventory |
 | `neodesk task-manager [TAB]` | Open Task Manager (`processes`, `performance`, `startup`, `users`, `details`, `services`, `health`) |
 | `neodesk games` | Open NeoDesk Games Hub (unified PC & 43-system Console ROM library, community game scripts, runners & firmware) |
 | `neodesk compat [--launchers\|--runners\|--search-games Q\|--install-script F\|--install-storefront SLUG\|--caps\|--recipes\|--systems\|--firmware\|--inspect FILE\|--configure FILE\|--thumbnail FILE OUT]` | Run Windows apps/ROMs, execute scripts, inspect PE/ROM binaries, or query launchers, runners, console systems & firmware vault |
