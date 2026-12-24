@@ -147,7 +147,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         }
         "warm" => "usage: neodesk warm [-h]\n\nRun the resident desktop process (started by neodesk-warm.service).",
         "bar" => {
-            "usage: neodesk bar [-h] [menubar {toggle,show,hide,state,shift-on,shift-off,shift-state,edit-shift}]\n\nRun the native top bar, or toggle/inspect/customize the stateful 30 px slide-out App Menu Bar Tray."
+            "usage: neodesk bar [-h] [menubar {toggle,show,hide,state,shift-on,shift-off,shift-state,customize,edit-shift}]\n\nRun the native top bar, or toggle/inspect/customize the stateful 30 px slide-out bar."
         }
         "ping" => "usage: neodesk ping [-h]\n\nCheck that the resident desktop host is running and answering.",
         "stats" => "usage: neodesk stats [-h]\n\nPrint key-to-screen latency measurements from the resident host.",

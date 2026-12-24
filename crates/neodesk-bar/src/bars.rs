@@ -30,6 +30,7 @@ use crate::flyouts::network::NetworkFlyout;
 use crate::flyouts::notifications::NotificationsFlyout;
 use crate::flyouts::sound::SoundFlyout;
 use crate::menubar::{self, MenuBarManager};
+use crate::menubar_widgets;
 use crate::nm::{self, Event, Nm};
 use crate::notifications::Notifications;
 use crate::power::Power;
@@ -273,6 +274,12 @@ impl Bars {
         crate::theming::install(display, "bar-recording", recording::CSS, crate::theming::ABOVE_APPLICATION);
         crate::theming::install(display, "bar-privacy", privacy::CSS, crate::theming::ABOVE_APPLICATION);
         crate::theming::install(display, "bar-menubar", menubar::CSS, crate::theming::ABOVE_APPLICATION);
+        crate::theming::install(
+            display,
+            "bar-menubar-widgets",
+            menubar_widgets::CSS,
+            crate::theming::ABOVE_APPLICATION,
+        );
         let weak_mb = Rc::downgrade(&bars.0);
         bars.0.menubar.on_state_changed(move |available, open, focused_monitor| {
             if let Some(inner) = weak_mb.upgrade() {

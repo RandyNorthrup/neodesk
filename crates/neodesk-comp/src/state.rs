@@ -18,6 +18,7 @@ use neodesk_core::compositor::{MINIMISED_WORKSPACE, Mode, MonitorConfig};
 use neodesk_core::config;
 use neodesk_core::paths;
 use neodesk_core::shortcuts::{Action, Direction, Modifiers, ShortcutSet};
+use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{ButtonState, KeyState};
 use smithay::desktop::{
     PopupKind, PopupManager, Space, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords,
@@ -34,7 +35,7 @@ use smithay::reexports::wayland_server::backend::{ClientData, ClientId, Disconne
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
 use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
-use smithay::wayland::alpha_modifier::AlphaModifierState;
+use smithay::wayland::alpha_modifier::{AlphaModifierState, AlphaModifierSurfaceCachedState};
 use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState, Timestamp};
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorState, TraversalAction, get_parent, with_states, with_surface_tree_downward,
@@ -42,12 +43,14 @@ use smithay::wayland::compositor::{
 use smithay::wayland::content_type::ContentTypeState;
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::drm_lease::{DrmLease, DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected};
 use smithay::wayland::drm_syncobj::DrmSyncobjState;
 use smithay::wayland::fifo::{FifoBarrierCachedState, FifoManagerState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelHandle, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::idle_notify::IdleNotifierState;
+use smithay::wayland::input_method::{InputMethodManagerState, PopupSurface as InputMethodPopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::pointer_constraints::PointerConstraintsState;
@@ -55,6 +58,7 @@ use smithay::wayland::pointer_gestures::PointerGesturesState;
 use smithay::wayland::presentation::PresentationState;
 use smithay::wayland::relative_pointer::RelativePointerManagerState;
 use smithay::wayland::seat::WaylandFocus;
+use smithay::wayland::security_context::{SecurityContext, SecurityContextState};
 use smithay::wayland::selection::data_device::{DataDeviceState, set_data_device_focus};
 use smithay::wayland::selection::ext_data_control::DataControlState as ExtDataControlState;
 use smithay::wayland::selection::primary_selection::{PrimarySelectionState, set_primary_focus};
@@ -115,6 +119,17 @@ static CLIENT_DISCONNECTED: AtomicBool = AtomicBool::new(false);
 pub struct ClientState {
     /// Smithay compositor surface tracking state.
     pub compositor_state: CompositorClientState,
+    /// Optional `wp_security_context_v1` sandbox identity when connected via a sandboxed listener
+    /// (Flatpak, Bubblewrap, container runtimes).
+    pub security_context: Option<SecurityContext>,
+}
+
+impl ClientState {
+    /// True when this Wayland client connected through a `wp_security_context_v1` sandboxed socket.
+    #[must_use]
+    pub const fn is_sandboxed(&self) -> bool {
+        self.security_context.is_some()
+    }
 }
 
 impl ClientData for ClientState {
@@ -312,6 +327,14 @@ impl ManagedWindow {
         let Some(surface) = self.window.wl_surface() else {
             return false;
         };
+        // A surface whose client explicitly set `wp_alpha_modifier_v1` multiplier = 0 (100%
+        // invisible, e.g. hidden IPC/helper windows) must never claim a tiling cell.
+        let alpha_zero = with_states(&surface, |states| {
+            states.cached_state.get::<AlphaModifierSurfaceCachedState>().current().multiplier() == Some(0)
+        });
+        if alpha_zero {
+            return true;
+        }
         let has_buffer =
             smithay::backend::renderer::utils::with_renderer_surface_state(&surface, |s| s.buffer().is_some())
                 .unwrap_or(false);
@@ -783,6 +806,20 @@ pub struct NeoDeskComp {
     pub xdg_toplevel_tag_state: XdgToplevelTagManager,
     /// `xdg_system_bell_v1` system bell / attention alert manager.
     pub xdg_system_bell_state: XdgSystemBellState,
+    /// `wp_security_context_manager_v1` sandboxed client isolation manager (Flatpak / Bubblewrap).
+    pub security_context_state: SecurityContextState,
+    /// `zwp_input_method_manager_v2` native CJK / IME engine manager (Fcitx5 / `IBus`).
+    pub input_method_state: InputMethodManagerState,
+    /// Active input-method candidate popup surfaces tracked for redraws.
+    pub input_method_popups: Vec<InputMethodPopupSurface>,
+    /// `wp_drm_lease_device_v1` direct-mode VR headset lease managers keyed by primary `DrmNode`.
+    pub drm_lease_states: HashMap<DrmNode, DrmLeaseState>,
+    /// Active DRM leases currently granted to VR runtimes (`SteamVR` / Monado / `WiVRn`), keyed by `DrmNode`.
+    pub active_drm_leases: HashMap<DrmNode, Vec<DrmLease>>,
+    /// Backend callback invoked when a client submits a `wp_drm_lease_request_v1` on bare-metal DRM.
+    #[allow(clippy::type_complexity)]
+    pub drm_lease_request_fn:
+        Option<Box<dyn FnMut(DrmNode, DrmLeaseRequest) -> Result<DrmLeaseBuilder, LeaseRejected>>>,
     /// `ext-foreign-toplevel-list-v1` window list broadcast state.
     pub foreign_toplevel_list_state: ForeignToplevelListState,
     /// `xwayland-shell-v1` rootless `XWayland` surface association state.
@@ -921,10 +958,13 @@ impl NeoDeskComp {
         let fractional_scale_state = FractionalScaleManagerState::new::<Self>(&display_handle);
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let primary_selection_state = PrimarySelectionState::new::<Self>(&display_handle);
+        let unsandboxed = |client: &smithay::reexports::wayland_server::Client| {
+            client.get_data::<ClientState>().is_none_or(|d| !d.is_sandboxed())
+        };
         let ext_data_control_state =
-            ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
+            ExtDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), unsandboxed);
         let wlr_data_control_state =
-            WlrDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), |_| true);
+            WlrDataControlState::new::<Self, _>(&display_handle, Some(&primary_selection_state), unsandboxed);
 
         let input_prefs = crate::input_prefs::InputPreferences::load_or_default();
         let (seat_state, seat) = init_seat(&display_handle, &input_prefs);
@@ -950,12 +990,12 @@ impl NeoDeskComp {
             primary_selection_state,
             ext_data_control_state,
             wlr_data_control_state,
-            session_lock_state: SessionLockManagerState::new::<Self, _>(&display_handle, |_| true),
+            session_lock_state: SessionLockManagerState::new::<Self, _>(&display_handle, unsandboxed),
             idle_notifier_state: IdleNotifierState::new(&display_handle, loop_handle.clone()),
             idle_inhibit_state: IdleInhibitManagerState::new::<Self>(&display_handle),
             idle_inhibitors: Vec::new(),
             text_input_state: TextInputManagerState::new::<Self>(&display_handle),
-            virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&display_handle, |_| true),
+            virtual_keyboard_state: VirtualKeyboardManagerState::new::<Self, _>(&display_handle, unsandboxed),
             pointer_constraints_state: PointerConstraintsState::new::<Self>(&display_handle),
             relative_pointer_state: RelativePointerManagerState::new::<Self>(&display_handle),
             pointer_gestures_state: PointerGesturesState::new::<Self>(&display_handle),
@@ -983,6 +1023,12 @@ impl NeoDeskComp {
             xdg_toplevel_icon_state: XdgToplevelIconManager::new::<Self>(&display_handle),
             xdg_toplevel_tag_state: XdgToplevelTagManager::new::<Self>(&display_handle),
             xdg_system_bell_state: XdgSystemBellState::new::<Self>(&display_handle),
+            security_context_state: SecurityContextState::new::<Self, _>(&display_handle, unsandboxed),
+            input_method_state: InputMethodManagerState::new::<Self, _>(&display_handle, unsandboxed),
+            input_method_popups: Vec::new(),
+            drm_lease_states: HashMap::new(),
+            active_drm_leases: HashMap::new(),
+            drm_lease_request_fn: None,
             foreign_toplevel_list_state: ForeignToplevelListState::new::<Self>(&display_handle),
             xwayland_shell_state: XWaylandShellState::new::<Self>(&display_handle),
             xwm: None,
@@ -3299,23 +3345,25 @@ impl NeoDeskComp {
         managed.is_fixed_size() && self.same_pid_parent_address(managed).is_some()
     }
 
-    /// Find an earlier non-fixed, non-floating tiled window belonging to the same process (PID) on the same
-    /// workspace — used to recognize owned Win32/toolkit fixed-size dialogs whose backend omits `set_parent`.
+    /// Find a non-fixed, non-floating tiled window belonging to the same process (PID) on the same
+    /// workspace — preferring an earlier window (`other.id < managed.id`) while still matching a main
+    /// resizable window opened moments after a fixed-size splash/helper/dialog of the same PID.
     #[must_use]
     fn same_pid_parent_address(&self, managed: &ManagedWindow) -> Option<String> {
         let pid = self.client_pid_for(managed)?;
+        let matches_parent = |other: &&ManagedWindow| {
+            other.address != managed.address
+                && other.is_visible()
+                && !other.is_auxiliary_tiny()
+                && !other.is_floating_child()
+                && !other.is_fixed_size()
+                && other.workspace == managed.workspace
+                && self.client_pid_for(other) == Some(pid)
+        };
         self.windows
             .iter()
-            .find(|other| {
-                other.id < managed.id
-                    && other.address != managed.address
-                    && other.is_visible()
-                    && !other.is_auxiliary_tiny()
-                    && !other.is_floating_child()
-                    && !other.is_fixed_size()
-                    && other.workspace == managed.workspace
-                    && self.client_pid_for(other) == Some(pid)
-            })
+            .find(|other| other.id < managed.id && matches_parent(other))
+            .or_else(|| self.windows.iter().find(matches_parent))
             .map(|other| other.address.clone())
     }
 

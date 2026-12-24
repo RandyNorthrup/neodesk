@@ -1,6 +1,6 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
-pkgver=0.2.3
+pkgver=0.2.4
 pkgrel=1
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
@@ -197,6 +197,8 @@ package() {
 		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/51-neodesk-camera-names.conf"
 	install -Dm644 data/os/wireplumber/52-neodesk-headset-priority.conf \
 		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/52-neodesk-headset-priority.conf"
+	install -Dm644 data/os/pipewire/10-neodesk-audio.conf \
+		"$pkgdir/usr/share/pipewire/pipewire.conf.d/10-neodesk-audio.conf"
 	# Native Text & Codepad Editor (`neodesk edit`).
 	install -Dm755 target/release/neodesk-edit "$pkgdir/usr/bin/neodesk-edit"
 	install -Dm644 data/applications/org.neodesk.TextEditor.desktop \

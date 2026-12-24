@@ -23,6 +23,8 @@ use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
+use neodesk_core::theme::model::{Rgb, Theme, WHITE};
+use neodesk_core::theme::recolour;
 use neodesk_services::calendar::{CalendarEvent, CalendarStore, Reminder};
 
 use super::clock_tools::{ClockTab, ClockToolsUi, TOOLS_CSS};
@@ -52,13 +54,45 @@ const SEG_T: f64 = 7.5;
 const SMALL_SCALE: f64 = 0.45;
 /// Digital-watch italic.
 const SLANT: f64 = 0.07;
-/// Light rose → rose gold.
+/// Default Rose Gold lit gradient & glow (light rose -> rose gold, `#b76e79` glow).
 const LIT_TOP: (f64, f64, f64) = (0.99, 0.90, 0.88);
 const LIT_BOTTOM: (f64, f64, f64) = (0.80, 0.50, 0.56);
-/// #b76e79.
 const GLOW: (f64, f64, f64) = (0.72, 0.43, 0.47);
 /// (stroke width in segment thicknesses, alpha).
 const GLOW_PASSES: [(f64, f64); 3] = [(1.6, 0.06), (1.0, 0.10), (0.5, 0.16)];
+
+/// Lit segment gradient and outer glow colours for the seven-segment display in the active theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockPalette {
+    /// Top stop of each lit segment's vertical gradient.
+    pub lit_top: (f64, f64, f64),
+    /// Bottom stop of each lit segment's vertical gradient (also used for the colon).
+    pub lit_bottom: (f64, f64, f64),
+    /// Outer soft glow colour around lit segments.
+    pub glow: (f64, f64, f64),
+}
+
+impl ClockPalette {
+    /// Derive the seven-segment display palette from `theme`.
+    ///
+    /// Rose Gold (and `None`) keeps its exact canonical rose-gold metallic stops; every other theme derives pure-hue
+    /// bright-to-accent stops (`hi -> accent/accent_text`) plus its `accent` glow with zero rose-gold channel bleed.
+    #[must_use]
+    pub fn for_theme(theme: Option<&Theme>) -> Self {
+        let Some(theme) = theme else {
+            return Self { lit_top: LIT_TOP, lit_bottom: LIT_BOTTOM, glow: GLOW };
+        };
+        if theme.key == recolour::SOURCE_THEME {
+            return Self { lit_top: LIT_TOP, lit_bottom: LIT_BOTTOM, glow: GLOW };
+        }
+        let rgb_f64 = |c: Rgb| (f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0);
+        Self {
+            lit_top: rgb_f64(theme.hi.mix(WHITE, 0.20)),
+            lit_bottom: rgb_f64(theme.accent.mix(theme.accent_text, 0.35)),
+            glow: rgb_f64(theme.accent),
+        }
+    }
+}
 /// Maximum combined events and reminders shown in the flyout agenda for a selected day.
 const MAX_AGENDA_ITEMS: usize = 8;
 const DISPLAY_TOP: f64 = 10.0;
@@ -361,8 +395,8 @@ fn trace(cr: &cairo::Context, points: &[Point]) {
     cr.close_path();
 }
 
-/// One digit, its lit segments glowing and filled with the rose gold gradient.
-fn draw_digit(cr: &cairo::Context, digit: char, w: f64, h: f64, t: f64) {
+/// One digit, its lit segments glowing and filled with the active theme's vertical gradient.
+fn draw_digit(cr: &cairo::Context, digit: char, w: f64, h: f64, t: f64, palette: ClockPalette) {
     let paths = segment_paths(w, h, t, (t * 0.14).max(0.8));
     let lit = segments(digit);
     for (width, alpha) in GLOW_PASSES {
@@ -370,14 +404,14 @@ fn draw_digit(cr: &cairo::Context, digit: char, w: f64, h: f64, t: f64) {
         for name in lit.chars() {
             trace(cr, &paths[&name]);
         }
-        cr.set_source_rgba(GLOW.0, GLOW.1, GLOW.2, alpha);
+        cr.set_source_rgba(palette.glow.0, palette.glow.1, palette.glow.2, alpha);
         cr.set_line_width(t * width);
         cr.set_line_join(cairo::LineJoin::Round);
         let _ = cr.stroke();
     }
     let gradient = cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
-    gradient.add_color_stop_rgb(0.0, LIT_TOP.0, LIT_TOP.1, LIT_TOP.2);
-    gradient.add_color_stop_rgb(1.0, LIT_BOTTOM.0, LIT_BOTTOM.1, LIT_BOTTOM.2);
+    gradient.add_color_stop_rgb(0.0, palette.lit_top.0, palette.lit_top.1, palette.lit_top.2);
+    gradient.add_color_stop_rgb(1.0, palette.lit_bottom.0, palette.lit_bottom.1, palette.lit_bottom.2);
     for name in lit.chars() {
         trace(cr, &paths[&name]);
     }
@@ -386,11 +420,11 @@ fn draw_digit(cr: &cairo::Context, digit: char, w: f64, h: f64, t: f64) {
 }
 
 /// The two dots between hours and minutes.
-fn draw_colon(cr: &cairo::Context, x: f64, h: f64, t: f64) {
+fn draw_colon(cr: &cairo::Context, x: f64, h: f64, t: f64, palette: ClockPalette) {
     for y in [h * 0.32, h * 0.70] {
         cr.rectangle(x - t / 2.0, y - t / 2.0, t, t);
     }
-    cr.set_source_rgb(LIT_BOTTOM.0, LIT_BOTTOM.1, LIT_BOTTOM.2);
+    cr.set_source_rgb(palette.lit_bottom.0, palette.lit_bottom.1, palette.lit_bottom.2);
     let _ = cr.fill();
 }
 
@@ -433,8 +467,21 @@ pub fn glyph_layout(hour: &str) -> (Vec<Glyph>, f64) {
 }
 
 /// H:MM or HH:MM in big digits, then small seconds aligned to the bottom; slanted like a digital watch and centred
-/// in `width`.
+/// in `width`, painted in the active bar theme.
 pub fn draw_display(cr: &cairo::Context, width: f64, hour: &str, minute: &str, second: &str) {
+    let palette = ClockPalette::for_theme(theming::current().as_ref());
+    draw_display_with_palette(cr, width, hour, minute, second, palette);
+}
+
+/// Like [`draw_display`], using an explicit [`ClockPalette`].
+pub fn draw_display_with_palette(
+    cr: &cairo::Context,
+    width: f64,
+    hour: &str,
+    minute: &str,
+    second: &str,
+    palette: ClockPalette,
+) {
     let (glyphs, content) = glyph_layout(hour);
     let (small_w, small_h) = (DIGIT_W * SMALL_SCALE * 1.1, DIGIT_H * SMALL_SCALE);
     cr.translate((width - content - SLANT * DIGIT_H) / 2.0 + SLANT * DIGIT_H, DISPLAY_TOP);
@@ -443,18 +490,18 @@ pub fn draw_display(cr: &cairo::Context, width: f64, hour: &str, minute: &str, s
     for glyph in glyphs {
         let _ = cr.save();
         match glyph {
-            Glyph::Colon(x) => draw_colon(cr, x, DIGIT_H, SEG_T * 0.95),
+            Glyph::Colon(x) => draw_colon(cr, x, DIGIT_H, SEG_T * 0.95, palette),
             Glyph::Hour(ch, x) => {
                 cr.translate(x, 0.0);
-                draw_digit(cr, ch, DIGIT_W, DIGIT_H, SEG_T);
+                draw_digit(cr, ch, DIGIT_W, DIGIT_H, SEG_T, palette);
             }
             Glyph::Minute(index, x) => {
                 cr.translate(x, 0.0);
-                draw_digit(cr, nth(minute, index), DIGIT_W, DIGIT_H, SEG_T);
+                draw_digit(cr, nth(minute, index), DIGIT_W, DIGIT_H, SEG_T, palette);
             }
             Glyph::Second(index, x) => {
                 cr.translate(x, DIGIT_H - small_h);
-                draw_digit(cr, nth(second, index), small_w, small_h, SEG_T * 0.55);
+                draw_digit(cr, nth(second, index), small_w, small_h, SEG_T * 0.55, palette);
             }
         }
         let _ = cr.restore();
@@ -1082,5 +1129,40 @@ mod tests {
         assert_eq!(format_reminder_meta(&rem), "Due \u{00b7} Tasks \u{00b7} Microsoft");
         let done = Reminder { completed: true, ..rem };
         assert_eq!(format_reminder_meta(&done), "Done \u{00b7} Tasks \u{00b7} Microsoft");
+    }
+
+    #[test]
+    fn digital_clock_palette_and_css_follow_every_builtin_theme() {
+        use neodesk_core::theme::model;
+
+        let rose = model::builtin("rose-gold").unwrap();
+        let rose_pal = ClockPalette::for_theme(Some(&rose));
+        assert_eq!(rose_pal, ClockPalette::for_theme(None));
+        assert_eq!(rose_pal.lit_top, LIT_TOP);
+        assert_eq!(rose_pal.lit_bottom, LIT_BOTTOM);
+        assert_eq!(rose_pal.glow, GLOW);
+
+        for key in ["slate", "powder-blue", "forest-green", "sand"] {
+            let theme = model::builtin(key).unwrap();
+            let pal = ClockPalette::for_theme(Some(&theme));
+            assert_ne!(pal.lit_bottom, rose_pal.lit_bottom, "{key} must not stay rose gold");
+            assert_ne!(pal.glow, rose_pal.glow, "{key} glow must match theme accent");
+            assert!((pal.glow.0 - f64::from(theme.accent.r) / 255.0).abs() < 1e-6);
+            assert!((pal.glow.1 - f64::from(theme.accent.g) / 255.0).abs() < 1e-6);
+            assert!((pal.glow.2 - f64::from(theme.accent.b) / 255.0).abs() < 1e-6);
+            if key == "forest-green" {
+                assert!(pal.lit_bottom.1 > pal.lit_bottom.0 && pal.lit_bottom.1 > pal.lit_bottom.2);
+                assert!(pal.lit_top.1 >= pal.lit_top.0 && pal.lit_top.1 >= pal.lit_top.2);
+            } else if key == "slate" || key == "powder-blue" {
+                assert!(pal.lit_bottom.2 > pal.lit_bottom.0);
+                assert!(pal.lit_top.2 >= pal.lit_top.0);
+            }
+            for css in [CSS, TOOLS_CSS] {
+                let themed = recolour::recolour(css, &theme).unwrap();
+                for stale in ["#b76e79", "#e0bfb8", "#f0d4cf", "#d79aa3", "183, 110, 121", "224, 191, 184"] {
+                    assert!(!themed.contains(stale), "{key} CSS still contains rose-gold colour {stale}");
+                }
+            }
+        }
     }
 }

@@ -443,6 +443,11 @@ fn show_flyouts(states: &Path, folder: PathBuf) -> u8 {
                 main_loop.quit();
                 return;
             };
+            if let Some(theme) =
+                state.get("theme").and_then(Value::as_str).and_then(|key| neodesk_core::theme::model::builtin(key).ok())
+            {
+                neodesk_bar::theming::use_theme(theme);
+            }
             let (x, width) = item_of(&state);
             let anchor = Anchor { monitor: monitor.clone(), x, width, bar_width: BAR_WIDTH };
             let shown =

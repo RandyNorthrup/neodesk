@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use neodesk_core::compositor::neodesk::Event;
 use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::drm::DrmNode;
 use smithay::backend::input::KeyState;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
 use smithay::desktop::{
@@ -31,17 +32,22 @@ use smithay::wayland::compositor::{
     SurfaceAttributes, add_blocker, add_pre_commit_hook, get_children, get_parent, is_sync_subsurface, with_states,
 };
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
+use smithay::wayland::drm_lease::{
+    DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
+};
 use smithay::wayland::drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState};
 use smithay::wayland::foreign_toplevel_list::{ForeignToplevelListHandler, ForeignToplevelListState};
 use smithay::wayland::fractional_scale::FractionalScaleHandler;
 use smithay::wayland::idle_inhibit::IdleInhibitHandler;
 use smithay::wayland::idle_notify::{IdleNotifierHandler, IdleNotifierState};
+use smithay::wayland::input_method::{InputMethodHandler, PopupSurface as InputMethodPopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::{
     KeyboardShortcutsInhibitHandler, KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitor,
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
 use smithay::wayland::seat::WaylandFocus;
+use smithay::wayland::security_context::{SecurityContext, SecurityContextHandler, SecurityContextListenerSource};
 use smithay::wayland::selection::data_device::{
     ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, set_data_device_focus,
 };
@@ -77,11 +83,12 @@ use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
 use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabHandler;
 use smithay::{
     delegate_alpha_modifier, delegate_commit_timing, delegate_compositor, delegate_content_type, delegate_cursor_shape,
-    delegate_data_control, delegate_data_device, delegate_dmabuf, delegate_drm_syncobj, delegate_ext_data_control,
-    delegate_fifo, delegate_foreign_toplevel_list, delegate_fractional_scale, delegate_idle_inhibit,
-    delegate_idle_notify, delegate_keyboard_shortcuts_inhibit, delegate_layer_shell, delegate_output,
-    delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation, delegate_primary_selection,
-    delegate_relative_pointer, delegate_seat, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
+    delegate_data_control, delegate_data_device, delegate_dmabuf, delegate_drm_lease, delegate_drm_syncobj,
+    delegate_ext_data_control, delegate_fifo, delegate_foreign_toplevel_list, delegate_fractional_scale,
+    delegate_idle_inhibit, delegate_idle_notify, delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit,
+    delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
+    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
+    delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
     delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
     delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
     delegate_xdg_system_bell, delegate_xdg_toplevel_icon, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab,
@@ -1039,9 +1046,80 @@ impl XdgSystemBellHandler for NeoDeskComp {
     }
 }
 
+impl SecurityContextHandler for NeoDeskComp {
+    fn context_created(&mut self, source: SecurityContextListenerSource, context: SecurityContext) {
+        let _ = self.loop_handle.insert_source(source, move |stream, (), state| {
+            let client_data = std::sync::Arc::new(ClientState {
+                compositor_state: CompositorClientState::default(),
+                security_context: Some(context.clone()),
+            });
+            let _ = state.display_handle.insert_client(stream, client_data);
+        });
+    }
+}
+
+impl InputMethodHandler for NeoDeskComp {
+    fn new_popup(&mut self, surface: InputMethodPopupSurface) {
+        self.input_method_popups.push(surface);
+        self.needs_redraw = true;
+    }
+
+    fn dismiss_popup(&mut self, surface: InputMethodPopupSurface) {
+        self.input_method_popups.retain(|p| p != &surface);
+        self.needs_redraw = true;
+    }
+
+    fn popup_repositioned(&mut self, _surface: InputMethodPopupSurface) {
+        self.needs_redraw = true;
+    }
+
+    fn parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical> {
+        let mut root = parent.clone();
+        while let Some(up) = get_parent(&root) {
+            root = up;
+        }
+        if let Some(managed) = self.windows.iter().find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))
+            && let Some(rect) = self.space.element_bbox(&managed.window)
+        {
+            return rect;
+        }
+        self.outputs
+            .first()
+            .and_then(|o| self.space.output_geometry(o))
+            .unwrap_or_else(|| Rectangle::from_size((1280, 800).into()))
+    }
+}
+
+impl DrmLeaseHandler for NeoDeskComp {
+    #[allow(clippy::expect_used)] // Smithay's DrmLeaseHandler returns `&mut DrmLeaseState` for registered DRM nodes only
+    fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
+        self.drm_lease_states.get_mut(&node).expect("DrmLeaseState must exist for registered DRM node")
+    }
+
+    fn lease_request(&mut self, node: DrmNode, request: DrmLeaseRequest) -> Result<DrmLeaseBuilder, LeaseRejected> {
+        let Some(mut handler) = self.drm_lease_request_fn.take() else {
+            return Err(LeaseRejected::default());
+        };
+        let result = handler(node, request);
+        self.drm_lease_request_fn = Some(handler);
+        result
+    }
+
+    fn new_active_lease(&mut self, node: DrmNode, lease: DrmLease) {
+        self.active_drm_leases.entry(node).or_default().push(lease);
+    }
+
+    fn lease_destroyed(&mut self, node: DrmNode, lease_id: u32) {
+        if let Some(leases) = self.active_drm_leases.get_mut(&node) {
+            leases.retain(|lease| lease.id() != lease_id);
+        }
+    }
+}
+
 delegate_compositor!(NeoDeskComp);
 delegate_shm!(NeoDeskComp);
 delegate_dmabuf!(NeoDeskComp);
+delegate_drm_lease!(NeoDeskComp);
 delegate_drm_syncobj!(NeoDeskComp);
 delegate_fifo!(NeoDeskComp);
 delegate_commit_timing!(NeoDeskComp);
@@ -1051,6 +1129,8 @@ delegate_xdg_foreign!(NeoDeskComp);
 delegate_xdg_toplevel_icon!(NeoDeskComp);
 delegate_xdg_toplevel_tag!(NeoDeskComp);
 delegate_xdg_system_bell!(NeoDeskComp);
+delegate_security_context!(NeoDeskComp);
+delegate_input_method_manager!(NeoDeskComp);
 delegate_xdg_shell!(NeoDeskComp);
 delegate_xdg_decoration!(NeoDeskComp);
 delegate_layer_shell!(NeoDeskComp);

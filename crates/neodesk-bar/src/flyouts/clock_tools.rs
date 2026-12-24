@@ -9,6 +9,8 @@ use std::rc::{Rc, Weak};
 use gtk4::prelude::*;
 use gtk4::{cairo, glib};
 use neodesk_core::paths;
+use neodesk_core::theme::model::Theme;
+use neodesk_core::theme::recolour;
 use neodesk_services::timers::{ClockTools, CountdownTimer, DEFAULT_SNOOZE_MINUTES, TIMER_PRESETS, notify_alert};
 
 use crate::theming;
@@ -676,9 +678,20 @@ fn draw_tab_icon(cr: &cairo::Context, width: f64, height: f64, tab: ClockTab, ac
     }
 
     if active_dot {
-        cr.set_source_rgb(0.84, 0.60, 0.64);
+        let (dr, dg, db) = active_dot_rgb(theming::current().as_ref());
+        cr.set_source_rgb(dr, dg, db);
         cr.arc(20.0, 4.5, 2.5, 0.0, std::f64::consts::TAU);
         let _ = cr.fill();
     }
     let _ = cr.restore();
+}
+
+/// Active timer/alarm indicator dot colour derived from the current theme (`#d79aa3` in Rose Gold).
+fn active_dot_rgb(theme: Option<&Theme>) -> (f64, f64, f64) {
+    let Some(theme) = theme else { return (0.84, 0.60, 0.64) };
+    if theme.key == recolour::SOURCE_THEME {
+        return (0.84, 0.60, 0.64);
+    }
+    let c = theme.accent.mix(theme.accent_text, 0.45);
+    (f64::from(c.r) / 255.0, f64::from(c.g) / 255.0, f64::from(c.b) / 255.0)
 }

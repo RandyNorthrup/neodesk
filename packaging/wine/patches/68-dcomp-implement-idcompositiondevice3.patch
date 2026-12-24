@@ -1,0 +1,194 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] dcomp: expose IDCompositionDevice3 on composition_device for Chromium/Electron
+
+Modern Chromium (>= 120) and Electron (>= 28) GPU processes gate their
+DirectComposition compositor on QueryInterface(IID_IDCompositionDevice3)
+in ui/gl/direct_composition_support.cc. Expose IDCompositionDevice3 on
+struct composition_device by forwarding all inherited IDCompositionDevice2
+methods to IDCompositionDesktopDevice_iface and returning E_NOTIMPL for
+optional filter-effect factory methods.
+
+--- a/dlls/dcomp/device.c
++++ b/dlls/dcomp/device.c
+@@ -55,6 +55,7 @@
+      * there is a CHECK: WebView2 154's GPU process died on every start and the browser gave up ("GPU process isn't
+      * usable. Goodbye."). Same object, same targets and visuals; every method forwards to the desktop device. */
+     IDCompositionDevice IDCompositionDevice_iface;
++    IDCompositionDevice3 IDCompositionDevice3_iface;
+     LONG refcount;
+     IUnknown *rendering_device;
+     struct list targets;
+@@ -90,6 +91,11 @@
+     return CONTAINING_RECORD(iface, struct composition_device, IDCompositionDevice_iface);
+ }
+ 
++static struct composition_device *impl_device_from_IDCompositionDevice3(IDCompositionDevice3 *iface)
++{
++    return CONTAINING_RECORD(iface, struct composition_device, IDCompositionDevice3_iface);
++}
++
+ static struct composition_target *impl_target_from_IDCompositionTarget(IDCompositionTarget *iface)
+ {
+     return CONTAINING_RECORD(iface, struct composition_target, IDCompositionTarget_iface);
+@@ -3255,6 +3261,12 @@
+         *out = &device->IDCompositionDevice_iface;
+         return S_OK;
+     }
++    if (IsEqualGUID(iid, &IID_IDCompositionDevice3))
++    {
++        IDCompositionDesktopDevice_AddRef(&device->IDCompositionDesktopDevice_iface);
++        *out = &device->IDCompositionDevice3_iface;
++        return S_OK;
++    }
+ 
+     ERR("neutron-qi: DEVICE refused %s (E_NOINTERFACE) -- e.g. IDCompositionDevice3 Chromium may need\n",
+         debugstr_guid(iid));
+@@ -3651,6 +3663,140 @@
+     device1_CheckDeviceState,
+ };
+ 
++#define DEVICE3_FORWARD(name, params, args) \
++static HRESULT WINAPI device3_##name params \
++{ \
++    struct composition_device *device = impl_device_from_IDCompositionDevice3(iface); \
++    return device_##name args; \
++}
++
++#define DEVICE3_EFFECT_STUB(name, effect_type) \
++static HRESULT WINAPI device3_##name(IDCompositionDevice3 *iface, effect_type **effect) \
++{ \
++    FIXME("%p, %p stub.\n", iface, effect); \
++    if (effect) *effect = NULL; \
++    return E_NOTIMPL; \
++}
++
++static HRESULT WINAPI device3_QueryInterface(IDCompositionDevice3 *iface, REFIID iid, void **out)
++{
++    struct composition_device *device = impl_device_from_IDCompositionDevice3(iface);
++    return device_QueryInterface(&device->IDCompositionDesktopDevice_iface, iid, out);
++}
++
++static ULONG WINAPI device3_AddRef(IDCompositionDevice3 *iface)
++{
++    struct composition_device *device = impl_device_from_IDCompositionDevice3(iface);
++    return device_AddRef(&device->IDCompositionDesktopDevice_iface);
++}
++
++static ULONG WINAPI device3_Release(IDCompositionDevice3 *iface)
++{
++    struct composition_device *device = impl_device_from_IDCompositionDevice3(iface);
++    return device_Release(&device->IDCompositionDesktopDevice_iface);
++}
++
++DEVICE3_FORWARD(Commit, (IDCompositionDevice3 *iface), (&device->IDCompositionDesktopDevice_iface))
++DEVICE3_FORWARD(WaitForCommitCompletion, (IDCompositionDevice3 *iface), (&device->IDCompositionDesktopDevice_iface))
++DEVICE3_FORWARD(GetFrameStatistics, (IDCompositionDevice3 *iface, DCOMPOSITION_FRAME_STATISTICS *statistics),
++        (&device->IDCompositionDesktopDevice_iface, statistics))
++DEVICE3_FORWARD(CreateVisual, (IDCompositionDevice3 *iface, IDCompositionVisual2 **visual),
++        (&device->IDCompositionDesktopDevice_iface, visual))
++DEVICE3_FORWARD(CreateSurfaceFactory, (IDCompositionDevice3 *iface, IUnknown *rendering_device,
++        IDCompositionSurfaceFactory **surface_factory),
++        (&device->IDCompositionDesktopDevice_iface, rendering_device, surface_factory))
++DEVICE3_FORWARD(CreateSurface, (IDCompositionDevice3 *iface, UINT width, UINT height, DXGI_FORMAT pixel_format,
++        DXGI_ALPHA_MODE alpha_mode, IDCompositionSurface **surface),
++        (&device->IDCompositionDesktopDevice_iface, width, height, pixel_format, alpha_mode, surface))
++DEVICE3_FORWARD(CreateVirtualSurface, (IDCompositionDevice3 *iface, UINT width, UINT height, DXGI_FORMAT pixel_format,
++        DXGI_ALPHA_MODE alpha_mode, IDCompositionVirtualSurface **surface),
++        (&device->IDCompositionDesktopDevice_iface, width, height, pixel_format, alpha_mode, surface))
++DEVICE3_FORWARD(CreateTranslateTransform, (IDCompositionDevice3 *iface, IDCompositionTranslateTransform **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateScaleTransform, (IDCompositionDevice3 *iface, IDCompositionScaleTransform **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateRotateTransform, (IDCompositionDevice3 *iface, IDCompositionRotateTransform **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateSkewTransform, (IDCompositionDevice3 *iface, IDCompositionSkewTransform **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateMatrixTransform, (IDCompositionDevice3 *iface, IDCompositionMatrixTransform **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateTransformGroup, (IDCompositionDevice3 *iface, IDCompositionTransform **transforms, UINT elements,
++        IDCompositionTransform **transform_group),
++        (&device->IDCompositionDesktopDevice_iface, transforms, elements, transform_group))
++DEVICE3_FORWARD(CreateTranslateTransform3D, (IDCompositionDevice3 *iface, IDCompositionTranslateTransform3D **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateScaleTransform3D, (IDCompositionDevice3 *iface, IDCompositionScaleTransform3D **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateRotateTransform3D, (IDCompositionDevice3 *iface, IDCompositionRotateTransform3D **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateMatrixTransform3D, (IDCompositionDevice3 *iface, IDCompositionMatrixTransform3D **transform),
++        (&device->IDCompositionDesktopDevice_iface, transform))
++DEVICE3_FORWARD(CreateTransform3DGroup, (IDCompositionDevice3 *iface, IDCompositionTransform3D **transforms,
++        UINT elements, IDCompositionTransform3D **transform_group),
++        (&device->IDCompositionDesktopDevice_iface, transforms, elements, transform_group))
++DEVICE3_FORWARD(CreateEffectGroup, (IDCompositionDevice3 *iface, IDCompositionEffectGroup **effect_group),
++        (&device->IDCompositionDesktopDevice_iface, effect_group))
++DEVICE3_FORWARD(CreateRectangleClip, (IDCompositionDevice3 *iface, IDCompositionRectangleClip **clip),
++        (&device->IDCompositionDesktopDevice_iface, clip))
++DEVICE3_FORWARD(CreateAnimation, (IDCompositionDevice3 *iface, IDCompositionAnimation **animation),
++        (&device->IDCompositionDesktopDevice_iface, animation))
++
++DEVICE3_EFFECT_STUB(CreateGaussianBlurEffect, IDCompositionGaussianBlurEffect)
++DEVICE3_EFFECT_STUB(CreateBrightnessEffect, IDCompositionBrightnessEffect)
++DEVICE3_EFFECT_STUB(CreateColorMatrixEffect, IDCompositionColorMatrixEffect)
++DEVICE3_EFFECT_STUB(CreateShadowEffect, IDCompositionShadowEffect)
++DEVICE3_EFFECT_STUB(CreateHueRotationEffect, IDCompositionHueRotationEffect)
++DEVICE3_EFFECT_STUB(CreateSaturationEffect, IDCompositionSaturationEffect)
++DEVICE3_EFFECT_STUB(CreateTurbulenceEffect, IDCompositionTurbulenceEffect)
++DEVICE3_EFFECT_STUB(CreateLinearTransferEffect, IDCompositionLinearTransferEffect)
++DEVICE3_EFFECT_STUB(CreateTableTransferEffect, IDCompositionTableTransferEffect)
++DEVICE3_EFFECT_STUB(CreateCompositeEffect, IDCompositionCompositeEffect)
++DEVICE3_EFFECT_STUB(CreateBlendEffect, IDCompositionBlendEffect)
++DEVICE3_EFFECT_STUB(CreateArithmeticCompositeEffect, IDCompositionArithmeticCompositeEffect)
++DEVICE3_EFFECT_STUB(CreateAffineTransform2DEffect, IDCompositionAffineTransform2DEffect)
++
++static const IDCompositionDevice3Vtbl composition_device3_vtbl =
++{
++    device3_QueryInterface,
++    device3_AddRef,
++    device3_Release,
++    device3_Commit,
++    device3_WaitForCommitCompletion,
++    device3_GetFrameStatistics,
++    device3_CreateVisual,
++    device3_CreateSurfaceFactory,
++    device3_CreateSurface,
++    device3_CreateVirtualSurface,
++    device3_CreateTranslateTransform,
++    device3_CreateScaleTransform,
++    device3_CreateRotateTransform,
++    device3_CreateSkewTransform,
++    device3_CreateMatrixTransform,
++    device3_CreateTransformGroup,
++    device3_CreateTranslateTransform3D,
++    device3_CreateScaleTransform3D,
++    device3_CreateRotateTransform3D,
++    device3_CreateMatrixTransform3D,
++    device3_CreateTransform3DGroup,
++    device3_CreateEffectGroup,
++    device3_CreateRectangleClip,
++    device3_CreateAnimation,
++    device3_CreateGaussianBlurEffect,
++    device3_CreateBrightnessEffect,
++    device3_CreateColorMatrixEffect,
++    device3_CreateShadowEffect,
++    device3_CreateHueRotationEffect,
++    device3_CreateSaturationEffect,
++    device3_CreateTurbulenceEffect,
++    device3_CreateLinearTransferEffect,
++    device3_CreateTableTransferEffect,
++    device3_CreateCompositeEffect,
++    device3_CreateBlendEffect,
++    device3_CreateArithmeticCompositeEffect,
++    device3_CreateAffineTransform2DEffect,
++};
++
+ static HRESULT create_device(IUnknown *rendering_device, REFIID iid, void **out)
+ {
+     struct composition_device *device;
+@@ -3660,6 +3806,7 @@
+         return E_OUTOFMEMORY;
+     device->IDCompositionDesktopDevice_iface.lpVtbl = &composition_device_vtbl;
+     device->IDCompositionDevice_iface.lpVtbl = &composition_device1_vtbl;
++    device->IDCompositionDevice3_iface.lpVtbl = &composition_device3_vtbl;
+     device->refcount = 1;
+     device->rendering_device = rendering_device;
+     if (rendering_device) IUnknown_AddRef(rendering_device);

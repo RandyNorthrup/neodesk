@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Slide-out App Menu Bar Tray (`neodesk.bar.menubar`).
+//! Slide-out Top Bar Tray (`neodesk.bar.menubar`).
 //!
-//! Keeps NeoDesk's 30 px top bar clean while giving any application that exports a menu bar
-//! (`com.canonical.AppMenu.Registrar` + `com.canonical.dbusmenu`, or native Wayland registration via
-//! `org.neodesk.Bar.MenuBar`) a bar-height (`30 px`) slide-out tray directly beneath the bar:
+//! Keeps NeoDesk's 30 px top bar clean while providing an always-available 30 px slide-out bar
+//! directly beneath it:
 //!
 //! - **Discreet symmetrical indicator:** a centered bottom hairline with a subtle accent glow on the top bar
-//!   (shown only when the focused app has a menu bar; completely absent otherwise).
-//! - **Left-aligned menus:** `File  Edit  View  Help …` inside a 30 px frosted-glass strip, reusing
-//!   [`crate::traymenu::TrayMenu`] for cascading submenus, icons, check/radio marks, and shortcuts.
+//!   signalling the slide-out drawer.
+//! - **App Menu Bar (front face):** when the focused app exports a menu bar
+//!   (`com.canonical.AppMenu.Registrar` + `com.canonical.dbusmenu`, or native Wayland registration via
+//!   `org.neodesk.Bar.MenuBar`), displays `File  Edit  View  Help …` reusing [`crate::traymenu::TrayMenu`].
+//! - **Customizable Smart Widget & Action Bar (secondary face):** when the focused window has no menu bar
+//!   (or on an empty workspace), the slide-out defaults directly to the customizable secondary strip with
+//!   smart widgets (`Media`, `Weather`, `System Monitor`, `Storage`, `Network`, `Power`, `Uptime`,
+//!   `Quick Actions`), Left/Center/Right arrangement, and a right-side Settings Gear customizer. When an
+//!   app menu is active, hovering the slide-out and holding `Shift` performs NeoDesk's 3D [`FlipCard`]
+//!   turn to flip seamlessly to the secondary widget strip.
 //! - **Stateful manual toggle:** opened and closed *only* by clicking open space on the top bar (or the
-//!   indicator) or pressing the NeoDesk keybinding (`Super+Alt+M` → `neodesk bar menubar toggle`). The user's
-//!   open/closed preference is persisted to `$XDG_STATE_HOME/neodesk/menubar.state` across bar restarts and
-//!   app focus transitions.
-//! - **Hover + Hold `Shift` 3D Flip Menu:** hovering the slide-out menu bar and pressing & holding `Shift`
-//!   flips the strip with NeoDesk's signature [`FlipCard`] 3D turn (the same cosine card-flip animation as the
-//!   On-Screen Keyboard) to reveal customizable global OS-wide quick actions (`Window`, `Capture`, `Clipboard`,
-//!   `System`, and user-defined entries from `$XDG_CONFIG_HOME/neodesk/menubar-shift.toml`).
+//!   indicator) or pressing `Super+Alt+M` (`neodesk bar menubar toggle`), persisted to
+//!   `$XDG_STATE_HOME/neodesk/menubar.state`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -40,6 +41,7 @@ use zbus::Connection;
 
 use crate::dbus::{self, Subscription};
 use crate::layer;
+use crate::menubar_widgets::{SecondaryStrip, StripTelemetry};
 use crate::tray::{dbusmenu_about_to_show, dbusmenu_event, read_dbusmenu};
 use crate::traymenu::{Entry, Hooks, TrayMenu};
 use crate::window::HEIGHT_PX;
@@ -72,29 +74,6 @@ window.neodesk-menubar-tray {
   border-bottom: 1px solid rgba(224, 191, 184, 0.22);
   color: #f3dfd9;
 }
-.neodesk-menubar-strip.shift-mode {
-  background: linear-gradient(90deg, rgba(58, 32, 40, 0.98), rgba(84, 46, 56, 0.98), rgba(58, 32, 40, 0.98));
-  border-bottom: 1px solid rgba(224, 191, 184, 0.46);
-  color: #ffffff;
-}
-.neodesk-menubar-strip .menubar-shift-badge {
-  padding: 1px 8px;
-  margin: 4px 8px 4px 0;
-  border-radius: 999px;
-  background: rgba(183, 110, 121, 0.56);
-  border: 1px solid rgba(240, 212, 207, 0.48);
-  color: #ffffff;
-  font-family: \"DejaVu Sans\";
-  font-size: 10px;
-  font-weight: bold;
-  letter-spacing: 0.6px;
-}
-.neodesk-menubar-strip .menubar-shift-hint {
-  margin-right: 4px;
-  color: rgba(240, 212, 207, 0.68);
-  font-family: \"DejaVu Sans\";
-  font-size: 11px;
-}
 .neodesk-menubar-strip button.menubar-item {
   padding: 0 10px;
   min-height: 22px;
@@ -108,21 +87,9 @@ window.neodesk-menubar-tray {
   font-size: 12px;
   box-shadow: none;
 }
-.neodesk-menubar-strip.shift-mode button.menubar-item {
-  color: #ffffff;
-}
-.neodesk-menubar-strip.shift-mode button.menubar-item.shift-custom {
-  border: 1px solid rgba(240, 212, 207, 0.28);
-  background: rgba(240, 212, 207, 0.08);
-}
 .neodesk-menubar-strip button.menubar-item:hover,
 .neodesk-menubar-strip button.menubar-item.active {
   background: rgba(183, 110, 121, 0.42);
-  color: #ffffff;
-}
-.neodesk-menubar-strip.shift-mode button.menubar-item:hover,
-.neodesk-menubar-strip.shift-mode button.menubar-item.active {
-  background: rgba(183, 110, 121, 0.68);
   color: #ffffff;
 }
 ";
@@ -295,37 +262,57 @@ impl MenuRegistry {
         None
     }
 
-    /// Whether the focused app currently exposes a menu bar.
+    /// Whether the focused app currently exposes its own DBusMenu bar (when `false`, the slide-out
+    /// tray defaults cleanly to the customizable secondary widget & actions strip).
     #[must_use]
-    pub fn is_available(&self) -> bool {
+    pub fn has_app_menu(&self) -> bool {
         self.active_target().is_some()
+    }
+
+    /// Whether the slide-out tray can be opened right now (always `true` so windows without a menu
+    /// bar and empty workspaces still get the customizable secondary widget strip).
+    #[must_use]
+    pub const fn is_available(&self) -> bool {
+        true
     }
 
     /// Whether the slide-out tray should be visibly expanded right now.
     #[must_use]
-    pub fn is_shown(&self) -> bool {
-        self.manual_open && self.is_available()
+    pub const fn is_shown(&self) -> bool {
+        self.manual_open
     }
 
-    /// Toggle manual open/closed state (only takes effect when a menu is available; returns new shown state).
+    /// Toggle manual open/closed state (always available; returns the new shown state).
     pub fn toggle_manual(&mut self) -> bool {
-        if !self.is_available() {
-            self.manual_open = false;
-            return false;
-        }
         self.manual_open = !self.manual_open;
         self.is_shown()
     }
 
     /// Explicitly set manual open/closed state (`Show` / `Hide`).
     pub fn set_manual(&mut self, open: bool) -> bool {
-        self.manual_open = open && self.is_available();
+        self.manual_open = open;
         self.is_shown()
     }
 }
 
-/// Pure predicate deciding whether a tray surface should show the flipped Shift-hold alternate menu.
-#[allow(clippy::fn_params_excessive_bools)] // five orthogonal state flags for the menu flip guard
+/// Pure predicate deciding whether a tray surface should display the secondary smart-widget &
+/// actions face: always shown by default when the focused window has no app menu, or when hovering
+/// an app menu bar while holding `Shift` (or keeping an open secondary dropdown / Settings popover).
+#[allow(clippy::fn_params_excessive_bools)] // six orthogonal state flags for the menu flip guard
+#[must_use]
+pub const fn should_show_secondary_face(
+    has_app_menu: bool,
+    shift_enabled: bool,
+    forced: bool,
+    popover_open: bool,
+    hovered: bool,
+    shift_held: bool,
+) -> bool {
+    !has_app_menu || (shift_enabled && (forced || popover_open || (hovered && shift_held)))
+}
+
+/// Legacy Shift-flip guard when an app menu is active (`has_app_menu == true`).
+#[allow(clippy::fn_params_excessive_bools)]
 #[must_use]
 pub const fn should_show_shift_face(
     enabled: bool,
@@ -334,7 +321,7 @@ pub const fn should_show_shift_face(
     hovered: bool,
     shift_held: bool,
 ) -> bool {
-    enabled && (forced || dropdown_open || (hovered && shift_held))
+    should_show_secondary_face(true, enabled, forced, dropdown_open, hovered, shift_held)
 }
 
 /// Commands dispatched from D-Bus handlers onto GTK's main loop.
@@ -343,6 +330,7 @@ enum Signal {
     Refresh,
     ApplyVisibility,
     SyncShift,
+    OpenCustomizer,
 }
 
 type SharedRegistry = Arc<Mutex<MenuRegistry>>;
@@ -465,6 +453,14 @@ mod dbus_ifaces {
             self.shift_forced.load(Ordering::Relaxed)
         }
 
+        fn open_customizer(&self) -> bool {
+            if let Ok(mut reg) = self.registry.lock() {
+                reg.set_manual(true);
+            }
+            let _ = self.notify.unbounded_send(Signal::OpenCustomizer);
+            true
+        }
+
         fn set_app_menu(
             &self,
             app_id: String,
@@ -517,24 +513,32 @@ mod dbus_ifaces {
     }
 }
 
-/// One monitor's 30 px slide-out App Menu Bar Tray window, featuring a 3D [`FlipCard`] between the
-/// focused app's menus and the Shift-hold customizable Global Quick Actions strip.
+type OpenMenuSlot = Rc<RefCell<Option<(i32, bool, TrayMenu)>>>;
+
+/// One monitor's 30 px slide-out Top Bar Tray window, featuring a 3D [`FlipCard`] between the
+/// focused app's menus and the customizable Secondary Smart Widget & Quick Actions Strip.
 #[derive(Clone)]
 struct TraySurface {
     window: gtk4::Window,
     revealer: gtk4::Revealer,
     flip_card: FlipCard,
     items_box: gtk4::Box,
-    shift_items_box: gtk4::Box,
-    open_menu: Rc<RefCell<Option<(i32, bool, TrayMenu)>>>,
+    secondary: SecondaryStrip,
+    open_menu: OpenMenuSlot,
     active_button: Rc<RefCell<Option<gtk4::Button>>>,
     hovered: Rc<Cell<bool>>,
-    on_shift_eval: Rc<dyn Fn()>,
 }
 
 impl TraySurface {
-    #[allow(clippy::too_many_lines)] // constructs paired app/shift strips, FlipCard, and hover/key controllers
-    fn new(monitor: &gdk::Monitor, on_shift_eval: Rc<dyn Fn()>, on_local_shift_key: &Rc<dyn Fn(bool)>) -> Self {
+    #[allow(clippy::too_many_lines)] // constructs paired app/secondary strips, FlipCard, and hover/key controllers
+    fn new(
+        monitor: &gdk::Monitor,
+        telemetry: &StripTelemetry,
+        initial_config: &ShiftMenuConfig,
+        on_shift_eval: &Rc<dyn Fn()>,
+        on_local_shift_key: &Rc<dyn Fn(bool)>,
+        on_config_changed: Rc<dyn Fn(ShiftMenuConfig)>,
+    ) -> Self {
         let window = gtk4::Window::builder().title("App Menu Bar").decorated(false).visible(false).build();
         window.add_css_class(TRAY_NAMESPACE);
         window.set_default_size(-1, HEIGHT_PX);
@@ -560,37 +564,75 @@ impl TraySurface {
             .build();
         app_strip.append(&items_box);
 
-        // Back face: Shift-hold customizable Global Quick Actions menu (revealed via 3D FlipCard).
-        let shift_badge = gtk4::Label::builder()
-            .label("SHIFT")
-            .css_classes(["menubar-shift-badge"])
-            .valign(gtk4::Align::Center)
-            .build();
-        let shift_items_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(2)
-            .halign(gtk4::Align::Start)
-            .valign(gtk4::Align::Center)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
-        let shift_hint = gtk4::Label::builder()
-            .label("Global Actions")
-            .css_classes(["menubar-shift-hint"])
-            .halign(gtk4::Align::End)
-            .valign(gtk4::Align::Center)
-            .build();
-        let shift_strip = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .css_classes(["neodesk-menubar-strip", "shift-mode"])
-            .height_request(HEIGHT_PX)
-            .hexpand(true)
-            .build();
-        shift_strip.append(&shift_badge);
-        shift_strip.append(&shift_items_box);
-        shift_strip.append(&shift_hint);
+        let open_menu: OpenMenuSlot = Rc::new(RefCell::new(None));
+        let active_button: Rc<RefCell<Option<gtk4::Button>>> = Rc::new(RefCell::new(None));
+        let hovered = Rc::new(Cell::new(false));
 
-        let flip_card = FlipCard::new_with_axis(&app_strip, &shift_strip, FlipAxis::Vertical);
+        let open_menu_group = Rc::clone(&open_menu);
+        let active_btn_group = Rc::clone(&active_button);
+        let eval_group = Rc::clone(on_shift_eval);
+        let open_group_fn = Rc::new(
+            move |button: &gtk4::Button,
+                  group_id: i32,
+                  children: &[Entry],
+                  commands: &Rc<HashMap<i32, Vec<String>>>| {
+                open_secondary_group_menu(
+                    &open_menu_group,
+                    &active_btn_group,
+                    &eval_group,
+                    button,
+                    group_id,
+                    children,
+                    commands,
+                );
+            },
+        );
+
+        let open_menu_hover = Rc::clone(&open_menu);
+        let active_btn_hover = Rc::clone(&active_button);
+        let eval_hover = Rc::clone(on_shift_eval);
+        let hover_group_fn = Rc::new(
+            move |button: &gtk4::Button,
+                  group_id: i32,
+                  children: &[Entry],
+                  commands: &Rc<HashMap<i32, Vec<String>>>| {
+                let already_open =
+                    open_menu_hover.borrow().as_ref().and_then(|(id, is_shift, _)| (*is_shift).then_some(*id));
+                if let Some(open_id) = already_open
+                    && open_id != group_id
+                {
+                    open_secondary_group_menu(
+                        &open_menu_hover,
+                        &active_btn_hover,
+                        &eval_hover,
+                        button,
+                        group_id,
+                        children,
+                        commands,
+                    );
+                }
+            },
+        );
+
+        let open_menu_close = Rc::clone(&open_menu);
+        let active_btn_close = Rc::clone(&active_button);
+        let close_menus_fn = Rc::new(move || {
+            close_dropdown_slots(&open_menu_close, &active_btn_close);
+        });
+
+        // Back face: Customizable Smart Widget & Quick Actions Strip (with right-side Settings Gear).
+        let secondary = SecondaryStrip::new(
+            telemetry,
+            initial_config.clone(),
+            Rc::clone(on_shift_eval),
+            on_config_changed,
+            open_group_fn,
+            hover_group_fn,
+            close_menus_fn,
+        );
+        let secondary_widget = secondary.widget();
+
+        let flip_card = FlipCard::new_with_axis(&app_strip, &secondary_widget, FlipAxis::Vertical);
         flip_card.set_hexpand(true);
 
         let revealer = gtk4::Revealer::builder()
@@ -600,11 +642,10 @@ impl TraySurface {
             .reveal_child(false)
             .build();
 
-        let hovered = Rc::new(Cell::new(false));
         let motion = gtk4::EventControllerMotion::new();
         {
             let hovered = Rc::clone(&hovered);
-            let eval = Rc::clone(&on_shift_eval);
+            let eval = Rc::clone(on_shift_eval);
             motion.connect_enter(move |_, _, _| {
                 hovered.set(true);
                 eval();
@@ -612,7 +653,7 @@ impl TraySurface {
         }
         {
             let hovered = Rc::clone(&hovered);
-            let eval = Rc::clone(&on_shift_eval);
+            let eval = Rc::clone(on_shift_eval);
             motion.connect_leave(move |_| {
                 hovered.set(false);
                 eval();
@@ -643,31 +684,17 @@ impl TraySurface {
 
         window.set_child(Some(&revealer));
         let win_weak = window.downgrade();
-        let card_weak = flip_card.downgrade();
         revealer.connect_child_revealed_notify(move |rev| {
             if !rev.is_child_revealed()
                 && !rev.reveals_child()
                 && let Some(win) = win_weak.upgrade()
             {
-                if let Some(card) = card_weak.upgrade() {
-                    card.show_front();
-                }
                 win.set_exclusive_zone(0);
                 win.set_visible(false);
             }
         });
 
-        Self {
-            window,
-            revealer,
-            flip_card,
-            items_box,
-            shift_items_box,
-            open_menu: Rc::new(RefCell::new(None)),
-            active_button: Rc::new(RefCell::new(None)),
-            hovered,
-            on_shift_eval,
-        }
+        Self { window, revealer, flip_card, items_box, secondary, open_menu, active_button, hovered }
     }
 
     fn is_hovered(&self) -> bool {
@@ -675,7 +702,7 @@ impl TraySurface {
     }
 
     fn has_open_shift_dropdown(&self) -> bool {
-        self.open_menu.borrow().as_ref().is_some_and(|(_, is_shift, _)| *is_shift)
+        self.open_menu.borrow().as_ref().is_some_and(|(_, is_shift, _)| *is_shift) || self.secondary.has_open_popover()
     }
 
     fn set_shift_active(&self, active: bool, reduced_motion: bool) {
@@ -683,43 +710,60 @@ impl TraySurface {
         if self.flip_card.showing_back() == active {
             return;
         }
-        // Close any dropdown attached to the outgoing face before flipping away.
+        // Close any dropdown/popover attached to the outgoing face before flipping away.
         let open_matches_outgoing =
             self.open_menu.borrow().as_ref().is_some_and(|(_, is_shift, _)| *is_shift != active);
         if open_matches_outgoing {
             self.close_dropdown();
         }
+        if !active {
+            self.secondary.close_popover();
+        }
         self.flip_card.flip_to(active);
     }
 
-    fn set_open(&self, open: bool, reduced_motion: bool) {
+    fn set_open(&self, open: bool, default_secondary: bool, reduced_motion: bool) {
         self.flip_card.set_reduced_motion(reduced_motion);
         self.revealer.set_transition_duration(if reduced_motion { 0 } else { SLIDE_DURATION_MS });
         if open {
+            if !self.window.is_visible() {
+                if default_secondary {
+                    self.flip_card.show_back();
+                } else {
+                    self.flip_card.show_front();
+                }
+            }
             self.window.set_exclusive_zone(HEIGHT_PX);
-            self.window.set_visible(true);
-            self.revealer.set_reveal_child(true);
+            if reduced_motion {
+                self.revealer.set_reveal_child(true);
+                self.window.set_visible(true);
+                self.window.present();
+            } else {
+                self.window.set_visible(true);
+                self.revealer.set_reveal_child(true);
+                self.window.present();
+            }
         } else {
             self.hovered.set(false);
             self.close_dropdown();
+            self.secondary.close_popover();
             // Release exclusive zone immediately as the slide-up begins so windows underneath
             // smoothly glide back up in synchronized 180 ms lockstep instead of jumping afterward (`H190`).
             self.window.set_exclusive_zone(0);
             self.revealer.set_reveal_child(false);
             if reduced_motion {
-                self.flip_card.show_front();
                 self.window.set_visible(false);
             }
         }
     }
 
     fn close_dropdown(&self) {
-        if let Some((_, _, menu)) = self.open_menu.borrow_mut().take() {
-            menu.popover().popdown();
-        }
-        if let Some(btn) = self.active_button.borrow_mut().take() {
-            btn.remove_css_class("active");
-        }
+        close_dropdown_slots(&self.open_menu, &self.active_button);
+    }
+
+    fn open_customizer(&self) {
+        self.flip_card.show_back();
+        self.secondary.open_customizer();
     }
 
     fn populate(&self, entries: &[Entry], bus: Option<&Connection>, target: Option<&MenuTarget>) {
@@ -777,135 +821,10 @@ impl TraySurface {
     }
 
     fn populate_shift(&self, config: &ShiftMenuConfig) {
-        if self.has_open_shift_dropdown() {
+        if self.open_menu.borrow().as_ref().is_some_and(|(_, is_shift, _)| *is_shift) {
             self.close_dropdown();
         }
-        while let Some(child) = self.shift_items_box.first_child() {
-            self.shift_items_box.remove(&child);
-        }
-        let mut next_group_id: i32 = 10_000;
-        let mut next_action_id: i32 = 20_000;
-
-        for group in &config.groups {
-            let mut entries = Vec::new();
-            let mut commands: HashMap<i32, Vec<String>> = HashMap::new();
-            for item in &group.items {
-                if !item.enabled || item.label.trim().is_empty() || item.argv.is_empty() {
-                    continue;
-                }
-                let id = next_action_id;
-                next_action_id += 1;
-                let mut entry = Entry::item(id, &item.label);
-                entry.accelerator.clone_from(&item.shortcut);
-                entries.push(entry);
-                commands.insert(id, item.argv.clone());
-            }
-            if entries.is_empty() {
-                continue;
-            }
-            let group_id = next_group_id;
-            next_group_id += 1;
-            let commands = Rc::new(commands);
-            let btn = gtk4::Button::builder().label(&group.title).css_classes(["menubar-item"]).build();
-            btn.update_property(&[gtk4::accessible::Property::Label(&group.title)]);
-
-            let surface_click = self.clone();
-            let btn_click = btn.clone();
-            let click_entries = entries.clone();
-            let click_cmds = Rc::clone(&commands);
-            btn.connect_clicked(move |_| {
-                surface_click.open_shift_group(&btn_click, group_id, &click_entries, &click_cmds);
-            });
-
-            // Hover-glide between Shift-menu groups while a Shift dropdown is open.
-            let motion = gtk4::EventControllerMotion::new();
-            let surface_hover = self.clone();
-            let btn_hover = btn.clone();
-            let hover_entries = entries;
-            let hover_cmds = commands;
-            motion.connect_enter(move |_, _, _| {
-                let already_open =
-                    surface_hover.open_menu.borrow().as_ref().and_then(|(id, is_shift, _)| (*is_shift).then_some(*id));
-                if let Some(open_id) = already_open
-                    && open_id != group_id
-                {
-                    surface_hover.open_shift_group(&btn_hover, group_id, &hover_entries, &hover_cmds);
-                }
-            });
-            btn.add_controller(motion);
-            self.shift_items_box.append(&btn);
-        }
-
-        // User-defined custom quick-action pills directly on the right of the Shift bar.
-        for custom in &config.custom {
-            if !custom.enabled || custom.label.trim().is_empty() || custom.argv.is_empty() {
-                continue;
-            }
-            let btn =
-                gtk4::Button::builder().label(&custom.label).css_classes(["menubar-item", "shift-custom"]).build();
-            btn.update_property(&[gtk4::accessible::Property::Label(&custom.label)]);
-            let argv = custom.argv.clone();
-            let surface_click = self.clone();
-            btn.connect_clicked(move |_| {
-                surface_click.close_dropdown();
-                let _ = launching::spawn(&argv, None::<&HashMap<String, String>>);
-            });
-            self.shift_items_box.append(&btn);
-        }
-    }
-
-    fn open_shift_group(
-        &self,
-        button: &gtk4::Button,
-        group_id: i32,
-        children: &[Entry],
-        commands: &Rc<HashMap<i32, Vec<String>>>,
-    ) {
-        if let Some((open_id, true, _)) = self.open_menu.borrow().as_ref()
-            && *open_id == group_id
-        {
-            self.close_dropdown();
-            return;
-        }
-        self.close_dropdown();
-        let cmds = Rc::clone(commands);
-        let hooks = Rc::new(Hooks {
-            chosen: Box::new(move |id| {
-                if let Some(argv) = cmds.get(&id) {
-                    let _ = launching::spawn(argv, None::<&HashMap<String, String>>);
-                }
-            }),
-            opened: Box::new(|_| {}),
-            closed: Box::new(|_| {}),
-        });
-        let menu = TrayMenu::new(children, hooks);
-        menu.popover().set_parent(button);
-        let open_slot = Rc::clone(&self.open_menu);
-        let btn_slot = Rc::clone(&self.active_button);
-        let btn_ref = button.clone();
-        let eval = Rc::clone(&self.on_shift_eval);
-        menu.popover().connect_closed(move |popover| {
-            btn_ref.remove_css_class("active");
-            if btn_slot.borrow().as_ref() == Some(&btn_ref) {
-                btn_slot.borrow_mut().take();
-            }
-            if open_slot.borrow().as_ref().is_some_and(|(id, is_shift, _)| *is_shift && *id == group_id) {
-                open_slot.borrow_mut().take();
-            }
-            let pop = popover.clone();
-            let eval_idle = Rc::clone(&eval);
-            glib::idle_add_local_once(move || {
-                if pop.parent().is_some() {
-                    pop.unparent();
-                }
-                eval_idle();
-            });
-        });
-        button.add_css_class("active");
-        self.active_button.replace(Some(button.clone()));
-        self.open_menu.replace(Some((group_id, true, menu.clone())));
-        menu.popup_at(0.0, f64::from(button.height().max(24)));
-        menu.menu().grab_focus();
+        self.secondary.apply_config(config);
     }
 
     fn open_top_item(
@@ -961,10 +880,12 @@ impl TraySurface {
         let btn_ref = button.clone();
         menu.popover().connect_closed(move |popover| {
             btn_ref.remove_css_class("active");
-            if btn_slot.borrow().as_ref() == Some(&btn_ref) {
+            let same_btn = btn_slot.borrow().as_ref() == Some(&btn_ref);
+            if same_btn {
                 btn_slot.borrow_mut().take();
             }
-            if open_slot.borrow().as_ref().is_some_and(|(id, is_shift, _)| !*is_shift && *id == item_id) {
+            let same_open = open_slot.borrow().as_ref().is_some_and(|(id, is_shift, _)| !*is_shift && *id == item_id);
+            if same_open {
                 open_slot.borrow_mut().take();
             }
             let pop = popover.clone();
@@ -983,8 +904,78 @@ impl TraySurface {
 
     fn close_window(&self) {
         self.close_dropdown();
+        self.secondary.teardown();
         self.window.close();
     }
+}
+
+fn close_dropdown_slots(open_menu: &OpenMenuSlot, active_button: &Rc<RefCell<Option<gtk4::Button>>>) {
+    let taken_menu = open_menu.borrow_mut().take();
+    if let Some((_, _, menu)) = taken_menu {
+        menu.popover().popdown();
+    }
+    let taken_btn = active_button.borrow_mut().take();
+    if let Some(btn) = taken_btn {
+        btn.remove_css_class("active");
+    }
+}
+
+fn open_secondary_group_menu(
+    open_menu: &OpenMenuSlot,
+    active_button: &Rc<RefCell<Option<gtk4::Button>>>,
+    on_shift_eval: &Rc<dyn Fn()>,
+    button: &gtk4::Button,
+    group_id: i32,
+    children: &[Entry],
+    commands: &Rc<HashMap<i32, Vec<String>>>,
+) {
+    if let Some((open_id, true, _)) = open_menu.borrow().as_ref()
+        && *open_id == group_id
+    {
+        close_dropdown_slots(open_menu, active_button);
+        return;
+    }
+    close_dropdown_slots(open_menu, active_button);
+    let cmds = Rc::clone(commands);
+    let hooks = Rc::new(Hooks {
+        chosen: Box::new(move |id| {
+            if let Some(argv) = cmds.get(&id) {
+                let _ = launching::spawn(argv, None::<&HashMap<String, String>>);
+            }
+        }),
+        opened: Box::new(|_| {}),
+        closed: Box::new(|_| {}),
+    });
+    let menu = TrayMenu::new(children, hooks);
+    menu.popover().set_parent(button);
+    let open_slot = Rc::clone(open_menu);
+    let btn_slot = Rc::clone(active_button);
+    let btn_ref = button.clone();
+    let eval = Rc::clone(on_shift_eval);
+    menu.popover().connect_closed(move |popover| {
+        btn_ref.remove_css_class("active");
+        let same_btn = btn_slot.borrow().as_ref() == Some(&btn_ref);
+        if same_btn {
+            btn_slot.borrow_mut().take();
+        }
+        let same_open = open_slot.borrow().as_ref().is_some_and(|(id, is_shift, _)| *is_shift && *id == group_id);
+        if same_open {
+            open_slot.borrow_mut().take();
+        }
+        let pop = popover.clone();
+        let eval_idle = Rc::clone(&eval);
+        glib::idle_add_local_once(move || {
+            if pop.parent().is_some() {
+                pop.unparent();
+            }
+            eval_idle();
+        });
+    });
+    button.add_css_class("active");
+    active_button.replace(Some(button.clone()));
+    open_menu.replace(Some((group_id, true, menu.clone())));
+    menu.popup_at(0.0, f64::from(button.height().max(24)));
+    menu.menu().grab_focus();
 }
 
 type IndicatorHook = Box<dyn Fn(bool, bool, Option<String>)>;
@@ -996,6 +987,7 @@ struct ManagerInner {
     shift_config_path: Option<PathBuf>,
     shift_config: RefCell<ShiftMenuConfig>,
     shift_config_mtime: RefCell<Option<SystemTime>>,
+    telemetry: StripTelemetry,
     shift_held: Cell<bool>,
     shift_forced: SharedShiftForced,
     surfaces: RefCell<HashMap<String, TraySurface>>,
@@ -1023,6 +1015,7 @@ impl MenuBarManager {
         let shift_config = shift_config_path.as_deref().map_or_default(ShiftMenuConfig::load_or_default);
         let shift_config_mtime = shift_config_path.as_deref().and_then(|p| std::fs::metadata(p).ok()?.modified().ok());
 
+        let telemetry = StripTelemetry::new(&shift_config.widget_settings.weather_location);
         let registry = Arc::new(Mutex::new(MenuRegistry::with_manual_open(saved.manual_open)));
         let shift_forced = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let manager = Self(Rc::new(ManagerInner {
@@ -1032,6 +1025,7 @@ impl MenuBarManager {
             shift_config_path,
             shift_config: RefCell::new(shift_config),
             shift_config_mtime: RefCell::new(shift_config_mtime),
+            telemetry,
             shift_held: Cell::new(false),
             shift_forced: Arc::clone(&shift_forced),
             surfaces: RefCell::new(HashMap::new()),
@@ -1057,6 +1051,11 @@ impl MenuBarManager {
                             mgr.apply_visibility();
                         }
                         Signal::SyncShift => mgr.sync_shift_faces(),
+                        Signal::OpenCustomizer => {
+                            mgr.persist_state();
+                            mgr.apply_visibility();
+                            mgr.open_customizer_popover();
+                        }
                     }
                 }
             });
@@ -1148,16 +1147,40 @@ impl MenuBarManager {
             }
         });
 
-        let surface = TraySurface::new(monitor, on_shift_eval, &on_local_shift_key);
+        let weak_cfg = Rc::downgrade(&self.0);
+        let on_config_changed: Rc<dyn Fn(ShiftMenuConfig)> = Rc::new(move |updated| {
+            if let Some(inner) = weak_cfg.upgrade() {
+                Self(inner).save_and_apply_shift_config(&updated);
+            }
+        });
+
+        let initial_cfg = self.0.shift_config.borrow().clone();
+        let surface = TraySurface::new(
+            monitor,
+            &self.0.telemetry,
+            &initial_cfg,
+            &on_shift_eval,
+            &on_local_shift_key,
+            on_config_changed,
+        );
         let entries = self.0.entries.borrow().clone();
         let target = self.0.last_target.borrow().clone();
         surface.populate(&entries, self.0.bus.as_ref(), target.as_ref());
-        surface.populate_shift(&self.0.shift_config.borrow());
         let (_, open, focused_monitor) = self.state_with_monitor();
+        let has_app_menu = self.has_app_menu();
         let on_this_monitor = open && focused_monitor.as_deref().is_none_or(|m| m == connector);
-        surface.set_open(on_this_monitor, self.0.reduced_motion.get());
-        self.0.surfaces.borrow_mut().insert(connector.to_owned(), surface);
+        let reduced = self.0.reduced_motion.get();
+        self.0.surfaces.borrow_mut().insert(connector.to_owned(), surface.clone());
+        self.0.telemetry.set_active(open);
         self.sync_shift_faces();
+        if on_this_monitor {
+            // Defer initial cold-start reveal briefly so the top bar's 30 px exclusive zone commits first.
+            glib::timeout_add_local_once(std::time::Duration::from_millis(80), move || {
+                surface.set_open(true, !has_app_menu, reduced);
+            });
+        } else {
+            surface.set_open(false, !has_app_menu, reduced);
+        }
     }
 
     /// Remove the tray surface when a monitor unplugs.
@@ -1221,6 +1244,37 @@ impl MenuBarManager {
         let _ = MenuBarSavedState { manual_open: reg.manual_open() }.save(path);
     }
 
+    /// Whether the currently focused window exports an app menu bar.
+    #[must_use]
+    pub fn has_app_menu(&self) -> bool {
+        self.0.registry.lock().is_ok_and(|r| r.has_app_menu())
+    }
+
+    fn save_and_apply_shift_config(&self, updated: &ShiftMenuConfig) {
+        if let Some(path) = self.0.shift_config_path.as_deref() {
+            let _ = updated.save(path);
+            let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+            self.0.shift_config_mtime.replace(mtime);
+        }
+        self.0.telemetry.set_weather_location(&updated.widget_settings.weather_location);
+        self.0.shift_config.replace(updated.clone());
+        for surface in self.0.surfaces.borrow().values() {
+            surface.populate_shift(updated);
+        }
+    }
+
+    fn open_customizer_popover(&self) {
+        let focused = self.state_with_monitor().2;
+        let surfaces = self.0.surfaces.borrow();
+        let target = focused.as_deref().and_then(|mon| surfaces.get(mon)).or_else(|| surfaces.values().next()).cloned();
+        drop(surfaces);
+        if let Some(surface) = target {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
+                surface.open_customizer();
+            });
+        }
+    }
+
     fn reload_shift_config_if_changed(&self) {
         let Some(path) = self.0.shift_config_path.as_deref() else { return };
         let mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
@@ -1229,6 +1283,7 @@ impl MenuBarManager {
         }
         let fresh = ShiftMenuConfig::load_or_default(path);
         self.0.shift_config_mtime.replace(mtime);
+        self.0.telemetry.set_weather_location(&fresh.widget_settings.weather_location);
         self.0.shift_config.replace(fresh.clone());
         for surface in self.0.surfaces.borrow().values() {
             surface.populate_shift(&fresh);
@@ -1238,13 +1293,15 @@ impl MenuBarManager {
     fn sync_shift_faces(&self) {
         let forced = self.0.shift_forced.load(std::sync::atomic::Ordering::Relaxed);
         let shift_held = self.0.shift_held.get();
-        if forced || shift_held {
+        let has_app_menu = self.has_app_menu();
+        if !has_app_menu || forced || shift_held {
             self.reload_shift_config_if_changed();
         }
         let enabled = self.0.shift_config.borrow().enabled;
         let reduced = self.0.reduced_motion.get();
         for surface in self.0.surfaces.borrow().values() {
-            let active = should_show_shift_face(
+            let active = should_show_secondary_face(
+                has_app_menu,
                 enabled,
                 forced,
                 surface.has_open_shift_dropdown(),
@@ -1257,10 +1314,12 @@ impl MenuBarManager {
 
     fn apply_visibility(&self) {
         let (available, open, focused_monitor) = self.state_with_monitor();
+        let has_app_menu = self.has_app_menu();
         let reduced = self.0.reduced_motion.get();
+        self.0.telemetry.set_active(open);
         for (connector, surface) in self.0.surfaces.borrow().iter() {
             let show_here = open && focused_monitor.as_deref().is_none_or(|m| m == connector);
-            surface.set_open(show_here, reduced);
+            surface.set_open(show_here, !has_app_menu, reduced);
         }
         self.sync_shift_faces();
         if let Some(cb) = self.0.on_state.borrow().as_ref() {
@@ -1346,14 +1405,20 @@ mod tests {
     #[test]
     fn manual_toggle_never_auto_closes_and_persists_across_menu_apps() {
         let mut reg = MenuRegistry::default();
-        assert!(!reg.is_available());
-        assert!(!reg.toggle_manual(), "cannot open tray when no menu is available");
+        assert!(reg.is_available(), "slide-out bar is always available, defaulting to secondary widgets");
+        assert!(!reg.has_app_menu());
+        assert!(!reg.is_shown(), "starts hidden until user clicks open bar space or presses Super+Alt+M");
+
+        // Can open even when no app menu is present (defaults to secondary widget strip).
+        assert!(reg.toggle_manual());
+        assert!(reg.is_shown());
+        assert!(!reg.toggle_manual());
 
         reg.register_app("org.neodesk.Edit", sample_target(":1.10"));
         reg.register_app("org.gimp.GIMP", sample_target(":1.20"));
         reg.set_focus(Some("org.neodesk.Edit".into()), None);
-        assert!(reg.is_available());
-        assert!(!reg.is_shown(), "starts hidden until user clicks open bar space or presses Super+Alt+M");
+        assert!(reg.has_app_menu());
+        assert!(!reg.is_shown());
 
         // Manual open
         assert!(reg.toggle_manual());
@@ -1362,15 +1427,18 @@ mod tests {
         // Switching to another app WITH a menu keeps the tray open seamlessly
         reg.set_focus(Some("org.gimp.GIMP".into()), None);
         assert!(reg.is_shown());
+        assert!(reg.has_app_menu());
         assert_eq!(reg.active_target().map(|t| t.service.as_str()), Some(":1.20"));
 
-        // Switching to an app WITHOUT a menu hides while unavailable, then restores when returning
+        // Switching to an app WITHOUT a menu keeps the slide-out open and switches cleanly to secondary face
         reg.set_focus(Some("org.neodesk.Terminal".into()), None);
-        assert!(!reg.is_available());
-        assert!(!reg.is_shown());
+        assert!(reg.is_available());
+        assert!(!reg.has_app_menu());
+        assert!(reg.is_shown(), "stays open showing the secondary widget strip for apps without a menu bar");
 
         reg.set_focus(Some("org.neodesk.Edit".into()), None);
         assert!(reg.is_shown(), "manual open preference persists when returning to a menu-enabled app");
+        assert!(reg.has_app_menu());
 
         // Only explicit manual toggle closes it
         assert!(!reg.toggle_manual());
@@ -1381,24 +1449,30 @@ mod tests {
     fn persisted_manual_open_restores_automatically_when_menu_app_is_focused() {
         let mut reg = MenuRegistry::with_manual_open(true);
         assert!(reg.manual_open());
-        assert!(!reg.is_shown(), "stays hidden until a menu-enabled window is focused");
+        assert!(reg.is_shown(), "saved open state opens immediately in secondary widget mode");
+        assert!(!reg.has_app_menu());
 
         reg.register_app("org.neodesk.Edit", sample_target(":1.10"));
         reg.set_focus(Some("org.neodesk.Edit".into()), None);
-        assert!(reg.is_shown(), "saved open state opens automatically once focus lands on a menu app");
+        assert!(reg.is_shown());
+        assert!(reg.has_app_menu());
     }
 
     #[test]
     fn shift_face_activation_requires_hover_and_shift_or_open_dropdown() {
+        // Without an app menu, the secondary widget face is ALWAYS the default.
+        assert!(should_show_secondary_face(false, true, false, false, false, false));
+        assert!(should_show_secondary_face(false, false, false, false, false, false));
+        // With an app menu, hovering + Shift (or open dropdown / forced preview) flips to the secondary face.
         assert!(!should_show_shift_face(true, false, false, false, false));
         assert!(!should_show_shift_face(true, false, false, true, false));
         assert!(!should_show_shift_face(true, false, false, false, true));
         assert!(should_show_shift_face(true, false, false, true, true));
-        // Once a Shift dropdown is open, releasing Shift or leaving the strip keeps it open until dismissed.
+        // Once a secondary dropdown/customizer is open, releasing Shift keeps it open until dismissed.
         assert!(should_show_shift_face(true, false, true, false, false));
         // Programmatic D-Bus preview mode flips when enabled.
         assert!(should_show_shift_face(true, true, false, false, false));
-        // Explicitly disabled config suppresses Shift mode completely.
+        // Explicitly disabled config suppresses Shift-flip over app menus (while still defaulting to secondary when no app menu).
         assert!(!should_show_shift_face(false, true, true, true, true));
     }
 
@@ -1407,9 +1481,10 @@ mod tests {
         let mut reg = MenuRegistry::default();
         reg.register_window(42, sample_target(":1.99"));
         reg.set_focus(None, Some(42));
-        assert!(reg.is_available());
+        assert!(reg.has_app_menu());
         assert!(reg.prune_owner(":1.99"));
-        assert!(!reg.is_available());
+        assert!(!reg.has_app_menu());
+        assert!(reg.is_available());
     }
 
     #[test]
@@ -1421,13 +1496,14 @@ mod tests {
 
         // Hyprland reports class + PID with no 32-bit X11 window ID.
         reg.set_focus_with_pid(Some("vlc".into()), None, Some(4242));
-        assert!(reg.is_available());
+        assert!(reg.has_app_menu());
         assert!(reg.toggle_manual());
 
-        // Switching to a terminal without a menu hides availability cleanly.
+        // Switching to a terminal without a menu switches to secondary mode while keeping tray open.
         reg.set_focus_with_pid(Some("kitty".into()), None, Some(1001));
-        assert!(!reg.is_available());
-        assert!(!reg.is_shown());
+        assert!(!reg.has_app_menu());
+        assert!(reg.is_available());
+        assert!(reg.is_shown());
     }
 
     #[test]
@@ -1437,28 +1513,29 @@ mod tests {
         reg.register_app("*", sample_target(":1.99"));
         reg.register_window(77, sample_target(":1.77"));
 
-        // Empty workspace / no focused window must never display a background app's menu.
+        // Empty workspace / no focused window must never borrow a background app's menu (defaults to secondary).
         reg.set_focus_with_context(None, None, None, None);
         assert!(reg.active_target().is_none());
-        assert!(!reg.is_available());
-        assert!(!reg.toggle_manual());
+        assert!(!reg.has_app_menu());
+        assert!(reg.is_available());
 
         // Active window without its own menu must never inherit wildcard or another app's menu.
         reg.set_focus_with_context(Some("org.neodesk.Terminal".into()), None, Some(9930), Some("eDP-1".into()));
         assert!(reg.active_target().is_none());
-        assert!(!reg.is_available());
+        assert!(!reg.has_app_menu());
 
         // Active window WITH a menu binds strictly to its own target and its own monitor.
         reg.set_focus_with_context(Some("org.neodesk.Edit".into()), None, Some(4040), Some("DVI-I-1".into()));
         assert_eq!(reg.active_target().map(|t| t.service.as_str()), Some(":1.10"));
+        assert!(reg.has_app_menu());
         assert!(reg.toggle_manual());
         assert!(reg.is_shown());
         assert!(reg.applies_to_monitor("DVI-I-1"));
         assert!(!reg.applies_to_monitor("eDP-1"));
 
-        // Switching to an empty workspace clears availability and hides the tray immediately.
+        // Switching to an empty workspace drops the app menu target and defaults cleanly to secondary widgets.
         reg.set_focus_with_context(None, None, None, None);
-        assert!(!reg.is_available());
-        assert!(!reg.is_shown());
+        assert!(!reg.has_app_menu());
+        assert!(reg.is_shown());
     }
 }

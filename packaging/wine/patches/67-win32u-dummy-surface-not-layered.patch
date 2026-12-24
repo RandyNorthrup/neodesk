@@ -1,0 +1,30 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] win32u: do not treat dummy_surface as an initialized layered surface
+
+In get_window_surface(), a brand-new top-level window receives the static
+zero-initialized `&dummy_surface` from get_default_window_surface() before
+SetLayeredWindowAttributes() or UpdateLayeredWindow() is ever called.
+Because `dummy_surface.color_key == 0` (`!= CLR_INVALID`) and
+`dummy_surface.alpha_bits == 0`, the `is_layered` check falsely evaluated
+to TRUE on `&dummy_surface`, causing `create_layered` to become TRUE during
+NtUserCreateWindowEx(). That called WAYLAND_CreateWindowSurface(..., TRUE),
+which prematurely set `data->layered_attribs_set = TRUE` on uninitialized
+WS_EX_LAYERED windows (such as Tauri / tao's hidden "Tao Thread Event Target"
+and `*-siw` single-instance windows) and exposed them as opaque top-level
+Wayland windows covering the application UI.
+
+Guard `is_layered` with `new_surface != &dummy_surface` so uninitialized
+WS_EX_LAYERED windows stay invisible until SetLayeredWindowAttributes() or
+UpdateLayeredWindow() is actually invoked, matching Windows semantics.
+
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -3092,7 +3092,7 @@ static struct window_surface *get_window_surface( HWND hwnd, UINT swp_flags, BOO
+     if (!get_surface_rect( &rects->visible, surface_rect )) needs_surface = FALSE;
+     if (!get_default_window_surface( hwnd, surface_rect, &new_surface )) return NULL;
+ 
+-    is_layered = new_surface && (new_surface->alpha_mask ||
++    is_layered = new_surface && new_surface != &dummy_surface && (new_surface->alpha_mask ||
+                                  (!NtUserGetLayeredWindowAttributes( hwnd, NULL, NULL, NULL ) &&
+                                   (new_surface->color_key != CLR_INVALID || new_surface->alpha_bits == 0)));
+     create_opaque = !(get_window_long( hwnd, GWL_EXSTYLE ) & WS_EX_LAYERED);

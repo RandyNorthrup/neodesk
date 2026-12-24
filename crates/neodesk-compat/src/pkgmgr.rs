@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use neodesk_compat_core::pe::{self, BinaryKind, InstallerFramework, Subsystem};
+use neodesk_compat_core::pe::{self, Architecture, BinaryKind, InstallerFramework, Subsystem};
 use neodesk_compat_core::pkgmgr::{
     CHOCO_API_BASE_URL, ChocoPackageInfo, ChocoPlan, InstalledPackage, PackageLedger, PkgSource,
     ResolvedWingetInstaller, WINGET_SOURCE_MSIX_URL, WingetInstallerType, choco_dep_to_runtime_verb, compat_bin_dir,
@@ -604,6 +604,10 @@ fn pick_primary_executable(
         }
 
         if let Ok(info) = pe::inspect_path(&cand.path) {
+            if info.arch == Architecture::Arm64 {
+                // Never select a foreign ARM64 PE over an x86_64/x86 executable on x86_64 hosts.
+                continue;
+            }
             rank += 40;
             if matches!(info.binary_kind, BinaryKind::Installer(_)) {
                 rank -= 500;
@@ -1002,7 +1006,7 @@ fn finalize_pkg_registration(
     Ok(record)
 }
 
-fn dir_references_webview2(dir: &Path, depth: usize) -> bool {
+pub(crate) fn dir_references_webview2(dir: &Path, depth: usize) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
@@ -1044,7 +1048,7 @@ fn detect_and_append_runtime_verbs(manifest: &mut AppManifest, pe_info: Option<&
         }
     }
     if let Some(app_dir) = primary_exe.parent() {
-        if !needs_webview2 && dir_references_webview2(app_dir, 2) {
+        if !needs_webview2 && dir_references_webview2(app_dir, 5) {
             needs_webview2 = true;
         }
         if dir_needs_windows_jre(app_dir) {
@@ -1331,8 +1335,9 @@ fn install_winget_payload(
                 let after_check = snapshot_prefix_exes(pfx);
                 let installed_any = after_check.keys().any(|p| !before.contains_key(p));
                 if !installed_any {
-                    // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS) via `7z x`.
+                    // Fallback 1: self-extracting archive (7-Zip / WinRAR / NSIS / electron-builder) via `7z x`.
                     if extract_archive_into(dl_path, &target_dir).is_ok() {
+                        extract_nsis_electron_builder_payload(&target_dir);
                         let mut exes = BTreeMap::new();
                         walk_exes(&target_dir, 0, 5, &mut exes);
                         for p in exes.into_keys() {
@@ -2721,9 +2726,37 @@ fn run_choco_uninstall(dirs: &XdgDirs, args: &[String]) -> ExitCode {
     if had_err { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
+/// Select the architecture-matched payload archive inside an extracted `electron-builder` NSIS
+/// `$PLUGINSDIR` (`app-64.7z` preferred over `app-32.7z`; `app-arm64.7z` is strictly ignored on
+/// `x86_64` hosts so multi-arch NSIS installers never overwrite x64 binaries with ARM64 builds).
+fn select_electron_builder_archive(plugins_dir: &Path) -> Option<PathBuf> {
+    let entries: Vec<PathBuf> = fs::read_dir(plugins_dir).ok()?.flatten().map(|e| e.path()).collect();
+    let find_ci = |wanted: &str| {
+        entries
+            .iter()
+            .find(|p| {
+                p.is_file() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(wanted))
+            })
+            .cloned()
+    };
+    find_ci("app-64.7z").or_else(|| find_ci("app-32.7z"))
+}
+
+fn extract_nsis_electron_builder_payload(target_dir: &Path) {
+    let plugins_dir = target_dir.join("$PLUGINSDIR");
+    if !plugins_dir.is_dir() {
+        return;
+    }
+    if let Some(archive) = select_electron_builder_archive(&plugins_dir)
+        && extract_archive_into(&archive, target_dir).is_ok()
+    {
+        let _ = fs::remove_dir_all(&plugins_dir);
+    }
+}
+
 #[cfg(test)]
 mod webview2_detection_tests {
-    use super::dir_references_webview2;
+    use super::{dir_references_webview2, select_electron_builder_archive};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -2731,12 +2764,28 @@ mod webview2_detection_tests {
     fn detects_webview2_markers_in_install_directory() {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
         let root = std::env::temp_dir().join(format!("neodesk-pkgmgr-wv2-{nanos}"));
-        let sub = root.join("plugins");
+        let sub = root.join("webview/lib/runtimes/win-x64/native");
         fs::create_dir_all(&sub).expect("create temp test dir");
-        assert!(!dir_references_webview2(&root, 2));
+        assert!(!dir_references_webview2(&root, 5));
 
-        fs::write(sub.join("WebView2.tlb"), b"stub").expect("write marker");
-        assert!(dir_references_webview2(&root, 2));
+        fs::write(sub.join("WebView2Loader.dll"), b"stub").expect("write marker");
+        assert!(dir_references_webview2(&root, 5));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn electron_builder_nsis_prefers_x64_and_never_picks_arm64() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let plugins = std::env::temp_dir().join(format!("neodesk-pkgmgr-nsis-{nanos}"));
+        fs::create_dir_all(&plugins).expect("create plugins dir");
+        fs::write(plugins.join("app-arm64.7z"), b"arm64").expect("arm64");
+        assert_eq!(select_electron_builder_archive(&plugins), None);
+
+        fs::write(plugins.join("app-32.7z"), b"x86").expect("x86");
+        assert_eq!(select_electron_builder_archive(&plugins), Some(plugins.join("app-32.7z")));
+
+        fs::write(plugins.join("app-64.7z"), b"x64").expect("x64");
+        assert_eq!(select_electron_builder_archive(&plugins), Some(plugins.join("app-64.7z")));
+        let _ = fs::remove_dir_all(&plugins);
     }
 }

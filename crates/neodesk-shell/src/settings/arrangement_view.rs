@@ -202,8 +202,29 @@ fn rounded_rect(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64
     cr.close_path();
 }
 
+fn theme_accent_and_ink() -> ((f64, f64, f64), (f64, f64, f64)) {
+    let theme = neodesk_services::theming::current().or_else(|| {
+        neodesk_core::paths::resolve()
+            .ok()
+            .and_then(|dirs| neodesk_core::config::load(&dirs.config_file()).ok())
+            .and_then(|cfg| neodesk_core::theme::model::builtin(&cfg.appearance.theme).ok())
+    });
+    match theme {
+        Some(t) => (
+            (
+                f64::from(t.accent_text.r) / 255.0,
+                f64::from(t.accent_text.g) / 255.0,
+                f64::from(t.accent_text.b) / 255.0,
+            ),
+            (f64::from(t.bg.r) / 255.0, f64::from(t.bg.g) / 255.0, f64::from(t.bg.b) / 255.0),
+        ),
+        None => ((0.93, 0.72, 0.68), (0.10, 0.06, 0.07)),
+    }
+}
+
 #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
 fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gtk::gdk::RGBA) {
+    let ((ar, ag, ab), (ir, ig, ib)) = theme_accent_and_ink();
     // 1. Dark frosted canvas tray with subtle architectural dot-grid.
     rounded_rect(cr, 0.5, 0.5, width - 1.0, height - 1.0, 14.0);
     cr.set_source_rgba(0.0, 0.0, 0.0, 0.28);
@@ -252,7 +273,7 @@ fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gt
 
             // Alignment guide lines where snapped edge matches another monitor's edge or center.
             cr.save().ok();
-            cr.set_source_rgba(0.93, 0.72, 0.68, 0.55);
+            cr.set_source_rgba(ar, ag, ab, 0.55);
             cr.set_line_width(1.0);
             cr.set_dash(&[4.0, 4.0], 0.0);
             for o in &others {
@@ -282,9 +303,9 @@ fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gt
             }
             // Snap ghost box
             rounded_rect(cr, vx, vy, vw, vh, CORNER_R);
-            cr.set_source_rgba(0.93, 0.72, 0.68, 0.14);
+            cr.set_source_rgba(ar, ag, ab, 0.14);
             let _ = cr.fill_preserve();
-            cr.set_source_rgba(0.93, 0.72, 0.68, 0.85);
+            cr.set_source_rgba(ar, ag, ab, 0.85);
             cr.set_line_width(1.6);
             cr.set_dash(&[6.0, 4.0], 0.0);
             let _ = cr.stroke();
@@ -298,11 +319,31 @@ fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gt
         if dragging_name == Some(screen.name.as_str()) {
             continue;
         }
-        draw_monitor(cr, &view, screen, idx + 1, state.hovered.as_deref() == Some(screen.name.as_str()), false, fg);
+        draw_monitor(
+            cr,
+            &view,
+            screen,
+            idx + 1,
+            state.hovered.as_deref() == Some(screen.name.as_str()),
+            false,
+            fg,
+            (ar, ag, ab),
+            (ir, ig, ib),
+        );
     }
     if let Some(dragging) = &state.dragging {
         let idx = state.screens.iter().position(|s| s.name == dragging.name).unwrap_or(0) + 1;
-        draw_monitor(cr, &view, dragging, idx, true, state.max_drag_px >= CLICK_THRESHOLD_PX, fg);
+        draw_monitor(
+            cr,
+            &view,
+            dragging,
+            idx,
+            true,
+            state.max_drag_px >= CLICK_THRESHOLD_PX,
+            fg,
+            (ar, ag, ab),
+            (ir, ig, ib),
+        );
     }
 
     // 4. Helper hint at bottom of canvas.
@@ -326,7 +367,7 @@ fn draw(state: &State, cr: &gtk::cairo::Context, width: f64, height: f64, fg: gt
     }
 }
 
-#[allow(clippy::cast_precision_loss, clippy::too_many_lines)] // Cairo single-pass monitor tile drawing
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines, clippy::too_many_arguments)] // Cairo single-pass monitor tile drawing
 fn draw_monitor(
     cr: &gtk::cairo::Context,
     view: &Fit,
@@ -335,7 +376,11 @@ fn draw_monitor(
     hovered: bool,
     is_dragging: bool,
     fg: gtk::gdk::RGBA,
+    accent: (f64, f64, f64),
+    ink: (f64, f64, f64),
 ) {
+    let (ar, ag, ab) = accent;
+    let (ir, ig, ib) = ink;
     let (x, y) = view.to_view(screen.x as f64, screen.y as f64);
     let w = (screen.width as f64 * view.scale).max(48.0);
     let h = (screen.height as f64 * view.scale).max(34.0);
@@ -357,9 +402,9 @@ fn draw_monitor(
     // Monitor body fill.
     rounded_rect(cr, x, y, w, h, CORNER_R);
     if is_dragging {
-        cr.set_source_rgba(0.93, 0.72, 0.68, 0.26);
+        cr.set_source_rgba(ar, ag, ab, 0.26);
     } else if screen.selected {
-        cr.set_source_rgba(0.93, 0.72, 0.68, 0.20);
+        cr.set_source_rgba(ar, ag, ab, 0.20);
     } else if hovered {
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.16);
     } else {
@@ -373,7 +418,7 @@ fn draw_monitor(
     cr.clip();
     if screen.primary {
         let strip_h = (h * 0.11).clamp(6.0, 10.0);
-        cr.set_source_rgba(0.93, 0.72, 0.68, 0.82);
+        cr.set_source_rgba(ar, ag, ab, 0.82);
         cr.rectangle(x, y, w, strip_h);
         let _ = cr.fill();
     }
@@ -384,7 +429,7 @@ fn draw_monitor(
     let badge_center_y = y + (if screen.primary { h * 0.36 } else { h * 0.32 });
     cr.arc(badge_center_x, badge_center_y, badge_r, 0.0, std::f64::consts::TAU);
     if screen.selected {
-        cr.set_source_rgba(0.93, 0.72, 0.68, 0.92);
+        cr.set_source_rgba(ar, ag, ab, 0.92);
     } else {
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.22);
     }
@@ -395,7 +440,7 @@ fn draw_monitor(
     let num_str = number.to_string();
     if let Ok(ext) = cr.text_extents(&num_str) {
         if screen.selected {
-            cr.set_source_rgba(0.10, 0.06, 0.07, 0.96);
+            cr.set_source_rgba(ir, ig, ib, 0.96);
         } else {
             cr.set_source_rgba(1.0, 1.0, 1.0, 0.94);
         }
@@ -445,7 +490,7 @@ fn draw_monitor(
     // Monitor border stroke on top of clipped content.
     rounded_rect(cr, x, y, w, h, CORNER_R);
     if is_dragging || screen.selected {
-        cr.set_source_rgba(0.93, 0.72, 0.68, 0.96);
+        cr.set_source_rgba(ar, ag, ab, 0.96);
         cr.set_line_width(2.2);
     } else if hovered {
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.68);

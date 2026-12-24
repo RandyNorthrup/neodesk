@@ -980,20 +980,105 @@ fn needs_copy(src: &Path, dst: &Path) -> bool {
     }
 }
 
+fn find_webview2_version(edge_webview_root: &Path) -> Option<String> {
+    let app_dir = edge_webview_root.join("Application");
+    let entries = fs::read_dir(&app_dir).ok()?;
+    let mut versions: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("msedgewebview2.exe").is_file())
+        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_owned))
+        .collect();
+    versions.sort();
+    versions.pop()
+}
+
+/// Build the official Microsoft Edge `WebView2` `EdgeUpdate\Clients` registry markers for both
+/// 64-bit and `WOW6432Node` views so `pywebview`, `.NET` `Microsoft.Web.WebView2`, Tauri, and C++
+/// `WebView2Loader.dll` hosts detect the shared runtime cleanly via the Windows Registry.
+#[must_use]
+pub(crate) fn render_webview2_registry_patch(version: &str) -> String {
+    format!(
+        "Windows Registry Editor Version 5.00\r\n\r\n\
+         [HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}}]\r\n\
+         \"pv\"=\"{version}\"\r\n\
+         \"name\"=\"Microsoft Edge WebView2 Runtime\"\r\n\r\n\
+         [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}}]\r\n\
+         \"pv\"=\"{version}\"\r\n\
+         \"name\"=\"Microsoft Edge WebView2 Runtime\"\r\n\r\n\
+         [HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\edgeupdate]\r\n\
+         \"Start\"=dword:00000004\r\n\r\n\
+         [HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\edgeupdatem]\r\n\
+         \"Start\"=dword:00000004\r\n"
+    )
+}
+
+fn sync_webview2_registry_if_needed<S: std::hash::BuildHasher>(
+    pfx: &Path,
+    version: &str,
+    env: &HashMap<String, String, S>,
+) {
+    let stamp = pfx.join(".webview2-reg-v1");
+    if fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == version) {
+        return;
+    }
+    if !binary_in_path("wine") {
+        return;
+    }
+    let reg_path = pfx.join("webview2-clients.reg");
+    if fs::write(&reg_path, render_webview2_registry_patch(version)).is_err() {
+        return;
+    }
+    let wine_root = wine_prefix_dir(pfx);
+    let had_running = crate::any_wine_process_in_prefix(&wine_root);
+    let headless = crate::headless_wine_env(env);
+    let ok = Command::new("wine")
+        .args(["regedit", "/s"])
+        .arg(crate::unix_to_wine_path(&reg_path.to_string_lossy()))
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !had_running {
+        crate::run_wineserver_wait(&headless);
+    }
+    if ok {
+        let _ = fs::write(&stamp, format!("{version}\n"));
+    }
+}
+
 fn install_webview2_if_needed<S: std::hash::BuildHasher>(
     dirs: &XdgDirs,
     pfx: &Path,
     env: &HashMap<String, String, S>,
     progress: &mut dyn FnMut(&str),
 ) {
-    let wine_root = if pfx.join("pfx").is_dir() { pfx.join("pfx") } else { pfx.to_path_buf() };
-    let wv_app = wine_root.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView/Application");
-    if wv_app.is_dir()
-        && fs::read_dir(&wv_app)
-            .is_ok_and(|mut it| it.any(|e| e.is_ok_and(|e| e.path().join("msedgewebview2.exe").is_file())))
-    {
+    let wine_root = wine_prefix_dir(pfx);
+    let wv_root = wine_root.join("drive_c/Program Files (x86)/Microsoft/EdgeWebView");
+    if let Some(ver) = find_webview2_version(&wv_root) {
+        sync_webview2_registry_if_needed(pfx, &ver, env);
         return;
     }
+
+    // Fast path: symlink the shared cached EdgeWebView2 runtime (`< 1 ms`, zero 400 MB duplication)
+    // and stamp the official EdgeUpdate Clients registry keys so every WebView2 app works instantly.
+    let shared_wv = runners_dir(dirs).join("webview2/EdgeWebView");
+    if let Some(ver) = find_webview2_version(&shared_wv)
+        && let Some(parent) = wv_root.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        if wv_root.symlink_metadata().is_err() {
+            let _ = std::os::unix::fs::symlink(&shared_wv, &wv_root);
+        }
+        if find_webview2_version(&wv_root).is_some() {
+            sync_webview2_registry_if_needed(pfx, &ver, env);
+            return;
+        }
+    }
+
     progress("Installing Microsoft Edge WebView2 Runtime…");
     let dest = runners_dir(dirs).join("webview2/MicrosoftEdgeWebView2RuntimeInstallerX64.exe");
     if !dest.is_file() && curl_download(WEBVIEW2_X64_URL, &dest).is_err() {
@@ -1021,27 +1106,6 @@ fn install_webview2_if_needed<S: std::hash::BuildHasher>(
         .stderr(Stdio::null())
         .status();
     let headless = crate::headless_wine_env(&wv_env);
-    for svc in ["edgeupdate", "edgeupdatem"] {
-        let _ = Command::new("wine")
-            .args([
-                "reg",
-                "add",
-                &format!("HKLM\\System\\CurrentControlSet\\Services\\{svc}"),
-                "/v",
-                "Start",
-                "/t",
-                "REG_DWORD",
-                "/d",
-                "4",
-                "/f",
-            ])
-            .env_clear()
-            .envs(&headless)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
     // Shut down any lingering MicrosoftEdgeUpdate.exe /c background service left by the installer
     // without terminating any user app that was already active in the same prefix.
     if had_running {
@@ -1062,6 +1126,17 @@ fn install_webview2_if_needed<S: std::hash::BuildHasher>(
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+    if let Some(ver) = find_webview2_version(&wv_root) {
+        // Promote first installed EdgeWebView2 tree into the shared cache so future apps symlink it instantly.
+        if !shared_wv.exists()
+            && !wv_root.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+            && shared_wv.parent().is_some_and(|p| fs::create_dir_all(p).is_ok())
+            && fs::rename(&wv_root, &shared_wv).is_ok()
+        {
+            let _ = std::os::unix::fs::symlink(&shared_wv, &wv_root);
+        }
+        sync_webview2_registry_if_needed(pfx, &ver, env);
     }
 }
 
@@ -2225,6 +2300,10 @@ mod tests {
         assert!(VCRUN2022_REGISTRY_PATCH.contains("WOW6432Node\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86"));
         assert!(JAVASOFT_REGISTRY_PATCH.contains("JavaSoft\\Java Runtime Environment\\1.8"));
         assert!(JAVASOFT_REGISTRY_PATCH.contains("JavaSoft\\JRE\\21"));
+        let wv_reg = render_webview2_registry_patch("159.0.4402.55");
+        assert!(wv_reg.contains("WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"));
+        assert!(wv_reg.contains("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"));
+        assert!(wv_reg.contains("\"pv\"=\"159.0.4402.55\""));
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod label;
 pub mod layer;
 pub mod log;
 pub mod menubar;
+pub mod menubar_widgets;
 pub mod nm;
 pub mod notifications;
 pub mod power;

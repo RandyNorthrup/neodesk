@@ -1,0 +1,24 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] dxgi: enable composition swapchain bridge by default on NeoDesk OS
+
+NeoDesk OS ships Neutron's DirectComposition swapchain bridge in dcomp.dll
+and dxvk-dxgi. Enabling dxgi.enableDummyCompositionSwapchain by default
+(while still honoring an explicit `= False` override in DXVK_CONFIG or
+dxvk.conf) ensures WebView2, Electron, Tauri, and JUCE 8 apps present
+frames properly even when launched directly via `wine` outside
+neodesk-compat.
+
+--- a/src/dxgi/dxgi_options.cpp
++++ b/src/dxgi/dxgi_options.cpp
+@@ -94,8 +94,9 @@ namespace dxvk {
+     this->syncInterval     = config.getOption<int32_t>("dxgi.syncInterval", -1);
+     this->forceRefreshRate = config.getOption<int32_t>("dxgi.forceRefreshRate", 0u);
+ 
+-    // We don't support dcomp swapchains and some games may rely on them failing on creation
+-    this->enableDummyCompositionSwapchain = config.getOption<bool>("dxgi.enableDummyCompositionSwapchain", false);
++    // NeoDesk / Neutron: ship a working dcomp swapchain bridge by default so WebView2, Electron,
++    // Tauri, and JUCE composition swapchains work out-of-the-box even outside neodesk-compat.
++    this->enableDummyCompositionSwapchain = config.getOption<bool>("dxgi.enableDummyCompositionSwapchain", true);
+ 
+     // Neutron: report the real GPU vendor by default, as Windows does. Upstream reports an
+     // Nvidia GPU with AMD's vendor id unless DXVK_ENABLE_NVAPI=1, for games that call NVAPI

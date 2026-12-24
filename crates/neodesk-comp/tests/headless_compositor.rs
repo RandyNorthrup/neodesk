@@ -41,8 +41,10 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1,
 };
+use wayland_protocols::wp::alpha_modifier::v1::client::{wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1};
 use wayland_protocols::wp::fifo::v1::client::{wp_fifo_manager_v1, wp_fifo_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
+use wayland_protocols::wp::security_context::v1::client::{wp_security_context_manager_v1, wp_security_context_v1};
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
@@ -239,6 +241,8 @@ struct ProtoClient {
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
     fifo_mgr: Option<wp_fifo_manager_v1::WpFifoManagerV1>,
+    alpha_mgr: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
+    security_ctx_mgr: Option<wp_security_context_manager_v1::WpSecurityContextManagerV1>,
     system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     toplevel_tag_mgr: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
     advertised_globals: Vec<String>,
@@ -271,6 +275,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "xdg_activation_v1" => state.activation = Some(registry.bind(name, 1, qh, ())),
                 "ext_session_lock_manager_v1" => state.lock_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_fifo_manager_v1" => state.fifo_mgr = Some(registry.bind(name, 1, qh, ())),
+                "wp_alpha_modifier_v1" => state.alpha_mgr = Some(registry.bind(name, 1, qh, ())),
+                "wp_security_context_manager_v1" => state.security_ctx_mgr = Some(registry.bind(name, 1, qh, ())),
                 "xdg_system_bell_v1" => state.system_bell = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_tag_manager_v1" => state.toplevel_tag_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
@@ -300,6 +306,54 @@ impl Dispatch<wp_fifo_v1::WpFifoV1, ()> for ProtoClient {
         _: &mut Self,
         _: &wp_fifo_v1::WpFifoV1,
         _: wp_fifo_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_alpha_modifier_v1::WpAlphaModifierV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_alpha_modifier_v1::WpAlphaModifierV1,
+        _: wp_alpha_modifier_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+        _: wp_alpha_modifier_surface_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_security_context_manager_v1::WpSecurityContextManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_security_context_manager_v1::WpSecurityContextManagerV1,
+        _: wp_security_context_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<wp_security_context_v1::WpSecurityContextV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &wp_security_context_v1::WpSecurityContextV1,
+        _: wp_security_context_v1::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
@@ -4435,6 +4489,8 @@ fn modern_wayland_protocols_advertised_fifo_releases_and_bell_marks_urgent() -> 
         "xdg_toplevel_icon_manager_v1",
         "xdg_toplevel_tag_manager_v1",
         "xdg_system_bell_v1",
+        "wp_security_context_manager_v1",
+        "zwp_input_method_manager_v2",
     ] {
         assert!(
             st.advertised_globals.iter().any(|g| g == required),
@@ -4501,6 +4557,99 @@ fn modern_wayland_protocols_advertised_fifo_releases_and_bell_marks_urgent() -> 
     top1.destroy();
     xdg1.destroy();
     surf1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> TestResult {
+    use std::os::fd::AsFd;
+    use std::os::unix::net::UnixListener;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-secctx";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // 1) Host client binds wp_security_context_manager_v1 and wp_alpha_modifier_v1.
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<ProtoClient>();
+    let qh = queue.handle();
+    let mut st = ProtoClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+
+    let sec_mgr = st.security_ctx_mgr.as_ref().ok_or("missing wp_security_context_manager_v1")?.clone();
+    let alpha_mgr = st.alpha_mgr.as_ref().ok_or("missing wp_alpha_modifier_v1")?.clone();
+
+    // 2) Create a real Flatpak-style sandboxed listener socket + close_fd pair.
+    let sandbox_sock = runtime.join("sandbox-client.sock");
+    let listener = UnixListener::bind(&sandbox_sock)?;
+    let (close_read, _close_write) = UnixStream::pair()?;
+    let sec_ctx = sec_mgr.create_listener(listener.as_fd(), close_read.as_fd(), &qh, ());
+    sec_ctx.set_sandbox_engine("flatpak".to_owned());
+    sec_ctx.set_app_id("org.example.Sandboxed".to_owned());
+    sec_ctx.set_instance_id("inst-1".to_owned());
+    sec_ctx.commit();
+    queue.roundtrip(&mut st)?;
+
+    // 3) Connect a sandboxed client through the security-context listener and inspect its globals.
+    let sb_conn = Connection::from_socket(UnixStream::connect(&sandbox_sock)?)?;
+    let mut sb_queue = sb_conn.new_event_queue::<ProtoClient>();
+    let sb_qh = sb_queue.handle();
+    let mut sb_st = ProtoClient::default();
+    let _sb_reg = sb_conn.display().get_registry(&sb_qh, ());
+    sb_queue.roundtrip(&mut sb_st)?;
+
+    assert!(sb_st.advertised_globals.iter().any(|g| g == "wl_compositor"), "sandboxed client must get wl_compositor");
+    for restricted in [
+        "wp_security_context_manager_v1",
+        "zwp_input_method_manager_v2",
+        "ext_session_lock_manager_v1",
+        "zwlr_data_control_manager_v1",
+        "ext_data_control_manager_v1",
+        "zwp_virtual_keyboard_manager_v1",
+    ] {
+        assert!(
+            !sb_st.advertised_globals.iter().any(|g| g == restricted),
+            "sandboxed security-context client must NOT see privileged global '{restricted}'"
+        );
+    }
+
+    // 4) Map a normal window on the host client, then map a zero-alpha (`multiplier = 0`) surface:
+    //    the zero-alpha surface must NEVER split the workspace in half.
+    let window_width = |title: &str| -> Result<i32, Box<dyn Error>> {
+        Ok(client
+            .wire_windows()?
+            .into_iter()
+            .find(|w| w.title == title)
+            .ok_or_else(|| format!("missing {title}"))?
+            .width)
+    };
+    let (surf1, xdg1, top1, _f1) = st.map_shm_toplevel(&mut queue, "PrimaryApp", 0x40)?;
+    let w_before = window_width("PrimaryApp")?;
+
+    let (surf_invis, xdg_invis, top_invis, _f_invis) = st.map_shm_toplevel(&mut queue, "InvisibleHelper", 0x20)?;
+    let alpha_surf = alpha_mgr.get_surface(&surf_invis, &qh, ());
+    alpha_surf.set_multiplier(0);
+    surf_invis.commit();
+    queue.roundtrip(&mut st)?;
+
+    let w_after = window_width("PrimaryApp")?;
+    assert_eq!(w_after, w_before, "wp_alpha_modifier_v1 multiplier=0 window must not steal a tiling cell");
+
+    alpha_surf.destroy();
+    top_invis.destroy();
+    xdg_invis.destroy();
+    surf_invis.destroy();
+    top1.destroy();
+    xdg1.destroy();
+    surf1.destroy();
+    sec_ctx.destroy();
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())

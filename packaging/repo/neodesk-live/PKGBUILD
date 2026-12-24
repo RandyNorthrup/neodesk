@@ -1,6 +1,6 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk-live
-pkgver=0.2.3
+pkgver=0.2.4
 pkgrel=1
 pkgdesc="NeoDesk live installer & desktop runtime (lean image for the <2 GiB Direct Online ISO)"
 arch=('x86_64' 'aarch64')

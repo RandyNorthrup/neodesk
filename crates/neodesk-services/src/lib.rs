@@ -36,6 +36,7 @@ pub mod power_actions;
 pub mod qr;
 pub mod security;
 pub mod speedtest;
+pub mod strip_widgets;
 pub mod theming;
 pub mod timers;
 pub mod tray_prefs;

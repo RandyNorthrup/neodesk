@@ -60,6 +60,8 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -f /usr/lib/systemd/system/seatd.service.d/10-neodesk.conf
 	grep -q "ReadWritePaths=/run" /usr/lib/systemd/system/seatd.service.d/10-neodesk.conf
 	test -f /usr/share/drirc.d/99-neodesk-vulkan.conf
+	test -f /usr/share/pipewire/pipewire.conf.d/10-neodesk-audio.conf
+	grep -q "default.clock.allowed-rates" /usr/share/pipewire/pipewire.conf.d/10-neodesk-audio.conf
 	grep -q "compression-algorithm = lz4" /usr/lib/systemd/zram-generator.conf.d/99-neodesk.conf
 	grep -q "kernel.split_lock_mitigate = 0" /usr/lib/sysctl.d/99-neodesk-gaming.conf
 	test -f /usr/share/applications/org.neodesk.PowerShell.desktop

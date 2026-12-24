@@ -1239,13 +1239,57 @@ fn is_shared_root_dir(dir: &Path, drive_c: &Path) -> bool {
     }
 }
 
-/// Collect nested (up to depth 3) and sibling/parent subdirectories (capped at 24) around an
+/// Returns `true` when a subdirectory name should be skipped during recursive DLL discovery
+/// (either non-library noise folders or foreign CPU architectures like `win-arm64`).
+fn should_skip_dll_scan_dir(name: &str, in_runtimes: bool, target_is_64bit: bool) -> bool {
+    let low = name.to_ascii_lowercase();
+    if matches!(
+        low.as_str(),
+        "node_modules"
+            | ".git"
+            | "locales"
+            | "translations"
+            | "cache"
+            | "gpucache"
+            | "code cache"
+            | "dawncache"
+            | "shader"
+            | "shaders"
+            | "docs"
+            | "doc"
+            | "examples"
+            | "samples"
+            | "tests"
+            | "test"
+            | "man"
+            | "share"
+            | "arm64"
+            | "aarch64"
+            | "win-arm64"
+            | "win-arm"
+            | "arm"
+    ) {
+        return true;
+    }
+    if in_runtimes {
+        if target_is_64bit && matches!(low.as_str(), "win-x86" | "x86" | "win32") {
+            return true;
+        }
+        if !target_is_64bit && matches!(low.as_str(), "win-x64" | "x64" | "amd64" | "win64") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Collect nested (up to depth 5) and sibling/parent subdirectories (capped at 24) around an
 /// executable's directory that contain `.dll` files and format them as Windows paths for `WINEPATH`.
 ///
-/// Many portable Windows applications (Qt6/Qt5, SDL2, OpenSSL, MinGW, Scoop/winget zips) place
-/// their primary `.exe` in `bin/` while storing shared libraries in `../`, `../lib/`, `dll/`,
-/// or `runtimes/` subdirectories; automatically surfacing those directories on `WINEPATH`
-/// eliminates `err:module:import_dll` failures with zero user setup.
+/// Many portable Windows applications (Qt6/Qt5, SDL2, OpenSSL, MinGW, `.NET` `runtimes/win-x64/native`,
+/// `pywebview` `webview/lib/runtimes/win-x64/native`, Scoop/winget zips) place their primary `.exe`
+/// in `bin/` or the app root while storing shared libraries in nested/sibling library folders;
+/// automatically surfacing architecture-matched directories on `WINEPATH` eliminates
+/// `err:module:import_dll` and `DllNotFoundException` (`WebView2Loader.dll`) failures with zero setup.
 fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
     let drive_c = pfx.join("pfx/drive_c");
     let exe_path = neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, executable)
@@ -1253,21 +1297,22 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
     let Some(parent) = exe_path.parent().filter(|p| p.is_dir()) else {
         return Vec::new();
     };
+    let target_is_64bit = pe::inspect_path(&exe_path).map_or(true, |info| info.is_64bit);
     let mut dirs_found: Vec<PathBuf> = Vec::new();
     let mut seen: HashSet<PathBuf> = HashSet::new();
-    let mut queue: std::collections::VecDeque<(PathBuf, usize)> = std::collections::VecDeque::new();
+    let mut queue: std::collections::VecDeque<(PathBuf, usize, bool)> = std::collections::VecDeque::new();
     seen.insert(parent.to_path_buf());
-    queue.push_back((parent.to_path_buf(), 0));
+    queue.push_back((parent.to_path_buf(), 0, false));
 
     // If the executable lives inside a nested `bin/` or arch folder (`App/bin/foo.exe`), also
     // check the immediate app root (`App/`) and its sibling library folders (`App/lib/`, etc.).
     if let Some(grandparent) = parent.parent().filter(|p| p.is_dir() && !is_shared_root_dir(p, &drive_c))
         && seen.insert(grandparent.to_path_buf())
     {
-        queue.push_back((grandparent.to_path_buf(), 1));
+        queue.push_back((grandparent.to_path_buf(), 1, false));
     }
 
-    while let Some((dir, depth)) = queue.pop_front() {
+    while let Some((dir, depth, in_runtimes)) = queue.pop_front() {
         if dirs_found.len() >= 24 {
             break;
         }
@@ -1279,8 +1324,12 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                if depth < 3 {
-                    subdirs.push(p);
+                if depth < 5 {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if !should_skip_dll_scan_dir(&name, in_runtimes, target_is_64bit) {
+                        let next_in_runtimes = in_runtimes || name.eq_ignore_ascii_case("runtimes");
+                        subdirs.push((p, next_in_runtimes));
+                    }
                 }
             } else if !has_dll && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
                 has_dll = true;
@@ -1289,10 +1338,10 @@ fn collect_app_dll_winepath(pfx: &Path, executable: &str) -> Vec<String> {
         if has_dll && dir != parent {
             dirs_found.push(dir);
         }
-        subdirs.sort();
-        for sub in subdirs {
+        subdirs.sort_by(|a, b| a.0.cmp(&b.0));
+        for (sub, next_rt) in subdirs {
             if seen.insert(sub.clone()) {
-                queue.push_back((sub, depth + 1));
+                queue.push_back((sub, depth + 1, next_rt));
             }
         }
     }
@@ -1397,6 +1446,25 @@ fn effective_launch_runtime_verbs(
             let _ = save_manifest(pfx, normalized_manifest);
         }
         let _ = fs::write(&dotnet_checked, b"1\n");
+    }
+    let wv2_checked = pfx.join(".webview2-checked");
+    if !wv2_checked.exists() && !verbs.iter().any(|v| v.eq_ignore_ascii_case("webview2")) {
+        let drive_c = pfx.join("pfx/drive_c");
+        let target_exe = neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, &manifest.executable)
+            .unwrap_or_else(|| PathBuf::from(&manifest.executable));
+        let imports_wv2 = target_exe.is_file()
+            && pe::inspect_path(&target_exe)
+                .is_ok_and(|info| info.imported_dlls.iter().any(|d| d == "webview2loader.dll"));
+        let tree_has_wv2 =
+            target_exe.parent().filter(|p| p.is_dir()).is_some_and(|dir| pkgmgr::dir_references_webview2(dir, 5));
+        if imports_wv2 || tree_has_wv2 {
+            verbs.push("webview2".to_owned());
+            if !normalized_manifest.runtime_verbs.iter().any(|v| v.eq_ignore_ascii_case("webview2")) {
+                normalized_manifest.runtime_verbs.push("webview2".to_owned());
+                let _ = save_manifest(pfx, normalized_manifest);
+            }
+        }
+        let _ = fs::write(&wv2_checked, b"1\n");
     }
     if manifest.enable_dxvk
         && (manifest.is_game || bundled_dxvk_ready)
@@ -3030,5 +3098,32 @@ WINE REGISTRY Version 2
         assert!(wp.contains("C:\\Program Files\\PortableSuite\\lib"), "sibling lib dir must be discovered: {wp}");
         let expected_tail = unix_to_wine_path(&fallback_x64.to_string_lossy());
         assert!(wp.ends_with(&expected_tail), "fallback runtime dir must be strictly last in WINEPATH: {wp}");
+    }
+
+    #[test]
+    fn inject_runtime_env_paths_discovers_depth5_pywebview_and_skips_foreign_arch() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let pfx = td.path().join("cv");
+        let app_root = pfx.join("pfx/drive_c/Program Files/CompareViewer");
+        let x64_native = app_root.join("webview/lib/runtimes/win-x64/native");
+        let arm64_native = app_root.join("webview/lib/runtimes/win-arm64/native");
+        let x86_native = app_root.join("webview/lib/runtimes/win-x86/native");
+        fs::create_dir_all(&x64_native).expect("x64");
+        fs::create_dir_all(&arm64_native).expect("arm64");
+        fs::create_dir_all(&x86_native).expect("x86");
+        fs::write(app_root.join("CompareViewer.exe"), b"MZ").expect("exe");
+        fs::write(x64_native.join("WebView2Loader.dll"), b"MZ").expect("x64 loader");
+        fs::write(arm64_native.join("WebView2Loader.dll"), b"MZ").expect("arm64 loader");
+        fs::write(x86_native.join("WebView2Loader.dll"), b"MZ").expect("x86 loader");
+
+        let mut env = HashMap::new();
+        inject_runtime_env_paths(&pfx, "C:\\Program Files\\CompareViewer\\CompareViewer.exe", &mut env);
+        let wp = env.get("WINEPATH").expect("WINEPATH set");
+        assert!(
+            wp.contains("C:\\Program Files\\CompareViewer\\webview\\lib\\runtimes\\win-x64\\native"),
+            "depth-5 win-x64 native dir must be discovered: {wp}"
+        );
+        assert!(!wp.contains("win-arm64"), "win-arm64 must be excluded: {wp}");
+        assert!(!wp.contains("win-x86"), "win-x86 must be excluded for 64-bit apps: {wp}");
     }
 }

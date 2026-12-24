@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 
 use gtk::gdk;
+use gtk::prelude::*;
 use neodesk_core::theme::model::{self, Theme};
 use neodesk_core::theme::recolour;
 
@@ -25,7 +26,7 @@ pub const ABOVE_APPLICATION: u32 = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
 
 struct Installed {
     theme: Option<Theme>,
-    providers: Vec<(gtk::CssProvider, &'static str)>,
+    providers: Vec<(gdk::Display, gtk::CssProvider, &'static str, u32)>,
     keys: Vec<(gdk::Display, &'static str)>,
 }
 
@@ -60,7 +61,7 @@ pub fn install(display: &gdk::Display, key: &'static str, css: &'static str, pri
         let provider = gtk::CssProvider::new();
         provider.load_from_string(&coloured(css, state.theme.as_ref()));
         gtk::style_context_add_provider_for_display(display, &provider, priority);
-        state.providers.push((provider, css));
+        state.providers.push((display.clone(), provider, css, priority));
         state.keys.push((display.clone(), key));
     });
 }
@@ -71,18 +72,40 @@ pub fn current() -> Option<Theme> {
     STATE.with_borrow(|state| state.theme.clone())
 }
 
-/// Show the bar in `theme` from now on, recolouring everything already installed.
+fn queue_redraw_tree(widget: &gtk::Widget) {
+    widget.queue_draw();
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        queue_redraw_tree(&current);
+        child = current.next_sibling();
+    }
+}
+
+/// Show the bar in `theme` from now on, recolouring everything already installed and invalidating open canvases.
 pub fn use_theme(theme: Theme) {
-    STATE.with_borrow_mut(|state| {
+    let changed = STATE.with_borrow_mut(|state| {
         let current = state.theme.as_ref().map_or(recolour::SOURCE_THEME, |t| t.key.as_str());
         if theme.key == current {
-            return;
+            return false;
         }
-        for (provider, css) in &state.providers {
-            provider.load_from_string(&coloured(css, Some(&theme)));
+        for (display, provider, css, priority) in &mut state.providers {
+            let fresh = gtk::CssProvider::new();
+            fresh.load_from_string(&coloured(css, Some(&theme)));
+            gtk::style_context_remove_provider_for_display(display, provider);
+            gtk::style_context_add_provider_for_display(display, &fresh, *priority);
+            *provider = fresh;
         }
         state.theme = Some(theme);
+        true
     });
+    if changed && gtk::is_initialized() {
+        let toplevels = gtk::Window::toplevels();
+        for i in 0..toplevels.n_items() {
+            if let Some(win) = toplevels.item(i).and_downcast::<gtk::Widget>() {
+                queue_redraw_tree(&win);
+            }
+        }
+    }
 }
 
 /// The flyouts' frosted rose gold glass panel (declarations only), as a literal for `concat!`: the bar's flyouts

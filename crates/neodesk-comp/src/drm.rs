@@ -62,6 +62,7 @@ use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_pre
 use smithay::reexports::wayland_server::{Display, Resource};
 use smithay::utils::{Clock, DeviceFd, Monotonic, Physical, Rectangle, Scale, Size, Transform};
 use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
+use smithay::wayland::drm_lease::{DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected};
 use smithay::wayland::presentation::Refresh;
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
@@ -1354,8 +1355,36 @@ const VBLANK_TIMEOUTS_BEFORE_RESET: u32 = 6;
 /// Consecutive refused frames after which an output is torn down and lit again from scratch.
 const FAILED_FRAMES_BEFORE_RESET: u32 = 30;
 
+/// Return `true` when the kernel DRM connector has the `"non-desktop"` property set to non-zero
+/// (characteristic of direct-mode VR headsets such as Valve Index, HTC Vive, Bigscreen Beyond, and PSVR2).
+fn connector_is_non_desktop(device: &DrmDevice, conn: connector::Handle) -> bool {
+    let Ok(props) = device.get_properties(conn) else {
+        return false;
+    };
+    props.into_iter().any(|(prop_handle, value)| {
+        value != 0
+            && device
+                .get_property(prop_handle)
+                .ok()
+                .and_then(|info| info.name().to_str().ok().map(str::to_owned))
+                .is_some_and(|name| name == "non-desktop")
+    })
+}
+
+/// Format a human-readable VR headset / non-desktop connector description from EDID metadata.
+#[must_use]
+pub fn non_desktop_connector_description(name: &str, edid: Option<&EdidInfo>) -> String {
+    let label = edid.map(EdidInfo::description);
+    match label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(desc) => format!("{desc} ({name})"),
+        None => format!("Direct-Mode Display ({name})"),
+    }
+}
+
 /// One physical DRM GPU card managed by the bare-metal backend.
 struct GpuDevice {
+    /// Primary modesetting DRM node (`/dev/dri/card*`) used for `wp_drm_lease_device_v1`.
+    primary_node: DrmNode,
     render_node: DrmNode,
     /// Target scanout node passed to `GpuManager::renderer`; equals `render_node` on normal GPUs and
     /// points to the display-only node (e.g. `vkms` / `evdi` `kms_swrast`) when cross-GPU blit is needed
@@ -1367,6 +1396,8 @@ struct GpuDevice {
     display_only: bool,
     output_manager: DrmOutMgr,
     crtcs: HashMap<crtc::Handle, ActiveCrtc>,
+    /// Connected `non-desktop` VR HMD connectors advertised on `wp_drm_lease_device_v1`.
+    leasable_connectors: HashSet<connector::Handle>,
     /// Connectors where every mode failed: not retried until they disconnect (or the session reactivates).
     failed_connectors: HashSet<String>,
     /// Window decoration shaders compiled on this GPU (`None` until the first frame, or if the driver refused).
@@ -1560,15 +1591,73 @@ impl DrmRuntime {
             DrmOutputManager::new(drm_device, allocator, exporter, cursor_gbm, SUPPORTED_FORMATS, render_formats);
 
         let gpu = GpuDevice {
+            primary_node: node,
             render_node,
             target_node,
             display_only,
             output_manager,
             crtcs: HashMap::new(),
+            leasable_connectors: HashSet::new(),
             failed_connectors: HashSet::new(),
             shaders: None,
             shaders_failed: false,
         };
+        if !display_only
+            && !state.drm_lease_states.contains_key(&node)
+            && let Ok(lease_state) =
+                DrmLeaseState::new_with_filter::<NeoDeskComp, _>(&state.display_handle, &node, |client| {
+                    client.get_data::<crate::state::ClientState>().is_none_or(|d| !d.is_sandboxed())
+                })
+        {
+            state.drm_lease_states.insert(node, lease_state);
+            log_drm(&format!("DRM lease device (wp_drm_lease_device_v1) advertised for {}", path.display()));
+        }
+        if state.drm_lease_request_fn.is_none() {
+            let rt_lease = Rc::downgrade(runtime);
+            state.drm_lease_request_fn = Some(Box::new(move |lease_node: DrmNode, req: DrmLeaseRequest| {
+                let Some(rt_rc) = rt_lease.upgrade() else {
+                    return Err(LeaseRejected::default());
+                };
+                let rt = rt_rc.borrow();
+                let Some(gpu) = rt.devices.values().find(|g| g.primary_node == lease_node) else {
+                    return Err(LeaseRejected::default());
+                };
+                let drm_dev = gpu.output_manager.device();
+                let Ok(res) = drm_dev.resource_handles() else {
+                    return Err(LeaseRejected::default());
+                };
+                let mut builder = DrmLeaseBuilder::new(drm_dev);
+                let mut claimed_crtcs: HashSet<crtc::Handle> = gpu.crtcs.keys().copied().collect();
+                for conn in req.connectors {
+                    if !gpu.leasable_connectors.contains(&conn) {
+                        return Err(LeaseRejected::default());
+                    }
+                    let Ok(info) = drm_dev.get_connector(conn, false) else {
+                        return Err(LeaseRejected::default());
+                    };
+                    let Some(crtc_handle) =
+                        pick_connector_crtc(&gpu.output_manager, &res, &info, &claimed_crtcs, &gpu.crtcs)
+                    else {
+                        return Err(LeaseRejected::default());
+                    };
+                    let Ok(planes) = drm_dev.planes(&crtc_handle) else {
+                        return Err(LeaseRejected::default());
+                    };
+                    let Some((plane_handle, claim)) = planes
+                        .primary
+                        .iter()
+                        .find_map(|p| drm_dev.claim_plane(p.handle, crtc_handle).map(|c| (p.handle, c)))
+                    else {
+                        return Err(LeaseRejected::default());
+                    };
+                    claimed_crtcs.insert(crtc_handle);
+                    builder.add_connector(conn);
+                    builder.add_crtc(crtc_handle);
+                    builder.add_plane(plane_handle, claim);
+                }
+                Ok(builder)
+            }));
+        }
         rt.devices.insert(dev_id, gpu);
         rt.scan_connectors(dev_id, state);
         drop(rt);
@@ -1651,8 +1740,14 @@ impl DrmRuntime {
         };
 
         let mut used_crtcs: HashSet<crtc::Handle> = gpu.crtcs.keys().copied().collect();
+        if let Some(leases) = state.active_drm_leases.get(&gpu.primary_node) {
+            for lease in leases {
+                used_crtcs.extend(lease.crtcs().copied());
+            }
+        }
         let mut still_connected: HashSet<String> = HashSet::new();
         let mut disconnected: HashSet<String> = HashSet::new();
+        let mut connected_leasable: HashSet<connector::Handle> = HashSet::new();
         // A connector is driven by at most one CRTC: drop any duplicate entry before lighting anything.
         dedupe_connectors(gpu, state);
         for &conn_handle in res.connectors() {
@@ -1666,6 +1761,18 @@ impl DrmRuntime {
             });
             if info.state() != ConnectorState::Connected {
                 disconnected.insert(resolved_name);
+                continue;
+            }
+            if connector_is_non_desktop(gpu.output_manager.device(), conn_handle) {
+                connected_leasable.insert(conn_handle);
+                if gpu.leasable_connectors.insert(conn_handle)
+                    && let Some(lease_state) = state.drm_lease_states.get_mut(&gpu.primary_node)
+                {
+                    let edid = read_connector_edid(gpu.output_manager.device(), conn_handle);
+                    let desc = non_desktop_connector_description(&resolved_name, edid.as_ref());
+                    lease_state.add_connector::<NeoDeskComp>(conn_handle, resolved_name.clone(), desc.clone());
+                    log_drm(&format!("advertised non-desktop VR headset connector {resolved_name}: {desc}"));
+                }
                 continue;
             }
             if existing_name.is_some() {
@@ -1704,6 +1811,14 @@ impl DrmRuntime {
             finish_connector(gpu, &name, lit);
         }
         gpu.failed_connectors.retain(|name| still_connected.contains(name));
+        let withdrawn_leasable: Vec<connector::Handle> =
+            gpu.leasable_connectors.iter().copied().filter(|c| !connected_leasable.contains(c)).collect();
+        for conn in withdrawn_leasable {
+            gpu.leasable_connectors.remove(&conn);
+            if let Some(lease_state) = state.drm_lease_states.get_mut(&gpu.primary_node) {
+                lease_state.withdraw_connector(conn);
+            }
+        }
         remove_unplugged(gpu, &disconnected, state);
         // MST connectors (a dock's monitor) are destroyed outright on unplug or re-enumeration: an output whose
         // connector no longer exists is gone too, so its CRTC is freed for the connector that replaced it.
@@ -2787,6 +2902,18 @@ mod tests {
         assert_eq!(connector_name(Interface::EmbeddedDisplayPort, 1), "eDP-1");
         assert_eq!(connector_name(Interface::HDMIA, 1), "HDMI-A-1");
         assert_eq!(connector_name(Interface::DisplayPort, 2), "DP-2");
+    }
+
+    #[test]
+    fn formats_non_desktop_vr_connector_descriptions() {
+        let edid = EdidInfo {
+            manufacturer: "VLV".to_owned(),
+            product_code: 0x1234,
+            serial: Some("VAL123".to_owned()),
+            model: Some("Index HMD".to_owned()),
+        };
+        assert_eq!(non_desktop_connector_description("DP-3", Some(&edid)), "VLV Index HMD (DP-3)");
+        assert_eq!(non_desktop_connector_description("DP-4", None), "Direct-Mode Display (DP-4)");
     }
 
     #[test]

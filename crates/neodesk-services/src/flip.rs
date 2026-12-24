@@ -203,13 +203,22 @@ impl FlipCard {
 
     /// Immediately show the front face without animation (used when resetting a hidden surface).
     pub fn show_front(&self) {
+        self.show_face(FRONT);
+    }
+
+    /// Immediately show the back face without animation (used when revealing a surface that defaults to its back face).
+    pub fn show_back(&self) {
+        self.show_face(BACK);
+    }
+
+    fn show_face(&self, face: &str) {
         self.imp().pending.set(false);
         self.imp().started_us.set(None);
         self.imp().last_frame_us.set(None);
         self.imp().angle.set(0.0);
-        self.imp().target.replace(FRONT.to_owned());
+        self.imp().target.replace(face.to_owned());
         if let Some(stack) = self.stack() {
-            stack.set_visible_child_name(FRONT);
+            stack.set_visible_child_name(face);
         }
         self.queue_draw();
     }

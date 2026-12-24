@@ -21,7 +21,7 @@ pkgname=wine-neodesk
 _neutron_ver=11.10-269
 _wineasio_ver=1.3.0
 pkgver=11.10.269
-pkgrel=2
+pkgrel=3
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -227,7 +227,9 @@ PY
 		63-user32-cache-accelerator-tables.patch \
 		64-ws2_32-validate-connect-address.patch \
 		65-xinput-no-loader-lock-wait.patch \
-		66-bluetoothapis-search-all-radios-null-hradio.patch; do
+		66-bluetoothapis-search-all-radios-null-hradio.patch \
+		67-win32u-dummy-surface-not-layered.patch \
+		68-dcomp-implement-idcompositiondevice3.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
@@ -235,9 +237,15 @@ PY
 	done
 
 	# 7. Apply NeoDesk + curated upstream DXVK, dxvk-dxgi, and VKD3D-Proton patches.
-	if [ -d "$srcdir/src/external/dxvk-dxgi" ] && [ -f "$patch_dir/dxvk-dxgi-post-present-dcomp.patch" ]; then
-		msg2 "Applying NeoDesk dxvk-dxgi patch"
-		patch --batch -Np1 -d "$srcdir/src/external/dxvk-dxgi" -i "$patch_dir/dxvk-dxgi-post-present-dcomp.patch"
+	if [ -d "$srcdir/src/external/dxvk-dxgi" ]; then
+		for p in \
+			dxvk-dxgi-post-present-dcomp.patch \
+			dxvk-dxgi-default-composition-swapchain.patch; do
+			if [ -f "$patch_dir/$p" ]; then
+				msg2 "Applying NeoDesk dxvk-dxgi patch $p"
+				patch --batch -Np1 -d "$srcdir/src/external/dxvk-dxgi" -i "$patch_dir/$p"
+			fi
+		done
 	fi
 	if [ -d "$srcdir/src/external/dxvk" ]; then
 		for p in \
@@ -417,12 +425,12 @@ package() {
 	# Stage open-source MinGW-w64 fallback runtime DLLs (GPL-3.0-with-GCC-exception / MIT) into a
 	# tail-WINEPATH fallback directory so portable Windows apps that omit libgcc/libwinpthread/libstdc++
 	# run cleanly without ever overriding app-bundled DLL copies.
-	for dll in libgcc_s_seh-1.dll libwinpthread-1.dll libstdc++-6.dll libatomic-1.dll libgomp-1.dll libssp-0.dll libquadmath-0.dll; do
+	for dll in libgcc_s_seh-1.dll libwinpthread-1.dll libstdc++-6.dll libatomic-1.dll libgomp-1.dll libssp-0.dll libquadmath-0.dll libgfortran-5.dll libobjc-4.dll; do
 		if [ -f "/usr/x86_64-w64-mingw32/bin/$dll" ]; then
 			install -Dm755 "/usr/x86_64-w64-mingw32/bin/$dll" "$pkgdir/usr/share/neodesk/compat/runtime-fallback/x64/$dll"
 		fi
 	done
-	for dll in libgcc_s_dw2-1.dll libwinpthread-1.dll libstdc++-6.dll libatomic-1.dll libgomp-1.dll libssp-0.dll libquadmath-0.dll; do
+	for dll in libgcc_s_dw2-1.dll libwinpthread-1.dll libstdc++-6.dll libatomic-1.dll libgomp-1.dll libssp-0.dll libquadmath-0.dll libgfortran-5.dll libobjc-4.dll; do
 		if [ -f "/usr/i686-w64-mingw32/bin/$dll" ]; then
 			install -Dm755 "/usr/i686-w64-mingw32/bin/$dll" "$pkgdir/usr/share/neodesk/compat/runtime-fallback/x86/$dll"
 		fi
