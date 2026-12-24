@@ -1794,7 +1794,6 @@ dependencies = [
  "neodesk-compat-core",
  "neodesk-core",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]

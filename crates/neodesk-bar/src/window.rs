@@ -160,8 +160,8 @@ pub struct Wiring {
     pub previews: Option<Rc<Store>>,
     /// The built-in flyouts.
     pub flyout: Option<OpenFlyout>,
-    /// Close the open flyout (a click on the bar but not on an item with a flyout).
-    pub close_flyout: Option<Rc<dyn Fn()>>,
+    /// Close the open flyout (a click on the bar but not on an item with a flyout); returns `true` if one was open.
+    pub close_flyout: Option<Rc<dyn Fn() -> bool>>,
     /// Toggle the slide-out App Menu Bar Tray when open space on the bar is left-clicked.
     pub toggle_menubar: Option<Rc<dyn Fn()>>,
     /// GTK 3's tooltip browsing, shared by the bars.
@@ -218,7 +218,7 @@ struct BarInner {
     run: Run,
     switch_to: SwitchWorkspace,
     flyout: Option<OpenFlyout>,
-    close_flyout: Option<Rc<dyn Fn()>>,
+    close_flyout: Option<Rc<dyn Fn() -> bool>>,
     toggle_menubar: Option<Rc<dyn Fn()>>,
     menubar_indicator: gtk4::Box,
 }
@@ -324,12 +324,11 @@ impl Bar {
             let on_workspaces =
                 picked.as_ref().is_some_and(|p| p == &inner.workspace_box || p.is_ancestor(&inner.workspace_box));
             let on_tray = picked.as_ref().is_some_and(|p| p == &inner.tray || p.is_ancestor(&inner.tray));
-            if !on_item && let Some(close) = &inner.close_flyout {
-                close();
-            }
+            let closed_flyout = !on_item && inner.close_flyout.as_ref().is_some_and(|close| close());
             if !on_item
                 && !on_workspaces
                 && !on_tray
+                && !closed_flyout
                 && gesture.current_button() == LEFT_BUTTON
                 && let Some(toggle) = &inner.toggle_menubar
             {
@@ -367,6 +366,7 @@ impl Bar {
         click.set_button(0);
         let (weak, clicked) = (Rc::downgrade(&self.0), item.downgrade());
         click.connect_pressed(move |gesture, _, _, _| {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
             if let (Some(inner), Some(item)) = (weak.upgrade(), clicked.upgrade()) {
                 Bar(inner).clicked(name, &item, gesture.current_button());
             }
@@ -432,7 +432,7 @@ impl Bar {
 
     fn close_flyout(&self) {
         if let Some(close) = &self.0.close_flyout {
-            close();
+            let _ = close();
         }
     }
 

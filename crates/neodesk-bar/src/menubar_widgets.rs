@@ -44,10 +44,10 @@ pub const CSS: &str = "
   min-height: 24px;
 }
 .neodesk-menubar-strip.secondary-strip .strip-pill {
-  min-height: 22px;
+  min-height: 20px;
   min-width: 0;
   padding: 0 9px;
-  margin: 3px 0;
+  margin: 2px 0;
   border-radius: 999px;
   background: rgba(224, 191, 184, 0.08);
   border: 1px solid rgba(224, 191, 184, 0.16);
@@ -137,9 +137,9 @@ pub const CSS: &str = "
 }
 .neodesk-menubar-strip.secondary-strip button.strip-gear-btn {
   min-width: 24px;
-  min-height: 22px;
+  min-height: 20px;
   padding: 0;
-  margin: 3px 0;
+  margin: 2px 0;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
@@ -1780,10 +1780,16 @@ fn draw_pill_path(cr: &cairo::Context, left: f64, top: f64, width: f64, height: 
     cr.close_path();
 }
 
-/// Draw the crisp theme-matched rounded storage capacity micro-bar directly from [`crate::theming::current`].
-fn draw_storage_meter(cr: &cairo::Context, w: f64, h: f64, fraction: f64) {
-    let frac = fraction.clamp(0.0, 1.0);
-    let (lr, lg, lb, ar, ag, ab) = crate::theming::current().map_or((0.878, 0.749, 0.722, 0.718, 0.431, 0.475), |t| {
+/// Track and fill gradient stops for [`draw_storage_meter`].
+struct StorageMeterPalette {
+    track: (f64, f64, f64),
+    start: (f64, f64, f64),
+    end: (f64, f64, f64),
+}
+
+/// Compute the track and fill gradient stops for [`draw_storage_meter`].
+fn storage_meter_palette(theme: Option<&neodesk_core::theme::model::Theme>, fraction: f64) -> StorageMeterPalette {
+    let (lr, lg, lb, ar, ag, ab) = theme.map_or((0.878, 0.749, 0.722, 0.718, 0.431, 0.475), |t| {
         (
             f64::from(t.light.r) / 255.0,
             f64::from(t.light.g) / 255.0,
@@ -1793,21 +1799,29 @@ fn draw_storage_meter(cr: &cairo::Context, w: f64, h: f64, fraction: f64) {
             f64::from(t.accent.b) / 255.0,
         )
     });
+    if fraction >= 0.90 {
+        let warn = (0.910, 0.451, 0.486); // fixed semantic warning red #e8737c
+        StorageMeterPalette { track: (lr, lg, lb), start: warn, end: warn }
+    } else {
+        StorageMeterPalette { track: (lr, lg, lb), start: (ar, ag, ab), end: (lr, lg, lb) }
+    }
+}
+
+/// Draw the crisp theme-matched rounded storage capacity micro-bar directly from [`crate::theming::current`].
+fn draw_storage_meter(cr: &cairo::Context, w: f64, h: f64, fraction: f64) {
+    let frac = fraction.clamp(0.0, 1.0);
+    let pal = storage_meter_palette(crate::theming::current().as_ref(), frac);
     draw_pill_path(cr, 0.0, 0.0, w, h);
-    cr.set_source_rgba(lr, lg, lb, 0.22);
+    cr.set_source_rgba(pal.track.0, pal.track.1, pal.track.2, 0.22);
     let _ = cr.fill();
 
     let fill_w = (w * frac).max(if frac > 0.0 { h } else { 0.0 }).min(w);
     if fill_w > 0.0 {
         draw_pill_path(cr, 0.0, 0.0, fill_w, h);
-        if frac >= 0.90 {
-            cr.set_source_rgb(0.910, 0.451, 0.486); // fixed semantic warning red #e8737c
-        } else {
-            let grad = cairo::LinearGradient::new(0.0, 0.0, w, 0.0);
-            grad.add_color_stop_rgb(0.0, ar, ag, ab);
-            grad.add_color_stop_rgb(1.0, lr, lg, lb);
-            let _ = cr.set_source(&grad);
-        }
+        let grad = cairo::LinearGradient::new(0.0, 0.0, w, 0.0);
+        grad.add_color_stop_rgb(0.0, pal.start.0, pal.start.1, pal.start.2);
+        grad.add_color_stop_rgb(1.0, pal.end.0, pal.end.1, pal.end.2);
+        let _ = cr.set_source(&grad);
         let _ = cr.fill();
     }
 }
@@ -1825,7 +1839,19 @@ mod tests {
             for stale in ["#b76e79", "#e0bfb8", "#f0d4cf", "#d79aa3", "183, 110, 121", "224, 191, 184"] {
                 assert!(!themed.contains(stale), "{key} secondary-strip CSS still has Rose Gold colour {stale}");
             }
-            assert!(themed.contains("#e8737c"), "semantic warning red must remain fixed in {key}");
+            assert!(
+                themed.contains(&theme.accent.hex()) || themed.contains(&theme.light.hex()),
+                "{key} secondary-strip CSS must carry its active theme colours"
+            );
+            let normal = storage_meter_palette(Some(&theme), 0.5);
+            assert!(
+                (normal.start.0 - f64::from(theme.accent.r) / 255.0).abs() < 1e-6
+                    && (normal.end.2 - f64::from(theme.light.b) / 255.0).abs() < 1e-6,
+                "{key} storage meter must follow active theme accent and light stops"
+            );
+            let warn = storage_meter_palette(Some(&theme), 0.92);
+            assert_eq!(warn.start, (0.910, 0.451, 0.486), "semantic warning red must remain fixed in {key}");
+            assert_eq!(warn.end, (0.910, 0.451, 0.486));
         }
     }
 }

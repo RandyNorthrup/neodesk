@@ -210,7 +210,7 @@ fn theme_accent_and_ink() -> ((f64, f64, f64), (f64, f64, f64)) {
             .and_then(|cfg| neodesk_core::theme::model::builtin(&cfg.appearance.theme).ok())
     });
     match theme {
-        Some(t) => (
+        Some(t) if t.key != "rose-gold" => (
             (
                 f64::from(t.accent_text.r) / 255.0,
                 f64::from(t.accent_text.g) / 255.0,
@@ -218,7 +218,7 @@ fn theme_accent_and_ink() -> ((f64, f64, f64), (f64, f64, f64)) {
             ),
             (f64::from(t.bg.r) / 255.0, f64::from(t.bg.g) / 255.0, f64::from(t.bg.b) / 255.0),
         ),
-        None => ((0.93, 0.72, 0.68), (0.10, 0.06, 0.07)),
+        _ => ((0.93, 0.72, 0.68), (0.10, 0.06, 0.07)),
     }
 }
 

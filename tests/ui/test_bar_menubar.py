@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Randy Northrup
 
-"""Outside-in UI tests for the native bar's 30 px Slide-Out App Menu Bar Tray.
+"""Outside-in UI tests for the native bar's 30 px Slide-Out App Menu & Smart Widget Bar.
 
 Verifies the full product contract in a real headless Sway session:
-- Discreet symmetrical centered bottom hairline indicator appears ONLY when the focused app exports a menu bar.
+- Discreet symmetrical centered bottom hairline indicator is always available, even when the focused app exports
+  no menu bar (defaulting straight to the customizable secondary smart-widget & quick-action strip with right-side
+  Settings gear and zero "SHIFT" chip).
 - Clicking open space on the top bar (or invoking ``neodesk bar menubar toggle``) slides down a 30 px tray
-  flush beneath the bar with left-aligned menu items.
+  flush beneath the bar.
+- When the focused app exports a DBusMenu hierarchy, the tray shows its left-aligned menu items.
 - Strictly manual toggle: clicking outside on the desktop, clicking open space on the tray itself, pressing
   ``Escape``, or picking a menu action NEVER closes the slide-out tray.
 - Clicking open space on the top bar again (or toggling via keybinding/CLI) hides the tray cleanly.
@@ -182,7 +185,7 @@ def _build_cli() -> Path:
 
 
 def test_slideout_app_menubar_tray_is_strictly_manual(tmp_path: Path) -> None:
-    """Discreet hairline indicator + 30 px left-aligned slide-out tray toggled only manually."""
+    """Always-available slide-out bar defaults to smart widget strip, and shows DBusMenu when registered."""
     cli_bin = _build_cli()
     answers = workspaces_answers("HEADLESS-1", (1, 2), 2) | {
         "j/activewindow": json.dumps({"class": "editor", "address": "0x100"}),
@@ -190,35 +193,61 @@ def test_slideout_app_menubar_tray_is_strictly_manual(tmp_path: Path) -> None:
     results: list[str] = []
     with running_bar("native", tmp_path, answers=answers) as drive:
         bus = _session_bus(drive)
-        assert wait(lambda: _menubar_state(bus) == (False, False))
-        baseline_bar_center = [drive.shot().pixel(x, BAR_HEIGHT - 2) for x in range(WIDTH // 2 - 20, WIDTH // 2 + 20)]
+        assert wait(lambda: _menubar_state(bus) == (True, False))
 
-        # 1. No menu exported -> no indicator glow and clicking open bar space does not open a blank tray.
+        # 1. Even with no app menu exported, the slide-out bar is available (closed until toggled) and opens
+        # directly onto the customizable secondary smart-widget & quick-action strip with no "SHIFT" chip.
         say(
             results,
-            "no tray drawn when no menu is registered",
+            "tray starts closed before manual toggle",
             drive.shot().lit_box(BAR_HEIGHT, BAR_HEIGHT + 80) is None,
         )
         drive.click(300, BAR_HEIGHT // 2)
+        say(
+            results,
+            "clicking open bar space with no app menu opens the secondary smart widget strip",
+            wait(lambda: _menubar_state(bus) == (True, True)),
+        )
+        say(
+            results,
+            "secondary strip shows right-pinned Settings gear and quick-action groups with no SHIFT chip",
+            wait(
+                lambda: any(
+                    "Customize Slide-Out Bar" in str(n.get("name", ""))
+                    for n in drive.find("button")
+                    if n["window"] != 0
+                )
+            )
+            and not any(str(n.get("name", "")).strip() == "SHIFT" for n in drive.tree() if n["window"] != 0),
+        )
         pause(SETTLE_S)
-        say(results, "clicking open bar space with no menu keeps tray closed", _menubar_state(bus) == (False, False))
+        secondary_box = drive.shot().lit_box(BAR_HEIGHT, BAR_HEIGHT + 90)
+        say(
+            results,
+            "secondary strip sits flush under the bar at exact bar height (30 px)",
+            secondary_box is not None
+            and secondary_box[1] == BAR_HEIGHT
+            and secondary_box[3] == BAR_HEIGHT
+            and secondary_box[2] == WIDTH,
+        )
+        drive.click(300, BAR_HEIGHT // 2)
+        say(
+            results,
+            "clicking open bar space closes the secondary strip",
+            wait(lambda: _menubar_state(bus) == (True, False))
+            and wait(lambda: drive.shot().lit_box(BAR_HEIGHT, BAR_HEIGHT + 80) is None),
+        )
 
-        # 2. Focused app exports DBusMenu -> centered bottom hairline glows, tray stays closed until toggled.
+        # 2. Focused app exports DBusMenu -> tray stays closed until toggled, then shows left-aligned app menu items.
         app = MockMenuApp(bus)
         app.export()
         app.register_for("editor")
         say(
             results,
-            "menu becomes available when focused app exports one",
+            "menu stays available and closed until manually toggled",
             wait(lambda: _menubar_state(bus) == (True, False)),
         )
         pause(SETTLE_S)
-        with_indicator = [drive.shot().pixel(x, BAR_HEIGHT - 2) for x in range(WIDTH // 2 - 20, WIDTH // 2 + 20)]
-        say(
-            results,
-            "symmetrical hairline indicator appears at bottom center of bar",
-            with_indicator != baseline_bar_center,
-        )
         say(
             results,
             "tray stays closed until manually toggled",
@@ -327,7 +356,7 @@ def test_appmenu_registrar_matches_hyprland_window_by_pid(tmp_path: Path) -> Non
     }
     with running_bar("native", tmp_path, answers=answers) as drive:
         bus = _session_bus(drive)
-        assert wait(lambda: _menubar_state(bus) == (False, False))
+        assert wait(lambda: _menubar_state(bus) == (True, False))
 
         app = MockMenuApp(bus)
         app.export()
@@ -343,5 +372,7 @@ def test_appmenu_registrar_matches_hyprland_window_by_pid(tmp_path: Path) -> Non
             None,
         )
 
-        assert wait(lambda: _menubar_state(bus) == (True, False)), "PID-matched Registrar app did not become available"
+        drive.click(300, BAR_HEIGHT // 2)
+        assert wait(lambda: _menubar_state(bus) == (True, True))
+        assert wait(lambda: len(_tray_buttons(drive)) == 4), "PID-matched Registrar app menu did not load"
         assert drive.alive()

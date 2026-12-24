@@ -467,8 +467,12 @@ impl Bars {
                 let weak = Rc::downgrade(&self.0);
                 move || {
                     if let Some(inner) = weak.upgrade() {
-                        Bars(inner).close_flyout();
+                        let bars = Bars(inner);
+                        let was_open = bars.open_item().is_some();
+                        bars.close_flyout();
+                        return was_open;
                     }
+                    false
                 }
             })),
             toggle_menubar: Some(Rc::new({

@@ -10,17 +10,17 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nix::sys::statvfs::statvfs;
 use serde::{Deserialize, Serialize};
+use soup::prelude::*;
 
 use crate::players::{MediaState, Players};
 
 /// Cached weather validity window on disk (45 minutes) so restarts show conditions immediately.
 const WEATHER_CACHE_MAX_AGE_SECS: u64 = 45 * 60;
-const WEATHER_HTTP_TIMEOUT: &str = "6";
+const WEATHER_HTTP_TIMEOUT_S: u32 = 6;
 
 /// Instantaneous system monitor metrics sampled from `/proc` and `/sys`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -514,24 +514,25 @@ fn url_encode_query(input: &str) -> String {
     out
 }
 
-fn curl_json(url: &str) -> Option<serde_json::Value> {
-    let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", WEATHER_HTTP_TIMEOUT, "-A", "NeoDesk-Bar/1.0", url])
-        .output()
-        .ok()?;
-    if !out.status.success() {
+fn http_get_json(session: &soup::Session, url: &str) -> Option<serde_json::Value> {
+    let msg = soup::Message::new("GET", url).ok()?;
+    if let Some(headers) = msg.request_headers() {
+        headers.append("User-Agent", "NeoDesk-Bar/1.0");
+    }
+    let bytes = session.send_and_read(&msg, gio::Cancellable::NONE).ok()?;
+    if !(200..300).contains(&msg.status_code()) {
         return None;
     }
-    serde_json::from_slice(&out.stdout).ok()
+    serde_json::from_slice(bytes.as_ref()).ok()
 }
 
-fn geocode_city(city: &str) -> Option<(f64, f64, String)> {
+fn geocode_city(session: &soup::Session, city: &str) -> Option<(f64, f64, String)> {
     let encoded = url_encode_query(city.trim());
     if encoded.is_empty() {
         return None;
     }
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={encoded}&count=1&language=en&format=json");
-    let json = curl_json(&url)?;
+    let json = http_get_json(session, &url)?;
     let first = json.get("results")?.as_array()?.first()?;
     let lat = first.get("latitude")?.as_f64()?;
     let lon = first.get("longitude")?.as_f64()?;
@@ -539,9 +540,9 @@ fn geocode_city(city: &str) -> Option<(f64, f64, String)> {
     Some((lat, lon, name))
 }
 
-fn detect_location_auto() -> Option<(f64, f64, String)> {
+fn detect_location_auto(session: &soup::Session) -> Option<(f64, f64, String)> {
     // Primary: fast zero-key GeoJS lookup.
-    if let Some(json) = curl_json("https://get.geojs.io/v1/ip/geo.json")
+    if let Some(json) = http_get_json(session, "https://get.geojs.io/v1/ip/geo.json")
         && let Some(lat) = json.get("latitude").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
         && let Some(lon) = json.get("longitude").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok()))
     {
@@ -553,7 +554,7 @@ fn detect_location_auto() -> Option<(f64, f64, String)> {
         && let Some(city_raw) = link.file_name().and_then(|s| s.to_str())
     {
         let city = city_raw.replace('_', " ");
-        if let Some(found) = geocode_city(&city) {
+        if let Some(found) = geocode_city(session, &city) {
             return Some(found);
         }
     }
@@ -563,12 +564,14 @@ fn detect_location_auto() -> Option<(f64, f64, String)> {
 /// Fetch live weather on a worker thread (returns `None` when offline) and update `cache_path`.
 #[must_use]
 pub fn fetch_weather_blocking(location: &str, cache_path: Option<&Path>) -> Option<WeatherSnapshot> {
+    let session = soup::Session::builder().timeout(WEATHER_HTTP_TIMEOUT_S).build();
     let loc_trimmed = location.trim();
-    let (lat, lon, city) = if loc_trimmed.is_empty() { detect_location_auto()? } else { geocode_city(loc_trimmed)? };
+    let (lat, lon, city) =
+        if loc_trimmed.is_empty() { detect_location_auto(&session)? } else { geocode_city(&session, loc_trimmed)? };
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m&timezone=auto"
     );
-    let json = curl_json(&url)?;
+    let json = http_get_json(&session, &url)?;
     let cur = json.get("current")?;
     let temp_c = cur.get("temperature_2m")?.as_f64()?;
     let feels_like_c = cur.get("apparent_temperature").and_then(serde_json::Value::as_f64).unwrap_or(temp_c);

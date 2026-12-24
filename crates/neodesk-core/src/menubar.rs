@@ -547,4 +547,68 @@ mod tests {
         MenuBarSavedState { manual_open: true }.save(&path).unwrap();
         assert!(MenuBarSavedState::load_or_default(&path).manual_open);
     }
+
+    #[test]
+    fn widget_metadata_normalization_edge_cases_and_paths_are_complete() {
+        // Alignment labels & short labels.
+        assert_eq!((WidgetAlign::Left.short_label(), WidgetAlign::Left.label()), ("L", "Left"));
+        assert_eq!((WidgetAlign::Center.short_label(), WidgetAlign::Center.label()), ("C", "Center"));
+        assert_eq!((WidgetAlign::Right.short_label(), WidgetAlign::Right.label()), ("R", "Right"));
+
+        // Every built-in widget exposes non-empty title, subtitle, and symbolic icon name.
+        for kind in WidgetKind::ALL {
+            assert_ne!(kind.title(), "");
+            assert_ne!(kind.subtitle(), "");
+            assert!(kind.icon_name().ends_with("-symbolic"), "{kind:?} icon must be symbolic");
+        }
+
+        // Empty widget list restores full curated defaults.
+        let mut empty = ShiftMenuConfig { widgets: Vec::new(), ..ShiftMenuConfig::default() };
+        assert_eq!(empty.normalized_widgets(), default_widgets());
+
+        // Partial + duplicated widget list deduplicates and appends missing kinds disabled.
+        let partial = ShiftMenuConfig {
+            widgets: vec![
+                WidgetEntry { kind: WidgetKind::Weather, enabled: true, align: WidgetAlign::Center },
+                WidgetEntry { kind: WidgetKind::Weather, enabled: false, align: WidgetAlign::Left },
+            ],
+            ..ShiftMenuConfig::default()
+        };
+        let norm = partial.normalized_widgets();
+        assert_eq!(norm.len(), WidgetKind::ALL.len());
+        assert_eq!(norm[0].kind, WidgetKind::Weather);
+        assert!(norm[0].enabled);
+        assert!(norm[1..].iter().all(|w| !w.enabled));
+
+        // Moving with delta 0, moving down, and moving past end behave cleanly.
+        empty.ensure_normalized_widgets();
+        let last = empty.widgets.last().unwrap().kind;
+        assert!(!empty.move_widget(last, 0));
+        assert!(!empty.move_widget(last, 1));
+        assert!(empty.move_widget(WidgetKind::Actions, 1));
+        assert_eq!(empty.widgets[1].kind, WidgetKind::Actions);
+
+        // Disabling every widget yields uniform_alignment() == None.
+        for kind in WidgetKind::ALL {
+            empty.set_widget_enabled(kind, false);
+        }
+        assert_eq!(empty.uniform_alignment(), None);
+
+        // XDG path helpers and corrupt-TOML fallback.
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = XdgDirs {
+            home: dir.path().to_path_buf(),
+            config_home: dir.path().join("cfg"),
+            data_home: dir.path().join("data"),
+            state_home: dir.path().join("state"),
+            cache_home: dir.path().join("cache"),
+            runtime_dir: Some(dir.path().join("run")),
+        };
+        assert!(ShiftMenuConfig::path(&dirs).ends_with("neodesk/menubar-shift.toml"));
+        assert!(MenuBarSavedState::path(&dirs).ends_with("neodesk/menubar.state"));
+
+        let corrupt = dir.path().join("corrupt.toml");
+        fs::write(&corrupt, "not = [valid toml").unwrap();
+        assert_eq!(ShiftMenuConfig::load_or_default(&corrupt), ShiftMenuConfig::default());
+    }
 }
