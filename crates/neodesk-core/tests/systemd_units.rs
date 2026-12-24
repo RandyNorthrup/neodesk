@@ -54,6 +54,7 @@ fn every_packaged_service_unit_is_described() {
             "neodesk-adobe-update.service",
             "neodesk-bar.service",
             "neodesk-ble-bridge.service",
+            "neodesk-davinci-fix.service",
             "neodesk-explorer.service",
             "neodesk-headless-audio.service",
             "neodesk-indexer.service",
@@ -129,12 +130,13 @@ fn systemd_analyze_accepts_every_packaged_unit() {
             .replace("/usr/bin/neodesk-compat", "/usr/bin/true")
             .replace("/usr/lib/neodesk/neodesk-update-check", "/usr/bin/true")
             .replace("/usr/lib/neodesk/neodesk-headless-audio", "/usr/bin/true")
+            .replace("/usr/lib/neodesk/neodesk-davinci-compat", "/usr/bin/true")
             .replace("/usr/bin/neodesk", "/usr/bin/true")
             .replace("/usr/bin/scx_lavd", "/usr/bin/true");
         fs::write(&copy, text).expect("write unit copy");
 
         let mut cmd = Command::new(analyze);
-        if name != "scx_lavd.service" {
+        if name != "scx_lavd.service" && name != "neodesk-davinci-fix.service" {
             cmd.arg("--user");
         }
         let output =

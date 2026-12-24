@@ -18,10 +18,10 @@
 #   OpenSharedResourceByName + deferred queue threads + Blackwell guard, and VKD3D-Proton
 #   NULL root-signature & D3D12GetDebugInterface validation).
 pkgname=wine-neodesk
-_neutron_ver=11.10-269
+_neutron_ver=11.10-270
 _wineasio_ver=1.3.0
-pkgver=11.10.269
-pkgrel=3
+pkgver=11.10.270
+pkgrel=1
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -120,8 +120,8 @@ source=(
 	"https://github.com/wineasio/wineasio/releases/download/v${_wineasio_ver}/wineasio-${_wineasio_ver}.tar.gz"
 )
 sha256sums=(
-	'd3acf74ad456d564579d39cb7aa6c97f17b69c3bc3355408e3a3df1121725763'
-	'9f061b19b23769e06bb9bfd4ab022c4cb3ce2383fa609b341694523851edcb06'
+	'e9581d4bf0ea5888997bc5c719ee47fae5f8b7301e081251e05743f679963418'
+	'6d7719b4ac89db9a7ad637a2145990994900fa6bb8054078b7f84038c65dad0b'
 	'e9ec7cee76c09ac8d70b1e54ad3f44ae2d472a3441cec3ca4f34ef00b2a0b377'
 	'f8bf74c871233f65e5befecc7b4f2629f2566f84e951e363af0ad51eae516a4c'
 )
@@ -229,7 +229,11 @@ PY
 		65-xinput-no-loader-lock-wait.patch \
 		66-bluetoothapis-search-all-radios-null-hradio.patch \
 		67-win32u-dummy-surface-not-layered.patch \
-		68-dcomp-implement-idcompositiondevice3.patch; do
+		68-dcomp-implement-idcompositiondevice3.patch \
+		69-hnetcfg-netfw-rules-collection.patch \
+		70-kernelbase-appmodel-msix-identity.patch \
+		71-kernelbase-appmodel-package-formatting.patch \
+		72-dnsapi-mdns-service-api.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
@@ -253,17 +257,24 @@ PY
 			dxvk-webview2-create-device-context-state.patch \
 			dxvk-defer-queue-thread-init.patch \
 			dxvk-disable-descriptor-heap-blackwell.patch \
-			dxvk-open-shared-resource-by-name.patch; do
+			dxvk-open-shared-resource-by-name.patch \
+			dxvk-d3d11-shared-keyed-mutex-buffers.patch \
+			dxvk-win11-24h2-param-validation.patch; do
 			if [ -f "$patch_dir/$p" ]; then
 				msg2 "Applying DXVK patch $p"
 				patch --batch -Np1 -d "$srcdir/src/external/dxvk" -i "$patch_dir/$p"
 			fi
 		done
 	fi
-	if [ -d "$srcdir/src/external/vkd3d-proton" ] && [ -f "$patch_dir/vkd3d-null-root-signature-and-debug-interface.patch" ]; then
-		msg2 "Applying VKD3D-Proton patch vkd3d-null-root-signature-and-debug-interface.patch"
-		patch --batch -Np1 -d "$srcdir/src/external/vkd3d-proton" \
-			-i "$patch_dir/vkd3d-null-root-signature-and-debug-interface.patch"
+	if [ -d "$srcdir/src/external/vkd3d-proton" ]; then
+		for p in \
+			vkd3d-null-root-signature-and-debug-interface.patch \
+			vkd3d-avoid-redundant-compute-binds.patch; do
+			if [ -f "$patch_dir/$p" ]; then
+				msg2 "Applying VKD3D-Proton patch $p"
+				patch --batch -Np1 -d "$srcdir/src/external/vkd3d-proton" -i "$patch_dir/$p"
+			fi
+		done
 	fi
 
 	./tools/make_requests

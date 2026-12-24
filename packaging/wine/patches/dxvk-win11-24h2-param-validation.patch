@@ -1,0 +1,143 @@
+diff --git a/src/d3d11/d3d11_buffer.cpp b/src/d3d11/d3d11_buffer.cpp
+index 1bee53e61d0..dfc432dcb0a 100644
+--- a/src/d3d11/d3d11_buffer.cpp
++++ b/src/d3d11/d3d11_buffer.cpp
+@@ -234,6 +234,19 @@ namespace dxvk {
+ 
+ 
+   HRESULT D3D11Buffer::NormalizeBufferProperties(D3D11_BUFFER_DESC* pDesc) {
++    // Reject unknown or non-buffer bind flags
++    constexpr UINT validBindFlags =
++      D3D11_BIND_VERTEX_BUFFER   |
++      D3D11_BIND_INDEX_BUFFER    |
++      D3D11_BIND_CONSTANT_BUFFER |
++      D3D11_BIND_SHADER_RESOURCE |
++      D3D11_BIND_STREAM_OUTPUT   |
++      D3D11_BIND_RENDER_TARGET   |
++      D3D11_BIND_UNORDERED_ACCESS;
++
++    if (pDesc->BindFlags & ~validBindFlags)
++      return E_INVALIDARG;
++
+     // Zero-sized buffers are illegal
+     if (!pDesc->ByteWidth && !(pDesc->MiscFlags & D3D11_RESOURCE_MISC_TILE_POOL))
+       return E_INVALIDARG;
+diff --git a/src/d3d11/d3d11_main.cpp b/src/d3d11/d3d11_main.cpp
+index 9e3a1263b16..adcd680eb5f 100644
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -14,6 +14,37 @@ namespace dxvk {
+   
+ extern "C" {
+   using namespace dxvk;
++
++  static bool IsValidFeatureLevel(D3D_FEATURE_LEVEL FeatureLevel) {
++    switch (FeatureLevel) {
++      case D3D_FEATURE_LEVEL_9_1:
++      case D3D_FEATURE_LEVEL_9_2:
++      case D3D_FEATURE_LEVEL_9_3:
++      case D3D_FEATURE_LEVEL_10_0:
++      case D3D_FEATURE_LEVEL_10_1:
++      case D3D_FEATURE_LEVEL_11_0:
++      case D3D_FEATURE_LEVEL_11_1:
++      case D3D_FEATURE_LEVEL_12_0:
++      case D3D_FEATURE_LEVEL_12_1:
++        return true;
++      default:
++        return static_cast<UINT>(FeatureLevel) == 0xc200u; /* D3D_FEATURE_LEVEL_12_2 */
++    }
++  }
++
++  static bool ValidateFeatureLevels(
++    const D3D_FEATURE_LEVEL*  pFeatureLevels,
++          UINT                FeatureLevels) {
++    if (FeatureLevels && !pFeatureLevels)
++      return false;
++
++    for (UINT i = 0; i < FeatureLevels; i++) {
++      if (!IsValidFeatureLevel(pFeatureLevels[i]))
++        return false;
++    }
++
++    return true;
++  }
+   
+   HRESULT D3D11InternalCreateDevice(
+           IDXGIFactory*       pFactory,
+@@ -59,6 +90,9 @@ extern "C" {
+       D3D_FEATURE_LEVEL_9_2,  D3D_FEATURE_LEVEL_9_1,
+     };
+     
++    if (!ValidateFeatureLevels(pFeatureLevels, FeatureLevels))
++      return E_INVALIDARG;
++
+     if (!pFeatureLevels || !FeatureLevels) {
+       pFeatureLevels = defaultFeatureLevels.data();
+       FeatureLevels  = defaultFeatureLevels.size();
+@@ -135,6 +169,16 @@ extern "C" {
+     
+     if (ppSwapChain && !pSwapChainDesc)
+       return E_INVALIDARG;
++
++    if (SDKVersion != D3D11_SDK_VERSION) {
++      Logger::err(str::format("D3D11CreateDevice: Unsupported SDK version ", SDKVersion));
++      return E_INVALIDARG;
++    }
++
++    if (!ValidateFeatureLevels(pFeatureLevels, FeatureLevels)) {
++      Logger::err("D3D11CreateDevice: Invalid feature level array");
++      return E_INVALIDARG;
++    }
+     
+     if (!pAdapter) {
+       // We'll treat everything as hardware, even if the
+@@ -189,8 +223,18 @@ extern "C" {
+     if (!pAdapter) {
+       // We'll treat everything as hardware, even if the
+       // Vulkan device is actually a software device.
+-      if (DriverType != D3D_DRIVER_TYPE_HARDWARE)
++      if (DriverType != D3D_DRIVER_TYPE_HARDWARE) {
+         Logger::warn("D3D11CreateDevice: Unsupported driver type");
++        if (DriverType != D3D_DRIVER_TYPE_REFERENCE
++         && DriverType != D3D_DRIVER_TYPE_NULL
++         && DriverType != D3D_DRIVER_TYPE_WARP)
++          return E_INVALIDARG;
++        if (Flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
++          return DXGI_ERROR_UNSUPPORTED;
++      }
++
++      if (Software)
++        return E_INVALIDARG;
+       
+       // We'll use the first adapter returned by a DXGI factory
+       hr = CreateDXGIFactory1(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&dxgiFactory));
+diff --git a/src/d3d9/d3d9_main.cpp b/src/d3d9/d3d9_main.cpp
+index 3fe778a3f83..c99cdb779c6 100644
+--- a/src/d3d9/d3d9_main.cpp
++++ b/src/d3d9/d3d9_main.cpp
+@@ -29,6 +29,10 @@ namespace dxvk {
+ extern "C" {
+ 
+   DLLEXPORT IDirect3D9* __stdcall Direct3DCreate9(UINT nSDKVersion) {
++    // Reject invalid SDK versions (0 / pre-DX9.0); bit 31 is D3D_DEBUG_INFO.
++    if ((nSDKVersion & 0x7FFFFFFFu) < 31u)
++      return nullptr;
++
+     IDirect3D9Ex* pDirect3D = nullptr;
+     dxvk::CreateD3D9(false, &pDirect3D, nullptr, 0);
+ 
+@@ -36,6 +40,14 @@ extern "C" {
+   }
+ 
+   DLLEXPORT HRESULT __stdcall Direct3DCreate9Ex(UINT nSDKVersion, IDirect3D9Ex** ppDirect3D9Ex) {
++    if (!ppDirect3D9Ex)
++      return D3DERR_INVALIDCALL;
++
++    if ((nSDKVersion & 0x7FFFFFFFu) < 31u) {
++      *ppDirect3D9Ex = nullptr;
++      return D3DERR_NOTAVAILABLE;
++    }
++
+     return dxvk::CreateD3D9(true, ppDirect3D9Ex, nullptr, 0);
+   }
+ 

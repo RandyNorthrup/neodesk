@@ -1,0 +1,806 @@
+Implement in-memory INetFwRule property storage, INetFwRules collection
+(Count/Add/Remove/Item/IEnumVARIANT), and INetFwPolicy2 profile queries in
+hnetcfg.dll.
+
+Without this, INetFwRules::Item() returns E_NOTIMPL (0x80004001) instead of
+HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) (0x80070002) when a firewall rule
+does not yet exist, causing WiX ExecFirewallExceptions custom actions in
+Elgato Stream Deck 8.0.0 and other commercial MSI installers to abort with
+error 1603 and roll back the entire installation.
+
+--- a/dlls/hnetcfg/policy.c
++++ b/dlls/hnetcfg/policy.c
+@@ -28,6 +28,7 @@
+ #include "netfw.h"
+ 
+ #include "wine/debug.h"
++#include "wine/list.h"
+ #include "hnetcfg_private.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(hnetcfg);
+@@ -59,8 +60,51 @@
+ {
+     INetFwRule INetFwRule_iface;
+     LONG refs;
++    BSTR name;
++    BSTR desc;
++    BSTR app;
++    BSTR service;
++    LONG protocol;
++    BSTR local_ports;
++    BSTR remote_ports;
++    BSTR local_addrs;
++    BSTR remote_addrs;
++    BSTR icmp;
++    NET_FW_RULE_DIRECTION dir;
++    VARIANT interfaces;
++    BSTR iface_types;
++    VARIANT_BOOL enabled;
++    BSTR grouping;
++    LONG profiles;
++    VARIANT_BOOL edge_traversal;
++    NET_FW_ACTION action;
+ } fw_rule;
+ 
++static HRESULT fw_rule_get_bstr( BSTR src, BSTR *out )
++{
++    if (!out) return E_POINTER;
++    if (!src)
++    {
++        *out = NULL;
++        return S_OK;
++    }
++    *out = SysAllocString( src );
++    return *out ? S_OK : E_OUTOFMEMORY;
++}
++
++static HRESULT fw_rule_put_bstr( BSTR *dst, BSTR src )
++{
++    BSTR copy = NULL;
++    if (src)
++    {
++        copy = SysAllocString( src );
++        if (!copy) return E_OUTOFMEMORY;
++    }
++    SysFreeString( *dst );
++    *dst = copy;
++    return S_OK;
++}
++
+ static inline fw_rule *impl_from_INetFwRule( INetFwRule *iface )
+ {
+     return CONTAINING_RECORD(iface, fw_rule, INetFwRule_iface);
+@@ -105,6 +149,18 @@
+     if (!refs)
+     {
+         TRACE("destroying %p\n", This);
++        SysFreeString( This->name );
++        SysFreeString( This->desc );
++        SysFreeString( This->app );
++        SysFreeString( This->service );
++        SysFreeString( This->local_ports );
++        SysFreeString( This->remote_ports );
++        SysFreeString( This->local_addrs );
++        SysFreeString( This->remote_addrs );
++        SysFreeString( This->icmp );
++        SysFreeString( This->iface_types );
++        SysFreeString( This->grouping );
++        VariantClear( &This->interfaces );
+         free( This );
+     }
+     return refs;
+@@ -190,8 +246,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, name);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, name);
++    return fw_rule_get_bstr( This->name, name );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Name(
+@@ -200,8 +256,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(name));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(name));
++    return fw_rule_put_bstr( &This->name, name );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_Description(
+@@ -210,8 +266,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, desc);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, desc);
++    return fw_rule_get_bstr( This->desc, desc );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Description(
+@@ -220,8 +276,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(desc));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(desc));
++    return fw_rule_put_bstr( &This->desc, desc );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_ApplicationName(
+@@ -230,8 +286,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, app);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, app);
++    return fw_rule_get_bstr( This->app, app );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_ApplicationName(
+@@ -240,8 +296,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(app));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(app));
++    return fw_rule_put_bstr( &This->app, app );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_ServiceName(
+@@ -250,8 +306,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, service);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, service);
++    return fw_rule_get_bstr( This->service, service );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_ServiceName(
+@@ -260,8 +316,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(service));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(service));
++    return fw_rule_put_bstr( &This->service, service );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_Protocol(
+@@ -270,8 +326,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, protocol);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, protocol);
++    if (!protocol) return E_POINTER;
++    *protocol = This->protocol;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Protocol(
+@@ -280,7 +338,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %ld\n", This, protocol);
++    TRACE("%p, %ld\n", This, protocol);
++    This->protocol = protocol;
+     return S_OK;
+ }
+ 
+@@ -290,8 +349,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, ports);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, ports);
++    return fw_rule_get_bstr( This->local_ports, ports );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_LocalPorts(
+@@ -300,8 +359,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(ports));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(ports));
++    return fw_rule_put_bstr( &This->local_ports, ports );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_RemotePorts(
+@@ -310,8 +369,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, ports);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, ports);
++    return fw_rule_get_bstr( This->remote_ports, ports );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_RemotePorts(
+@@ -320,8 +379,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(ports));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(ports));
++    return fw_rule_put_bstr( &This->remote_ports, ports );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_LocalAddresses(
+@@ -330,8 +389,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, addresses);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, addresses);
++    return fw_rule_get_bstr( This->local_addrs, addresses );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_LocalAddresses(
+@@ -340,8 +399,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(addresses));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(addresses));
++    return fw_rule_put_bstr( &This->local_addrs, addresses );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_RemoteAddresses(
+@@ -350,8 +409,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, addresses);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, addresses);
++    return fw_rule_get_bstr( This->remote_addrs, addresses );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_RemoteAddresses(
+@@ -360,8 +419,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(addresses));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(addresses));
++    return fw_rule_put_bstr( &This->remote_addrs, addresses );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_IcmpTypesAndCodes(
+@@ -370,8 +429,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, codes);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, codes);
++    return fw_rule_get_bstr( This->icmp, codes );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_IcmpTypesAndCodes(
+@@ -380,8 +439,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(codes));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(codes));
++    return fw_rule_put_bstr( &This->icmp, codes );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_Direction(
+@@ -390,8 +449,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, dir);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, dir);
++    if (!dir) return E_POINTER;
++    *dir = This->dir;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Direction(
+@@ -400,7 +461,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %u\n", This, dir);
++    TRACE("%p, %u\n", This, dir);
++    This->dir = dir;
+     return S_OK;
+ }
+ 
+@@ -410,8 +472,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, interfaces);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, interfaces);
++    if (!interfaces) return E_POINTER;
++    VariantInit( interfaces );
++    return VariantCopy( interfaces, &This->interfaces );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Interfaces(
+@@ -420,8 +484,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_variant(&interfaces));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_variant(&interfaces));
++    return VariantCopy( &This->interfaces, &interfaces );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_InterfaceTypes(
+@@ -430,8 +494,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, types);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, types);
++    return fw_rule_get_bstr( This->iface_types, types );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_InterfaceTypes(
+@@ -440,8 +504,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(types));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(types));
++    return fw_rule_put_bstr( &This->iface_types, types );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_Enabled(
+@@ -450,8 +514,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, enabled);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, enabled);
++    if (!enabled) return E_POINTER;
++    *enabled = This->enabled;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Enabled(
+@@ -460,7 +526,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %#x\n", This, enabled);
++    TRACE("%p, %#x\n", This, enabled);
++    This->enabled = enabled;
+     return S_OK;
+ }
+ 
+@@ -470,8 +537,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, grouping);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, grouping);
++    return fw_rule_get_bstr( This->grouping, grouping );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Grouping(
+@@ -480,8 +547,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(grouping));
+-    return S_OK;
++    TRACE("%p, %s\n", This, debugstr_w(grouping));
++    return fw_rule_put_bstr( &This->grouping, grouping );
+ }
+ 
+ static HRESULT WINAPI netfw_rule_get_Profiles(
+@@ -490,8 +557,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, profiles);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, profiles);
++    if (!profiles) return E_POINTER;
++    *profiles = This->profiles;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Profiles(
+@@ -500,7 +569,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %#lx\n", This, profiles);
++    TRACE("%p, %#lx\n", This, profiles);
++    This->profiles = profiles;
+     return S_OK;
+ }
+ 
+@@ -510,8 +580,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, enabled);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, enabled);
++    if (!enabled) return E_POINTER;
++    *enabled = This->edge_traversal;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_EdgeTraversal(
+@@ -520,7 +592,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %#x\n", This, enabled);
++    TRACE("%p, %#x\n", This, enabled);
++    This->edge_traversal = enabled;
+     return S_OK;
+ }
+ 
+@@ -530,8 +603,10 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %p\n", This, action);
+-    return E_NOTIMPL;
++    TRACE("%p, %p\n", This, action);
++    if (!action) return E_POINTER;
++    *action = This->action;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI netfw_rule_put_Action(
+@@ -540,7 +615,8 @@
+ {
+     fw_rule *This = impl_from_INetFwRule( iface );
+ 
+-    FIXME("%p, %u\n", This, action);
++    TRACE("%p, %u\n", This, action);
++    This->action = action;
+     return S_OK;
+ }
+ 
+@@ -597,11 +673,16 @@
+ 
+     TRACE("(%p)\n", obj);
+ 
+-    rule = malloc( sizeof(*rule) );
++    rule = calloc( 1, sizeof(*rule) );
+     if (!rule) return E_OUTOFMEMORY;
+ 
+     rule->INetFwRule_iface.lpVtbl = &fw_rule_vtbl;
+     rule->refs = 1;
++    rule->protocol = 256; /* NET_FW_IP_PROTOCOL_ANY */
++    rule->dir = NET_FW_RULE_DIR_IN;
++    rule->action = NET_FW_ACTION_ALLOW;
++    rule->profiles = NET_FW_PROFILE2_ALL;
++    VariantInit( &rule->interfaces );
+ 
+     *obj = &rule->INetFwRule_iface;
+ 
+@@ -609,10 +690,19 @@
+     return S_OK;
+ }
+ 
++struct fw_rule_entry
++{
++    struct list entry;
++    INetFwRule *rule;
++};
++
+ typedef struct fw_rules
+ {
+     INetFwRules INetFwRules_iface;
+     LONG refs;
++    CRITICAL_SECTION cs;
++    struct list rules;
++    LONG count;
+ } fw_rules;
+ 
+ static inline fw_rules *impl_from_INetFwRules( INetFwRules *iface )
+@@ -620,6 +710,20 @@
+     return CONTAINING_RECORD(iface, fw_rules, INetFwRules_iface);
+ }
+ 
++static BOOL fw_rule_name_matches( INetFwRule *rule, const WCHAR *target )
++{
++    BSTR rname = NULL;
++    BOOL match = FALSE;
++
++    if (!rule || !target) return FALSE;
++    if (SUCCEEDED(INetFwRule_get_Name( rule, &rname )) && rname)
++    {
++        match = (CompareStringOrdinal( rname, -1, target, -1, TRUE ) == CSTR_EQUAL);
++        SysFreeString( rname );
++    }
++    return match;
++}
++
+ static HRESULT WINAPI netfw_rules_QueryInterface(
+     INetFwRules *iface,
+     REFIID riid,
+@@ -658,7 +762,15 @@
+     LONG refs = InterlockedDecrement( &This->refs );
+     if (!refs)
+     {
++        struct fw_rule_entry *cur, *next;
+         TRACE("destroying %p\n", This);
++        LIST_FOR_EACH_ENTRY_SAFE( cur, next, &This->rules, struct fw_rule_entry, entry )
++        {
++            list_remove( &cur->entry );
++            INetFwRule_Release( cur->rule );
++            free( cur );
++        }
++        DeleteCriticalSection( &This->cs );
+         free( This );
+     }
+     return refs;
+@@ -744,11 +856,12 @@
+ {
+     fw_rules *This = impl_from_INetFwRules( iface );
+ 
+-    FIXME("%p, %p\n", This, count);
+-
+-    if (count)
+-        *count = 0;
++    TRACE("%p, %p\n", This, count);
++    if (!count) return E_POINTER;
+ 
++    EnterCriticalSection( &This->cs );
++    *count = This->count;
++    LeaveCriticalSection( &This->cs );
+     return S_OK;
+ }
+ 
+@@ -757,8 +870,39 @@
+     INetFwRule *rule)
+ {
+     fw_rules *This = impl_from_INetFwRules( iface );
++    struct fw_rule_entry *entry, *cur;
++    BSTR name = NULL;
++
++    TRACE("%p, %p\n", This, rule);
++    if (!rule) return E_INVALIDARG;
++
++    entry = malloc( sizeof(*entry) );
++    if (!entry) return E_OUTOFMEMORY;
+ 
+-    FIXME("%p, %p\n", This, rule);
++    INetFwRule_get_Name( rule, &name );
++    EnterCriticalSection( &This->cs );
++    if (name)
++    {
++        LIST_FOR_EACH_ENTRY( cur, &This->rules, struct fw_rule_entry, entry )
++        {
++            if (fw_rule_name_matches( cur->rule, name ))
++            {
++                INetFwRule_AddRef( rule );
++                INetFwRule_Release( cur->rule );
++                cur->rule = rule;
++                LeaveCriticalSection( &This->cs );
++                SysFreeString( name );
++                free( entry );
++                return S_OK;
++            }
++        }
++    }
++    entry->rule = rule;
++    INetFwRule_AddRef( rule );
++    list_add_tail( &This->rules, &entry->entry );
++    This->count++;
++    LeaveCriticalSection( &This->cs );
++    SysFreeString( name );
+     return S_OK;
+ }
+ 
+@@ -767,8 +911,23 @@
+     BSTR name)
+ {
+     fw_rules *This = impl_from_INetFwRules( iface );
++    struct fw_rule_entry *cur, *next;
+ 
+-    FIXME("%p, %s\n", This, debugstr_w(name));
++    TRACE("%p, %s\n", This, debugstr_w(name));
++    if (!name) return E_INVALIDARG;
++
++    EnterCriticalSection( &This->cs );
++    LIST_FOR_EACH_ENTRY_SAFE( cur, next, &This->rules, struct fw_rule_entry, entry )
++    {
++        if (fw_rule_name_matches( cur->rule, name ))
++        {
++            list_remove( &cur->entry );
++            INetFwRule_Release( cur->rule );
++            free( cur );
++            This->count--;
++        }
++    }
++    LeaveCriticalSection( &This->cs );
+     return S_OK;
+ }
+ 
+@@ -778,9 +937,26 @@
+     INetFwRule **rule)
+ {
+     fw_rules *This = impl_from_INetFwRules( iface );
++    struct fw_rule_entry *cur;
+ 
+-    FIXME("%p, %s, %p\n", This, debugstr_w(name), rule);
+-    return E_NOTIMPL;
++    TRACE("%p, %s, %p\n", This, debugstr_w(name), rule);
++    if (!rule) return E_POINTER;
++    *rule = NULL;
++    if (!name) return E_INVALIDARG;
++
++    EnterCriticalSection( &This->cs );
++    LIST_FOR_EACH_ENTRY( cur, &This->rules, struct fw_rule_entry, entry )
++    {
++        if (fw_rule_name_matches( cur->rule, name ))
++        {
++            INetFwRule_AddRef( cur->rule );
++            *rule = cur->rule;
++            LeaveCriticalSection( &This->cs );
++            return S_OK;
++        }
++    }
++    LeaveCriticalSection( &This->cs );
++    return HRESULT_FROM_WIN32( ERROR_FILE_NOT_FOUND );
+ }
+ 
+ static HRESULT NewEnum_create(fw_rules *rules, IUnknown **obj);
+@@ -839,15 +1015,54 @@
+ 
+ static HRESULT WINAPI enumvar_Next(IEnumVARIANT *iface, ULONG celt, VARIANT *var, ULONG *fetched)
+ {
+-    FIXME("%p,%lu,%p,%p\n", iface, celt, var, fetched);
++    EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
++    struct fw_rule_entry *cur;
++    ULONG n = 0;
++    LONG idx = 0;
++
++    TRACE("%p,%lu,%p,%p\n", iface, celt, var, fetched);
++    if (!var && celt) return E_POINTER;
++
++    EnterCriticalSection( &enumvar->rules->cs );
++    LIST_FOR_EACH_ENTRY( cur, &enumvar->rules->rules, struct fw_rule_entry, entry )
++    {
++        if (n >= celt) break;
++        if (idx >= enumvar->pos)
++        {
++            IDispatch *disp = NULL;
++            VariantInit( &var[n] );
++            if (SUCCEEDED(INetFwRule_QueryInterface( cur->rule, &IID_IDispatch, (void **)&disp )))
++            {
++                V_VT( &var[n] ) = VT_DISPATCH;
++                V_DISPATCH( &var[n] ) = disp;
++                n++;
++            }
++            enumvar->pos++;
++        }
++        idx++;
++    }
++    LeaveCriticalSection( &enumvar->rules->cs );
+ 
+-    return  S_FALSE;
++    if (fetched) *fetched = n;
++    return n == celt ? S_OK : S_FALSE;
+ }
+ 
+ static HRESULT WINAPI enumvar_Skip(IEnumVARIANT *iface, ULONG celt)
+ {
+-    FIXME("%p,%lu\n", iface, celt);
++    EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
++    LONG total;
+ 
++    TRACE("%p,%lu\n", iface, celt);
++    EnterCriticalSection( &enumvar->rules->cs );
++    total = enumvar->rules->count;
++    if ((ULONG)(total - enumvar->pos) >= celt && enumvar->pos <= total)
++    {
++        enumvar->pos += (LONG)celt;
++        LeaveCriticalSection( &enumvar->rules->cs );
++        return S_OK;
++    }
++    enumvar->pos = total;
++    LeaveCriticalSection( &enumvar->rules->cs );
+     return S_FALSE;
+ }
+ 
+@@ -865,10 +1080,15 @@
+ static HRESULT WINAPI enumvar_Clone(IEnumVARIANT *iface, IEnumVARIANT **penum)
+ {
+     EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
++    HRESULT hr;
+ 
+-    FIXME("%p,%p\n", iface, penum);
++    TRACE("%p,%p\n", iface, penum);
++    if (!penum) return E_POINTER;
+ 
+-    return NewEnum_create(enumvar->rules, (IUnknown **)penum);
++    hr = NewEnum_create(enumvar->rules, (IUnknown **)penum);
++    if (SUCCEEDED(hr))
++        impl_from_IEnumVARIANT(*penum)->pos = enumvar->pos;
++    return hr;
+ }
+ 
+ static const struct IEnumVARIANTVtbl EnumVARIANT_vtbl =
+@@ -942,6 +1162,9 @@
+ 
+     rules->INetFwRules_iface.lpVtbl = &fw_rules_vtbl;
+     rules->refs = 1;
++    InitializeCriticalSection( &rules->cs );
++    list_init( &rules->rules );
++    rules->count = 0;
+ 
+     *object = &rules->INetFwRules_iface;
+ 
+@@ -1223,16 +1446,20 @@
+ {
+     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+ 
+-    FIXME("%p %p\n", This, profile);
+-    return E_NOTIMPL;
++    TRACE("%p %p\n", This, profile);
++    if (!profile) return E_POINTER;
++    *profile = NET_FW_PROFILE2_PRIVATE;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI fwpolicy2_get_FirewallEnabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL *enabled)
+ {
+     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+ 
+-    FIXME("%p %d %p\n", This, profileType, enabled);
+-    return E_NOTIMPL;
++    TRACE("%p %d %p\n", This, profileType, enabled);
++    if (!enabled) return E_POINTER;
++    *enabled = VARIANT_FALSE;
++    return S_OK;
+ }
+ 
+ static HRESULT WINAPI fwpolicy2_put_FirewallEnabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL enabled)
+@@ -1397,8 +1624,10 @@
+ {
+     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+ 
+-    FIXME("%p %p\n", This, modifyState);
+-    return E_NOTIMPL;
++    TRACE("%p %p\n", This, modifyState);
++    if (!modifyState) return E_POINTER;
++    *modifyState = NET_FW_MODIFY_STATE_OK;
++    return S_OK;
+ }
+ 
+ static const struct INetFwPolicy2Vtbl fw_policy2_vtbl =

@@ -13,6 +13,7 @@ application/x-udf-image=org.neodesk.FileExplorer.desktop
 application/x-ms-dos-executable=org.neodesk.Compat.desktop
 application/x-msdownload=org.neodesk.Compat.desktop
 application/x-msi=org.neodesk.Compat.desktop
+application/vnd.ms-appx=org.neodesk.Compat.desktop
 application/x-ms-shortcut=org.neodesk.Compat.desktop
 application/x-ms-application=org.neodesk.Compat.desktop
 application/x-ms-appref=org.neodesk.Compat.desktop

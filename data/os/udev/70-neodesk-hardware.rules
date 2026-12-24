@@ -97,6 +97,7 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="2d40", TAG+="uaccess", ATTR{power/control}="
 # ============================================================================
 # Elgato (Stream Deck Original/Mini/XL/MK.2/Pedal/Plus/Neo, Cam Link, HD60/4K, Wave)
 KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
 # Loupedeck & Razer Stream Controller
 KERNEL=="hidraw*", ATTRS{idVendor}=="2ec2", TAG+="uaccess"
@@ -242,9 +243,11 @@ SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0765", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="085c", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="273f", TAG+="uaccess"
-# Depth/IR cameras (Intel RealSense) & HDMI/SDI capture (Blackmagic, AverMedia, Magewell)
+# Depth/IR cameras (Intel RealSense) & HDMI/SDI capture / broadcast panels (Blackmagic Design, AverMedia, Magewell)
 SUBSYSTEM=="usb", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b*", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1edb", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1edb", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1edb", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1edb", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="07ca", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2935", TAG+="uaccess"
 # Standard V4L2 webcams, capture cards, media controllers, ALSA/MIDI sound

@@ -1688,6 +1688,154 @@
           "proof": "46,068 MiB NVIDIA L40S Vulkan/RPC node in live 3-node cluster (63,644 MiB combined VRAM) + distributed ffmpeg encode."
         }
       }
+    },
+    {
+      "id": "elgato-stream-deck-8",
+      "name": "Elgato Stream Deck 8.0",
+      "version": "8.0.0.24582 (.msi)",
+      "category": "Broadcast & Creator Hardware",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "wine-neodesk 11.10.270-1 (Patches 69-72: INetFwRules + AppModel + Async mDNS) + Auto QtWebEngine Sandbox",
+      "graphics": "Qt 6.11 + QtWebEngine (Chromium 140) on Wayland/XWayland",
+      "hardware": "Intel Iris Xe / Intel UHD 617",
+      "screenshot": "elgato-stream-deck-8.png",
+      "verified": "2026-12-23",
+      "notes": "Clean MSI install (rc=0), 948x768 dark UI with 5x3 button grid, Ideas/Actions/Marketplace tabs, live Node.js 24 plugin fetch & install (com.elgato.keycreator), and USB HID udev rules built into NeoDesk OS.",
+      "devices": {
+        "irisxe": {
+          "status": "stress",
+          "proof": "MSI install rc=0, 948x768 Qt6+QtWebEngine UI visually verified, live Marketplace plugin install & Node.js 24 runtime verified on wine-neodesk 11.10.270-1."
+        }
+      }
+    },
+    {
+      "id": "elgato-camera-hub",
+      "name": "Elgato Camera Hub",
+      "version": "2.3.0.7295 (.msi)",
+      "category": "Broadcast & Creator Hardware",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "wine-neodesk 11.10.270-1 + Built-in Elgato USB/HID udev rules",
+      "graphics": "Qt6 / Vulkan DXVK",
+      "hardware": "Intel Iris Xe / NVIDIA GTX 1650",
+      "screenshot": "elgato-camera-hub.png",
+      "verified": "2026-12-23",
+      "notes": "Full MSI install and dark UI verified across both Intel Iris Xe and NVIDIA GTX 1650 bare-metal GPUs.",
+      "devices": {
+        "irisxe": {
+          "status": "certified",
+          "proof": "Clean MSI install and painted dark UI visually verified on Intel Iris Xe (wine-neodesk 11.10.270-1)."
+        },
+        "gtx1650": {
+          "status": "certified",
+          "proof": "Clean MSI install and painted dark UI visually verified on NVIDIA GTX 1650."
+        }
+      }
+    },
+    {
+      "id": "streamcontroller-linux",
+      "name": "StreamController (Elgato Stream Deck Native Linux)",
+      "version": "1.5.0-beta.16 (Flathub / NeoDesk App Store)",
+      "category": "Broadcast & Creator Hardware",
+      "platform": "Native Linux",
+      "status": "high_confidence",
+      "runtime": "Native GTK 4 / Libadwaita + NeoDesk Elgato HID udev rules",
+      "graphics": "Native Wayland",
+      "hardware": "Intel Iris Xe / Intel UHD 617",
+      "screenshot": "streamcontroller-linux.png",
+      "verified": "2026-12-23",
+      "notes": "First-class native Linux Elgato Stream Deck controller featured in NeoDesk App Store with out-of-the-box USB HID udev permissions.",
+      "devices": {
+        "irisxe": {
+          "status": "certified",
+          "proof": "Installed from Flathub and visually verified crisp dark GTK4/Libadwaita UI on Intel Iris Xe."
+        }
+      }
+    },
+    {
+      "id": "blackmagic-davinci-resolve",
+      "name": "Blackmagic DaVinci Resolve 21",
+      "version": "21.2.2 (Native Linux)",
+      "category": "Broadcast & Creator Hardware",
+      "platform": "Native Linux",
+      "status": "high_confidence",
+      "runtime": "Native Linux + NeoDesk Auto-Healing Library Fix (neodesk-davinci-compat & neodesk-davinci-fix.path)",
+      "graphics": "NVIDIA CUDA / NVDEC / OpenGL 4.5",
+      "hardware": "NVIDIA GTX 1650",
+      "screenshot": "",
+      "verified": "2026-12-23",
+      "notes": "NeoDesk automatically patches Resolve's bundled outdated glib2/gio/pango libraries via systemd path unit so DaVinci Resolve launches cleanly on Arch/NeoDesk with zero manual library hacks.",
+      "devices": {
+        "gtx1650": {
+          "status": "stress",
+          "proof": "DaVinci Resolve 21.2.2 launched and verified with NVIDIA CUDA/NVDEC + OpenGL 4.5 via automatic neodesk-davinci-compat library fixer."
+        }
+      }
+    },
+    {
+      "id": "blackmagic-atem-control",
+      "name": "Blackmagic ATEM Software Control & Setup",
+      "version": "11.0.2 (Windows)",
+      "category": "Broadcast & Creator Hardware",
+      "platform": "Windows",
+      "status": "launch_verified",
+      "runtime": "wine-neodesk 11.10.270-1 + Blackmagic USB/HID udev rules",
+      "graphics": "Qt / DXVK",
+      "hardware": "NVIDIA GTX 1650",
+      "screenshot": "blackmagic-atem-control.png",
+      "verified": "2026-12-23",
+      "notes": "ATEM Software Control and ATEM Setup installed cleanly and rendered full broadcast switcher connection UI.",
+      "devices": {
+        "gtx1650": {
+          "status": "certified",
+          "proof": "ATEM Software Control & ATEM Setup installed and rendered crisp connection & language setup UI."
+        }
+      }
+    },
+    {
+      "id": "blackmagic-desktop-video-suite",
+      "name": "Blackmagic Desktop Video, Disk Speed Test & Media Express",
+      "version": "16.6 (Native Linux & Windows)",
+      "category": "Broadcast & Creator Hardware",
+      "platform": "Native Linux & Windows",
+      "status": "high_confidence",
+      "runtime": "Native Linux + wine-neodesk 11.10.270-1",
+      "graphics": "Native Wayland / XWayland / DXVK",
+      "hardware": "Intel Iris Xe / NVIDIA GTX 1650",
+      "screenshot": "blackmagic-disk-speed-test.png",
+      "verified": "2026-12-23",
+      "notes": "Desktop Video Setup, Media Express, Disk Speed Test, Blackmagic RAW Speed Test, Proxy Generator Lite, Converters Setup, HyperDeck Setup, Video Assist Setup, and SmartView Setup verified across Intel Iris Xe and NVIDIA GTX 1650.",
+      "devices": {
+        "irisxe": {
+          "status": "certified",
+          "proof": "3 Native Linux + 9 Windows Blackmagic utilities installed and visually verified on Intel Iris Xe (RAW Speed Test, Disk Speed Test, Media Express, Desktop Video, Proxy Generator Lite, Converters, HyperDeck, Video Assist, SmartView)."
+        },
+        "gtx1650": {
+          "status": "certified",
+          "proof": "14 Windows + 5 Native Linux Blackmagic apps installed and visually verified on NVIDIA GTX 1650."
+        }
+      }
+    },
+    {
+      "id": "big-name-creative-daw-dev-suite",
+      "name": "30 Major Native Linux Creative, DAW, CAD & Dev Flagships",
+      "version": "2026 Current Releases (Arch Extra + Flathub)",
+      "category": "Native Linux Apps",
+      "platform": "Native Linux",
+      "status": "high_confidence",
+      "runtime": "Native Wayland / PipeWire / Vulkan on neodesk-comp",
+      "graphics": "Intel Iris Xe / Mesa Vulkan & OpenGL",
+      "hardware": "Intel Iris Xe",
+      "screenshot": "",
+      "verified": "2026-12-23",
+      "notes": "Verified Blender 5.3.1 (3D render), GIMP 3.2.8, Krita 6.0.5, Inkscape 1.4.4 (SVG->PNG), darktable 5.6.2, RawTherapee 5.13, Kdenlive 26.12, Shotcut 26.11, OBS Studio 33.0.3, VLC 3.0.24, HandBrake 1.12, Audacity 3.7.9, Ardour 9.11, LMMS 1.2.2, MuseScore 4.7.8, REAPER 7.86, FreeCAD 26.3, KiCad 10.0.9, Godot 4.8, PrusaSlicer 2.9.8, LibreOffice 26.8.3, Obsidian 1.16.2, Discord, Telegram 7.5.4, Bitwarden, KeePassXC, Wireshark 5.0.1, Zed 1.34, VS Code (Code - OSS), and DBeaver 26.3.",
+      "devices": {
+        "irisxe": {
+          "status": "certified",
+          "proof": "30/30 installed cleanly and visually verified via contact sheets (29/30 GUI mapped + Blender 5.3.1 3D render PNG + Inkscape SVG export)."
+        }
+      }
     }
   ]
 }

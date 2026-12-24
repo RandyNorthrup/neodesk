@@ -290,6 +290,38 @@ pub fn inspect_file(path: &Path) -> Result<FileInspection, String> {
         });
     }
 
+    // 3a. Windows 11 MSIX / APPX package (.msix / .appx / .msixbundle / .appxbundle)
+    if path.extension().is_some_and(|e| {
+        e.eq_ignore_ascii_case("msix")
+            || e.eq_ignore_ascii_case("appx")
+            || e.eq_ignore_ascii_case("msixbundle")
+            || e.eq_ignore_ascii_case("appxbundle")
+    }) {
+        let recipe = recipes::match_recipe(file_name).or_else(|| recipes::match_recipe(&stem_name));
+        let suggested_id = sanitize_app_id(&stem_name);
+        let runtime_plan = Some(pe::synthesize_runtime_plan(None, recipe, file_name));
+        return Ok(FileInspection {
+            source_path: path.to_path_buf(),
+            suggested_name: stem_name,
+            suggested_id,
+            arch: None,
+            subsystem: Some(Subsystem::Gui),
+            icon: None,
+            link_target: None,
+            link_args: None,
+            link_working_dir: None,
+            recipe,
+            version: VersionInfo::default(),
+            binary_kind: Some(BinaryKind::Installer(InstallerFramework::Msix)),
+            imported_dlls: Vec::new(),
+            is_dotnet: false,
+            runtime_plan,
+            anti_cheat: None,
+            rom: None,
+            android: None,
+        });
+    }
+
     // 3b. Windows batch scripts (.bat / .cmd) -> run transparently via cmd.exe /c
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd")) {
         let recipe = recipes::match_recipe(file_name).or_else(|| recipes::match_recipe(&stem_name));

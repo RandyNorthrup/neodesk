@@ -1406,6 +1406,16 @@ fn inject_runtime_env_paths_with_fallback(
         env.entry("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS".to_owned())
             .or_insert_with(|| "--no-sandbox --disable-gpu-sandbox".to_owned());
     }
+    let exe_host_path = neodesk_compat_core::prefix::resolve_windows_path_in_drive_c(&drive_c, executable)
+        .unwrap_or_else(|| PathBuf::from(executable));
+    if exe_host_path
+        .parent()
+        .is_some_and(|dir| dir.join("Qt6WebEngineCore.dll").is_file() || dir.join("Qt5WebEngineCore.dll").is_file())
+    {
+        env.entry("QTWEBENGINE_DISABLE_SANDBOX".to_owned()).or_insert_with(|| "1".to_owned());
+        env.entry("QTWEBENGINE_CHROMIUM_FLAGS".to_owned())
+            .or_insert_with(|| "--no-sandbox --disable-gpu-sandbox".to_owned());
+    }
     extra_paths.extend(collect_app_dll_winepath(pfx, executable));
     let existing = env.get("WINEPATH").filter(|s| !s.is_empty()).cloned();
     if let Some(ex) = existing {
@@ -1626,12 +1636,25 @@ pub fn run_installer_and_register_with_progress(
     inject_runtime_env_paths(&pfx, &inspection.source_path.to_string_lossy(), &mut env);
 
     let handled_clickonce = clickonce::install_clickonce_if_applicable(&inspection.source_path, &pfx, progress)?;
-    let handled_apple = if handled_clickonce.is_some() {
+    let is_msix = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msix)))
+        || inspection.source_path.extension().is_some_and(|e| {
+            e.eq_ignore_ascii_case("msix")
+                || e.eq_ignore_ascii_case("appx")
+                || e.eq_ignore_ascii_case("msixbundle")
+                || e.eq_ignore_ascii_case("appxbundle")
+        });
+    let handled_msix = if handled_clickonce.is_none() && is_msix {
+        progress("Unpacking Windows application package…");
+        Some(pkgmgr::install_local_msix_into_prefix(&inspection.source_path, &pfx, &manifest.app_id, &manifest.name)?)
+    } else {
+        None
+    };
+    let handled_apple = if handled_clickonce.is_some() || handled_msix.is_some() {
         false
     } else {
         usbmux::install_apple_bundle_if_applicable(&inspection.source_path, &pfx, &env, progress)?
     };
-    let status = if handled_clickonce.is_some() || handled_apple {
+    let status = if handled_clickonce.is_some() || handled_msix.is_some() || handled_apple {
         None
     } else {
         let is_msi = matches!(inspection.binary_kind, Some(BinaryKind::Installer(InstallerFramework::Msi)))
@@ -1667,6 +1690,8 @@ pub fn run_installer_and_register_with_progress(
             args: co.args,
             working_dir: Some(co.working_dir),
         }]
+    } else if let Some(msix_shortcut) = handled_msix {
+        vec![msix_shortcut]
     } else {
         discover_installed_shortcuts(&pfx)
     };
@@ -3052,6 +3077,7 @@ WINE REGISTRY Version 2
         fs::create_dir_all(&jre_bin).expect("jre");
         fs::create_dir_all(&wv2_ver).expect("wv2");
         fs::write(app_root.join("app.exe"), b"MZ").expect("exe");
+        fs::write(app_root.join("Qt6WebEngineCore.dll"), b"MZ").expect("qtwe");
         fs::write(bin_dir.join("Qt6Core.dll"), b"MZ").expect("qt6");
         fs::write(lib_dir.join("SDL2.dll"), b"MZ").expect("sdl2");
         fs::write(jre_bin.join("java.exe"), b"MZ").expect("java");
@@ -3063,6 +3089,11 @@ WINE REGISTRY Version 2
         assert_eq!(
             env.get("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").map(String::as_str),
             Some("C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.55")
+        );
+        assert_eq!(env.get("QTWEBENGINE_DISABLE_SANDBOX").map(String::as_str), Some("1"));
+        assert_eq!(
+            env.get("QTWEBENGINE_CHROMIUM_FLAGS").map(String::as_str),
+            Some("--no-sandbox --disable-gpu-sandbox")
         );
         let wp = env.get("WINEPATH").expect("WINEPATH set");
         assert!(wp.contains("C:\\Program Files\\Java\\jre\\bin"), "wp={wp}");

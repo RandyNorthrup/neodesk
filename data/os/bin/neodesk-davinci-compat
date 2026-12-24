@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Randy Northrup
+#
+# NeoDesk OS automatic Blackmagic Design DaVinci Resolve & Fusion Studio compatibility helper.
+# Installed to /usr/lib/neodesk/neodesk-davinci-compat and triggered automatically via
+# neodesk-davinci-fix.path (zero idle overhead) whenever Resolve or Fusion is installed.
+#
+# Moves conflicting legacy bundled GLib libraries (`libglib-2.0`, `libgio-2.0`, `libgmodule-2.0`,
+# `libgobject-2.0`) aside so Blackmagic apps link cleanly against NeoDesk OS's modern system
+# `glib2`/`libpango`/`libgdk_pixbuf` stack with full NVIDIA CUDA / OpenCL / OpenGL acceleration.
+set -euo pipefail
+
+fix_dir() {
+	local libdir="$1"
+	[ -d "$libdir" ] || return 0
+	local disabled="$libdir/_neodesk_disabled"
+	local moved=0
+	shopt -s nullglob
+	local f
+	for f in \
+		"$libdir"/libglib-2.0.so* \
+		"$libdir"/libgio-2.0.so* \
+		"$libdir"/libgmodule-2.0.so* \
+		"$libdir"/libgobject-2.0.so*; do
+		[ -e "$f" ] || [ -L "$f" ] || continue
+		mkdir -p "$disabled"
+		mv -f "$f" "$disabled/"
+		moved=1
+	done
+	shopt -u nullglob
+	if [ "$moved" -eq 1 ]; then
+		echo "neodesk-davinci-compat: enabled system glib2 compatibility in $libdir"
+	fi
+}
+
+if [ "${1:-}" = "--install" ] && [ -n "${2:-}" ]; then
+	installer="$2"
+	shift 2
+	if [ ! -f "$installer" ]; then
+		echo "neodesk-davinci-compat: installer not found: $installer" >&2
+		exit 1
+	fi
+	chmod +x "$installer"
+	SKIP_PACKAGE_CHECK=1 "$installer" "$@"
+fi
+
+fix_dir "/opt/resolve/libs"
+shopt -s nullglob
+for fusion_dir in /opt/BlackmagicDesign/Fusion*; do
+	fix_dir "$fusion_dir"
+done
+shopt -u nullglob

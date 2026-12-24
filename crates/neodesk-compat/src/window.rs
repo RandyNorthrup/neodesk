@@ -1050,6 +1050,7 @@ fn build_installer_view(
     let name_entry = gtk::Entry::builder().text(&info.suggested_name).placeholder_text("Application name").build();
     let kind_label = match info.binary_kind {
         Some(BinaryKind::Installer(InstallerFramework::Msi)) => "MSI Installer",
+        Some(BinaryKind::Installer(InstallerFramework::Msix)) => "Windows App Package",
         Some(BinaryKind::Installer(_)) => "Setup Installer",
         Some(BinaryKind::PortableApp) => "Portable App",
         Some(BinaryKind::DynamicLibrary) => "Library",

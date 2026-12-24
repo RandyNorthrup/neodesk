@@ -31,4 +31,13 @@
     <glob pattern="*.application"/>
     <glob pattern="*.appref-ms"/>
   </mime-type>
+  <!-- Windows 11 MSIX / APPX App Packages (Elgato Wave Link 3, Elgato Studio, Store apps, H233) -->
+  <mime-type type="application/vnd.ms-appx">
+    <comment>Windows App Package (MSIX)</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.msix"/>
+    <glob pattern="*.appx"/>
+    <glob pattern="*.msixbundle"/>
+    <glob pattern="*.appxbundle"/>
+  </mime-type>
 </mime-info>

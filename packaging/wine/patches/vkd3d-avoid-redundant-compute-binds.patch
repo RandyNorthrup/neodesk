@@ -1,0 +1,56 @@
+diff --git a/libs/vkd3d/command.c b/libs/vkd3d/command.c
+index c97af6a0b4..9e783f2745 100644
+--- a/libs/vkd3d/command.c
++++ b/libs/vkd3d/command.c
+@@ -3485,6 +3485,8 @@ void d3d12_command_list_invalidate_current_pipeline(struct d3d12_command_list *l
+         list->dynamic_state.active_flags = 0;
+         /* For meta shaders, just pretend we never bound anything since we don't do tracking for these pipeline binds. */
+         list->command_buffer_pipeline = VK_NULL_HANDLE;
++        list->command_buffer_compute_pipeline = VK_NULL_HANDLE;
++        list->compute_pipeline_command_buffer = VK_NULL_HANDLE;
+     }
+ }
+ 
+@@ -7146,6 +7148,8 @@ static void d3d12_command_list_reset_api_state(struct d3d12_command_list *list,
+ 
+     list->current_pipeline = VK_NULL_HANDLE;
+     list->command_buffer_pipeline = VK_NULL_HANDLE;
++    list->command_buffer_compute_pipeline = VK_NULL_HANDLE;
++    list->compute_pipeline_command_buffer = VK_NULL_HANDLE;
+ 
+     memset(&list->dynamic_state, 0, sizeof(list->dynamic_state));
+     for (i = 0; i < ARRAY_SIZE(list->dynamic_state.viewports); i++)
+@@ -7462,9 +7466,15 @@ static bool d3d12_command_list_update_compute_pipeline(struct d3d12_command_list
+ 
+     if (list->command_buffer_pipeline != list->state->compute.vk_pipeline)
+     {
+-        VK_CALL(vkCmdBindPipeline(list->cmd.vk_command_buffer,
+-                vk_bind_point_from_pipeline_type(list->state->pipeline_type),
+-                list->state->compute.vk_pipeline));
++        if (list->compute_pipeline_command_buffer != list->cmd.vk_command_buffer ||
++                list->command_buffer_compute_pipeline != list->state->compute.vk_pipeline)
++        {
++            VK_CALL(vkCmdBindPipeline(list->cmd.vk_command_buffer,
++                    vk_bind_point_from_pipeline_type(list->state->pipeline_type),
++                    list->state->compute.vk_pipeline));
++            list->command_buffer_compute_pipeline = list->state->compute.vk_pipeline;
++            list->compute_pipeline_command_buffer = list->cmd.vk_command_buffer;
++        }
+         list->command_buffer_pipeline = list->state->compute.vk_pipeline;
+     }
+     list->current_pipeline = list->state->compute.vk_pipeline;
+diff --git a/libs/vkd3d/vkd3d_private.h b/libs/vkd3d/vkd3d_private.h
+index 058cad17b2..80eaa80525 100644
+--- a/libs/vkd3d/vkd3d_private.h
++++ b/libs/vkd3d/vkd3d_private.h
+@@ -3507,6 +3507,10 @@ struct d3d12_command_list
+      * possible calls to vkCmdBindPipeline and avoids invalidating dynamic state. */
+     VkPipeline command_buffer_pipeline;
+ 
++    /* Compute binding survives ordinary graphics binds on the same Vulkan command buffer. */
++    VkPipeline command_buffer_compute_pipeline;
++    VkCommandBuffer compute_pipeline_command_buffer;
++
+     struct vkd3d_rendering_info rendering_info;
+     struct vkd3d_dynamic_state dynamic_state;
+     struct vkd3d_pipeline_bindings graphics_bindings;

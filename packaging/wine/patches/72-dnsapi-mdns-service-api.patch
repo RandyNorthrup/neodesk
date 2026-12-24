@@ -1,0 +1,362 @@
+Implement Windows 10/11 DNS-SD / mDNS service APIs in dnsapi.dll:
+  - DnsServiceConstructInstance
+  - DnsServiceCopyInstance
+  - DnsServiceFreeInstance
+  - DnsServiceRegister / DnsServiceRegisterCancel / DnsServiceDeRegister
+  - DnsServiceBrowseCancel
+  - DnsServiceResolve / DnsServiceResolveCancel
+  - DnsStartMulticastQuery / DnsStopMulticastQuery
+
+Fixes fatal EXCEPTION_WINE_STUB crashes in modern Windows 10/11 applications
+using native Windows mDNS/DNS-SD discovery (such as Elgato Stream Deck 8.0.0
+calling DNSAPI.dll!DnsServiceConstructInstance at startup).
+
+--- a/include/windns.h
++++ b/include/windns.h
+@@ -780,5 +780,46 @@
+     void *reserved;
+ } DNS_SERVICE_CANCEL, *PDNS_SERVICE_CANCEL;
+ 
++typedef struct _DNS_SERVICE_INSTANCE
++{
++    LPWSTR pszInstanceName;
++    LPWSTR pszHostName;
++    IP4_ADDRESS *ip4Address;
++    IP6_ADDRESS *ip6Address;
++    WORD wPort;
++    WORD wPriority;
++    WORD wWeight;
++    DWORD dwPropertyCount;
++    PWSTR *keys;
++    PWSTR *values;
++    DWORD dwInterfaceIndex;
++} DNS_SERVICE_INSTANCE, *PDNS_SERVICE_INSTANCE;
++
++typedef void WINAPI DNS_SERVICE_REGISTER_COMPLETE(DWORD, void *, PDNS_SERVICE_INSTANCE);
++typedef DNS_SERVICE_REGISTER_COMPLETE *PDNS_SERVICE_REGISTER_COMPLETE;
++
++typedef struct _DNS_SERVICE_REGISTER_REQUEST
++{
++    ULONG Version;
++    ULONG InterfaceIndex;
++    PDNS_SERVICE_INSTANCE pServiceInstance;
++    PDNS_SERVICE_REGISTER_COMPLETE pRegisterCompletionCallback;
++    void *pQueryContext;
++    HANDLE hCredentials;
++    BOOL unicastEnabled;
++} DNS_SERVICE_REGISTER_REQUEST, *PDNS_SERVICE_REGISTER_REQUEST;
++
++typedef void WINAPI DNS_SERVICE_RESOLVE_COMPLETE(DWORD, void *, PDNS_SERVICE_INSTANCE);
++typedef DNS_SERVICE_RESOLVE_COMPLETE *PDNS_SERVICE_RESOLVE_COMPLETE;
++
++typedef struct _DNS_SERVICE_RESOLVE_REQUEST
++{
++    ULONG Version;
++    ULONG InterfaceIndex;
++    PWSTR QueryName;
++    PDNS_SERVICE_RESOLVE_COMPLETE pResolveCompletionCallback;
++    void *pQueryContext;
++} DNS_SERVICE_RESOLVE_REQUEST, *PDNS_SERVICE_RESOLVE_REQUEST;
++
+ DNS_STATUS WINAPI DnsAcquireContextHandle_A(DWORD,PVOID,PHANDLE);
+ DNS_STATUS WINAPI DnsAcquireContextHandle_W(DWORD,PVOID,PHANDLE);
+@@ -813,6 +852,17 @@
+ DNS_STATUS WINAPI DnsReplaceRecordSetUTF8(PDNS_RECORDA,DWORD,HANDLE,PVOID,PVOID);
+ #define DnsReplaceRecordSet WINELIB_NAME_AW(DnsReplaceRecordSet)
+ DNS_STATUS WINAPI DnsServiceBrowse(PDNS_SERVICE_BROWSE_REQUEST, PDNS_SERVICE_CANCEL);
++DNS_STATUS WINAPI DnsServiceBrowseCancel(PDNS_SERVICE_CANCEL);
++PDNS_SERVICE_INSTANCE WINAPI DnsServiceConstructInstance(PCWSTR, PCWSTR, PIP4_ADDRESS, PIP6_ADDRESS, WORD, WORD, WORD, DWORD, PCWSTR *, PCWSTR *);
++PDNS_SERVICE_INSTANCE WINAPI DnsServiceCopyInstance(PDNS_SERVICE_INSTANCE);
++DWORD WINAPI DnsServiceDeRegister(PDNS_SERVICE_REGISTER_REQUEST, PDNS_SERVICE_CANCEL);
++void WINAPI DnsServiceFreeInstance(PDNS_SERVICE_INSTANCE);
++DWORD WINAPI DnsServiceRegister(PDNS_SERVICE_REGISTER_REQUEST, PDNS_SERVICE_CANCEL);
++DWORD WINAPI DnsServiceRegisterCancel(PDNS_SERVICE_CANCEL);
++DNS_STATUS WINAPI DnsServiceResolve(PDNS_SERVICE_RESOLVE_REQUEST, PDNS_SERVICE_CANCEL);
++DNS_STATUS WINAPI DnsServiceResolveCancel(PDNS_SERVICE_CANCEL);
++DNS_STATUS WINAPI DnsStartMulticastQuery(void *, void *);
++DNS_STATUS WINAPI DnsStopMulticastQuery(void *);
+ DNS_STATUS WINAPI DnsValidateName_A(PCSTR,DNS_NAME_FORMAT);
+ DNS_STATUS WINAPI DnsValidateName_W(PCWSTR, DNS_NAME_FORMAT);
+ DNS_STATUS WINAPI DnsValidateName_UTF8(PCSTR,DNS_NAME_FORMAT);
+--- a/dlls/dnsapi/dnsapi.spec
++++ b/dlls/dnsapi/dnsapi.spec
+@@ -104,14 +104,25 @@
+ @ stdcall DnsReplaceRecordSetW(ptr long ptr ptr ptr)
+ @ stub DnsReplaceRecordSet_W
+ @ stdcall DnsServiceBrowse(ptr ptr)
++@ stdcall DnsServiceBrowseCancel(ptr)
++@ stdcall DnsServiceConstructInstance(wstr wstr ptr ptr long long long long ptr ptr)
++@ stdcall DnsServiceCopyInstance(ptr)
++@ stdcall DnsServiceDeRegister(ptr ptr)
++@ stdcall DnsServiceFreeInstance(ptr)
+ @ stub DnsServiceNotificationDeregister_A
+ @ stub DnsServiceNotificationDeregister_UTF8
+ @ stub DnsServiceNotificationDeregister_W
+ @ stub DnsServiceNotificationRegister_A
+ @ stub DnsServiceNotificationRegister_UTF8
+ @ stub DnsServiceNotificationRegister_W
++@ stdcall DnsServiceRegister(ptr ptr)
++@ stdcall DnsServiceRegisterCancel(ptr)
++@ stdcall DnsServiceResolve(ptr ptr)
++@ stdcall DnsServiceResolveCancel(ptr)
+ @ stub DnsSetMaxNumberOfAddressesToRegister
++@ stdcall DnsStartMulticastQuery(ptr ptr)
+ @ stub DnsStatusString
++@ stdcall DnsStopMulticastQuery(ptr)
+ @ stub DnsStringCopyAllocateEx
+ @ stub DnsUnicodeToUtf8
+ @ stub DnsUpdate
+--- a/dlls/dnsapi/main.c
++++ b/dlls/dnsapi/main.c
+@@ -240,6 +240,250 @@
+  */
+ DNS_STATUS WINAPI DnsServiceBrowse( PDNS_SERVICE_BROWSE_REQUEST request, PDNS_SERVICE_CANCEL cancel)
+ {
+     FIXME( "(%p, %p) stub\n", request, cancel );
+-    return ERROR_SUCCESS;
++    if (!request) return ERROR_INVALID_PARAMETER;
++    if (cancel) cancel->reserved = (void *)(ULONG_PTR)1;
++    return DNS_REQUEST_PENDING;
++}
++
++/******************************************************************************
++ * DnsServiceBrowseCancel                  [DNSAPI.@]
++ */
++DNS_STATUS WINAPI DnsServiceBrowseCancel( PDNS_SERVICE_CANCEL cancel )
++{
++    TRACE( "(%p)\n", cancel );
++    if (!cancel) return ERROR_INVALID_PARAMETER;
++    cancel->reserved = NULL;
++    return ERROR_SUCCESS;
++}
++
++static LPWSTR neodesk_dns_wcsdup( PCWSTR src )
++{
++    SIZE_T bytes;
++    LPWSTR dst;
++
++    if (!src) return NULL;
++    bytes = (wcslen( src ) + 1) * sizeof(WCHAR);
++    if (!(dst = malloc( bytes ))) return NULL;
++    memcpy( dst, src, bytes );
++    return dst;
++}
++
++/******************************************************************************
++ * DnsServiceFreeInstance                  [DNSAPI.@]
++ */
++void WINAPI DnsServiceFreeInstance( PDNS_SERVICE_INSTANCE instance )
++{
++    DWORD i;
++
++    TRACE( "(%p)\n", instance );
++    if (!instance) return;
++    free( instance->pszInstanceName );
++    free( instance->pszHostName );
++    free( instance->ip4Address );
++    free( instance->ip6Address );
++    if (instance->keys)
++    {
++        for (i = 0; i < instance->dwPropertyCount; i++)
++            free( instance->keys[i] );
++        free( instance->keys );
++    }
++    if (instance->values)
++    {
++        for (i = 0; i < instance->dwPropertyCount; i++)
++            free( instance->values[i] );
++        free( instance->values );
++    }
++    free( instance );
++}
++
++/******************************************************************************
++ * DnsServiceConstructInstance             [DNSAPI.@]
++ */
++PDNS_SERVICE_INSTANCE WINAPI DnsServiceConstructInstance( PCWSTR service_name, PCWSTR host_name,
++                                                          PIP4_ADDRESS ip4, PIP6_ADDRESS ip6,
++                                                          WORD port, WORD priority, WORD weight,
++                                                          DWORD prop_count, PCWSTR *keys, PCWSTR *values )
++{
++    PDNS_SERVICE_INSTANCE inst;
++    DWORD i;
++
++    TRACE( "(%s, %s, %p, %p, %u, %u, %u, %lu, %p, %p)\n",
++           debugstr_w(service_name), debugstr_w(host_name), ip4, ip6,
++           port, priority, weight, prop_count, keys, values );
++
++    if (!service_name || !host_name) return NULL;
++    if (!(inst = calloc( 1, sizeof(*inst) ))) return NULL;
++
++    inst->pszInstanceName = neodesk_dns_wcsdup( service_name );
++    inst->pszHostName = neodesk_dns_wcsdup( host_name );
++    if (!inst->pszInstanceName || !inst->pszHostName) goto fail;
++
++    if (ip4)
++    {
++        if (!(inst->ip4Address = malloc( sizeof(*ip4) ))) goto fail;
++        *inst->ip4Address = *ip4;
++    }
++    if (ip6)
++    {
++        if (!(inst->ip6Address = malloc( sizeof(*ip6) ))) goto fail;
++        *inst->ip6Address = *ip6;
++    }
++    inst->wPort = port;
++    inst->wPriority = priority;
++    inst->wWeight = weight;
++    if (prop_count && keys && values)
++    {
++        inst->keys = calloc( prop_count, sizeof(PWSTR) );
++        inst->values = calloc( prop_count, sizeof(PWSTR) );
++        if (!inst->keys || !inst->values) goto fail;
++        inst->dwPropertyCount = prop_count;
++        for (i = 0; i < prop_count; i++)
++        {
++            inst->keys[i] = neodesk_dns_wcsdup( keys[i] );
++            inst->values[i] = neodesk_dns_wcsdup( values[i] );
++        }
++    }
++    return inst;
++
++fail:
++    DnsServiceFreeInstance( inst );
++    return NULL;
++}
++
++/******************************************************************************
++ * DnsServiceCopyInstance                  [DNSAPI.@]
++ */
++PDNS_SERVICE_INSTANCE WINAPI DnsServiceCopyInstance( PDNS_SERVICE_INSTANCE orig )
++{
++    PDNS_SERVICE_INSTANCE copy;
++
++    TRACE( "(%p)\n", orig );
++    if (!orig) return NULL;
++    copy = DnsServiceConstructInstance( orig->pszInstanceName, orig->pszHostName,
++                                        orig->ip4Address, orig->ip6Address,
++                                        orig->wPort, orig->wPriority, orig->wWeight,
++                                        orig->dwPropertyCount, (PCWSTR *)orig->keys, (PCWSTR *)orig->values );
++    if (copy) copy->dwInterfaceIndex = orig->dwInterfaceIndex;
++    return copy;
++}
++
++struct neodesk_dns_reg_cb
++{
++    PDNS_SERVICE_REGISTER_COMPLETE callback;
++    void *context;
++    PDNS_SERVICE_INSTANCE instance;
++};
++
++static DWORD WINAPI neodesk_dns_reg_worker( void *arg )
++{
++    struct neodesk_dns_reg_cb *cb = arg;
++    if (cb->callback)
++        cb->callback( ERROR_SUCCESS, cb->context, cb->instance );
++    else if (cb->instance)
++        DnsServiceFreeInstance( cb->instance );
++    free( cb );
++    return 0;
++}
++
++/******************************************************************************
++ * DnsServiceRegister                      [DNSAPI.@]
++ */
++DWORD WINAPI DnsServiceRegister( PDNS_SERVICE_REGISTER_REQUEST request, PDNS_SERVICE_CANCEL cancel )
++{
++    FIXME( "(%p, %p) stub\n", request, cancel );
++    if (!request || !request->pServiceInstance) return ERROR_INVALID_PARAMETER;
++    if (cancel) cancel->reserved = (void *)(ULONG_PTR)1;
++    if (request->pRegisterCompletionCallback)
++    {
++        struct neodesk_dns_reg_cb *cb = malloc( sizeof(*cb) );
++        if (cb)
++        {
++            cb->callback = request->pRegisterCompletionCallback;
++            cb->context = request->pQueryContext;
++            cb->instance = DnsServiceCopyInstance( request->pServiceInstance );
++            if (!QueueUserWorkItem( neodesk_dns_reg_worker, cb, WT_EXECUTEDEFAULT ))
++            {
++                if (cb->instance) DnsServiceFreeInstance( cb->instance );
++                free( cb );
++            }
++        }
++    }
++    return DNS_REQUEST_PENDING;
++}
++
++/******************************************************************************
++ * DnsServiceRegisterCancel                [DNSAPI.@]
++ */
++DWORD WINAPI DnsServiceRegisterCancel( PDNS_SERVICE_CANCEL cancel )
++{
++    TRACE( "(%p)\n", cancel );
++    if (!cancel) return ERROR_INVALID_PARAMETER;
++    cancel->reserved = NULL;
++    return ERROR_SUCCESS;
++}
++
++/******************************************************************************
++ * DnsServiceDeRegister                    [DNSAPI.@]
++ */
++DWORD WINAPI DnsServiceDeRegister( PDNS_SERVICE_REGISTER_REQUEST request, PDNS_SERVICE_CANCEL cancel )
++{
++    FIXME( "(%p, %p) stub\n", request, cancel );
++    if (!request || !request->pServiceInstance) return ERROR_INVALID_PARAMETER;
++    if (cancel) cancel->reserved = (void *)(ULONG_PTR)1;
++    if (request->pRegisterCompletionCallback)
++    {
++        struct neodesk_dns_reg_cb *cb = malloc( sizeof(*cb) );
++        if (cb)
++        {
++            cb->callback = request->pRegisterCompletionCallback;
++            cb->context = request->pQueryContext;
++            cb->instance = NULL;
++            if (!QueueUserWorkItem( neodesk_dns_reg_worker, cb, WT_EXECUTEDEFAULT ))
++                free( cb );
++        }
++    }
++    return DNS_REQUEST_PENDING;
++}
++
++/******************************************************************************
++ * DnsServiceResolve                       [DNSAPI.@]
++ */
++DNS_STATUS WINAPI DnsServiceResolve( PDNS_SERVICE_RESOLVE_REQUEST request, PDNS_SERVICE_CANCEL cancel )
++{
++    FIXME( "(%p, %p) stub\n", request, cancel );
++    if (!request) return ERROR_INVALID_PARAMETER;
++    if (cancel) cancel->reserved = (void *)(ULONG_PTR)1;
++    return DNS_REQUEST_PENDING;
++}
++
++/******************************************************************************
++ * DnsServiceResolveCancel                 [DNSAPI.@]
++ */
++DNS_STATUS WINAPI DnsServiceResolveCancel( PDNS_SERVICE_CANCEL cancel )
++{
++    TRACE( "(%p)\n", cancel );
++    if (!cancel) return ERROR_INVALID_PARAMETER;
++    cancel->reserved = NULL;
++    return ERROR_SUCCESS;
++}
++
++/******************************************************************************
++ * DnsStartMulticastQuery                  [DNSAPI.@]
++ */
++DNS_STATUS WINAPI DnsStartMulticastQuery( void *request, void *handle )
++{
++    FIXME( "(%p, %p) stub\n", request, handle );
++    if (!request || !handle) return ERROR_INVALID_PARAMETER;
++    return ERROR_SUCCESS;
++}
++
++/******************************************************************************
++ * DnsStopMulticastQuery                   [DNSAPI.@]
++ */
++DNS_STATUS WINAPI DnsStopMulticastQuery( void *handle )
++{
++    TRACE( "(%p)\n", handle );
++    if (!handle) return ERROR_INVALID_PARAMETER;
++    return ERROR_SUCCESS;
+ }

@@ -177,6 +177,8 @@ pub enum InstallerFramework {
     SevenZipSfx,
     /// Windows Installer OLE2 `.msi` database.
     Msi,
+    /// Windows 11 MSIX / APPX application package (`.msix`, `.appx`, `.msixbundle`, `.appxbundle`).
+    Msix,
     /// Microsoft `ClickOnce` deployment manifest (`.application`, `.appref-ms`, or `setup.exe` bootstrapper).
     ClickOnce,
     /// Setup/installer detected from metadata or filename conventions.

@@ -1117,6 +1117,58 @@ fn find_relative_file_ci(root: &Path, rel: &str) -> Option<PathBuf> {
     cur.is_file().then_some(cur)
 }
 
+fn parse_appx_manifest_display_name(extract_dir: &Path) -> Option<String> {
+    let manifest_path = find_relative_file_ci(extract_dir, "AppxManifest.xml")?;
+    let xml = fs::read_to_string(&manifest_path).ok()?;
+    let start_tag = "<DisplayName>";
+    let end_tag = "</DisplayName>";
+    let s = xml.find(start_tag)? + start_tag.len();
+    let e = xml[s..].find(end_tag)? + s;
+    let raw = xml[s..e].trim();
+    if raw.is_empty() || raw.starts_with("ms-resource:") { None } else { Some(raw.to_owned()) }
+}
+
+/// Extract a local `.msix` / `.appx` / `.msixbundle` / `.appxbundle` package cleanly into
+/// `pfx/drive_c/Program Files/<app_id>` and return its primary `(display_name, executable)`
+/// resolved from `AppxManifest.xml` (or first non-helper `.exe`).
+pub(crate) fn install_local_msix_into_prefix(
+    source_path: &Path,
+    pfx: &Path,
+    app_id: &str,
+    fallback_name: &str,
+) -> Result<neodesk_compat_core::prefix::DiscoveredShortcut, String> {
+    let target_dir = pfx.join("pfx/drive_c/Program Files").join(sanitize_app_id(app_id));
+    fs::create_dir_all(&target_dir).map_err(|err| format!("create package dir: {err}"))?;
+    let is_bundle = source_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("msixbundle") || e.eq_ignore_ascii_case("appxbundle"));
+    if is_bundle {
+        let bundle_tmp = target_dir.join(".neodesk-bundle-unpack");
+        let _ = fs::remove_dir_all(&bundle_tmp);
+        extract_archive_into(source_path, &bundle_tmp)?;
+        let inner =
+            find_first_with_ext(&bundle_tmp, "msix").or_else(|| find_first_with_ext(&bundle_tmp, "appx")).ok_or_else(
+                || format!("bundle {} contained no compatible x64/x86 .msix or .appx package", source_path.display()),
+            )?;
+        let res = extract_archive_into(&inner, &target_dir);
+        let _ = fs::remove_dir_all(&bundle_tmp);
+        res?;
+    } else {
+        extract_archive_into(source_path, &target_dir)?;
+    }
+
+    let executable = find_appx_manifest_executable(&target_dir)
+        .or_else(|| {
+            let mut exes = BTreeMap::new();
+            walk_exes(&target_dir, 0, 5, &mut exes);
+            exes.into_keys().next()
+        })
+        .ok_or_else(|| format!("package {} contained no runnable Windows executable", source_path.display()))?;
+    let name = parse_appx_manifest_display_name(&target_dir).unwrap_or_else(|| fallback_name.to_owned());
+    let working_dir = executable.parent().map(Path::to_path_buf);
+    Ok(neodesk_compat_core::prefix::DiscoveredShortcut { name, executable, args: Vec::new(), working_dir })
+}
+
 fn find_appx_manifest_executable(extract_dir: &Path) -> Option<PathBuf> {
     let manifest_path = find_relative_file_ci(extract_dir, "AppxManifest.xml")?;
     let xml = fs::read_to_string(&manifest_path).ok()?;
@@ -1408,20 +1460,53 @@ fn install_winget_payload(
     )
 }
 
-fn find_first_with_ext(dir: &Path, ext: &str) -> Option<PathBuf> {
-    let entries = fs::read_dir(dir).ok()?;
+/// Returns `true` when an archive filename unambiguously targets an incompatible CPU architecture
+/// (e.g. `Install Blackmagic RAW 6.1 ARM.msi` or `app_arm64.msix` on an `x86_64` host).
+fn is_incompatible_arch_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    if cfg!(target_arch = "x86_64") {
+        tokens.iter().any(|t| matches!(*t, "arm" | "arm64" | "aarch64"))
+    } else if cfg!(target_arch = "aarch64") {
+        tokens.iter().any(|t| matches!(*t, "x64" | "x86" | "amd64" | "win32" | "win64" | "i386" | "i686"))
+    } else {
+        false
+    }
+}
+
+fn collect_files_with_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-            return Some(p);
-        }
-        if p.is_dir()
-            && let Some(hit) = find_first_with_ext(&p, ext)
-        {
-            return Some(hit);
+            out.push(p);
+        } else if p.is_dir() {
+            collect_files_with_ext(&p, ext, out);
         }
     }
-    None
+}
+
+fn find_first_with_ext(dir: &Path, ext: &str) -> Option<PathBuf> {
+    let mut hits = Vec::new();
+    collect_files_with_ext(dir, ext, &mut hits);
+    hits.sort();
+    // Prefer host-compatible x64/x86 candidates and skip explicit ARM/ARM64 installers on x86_64.
+    let compatible: Vec<PathBuf> = hits
+        .iter()
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_none_or(|name| !is_incompatible_arch_filename(name)))
+        .cloned()
+        .collect();
+    if let Some(preferred) = compatible.iter().find(|p| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+            let l = name.to_ascii_lowercase();
+            l.contains("x64") || l.contains("amd64") || l.contains("x86_64") || l.contains("win64")
+        })
+    }) {
+        return Some(preferred.clone());
+    }
+    compatible.into_iter().next().or_else(|| hits.into_iter().next())
 }
 
 fn build_winget_switches(
@@ -2756,9 +2841,44 @@ fn extract_nsis_electron_builder_payload(target_dir: &Path) {
 
 #[cfg(test)]
 mod webview2_detection_tests {
-    use super::{dir_references_webview2, select_electron_builder_archive};
+    use super::{
+        dir_references_webview2, find_first_with_ext, is_incompatible_arch_filename, parse_appx_manifest_display_name,
+        select_electron_builder_archive,
+    };
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn find_first_msi_skips_arm_installers_on_x86_64() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("neodesk-pkgmgr-msi-arch-{nanos}"));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::write(dir.join("Install Blackmagic RAW 6.1 ARM.msi"), b"arm").expect("arm msi");
+        fs::write(dir.join("Install Blackmagic RAW 6.1 x86.msi"), b"x86").expect("x86 msi");
+        assert!(is_incompatible_arch_filename("Install Blackmagic RAW 6.1 ARM.msi"));
+        assert!(!is_incompatible_arch_filename("Install Blackmagic RAW 6.1 x86.msi"));
+        assert_eq!(find_first_with_ext(&dir, "msi"), Some(dir.join("Install Blackmagic RAW 6.1 x86.msi")));
+        fs::write(dir.join("Install Blackmagic RAW 6.1 x64.msi"), b"x64").expect("x64 msi");
+        assert_eq!(find_first_with_ext(&dir, "msi"), Some(dir.join("Install Blackmagic RAW 6.1 x64.msi")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_appx_manifest_display_name_ignoring_ms_resource_tokens() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("neodesk-pkgmgr-appx-{nanos}"));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        fs::write(dir.join("AppxManifest.xml"), "<Properties><DisplayName>Elgato Wave Link</DisplayName></Properties>")
+            .expect("manifest");
+        assert_eq!(parse_appx_manifest_display_name(&dir).as_deref(), Some("Elgato Wave Link"));
+        fs::write(
+            dir.join("AppxManifest.xml"),
+            "<Properties><DisplayName>ms-resource:AppName</DisplayName></Properties>",
+        )
+        .expect("manifest resource");
+        assert_eq!(parse_appx_manifest_display_name(&dir), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn detects_webview2_markers_in_install_directory() {

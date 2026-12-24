@@ -1,0 +1,8 @@
+[Unit]
+Description=Configure NeoDesk OS system GLib compatibility for Blackmagic DaVinci Resolve & Fusion Studio
+ConditionPathExists=|/opt/resolve/libs/libglib-2.0.so.0
+ConditionPathExistsGlob=|/opt/BlackmagicDesign/Fusion*/libglib-2.0.so.0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/neodesk/neodesk-davinci-compat

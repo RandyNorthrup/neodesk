@@ -228,6 +228,14 @@ pub const FLATHUB_APPS: &[FlathubApp] = &[
         icon: "applications-games-symbolic",
     },
     FlathubApp {
+        app_id: "com.core447.StreamController",
+        title: "StreamController (Elgato Stream Deck)",
+        summary: "Native Linux controller for Elgato Stream Deck hardware with plugins, OBS & macro support",
+        category: Category::Media,
+        featured: true,
+        icon: "input-gaming-symbolic",
+    },
+    FlathubApp {
         app_id: "com.getpostman.Postman",
         title: "Postman",
         summary: "API design, automated testing, and collection collaboration platform",

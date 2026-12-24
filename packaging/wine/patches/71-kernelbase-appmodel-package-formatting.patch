@@ -1,0 +1,384 @@
+Implement Windows 10/11 AppModel package name formatting, parsing, family lookup,
+and PackageInfo reference APIs in kernelbase.dll and forward them from kernel32.dll:
+
+  - PackageFamilyNameFromId
+  - PackageFullNameFromId
+  - PackageFamilyNameFromFullName
+  - PackageNameAndPublisherIdFromFamilyName
+  - FormatApplicationUserModelId
+  - ParseApplicationUserModelId
+  - FindPackagesByPackageFamily
+  - OpenPackageInfoByFullName / ClosePackageInfo / GetPackageInfo / GetPackageApplicationIds
+
+Fixes fatal EXCEPTION_WINE_STUB crashes in modern Windows 11 applications that
+query or format MSIX package identities (such as Elgato Stream Deck 8.0.0 calling
+KERNEL32.dll!PackageFamilyNameFromId at startup).
+
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -2197,3 +2197,265 @@
+ 
+     return ERROR_SUCCESS;
+ }
++
++static const WCHAR *neodesk_arch_to_string( UINT32 arch )
++{
++    unsigned int i;
++
++    for (i = 0; i < ARRAY_SIZE(arch_names); ++i)
++        if (arch_names[i].code == arch)
++            return arch_names[i].name;
++    return NULL;
++}
++
++static LONG neodesk_resolve_package_publisher_id( const PACKAGE_ID *id, WCHAR out[16] )
++{
++    if (id->publisherId && id->publisherId[0])
++    {
++        if (lstrlenW( id->publisherId ) != 13)
++            return ERROR_INVALID_PARAMETER;
++        lstrcpyW( out, id->publisherId );
++        return ERROR_SUCCESS;
++    }
++    if (id->publisher && id->publisher[0])
++    {
++        neodesk_compute_publisher_id( id->publisher, out );
++        return ERROR_SUCCESS;
++    }
++    return ERROR_INVALID_PARAMETER;
++}
++
++/***********************************************************************
++ *         PackageFamilyNameFromId   (kernelbase.@)
++ */
++LONG WINAPI PackageFamilyNameFromId( const PACKAGE_ID *package_id, UINT32 *length, WCHAR *family_name )
++{
++    WCHAR pub_id[16], buf[256];
++    LONG err;
++
++    TRACE( "(%p %p %p)\n", package_id, length, family_name );
++
++    if (!package_id || !package_id->name || !package_id->name[0] || !length)
++        return ERROR_INVALID_PARAMETER;
++    if (!family_name && *length)
++        return ERROR_INVALID_PARAMETER;
++    if ((err = neodesk_resolve_package_publisher_id( package_id, pub_id )) != ERROR_SUCCESS)
++        return err;
++    if (swprintf( buf, ARRAY_SIZE(buf), L"%s_%s", package_id->name, pub_id ) < 0)
++        return ERROR_INVALID_PARAMETER;
++    return neodesk_copy_wstr_result( buf, length, family_name );
++}
++
++/***********************************************************************
++ *         PackageFullNameFromId   (kernelbase.@)
++ */
++LONG WINAPI PackageFullNameFromId( const PACKAGE_ID *package_id, UINT32 *length, WCHAR *full_name )
++{
++    WCHAR pub_id[16], buf[320];
++    const WCHAR *arch_str, *res_id;
++    LONG err;
++
++    TRACE( "(%p %p %p)\n", package_id, length, full_name );
++
++    if (!package_id || !package_id->name || !package_id->name[0] || !length)
++        return ERROR_INVALID_PARAMETER;
++    if (!full_name && *length)
++        return ERROR_INVALID_PARAMETER;
++    if (!(arch_str = neodesk_arch_to_string( package_id->processorArchitecture )))
++        return ERROR_INVALID_PARAMETER;
++    if ((err = neodesk_resolve_package_publisher_id( package_id, pub_id )) != ERROR_SUCCESS)
++        return err;
++    res_id = package_id->resourceId ? package_id->resourceId : L"";
++    if (swprintf( buf, ARRAY_SIZE(buf), L"%s_%u.%u.%u.%u_%s_%s_%s",
++                  package_id->name,
++                  package_id->version.Major, package_id->version.Minor,
++                  package_id->version.Build, package_id->version.Revision,
++                  arch_str, res_id, pub_id ) < 0)
++        return ERROR_INVALID_PARAMETER;
++    return neodesk_copy_wstr_result( buf, length, full_name );
++}
++
++/***********************************************************************
++ *         PackageFamilyNameFromFullName   (kernelbase.@)
++ */
++LONG WINAPI PackageFamilyNameFromFullName( const WCHAR *full_name, UINT32 *length, WCHAR *family_name )
++{
++    const WCHAR *first_sep, *last_sep;
++    WCHAR buf[256];
++    SIZE_T name_len, pub_len;
++
++    TRACE( "(%s %p %p)\n", debugstr_w(full_name), length, family_name );
++
++    if (!full_name || !length) return ERROR_INVALID_PARAMETER;
++    if (!family_name && *length) return ERROR_INVALID_PARAMETER;
++    first_sep = wcschr( full_name, L'_' );
++    last_sep = wcsrchr( full_name, L'_' );
++    if (!first_sep || !last_sep || first_sep == last_sep)
++        return ERROR_INVALID_PARAMETER;
++    name_len = first_sep - full_name;
++    pub_len = lstrlenW( last_sep + 1 );
++    if (name_len == 0 || pub_len != 13 || name_len + 1 + pub_len + 1 > ARRAY_SIZE(buf))
++        return ERROR_INVALID_PARAMETER;
++    memcpy( buf, full_name, name_len * sizeof(WCHAR) );
++    buf[name_len] = L'_';
++    memcpy( buf + name_len + 1, last_sep + 1, (pub_len + 1) * sizeof(WCHAR) );
++    return neodesk_copy_wstr_result( buf, length, family_name );
++}
++
++/***********************************************************************
++ *         PackageNameAndPublisherIdFromFamilyName   (kernelbase.@)
++ */
++LONG WINAPI PackageNameAndPublisherIdFromFamilyName( const WCHAR *family_name, UINT32 *name_length,
++                                                     WCHAR *name, UINT32 *pub_length, WCHAR *pub_id )
++{
++    const WCHAR *sep;
++    UINT32 need_name, need_pub;
++
++    TRACE( "(%s %p %p %p %p)\n", debugstr_w(family_name), name_length, name, pub_length, pub_id );
++
++    if (!family_name || !name_length || !pub_length) return ERROR_INVALID_PARAMETER;
++    if ((!name && *name_length) || (!pub_id && *pub_length)) return ERROR_INVALID_PARAMETER;
++    if (!(sep = wcsrchr( family_name, L'_' )) || sep == family_name)
++        return ERROR_INVALID_PARAMETER;
++    need_name = (UINT32)(sep - family_name) + 1;
++    need_pub = (UINT32)lstrlenW( sep + 1 ) + 1;
++    if (need_pub != 14)
++        return ERROR_INVALID_PARAMETER;
++    if (*name_length < need_name || *pub_length < need_pub || !name || !pub_id)
++    {
++        *name_length = need_name;
++        *pub_length = need_pub;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    memcpy( name, family_name, (need_name - 1) * sizeof(WCHAR) );
++    name[need_name - 1] = 0;
++    memcpy( pub_id, sep + 1, need_pub * sizeof(WCHAR) );
++    *name_length = need_name;
++    *pub_length = need_pub;
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
++ *         FormatApplicationUserModelId   (kernelbase.@)
++ */
++LONG WINAPI FormatApplicationUserModelId( const WCHAR *family_name, const WCHAR *praid,
++                                          UINT32 *length, WCHAR *aumid )
++{
++    WCHAR buf[384];
++
++    TRACE( "(%s %s %p %p)\n", debugstr_w(family_name), debugstr_w(praid), length, aumid );
++
++    if (!family_name || !family_name[0] || !praid || !praid[0] || !length)
++        return ERROR_INVALID_PARAMETER;
++    if (!aumid && *length) return ERROR_INVALID_PARAMETER;
++    if (swprintf( buf, ARRAY_SIZE(buf), L"%s!%s", family_name, praid ) < 0)
++        return ERROR_INVALID_PARAMETER;
++    return neodesk_copy_wstr_result( buf, length, aumid );
++}
++
++/***********************************************************************
++ *         ParseApplicationUserModelId   (kernelbase.@)
++ */
++LONG WINAPI ParseApplicationUserModelId( const WCHAR *aumid, UINT32 *family_length, WCHAR *family_name,
++                                         UINT32 *praid_length, WCHAR *praid )
++{
++    const WCHAR *bang;
++    UINT32 need_fam, need_praid;
++
++    TRACE( "(%s %p %p %p %p)\n", debugstr_w(aumid), family_length, family_name, praid_length, praid );
++
++    if (!aumid || !family_length || !praid_length) return ERROR_INVALID_PARAMETER;
++    if ((!family_name && *family_length) || (!praid && *praid_length)) return ERROR_INVALID_PARAMETER;
++    if (!(bang = wcschr( aumid, L'!' )) || bang == aumid || !bang[1])
++        return ERROR_INVALID_PARAMETER;
++    need_fam = (UINT32)(bang - aumid) + 1;
++    need_praid = (UINT32)lstrlenW( bang + 1 ) + 1;
++    if (*family_length < need_fam || *praid_length < need_praid || !family_name || !praid)
++    {
++        *family_length = need_fam;
++        *praid_length = need_praid;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    memcpy( family_name, aumid, (need_fam - 1) * sizeof(WCHAR) );
++    family_name[need_fam - 1] = 0;
++    memcpy( praid, bang + 1, need_praid * sizeof(WCHAR) );
++    *family_length = need_fam;
++    *praid_length = need_praid;
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
++ *         FindPackagesByPackageFamily   (kernelbase.@)
++ */
++LONG WINAPI FindPackagesByPackageFamily( const WCHAR *family_name, UINT32 filters, UINT32 *count,
++                                         WCHAR **full_names, UINT32 *buffer_length, WCHAR *buffer,
++                                         UINT32 *properties )
++{
++    TRACE( "(%s %#x %p %p %p %p %p)\n", debugstr_w(family_name), filters, count,
++           full_names, buffer_length, buffer, properties );
++    return GetPackagesByPackageFamily( family_name, count, (WCHAR *)full_names, buffer_length, buffer );
++}
++
++/***********************************************************************
++ *         OpenPackageInfoByFullName   (kernelbase.@)
++ */
++LONG WINAPI OpenPackageInfoByFullName( const WCHAR *full_name, const UINT32 reserved, void **pkg_ref )
++{
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    TRACE( "(%s %#x %p)\n", debugstr_w(full_name), reserved, pkg_ref );
++    if (!full_name || reserved || !pkg_ref) return ERROR_INVALID_PARAMETER;
++    if (pkg && !wcsicmp( pkg->full_name, full_name ))
++    {
++        *pkg_ref = (void *)(ULONG_PTR)1;
++        return ERROR_SUCCESS;
++    }
++    *pkg_ref = NULL;
++    return ERROR_NOT_FOUND;
++}
++
++/***********************************************************************
++ *         ClosePackageInfo   (kernelbase.@)
++ */
++LONG WINAPI ClosePackageInfo( void *pkg_ref )
++{
++    TRACE( "(%p)\n", pkg_ref );
++    if (!pkg_ref) return ERROR_INVALID_PARAMETER;
++    return ERROR_SUCCESS;
++}
++
++/***********************************************************************
++ *         GetPackageInfo   (kernelbase.@)
++ */
++LONG WINAPI GetPackageInfo( void *pkg_ref, const UINT32 flags, UINT32 *buffer_length, BYTE *buffer, UINT32 *count )
++{
++    TRACE( "(%p %#x %p %p %p)\n", pkg_ref, flags, buffer_length, buffer, count );
++    if (!pkg_ref || !buffer_length) return ERROR_INVALID_PARAMETER;
++    return GetCurrentPackageInfo( flags, buffer_length, buffer, count );
++}
++
++/***********************************************************************
++ *         GetPackageApplicationIds   (kernelbase.@)
++ */
++LONG WINAPI GetPackageApplicationIds( void *pkg_ref, UINT32 *buffer_length, BYTE *buffer, UINT32 *count )
++{
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++    UINT32 aumid_bytes, total;
++
++    TRACE( "(%p %p %p %p)\n", pkg_ref, buffer_length, buffer, count );
++    if (!pkg_ref || !buffer_length) return ERROR_INVALID_PARAMETER;
++    if (!pkg) return ERROR_NOT_FOUND;
++    aumid_bytes = (lstrlenW( pkg->aumid ) + 1) * sizeof(WCHAR);
++    total = sizeof(WCHAR *) + aumid_bytes;
++    if (*buffer_length < total || !buffer)
++    {
++        *buffer_length = total;
++        if (count) *count = 1;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    *(WCHAR **)buffer = (WCHAR *)(buffer + sizeof(WCHAR *));
++    memcpy( buffer + sizeof(WCHAR *), pkg->aumid, aumid_bytes );
++    *buffer_length = total;
++    if (count) *count = 1;
++    return ERROR_SUCCESS;
++}
+--- a/dlls/kernelbase/kernelbase.spec
++++ b/dlls/kernelbase/kernelbase.spec
+@@ -138,7 +138,7 @@
+ @ stdcall ClearCommError(long ptr ptr)
+ # @ stub CloseGlobalizationUserSettingsKey
+ @ stdcall CloseHandle(long)
+-# @ stub ClosePackageInfo
++@ stdcall ClosePackageInfo(ptr)
+ # @ stub ClosePrivateNamespace
+ @ stdcall ClosePseudoConsole(ptr)
+ # @ stub CloseState
+@@ -380,7 +380,7 @@
+ @ stdcall FindNextFileW(long ptr)
+ @ stdcall FindNextStreamW(long ptr)
+ @ stdcall FindNextVolumeW(long ptr long)
+-# @ stub FindPackagesByPackageFamily
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
+ @ stdcall FindResourceExW(long wstr wstr long)
+ @ stdcall FindResourceW(long wstr wstr)
+ @ stdcall FindStringOrdinal(long wstr long wstr long long)
+@@ -396,7 +396,7 @@
+ @ stdcall FlushViewOfFile(ptr long)
+ @ stdcall FoldStringW(long wstr long ptr long)
+ # @ stub ForceSyncFgPolicyInternal
+-# @ stub FormatApplicationUserModelId
++@ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr)
+ @ stdcall FormatMessageA(long ptr long long ptr long ptr)
+ @ stdcall FormatMessageW(long ptr long long ptr long ptr)
+ @ stdcall FreeConsole()
+@@ -624,7 +624,7 @@
+ @ stdcall GetOverlappedResult(long ptr ptr long)
+ @ stdcall GetOverlappedResultEx(long ptr ptr long long)
+ # @ stub GetPackageApplicationContext
+-# @ stub GetPackageApplicationIds
++@ stdcall GetPackageApplicationIds(ptr ptr ptr ptr)
+ # @ stub GetPackageApplicationProperty
+ # @ stub GetPackageApplicationPropertyString
+ # @ stub GetPackageApplicationResourcesContext
+@@ -634,7 +634,7 @@
+ @ stdcall GetPackageFullName(long ptr ptr)
+ # @ stub GetPackageFullNameFromToken
+ # @ stub GetPackageId
+-# @ stub GetPackageInfo
++@ stdcall GetPackageInfo(ptr long ptr ptr ptr)
+ # @ stub GetPackageInstallTime
+ # @ stub GetPackageOSMaxVersionTested
+ # @ stub GetPackagePath
+@@ -1032,6 +1032,6 @@
+ # @ stub OpenGlobalizationUserSettingsKey
+ @ stdcall OpenMutexW(long long wstr)
+-# @ stub OpenPackageInfoByFullName
++@ stdcall OpenPackageInfoByFullName(wstr long ptr)
+ # @ stub OpenPackageInfoByFullNameForUser
+ # @ stub OpenPrivateNamespaceW
+ @ stdcall OpenProcess(long long long)
+@@ -1049,18 +1049,18 @@
+ @ stdcall OutputDebugStringA(str)
+ @ stdcall OutputDebugStringW(wstr)
+ # @ stub OverrideRoamingDataModificationTimesInRange
+-# @ stub PackageFamilyNameFromFullName
+-# @ stub PackageFamilyNameFromId
++@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr)
++@ stdcall PackageFamilyNameFromId(ptr ptr ptr)
+ # @ stub PackageFamilyNameFromProductId
+-# @ stub PackageFullNameFromId
++@ stdcall PackageFullNameFromId(ptr ptr ptr)
+ # @ stub PackageFullNameFromProductId
+ @ stdcall PackageIdFromFullName(wstr long ptr ptr)
+ # @ stub PackageIdFromProductId
+-# @ stub PackageNameAndPublisherIdFromFamilyName
++@ stdcall PackageNameAndPublisherIdFromFamilyName(wstr ptr ptr ptr ptr)
+ # @ stub PackageRelativeApplicationIdFromProductId
+ # @ stub PackageSidFromFamilyName
+ # @ stub PackageSidFromProductId
+-# @ stub ParseApplicationUserModelId
++@ stdcall ParseApplicationUserModelId(wstr ptr ptr ptr ptr)
+ @ stdcall ParseURLA(str ptr)
+ @ stdcall ParseURLW(wstr ptr)
+ @ stdcall PathAddBackslashA(str)
+--- a/dlls/kernel32/kernel32.spec
++++ b/dlls/kernel32/kernel32.spec
+@@ -1175,7 +1175,18 @@
+ @ stdcall -import PeekConsoleInputW(ptr ptr long ptr)
+ @ stdcall -import PeekNamedPipe(long ptr long ptr ptr ptr)
+ @ stdcall -import PostQueuedCompletionStatus(long long ptr ptr)
++@ stdcall ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
++@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr) kernelbase.FindPackagesByPackageFamily
++@ stdcall FormatApplicationUserModelId(wstr wstr ptr ptr) kernelbase.FormatApplicationUserModelId
++@ stdcall GetPackageApplicationIds(ptr ptr ptr ptr) kernelbase.GetPackageApplicationIds
++@ stdcall GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
++@ stdcall OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
++@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr) kernelbase.PackageFamilyNameFromFullName
++@ stdcall PackageFamilyNameFromId(ptr ptr ptr) kernelbase.PackageFamilyNameFromId
++@ stdcall PackageFullNameFromId(ptr ptr ptr) kernelbase.PackageFullNameFromId
+ @ stdcall -import PackageIdFromFullName(wstr long ptr ptr)
++@ stdcall PackageNameAndPublisherIdFromFamilyName(wstr ptr ptr ptr ptr) kernelbase.PackageNameAndPublisherIdFromFamilyName
++@ stdcall ParseApplicationUserModelId(wstr ptr ptr ptr ptr) kernelbase.ParseApplicationUserModelId
+ @ stdcall PowerClearRequest(long long)
+ @ stdcall PowerCreateRequest(ptr)
+ @ stdcall PowerSetRequest(long long)

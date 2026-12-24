@@ -413,3 +413,39 @@ Installed directly via NeoDesk OS's native **`winget`** and **`choco` (PowerShel
     </td>
   </tr>
 </table>
+
+---
+
+## Blackmagic Design &amp; Elgato Creator Suite (`wine-neodesk 11.10.270-1` + Native Linux)
+
+Verified bare-metal across Intel TigerLake Iris Xe and NVIDIA GTX 1650 with permanent OS-level fixes built into NeoDesk OS (`neodesk-davinci-compat` + systemd `.path` watcher, `70-neodesk-hardware.rules` Blackmagic/Elgato USB HID &amp; V4L2 permissions, and `wine-neodesk 11.10.270-1` `hnetcfg` / `dnsapi` mDNS / MSIX AppModel patches).
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/elgato-stream-deck-8.png" alt="Elgato Stream Deck 8.0.0 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Elgato Stream Deck 8.0.0 (Windows)</strong> — Full Qt6 deck editor, plugin store &amp; HID passthrough on <code>wine-neodesk 11.10.270-1</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/streamcontroller-linux.png" alt="StreamController Native Linux Elgato Stream Deck Manager on NeoDesk OS" width="100%"><br>
+      <sub><strong>StreamController (Native Linux)</strong> — 1-click Flathub native Elgato Stream Deck controller with built-in udev rules</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/elgato-camera-hub.png" alt="Elgato Camera Hub 2.3.0 Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Elgato Camera Hub 2.3.0 (Windows)</strong> — Full Qt6 camera &amp; virtual lens UI running cleanly on <code>wine-neodesk</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/blackmagic-atem-control.png" alt="Blackmagic ATEM Software Control Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Blackmagic ATEM Software Control</strong> — Live broadcast switcher control desk with full mDNS/Bonjour discovery (Patch 72)</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="https://raw.githubusercontent.com/RandyNorthrup/neodesk/main/docs/media/showcase/blackmagic-disk-speed-test.png" alt="Blackmagic Disk Speed Test Native on NeoDesk OS" width="100%"><br>
+      <sub><strong>Blackmagic Disk Speed Test</strong> — Real NVMe write/read throughput gauges &amp; broadcast codec matrix on Intel Iris Xe</sub>
+    </td>
+    <td width="50%" align="center"></td>
+  </tr>
+</table>

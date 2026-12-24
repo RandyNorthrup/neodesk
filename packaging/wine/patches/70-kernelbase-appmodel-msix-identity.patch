@@ -1,0 +1,520 @@
+Synthesize Windows AppModel / MSIX package identity in kernelbase.dll when a
+process is launched from an unpacked MSIX folder containing AppxManifest.xml.
+
+Computes the exact Microsoft PublisherId (Crockford-base32 of the first 64 bits
+of SHA-256(UTF-16LE(Publisher))) and implements GetCurrentPackageFullName,
+GetCurrentPackageFamilyName, GetCurrentPackagePath, GetCurrentPackageId,
+GetCurrentPackageInfo, GetCurrentApplicationUserModelId, GetPackageFullName,
+GetPackageFamilyName, GetPackagesByPackageFamily, and GetPackagePathByFullName.
+
+Without this, modern Windows 11 MSIX / WinUI 3 applications (e.g. Elgato Wave
+Link 3.5.0, Elgato Studio 2.1.0) immediately exit with 0x80073D54
+(APPMODEL_ERROR_NO_PACKAGE) before initializing their UI.
+
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -1546,11 +1546,338 @@
+     return TRUE;
+ }
+ 
++/*
++ * MSIX / AppModel package identity synthesis from AppxManifest.xml beside the
++ * process executable (or its parent directory). Zero overhead for classic Win32
++ * apps without AppxManifest.xml (still returns APPMODEL_ERROR_NO_PACKAGE).
++ */
++struct neodesk_appx_identity
++{
++    BOOL valid;
++    WCHAR path[MAX_PATH];
++    WCHAR name[128];
++    WCHAR publisher[512];
++    WCHAR version[64];
++    WCHAR arch[16];
++    WCHAR publisher_id[16];
++    WCHAR family_name[256];
++    WCHAR full_name[256];
++    WCHAR aumid[384];
++};
++
++static INIT_ONCE neodesk_appx_once = INIT_ONCE_STATIC_INIT;
++static struct neodesk_appx_identity neodesk_appx_id;
++
++static inline UINT32 neodesk_rotr32( UINT32 x, unsigned int n )
++{
++    return (x >> n) | (x << (32 - n));
++}
++
++static void neodesk_sha256( const BYTE *data, SIZE_T len, BYTE out[32] )
++{
++    static const UINT32 k[64] = {
++        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
++        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
++        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
++        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
++        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
++        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
++        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
++        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
++    };
++    UINT32 state[8] = {
++        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
++        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
++    };
++    BYTE block[64];
++    SIZE_T pos = 0;
++    UINT64 bit_len = (UINT64)len * 8;
++    BOOL pad_done = FALSE;
++
++    for (;;)
++    {
++        UINT32 w[64], a, b, c, d, e, f, g, h;
++        unsigned int i;
++
++        if (len - pos >= 64)
++        {
++            memcpy( block, data + pos, 64 );
++            pos += 64;
++        }
++        else if (!pad_done)
++        {
++            SIZE_T rem = len - pos;
++            if (rem) memcpy( block, data + pos, rem );
++            block[rem] = 0x80;
++            if (rem < 56)
++            {
++                memset( block + rem + 1, 0, 55 - rem );
++                for (i = 0; i < 8; i++) block[56 + i] = (BYTE)(bit_len >> (56 - i * 8));
++                pad_done = TRUE;
++                pos = len;
++            }
++            else
++            {
++                memset( block + rem + 1, 0, 63 - rem );
++                pos = len;
++                /* Need one more zero-padded final length block on next iteration */
++                len = (SIZE_T)-1; /* sentinel */
++            }
++        }
++        else
++        {
++            break;
++        }
++
++        if (len == (SIZE_T)-1 && !pad_done && pos != (SIZE_T)-1)
++        {
++            /* process current block first, then emit final length block next */
++            pos = (SIZE_T)-1;
++        }
++        else if (len == (SIZE_T)-1 && pos == (SIZE_T)-1)
++        {
++            memset( block, 0, 56 );
++            for (i = 0; i < 8; i++) block[56 + i] = (BYTE)(bit_len >> (56 - i * 8));
++            pad_done = TRUE;
++        }
++
++        for (i = 0; i < 16; i++)
++            w[i] = ((UINT32)block[i*4] << 24) | ((UINT32)block[i*4+1] << 16) |
++                   ((UINT32)block[i*4+2] << 8) | (UINT32)block[i*4+3];
++        for (i = 16; i < 64; i++)
++        {
++            UINT32 s0 = neodesk_rotr32( w[i-15], 7 ) ^ neodesk_rotr32( w[i-15], 18 ) ^ (w[i-15] >> 3);
++            UINT32 s1 = neodesk_rotr32( w[i-2], 17 ) ^ neodesk_rotr32( w[i-2], 19 ) ^ (w[i-2] >> 10);
++            w[i] = w[i-16] + s0 + w[i-7] + s1;
++        }
++
++        a = state[0]; b = state[1]; c = state[2]; d = state[3];
++        e = state[4]; f = state[5]; g = state[6]; h = state[7];
++        for (i = 0; i < 64; i++)
++        {
++            UINT32 S1 = neodesk_rotr32( e, 6 ) ^ neodesk_rotr32( e, 11 ) ^ neodesk_rotr32( e, 25 );
++            UINT32 ch = (e & f) ^ ((~e) & g);
++            UINT32 temp1 = h + S1 + ch + k[i] + w[i];
++            UINT32 S0 = neodesk_rotr32( a, 2 ) ^ neodesk_rotr32( a, 13 ) ^ neodesk_rotr32( a, 22 );
++            UINT32 maj = (a & b) ^ (a & c) ^ (b & c);
++            UINT32 temp2 = S0 + maj;
++
++            h = g; g = f; f = e; e = d + temp1;
++            d = c; c = b; b = a; a = temp1 + temp2;
++        }
++        state[0] += a; state[1] += b; state[2] += c; state[3] += d;
++        state[4] += e; state[5] += f; state[6] += g; state[7] += h;
++        if (pad_done) break;
++    }
++
++    for (unsigned int i = 0; i < 8; i++)
++    {
++        out[i*4]     = (BYTE)(state[i] >> 24);
++        out[i*4 + 1] = (BYTE)(state[i] >> 16);
++        out[i*4 + 2] = (BYTE)(state[i] >> 8);
++        out[i*4 + 3] = (BYTE)(state[i]);
++    }
++}
++
++static void neodesk_compute_publisher_id( const WCHAR *publisher, WCHAR out[16] )
++{
++    static const WCHAR alphabet[33] = L"0123456789abcdefghjkmnpqrstvwxyz";
++    BYTE hash[32];
++    UINT64 val = 0;
++    SIZE_T byte_len = lstrlenW( publisher ) * sizeof(WCHAR);
++
++    neodesk_sha256( (const BYTE *)publisher, byte_len, hash );
++    for (unsigned int i = 0; i < 8; i++)
++        val = (val << 8) | hash[i];
++    /* 64 bits padded with 1 trailing 0 bit -> 13 base32 characters (Crockford-like Microsoft alphabet) */
++    for (unsigned int i = 0; i < 13; i++)
++    {
++        unsigned int shift = (12 - i) * 5;
++        unsigned int idx = (shift == 0) ? (unsigned int)((val << 1) & 0x1f) : (unsigned int)((val >> (shift - 1)) & 0x1f);
++        out[i] = alphabet[idx];
++    }
++    out[13] = 0;
++}
++
++static BOOL neodesk_xml_extract_attr( const char *tag_start, const char *tag_end, const char *attr_name,
++                                      WCHAR *out, SIZE_T out_cap )
++{
++    SIZE_T alen = strlen( attr_name );
++    const char *p = tag_start;
++
++    while (p < tag_end)
++    {
++        if ((SIZE_T)(tag_end - p) > alen + 2 &&
++            !strncmp( p, attr_name, alen ) &&
++            p[alen] == '=' && (p[alen + 1] == '"' || p[alen + 1] == '\''))
++        {
++            char quote = p[alen + 1];
++            const char *val = p + alen + 2;
++            const char *end = memchr( val, quote, tag_end - val );
++            char raw[1024];
++            SIZE_T r = 0;
++
++            if (!end) return FALSE;
++            while (val < end && r + 1 < sizeof(raw))
++            {
++                if (*val == '&')
++                {
++                    if (!strncmp( val, "&quot;", 6 )) { raw[r++] = '"'; val += 6; continue; }
++                    if (!strncmp( val, "&amp;", 5 ))  { raw[r++] = '&'; val += 5; continue; }
++                    if (!strncmp( val, "&lt;", 4 ))   { raw[r++] = '<'; val += 4; continue; }
++                    if (!strncmp( val, "&gt;", 4 ))   { raw[r++] = '>'; val += 4; continue; }
++                    if (!strncmp( val, "&apos;", 6 )) { raw[r++] = '\''; val += 6; continue; }
++                }
++                raw[r++] = *val++;
++            }
++            raw[r] = 0;
++            MultiByteToWideChar( CP_UTF8, 0, raw, -1, out, (int)out_cap );
++            return TRUE;
++        }
++        p++;
++    }
++    return FALSE;
++}
++
++static BOOL neodesk_load_appx_manifest( const WCHAR *dir, struct neodesk_appx_identity *id )
++{
++    WCHAR manifest_path[MAX_PATH];
++    HANDLE hfile;
++    DWORD fsize, read_bytes = 0;
++    char *buf;
++    const char *tag, *tag_end;
++    WCHAR app_id[128] = L"App";
++
++    if (lstrlenW( dir ) + 20 >= MAX_PATH) return FALSE;
++    lstrcpyW( manifest_path, dir );
++    lstrcatW( manifest_path, L"\\AppxManifest.xml" );
++
++    hfile = CreateFileW( manifest_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
++                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
++    if (hfile == INVALID_HANDLE_VALUE) return FALSE;
++
++    fsize = GetFileSize( hfile, NULL );
++    if (fsize == INVALID_FILE_SIZE || fsize == 0 || fsize > 2 * 1024 * 1024)
++    {
++        CloseHandle( hfile );
++        return FALSE;
++    }
++
++    buf = HeapAlloc( GetProcessHeap(), 0, fsize + 1 );
++    if (!buf)
++    {
++        CloseHandle( hfile );
++        return FALSE;
++    }
++
++    if (!ReadFile( hfile, buf, fsize, &read_bytes, NULL ))
++    {
++        HeapFree( GetProcessHeap(), 0, buf );
++        CloseHandle( hfile );
++        return FALSE;
++    }
++    CloseHandle( hfile );
++    buf[read_bytes] = 0;
++
++    tag = strstr( buf, "<Identity" );
++    if (!tag || !(tag_end = strchr( tag, '>' )))
++    {
++        HeapFree( GetProcessHeap(), 0, buf );
++        return FALSE;
++    }
++
++    if (!neodesk_xml_extract_attr( tag, tag_end, "Name", id->name, ARRAY_SIZE(id->name) ) ||
++        !neodesk_xml_extract_attr( tag, tag_end, "Publisher", id->publisher, ARRAY_SIZE(id->publisher) ) ||
++        !neodesk_xml_extract_attr( tag, tag_end, "Version", id->version, ARRAY_SIZE(id->version) ))
++    {
++        HeapFree( GetProcessHeap(), 0, buf );
++        return FALSE;
++    }
++    if (!neodesk_xml_extract_attr( tag, tag_end, "ProcessorArchitecture", id->arch, ARRAY_SIZE(id->arch) ))
++        lstrcpyW( id->arch, L"neutral" );
++
++    tag = strstr( buf, "<Application" );
++    if (tag && (tag_end = strchr( tag, '>' )))
++        neodesk_xml_extract_attr( tag, tag_end, "Id", app_id, ARRAY_SIZE(app_id) );
++
++    HeapFree( GetProcessHeap(), 0, buf );
++
++    lstrcpyW( id->path, dir );
++    neodesk_compute_publisher_id( id->publisher, id->publisher_id );
++    swprintf( id->family_name, ARRAY_SIZE(id->family_name), L"%s_%s", id->name, id->publisher_id );
++    swprintf( id->full_name, ARRAY_SIZE(id->full_name), L"%s_%s_%s__%s",
++              id->name, id->version, id->arch, id->publisher_id );
++    swprintf( id->aumid, ARRAY_SIZE(id->aumid), L"%s!%s", id->family_name, app_id );
++    id->valid = TRUE;
++    TRACE( "Synthesized AppModel MSIX identity: full=%s path=%s\n",
++           debugstr_w(id->full_name), debugstr_w(id->path) );
++    return TRUE;
++}
++
++static BOOL WINAPI neodesk_init_appx_once( INIT_ONCE *once, void *param, void **ctx )
++{
++    WCHAR exe_path[MAX_PATH], *sep;
++
++    if (!GetModuleFileNameW( NULL, exe_path, ARRAY_SIZE(exe_path) ))
++        return TRUE;
++    if (!(sep = wcsrchr( exe_path, L'\\' )))
++        return TRUE;
++    *sep = 0;
++
++    if (neodesk_load_appx_manifest( exe_path, &neodesk_appx_id ))
++        return TRUE;
++
++    /* Also check parent directory (e.g. bin\App.exe inside MSIX package root) */
++    if ((sep = wcsrchr( exe_path, L'\\' )))
++    {
++        *sep = 0;
++        neodesk_load_appx_manifest( exe_path, &neodesk_appx_id );
++    }
++    return TRUE;
++}
++
++static const struct neodesk_appx_identity *neodesk_get_appx_identity(void)
++{
++    InitOnceExecuteOnce( &neodesk_appx_once, neodesk_init_appx_once, NULL, NULL );
++    return neodesk_appx_id.valid ? &neodesk_appx_id : NULL;
++}
++
++static LONG neodesk_copy_wstr_result( const WCHAR *src, UINT32 *length, WCHAR *dst )
++{
++    UINT32 needed;
++
++    if (!length) return ERROR_INVALID_PARAMETER;
++    needed = (UINT32)lstrlenW( src ) + 1;
++    if (*length < needed || !dst)
++    {
++        *length = needed;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    memcpy( dst, src, needed * sizeof(WCHAR) );
++    *length = needed;
++    return ERROR_SUCCESS;
++}
++
++struct neodesk_package_info
++{
++    UINT32 reserved;
++    UINT32 flags;
++    WCHAR *path;
++    WCHAR *packageFullName;
++    WCHAR *packageFamilyName;
++    PACKAGE_ID packageId;
++};
++
+ /***********************************************************************
+  *         GetCurrentApplicationUserModelId   (kernelbase.@)
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentApplicationUserModelId( UINT32 *length, WCHAR *id )
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    if (pkg)
++        return neodesk_copy_wstr_result( pkg->aumid, length, id );
++
+     FIXME( "(%p %p): stub\n", length, id );
+     return APPMODEL_ERROR_NO_APPLICATION;
+ }
+@@ -1560,6 +1887,11 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFamilyName( UINT32 *length, WCHAR *name )
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    if (pkg)
++        return neodesk_copy_wstr_result( pkg->family_name, length, name );
++
+     FIXME( "(%p %p): stub\n", length, name );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1570,6 +1902,11 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFullName( UINT32 *length, WCHAR *name )
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    if (pkg)
++        return neodesk_copy_wstr_result( pkg->full_name, length, name );
++
+     FIXME( "(%p %p): stub\n", length, name );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1580,6 +1917,11 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageId( UINT32 *len, BYTE *buffer )
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    if (pkg)
++        return PackageIdFromFullName( pkg->full_name, 0, len, buffer );
++
+     FIXME( "(%p %p): stub\n", len, buffer );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1589,6 +1931,51 @@
+  */
+ LONG WINAPI GetCurrentPackageInfo( const UINT32 flags, UINT32 *buffer_size, BYTE *buffer, UINT32 *count )
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    if (pkg)
++    {
++        UINT32 id_len = 0, path_bytes, full_bytes, fam_bytes, pub_bytes, total;
++        struct neodesk_package_info *info;
++        BYTE *cursor;
++
++        if (!buffer_size) return ERROR_INVALID_PARAMETER;
++        PackageIdFromFullName( pkg->full_name, 0, &id_len, NULL );
++        path_bytes = (lstrlenW( pkg->path ) + 1) * sizeof(WCHAR);
++        full_bytes = (lstrlenW( pkg->full_name ) + 1) * sizeof(WCHAR);
++        fam_bytes  = (lstrlenW( pkg->family_name ) + 1) * sizeof(WCHAR);
++        pub_bytes  = (lstrlenW( pkg->publisher ) + 1) * sizeof(WCHAR);
++        total = sizeof(*info) + id_len + path_bytes + full_bytes + fam_bytes + pub_bytes;
++        if (*buffer_size < total || !buffer)
++        {
++            *buffer_size = total;
++            if (count) *count = 1;
++            return ERROR_INSUFFICIENT_BUFFER;
++        }
++        memset( buffer, 0, total );
++        info = (struct neodesk_package_info *)buffer;
++        cursor = buffer + sizeof(*info);
++        if (PackageIdFromFullName( pkg->full_name, 0, &id_len, cursor ) == ERROR_SUCCESS)
++        {
++            info->packageId = *(PACKAGE_ID *)cursor;
++            cursor += id_len;
++        }
++        info->path = (WCHAR *)cursor;
++        memcpy( cursor, pkg->path, path_bytes );
++        cursor += path_bytes;
++        info->packageFullName = (WCHAR *)cursor;
++        memcpy( cursor, pkg->full_name, full_bytes );
++        cursor += full_bytes;
++        info->packageFamilyName = (WCHAR *)cursor;
++        memcpy( cursor, pkg->family_name, fam_bytes );
++        cursor += fam_bytes;
++        info->packageId.publisher = (WCHAR *)cursor;
++        memcpy( cursor, pkg->publisher, pub_bytes );
++        *buffer_size = total;
++        if (count) *count = 1;
++        return ERROR_SUCCESS;
++    }
++
+     FIXME( "(%#x %p %p %p): stub\n", flags, buffer_size, buffer, count );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1598,6 +1985,11 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackagePath( UINT32 *length, WCHAR *path )
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
++    if (pkg)
++        return neodesk_copy_wstr_result( pkg->path, length, path );
++
+     FIXME( "(%p %p): stub\n", length, path );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1608,6 +2000,9 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFullName( HANDLE process, UINT32 *length, WCHAR *name )
+ {
++    if (process == GetCurrentProcess() || GetProcessId( process ) == GetCurrentProcessId())
++        return GetCurrentPackageFullName( length, name );
++
+     FIXME( "(%p %p %p): stub\n", process, length, name );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1618,6 +2013,9 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFamilyName( HANDLE process, UINT32 *length, WCHAR *name )
+ {
++    if (process == GetCurrentProcess() || GetProcessId( process ) == GetCurrentProcessId())
++        return GetCurrentPackageFamilyName( length, name );
++
+     FIXME( "(%p %p %p): stub\n", process, length, name );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+@@ -1628,11 +2026,29 @@
+ LONG WINAPI DECLSPEC_HOTPATCH GetPackagesByPackageFamily(const WCHAR *family_name, UINT32 *count,
+                                                          WCHAR *full_names, UINT32 *buffer_len, WCHAR *buffer)
+ {
+-    FIXME( "(%s %p %p %p %p): stub\n", debugstr_w(family_name), count, full_names, buffer_len, buffer );
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
+ 
+     if (!count || !buffer_len)
+         return ERROR_INVALID_PARAMETER;
+ 
++    if (pkg && family_name && !wcsicmp( family_name, pkg->family_name ))
++    {
++        UINT32 needed = (UINT32)lstrlenW( pkg->full_name ) + 1;
++        if (*count < 1 || *buffer_len < needed || !full_names || !buffer)
++        {
++            *count = 1;
++            *buffer_len = needed;
++            return ERROR_INSUFFICIENT_BUFFER;
++        }
++        memcpy( buffer, pkg->full_name, needed * sizeof(WCHAR) );
++        ((WCHAR **)full_names)[0] = buffer;
++        *count = 1;
++        *buffer_len = needed;
++        return ERROR_SUCCESS;
++    }
++
++    FIXME( "(%s %p %p %p %p): stub\n", debugstr_w(family_name), count, full_names, buffer_len, buffer );
++
+     *count = 0;
+     *buffer_len = 0;
+     return ERROR_SUCCESS;
+@@ -1643,9 +2059,14 @@
+  */
+ LONG WINAPI GetPackagePathByFullName(const WCHAR *name, UINT32 *len, WCHAR *path)
+ {
++    const struct neodesk_appx_identity *pkg = neodesk_get_appx_identity();
++
+     if (!len || !name)
+         return ERROR_INVALID_PARAMETER;
+ 
++    if (pkg && !wcsicmp( name, pkg->full_name ))
++        return neodesk_copy_wstr_result( pkg->path, len, path );
++
+     FIXME( "(%s %p %p): stub\n", debugstr_w(name), len, path );
+ 
+     return APPMODEL_ERROR_NO_PACKAGE;

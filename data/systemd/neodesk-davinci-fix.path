@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for Blackmagic DaVinci Resolve & Fusion Studio installs requiring system GLib compatibility
+
+[Path]
+PathExists=/opt/resolve/libs/libglib-2.0.so.0
+PathExistsGlob=/opt/BlackmagicDesign/Fusion*/libglib-2.0.so.0
+Unit=neodesk-davinci-fix.service
+
+[Install]
+WantedBy=multi-user.target
