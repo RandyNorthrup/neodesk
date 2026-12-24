@@ -115,7 +115,7 @@ pub const PAGES: [PageInfo; 24] = [
         "Keyboard & touchpad",
         "input-keyboard-symbolic",
         "Hardware & Power",
-        "mouse pointer speed natural scroll tap typing layout shortcuts",
+        "mouse smooth scroll wheel pointer speed natural scroll trackpad touchpad touchscreen smart pencil stylus pen drawing tablet keyboard layout shortcuts device manager",
     ),
     info(
         "power",

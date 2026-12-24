@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use neodesk_core::devices::DeviceInventory;
+use neodesk_core::ipc::{self, Request};
 use neodesk_services::backlight::{Backlight, KEYBOARD_LIGHT, LEDS, SCREENS, SystemBus};
 use neodesk_services::dbus;
 use neodesk_services::keep_awake::{self, KeepAwake};
@@ -50,6 +52,7 @@ fn keep_awake(desktop: &Rc<Desktop>) -> Rc<KeepAwake> {
 
 /// This group's pages, built on Settings' thread.
 #[must_use]
+#[allow(clippy::too_many_lines)] // wires all System & Hardware Settings pages and backends
 pub fn specs(shared: &Shared) -> Vec<PageSpec> {
     let desktop = &shared.desktop;
     let config_home: &Path = &desktop.dirs.config_home;
@@ -102,14 +105,45 @@ pub fn specs(shared: &Shared) -> Vec<PageSpec> {
         dtb::TIMESYNCD_CONFIGS.iter().map(PathBuf::from).collect(),
         Rc::new(dtb::locale_facts),
     );
+    let comp_for_inputs = Rc::clone(&shared.compositor);
+    let dirs_for_dm = desktop.dirs.clone();
+    let keyboard_devices = pages::keyboard::DeviceSources {
+        connected_inputs: Rc::new(|| DeviceInventory::scan_system().connected_inputs().into_iter().cloned().collect()),
+        monitors: Rc::new(move || {
+            let mut opts = vec![(String::new(), "Automatic (Primary display)".to_owned())];
+            if let Ok(monitors) = comp_for_inputs.monitors() {
+                for m in monitors {
+                    let label = if m.description.is_empty() {
+                        m.name.clone()
+                    } else {
+                        format!("{} ({})", m.name, m.description)
+                    };
+                    opts.push((m.name, label));
+                }
+            }
+            opts
+        }),
+        open_device_manager: Rc::new(move || {
+            let req = Request::new("devices").with("action", "open");
+            if let Ok(socket) = dirs_for_dm.socket(ipc::WARM_SOCKET)
+                && ipc::call(&socket, &req, ipc::DEFAULT_TIMEOUT).is_ok()
+            {
+                return Ok(Some("Opened Device Manager".to_owned()));
+            }
+            neodesk_core::launching::spawn_here(&["neodesk".to_owned(), "devices".to_owned(), "open".to_owned()])
+                .map_err(|err| super::controls::SettingError::new(err.to_string()))?;
+            Ok(Some("Opened Device Manager".to_owned()))
+        }),
+    };
     vec![
         display_page.spec(),
         pages::power::PowerPage::new(power, idle).spec(),
         lock.spec(),
         pages::notifications::NotificationsPage::new(desktop, notifications).spec(),
-        pages::keyboard::KeyboardPage::new(
+        pages::keyboard::KeyboardPage::with_devices(
             keyboard,
             Rc::new(Backlight::new("leds", Path::new(LEDS), KEYBOARD_LIGHT, SystemBus, 0)),
+            keyboard_devices,
         )
         .spec(),
         pages::datetime::DateTimePage::with_calendar(

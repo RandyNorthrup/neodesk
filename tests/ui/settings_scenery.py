@@ -314,6 +314,7 @@ class Scenery:
 
     bus: str  # the private system bus's address
     tools: Path  # where the stand-in tools record their calls
+    sysfs: Path  # deterministic synthetic sysfs input tree so UI goldens never depend on host hardware
     monitors: Path = MONITORS  # what Hyprland says its monitors are (hyprctl and the socket)
     hyprland: FakeHyprland | None = None
 
@@ -326,6 +327,7 @@ class Scenery:
         return {
             "DBUS_SYSTEM_BUS_ADDRESS": self.bus,
             "NEODESK_TEST_TOOLS": str(self.tools),
+            "NEODESK_DEVICES_SYSFS_ROOT": str(self.sysfs),
             "HYPRLAND_INSTANCE_SIGNATURE": SIGNATURE,
             "GSETTINGS_BACKEND": "memory",
             "LANG": LOCALE,  # not the machine's (a CI runner has none)
@@ -340,6 +342,52 @@ def _hyprland_answer(request: str, monitors: Path) -> bytes:
     if request == "j/monitors all" or request.startswith("j/monitors"):
         return monitors.read_bytes()
     return b"[]" if request.startswith("j/") else b"ok"
+
+
+def _synthetic_input_sysfs(root: Path) -> Path:
+    """Create a deterministic sysfs `/class/input` tree (Mouse + Trackpad + Keyboard) for hermetic UI tests."""
+    sysfs = root / "sysfs"
+    devices = (
+        (
+            "event0",
+            "USB Optical Mouse",
+            "0003",
+            "046d",
+            "c077",
+            {"ev": "17", "rel": "903", "key": "70000 0 0 0 0", "abs": "0"},
+            "0",
+        ),
+        (
+            "event1",
+            "Built-in Trackpad",
+            "0018",
+            "0000",
+            "0000",
+            {"ev": "b", "abs": "260800000000003", "key": "e520 10000 0 0 0 0", "rel": "0"},
+            "5",
+        ),
+        (
+            "event2",
+            "Standard Keyboard",
+            "0011",
+            "0000",
+            "0000",
+            {"ev": "120013", "key": "10000000", "abs": "0", "rel": "0"},
+            "0",
+        ),
+    )
+    for ev_name, name, bustype, vid, pid, caps, props in devices:
+        dev = sysfs / "class" / "input" / ev_name / "device"
+        (dev / "capabilities").mkdir(parents=True, exist_ok=True)
+        (dev / "id").mkdir(parents=True, exist_ok=True)
+        (dev / "name").write_text(f"{name}\n", encoding="utf-8")
+        (dev / "properties").write_text(f"{props}\n", encoding="utf-8")
+        (dev / "id" / "bustype").write_text(f"{bustype}\n", encoding="utf-8")
+        (dev / "id" / "vendor").write_text(f"{vid}\n", encoding="utf-8")
+        (dev / "id" / "product").write_text(f"{pid}\n", encoding="utf-8")
+        for cap_name, mask in caps.items():
+            (dev / "capabilities" / cap_name).write_text(f"{mask}\n", encoding="utf-8")
+    return sysfs
 
 
 @contextlib.contextmanager
@@ -371,7 +419,8 @@ def scenery(tmp_path: Path, monitors: Path = MONITORS) -> Iterator[Scenery]:
         timedate.AddMethod(TIMEDATE, "ListTimezones", "", "as", f"ret = {TIMEZONES!r}")
         tools = tmp_path / "tool-calls"
         tools.mkdir()
-        found = Scenery(address, tools, monitors)
+        sysfs = _synthetic_input_sysfs(tmp_path)
+        found = Scenery(address, tools, sysfs, monitors)
         yield found
     finally:
         if found is not None and found.hyprland is not None:

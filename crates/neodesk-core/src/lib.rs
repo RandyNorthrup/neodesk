@@ -11,6 +11,7 @@ pub mod compositor;
 pub mod config;
 pub mod config_watch;
 pub mod desktop_entries;
+pub mod devices;
 pub mod drive_share;
 pub mod drives;
 pub mod helper;

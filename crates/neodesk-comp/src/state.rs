@@ -843,6 +843,8 @@ pub struct NeoDeskComp {
     pub input_prefs: crate::input_prefs::InputPreferences,
     /// Monotonic counter incremented whenever live `ReloadConfig` updates [`Self::input_prefs`].
     pub input_generation: u64,
+    /// Active 120 Hz mouse-wheel smooth-scroll interpolator (`H235`).
+    pub smooth_scroller: crate::smooth_scroll::SmoothScroller,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -1038,6 +1040,7 @@ impl NeoDeskComp {
             cursor_generation: 0,
             input_prefs,
             input_generation: 0,
+            smooth_scroller: crate::smooth_scroll::SmoothScroller::new(),
             output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
             viewporter_state: ViewporterState::new::<Self>(&display_handle),
             single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
@@ -1976,6 +1979,11 @@ impl NeoDeskComp {
     /// else the focused monitor.
     #[must_use]
     pub fn touch_output(&self, device_id: &str) -> Option<Output> {
+        if !self.input_prefs.touch_output.is_empty()
+            && let Some(explicit) = self.outputs.iter().find(|o| o.name() == self.input_prefs.touch_output).cloned()
+        {
+            return Some(explicit);
+        }
         let monitors: Vec<crate::touch::MonitorSize> = self
             .outputs
             .iter()
@@ -2805,10 +2813,14 @@ impl NeoDeskComp {
                 || next_input.kb_layout != self.input_prefs.kb_layout
                 || next_input.kb_options != self.input_prefs.kb_options;
             self.input_prefs = next_input;
+            if !self.input_prefs.smooth_scroll {
+                self.smooth_scroller.cancel();
+            }
             self.input_generation = self.input_generation.wrapping_add(1);
             if kb_changed {
                 self.apply_keyboard_prefs();
             }
+            self.sync_touch_osk();
         }
         match paths::resolve().ok().map(|dirs| config::load(&dirs.config_file())) {
             Some(Ok(cfg)) => {
@@ -2870,10 +2882,12 @@ impl NeoDeskComp {
         self.seat.text_input().with_active_text_input(|_, _| {
             active_text_input = true;
         });
-        if self.last_input_was_touch && active_text_input && !self.osk_auto_shown {
+        if self.input_prefs.touch_auto_osk && self.last_input_was_touch && active_text_input && !self.osk_auto_shown {
             self.osk_auto_shown = true;
             self.spawn_action("neodesk keyboard open");
-        } else if self.osk_auto_shown && (!active_text_input || !self.last_input_was_touch) {
+        } else if self.osk_auto_shown
+            && (!self.input_prefs.touch_auto_osk || !active_text_input || !self.last_input_was_touch)
+        {
             self.osk_auto_shown = false;
             self.spawn_action("neodesk keyboard close");
         }

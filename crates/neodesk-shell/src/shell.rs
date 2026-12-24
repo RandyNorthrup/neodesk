@@ -30,6 +30,7 @@ use crate::clipboard::ClipboardOverlay;
 use crate::cluster::ClusterSurface;
 use crate::colour_picker::ColourPicker;
 use crate::config_watch::Follow;
+use crate::device_manager::DeviceManager;
 use crate::dock::pins::Roles;
 use crate::dock::window::{self as dock_window, Dock};
 use crate::drive_share::DriveShareSurface;
@@ -225,6 +226,8 @@ struct Surfaces {
     settings_thread: Option<crate::settings::Thread>,
     /// Built-in Task Manager overlay (created on first request, ticks only while open).
     task_manager: OnceCell<TaskManager>,
+    /// Native frosted-glass Windows-style Device Manager (`neodesk devices`, `H237`).
+    device_manager: OnceCell<DeviceManager>,
     /// Native full-screen Workspace Overview (created lazily on first request).
     overview: OnceCell<WorkspaceOverview>,
     /// Native Emoji & Symbol Picker overlay (created lazily on first request).
@@ -422,6 +425,7 @@ impl Shell {
             settings: OnceCell::new(),
             settings_thread,
             task_manager: OnceCell::new(),
+            device_manager: OnceCell::new(),
             overview: OnceCell::new(),
             emoji: OnceCell::new(),
             help_overlay: OnceCell::new(),
@@ -771,6 +775,19 @@ impl Surfaces {
         self.task_manager.get_or_init(|| TaskManager::new(&self.dirs))
     }
 
+    fn device_manager(self: &Rc<Self>) -> &DeviceManager {
+        self.device_manager.get_or_init(|| {
+            let weak = Rc::downgrade(self);
+            DeviceManager::new(Rc::new(move || {
+                if let Some(surfaces) = weak.upgrade()
+                    && let Some(settings) = surfaces.settings()
+                {
+                    let _ = settings.toggle(Some("keyboard"), Box::new(|| {}));
+                }
+            }))
+        })
+    }
+
     fn overview(&self) -> &WorkspaceOverview {
         self.overview.get_or_init(|| WorkspaceOverview::new(Box::new(switcher_window::compositor()), self.apps.clone()))
     }
@@ -867,6 +884,7 @@ impl Surfaces {
             }),
         );
         handlers.insert(self.task_manager_handler().0, self.task_manager_handler().1);
+        handlers.insert(self.devices_handler().0, self.devices_handler().1);
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
         handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
         handlers.insert(self.help_overlay_handler().0, self.help_overlay_handler().1);
@@ -965,6 +983,16 @@ impl Surfaces {
             |s| s.cluster().window().clone(),
         );
         ("cluster".to_owned(), handler)
+    }
+
+    fn devices_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler = self.timed(
+            "devices",
+            move |args| surfaces.device_manager().handle_request(&text_arg(args, "action")),
+            |s| s.device_manager.get().map_or_else(gtk::Window::new, |d| d.window().clone()),
+        );
+        ("devices".to_owned(), handler)
     }
 
     fn task_manager_handler(self: &Rc<Self>) -> (String, Handler) {
@@ -1108,6 +1136,9 @@ impl Surfaces {
                 }
                 "task-manager" => {
                     let _ = surfaces.task_manager().toggle(None);
+                }
+                "devices" => {
+                    let _ = surfaces.device_manager().toggle();
                 }
                 "settings" => {
                     if let Some(settings) = surfaces.settings() {

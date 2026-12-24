@@ -251,6 +251,8 @@ pub struct Hooks {
 
 /// Seconds after closing Settings before built page subtrees are evicted to reclaim resident RSS.
 const IDLE_RECLAIM_S: u64 = 60;
+/// Hardware-adaptive pages (`H238`) whose visible sections dynamically track connected devices/monitors.
+const HARDWARE_ADAPTIVE_PAGES: &[&str] = &["keyboard", "power", "lock", "display"];
 
 struct Inner {
     surface: Overlay,
@@ -491,7 +493,7 @@ impl Settings {
             .vexpand(true)
             .hhomogeneous(false)
             .vhomogeneous(false)
-            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_type(gtk::StackTransitionType::None)
             .build();
         content_pane.append(&stack);
         sheet.append(&content_pane);
@@ -645,7 +647,7 @@ impl Settings {
         glib::idle_add_local_full(glib::Priority::LOW, move || {
             let Some(inner) = weak.upgrade() else { return glib::ControlFlow::Break };
             let settings = Self { inner };
-            if !settings.is_open() {
+            if !settings.is_open() || settings.inner.pending.borrow().is_some() {
                 settings.inner.preparing.set(false);
                 return glib::ControlFlow::Break;
             }
@@ -657,8 +659,26 @@ impl Settings {
         });
     }
 
+    fn is_hardware_adaptive(page_id: &str) -> bool {
+        HARDWARE_ADAPTIVE_PAGES.contains(&page_id)
+    }
+
+    /// Drop a cached hardware-adaptive page so hot-plugged/unplugged devices update visible sections immediately.
+    fn invalidate_page(&self, page_id: &str) {
+        if let Some(old) = self.inner.pages.borrow_mut().remove(page_id) {
+            old.set_shown(false);
+            self.inner.stack.remove(old.root());
+        }
+    }
+
     /// Show `page_id` (values re-read) and select it in the sidebar.
     fn show_page(&self, page_id: &str) {
+        if Self::is_hardware_adaptive(page_id)
+            && !self.is_open()
+            && self.inner.stack.visible_child_name().as_deref() != Some(page_id)
+        {
+            self.invalidate_page(page_id);
+        }
         self.show_page_then(page_id, false, None);
     }
 
@@ -695,15 +715,8 @@ impl Settings {
             page.set_shown(false);
             hidden_focus = GtkWindowExt::focus(self.window()).is_some_and(|f| f.is_ancestor(page.root()));
         }
-        if self.inner.shown_once.replace(true) {
-            self.inner.stack.set_visible_child_name(page_id);
-        } else {
-            // The first page shown appears at once, as the Python window's first page did (its stack had no other
-            // page to fade from; here the prepared page is already in it).
-            self.inner.stack.set_transition_type(gtk::StackTransitionType::None);
-            self.inner.stack.set_visible_child_name(page_id);
-            self.inner.stack.set_transition_type(gtk::StackTransitionType::Crossfade);
-        }
+        self.inner.shown_once.set(true);
+        self.inner.stack.set_visible_child_name(page_id);
         if let Some((_, info)) = Self::info(page_id) {
             self.inner.header_icon.set_icon_name(Some(info.icon));
             self.inner.header_title.set_label(info.title);
@@ -763,6 +776,9 @@ impl Settings {
     fn open(&self, page_id: Option<&str>, on_shown: OnShown) {
         self.cancel_reclaim();
         let page = page_id.map_or_else(|| self.asked().1, str::to_owned);
+        if Self::is_hardware_adaptive(&page) && !self.is_open() {
+            self.invalidate_page(&page);
+        }
         self.show_page_then(&page, true, Some(on_shown));
     }
 

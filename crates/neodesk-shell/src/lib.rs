@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod cluster;
 pub mod colour_picker;
 pub mod config_watch;
+pub mod device_manager;
 pub mod dock;
 pub mod drive_share;
 pub mod drives;

@@ -19,6 +19,7 @@ commands:
   power-menu      open or close the power menu
   apps            open or close All applications
   settings        open or close Settings (optionally on a page)
+  devices         open Device Manager or list connected hardware (`list`)
   task-manager    open or close Task Manager (optionally on a tab)
   osd             trigger an OSD key action (brightness, volume, mic-mute, media)
   screenshot      take a screenshot or screen recording
@@ -78,6 +79,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "apps" => "usage: neodesk apps [-h]\n\nOpen or close the All Applications sheet.",
         "settings" => {
             "usage: neodesk settings [-h] [page]\n\nOpen or close Settings (optionally jumping directly to PAGE)."
+        }
+        "devices" => {
+            "usage: neodesk devices [-h] [toggle|open|close|scan|list [--all]]\n\nOpen the frosted-glass Device Manager or list all detected hardware devices, drivers, and Hardware IDs."
         }
         "task-manager" => {
             "usage: neodesk task-manager [-h] [tab]\n\nOpen or close Task Manager (processes, performance, startup, users, details, services, health)."

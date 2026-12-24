@@ -88,6 +88,10 @@ pub type Done = Rc<dyn Fn(bool, &str)>;
 
 /// What the Lock & login page asks of the reader (tests pass a fake).
 pub trait Prints {
+    /// Whether this machine has a fingerprint reader attached.
+    fn has_reader(&self) -> bool {
+        true
+    }
     /// Fingers saved on the reader.
     fn enrolled(&self) -> Vec<String>;
     /// Delete one saved finger; the message to show.
@@ -205,6 +209,10 @@ impl Inner {
 }
 
 impl Prints for Fingerprints {
+    fn has_reader(&self) -> bool {
+        self.device().is_some()
+    }
+
     fn enrolled(&self) -> Vec<String> {
         self.inner.enrolled()
     }

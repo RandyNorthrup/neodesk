@@ -56,7 +56,7 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::drm::control::connector::{self, Interface, State as ConnectorState};
 use smithay::reexports::drm::control::{Device as ControlDevice, Mode as DrmMode, ModeTypeFlags, crtc};
-use smithay::reexports::input::{AccelProfile, Device as InputDevice, DeviceCapability, Led, Libinput};
+use smithay::reexports::input::{AccelProfile, ClickMethod, Device as InputDevice, DeviceCapability, Led, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
 use smithay::reexports::wayland_server::{Display, Resource};
@@ -1417,6 +1417,7 @@ struct DrmRuntime {
     caches: RenderCaches,
     keyboards: Vec<InputDevice>,
     pointers: Vec<InputDevice>,
+    tablets: Vec<InputDevice>,
     input_generation: u64,
     last_leds: Option<Led>,
     active: bool,
@@ -2016,6 +2017,9 @@ impl DrmRuntime {
             for dev in &mut self.pointers {
                 apply_pointer_prefs(dev, &state.input_prefs);
             }
+            for dev in &mut self.tablets {
+                apply_tablet_prefs(dev, &state.input_prefs);
+            }
         }
         state.game_mode.vrr_active = false;
 
@@ -2331,6 +2335,29 @@ fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::Inp
                 prefs.disable_while_typing
             ));
         }
+        let target_click = match prefs.touchpad_click_method {
+            crate::input_prefs::TouchpadClickMethod::Clickfinger => ClickMethod::Clickfinger,
+            crate::input_prefs::TouchpadClickMethod::ButtonAreas => ClickMethod::ButtonAreas,
+        };
+        if device.config_click_methods().contains(&target_click)
+            && let Err(err) = device.config_click_set_method(target_click)
+        {
+            log_drm(&format!("libinput click_method={target_click:?} failed on '{name}': {err:?}"));
+        }
+    } else {
+        if device.config_scroll_has_natural_scroll()
+            && let Err(err) = device.config_scroll_set_natural_scroll_enabled(prefs.mouse_natural_scroll)
+        {
+            log_drm(&format!(
+                "libinput mouse natural_scroll={} failed on '{name}': {err:?}",
+                prefs.mouse_natural_scroll
+            ));
+        }
+        if device.config_left_handed_is_available()
+            && let Err(err) = device.config_left_handed_set(prefs.mouse_left_handed)
+        {
+            log_drm(&format!("libinput mouse left_handed={} failed on '{name}': {err:?}", prefs.mouse_left_handed));
+        }
     }
     if device.config_accel_is_available() {
         if let Err(err) = device.config_accel_set_speed(prefs.pointer_speed.clamp(-1.0, 1.0)) {
@@ -2348,6 +2375,16 @@ fn apply_pointer_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::Inp
     }
 }
 
+/// Apply live drawing tablet / smart pencil orientation preferences to a `libinput` tablet device.
+fn apply_tablet_prefs(device: &mut InputDevice, prefs: &crate::input_prefs::InputPreferences) {
+    let name = device.name().to_owned();
+    if device.config_left_handed_is_available()
+        && let Err(err) = device.config_left_handed_set(prefs.tablet_left_handed)
+    {
+        log_drm(&format!("libinput tablet left_handed={} failed on '{name}': {err:?}", prefs.tablet_left_handed));
+    }
+}
+
 /// Take in a libinput device that was added: apply live pointer/touchpad preferences, remember a keyboard
 /// (for its LEDs) and a touchscreen (for the monitor it drives). Returns whether keyboard LEDs must sync now.
 fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: &mut InputDevice) -> bool {
@@ -2361,6 +2398,8 @@ fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: 
         comp.add_touch_device(smithay::backend::input::Device::id(device), touch);
     }
     if device.has_capability(DeviceCapability::TabletTool) {
+        apply_tablet_prefs(device, &comp.input_prefs);
+        runtime.tablets.push(device.clone());
         comp.seat.tablet_seat().add_tablet::<NeoDeskComp>(&comp.display_handle, &TabletDescriptor::from(&*device));
     }
     if device.has_capability(DeviceCapability::Keyboard) {
@@ -2368,6 +2407,17 @@ fn input_device_added(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: 
         return true;
     }
     false
+}
+
+/// Remove a disconnected libinput device from all tracked device lists and tablet seat.
+fn input_device_removed(runtime: &mut DrmRuntime, comp: &mut NeoDeskComp, device: &InputDevice) {
+    runtime.keyboards.retain(|d| d != device);
+    runtime.pointers.retain(|d| d != device);
+    runtime.tablets.retain(|d| d != device);
+    comp.remove_touch_device(&smithay::backend::input::Device::id(device));
+    if device.has_capability(DeviceCapability::TabletTool) {
+        comp.seat.tablet_seat().remove_tablet(&TabletDescriptor::from(device));
+    }
 }
 
 /// Register libseat, udev hotplug, libinput, and Wayland display poll sources on `event_loop`.
@@ -2427,13 +2477,7 @@ fn register_drm_sources(
                     sync_leds_force = input_device_added(&mut rt_input.borrow_mut(), comp, device);
                 }
                 InputEvent::DeviceRemoved { device } => {
-                    let mut rt = rt_input.borrow_mut();
-                    rt.keyboards.retain(|d| d != device);
-                    rt.pointers.retain(|d| d != device);
-                    comp.remove_touch_device(&smithay::backend::input::Device::id(device));
-                    if device.has_capability(DeviceCapability::TabletTool) {
-                        comp.seat.tablet_seat().remove_tablet(&TabletDescriptor::from(&*device));
-                    }
+                    input_device_removed(&mut rt_input.borrow_mut(), comp, device);
                 }
                 InputEvent::Keyboard { .. } => {
                     is_keyboard_event = true;
@@ -2711,6 +2755,7 @@ pub fn run_drm(config: &CompConfig) -> Result<(), String> {
         },
         keyboards: Vec::new(),
         pointers: Vec::new(),
+        tablets: Vec::new(),
         input_generation: state.input_generation,
         last_leds: None,
         active: session.is_active(),

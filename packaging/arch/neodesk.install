@@ -30,7 +30,9 @@ post_install() {
 			power-profiles-daemon.service \
 			udisks2.service \
 			scx_lavd.service \
+			neodesk-davinci-fix.path \
 			seatd.service >/dev/null 2>&1 || true
+		systemctl start neodesk-davinci-fix.path >/dev/null 2>&1 || true
 		if [ -f /usr/lib/systemd/system/displaylink.service ]; then
 			systemctl enable displaylink.service >/dev/null 2>&1 || true
 		fi
@@ -49,6 +51,9 @@ post_install() {
 		fi
 		if [ -x /usr/lib/neodesk/neodesk-sync-wine-mono ]; then
 			/usr/lib/neodesk/neodesk-sync-wine-mono >/dev/null 2>&1 || true
+		fi
+		if [ -x /usr/lib/neodesk/neodesk-davinci-compat ]; then
+			/usr/lib/neodesk/neodesk-davinci-compat >/dev/null 2>&1 || true
 		fi
 		# Never block graphical boot waiting 6-10s for Wi-Fi DHCP; NetworkManager connects asynchronously.
 		systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true

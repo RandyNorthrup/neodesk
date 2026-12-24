@@ -351,10 +351,13 @@ impl DisplayPage {
         self.change(&field("position", Value::String(format!("{x}x{y}"))))
     }
 
-    /// Basic settings: interactive drag-and-drop monitor positioning + all display dropdowns & rates.
+    /// Basic settings: interactive drag-and-drop monitor positioning + hardware-adaptive display controls (`H238`).
+    /// Multi-monitor controls (`Display`, `Display mode`, `Primary display`, `Use this display`) hide cleanly
+    /// when only a single screen is attached.
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
+        let multi_display = self.display.monitors().is_ok_and(|m| m.len() > 1);
         let p = |page: &Rc<Self>| Rc::clone(page);
         let (sa1, sa2, sa3) = (p(self), p(self), p(self));
         let (s1, s2, s3, s4, s5, s6, s7, s8) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
@@ -362,6 +365,95 @@ impl DisplayPage {
             (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
         let (s17, s18, s19, s20, s21, s22, s23, s24, s25, s26) =
             (p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self), p(self));
+        let mut display_controls = Vec::new();
+        if multi_display {
+            display_controls.push(choice(
+                "Display",
+                get(move || Ok(s1.display.monitors()?.iter().map(|m| (m.name.clone(), described(m))).collect())),
+                get(move || Ok(s2.screen()?.name)),
+                set(move |name: String| {
+                    s3.select(&name);
+                    Ok(())
+                }),
+                "Choose which connected display the settings below apply to",
+            ));
+        }
+        display_controls.extend([
+            choice(
+                "Resolution",
+                get(move || Ok(resolutions(&s4.screen()?))),
+                get(move || Ok(resolution(&s5.screen()?))),
+                set(move |mode: String| s6.change(&field("mode", Value::String(mode)))),
+                "Display pixel resolution",
+            ),
+            choice(
+                "Refresh rate",
+                get(move || Ok(rates(&s15.screen()?))),
+                get(move || {
+                    let mode = s16.screen()?.mode;
+                    Ok(dsp::mode_text(mode.width, mode.height, mode.refresh_hz))
+                }),
+                set(move |mode: String| s17.change(&field("mode", Value::String(mode)))),
+                "Frames per second for the selected resolution",
+            ),
+            choice(
+                "Scale",
+                always(|| SCALES.iter().map(|s| (fmt_g(*s), format!("{}%", fmt_g(s * PERCENT)))).collect()),
+                get(move || Ok(fmt_g(s7.screen()?.scale))),
+                set(move |scale: String| {
+                    let scale = pyvalue::to_float(&Value::String(scale)).map_err(SettingError)?;
+                    s8.change(&field("scale", dsp::float(scale)))
+                }),
+                "Interface and text HiDPI scaling",
+            ),
+            choice(
+                "Orientation",
+                always(|| TRANSFORMS.iter().map(|(k, v)| (k.to_string(), (*v).to_owned())).collect()),
+                get(move || Ok(s18.screen()?.transform.to_string())),
+                set(move |value: String| {
+                    let transform = pyvalue::to_int(&Value::String(value)).map_err(SettingError)?;
+                    s19.change(&field("transform", Value::from(transform)))
+                }),
+                "Screen rotation",
+            ),
+        ]);
+        if multi_display {
+            display_controls.extend([
+                choice(
+                    "Display mode",
+                    get(move || s20.mirror_options()),
+                    get(move || Ok(s21.screen()?.mirror_of.unwrap_or_default())),
+                    set(move |name: String| s22.change(&field("mirror", Value::String(name)))),
+                    "Extend independently or mirror another screen",
+                ),
+                toggle(
+                    "Primary display",
+                    get(move || Ok(s13.screen()?.primary)),
+                    set(move |on: bool| s14.set_primary(on)),
+                    "Show the top bar menu, lock screen, and login screen on this display",
+                ),
+            ]);
+        }
+        display_controls.push(toggle(
+            "Variable refresh rate (VRR)",
+            get(move || Ok(s23.screen()?.vrr)),
+            set(move |on: bool| s24.change(&field("vrr", Value::from(i64::from(on))))),
+            "Adaptive sync for tear-free games and video on VRR-capable displays",
+        ));
+        if multi_display {
+            display_controls.push(toggle(
+                "Use this display",
+                get(move || Ok(s25.screen()?.enabled)),
+                set(move |on: bool| s26.change(&if on { Fields::new() } else { field("disabled", Value::Bool(true)) })),
+                "Turn this output on or off",
+            ));
+        }
+        display_controls.push(brightness(
+            #[allow(clippy::cast_precision_loss)] // a percentage
+            always(move || s9.display.brightness().filter(|b| *b != 0).map_or(PERCENT, |b| b as f64)),
+            set(move |percent: f64| s10.display.set_brightness(percent)),
+            get(move || Ok(s12.display.backlit_screen()? == Some(s12.screen()?.name))),
+        ));
         vec![
             Section::new(
                 "Arrangement",
@@ -376,93 +468,7 @@ impl DisplayPage {
                     "Click any display to configure it, or drag monitors to match your desk",
                 )],
             ),
-            Section::new(
-                "Display settings",
-                vec![
-                    choice(
-                        "Display",
-                        get(move || {
-                            Ok(s1.display.monitors()?.iter().map(|m| (m.name.clone(), described(m))).collect())
-                        }),
-                        get(move || Ok(s2.screen()?.name)),
-                        set(move |name: String| {
-                            s3.select(&name);
-                            Ok(())
-                        }),
-                        "Choose which connected display the settings below apply to",
-                    ),
-                    choice(
-                        "Resolution",
-                        get(move || Ok(resolutions(&s4.screen()?))),
-                        get(move || Ok(resolution(&s5.screen()?))),
-                        set(move |mode: String| s6.change(&field("mode", Value::String(mode)))),
-                        "Display pixel resolution",
-                    ),
-                    choice(
-                        "Refresh rate",
-                        get(move || Ok(rates(&s15.screen()?))),
-                        get(move || {
-                            let mode = s16.screen()?.mode;
-                            Ok(dsp::mode_text(mode.width, mode.height, mode.refresh_hz))
-                        }),
-                        set(move |mode: String| s17.change(&field("mode", Value::String(mode)))),
-                        "Frames per second for the selected resolution",
-                    ),
-                    choice(
-                        "Scale",
-                        always(|| SCALES.iter().map(|s| (fmt_g(*s), format!("{}%", fmt_g(s * PERCENT)))).collect()),
-                        get(move || Ok(fmt_g(s7.screen()?.scale))),
-                        set(move |scale: String| {
-                            let scale = pyvalue::to_float(&Value::String(scale)).map_err(SettingError)?;
-                            s8.change(&field("scale", dsp::float(scale)))
-                        }),
-                        "Interface and text HiDPI scaling",
-                    ),
-                    choice(
-                        "Orientation",
-                        always(|| TRANSFORMS.iter().map(|(k, v)| (k.to_string(), (*v).to_owned())).collect()),
-                        get(move || Ok(s18.screen()?.transform.to_string())),
-                        set(move |value: String| {
-                            let transform = pyvalue::to_int(&Value::String(value)).map_err(SettingError)?;
-                            s19.change(&field("transform", Value::from(transform)))
-                        }),
-                        "Screen rotation",
-                    ),
-                    choice(
-                        "Display mode",
-                        get(move || s20.mirror_options()),
-                        get(move || Ok(s21.screen()?.mirror_of.unwrap_or_default())),
-                        set(move |name: String| s22.change(&field("mirror", Value::String(name)))),
-                        "Extend independently or mirror another screen",
-                    ),
-                    toggle(
-                        "Primary display",
-                        get(move || Ok(s13.screen()?.primary)),
-                        set(move |on: bool| s14.set_primary(on)),
-                        "Show the top bar menu, lock screen, and login screen on this display",
-                    ),
-                    toggle(
-                        "Variable refresh rate (VRR)",
-                        get(move || Ok(s23.screen()?.vrr)),
-                        set(move |on: bool| s24.change(&field("vrr", Value::from(i64::from(on))))),
-                        "Adaptive sync for tear-free games and video on VRR-capable displays",
-                    ),
-                    toggle(
-                        "Use this display",
-                        get(move || Ok(s25.screen()?.enabled)),
-                        set(move |on: bool| {
-                            s26.change(&if on { Fields::new() } else { field("disabled", Value::Bool(true)) })
-                        }),
-                        "Turn this output on or off",
-                    ),
-                    brightness(
-                        #[allow(clippy::cast_precision_loss)] // a percentage
-                        always(move || s9.display.brightness().filter(|b| *b != 0).map_or(PERCENT, |b| b as f64)),
-                        set(move |percent: f64| s10.display.set_brightness(percent)),
-                        get(move || Ok(s12.display.backlit_screen()? == Some(s12.screen()?.name))),
-                    ),
-                ],
-            ),
+            Section::new("Display settings", display_controls),
             Section::new(
                 "Night light",
                 vec![
@@ -776,11 +782,25 @@ mod tests {
         assert_eq!((scales.set)("1.1".to_owned()), Err(refused));
         assert_eq!((scales.set)("big".to_owned()), Err(SettingError::new("could not convert string to float: 'big'")));
         assert!(applied.borrow().is_empty() && asker.asked.borrow().is_empty());
-        let Control::Toggle(primary) = find("Primary display") else { panic!("Primary display is a toggle") };
-        assert_eq!((primary.get)(), Ok(true), "panel() is primary");
+        // Single-display systems hide multi-monitor-only controls (H238).
+        assert!(!controls.iter().any(|c| c.label() == "Display"), "single display hides Display switcher");
+        assert!(!controls.iter().any(|c| c.label() == "Display mode"), "single display hides Display mode");
+        assert!(!controls.iter().any(|c| c.label() == "Primary display"), "single display hides Primary display");
+        assert!(!controls.iter().any(|c| c.label() == "Use this display"), "single display hides Use this display");
         let Control::Slider(brightness) = find("Brightness") else { panic!("Brightness is a slider") };
         assert!(((brightness.get)().unwrap() - 100.0).abs() < f64::EPSILON, "no backlight: shown full");
-        assert_eq!((brightness.set)(50.0), Err(SettingError::new("this light cannot be adjusted")));
+        assert_eq!(brightness.set.clone()(50.0), Err(SettingError::new("this light cannot be adjusted")));
+
+        // Multi-monitor systems expose Display switcher, Display mode, Primary display, and Use this display.
+        let (dual, _, _, _root2) =
+            page_with(vec![panel(), screen("HDMI-A-1", 1280, SLOW)], Duration::from_secs(REVERT_S));
+        let dual_controls: Vec<Control> = dual.basic().into_iter().flat_map(|s| s.controls).collect();
+        let Control::Toggle(primary) =
+            dual_controls.iter().find(|c| c.label() == "Primary display").expect("multi-monitor shows Primary display")
+        else {
+            panic!("Primary display is a toggle");
+        };
+        assert_eq!((primary.get)(), Ok(true), "panel() is primary");
     }
 
     #[test]

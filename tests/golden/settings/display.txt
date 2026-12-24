@@ -3,8 +3,6 @@ BASIC
  Arrangement
   Arrangement 'Display arrangement' — Click any display to configure it, or drag monitors to match your desk
  Display settings
-  Choice 'Display' — Choose which connected display the settings below apply to
-    · 'eDP-1': Built-in panel
   Choice 'Resolution' — Display pixel resolution
     · '2560x1600@60.00': 2560 × 1600
     · '1280x800@60.00': 1280 × 800
@@ -24,11 +22,7 @@ BASIC
     · '1': Portrait (90°)
     · '2': Landscape (Flipped 180°)
     · '3': Portrait (270°)
-  Choice 'Display mode' — Extend independently or mirror another screen
-    · '': Off
-  Toggle 'Primary display' — Show the top bar menu, lock screen, and login screen on this display
   Toggle 'Variable refresh rate (VRR)' — Adaptive sync for tear-free games and video on VRR-capable displays
-  Toggle 'Use this display' — Turn this output on or off
   Slider 'Brightness' [1..100 step 1 %]
  Night light
   Toggle 'Night light' — Shift display colours warmer in the evening to reduce eye strain

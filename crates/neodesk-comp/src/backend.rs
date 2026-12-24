@@ -1035,30 +1035,52 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         }
         InputEvent::PointerAxis { event } => {
             let source = event.source();
-            let h = event
+            let time = InputEventTrait::time_msec(&event);
+            let raw_v120_h = event.amount_v120(Axis::Horizontal);
+            let raw_v120_v = event.amount_v120(Axis::Vertical);
+            let is_wheel = matches!(source, AxisSource::Wheel | AxisSource::WheelTilt);
+            let mut h = event
                 .amount(Axis::Horizontal)
-                .unwrap_or_else(|| event.amount_v120(Axis::Horizontal).unwrap_or(0.0) * 15.0 / 120.0);
-            let v = event
+                .unwrap_or_else(|| raw_v120_h.unwrap_or(0.0) * crate::smooth_scroll::PX_PER_DETENT / 120.0);
+            let mut v = event
                 .amount(Axis::Vertical)
-                .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.0);
-            let mut frame = AxisFrame::new(InputEventTrait::time_msec(&event)).source(source);
-            if h != 0.0 {
-                frame = frame.value(Axis::Horizontal, h);
-            }
-            if v != 0.0 {
-                frame = frame.value(Axis::Vertical, v);
-            }
-            if source == AxisSource::Finger {
-                if event.amount(Axis::Horizontal) == Some(0.0) {
-                    frame = frame.stop(Axis::Horizontal);
+                .unwrap_or_else(|| raw_v120_v.unwrap_or(0.0) * crate::smooth_scroll::PX_PER_DETENT / 120.0);
+            if is_wheel && state.input_prefs.smooth_scroll && (h != 0.0 || v != 0.0) {
+                enqueue_smooth_wheel(state, h, v, time);
+            } else {
+                if !is_wheel {
+                    let factor = state.input_prefs.touchpad_scroll_factor;
+                    h *= factor;
+                    v *= factor;
                 }
-                if event.amount(Axis::Vertical) == Some(0.0) {
-                    frame = frame.stop(Axis::Vertical);
+                let mut frame = AxisFrame::new(time).source(source);
+                if h != 0.0 {
+                    frame = frame.value(Axis::Horizontal, h);
                 }
-            }
-            if let Some(pointer) = state.seat.get_pointer() {
-                pointer.axis(state, frame);
-                pointer.frame(state);
+                if v != 0.0 {
+                    frame = frame.value(Axis::Vertical, v);
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                if is_wheel {
+                    if let Some(d) = raw_v120_h.filter(|d| *d != 0.0) {
+                        frame = frame.v120(Axis::Horizontal, d.round() as i32);
+                    }
+                    if let Some(d) = raw_v120_v.filter(|d| *d != 0.0) {
+                        frame = frame.v120(Axis::Vertical, d.round() as i32);
+                    }
+                }
+                if source == AxisSource::Finger {
+                    if event.amount(Axis::Horizontal) == Some(0.0) {
+                        frame = frame.stop(Axis::Horizontal);
+                    }
+                    if event.amount(Axis::Vertical) == Some(0.0) {
+                        frame = frame.stop(Axis::Vertical);
+                    }
+                }
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.axis(state, frame);
+                    pointer.frame(state);
+                }
             }
         }
         InputEvent::GestureSwipeBegin { event } => {
@@ -1187,9 +1209,69 @@ pub(crate) fn dispatch_input<B: InputBackend>(
     }
 }
 
+/// Queue a discrete mouse wheel delta into the 120 Hz smooth-scroll interpolator (`H235`), emit the
+/// immediate zero-latency first sub-step, and arm the on-demand calloop tick timer if idle.
+pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, h: f64, v: f64, time: u32) {
+    let (step, should_arm) = state.smooth_scroller.enqueue(h, v, std::time::Instant::now());
+    emit_smooth_scroll_step(state, step, time);
+    if should_arm {
+        let _ = state.loop_handle.insert_source(
+            smithay::reexports::calloop::timer::Timer::from_duration(crate::smooth_scroll::SMOOTH_SCROLL_TICK),
+            |_, &mut (), comp| {
+                if !comp.input_prefs.smooth_scroll {
+                    comp.smooth_scroller.cancel();
+                    return smithay::reexports::calloop::timer::TimeoutAction::Drop;
+                }
+                let step = comp.smooth_scroller.tick(std::time::Instant::now());
+                let elapsed_ms = u32::try_from(comp.start_time.elapsed().as_millis()).unwrap_or(0);
+                emit_smooth_scroll_step(comp, step, elapsed_ms);
+                if step.keep_running {
+                    smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
+                        crate::smooth_scroll::SMOOTH_SCROLL_TICK,
+                    )
+                } else {
+                    smithay::reexports::calloop::timer::TimeoutAction::Drop
+                }
+            },
+        );
+    }
+}
+
+fn emit_smooth_scroll_step(state: &mut NeoDeskComp, step: crate::smooth_scroll::ScrollStep, time: u32) {
+    if !step.has_events() {
+        return;
+    }
+    let mut frame = AxisFrame::new(time).source(AxisSource::Continuous);
+    if step.dx != 0.0 {
+        frame = frame.value(Axis::Horizontal, step.dx);
+    }
+    if step.dy != 0.0 {
+        frame = frame.value(Axis::Vertical, step.dy);
+    }
+    if step.v120_x != 0 {
+        frame = frame.v120(Axis::Horizontal, step.v120_x);
+    }
+    if step.v120_y != 0 {
+        frame = frame.v120(Axis::Vertical, step.v120_y);
+    }
+    if step.stop_x {
+        frame = frame.stop(Axis::Horizontal);
+    }
+    if step.stop_y {
+        frame = frame.stop(Axis::Vertical);
+    }
+    if let Some(pointer) = state.seat.get_pointer() {
+        pointer.axis(state, frame);
+        pointer.frame(state);
+    }
+}
+
 fn tablet_pos<B: InputBackend, E: AbsolutePositionEvent<B>>(state: &NeoDeskComp, event: &E) -> Point<f64, Logical> {
-    let output_geo = state
-        .focused_output()
+    let explicit_output = (!state.input_prefs.tablet_output.is_empty())
+        .then(|| state.outputs.iter().find(|o| o.name() == state.input_prefs.tablet_output).cloned())
+        .flatten();
+    let output_geo = explicit_output
+        .or_else(|| state.focused_output())
         .or_else(|| state.outputs.first().cloned())
         .as_ref()
         .and_then(|o| state.space.output_geometry(o))
@@ -1198,16 +1280,17 @@ fn tablet_pos<B: InputBackend, E: AbsolutePositionEvent<B>>(state: &NeoDeskComp,
 }
 
 fn apply_tablet_axes<B: InputBackend, E: TabletToolEvent<B>>(
+    state: &NeoDeskComp,
     tool: &smithay::wayland::tablet_manager::TabletToolHandle,
     event: &E,
 ) {
     if event.pressure_has_changed() {
-        tool.pressure(event.pressure());
+        tool.pressure(state.input_prefs.tablet_pressure_curve.apply(event.pressure()));
     }
     if event.distance_has_changed() {
         tool.distance(event.distance());
     }
-    if event.tilt_has_changed() {
+    if state.input_prefs.tablet_tilt_enabled && event.tilt_has_changed() {
         tool.tilt(event.tilt());
     }
     if event.rotation_has_changed() {
@@ -1238,7 +1321,7 @@ fn handle_tablet_proximity<B: InputBackend>(state: &mut NeoDeskComp, event: &B::
             state.pointer_location = pos;
             if let Some(under) = surface_under(state, pos) {
                 tool.proximity_in(pos, under, &tablet, SERIAL_COUNTER.next_serial(), time);
-                apply_tablet_axes::<B, _>(&tool, event);
+                apply_tablet_axes::<B, _>(state, &tool, event);
             }
             state.needs_redraw = true;
         }
@@ -1262,7 +1345,7 @@ fn handle_tablet_axis<B: InputBackend>(state: &mut NeoDeskComp, event: &B::Table
     let pos = tablet_pos::<B, _>(state, event);
     state.pointer_location = pos;
     let under = surface_under(state, pos);
-    apply_tablet_axes::<B, _>(&tool, event);
+    apply_tablet_axes::<B, _>(state, &tool, event);
     tool.motion(pos, under, &tablet, SERIAL_COUNTER.next_serial(), InputEventTrait::time_msec(event));
     state.needs_redraw = true;
 }

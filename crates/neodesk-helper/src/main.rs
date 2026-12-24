@@ -8,6 +8,7 @@
 
 mod android_ops;
 mod cluster_ops;
+mod device_ops;
 mod disk_ops;
 mod drive_share_ops;
 mod keyring_ops;
@@ -1166,6 +1167,11 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             drive_share_ops::drive_share_stop(env)?;
             Ok(EXIT_OK)
         }
+        ["device-rescan"] => device_ops::device_rescan(env),
+        ["device-set-enabled", bus, sysfs_id, state] => {
+            device_ops::device_set_enabled(bus, sysfs_id, state, Path::new("/sys"))
+        }
+        ["device-reload-driver", module] => device_ops::device_reload_driver(module, env),
         ["drive-share-status"] => {
             let status = drive_share_ops::drive_share_status(env);
             if let Ok(json) = status.to_json() {

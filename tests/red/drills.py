@@ -1022,7 +1022,7 @@ DRILLS = [
         "glass-flyout-frost",
         "the bar's flyouts are frosted",
         "crates/neodesk-services/src/theming.rs",
-        "         padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(18px);",
+        "         padding: 16px 18px 14px 18px; color: #e0bfb8; backdrop-filter: blur(22px);",
         "         padding: 16px 18px 14px 18px; color: #e0bfb8;",
         _pytest("tests/ui/test_glass.py", "-k", "every_panel and bar"),
         r"'flyout-audio-menu': \['detail readable through the glass",

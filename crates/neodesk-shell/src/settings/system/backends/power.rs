@@ -83,6 +83,10 @@ pub trait PowerBackend {
     /// # Errors
     /// UPower did not answer.
     fn battery(&self) -> Res<Option<Battery>>;
+    /// Whether this machine has a physical laptop lid switch.
+    fn has_lid(&self) -> bool {
+        self.battery().ok().flatten().is_some()
+    }
     /// Power profiles this computer offers.
     fn profiles(&self) -> Vec<String>;
     /// The active profile ("" when power-profiles-daemon is not running).
@@ -232,6 +236,11 @@ impl Power {
 }
 
 impl PowerBackend for Power {
+    fn has_lid(&self) -> bool {
+        std::fs::read_dir("/proc/acpi/button/lid").is_ok_and(|mut it| it.next().is_some())
+            || self.battery().ok().flatten().is_some()
+    }
+
     fn battery(&self) -> Res<Option<Battery>> {
         if self.device(DISPLAY_DEVICE, "Type")?.get::<u32>() != Some(BATTERY_TYPE) {
             return Ok(None);

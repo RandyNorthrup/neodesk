@@ -1,5 +1,22 @@
 keyboard — Keyboard & touchpad (input-keyboard-symbolic)
 BASIC
+ Connected input devices
+  Rows 'Detected devices' — Currently connected mice, trackpads, touchscreens, smart pencils, and keyboards empty='No input devices detected'
+    · USB Optical Mouse | Mouse · Scroll wheel | input-mouse-symbolic | 
+    · Built-in Trackpad | Trackpad · Multi-touch | input-touchpad-symbolic | 
+  Action 'Open Device Manager' — Inspect all hardware devices, drivers, hardware IDs, and system resources destructive=False
+ Mouse
+  Toggle 'Smooth scrolling' — Glide smoothly when scrolling with a mouse wheel
+  Toggle 'Natural scrolling (mouse)' — Reverse scroll wheel direction to match touchscreens
+  Slider 'Pointer speed' [-1..1 step 0.1]
+  Toggle 'Left-handed mouse' — Swap primary and secondary mouse buttons
+ Trackpad
+  Toggle 'Natural scrolling' — Content moves with your fingers
+  Toggle 'Tap to click'
+  Choice 'Click method' — How physical trackpad presses right-click
+    · 'clickfinger': Two-finger click
+    · 'button_areas': Bottom-right corner
+  Slider 'Scroll speed' — Two-finger trackpad scroll speed multiplier [0.25..3 step 0.25x]
  Keyboard
   Choice 'Layout'
     · 'us': English (US)
@@ -7,10 +24,6 @@ BASIC
     · 'de': German
   Slider 'Repeat delay' — How long to hold a key before it repeats [100..1000 step 50 ms]
   Slider 'Repeat rate' [10..80 step 5 per second]
- Touchpad and mouse
-  Toggle 'Natural scrolling' — Content moves with your fingers
-  Toggle 'Tap to click'
-  Slider 'Pointer speed' [-1..1 step 0.1]
 ADVANCED
  Layouts
   Items 'Layouts in use' — The first is used when you log in add='Add…' reorderable=True

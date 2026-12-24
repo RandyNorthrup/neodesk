@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Device Manager
+GenericName=Hardware & Driver Inspector
+Comment=Inspect hardware devices, kernel drivers, hardware IDs, resources, and connected input devices
+Exec=neodesk devices open
+Icon=computer-symbolic
+Categories=System;Settings;HardwareSettings;
+Keywords=device manager;hardware;drivers;pci;usb;hid;devmgmt;trackpad;touchscreen;stylus;pencil;gpu;network;
+StartupNotify=false

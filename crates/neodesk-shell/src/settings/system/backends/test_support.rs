@@ -210,6 +210,8 @@ impl PowerBackend for FakePower {
 
 /// A reader with one saved finger; enrolment finishes at once.
 pub struct FakeFingerprints {
+    /// Whether a reader is physically present.
+    pub present: Cell<bool>,
     /// The saved fingers.
     pub saved: RefCell<Vec<String>>,
     /// How often enrolling was stopped.
@@ -218,11 +220,19 @@ pub struct FakeFingerprints {
 
 impl Default for FakeFingerprints {
     fn default() -> Self {
-        Self { saved: RefCell::new(vec!["right-index-finger".to_owned()]), cancelled: Cell::new(0) }
+        Self {
+            present: Cell::new(true),
+            saved: RefCell::new(vec!["right-index-finger".to_owned()]),
+            cancelled: Cell::new(0),
+        }
     }
 }
 
 impl Prints for FakeFingerprints {
+    fn has_reader(&self) -> bool {
+        self.present.get()
+    }
+
     fn enrolled(&self) -> Vec<String> {
         self.saved.borrow().clone()
     }

@@ -147,62 +147,72 @@ impl PowerPage {
         )
     }
 
-    /// Basic settings.
+    /// Basic settings (hardware-adaptive `H238`: hides Battery & Lid sections on desktops without them).
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let p = |page: &Rc<Self>| Rc::clone(&page.power);
-        let (b1, b2, p1, p2, p3, p4, p5) = (p(self), p(self), p(self), p(self), p(self), p(self), p(self));
-        vec![
-            Section::new(
+        let has_battery = self.power.battery().ok().flatten().is_some();
+        let has_lid = self.power.has_lid();
+        let has_profiles = !self.power.profiles().is_empty();
+
+        let mut sections = Vec::new();
+        if has_battery {
+            let (b1, b2) = (p(self), p(self));
+            sections.push(Section::new(
                 "Battery",
                 vec![
                     info("Battery", get(move || Ok(battery_text(b1.battery()?.as_ref())))),
                     info("Battery health", get(move || Ok(health_text(b2.battery()?.as_ref())))),
                 ],
-            ),
-            Section::new(
+            ));
+        }
+
+        let (p1, p2, p3, p4, p5) = (p(self), p(self), p(self), p(self), p(self));
+        let mut mode_controls = Vec::new();
+        if has_profiles {
+            mode_controls.push(choice(
                 "Power mode",
-                vec![
-                    choice(
-                        "Power mode",
-                        always(move || {
-                            p1.profiles()
-                                .into_iter()
-                                .map(|name| {
-                                    let label = PROFILE_LABELS
-                                        .iter()
-                                        .find(|(k, _)| *k == name)
-                                        .map_or_else(|| name.clone(), |(_, l)| (*l).to_owned());
-                                    (name, label)
-                                })
-                                .collect()
-                        }),
-                        always(move || p2.profile()),
-                        set(move |name: String| p3.set_profile(&name)),
-                        "Power saver gives longer battery life",
-                    ),
-                    toggle(
-                        "Keep awake",
-                        always(move || p4.keeping_awake()),
-                        set(move |on: bool| p5.keep_awake(on)),
-                        "The screen stays on and the computer does not sleep or lock while this is on",
-                    ),
-                ],
-            ),
-            Section::new(
-                "When idle",
-                vec![
-                    idle_choice(
-                        "Turn the screen off after",
-                        &self.idle,
-                        |s| s.screen_off_minutes,
-                        |s, m| s.screen_off_minutes = m,
-                        "",
-                    ),
-                    idle_choice("Sleep after", &self.idle, |s| s.sleep_minutes, |s, m| s.sleep_minutes = m, ""),
-                ],
-            ),
-            Section::new(
+                always(move || {
+                    p1.profiles()
+                        .into_iter()
+                        .map(|name| {
+                            let label = PROFILE_LABELS
+                                .iter()
+                                .find(|(k, _)| *k == name)
+                                .map_or_else(|| name.clone(), |(_, l)| (*l).to_owned());
+                            (name, label)
+                        })
+                        .collect()
+                }),
+                always(move || p2.profile()),
+                set(move |name: String| p3.set_profile(&name)),
+                "Power saver gives longer battery life",
+            ));
+        }
+        mode_controls.push(toggle(
+            "Keep awake",
+            always(move || p4.keeping_awake()),
+            set(move |on: bool| p5.keep_awake(on)),
+            "The screen stays on and the computer does not sleep or lock while this is on",
+        ));
+        sections.push(Section::new("Power mode", mode_controls));
+
+        sections.push(Section::new(
+            "When idle",
+            vec![
+                idle_choice(
+                    "Turn the screen off after",
+                    &self.idle,
+                    |s| s.screen_off_minutes,
+                    |s, m| s.screen_off_minutes = m,
+                    "",
+                ),
+                idle_choice("Sleep after", &self.idle, |s| s.sleep_minutes, |s, m| s.sleep_minutes = m, ""),
+            ],
+        ));
+
+        if has_lid {
+            sections.push(Section::new(
                 "Lid",
                 vec![
                     self.button(
@@ -212,32 +222,15 @@ impl PowerPage {
                     ),
                     self.button("When the lid is closed on mains power", "HandleLidSwitchExternalPower", ""),
                 ],
-            ),
-        ]
+            ));
+        }
+        sections
     }
 
-    /// Advanced settings.
+    /// Advanced settings (hardware-adaptive `H238`: hides Battery section & charge limit when unsupported).
     #[must_use]
     pub fn advanced(self: &Rc<Self>) -> Vec<Section> {
-        let charge = if self.power.charge_limit().is_some() {
-            let (reading, writing) = (Rc::clone(&self.power), Rc::clone(&self.power));
-            slider(
-                "Stop charging at",
-                CHARGE_LOWEST,
-                FULL,
-                CHARGE_STEP,
-                #[allow(clippy::cast_precision_loss)] // a percentage
-                always(move || reading.charge_limit().filter(|l| *l != 0).map_or(FULL, |l| l as f64)),
-                #[allow(clippy::cast_possible_truncation)] // Python's int(): toward zero
-                set(move |percent: f64| writing.set_charge_limit(percent.trunc() as i64)),
-                " %",
-                "A lower limit makes the battery last more years",
-            )
-        } else {
-            info("Battery charge limit", always(|| "This battery cannot limit charging".to_owned()))
-        };
-        let (c1, c2, c3) = (Rc::clone(&self.power), Rc::clone(&self.power), Rc::clone(&self.power));
-        vec![
+        let mut sections = vec![
             Section::new(
                 "Buttons",
                 vec![
@@ -255,20 +248,34 @@ impl PowerPage {
                     "Also on the Lock & login page",
                 )],
             ),
-            Section::new(
-                "Battery",
-                vec![
-                    choice(
-                        "When the battery is almost empty",
-                        always(move || with_current(&CRITICAL_LABELS, &c1.critical_action())),
-                        always(move || c2.critical_action()),
-                        set(move |action: String| c3.set_critical_action(&action)),
-                        "",
-                    ),
-                    charge,
-                ],
-            ),
-        ]
+        ];
+        if self.power.battery().ok().flatten().is_some() {
+            let (c1, c2, c3) = (Rc::clone(&self.power), Rc::clone(&self.power), Rc::clone(&self.power));
+            let mut bat_controls = vec![choice(
+                "When the battery is almost empty",
+                always(move || with_current(&CRITICAL_LABELS, &c1.critical_action())),
+                always(move || c2.critical_action()),
+                set(move |action: String| c3.set_critical_action(&action)),
+                "",
+            )];
+            if self.power.charge_limit().is_some() {
+                let (reading, writing) = (Rc::clone(&self.power), Rc::clone(&self.power));
+                bat_controls.push(slider(
+                    "Stop charging at",
+                    CHARGE_LOWEST,
+                    FULL,
+                    CHARGE_STEP,
+                    #[allow(clippy::cast_precision_loss)] // a percentage
+                    always(move || reading.charge_limit().filter(|l| *l != 0).map_or(FULL, |l| l as f64)),
+                    #[allow(clippy::cast_possible_truncation)] // Python's int(): toward zero
+                    set(move |percent: f64| writing.set_charge_limit(percent.trunc() as i64)),
+                    " %",
+                    "A lower limit makes the battery last more years",
+                ));
+            }
+            sections.push(Section::new("Battery", bat_controls));
+        }
+        sections
     }
 
     /// The page.
@@ -341,14 +348,26 @@ mod tests {
     }
 
     #[test]
-    fn a_desktop_without_battery_or_charge_limit_says_so() {
+    fn desktop_without_battery_or_lid_hides_laptop_clutter() {
         let root = tempfile::tempdir().unwrap();
         let view = page(&Rc::new(FakePower::new(false, None)), root.path());
         let found = Found::of([view.basic(), view.advanced()].concat());
-        assert_eq!((found.info("Battery").get)().unwrap(), "No battery");
-        assert_eq!((found.info("Battery health").get)().unwrap(), "Not reported");
-        assert_eq!((found.info("Battery charge limit").get)().unwrap(), "This battery cannot limit charging");
+        assert!(!found.has("Battery"), "desktop without battery hides Battery info");
+        assert!(!found.has("Battery health"), "desktop without battery hides Battery health");
+        assert!(!found.has("When the lid is closed"), "desktop without lid hides Lid section");
+        assert!(!found.has("When the battery is almost empty"), "desktop hides critical battery action");
+        assert!(!found.has("Battery charge limit"), "desktop hides unsupported charge limit clutter");
         assert!(!found.has("Stop charging at"));
+        assert!(found.has("Keep awake"));
+        assert!(found.has("Sleep after"));
         assert_eq!(minute_options()[..3], menu(&[("0", "Never"), ("1", "1 minute"), ("2", "2 minutes")]));
+
+        // A laptop whose battery cannot set a charge limit keeps Battery but hides the unsupported slider.
+        let laptop_no_limit = page(&Rc::new(FakePower::new(true, None)), root.path());
+        let f_lap = Found::of([laptop_no_limit.basic(), laptop_no_limit.advanced()].concat());
+        assert!(f_lap.has("Battery"));
+        assert!(f_lap.has("When the lid is closed"));
+        assert!(!f_lap.has("Stop charging at"));
+        assert!(!f_lap.has("Battery charge limit"));
     }
 }

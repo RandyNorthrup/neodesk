@@ -4737,3 +4737,293 @@ fn xdg_toplevel_icon_abrupt_client_disconnect_never_panics_compositor() -> TestR
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[derive(Default)]
+struct SmoothScrollClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    wm_base: Option<xdg_wm_base::XdgWmBase>,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    vptr_mgr: Option<ZwlrVirtualPointerManagerV1>,
+    configured: bool,
+    axis_values: Vec<f64>,
+    axis_stops: usize,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(reg.bind(name, version.min(5), qh, ())),
+                "wl_shm" => state.shm = Some(reg.bind(name, 1, qh, ())),
+                "xdg_wm_base" => state.wm_base = Some(reg.bind(name, version.min(2), qh, ())),
+                "wl_seat" => state.seat = Some(reg.bind(name, version.min(8), qh, ())),
+                "zwlr_virtual_pointer_manager_v1" => state.vptr_mgr = Some(reg.bind(name, version.min(2), qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_surface::WlSurface, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_shm::WlShm, ()> for SmoothScrollClient {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial);
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        xdg: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg.ack_configure(serial);
+            state.configured = true;
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        _: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities: wayland_client::WEnum::Value(caps) } = event
+            && caps.contains(wl_seat::Capability::Pointer)
+            && state.pointer.is_none()
+        {
+            state.pointer = Some(seat.get_pointer(qh, ()));
+        }
+    }
+}
+impl Dispatch<wl_pointer::WlPointer, ()> for SmoothScrollClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Axis {
+                axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } => {
+                state.axis_values.push(value);
+            }
+            wl_pointer::Event::AxisStop {
+                axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                ..
+            } => {
+                state.axis_stops += 1;
+            }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerManagerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ZwlrVirtualPointerV1, ()> for SmoothScrollClient {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrVirtualPointerV1,
+        _: wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+#[test]
+fn smooth_scroll_default_on_eases_wheel_and_live_reloads_off() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-smooth-scroll";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<SmoothScrollClient>();
+    let qh = queue.handle();
+    let mut st = SmoothScrollClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let vptr = st.vptr_mgr.as_ref().ok_or("missing vptr_mgr")?.create_virtual_pointer(None, &qh, ());
+
+    // Map a full-screen toplevel to receive pointer wheel events.
+    let surf = comp.create_surface(&qh, ());
+    let xdg = wm.get_xdg_surface(&surf, &qh, ());
+    let top = xdg.get_toplevel(&qh, ());
+    top.set_title("SmoothScrollApp".to_owned());
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    let f = tempfile::NamedTempFile::new()?;
+    let len = 640_i32 * 480 * 4;
+    f.as_file().set_len(u64::try_from(len)?)?;
+    let pool = shm.create_pool(f.as_file().as_fd(), len, &qh, ());
+    let buf = pool.create_buffer(0, 640, 480, 640 * 4, wl_shm::Format::Argb8888, &qh, ());
+    surf.attach(Some(&buf), 0, 0);
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    // Place virtual pointer over the mapped toplevel.
+    vptr.motion_absolute(10, 320, 240, 1280, 800);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+
+    // 1. Default config has smooth_scroll = true: a single 45.0 px discrete wheel notch MUST ease
+    //    across multiple sub-frames and conserve 100% of total scroll distance.
+    vptr.axis(20, wl_pointer::Axis::VerticalScroll, 45.0);
+    vptr.frame();
+    let deadline = Instant::now() + Duration::from_millis(450);
+    while Instant::now() < deadline && st.axis_stops == 0 {
+        queue.roundtrip(&mut st)?;
+        thread::sleep(Duration::from_millis(12));
+    }
+    let smooth_frames = st.axis_values.len();
+    let smooth_total: f64 = st.axis_values.iter().sum();
+    assert!(
+        smooth_frames >= 4,
+        "default smooth_scroll=true must deliver multiple eased axis frames, got {smooth_frames} ({:?})",
+        st.axis_values
+    );
+    assert!(
+        (smooth_total - 45.0).abs() < 0.05,
+        "smooth_scroll must conserve total scroll delta (expected 45.0, got {smooth_total:.3})"
+    );
+    assert!(st.axis_stops >= 1, "smooth_scroll must emit wl_pointer::axis_stop upon settling");
+
+    // 2. Persist smooth_scroll = false in $XDG_STATE_HOME/neodesk/hyprland-settings.json and live-reload:
+    //    the next wheel notch MUST deliver a single uninterpolated 45.0 px frame immediately.
+    let settings_dir = state_home.join("neodesk");
+    std::fs::create_dir_all(&settings_dir)?;
+    std::fs::write(settings_dir.join("hyprland-settings.json"), r#"{"config":{"input":{"smooth_scroll":false}}}"#)?;
+    client.reload_config()?;
+    st.axis_values.clear();
+    st.axis_stops = 0;
+
+    vptr.axis(500, wl_pointer::Axis::VerticalScroll, 45.0);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    thread::sleep(Duration::from_millis(60));
+    queue.roundtrip(&mut st)?;
+    assert_eq!(
+        st.axis_values.len(),
+        1,
+        "smooth_scroll=false must emit exactly 1 raw axis frame, got {:?}",
+        st.axis_values
+    );
+    assert!((st.axis_values[0] - 45.0).abs() < 0.01);
+
+    top.destroy();
+    xdg.destroy();
+    surf.destroy();
+    vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

@@ -1437,17 +1437,23 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 state.needs_redraw = true;
             }
             zwlr_virtual_pointer_v1::Request::Axis { time, axis, value } => {
-                let mut frame = AxisFrame::new(time);
-                match axis {
-                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => {
-                        frame = frame.value(Axis::Horizontal, value);
+                let (h, v) = match axis {
+                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => (value, 0.0),
+                    _ => (0.0, value),
+                };
+                if state.input_prefs.smooth_scroll && (h != 0.0 || v != 0.0) {
+                    crate::backend::enqueue_smooth_wheel(state, h, v, time);
+                } else {
+                    let mut frame = AxisFrame::new(time).source(smithay::backend::input::AxisSource::Wheel);
+                    if h != 0.0 {
+                        frame = frame.value(Axis::Horizontal, h);
                     }
-                    _ => {
-                        frame = frame.value(Axis::Vertical, value);
+                    if v != 0.0 {
+                        frame = frame.value(Axis::Vertical, v);
                     }
-                }
-                if let Some(pointer) = state.seat.get_pointer() {
-                    pointer.axis(state, frame);
+                    if let Some(pointer) = state.seat.get_pointer() {
+                        pointer.axis(state, frame);
+                    }
                 }
             }
             zwlr_virtual_pointer_v1::Request::Frame => {

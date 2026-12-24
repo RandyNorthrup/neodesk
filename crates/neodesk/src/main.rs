@@ -154,6 +154,11 @@ enum Native {
     Drives(Vec<String>),
     /// `cluster [status|worker|encode|llm ...]`: Thunderbolt daisy-chain unified compute cluster CLI.
     Cluster(Vec<String>),
+    /// `devices list [--all | --json]`: inspect bare-metal hardware inventory from the CLI (`H237`).
+    DevicesList {
+        include_hidden: bool,
+        json: bool,
+    },
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
@@ -258,6 +263,16 @@ fn parse(args: &[String]) -> Option<Native> {
         ["apps"] => Native::Surface(Request::new("all-apps")),
         ["settings"] => Native::Surface(Request::new("settings").with("page", "")),
         ["settings", page] if !page.starts_with('-') => Native::Surface(Request::new("settings").with("page", *page)),
+        ["devices"] => Native::Surface(Request::new("devices").with("action", "toggle")),
+        ["devices", action @ ("toggle" | "open" | "close" | "scan")] => {
+            Native::Surface(Request::new("devices").with("action", *action))
+        }
+        ["devices", "list"] => Native::DevicesList { include_hidden: false, json: false },
+        ["devices", "list", "--all"] => Native::DevicesList { include_hidden: true, json: false },
+        ["devices", "list", "--json"] => Native::DevicesList { include_hidden: false, json: true },
+        ["devices", "list", "--all", "--json"] | ["devices", "list", "--json", "--all"] => {
+            Native::DevicesList { include_hidden: true, json: true }
+        }
         ["task-manager"] => Native::Surface(Request::new("task-manager").with("tab", "")),
         ["task-manager", tab] if !tab.starts_with('-') => {
             Native::Surface(Request::new("task-manager").with("tab", *tab))
@@ -1095,6 +1110,7 @@ fn run(args: &[String]) -> u8 {
         Native::Warm => return beside(SHELL, &[]),
         Native::Bar => return beside(BAR, &[]),
         Native::BarMenuBar(action) => return bar_menubar_command(action),
+        Native::DevicesList { include_hidden, json } => return devices_list_command(*include_hidden, *json),
         Native::View(files) => return beside(VIEW, &resolve_drive_args(files)),
         Native::Notes => return beside(NOTES, &[]),
         Native::Calculator => return beside(CALCULATOR, &[]),
@@ -1147,6 +1163,7 @@ fn run(args: &[String]) -> u8 {
         | Native::Warm
         | Native::Bar
         | Native::BarMenuBar(_)
+        | Native::DevicesList { .. }
         | Native::View(_)
         | Native::Notes
         | Native::Calculator
@@ -1433,6 +1450,44 @@ fn workspace_command(args: &[String]) -> u8 {
     }
 }
 
+fn devices_list_command(include_hidden: bool, as_json: bool) -> u8 {
+    use neodesk_core::devices::{DeviceCategory, DeviceInventory};
+    let inv = DeviceInventory::scan_system();
+    if as_json {
+        let mut filtered_inv = inv.clone();
+        if !include_hidden {
+            filtered_inv.devices.retain(|d| !d.hidden);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&filtered_inv) {
+            say(&text);
+            return EXIT_OK;
+        }
+        complain("failed to serialize device inventory");
+        return EXIT_FAILED;
+    }
+    say(&format!("{}  ·  Linux {}  ·  {}", inv.hostname, inv.kernel, inv.firmware));
+    let matched = inv.filtered(include_hidden, "");
+    for cat in DeviceCategory::ALL {
+        let entries: Vec<_> = matched.iter().filter(|d| d.category == cat).collect();
+        if entries.is_empty() {
+            continue;
+        }
+        say(&format!("\n{} ({})", cat.label(), entries.len()));
+        for dev in entries {
+            let drv = dev.driver.as_deref().unwrap_or("none");
+            let caps =
+                if dev.capabilities.is_empty() { String::new() } else { format!(" [{}]", dev.capabilities.join(", ")) };
+            say(&format!(
+                "  - {} ({})  driver={drv}  status={}{caps}",
+                dev.name,
+                dev.manufacturer,
+                dev.health.short_label()
+            ));
+        }
+    }
+    EXIT_OK
+}
+
 fn main() -> ExitCode {
     STARTED.get_or_init(ipc::boot_clock_now);
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1542,6 +1597,24 @@ mod tests {
         assert_eq!(
             parse(&words("switcher --view=gallery")),
             Some(Native::Surface(Request::new("switcher").with("view", "gallery")))
+        );
+    }
+
+    #[test]
+    fn devices_subcommands_are_parsed_natively() {
+        assert_eq!(parse(&words("devices")), Some(Native::Surface(Request::new("devices").with("action", "toggle"))));
+        assert_eq!(
+            parse(&words("devices open")),
+            Some(Native::Surface(Request::new("devices").with("action", "open")))
+        );
+        assert_eq!(
+            parse(&words("devices scan")),
+            Some(Native::Surface(Request::new("devices").with("action", "scan")))
+        );
+        assert_eq!(parse(&words("devices list")), Some(Native::DevicesList { include_hidden: false, json: false }));
+        assert_eq!(
+            parse(&words("devices list --all --json")),
+            Some(Native::DevicesList { include_hidden: true, json: true })
         );
     }
 

@@ -45,11 +45,18 @@ pub const SWITCH: [(&str, &str); 5] = [
 ];
 /// Pointer acceleration profiles.
 pub const ACCEL: [(&str, &str); 2] = [("adaptive", "Adaptive"), ("flat", "Flat (none)")];
+/// Trackpad physical click methods.
+pub const TOUCHPAD_CLICK_METHODS: [(&str, &str); 2] =
+    [("clickfinger", "Two-finger click"), ("button_areas", "Bottom-right corner")];
+/// Smart pencil / drawing tablet pressure response curves.
+pub const PRESSURE_CURVES: [(&str, &str); 3] =
+    [("soft", "Soft (lighter touch)"), ("linear", "Linear (balanced)"), ("firm", "Firm (heavier press)")];
 /// The numeric input options Settings changes, with the range it accepts (Hyprland itself checks none of them).
-pub const NUMBERS: [(&[&str], (f64, f64)); 3] = [
+pub const NUMBERS: [(&[&str], (f64, f64)); 4] = [
     (&["input", "repeat_delay"], (100.0, 1000.0)), // ms before a held key repeats
     (&["input", "repeat_rate"], (10.0, 80.0)),     // repeats per second
     (&["input", "sensitivity"], (-1.0, 1.0)),      // pointer speed; libinput's range
+    (&["input", "touchpad", "scroll_factor"], (0.25, 3.0)), // trackpad scroll speed multiplier
 ];
 /// The most layouts one can use.
 pub const MAX_LAYOUTS: usize = 4;
@@ -212,6 +219,12 @@ impl Keyboard {
         mine.or_else(|| (self.read_option)(&path.join(":")))
     }
 
+    /// Read a boolean input option, falling back to `default` when neither NeoDesk nor the compositor has set it.
+    #[must_use]
+    pub fn bool_option(&self, path: &[&str], default: bool) -> bool {
+        self.get(path).map_or(default, |v| pyvalue::truthy(&v))
+    }
+
     /// Change an input option now and for later sessions.
     ///
     /// # Errors
@@ -243,6 +256,39 @@ impl Keyboard {
             return Err(SettingError(format!("{} is not a pointer acceleration profile", pyrepr::string(profile))));
         }
         self.set(&["input", "accel_profile"], Value::String(profile.to_owned()))
+    }
+
+    /// Trackpad physical click method: one of [`TOUCHPAD_CLICK_METHODS`].
+    ///
+    /// # Errors
+    /// Not a valid click method, or as [`Self::set`].
+    pub fn set_touchpad_click_method(&self, method: &str) -> Res<()> {
+        if !TOUCHPAD_CLICK_METHODS.iter().any(|(k, _)| *k == method) {
+            return Err(SettingError(format!("{} is not a trackpad click method", pyrepr::string(method))));
+        }
+        self.set(&["input", "touchpad", "click_method"], Value::String(method.to_owned()))
+    }
+
+    /// Smart pencil / drawing tablet pressure curve: one of [`PRESSURE_CURVES`].
+    ///
+    /// # Errors
+    /// Not a valid pressure curve, or as [`Self::set`].
+    pub fn set_tablet_pressure_curve(&self, curve: &str) -> Res<()> {
+        if !PRESSURE_CURVES.iter().any(|(k, _)| *k == curve) {
+            return Err(SettingError(format!("{} is not a stylus pressure curve", pyrepr::string(curve))));
+        }
+        self.set(&["input", "tablet", "pressure_curve"], Value::String(curve.to_owned()))
+    }
+
+    /// Map a touchscreen (`"touchscreen"`) or drawing tablet (`"tablet"`) to a specific display output (`""` = Auto).
+    ///
+    /// # Errors
+    /// Unsupported input section, or as [`Self::set`].
+    pub fn set_mapped_output(&self, section: &str, output: &str) -> Res<()> {
+        if !matches!(section, "touchscreen" | "tablet") {
+            return Err(SettingError(format!("{} cannot be mapped to a display", pyrepr::string(section))));
+        }
+        self.set(&["input", section, "output"], Value::String(output.to_owned()))
     }
 
     fn text_option(&self, path: &[&str], default: &str) -> String {

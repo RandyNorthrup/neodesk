@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Live pointer, touchpad, and keyboard input preferences loaded from Settings
-//! (`$XDG_STATE_HOME/neodesk/hyprland-settings.json`) and applied directly to `libinput` and XKB.
+//! Live mouse, smooth-scrolling, touchpad, touchscreen, smart pencil / stylus, and keyboard input
+//! preferences loaded from Settings (`$XDG_STATE_HOME/neodesk/hyprland-settings.json`) and applied
+//! directly to `libinput`, `SmoothScroller`, `TouchGestureTracker`, `zwp_tablet_manager_v2`, and XKB.
 
 use std::fs;
 use std::path::Path;
@@ -20,22 +21,81 @@ pub enum PointerAccelProfile {
     Flat,
 }
 
+/// Physical touchpad click-button behaviour sent to `libinput`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchpadClickMethod {
+    /// Multi-finger click anywhere on the trackpad (2-finger = right click, 3-finger = middle click).
+    Clickfinger,
+    /// Dedicated bottom-left / bottom-right click zones.
+    ButtonAreas,
+}
+
+/// Stylus / smart pencil pressure response curve applied before forwarding `zwp_tablet_tool_v2::pressure`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabletPressureCurve {
+    /// Light touch reaches higher pressure quickly (`p^0.65`).
+    Soft,
+    /// Direct 1:1 hardware pressure (`p`).
+    Linear,
+    /// Requires firmer strokes for full pressure (`p^1.55`).
+    Firm,
+}
+
+impl TabletPressureCurve {
+    /// Map a normalised `[0.0, 1.0]` stylus pressure value through this curve.
+    #[must_use]
+    pub fn apply(self, raw: f64) -> f64 {
+        let clamped = raw.clamp(0.0, 1.0);
+        match self {
+            Self::Soft => clamped.powf(0.65),
+            Self::Linear => clamped,
+            Self::Firm => clamped.powf(1.55),
+        }
+    }
+}
+
 /// Complete live input preferences owned by `neodesk-comp`.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::struct_excessive_bools)] // independent OS input toggles mapped 1:1 from Settings
 pub struct InputPreferences {
+    /// Enable silky 120 Hz mouse-wheel smooth scrolling (`input.smooth_scroll`, ON by default).
+    pub smooth_scroll: bool,
+    /// Enable natural (reverse) scrolling on discrete mice (`input.mouse.natural_scroll`).
+    pub mouse_natural_scroll: bool,
+    /// Swap primary/secondary buttons on mice (`input.left_handed`).
+    pub mouse_left_handed: bool,
     /// Enable tap-to-click on touchpads (`input.touchpad.tap_to_click`).
     pub tap_to_click: bool,
     /// Enable natural (reverse) scrolling on touchpads (`input.touchpad.natural_scroll`).
     pub natural_scroll: bool,
     /// Disable touchpad while typing (`input.touchpad.disable_while_typing`).
     pub disable_while_typing: bool,
+    /// Touchpad physical click method (`input.touchpad.click_method`).
+    pub touchpad_click_method: TouchpadClickMethod,
+    /// Touchpad continuous scroll speed multiplier in `[0.25, 3.0]` (`input.touchpad.scroll_factor`).
+    pub touchpad_scroll_factor: f64,
     /// Pointer speed / sensitivity in `[-1.0, 1.0]` (`input.sensitivity`).
     pub pointer_speed: f64,
     /// Pointer acceleration profile (`input.accel_profile`).
     pub accel_profile: PointerAccelProfile,
     /// Whether 3-finger horizontal swipes switch workspaces.
     pub workspace_swipe: bool,
+    /// Enable touchscreen edge & multi-finger gestures (`input.touchscreen.gestures`).
+    pub touch_gestures_enabled: bool,
+    /// Automatically show the On-Screen Keyboard on touch text fields (`input.touchscreen.auto_osk`).
+    pub touch_auto_osk: bool,
+    /// Synthesize right-click on 550 ms touchscreen long-press (`input.touchscreen.long_press_right_click`).
+    pub touch_long_press_right_click: bool,
+    /// Optional explicit output name for touchscreens (`input.touchscreen.output`, empty = auto).
+    pub touch_output: String,
+    /// Rotate drawing tablet / smart pencil 180° for left-handed use (`input.tablet.left_handed`).
+    pub tablet_left_handed: bool,
+    /// Optional explicit output name for drawing tablets / smart pencils (`input.tablet.output`, empty = auto).
+    pub tablet_output: String,
+    /// Stylus / smart pencil pressure response curve (`input.tablet.pressure_curve`).
+    pub tablet_pressure_curve: TabletPressureCurve,
+    /// Forward stylus tilt axes to Wayland drawing apps (`input.tablet.tilt_enabled`).
+    pub tablet_tilt_enabled: bool,
     /// Key repeat rate in repeats/second (`input.repeat_rate`).
     pub repeat_rate: i32,
     /// Key repeat delay in milliseconds (`input.repeat_delay`).
@@ -49,12 +109,25 @@ pub struct InputPreferences {
 impl Default for InputPreferences {
     fn default() -> Self {
         Self {
+            smooth_scroll: true,
+            mouse_natural_scroll: false,
+            mouse_left_handed: false,
             tap_to_click: true,
             natural_scroll: true,
             disable_while_typing: true,
+            touchpad_click_method: TouchpadClickMethod::Clickfinger,
+            touchpad_scroll_factor: 1.0,
             pointer_speed: 0.0,
             accel_profile: PointerAccelProfile::Adaptive,
             workspace_swipe: true,
+            touch_gestures_enabled: true,
+            touch_auto_osk: true,
+            touch_long_press_right_click: true,
+            touch_output: String::new(),
+            tablet_left_handed: false,
+            tablet_output: String::new(),
+            tablet_pressure_curve: TabletPressureCurve::Linear,
+            tablet_tilt_enabled: true,
             repeat_rate: 25,
             repeat_delay: 600,
             kb_layout: String::new(),
@@ -90,46 +163,8 @@ impl InputPreferences {
         let Ok(root) = serde_json::from_str::<Value>(text) else {
             return prefs;
         };
-        let input = root.get("config").and_then(|c| c.get("input"));
-        if let Some(input) = input {
-            if let Some(tp) = input.get("touchpad") {
-                if let Some(v) = tp.get("tap_to_click").and_then(Value::as_bool) {
-                    prefs.tap_to_click = v;
-                }
-                if let Some(v) = tp.get("natural_scroll").and_then(Value::as_bool) {
-                    prefs.natural_scroll = v;
-                }
-                if let Some(v) = tp.get("disable_while_typing").and_then(Value::as_bool) {
-                    prefs.disable_while_typing = v;
-                }
-            }
-            if let Some(v) = input.get("sensitivity").and_then(Value::as_f64)
-                && v.is_finite()
-            {
-                prefs.pointer_speed = v.clamp(-1.0, 1.0);
-            }
-            if let Some(profile) = input.get("accel_profile").and_then(Value::as_str) {
-                prefs.accel_profile = match profile.trim().to_ascii_lowercase().as_str() {
-                    "flat" => PointerAccelProfile::Flat,
-                    _ => PointerAccelProfile::Adaptive,
-                };
-            }
-            if let Some(rate) = input.get("repeat_rate").and_then(Value::as_i64)
-                && let Ok(clamped) = i32::try_from(rate.clamp(1, 200))
-            {
-                prefs.repeat_rate = clamped;
-            }
-            if let Some(delay) = input.get("repeat_delay").and_then(Value::as_i64)
-                && let Ok(clamped) = i32::try_from(delay.clamp(100, 2000))
-            {
-                prefs.repeat_delay = clamped;
-            }
-            if let Some(layout) = input.get("kb_layout").and_then(Value::as_str) {
-                layout.trim().clone_into(&mut prefs.kb_layout);
-            }
-            if let Some(opts) = input.get("kb_options").and_then(Value::as_str) {
-                opts.trim().clone_into(&mut prefs.kb_options);
-            }
+        if let Some(input) = root.get("config").and_then(|c| c.get("input")) {
+            prefs.parse_input_section(input);
         }
         // If Settings explicitly saved a `gestures` array, honor whether a 3-finger horizontal workspace swipe is listed.
         if let Some(gestures) = root.get("gestures").and_then(Value::as_array) {
@@ -140,6 +175,116 @@ impl InputPreferences {
         }
         prefs
     }
+
+    fn parse_input_section(&mut self, input: &Value) {
+        if let Some(v) = input.get("smooth_scroll").and_then(Value::as_bool) {
+            self.smooth_scroll = v;
+        }
+        if let Some(v) = input.get("left_handed").and_then(Value::as_bool) {
+            self.mouse_left_handed = v;
+        }
+        if let Some(v) = input.get("natural_scroll").and_then(Value::as_bool) {
+            self.mouse_natural_scroll = v;
+        }
+        if let Some(mouse) = input.get("mouse")
+            && let Some(v) = mouse.get("natural_scroll").and_then(Value::as_bool)
+        {
+            self.mouse_natural_scroll = v;
+        }
+        if let Some(tp) = input.get("touchpad") {
+            self.parse_touchpad_section(tp);
+        }
+        if let Some(ts) = input.get("touchscreen") {
+            self.parse_touchscreen_section(ts);
+        }
+        if let Some(tab) = input.get("tablet") {
+            self.parse_tablet_section(tab);
+        }
+        if let Some(v) = input.get("sensitivity").and_then(Value::as_f64)
+            && v.is_finite()
+        {
+            self.pointer_speed = v.clamp(-1.0, 1.0);
+        }
+        if let Some(profile) = input.get("accel_profile").and_then(Value::as_str) {
+            self.accel_profile = match profile.trim().to_ascii_lowercase().as_str() {
+                "flat" => PointerAccelProfile::Flat,
+                _ => PointerAccelProfile::Adaptive,
+            };
+        }
+        if let Some(rate) = input.get("repeat_rate").and_then(Value::as_i64)
+            && let Ok(clamped) = i32::try_from(rate.clamp(1, 200))
+        {
+            self.repeat_rate = clamped;
+        }
+        if let Some(delay) = input.get("repeat_delay").and_then(Value::as_i64)
+            && let Ok(clamped) = i32::try_from(delay.clamp(100, 2000))
+        {
+            self.repeat_delay = clamped;
+        }
+        if let Some(layout) = input.get("kb_layout").and_then(Value::as_str) {
+            layout.trim().clone_into(&mut self.kb_layout);
+        }
+        if let Some(opts) = input.get("kb_options").and_then(Value::as_str) {
+            opts.trim().clone_into(&mut self.kb_options);
+        }
+    }
+
+    fn parse_touchpad_section(&mut self, tp: &Value) {
+        if let Some(v) = tp.get("tap_to_click").and_then(Value::as_bool) {
+            self.tap_to_click = v;
+        }
+        if let Some(v) = tp.get("natural_scroll").and_then(Value::as_bool) {
+            self.natural_scroll = v;
+        }
+        if let Some(v) = tp.get("disable_while_typing").and_then(Value::as_bool) {
+            self.disable_while_typing = v;
+        }
+        if let Some(method) = tp.get("click_method").and_then(Value::as_str) {
+            self.touchpad_click_method = match method.trim().to_ascii_lowercase().as_str() {
+                "button_areas" | "areas" => TouchpadClickMethod::ButtonAreas,
+                _ => TouchpadClickMethod::Clickfinger,
+            };
+        }
+        if let Some(v) = tp.get("scroll_factor").and_then(Value::as_f64)
+            && v.is_finite()
+        {
+            self.touchpad_scroll_factor = v.clamp(0.25, 3.0);
+        }
+    }
+
+    fn parse_touchscreen_section(&mut self, ts: &Value) {
+        if let Some(v) = ts.get("gestures_enabled").or_else(|| ts.get("gestures")).and_then(Value::as_bool) {
+            self.touch_gestures_enabled = v;
+        }
+        if let Some(v) = ts.get("auto_osk").and_then(Value::as_bool) {
+            self.touch_auto_osk = v;
+        }
+        if let Some(v) = ts.get("long_press_right_click").and_then(Value::as_bool) {
+            self.touch_long_press_right_click = v;
+        }
+        if let Some(out) = ts.get("output").and_then(Value::as_str) {
+            out.trim().clone_into(&mut self.touch_output);
+        }
+    }
+
+    fn parse_tablet_section(&mut self, tab: &Value) {
+        if let Some(v) = tab.get("left_handed").and_then(Value::as_bool) {
+            self.tablet_left_handed = v;
+        }
+        if let Some(v) = tab.get("tilt_enabled").and_then(Value::as_bool) {
+            self.tablet_tilt_enabled = v;
+        }
+        if let Some(out) = tab.get("output").and_then(Value::as_str) {
+            out.trim().clone_into(&mut self.tablet_output);
+        }
+        if let Some(curve) = tab.get("pressure_curve").and_then(Value::as_str) {
+            self.tablet_pressure_curve = match curve.trim().to_ascii_lowercase().as_str() {
+                "soft" => TabletPressureCurve::Soft,
+                "firm" => TabletPressureCurve::Firm,
+                _ => TabletPressureCurve::Linear,
+            };
+        }
+    }
 }
 
 #[cfg(test)]
@@ -147,32 +292,77 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_pointer_touchpad_and_keyboard_options_from_settings_json() {
+    fn smooth_scroll_is_enabled_by_default() {
+        let p = InputPreferences::default();
+        assert!(p.smooth_scroll);
+        assert!(p.touch_gestures_enabled);
+        assert!(p.touch_auto_osk);
+        assert!(p.touch_long_press_right_click);
+        assert!(p.tablet_tilt_enabled);
+        assert_eq!(p.tablet_pressure_curve, TabletPressureCurve::Linear);
+        assert_eq!(p.touchpad_click_method, TouchpadClickMethod::Clickfinger);
+        assert!((p.touchpad_scroll_factor - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parses_pointer_touchpad_touchscreen_tablet_and_keyboard_options() {
         let json = r#"{
             "config": {
                 "input": {
+                    "smooth_scroll": false,
+                    "left_handed": true,
                     "sensitivity": 0.6,
                     "accel_profile": "flat",
                     "repeat_rate": 45,
                     "repeat_delay": 250,
                     "kb_layout": "us,de",
                     "kb_options": "ctrl:swapcaps",
+                    "mouse": {
+                        "natural_scroll": true
+                    },
                     "touchpad": {
                         "tap_to_click": false,
                         "natural_scroll": false,
-                        "disable_while_typing": false
+                        "disable_while_typing": false,
+                        "click_method": "button_areas",
+                        "scroll_factor": 1.6
+                    },
+                    "touchscreen": {
+                        "gestures": false,
+                        "auto_osk": false,
+                        "long_press_right_click": false,
+                        "output": "eDP-1"
+                    },
+                    "tablet": {
+                        "left_handed": true,
+                        "output": "DP-1",
+                        "pressure_curve": "soft",
+                        "tilt_enabled": false
                     }
                 }
             },
             "gestures": []
         }"#;
         let p = InputPreferences::parse_json(json);
+        assert!(!p.smooth_scroll);
+        assert!(p.mouse_left_handed);
+        assert!(p.mouse_natural_scroll);
         assert!(!p.tap_to_click);
         assert!(!p.natural_scroll);
         assert!(!p.disable_while_typing);
+        assert_eq!(p.touchpad_click_method, TouchpadClickMethod::ButtonAreas);
+        assert!((p.touchpad_scroll_factor - 1.6).abs() < 1e-9);
         assert!((p.pointer_speed - 0.6).abs() < 1e-9);
         assert_eq!(p.accel_profile, PointerAccelProfile::Flat);
         assert!(!p.workspace_swipe);
+        assert!(!p.touch_gestures_enabled);
+        assert!(!p.touch_auto_osk);
+        assert!(!p.touch_long_press_right_click);
+        assert_eq!(p.touch_output, "eDP-1");
+        assert!(p.tablet_left_handed);
+        assert_eq!(p.tablet_output, "DP-1");
+        assert_eq!(p.tablet_pressure_curve, TabletPressureCurve::Soft);
+        assert!(!p.tablet_tilt_enabled);
         assert_eq!(p.repeat_rate, 45);
         assert_eq!(p.repeat_delay, 250);
         assert_eq!(p.kb_layout, "us,de");
@@ -180,12 +370,16 @@ mod tests {
     }
 
     #[test]
-    fn clamps_out_of_range_speed_and_falls_back_cleanly() {
-        let p = InputPreferences::parse_json(r#"{"config":{"input":{"sensitivity":9.5,"accel_profile":"unknown"}}}"#);
+    fn clamps_out_of_range_values_and_applies_pressure_curves() {
+        let p = InputPreferences::parse_json(
+            r#"{"config":{"input":{"sensitivity":9.5,"accel_profile":"unknown","touchpad":{"scroll_factor":99.0}}}}"#,
+        );
         assert!((p.pointer_speed - 1.0).abs() < 1e-9);
+        assert!((p.touchpad_scroll_factor - 3.0).abs() < 1e-9);
         assert_eq!(p.accel_profile, PointerAccelProfile::Adaptive);
-        assert!(p.tap_to_click);
-        assert!(p.natural_scroll);
-        assert!(p.disable_while_typing);
+        assert!(p.smooth_scroll);
+        assert!(TabletPressureCurve::Soft.apply(0.5) > 0.5);
+        assert!((TabletPressureCurve::Linear.apply(0.5) - 0.5).abs() < 1e-9);
+        assert!(TabletPressureCurve::Firm.apply(0.5) < 0.5);
     }
 }

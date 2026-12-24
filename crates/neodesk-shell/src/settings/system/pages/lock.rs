@@ -403,14 +403,13 @@ impl LockPage {
         }
     }
 
-    /// Basic settings.
+    /// Basic settings (hardware-adaptive `H238`: hides Fingerprints when no biometric reader is present).
     #[must_use]
     pub fn basic(self: &Rc<Self>) -> Vec<Section> {
         let (reading, writing) = (Rc::clone(&self.s.idle), Rc::clone(&self.s.idle));
-        let (listing, enrolling) = (Rc::clone(self), Rc::clone(self));
         let (pin_stat, pin_k_get, pin_k_set, pin_set, pin_clear) =
             (Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self), Rc::clone(self));
-        vec![
+        let mut sections = vec![
             Section::new(
                 "Locking",
                 vec![
@@ -461,7 +460,10 @@ impl LockPage {
                     ),
                 ],
             ),
-            Section::new(
+        ];
+        if self.s.prints.has_reader() {
+            let (listing, enrolling) = (Rc::clone(self), Rc::clone(self));
+            sections.push(Section::new(
                 "Fingerprints",
                 vec![
                     rows("Saved fingerprints", always(move || listing.finger_rows()), "No fingerprints saved", ""),
@@ -472,8 +474,9 @@ impl LockPage {
                         false,
                     ),
                 ],
-            ),
-        ]
+            ));
+        }
+        sections
     }
 
     /// Advanced settings.
@@ -703,5 +706,16 @@ mod tests {
             assert_eq!(msg.as_deref(), Some("Login & lock PIN removed"));
             assert_eq!(*s.asked.borrow(), vec![vec!["pin-clear".to_owned(), user]]);
         }
+    }
+
+    #[test]
+    fn no_fingerprint_reader_hides_fingerprints_section() {
+        let (desktop, _received, _home) = desktop();
+        let s = setup(&desktop, "");
+        s.prints.present.set(false);
+        let found = Found::of(s.page.basic());
+        assert!(!found.has("Saved fingerprints"), "machine without fingerprint reader hides Fingerprints");
+        assert!(!found.has("Add a fingerprint"));
+        assert!(found.has("PIN status"));
     }
 }

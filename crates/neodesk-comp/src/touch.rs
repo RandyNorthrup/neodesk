@@ -410,9 +410,13 @@ pub(crate) fn down<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchDow
         crate::handlers::focus_at(state, location);
     }
     state.touch_slots.insert(slot);
-    if let Some(press_gen) = state.touch_gestures.on_down(slot, location, geo) {
+    if let Some(press_gen) = state.touch_gestures.on_down(slot, location, geo)
+        && state.input_prefs.touch_long_press_right_click
+    {
         let _ = state.loop_handle.insert_source(Timer::from_duration(LONG_PRESS_DELAY), move |_, &mut (), comp| {
-            if let Some(pos) = comp.touch_gestures.fire_long_press(press_gen) {
+            if comp.input_prefs.touch_long_press_right_click
+                && let Some(pos) = comp.touch_gestures.fire_long_press(press_gen)
+            {
                 synthesize_right_click(comp, pos);
             }
             TimeoutAction::Drop
@@ -433,7 +437,9 @@ pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchM
         return;
     };
     let (action, pinch) = state.touch_gestures.on_motion(event.slot(), location);
-    if let Some(act) = action {
+    if state.input_prefs.touch_gestures_enabled
+        && let Some(act) = action
+    {
         if let Some(touch) = state.seat.get_touch() {
             touch.cancel(state);
         }
@@ -442,7 +448,9 @@ pub(crate) fn motion<B: InputBackend>(state: &mut NeoDeskComp, event: &B::TouchM
         state.needs_redraw = true;
         return;
     }
-    if let Some(transition) = pinch {
+    if state.input_prefs.touch_gestures_enabled
+        && let Some(transition) = pinch
+    {
         emit_pinch_transition(state, transition, event.time_msec());
     }
     let under = crate::backend::surface_under(state, location);

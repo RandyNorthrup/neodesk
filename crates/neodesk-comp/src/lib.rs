@@ -22,6 +22,7 @@ pub mod input_prefs;
 pub mod ipc;
 pub mod layout;
 pub mod protocols;
+pub mod smooth_scroll;
 pub mod state;
 pub mod touch;
 pub mod xwayland;
