@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::OwnedFd;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::wayland_server::backend::{GlobalId, ObjectId};
@@ -23,7 +24,9 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 use smithay::utils::{Point, Transform};
+use smithay::wayland::compositor::{self, Cacheable};
 use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
+use smithay::wayland::shm::with_buffer_contents;
 use wayland_protocols::ext::image_capture_source::v1::server::{
     ext_foreign_toplevel_image_capture_source_manager_v1::{self, ExtForeignToplevelImageCaptureSourceManagerV1},
     ext_image_capture_source_v1::{self, ExtImageCaptureSourceV1},
@@ -37,6 +40,10 @@ use wayland_protocols::ext::image_copy_capture::v1::server::{
 use wayland_protocols::wp::tearing_control::v1::server::{
     wp_tearing_control_manager_v1::{self, WpTearingControlManagerV1},
     wp_tearing_control_v1::{self, PresentationHint, WpTearingControlV1},
+};
+use wayland_protocols::xdg::toplevel_icon::v1::server::{
+    xdg_toplevel_icon_manager_v1::{self, XdgToplevelIconManagerV1},
+    xdg_toplevel_icon_v1::{self, XdgToplevelIconV1},
 };
 use wayland_protocols_wlr::gamma_control::v1::server::{
     zwlr_gamma_control_manager_v1::{self, ZwlrGammaControlManagerV1},
@@ -229,7 +236,46 @@ pub struct CaptureFrameData {
     pub buffer: Option<WlBuffer>,
 }
 
-/// Central compositor state for screencopy, output management, output power, gamma, and tearing control.
+/// User data attached to an `xdg_toplevel_icon_v1` resource.
+///
+/// Replaces Smithay 0.7.0's built-in `XdgToplevelIconManager` to prevent a fatal compositor panic in
+/// `wayland-backend 0.3.17` (`client_id_from_ptr(client).unwrap()` inside `post_error`) when a disconnecting
+/// client's `wl_buffer` is destroyed before its `xdg_toplevel_icon_v1` during `wl_client_destroy`.
+#[derive(Debug, Default)]
+pub struct ToplevelIconData {
+    immutable: AtomicBool,
+    icon_name: Mutex<Option<String>>,
+    buffers: Mutex<Vec<(WlBuffer, i32, i32)>>,
+}
+
+impl ToplevelIconData {
+    fn freeze(&self) {
+        self.immutable.store(true, Ordering::Release);
+    }
+
+    fn is_immutable(&self) -> bool {
+        self.immutable.load(Ordering::Acquire)
+    }
+}
+
+/// Double-buffered `xdg_toplevel_icon_v1` attachment stored on `wl_surface`.
+#[derive(Debug, Clone, Default)]
+pub struct ToplevelIconSurfaceState {
+    /// Currently attached icon resource, if any.
+    pub icon: Option<XdgToplevelIconV1>,
+}
+
+impl Cacheable for ToplevelIconSurfaceState {
+    fn commit(&mut self, _dh: &DisplayHandle) -> Self {
+        self.clone()
+    }
+
+    fn merge_into(self, into: &mut Self, _dh: &DisplayHandle) {
+        *into = self;
+    }
+}
+
+/// Central compositor state for screencopy, output management, output power, gamma, tearing, and toplevel icons.
 pub struct ProtocolState {
     _screencopy_global: GlobalId,
     _output_manager_global: GlobalId,
@@ -239,6 +285,7 @@ pub struct ProtocolState {
     _toplevel_capture_source_global: GlobalId,
     _image_copy_capture_global: GlobalId,
     _virtual_pointer_global: GlobalId,
+    _toplevel_icon_global: GlobalId,
     /// Capture frames queued for the backend's next render.
     pub pending_captures: Vec<PendingCapture>,
     /// Physical capture size and scale per live capture session, keyed by session resource.
@@ -283,6 +330,7 @@ impl ProtocolState {
                 .create_global::<NeoDeskComp, ExtImageCopyCaptureManagerV1, ()>(1, ()),
             _virtual_pointer_global: display_handle
                 .create_global::<NeoDeskComp, ZwlrVirtualPointerManagerV1, ()>(2, ()),
+            _toplevel_icon_global: display_handle.create_global::<NeoDeskComp, XdgToplevelIconManagerV1, ()>(1, ()),
             pending_captures: Vec::new(),
             capture_session_sizes: HashMap::new(),
             capture_frame_buffers: HashMap::new(),
@@ -1408,6 +1456,149 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+// 7. xdg_toplevel_icon_v1 (disconnect-safe) --------------------------------------------------------------------------
+
+const TOPLEVEL_ICON_SIZES: [i32; 6] = [16, 24, 32, 48, 64, 128];
+
+impl GlobalDispatch<XdgToplevelIconManagerV1, ()> for NeoDeskComp {
+    fn bind(
+        _state: &mut Self,
+        _dh: &DisplayHandle,
+        _client: &Client,
+        resource: New<XdgToplevelIconManagerV1>,
+        _global_data: &(),
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        let manager = data_init.init(resource, ());
+        for size in TOPLEVEL_ICON_SIZES {
+            manager.icon_size(size);
+        }
+        manager.done();
+    }
+}
+
+impl Dispatch<XdgToplevelIconManagerV1, ()> for NeoDeskComp {
+    fn request(
+        state: &mut Self,
+        _client: &Client,
+        _resource: &XdgToplevelIconManagerV1,
+        request: xdg_toplevel_icon_manager_v1::Request,
+        _data: &(),
+        _dh: &DisplayHandle,
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            xdg_toplevel_icon_manager_v1::Request::CreateIcon { id } => {
+                data_init.init(id, ToplevelIconData::default());
+            }
+            xdg_toplevel_icon_manager_v1::Request::SetIcon { toplevel, icon } => {
+                let Some(wl_surface) = state
+                    .xdg_shell_state
+                    .toplevel_surfaces()
+                    .iter()
+                    .find(|t| t.xdg_toplevel() == &toplevel)
+                    .map(|t| t.wl_surface().clone())
+                else {
+                    return;
+                };
+                compositor::with_states(&wl_surface, |states| {
+                    let mut cached = states.cached_state.get::<ToplevelIconSurfaceState>();
+                    let pending = cached.pending();
+                    match icon {
+                        Some(icon_res) => {
+                            if let Some(icon_data) = icon_res.data::<ToplevelIconData>() {
+                                icon_data.freeze();
+                            }
+                            pending.icon = Some(icon_res);
+                        }
+                        None => {
+                            pending.icon = None;
+                        }
+                    }
+                });
+            }
+            xdg_toplevel_icon_manager_v1::Request::Destroy | _ => {}
+        }
+    }
+}
+
+impl Dispatch<XdgToplevelIconV1, ToplevelIconData> for NeoDeskComp {
+    fn request(
+        _state: &mut Self,
+        _client: &Client,
+        icon: &XdgToplevelIconV1,
+        request: xdg_toplevel_icon_v1::Request,
+        data: &ToplevelIconData,
+        dh: &DisplayHandle,
+        _data_init: &mut DataInit<'_, Self>,
+    ) {
+        match request {
+            xdg_toplevel_icon_v1::Request::SetName { icon_name } => {
+                if data.is_immutable() {
+                    if icon.client().is_some() {
+                        dh.post_error(
+                            icon,
+                            xdg_toplevel_icon_v1::Error::Immutable as u32,
+                            "Request made after the icon has been assigned to a toplevel via 'set_icon'".to_owned(),
+                        );
+                    }
+                    return;
+                }
+                if let Ok(mut name) = data.icon_name.lock() {
+                    *name = Some(icon_name);
+                }
+            }
+            xdg_toplevel_icon_v1::Request::AddBuffer { buffer, scale } => {
+                if data.is_immutable() {
+                    if icon.client().is_some() {
+                        dh.post_error(
+                            icon,
+                            xdg_toplevel_icon_v1::Error::Immutable as u32,
+                            "Request made after the icon has been assigned to a toplevel via 'set_icon'".to_owned(),
+                        );
+                    }
+                    return;
+                }
+                let Ok((width, height)) = with_buffer_contents(&buffer, |_, _, spec| (spec.width, spec.height)) else {
+                    if icon.client().is_some() {
+                        dh.post_error(
+                            icon,
+                            xdg_toplevel_icon_v1::Error::InvalidBuffer as u32,
+                            "The wl_buffer must be backed by wl_shm".to_owned(),
+                        );
+                    }
+                    return;
+                };
+                if width != height || width <= 0 {
+                    if icon.client().is_some() {
+                        dh.post_error(
+                            icon,
+                            xdg_toplevel_icon_v1::Error::InvalidBuffer as u32,
+                            "The wl_buffer must be a non-empty square".to_owned(),
+                        );
+                    }
+                    return;
+                }
+
+                // Store the validated (buffer, side, scale) entry without attaching a `post_error`
+                // destruction hook on `wl_buffer` (which panics `wayland-backend 0.3.17` during
+                // `wl_client_destroy` when `wl_buffer` hashes before `xdg_toplevel_icon_v1`).
+                if let Ok(mut list) = data.buffers.lock() {
+                    if let Some((existing_buf, _, _)) = list
+                        .iter_mut()
+                        .find(|(_, existing_side, existing_scale)| *existing_side == width && *existing_scale == scale)
+                    {
+                        *existing_buf = buffer;
+                    } else {
+                        list.push((buffer, width, scale));
+                    }
+                }
+            }
+            xdg_toplevel_icon_v1::Request::Destroy | _ => {}
         }
     }
 }

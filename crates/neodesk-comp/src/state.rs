@@ -77,7 +77,6 @@ use smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 use smithay::wayland::xdg_foreign::XdgForeignState;
 use smithay::wayland::xdg_system_bell::XdgSystemBellState;
-use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconManager;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagManager;
 use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabState;
 use smithay::wayland::xwayland_shell::XWaylandShellState;
@@ -800,8 +799,6 @@ pub struct NeoDeskComp {
     pub xwayland_keyboard_grab_state: XWaylandKeyboardGrabState,
     /// `zxdg_exporter_v2` / `zxdg_importer_v2` cross-process portal modal dialog parenting state.
     pub xdg_foreign_state: XdgForeignState,
-    /// `xdg_toplevel_icon_v1` native app-provided window icon manager.
-    pub xdg_toplevel_icon_state: XdgToplevelIconManager,
     /// `xdg_toplevel_tag_v1` window role / session tag manager.
     pub xdg_toplevel_tag_state: XdgToplevelTagManager,
     /// `xdg_system_bell_v1` system bell / attention alert manager.
@@ -1020,7 +1017,6 @@ impl NeoDeskComp {
             tablet_manager_state: TabletManagerState::new::<Self>(&display_handle),
             xwayland_keyboard_grab_state: XWaylandKeyboardGrabState::new::<Self>(&display_handle),
             xdg_foreign_state: XdgForeignState::new::<Self>(&display_handle),
-            xdg_toplevel_icon_state: XdgToplevelIconManager::new::<Self>(&display_handle),
             xdg_toplevel_tag_state: XdgToplevelTagManager::new::<Self>(&display_handle),
             xdg_system_bell_state: XdgSystemBellState::new::<Self>(&display_handle),
             security_context_state: SecurityContextState::new::<Self, _>(&display_handle, unsandboxed),

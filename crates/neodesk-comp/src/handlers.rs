@@ -78,7 +78,6 @@ use smithay::wayland::xdg_activation::{
 };
 use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
 use smithay::wayland::xdg_system_bell::XdgSystemBellHandler;
-use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
 use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
 use smithay::wayland::xwayland_keyboard_grab::XWaylandKeyboardGrabHandler;
 use smithay::{
@@ -91,8 +90,7 @@ use smithay::{
     delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
     delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
     delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
-    delegate_xdg_system_bell, delegate_xdg_toplevel_icon, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab,
-    delegate_xwayland_shell,
+    delegate_xdg_system_bell, delegate_xdg_toplevel_tag, delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
 };
 
 use crate::state::{ClientState, GrabMode, NeoDeskComp, SessionLockState};
@@ -1023,8 +1021,6 @@ impl XdgForeignHandler for NeoDeskComp {
     }
 }
 
-impl XdgToplevelIconHandler for NeoDeskComp {}
-
 impl XdgToplevelTagHandler for NeoDeskComp {}
 
 impl XdgSystemBellHandler for NeoDeskComp {
@@ -1126,7 +1122,6 @@ delegate_commit_timing!(NeoDeskComp);
 delegate_tablet_manager!(NeoDeskComp);
 delegate_xwayland_keyboard_grab!(NeoDeskComp);
 delegate_xdg_foreign!(NeoDeskComp);
-delegate_xdg_toplevel_icon!(NeoDeskComp);
 delegate_xdg_toplevel_tag!(NeoDeskComp);
 delegate_xdg_system_bell!(NeoDeskComp);
 delegate_security_context!(NeoDeskComp);

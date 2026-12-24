@@ -48,6 +48,7 @@ use wayland_protocols::wp::security_context::v1::client::{wp_security_context_ma
 use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::system_bell::v1::client::xdg_system_bell_v1;
+use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1};
 use wayland_protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1;
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 use wayland_protocols_wlr::screencopy::v1::client::{
@@ -244,6 +245,7 @@ struct ProtoClient {
     alpha_mgr: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
     security_ctx_mgr: Option<wp_security_context_manager_v1::WpSecurityContextManagerV1>,
     system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
+    toplevel_icon_mgr: Option<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1>,
     toplevel_tag_mgr: Option<xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1>,
     advertised_globals: Vec<String>,
     last_activation_token: Option<String>,
@@ -278,6 +280,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for ProtoClient {
                 "wp_alpha_modifier_v1" => state.alpha_mgr = Some(registry.bind(name, 1, qh, ())),
                 "wp_security_context_manager_v1" => state.security_ctx_mgr = Some(registry.bind(name, 1, qh, ())),
                 "xdg_system_bell_v1" => state.system_bell = Some(registry.bind(name, 1, qh, ())),
+                "xdg_toplevel_icon_manager_v1" => state.toplevel_icon_mgr = Some(registry.bind(name, 1, qh, ())),
                 "xdg_toplevel_tag_manager_v1" => state.toplevel_tag_mgr = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
@@ -4650,6 +4653,86 @@ fn security_context_isolates_sandboxed_clients_and_zero_alpha_never_tiles() -> T
     xdg1.destroy();
     surf1.destroy();
     sec_ctx.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+impl Dispatch<xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1,
+        _: xdg_toplevel_icon_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<xdg_toplevel_icon_v1::XdgToplevelIconV1, ()> for ProtoClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel_icon_v1::XdgToplevelIconV1,
+        _: xdg_toplevel_icon_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+#[test]
+fn xdg_toplevel_icon_abrupt_client_disconnect_never_panics_compositor() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-icon-disconnect";
+
+    let (mut guard, control_sock, _) = spawn_headless(&runtime, &config_home, &state_home, wayland_name, "1")?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // Repeat 25 abrupt client disconnects after attaching an xdg_toplevel_icon_v1 wl_shm buffer:
+    // libwayland-server tears down resources in hash-table order during `wl_client_destroy`, so
+    // `wl_buffer` is frequently destroyed before `xdg_toplevel_icon_v1`. The compositor must never panic.
+    for iter in 0..25 {
+        let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+        let mut queue = conn.new_event_queue::<ProtoClient>();
+        let qh = queue.handle();
+        let mut st = ProtoClient::default();
+        let _reg = conn.display().get_registry(&qh, ());
+        queue.roundtrip(&mut st)?;
+
+        let icon_mgr = st.toplevel_icon_mgr.as_ref().ok_or("missing xdg_toplevel_icon_manager_v1")?.clone();
+        let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+        let (surf, _xdg, top, _main_file) = st.map_shm_toplevel(&mut queue, &format!("IconClient{iter}"), 0x33)?;
+
+        // Create a 32x32 square wl_shm icon buffer and attach it via xdg_toplevel_icon_v1.
+        let icon_file = tempfile::NamedTempFile::new()?;
+        let icon_bytes = vec![0xAA_u8; 32 * 32 * 4];
+        std::io::Write::write_all(&mut icon_file.as_file(), &icon_bytes)?;
+        let pool = shm.create_pool(icon_file.as_file().as_fd(), i32::try_from(icon_bytes.len())?, &qh, ());
+        let icon_buf = pool.create_buffer(0, 32, 32, 32 * 4, wl_shm::Format::Argb8888, &qh, ());
+
+        let icon = icon_mgr.create_icon(&qh, ());
+        icon.add_buffer(&icon_buf, 1);
+        icon_mgr.set_icon(&top, Some(&icon));
+        surf.commit();
+        queue.roundtrip(&mut st)?;
+
+        // Abruptly close the Wayland socket without destroying icon/buffer first (mimics killed Wine/Electron app).
+        drop(queue);
+        drop(conn);
+        // Verify the compositor is still alive and responsive after teardown.
+        let _ = client.windows()?;
+    }
+
+    assert!(
+        guard.child.try_wait()?.is_none(),
+        "compositor must remain alive after 25 abrupt toplevel-icon disconnects"
+    );
     client.exit_session()?;
     assert!(guard.child.wait()?.success());
     Ok(())
