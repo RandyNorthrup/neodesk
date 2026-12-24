@@ -1160,6 +1160,14 @@ impl Job<'_> {
         let metadata = fs::symlink_metadata(path).map_err(|e| self.fault_io(&e, path))?;
         self.reporter.current(name_of(path));
         if metadata.is_dir() {
+            // Owned read-only directories (e.g., Go module / Cargo / Wine caches with 0555 permissions)
+            // prevent unlinking children until owner write+exec is restored; non-owned dirs remain untouched
+            // and fail cleanly with PermissionDenied (`H239`).
+            if metadata.permissions().readonly() {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = metadata.permissions().mode();
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o700));
+            }
             for child in fs::read_dir(path).map_err(|e| self.fault_io(&e, path))? {
                 let child = child.map_err(|e| self.fault_io(&e, path))?;
                 self.delete_local(&child.path())?;
@@ -1599,7 +1607,7 @@ fn trash_one(job: &mut Job, entry: &Planned, not_trashable: &mut Vec<Location>) 
             job.reporter.item();
             Ok(Some(entry.source.clone())) // the Recycle Bin item is found once all are in
         }
-        Err(err) if err.matches(gio::IOErrorEnum::NotSupported) => {
+        Err(err) if err.matches(gio::IOErrorEnum::NotSupported) || err.matches(gio::IOErrorEnum::NoSpace) => {
             not_trashable.push(entry.source.clone());
             Ok(None)
         }

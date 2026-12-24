@@ -1235,6 +1235,7 @@ impl Window {
                     self.show_breadcrumbs(&tab.place());
                 }
             }
+            Change::DriveUsage => self.refresh_home_drives(),
             Change::View => {
                 for open in self.tabs.borrow().iter() {
                     open.tab.view_settings_changed();
@@ -1870,10 +1871,13 @@ impl Window {
         self.add_action("refresh", |w| {
             if let Some(tab) = w.tab() {
                 if tab.place() == Place::Home {
-                    w.services.refresh_drives();
+                    if w.services.refresh_drives() {
+                        w.services.notify(Change::Drives);
+                    }
                     w.refresh_home_drives();
                 } else {
                     tab.refresh();
+                    w.refresh_home_drives();
                 }
             }
         });

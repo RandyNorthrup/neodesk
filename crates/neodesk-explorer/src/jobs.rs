@@ -879,6 +879,7 @@ fn finished(
         Status::Cancelled => Phase::Cancelled,
     };
     replace(center, card, phase, &header(operation, phase, count, place));
+    services.notify(Change::DriveUsage);
     if let Status::Failed(err) = &outcome.status {
         tell_failure(window, err.kind, &err.message);
     } else if outcome.too_large.is_empty()

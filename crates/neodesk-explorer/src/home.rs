@@ -265,28 +265,38 @@ impl HomePage {
         }
     }
 
-    /// Re-query live filesystem capacity for each rendered drive card off the GTK main thread and update bars/labels
-    /// in place so slow/failing USB enclosures or unreachable network mounts never freeze File Explorer (`H209`).
+    /// Re-query live filesystem capacity for each rendered drive card and update bars/labels in place:
+    /// - The root filesystem `/` is queried inline via `statvfs(2)` (`< 5 µs`, in-memory VFS) so Local Disk (`C:`)
+    ///   updates immediately after deleting files, emptying the Recycle Bin, or pressing Refresh (`H239`).
+    /// - All other mounted drives (external USB enclosures, network mounts) are probed off the GTK main thread so
+    ///   slow or unreachable mounts never freeze File Explorer (`H209`).
     pub fn refresh_drive_usage(&self) {
-        let targets: Vec<(String, Option<PathBuf>)> = self
-            .drive_meters
-            .borrow()
-            .iter()
-            .filter_map(|meter| {
-                let root = meter.root.clone()?;
-                if meter.mount_point.as_deref() == Some(Path::new("/")) {
-                    return None;
+        let mut root_targets: Vec<String> = Vec::new();
+        let mut async_targets: Vec<(String, Option<PathBuf>)> = Vec::new();
+        for meter in self.drive_meters.borrow().iter() {
+            let Some(root) = meter.root.clone() else { continue };
+            if meter.mount_point.as_deref() == Some(Path::new("/")) {
+                if !root_targets.contains(&root) {
+                    root_targets.push(root);
                 }
-                Some((root, meter.mount_point.clone()))
-            })
-            .collect();
-        if targets.is_empty() {
+            } else {
+                async_targets.push((root, meter.mount_point.clone()));
+            }
+        }
+        if !root_targets.is_empty()
+            && let Some(usage) = drives::statvfs_usage(Path::new("/"))
+        {
+            for root in root_targets {
+                apply_usage_update(&self.drive_meters, &self.usage_cache, &root, usage);
+            }
+        }
+        if async_targets.is_empty() {
             return;
         }
 
         let (tx, rx) = std::sync::mpsc::channel::<(String, drives::Usage)>();
         let mut spawned = false;
-        for (root, mount_point) in targets {
+        for (root, mount_point) in async_targets {
             let Ok(mut busy) = self.usage_in_flight.lock() else { continue };
             if !busy.insert(root.clone()) {
                 continue;

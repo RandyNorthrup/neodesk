@@ -350,6 +350,25 @@ fn delete_permanently_removes_the_tree_and_cannot_be_undone() {
 }
 
 #[test]
+fn delete_permanently_removes_owned_readonly_subdirectories() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("readonly-pkg");
+    let nested = pkg.join("sub");
+    fs::create_dir_all(&nested).unwrap();
+    let file = nested.join("locked.txt");
+    fs::write(&file, b"immutable payload").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(&pkg, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let request = Request::new(Operation::DeletePermanently, vec![at(&pkg)], None);
+    let outcome = operations::run(request, Resolution::Skip, &Cancel::new(), &quiet).unwrap();
+    assert!(outcome.failures.is_empty(), "readonly owned tree must delete cleanly: {:?}", outcome.failures);
+    assert!(!pkg.exists(), "deleted folder must be completely removed");
+}
+
+#[test]
 fn a_request_without_a_destination_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     tree(dir.path());

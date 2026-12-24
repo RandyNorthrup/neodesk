@@ -31,6 +31,8 @@ pub enum Change {
     Pins,
     /// Drives came or went.
     Drives,
+    /// Free/used space on one or more drives changed (e.g. after Delete, Empty Recycle Bin, Copy, or Move; `H239`).
+    DriveUsage,
     /// A view setting (hidden items, dot files).
     View,
     /// The palette (Ctrl+Alt+T, THEME-02).
@@ -640,14 +642,16 @@ impl Services {
         }
     }
 
-    /// List the drives again (and keep their letters).
-    pub fn refresh_drives(&self) {
+    /// List the drives again (and keep their letters); returns `true` when the drive list changed.
+    pub fn refresh_drives(&self) -> bool {
         let mut book = self.letters.borrow_mut();
         let found = drives::discover(&self.monitor, &mut book);
         if let Err(err) = book.save() {
             self.problems.borrow_mut().push(format!("drive letters could not be saved: {err}"));
         }
+        let changed = *self.drives.borrow() != found;
         self.drives.replace(found);
+        changed
     }
 
     /// Be told about changes, until `listener` says that what it told is gone.
