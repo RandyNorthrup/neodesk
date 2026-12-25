@@ -13,11 +13,10 @@ use std::time::Duration;
 
 use neodesk_core::compositor::neodesk::{EVENTS_SOCKET_NAME, SOCKET_NAME};
 use neodesk_core::paths;
-use neodesk_core::shortcuts::Modifiers;
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event as InputEventTrait, GestureBeginEvent, GestureEndEvent,
     GesturePinchUpdateEvent as BackendPinchUpdate, GestureSwipeUpdateEvent as BackendSwipeUpdate, InputBackend,
-    InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
+    InputEvent, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, ProximityState,
     TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent, TabletToolTipState,
 };
 use smithay::backend::renderer::Color32F;
@@ -28,7 +27,6 @@ use smithay::backend::winit::{self, WinitEvent};
 use smithay::desktop::space::render_output;
 use smithay::desktop::utils::under_from_surface_tree;
 use smithay::desktop::{PopupManager, WindowSurfaceType, layer_map_for_output};
-use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageSurfaceData, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
     GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent, GestureSwipeEndEvent,
@@ -47,10 +45,10 @@ use smithay::wayland::socket::ListeningSocketSource;
 use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 
 use crate::cursor::CursorThemeCache;
-use crate::drm::{self, parse_vt_switch_keysym};
+use crate::drm;
 use crate::handlers::focus_at;
 use crate::ipc;
-use crate::state::{ClientState, GrabMode, NeoDeskComp};
+use crate::state::{ClientState, NeoDeskComp};
 use crate::{BackendKind, CompConfig};
 
 /// Background backdrop color (deep rose-obsidian matching NeoDesk glass).
@@ -847,86 +845,15 @@ pub(crate) fn surface_cursor_hotspot(surface: &WlSurface) -> Point<i32, Logical>
     })
 }
 
-/// Linux evdev button code for primary (left) mouse button (`BTN_LEFT`).
-const BTN_LEFT: u32 = 0x110;
-/// Linux evdev button code for secondary (right) mouse button (`BTN_RIGHT`).
-const BTN_RIGHT: u32 = 0x111;
-
 fn handle_keyboard_input<B: InputBackend>(
     state: &mut NeoDeskComp,
     event: &B::KeyboardKeyEvent,
-    mut on_vt_switch: impl FnMut(i32),
+    on_vt_switch: impl FnMut(i32),
 ) {
-    let serial = SERIAL_COUNTER.next_serial();
     let time = InputEventTrait::time_msec(event);
     let key_state = event.state();
     let keycode = event.key_code();
-    if key_state == KeyState::Pressed {
-        state.last_input_was_touch = false;
-        state.sync_touch_osk();
-    }
-    let Some(keyboard) = state.seat.get_keyboard() else {
-        return;
-    };
-    keyboard.input::<(), _>(state, keycode, key_state, serial, time, |comp, mods, keysym| {
-        let sym = keysym.modified_sym();
-        let name = smithay::input::keyboard::xkb::keysym_get_name(sym);
-        let raw_name = keysym.raw_syms().first().map(|&s| smithay::input::keyboard::xkb::keysym_get_name(s));
-        let mut m = Modifiers::NONE;
-        if mods.logo {
-            m |= Modifiers::SUPER;
-        }
-        if mods.ctrl {
-            m |= Modifiers::CTRL;
-        }
-        if mods.alt {
-            m |= Modifiers::ALT;
-        }
-        if mods.shift {
-            m |= Modifiers::SHIFT;
-        }
-        if key_state == KeyState::Pressed
-            && let Some(vt) = parse_vt_switch_keysym(m, &name)
-                .or_else(|| raw_name.as_deref().and_then(|r| parse_vt_switch_keysym(m, r)))
-        {
-            on_vt_switch(vt);
-            return FilterResult::Intercept(());
-        }
-        let is_super_key = name.eq_ignore_ascii_case("Super_L") || name.eq_ignore_ascii_case("Super_R");
-        let is_shift_key = name.eq_ignore_ascii_case("Shift_L") || name.eq_ignore_ascii_case("Shift_R");
-        if is_shift_key {
-            comp.set_shift_held(key_state == KeyState::Pressed);
-        }
-        if key_state == KeyState::Pressed {
-            if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
-                comp.emit_event(&neodesk_core::compositor::neodesk::Event::EscapePressed);
-            }
-            if is_super_key {
-                comp.super_chord_dirty = false;
-            } else if mods.logo {
-                comp.super_chord_dirty = true;
-            }
-            if comp.try_shortcut(m, &name, false)
-                || raw_name.as_deref().is_some_and(|raw| raw != name && comp.try_shortcut(m, raw, false))
-            {
-                return FilterResult::Intercept(());
-            }
-            if mods.logo && !is_super_key && !comp.is_locked() {
-                let mut chord = m.tokens().join("+");
-                chord.push('+');
-                chord.push_str(raw_name.as_deref().unwrap_or(&name));
-                crate::log_line(&format!("no shortcut bound to {chord}"));
-            }
-        } else if is_super_key && !comp.super_chord_dirty {
-            let tap_mods = m | Modifiers::SUPER;
-            if comp.try_shortcut(tap_mods, &name, true)
-                || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true))
-            {
-                return FilterResult::Intercept(());
-            }
-        }
-        FilterResult::Forward
-    });
+    state.dispatch_keyboard_key(keycode, key_state, time, true, on_vt_switch);
 }
 
 /// Dispatch any Smithay [`InputEvent`] (shared by both `--nested` winit and bare-metal `--drm` libinput).
@@ -951,6 +878,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 state.update_window_grab();
                 return;
             }
+            state.update_border_hover_cursor();
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
             let under = surface_under(state, pos);
@@ -985,6 +913,7 @@ pub(crate) fn dispatch_input<B: InputBackend>(
                 state.update_window_grab();
                 return;
             }
+            state.update_border_hover_cursor();
             let serial = SERIAL_COUNTER.next_serial();
             let time = InputEventTrait::time_msec(&event);
             let under = surface_under(state, pos);
@@ -1005,26 +934,13 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             }
             if bstate == ButtonState::Pressed {
                 let pos = state.pointer_location;
+                if state.try_begin_pointer_grab(button) {
+                    return;
+                }
                 focus_at(state, pos);
                 let under = surface_under(state, pos);
                 if let Some(pointer) = state.seat.get_pointer() {
                     pointer.motion(state, under, &MotionEvent { location: pos, serial, time });
-                }
-                let super_held = state.seat.get_keyboard().is_some_and(|k| k.modifier_state().logo);
-                if super_held
-                    && !state.is_locked()
-                    && (button == BTN_LEFT || button == BTN_RIGHT)
-                    && let Some(addr) = state.focused_window_address()
-                {
-                    state.super_chord_dirty = true;
-                    let mode = if button == BTN_LEFT {
-                        GrabMode::Move
-                    } else {
-                        GrabMode::Resize { top: false, bottom: true, left: false, right: true }
-                    };
-                    if state.begin_window_grab(&addr, mode) {
-                        return;
-                    }
                 }
             }
             if let Some(pointer) = state.seat.get_pointer() {

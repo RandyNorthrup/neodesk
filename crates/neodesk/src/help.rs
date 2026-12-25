@@ -88,7 +88,7 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
             "usage: neodesk task-manager [-h] [tab]\n\nOpen or close Task Manager (processes, performance, startup, users, details, services, health)."
         }
         "osd" => {
-            "usage: neodesk osd [-h] <action>\n\nActions: brightness-up, brightness-down, kbd-up, kbd-down, volume-up, volume-down, mute, mic-mute, media-play-pause, media-next, media-previous, show-brightness, show-kbd, show-volume, show-media."
+            "usage: neodesk osd [-h] <action>\n\nActions: brightness-up, brightness-down, kbd-up, kbd-down, volume-up, volume-down, mute, mic-mute, media-play-pause, media-next, media-previous, media-stop, show-brightness, show-kbd, show-volume, show-media."
         }
         "screenshot" => {
             "usage: neodesk screenshot [-h] {screen,selection,toolbar,window,stop}\n\nCapture screenshots or start/stop screen recordings."

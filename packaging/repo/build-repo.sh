@@ -116,7 +116,7 @@ if [ "${NEODESK_BUILD_DISPLAYLINK:-1}" = "1" ]; then
 fi
 
 echo "==> Resolving latest RandyNorthrup/ost release for ost-bin..."
-ost_tag="$(curl -fsSL https://api.github.com/repos/RandyNorthrup/ost/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+ost_tag="$(curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://api.github.com/repos/RandyNorthrup/ost/releases/latest | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
 if [[ ! "$ost_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
 	echo "build-repo: unexpected RandyNorthrup/ost release tag: '$ost_tag'" >&2
 	exit 1
@@ -125,8 +125,8 @@ ost_ver="${ost_tag#v}"
 ost_asset="OST-${ost_ver}-x86_64.AppImage"
 ost_base="https://github.com/RandyNorthrup/ost/releases/download/${ost_tag}"
 mkdir -p "$work/ost-bin"
-curl -fsSL "https://raw.githubusercontent.com/RandyNorthrup/ost/${ost_tag}/desktop/packaging/aur/ost-bin/PKGBUILD" -o "$work/ost-bin/PKGBUILD"
-ost_sha256="$(curl -fsSL "${ost_base}/SHA256SUMS" | awk -v asset="$ost_asset" '$2 == asset { print $1; exit }')"
+curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/RandyNorthrup/ost/${ost_tag}/desktop/packaging/aur/ost-bin/PKGBUILD" -o "$work/ost-bin/PKGBUILD"
+ost_sha256="$(curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${ost_base}/SHA256SUMS" | awk -v asset="$ost_asset" '$2 == asset { print $1; exit }')"
 if [[ ! "$ost_sha256" =~ ^[0-9a-f]{64}$ ]]; then
 	echo "build-repo: missing or invalid SHA-256 for $ost_asset in RandyNorthrup/ost $ost_tag SHA256SUMS" >&2
 	exit 1
@@ -136,7 +136,7 @@ echo "==> Building ost-bin ($ost_ver) Arch package from upstream RandyNorthrup/o
 (cd "$work/ost-bin" && makepkg --syncdeps --noconfirm)
 
 echo "==> Resolving latest official Google Chrome Stable release..."
-chrome_meta="$(curl -fsSL https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages | awk '/^Package: google-chrome-stable$/{p=1} p{print} p && /^$/{exit}')"
+chrome_meta="$(curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-amd64/Packages | awk '/^Package: google-chrome-stable$/{p=1} p{print} p && /^$/{exit}')"
 chrome_deb_ver="$(printf '%s\n' "$chrome_meta" | awk '/^Version:/{print $2; exit}')"
 chrome_ver="${chrome_deb_ver%-*}"
 chrome_sha256="$(printf '%s\n' "$chrome_meta" | awk '/^SHA256:/{print $2; exit}')"

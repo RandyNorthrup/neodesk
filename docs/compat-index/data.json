@@ -1696,16 +1696,20 @@
       "category": "Broadcast & Creator Hardware",
       "platform": "Windows",
       "status": "high_confidence",
-      "runtime": "wine-neodesk 11.10.270-1 (Patches 69-72: INetFwRules + AppModel + Async mDNS) + Auto QtWebEngine Sandbox",
+      "runtime": "wine-neodesk 11.10.270-2 (Patches 69-75: INetFwRules + AppModel + Async mDNS + USB HID CompatibleIDs + HID Output Report Length + Wayland SendInput Bridge) + Auto QtWebEngine Sandbox",
       "graphics": "Qt 6.11 + QtWebEngine (Chromium 140) on Wayland/XWayland",
       "hardware": "Intel Iris Xe / Intel UHD 617",
       "screenshot": "elgato-stream-deck-8.png",
-      "verified": "2026-12-23",
-      "notes": "Clean MSI install (rc=0), 948x768 dark UI with 5x3 button grid, Ideas/Actions/Marketplace tabs, live Node.js 24 plugin fetch & install (com.elgato.keycreator), and USB HID udev rules built into NeoDesk OS.",
+      "verified": "2026-12-24",
+      "notes": "Clean MSI install (rc=0), 948x768 dark UI with 5x3 live button grid, zero-config physical Stream Deck MK.2 (0fd9:0080) USB HID detection & 15/15 LCD key JPEG uploads (0 Upload Image FAILED errors), SendInput hotkeys/Unicode+emoji/multimedia keys bridged into native Wayland apps, native ShellExecute URL launch, live Node.js 24 plugins & MCP assistant.",
       "devices": {
         "irisxe": {
           "status": "stress",
           "proof": "MSI install rc=0, 948x768 Qt6+QtWebEngine UI visually verified, live Marketplace plugin install & Node.js 24 runtime verified on wine-neodesk 11.10.270-1."
+        },
+        "uhd617": {
+          "status": "stress",
+          "proof": "Verified live on physical Elgato Stream Deck MK.2 (0fd9:0080, FW 1.02.000, wine-neodesk 11.10.270-2): automatic USB HID CompatibleIDs (Patch 73), exact 1024-byte HID output report writes (Patch 74, 0 Upload Image FAILED errors across all 15 LCD keys), Wayland SendInput hotkeys/Unicode+emoji/7 media keys (Patch 75), hotkeys_handler.exe, Node.js 24.22.1 plugins, VSD2 mDNS, and painted 5x3 live device UI."
         }
       }
     },
@@ -1744,12 +1748,16 @@
       "graphics": "Native Wayland",
       "hardware": "Intel Iris Xe / Intel UHD 617",
       "screenshot": "streamcontroller-linux.png",
-      "verified": "2026-12-23",
-      "notes": "First-class native Linux Elgato Stream Deck controller featured in NeoDesk App Store with out-of-the-box USB HID udev permissions.",
+      "verified": "2026-12-24",
+      "notes": "First-class native Linux Elgato Stream Deck controller featured in NeoDesk App Store with out-of-the-box USB HID udev permissions and verified live hardware control on physical Stream Deck MK.2 (0fd9:0080).",
       "devices": {
         "irisxe": {
           "status": "certified",
           "proof": "Installed from Flathub and visually verified crisp dark GTK4/Libadwaita UI on Intel Iris Xe."
+        },
+        "uhd617": {
+          "status": "stress",
+          "proof": "Verified live on physical Elgato Stream Deck MK.2 (0fd9:0080): zero-config hardware detection, D-Bus controller publication, 75% brightness push, live LCD key rendering, and painted GTK4/Libadwaita UI."
         }
       }
     },

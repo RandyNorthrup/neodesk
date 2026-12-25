@@ -305,6 +305,8 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
 
     // Core built-in compositor interactions, top-bar smart strip controls, and gestures.
     let builtins: &[(Category, &str, &[&str])] = &[
+        (Category::Windows, "Resize Adjacent Windows (Drag Shared Border)", &["Left-Drag Border"]),
+        (Category::Windows, "Rearrange or Swap Adjacent Windows", &["Shift", "Left-Drag Border"]),
         (Category::Windows, "Move, Smart-Snap, or Drag-Swap Window", &["Super", "Left-Drag"]),
         (Category::Windows, "Resize Window Split", &["Super", "Right-Drag"]),
         (Category::Windows, "Snap Window to Zone 1–8", &["Super", "Alt", "S", "1–8"]),

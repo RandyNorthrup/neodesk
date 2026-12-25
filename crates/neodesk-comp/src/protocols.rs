@@ -1363,6 +1363,7 @@ impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
 }
 
 impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
+    #[allow(clippy::too_many_lines)] // single match over all virtual pointer request kinds
     fn request(
         state: &mut Self,
         _client: &Client,
@@ -1386,6 +1387,11 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 if state.output_at_point(pos) != prev_output {
                     state.sync_cursor_surface_output();
                 }
+                if state.active_grab.is_some() {
+                    state.update_window_grab();
+                    return;
+                }
+                state.update_border_hover_cursor();
                 let serial = SERIAL_COUNTER.next_serial();
                 let under = crate::backend::surface_under(state, pos);
                 if let Some(pointer) = state.seat.get_pointer() {
@@ -1410,6 +1416,11 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                 if state.output_at_point(pos) != prev_output {
                     state.sync_cursor_surface_output();
                 }
+                if state.active_grab.is_some() {
+                    state.update_window_grab();
+                    return;
+                }
+                state.update_border_hover_cursor();
                 let serial = SERIAL_COUNTER.next_serial();
                 let under = crate::backend::surface_under(state, pos);
                 if let Some(pointer) = state.seat.get_pointer() {
@@ -1423,8 +1434,15 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                     _ => ButtonState::Released,
                 };
                 let serial = SERIAL_COUNTER.next_serial();
+                if bstate == ButtonState::Released && state.active_grab.is_some() {
+                    state.end_window_grab();
+                    return;
+                }
                 if bstate == ButtonState::Pressed {
                     let pos = state.pointer_location;
+                    if state.try_begin_pointer_grab(button) {
+                        return;
+                    }
                     crate::handlers::focus_at(state, pos);
                     let under = crate::backend::surface_under(state, pos);
                     if let Some(pointer) = state.seat.get_pointer() {

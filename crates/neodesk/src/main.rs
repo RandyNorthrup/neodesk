@@ -79,6 +79,7 @@ const OSD_ACTIONS: &[&str] = &[
     "media-play-pause",
     "media-next",
     "media-previous",
+    "media-stop",
     "show-brightness",
     "show-kbd",
     "show-volume",

@@ -542,9 +542,9 @@ fn push_cursor_element<'a>(
 ) {
     if out_geo.to_f64().contains(state.pointer_location) {
         let local = state.pointer_location - out_geo.loc.to_f64();
-        match &state.cursor_status {
+        match state.effective_cursor() {
             CursorImageStatus::Hidden => {}
-            CursorImageStatus::Surface(surf) => {
+            CursorImageStatus::Surface(ref surf) => {
                 let hot = surface_cursor_hotspot(surf);
                 #[allow(clippy::cast_possible_truncation)] // physical pixel coords fit in i32
                 let cursor_phys = (
@@ -558,7 +558,7 @@ fn push_cursor_element<'a>(
                 );
             }
             CursorImageStatus::Named(icon) => {
-                let image = cursor_cache.get(*icon, scale);
+                let image = cursor_cache.get(icon, scale);
                 if let Ok(elem) = image.render_element(renderer, local, scale) {
                     out_elements.push(DrmElement::Cursor(elem));
                 }

@@ -1,0 +1,36 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH 74] winebus.sys: return full OutputReportByteLength on IOCTL_HID_WRITE_REPORT with reportId != 0
+
+In dlls/hidclass.sys/device.c, hid_device_xfer_report() sets
+params->padding = 1 - offset (which equals 1 whenever packet->reportId != 0,
+matching Windows hidclass.sys) and xfer_completion() subtracts params->padding
+from orig_irp->IoStatus.Information.
+
+In dlls/winebus.sys/bus_udev.c, hidraw_device_set_output_report() sets
+io->Information = length + 1 when reportId == 0 (unnumbered report) but
+io->Information = length when reportId != 0 (numbered report). As a result,
+WriteFile() / GetOverlappedResult() on any numbered HID output report returns
+OutputReportByteLength - 1 (for example 1023 instead of 1024 on Elgato Stream
+Deck MK.2 report ID 0x02), causing hidapi hid_write() to report short writes
+and fail every LCD image upload.
+
+Match Windows hidusb.sys by accounting for the 1-byte hidclass padding strictly
+on IOCTL_HID_WRITE_REPORT when packet->reportId != 0 and the write succeeded,
+leaving IOCTL_HID_SET_OUTPUT_REPORT and unnumbered reports untouched.
+
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -1609,7 +1609,12 @@ static NTSTATUS WINAPI hid_internal_dispatch(DEVICE_OBJECT *device, IRP *irp)
+                 }
+             }
+             unix_device_set_output_report(device, packet, &irp->IoStatus);
+-            if (!irp->IoStatus.Status) hidraw_disable_report_fixups(device);
++            if (!irp->IoStatus.Status)
++            {
++                if (code == IOCTL_HID_WRITE_REPORT && irp->IoStatus.Information > 0 && packet->reportId)
++                    irp->IoStatus.Information += 1;
++                hidraw_disable_report_fixups(device);
++            }
+             break;
+         }
+         case IOCTL_HID_GET_FEATURE:

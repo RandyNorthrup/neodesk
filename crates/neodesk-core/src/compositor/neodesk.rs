@@ -366,6 +366,21 @@ pub enum Request {
         /// Text to type.
         text: String,
     },
+    /// Inject a system-wide Linux evdev key press or release through the compositor's live keyboard
+    /// and shortcut pipeline (strictly rejected while locked; powers Windows `SendInput` hotkeys and
+    /// multimedia controls across native Linux apps).
+    InjectKey {
+        /// Linux evdev keycode (`1..=767`, e.g. `115` = `KEY_VOLUMEUP`, `164` = `KEY_PLAYPAUSE`, `30` = `KEY_A`).
+        keycode: u32,
+        /// `true` for key press, `false` for key release.
+        pressed: bool,
+    },
+    /// Inject a Unicode scalar value (e.g. Windows `SendInput` `KEYEVENTF_UNICODE`) into the currently
+    /// focused window via evdev (ASCII/Enter/Tab) or `zwp_text_input_v3` `commit_string` (non-ASCII).
+    InjectUnicode {
+        /// Unicode scalar value (`char as u32`).
+        codepoint: u32,
+    },
     /// Request clean compositor shutdown.
     ExitSession,
 }
@@ -666,6 +681,22 @@ impl NeoDeskComp {
         self.expect_ok(&Request::WindowType { address: address.to_owned(), text: text.to_owned() })
     }
 
+    /// Inject a system-wide Linux evdev key press or release through the live compositor keyboard pipeline.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked or `keycode` is invalid.
+    pub fn inject_key(&self, keycode: u32, pressed: bool) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::InjectKey { keycode, pressed })
+    }
+
+    /// Inject one Unicode scalar value into the currently focused window.
+    ///
+    /// # Errors
+    /// Returns [`CompositorError`] if the session is locked or `codepoint` is not a valid scalar value.
+    pub fn inject_unicode(&self, codepoint: u32) -> Result<(), CompositorError> {
+        self.expect_ok(&Request::InjectUnicode { codepoint })
+    }
+
     /// Send one typed [`Request`] and decode the [`Reply`].
     ///
     /// # Errors
@@ -810,6 +841,13 @@ mod tests {
         let legacy_sw: Request =
             serde_json::from_str(r#"{"cmd":"switch_workspace","workspace":"4"}"#).expect("decode legacy switch");
         assert_eq!(legacy_sw, Request::SwitchWorkspace { workspace: "4".into(), monitor: None });
+
+        let ik: Request =
+            serde_json::from_str(r#"{"cmd":"inject_key","keycode":115,"pressed":true}"#).expect("decode inject_key");
+        assert_eq!(ik, Request::InjectKey { keycode: 115, pressed: true });
+        let iu: Request =
+            serde_json::from_str(r#"{"cmd":"inject_unicode","codepoint":8364}"#).expect("decode inject_unicode");
+        assert_eq!(iu, Request::InjectUnicode { codepoint: 0x20AC });
 
         let reply =
             Reply::Pong { compositor: "neodesk-comp".into(), protocol: 1, active_workspace: "1".into(), locked: false };

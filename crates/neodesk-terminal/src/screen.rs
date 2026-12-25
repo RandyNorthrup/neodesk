@@ -148,6 +148,14 @@ impl Row {
         Self { cells: vec![Cell::blank_with_bg(bg); cols], wrapped: false }
     }
 
+    fn is_blank(&self) -> bool {
+        self.cells.iter().all(|c| c.ch == ' ' && c.width == 1 && c.attr.bg.is_none())
+    }
+
+    fn trimmed_len(&self) -> usize {
+        self.cells.iter().rposition(|c| c.ch != ' ' || c.width != 1 || c.attr.bg.is_some()).map_or(0, |idx| idx + 1)
+    }
+
     fn clear_with_bg(&mut self, bg: Option<Color>) {
         self.cells.fill(Cell::blank_with_bg(bg));
         self.wrapped = false;
@@ -546,39 +554,74 @@ impl Screen {
         self.scroll_offset = 0;
     }
 
-    /// Resize the grid while preserving visible lines cleanly and resetting scroll margins.
+    /// Resize the grid while preserving visible lines, bottom-pinned content, wrapped logical lines,
+    /// and scrollback viewport anchor cleanly (`H243`).
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
         let cols = new_cols.max(10);
         let rows = new_rows.max(4);
         if cols == self.cols && rows == self.rows {
             return;
         }
-        for row in &mut self.grid {
-            row.cells.resize(cols, Cell::default());
-        }
-        if rows > self.rows {
-            let need = rows - self.rows;
-            if self.in_alt_screen() {
-                self.grid.resize_with(rows, || Row::blank(cols, None));
-            } else {
-                for _ in 0..need {
-                    if let Some(mut pulled) = self.scrollback.pop_back() {
-                        pulled.cells.resize(cols, Cell::default());
-                        self.grid.insert(0, pulled);
-                        self.cursor_row += 1;
-                    } else {
-                        self.grid.push(Row::blank(cols, None));
-                    }
+        if cols != self.cols && !self.in_alt_screen() {
+            self.reflow_primary(cols, rows);
+        } else {
+            if cols != self.cols {
+                for row in &mut self.grid {
+                    row.cells.resize(cols, Cell::default());
+                    row.wrapped = false;
                 }
             }
-        } else {
-            while self.grid.len() > rows {
-                if self.cursor_row + 1 < self.grid.len() {
-                    self.grid.pop();
+            if rows > self.rows {
+                let need = rows - self.rows;
+                if self.in_alt_screen() {
+                    self.grid.resize_with(rows, || Row::blank(cols, None));
                 } else {
-                    let top = self.grid.remove(0);
-                    self.push_scrollback(top);
-                    self.cursor_row = self.cursor_row.saturating_sub(1);
+                    let mut pulled = 0_usize;
+                    for _ in 0..need {
+                        if let Some(mut line) = self.scrollback.pop_back() {
+                            line.cells.resize(cols, Cell::default());
+                            self.grid.insert(0, line);
+                            self.cursor_row += 1;
+                            pulled += 1;
+                        } else {
+                            self.grid.push(Row::blank(cols, None));
+                        }
+                    }
+                    if self.scroll_offset > 0 {
+                        let delta_rows = rows - self.rows;
+                        self.scroll_offset =
+                            (self.scroll_offset + delta_rows).saturating_sub(pulled).min(self.scrollback.len());
+                    }
+                }
+            } else if rows < self.rows {
+                let mut pushed = 0_usize;
+                while self.grid.len() > rows {
+                    // Only discard trailing completely blank rows below the cursor; never delete
+                    // non-blank bottom-pinned footers/status rows (`H243`).
+                    let can_pop_blank_bottom =
+                        self.cursor_row + 1 < self.grid.len() && self.grid.last().is_some_and(Row::is_blank);
+                    if can_pop_blank_bottom {
+                        self.grid.pop();
+                    } else if self.in_alt_screen() {
+                        if self.cursor_row + 1 < self.grid.len() {
+                            self.grid.pop();
+                        } else {
+                            self.grid.remove(0);
+                            self.cursor_row = self.cursor_row.saturating_sub(1);
+                        }
+                    } else {
+                        let top = self.grid.remove(0);
+                        let dropped = self.push_scrollback_tracked(top);
+                        if !dropped {
+                            pushed += 1;
+                        }
+                        self.cursor_row = self.cursor_row.saturating_sub(1);
+                    }
+                }
+                if self.scroll_offset > 0 {
+                    let delta_rows = self.rows - rows;
+                    self.scroll_offset =
+                        (self.scroll_offset + pushed).saturating_sub(delta_rows).min(self.scrollback.len());
                 }
             }
         }
@@ -592,6 +635,161 @@ impl Screen {
         self.pending_wrap = false;
         self.sync_snapshot = None;
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
+    }
+
+    /// Re-wrap contiguous `wrapped` logical lines across `scrollback` + `grid` when the primary screen
+    /// changes column width, keeping the cursor, bottom-pinned content, and scroll anchor intact (`H243`).
+    #[allow(clippy::too_many_lines)] // single cohesive reflow pass tracking cursor & scrollback anchor
+    fn reflow_primary(&mut self, new_cols: usize, new_rows: usize) {
+        let old_sb = self.scrollback.len();
+        let old_cursor_virt = old_sb + self.cursor_row;
+        let old_cursor_col = self.cursor_col;
+        let was_scrolled = self.scroll_offset > 0;
+        let old_anchor_virt = old_sb.saturating_sub(self.scroll_offset);
+
+        // Concatenate scrollback + live grid, dropping only blank trailing live rows below the cursor.
+        let mut live_keep = self.grid.len();
+        while live_keep > self.cursor_row + 1 && self.grid[live_keep - 1].is_blank() {
+            live_keep -= 1;
+        }
+        let mut all_rows: Vec<Row> = Vec::with_capacity(old_sb + live_keep);
+        all_rows.extend(self.scrollback.drain(..));
+        all_rows.extend(self.grid.drain(..live_keep));
+        self.grid.clear();
+
+        let mut reflowed: Vec<Row> = Vec::with_capacity(all_rows.len());
+        let mut new_cursor_virt: Option<(usize, usize)> = None;
+        let mut new_anchor_virt: Option<usize> = None;
+
+        let mut idx = 0;
+        while idx < all_rows.len() {
+            let start = idx;
+            while idx + 1 < all_rows.len() && all_rows[idx].wrapped {
+                idx += 1;
+            }
+            let end = idx; // inclusive
+            idx += 1;
+
+            // Assemble the logical line's cells and locate cursor / scroll-anchor offsets inside it.
+            let mut logical: Vec<Cell> = Vec::new();
+            let mut cursor_offset: Option<usize> = None;
+            let mut anchor_here = false;
+            for (rel, row) in all_rows[start..=end].iter().enumerate() {
+                let virt = start + rel;
+                if was_scrolled && virt == old_anchor_virt {
+                    anchor_here = true;
+                }
+                let is_last = virt == end;
+                let take_len = if is_last {
+                    let trimmed = row.trimmed_len();
+                    if virt == old_cursor_virt { trimmed.max(old_cursor_col) } else { trimmed }
+                } else {
+                    row.cells.len()
+                };
+                if virt == old_cursor_virt {
+                    cursor_offset = Some(logical.len() + old_cursor_col.min(row.cells.len()));
+                }
+                logical.extend_from_slice(&row.cells[..take_len.min(row.cells.len())]);
+            }
+
+            if anchor_here {
+                new_anchor_virt = Some(reflowed.len());
+            }
+
+            // Re-wrap logical cells into rows of width `new_cols`, never splitting a 2-cell wide glyph.
+            if logical.is_empty() {
+                if cursor_offset.is_some() {
+                    new_cursor_virt = Some((reflowed.len(), 0));
+                }
+                reflowed.push(Row::blank(new_cols, None));
+                continue;
+            }
+            let mut pos = 0;
+            while pos < logical.len() {
+                let row_idx = reflowed.len();
+                let mut cells = Vec::with_capacity(new_cols);
+                let mut col = 0;
+                while pos < logical.len() {
+                    let cell = logical[pos];
+                    let w = usize::from(cell.width.max(1));
+                    if cell.width == 2 && col + 2 > new_cols && col > 0 {
+                        break;
+                    }
+                    if col >= new_cols {
+                        break;
+                    }
+                    if cursor_offset == Some(pos) {
+                        new_cursor_virt = Some((row_idx, col));
+                    }
+                    cells.push(cell);
+                    col += 1;
+                    pos += 1;
+                    if w == 2 && pos < logical.len() && logical[pos].width == 0 && col < new_cols {
+                        cells.push(logical[pos]);
+                        col += 1;
+                        pos += 1;
+                    }
+                }
+                if cursor_offset == Some(pos) && pos == logical.len() {
+                    if col < new_cols {
+                        new_cursor_virt = Some((row_idx, col));
+                    } else {
+                        new_cursor_virt = Some((row_idx, new_cols - 1));
+                    }
+                }
+                let wrapped = pos < logical.len();
+                cells.resize(new_cols, Cell::default());
+                reflowed.push(Row { cells, wrapped });
+            }
+        }
+
+        // Split reflowed rows into `scrollback` (capped at MAX_SCROLLBACK) and `grid` (exact `new_rows`).
+        let (cur_v, cur_c) = new_cursor_virt.unwrap_or((reflowed.len().saturating_sub(1), 0));
+        let split_at = reflowed.len().saturating_sub(new_rows);
+        let split_at = split_at.min(cur_v);
+        let keep_sb_start = split_at.saturating_sub(MAX_SCROLLBACK);
+
+        let mut iter = reflowed.into_iter();
+        for _ in 0..keep_sb_start {
+            let _ = iter.next();
+        }
+        for _ in keep_sb_start..split_at {
+            if let Some(r) = iter.next() {
+                self.scrollback.push_back(r);
+            }
+        }
+        self.grid.extend(iter);
+        while self.grid.len() > new_rows {
+            if self.grid.last().is_some_and(Row::is_blank) && cur_v.saturating_sub(split_at) + 1 < self.grid.len() {
+                self.grid.pop();
+            } else {
+                let top = self.grid.remove(0);
+                self.push_scrollback(top);
+            }
+        }
+        while self.grid.len() < new_rows {
+            self.grid.push(Row::blank(new_cols, None));
+        }
+
+        let sb_len = self.scrollback.len();
+        self.cursor_row = cur_v.saturating_sub(keep_sb_start + sb_len).min(new_rows - 1);
+        self.cursor_col = cur_c.min(new_cols - 1);
+        if was_scrolled {
+            let adjusted_anchor = new_anchor_virt.unwrap_or(0).saturating_sub(keep_sb_start);
+            self.scroll_offset = sb_len.saturating_sub(adjusted_anchor).min(sb_len);
+        } else {
+            self.scroll_offset = 0;
+        }
+    }
+
+    fn push_scrollback_tracked(&mut self, row: Row) -> bool {
+        let mut dropped = false;
+        if self.scrollback.len() >= MAX_SCROLLBACK {
+            self.scrollback.pop_front();
+            dropped = true;
+        }
+        self.scrollback.push_back(row);
+        dropped
     }
 
     fn resize_tab_stops(&mut self, new_cols: usize) {
@@ -1935,5 +2133,55 @@ mod tests {
         s.feed(b"\r\nLOG_EXTRA_1\r\nLOG_EXTRA_2");
         let viewed_after: String = s.visible_row(0).iter().map(|c| c.ch).collect();
         assert_eq!(viewed_before, viewed_after, "rolling output must not jump or scramble scrolled history");
+    }
+
+    #[test]
+    fn resize_preserves_bottom_pinned_footer_scroll_anchor_and_reflows_wrapped_lines() {
+        // 1. Non-blank bottom footer below the cursor must NEVER be deleted on height shrink (`H243`).
+        let mut s = Screen::new(40, 8);
+        for i in 0..12 {
+            s.feed(format!("HISTORY_{i:02}\r\n").as_bytes());
+        }
+        s.feed(b"> prompt_line\r\nFOOTER_STATUS_LINE");
+        // Place cursor back on the prompt row (1 row above the bottom footer), just like `agy` / Ink TUIs.
+        s.feed(b"\x1b[A");
+        assert_eq!(s.cursor_row, 6);
+        assert!(s.visible_text().contains("FOOTER_STATUS_LINE"));
+
+        // Shrink height by 2 rows (e.g. clicking top-bar slide-out menu): footer must stay visible at the bottom!
+        s.resize(40, 6);
+        let shrunk = s.visible_text();
+        assert!(shrunk.contains("FOOTER_STATUS_LINE"), "height shrink must not delete bottom footer:\n{shrunk}");
+        assert!(shrunk.contains("> prompt_line"), "prompt must remain above footer:\n{shrunk}");
+        assert_eq!(s.scroll_offset, 0, "live bottom must stay pinned at scroll_offset == 0");
+
+        // Grow height back by 2 rows (slide-out closes): lossless round-trip with footer pinned at bottom!
+        s.resize(40, 8);
+        let restored = s.visible_text();
+        let last_line = restored.lines().last().unwrap_or("");
+        assert_eq!(last_line.trim_end(), "FOOTER_STATUS_LINE", "footer must remain pinned at bottom:\n{restored}");
+
+        // 2. Width shrink + restore reflows wrapped lines cleanly without truncating text.
+        let mut w = Screen::new(30, 6);
+        w.feed(b"0123456789abcdefghij0123456789XYZ\r\nEND_FOOTER");
+        w.resize(15, 6);
+        let narrow = w.visible_text();
+        assert!(narrow.contains("XYZ"), "narrowing width must wrap instead of truncating:\n{narrow}");
+        assert!(narrow.contains("END_FOOTER"), "footer must survive width shrink:\n{narrow}");
+        w.resize(30, 6);
+        let wide = w.visible_text();
+        assert!(wide.contains("0123456789abcdefghij0123456789"), "widening must unwrap cleanly:\n{wide}");
+        assert!(wide.contains("END_FOOTER"));
+
+        // 3. Scrolled-up viewport remains anchored across height shrink and grow.
+        let mut h = Screen::new(30, 5);
+        for i in 0..20 {
+            h.feed(format!("LINE_{i:02}\r\n").as_bytes());
+        }
+        h.scroll_by(6);
+        let bottom_before: String = h.visible_row(4).iter().map(|c| c.ch).collect();
+        h.resize(30, 4);
+        let bottom_shrunk: String = h.visible_row(3).iter().map(|c| c.ch).collect();
+        assert_eq!(bottom_before, bottom_shrunk, "scrolled viewport anchor must stay steady on shrink");
     }
 }

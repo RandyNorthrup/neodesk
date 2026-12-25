@@ -396,6 +396,7 @@ impl ShortcutSet {
         push("media-prev", "Previous Track", "XF86AudioPrev", false, "neodesk osd media-previous");
         push("media-play", "Play / Pause", "XF86AudioPlay", false, "neodesk osd media-play-pause");
         push("media-pause", "Pause Media", "XF86AudioPause", false, "neodesk osd media-play-pause");
+        push("media-stop", "Stop Media", "XF86AudioStop", false, "neodesk osd media-stop");
         push("media-next", "Next Track", "XF86AudioNext", false, "neodesk osd media-next");
         push("alt-tab", "Switch Windows", "Alt+Tab", false, "neodesk switcher");
         push("alt-shift-tab", "Switch Windows (Reverse)", "Alt+Shift+Tab", false, "neodesk switcher");

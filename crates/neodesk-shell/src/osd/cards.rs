@@ -19,6 +19,8 @@ pub const NEXT: &str = "next";
 pub const PREVIOUS: &str = "previous";
 /// The media key that plays or pauses.
 pub const PLAY_PAUSE: &str = "play-pause";
+/// The media key that stops playback.
+pub const STOP: &str = "stop";
 const NO_MEDIA_ICON: &str = "audio-x-generic-symbolic";
 /// The detail of a volume card without an output.
 pub const NO_OUTPUT: &str = "No output";
@@ -119,6 +121,7 @@ pub fn media_card(state: Option<&MediaState>, key: Option<&str>) -> Card {
     let icon = match key {
         Some(NEXT) => "media-skip-forward-symbolic",
         Some(PREVIOUS) => "media-skip-backward-symbolic",
+        Some(STOP) => "media-playback-stop-symbolic",
         _ => match state.status.as_str() {
             PLAYING => "media-playback-start-symbolic",
             PAUSED => "media-playback-pause-symbolic",

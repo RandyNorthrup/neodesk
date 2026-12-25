@@ -456,6 +456,120 @@ pub fn place_at_edge(tree: &mut Option<Node>, address: &str, side_by_side: bool,
     });
 }
 
+/// Result of hit-testing the shared seam/border between adjacent tiled windows (`H245`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitBorderHit {
+    /// Leaf on the left side of a vertical split seam (dragging moves its right edge).
+    pub vertical_seam_leaf: Option<String>,
+    /// Leaf on the top side of a horizontal split seam (dragging moves its bottom edge).
+    pub horizontal_seam_leaf: Option<String>,
+    /// Leaf on the cursor's side of the seam (picked up when `Shift`+dragging to rearrange).
+    pub hover_leaf: String,
+    /// Adjacent sibling leaf on the opposite side of the seam.
+    pub sibling_leaf: String,
+}
+
+fn leaf_closest_in(node: &Node, rect: Rectangle<i32, Logical>, point: Point<i32, Logical>) -> String {
+    match node {
+        Node::Leaf(addr) => addr.clone(),
+        Node::Split { side_by_side, ratio, first, second } => {
+            let (a, b) = split_rect(rect, *side_by_side, *ratio);
+            let in_first = if *side_by_side { point.x < a.loc.x + a.size.w } else { point.y < a.loc.y + a.size.h };
+            if in_first { leaf_closest_in(first, a, point) } else { leaf_closest_in(second, b, point) }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visit_split_borders(
+    node: &Node,
+    rect: Rectangle<i32, Logical>,
+    point: Point<i32, Logical>,
+    margin: i32,
+    best_v: &mut Option<(i32, String, String, String)>,
+    best_h: &mut Option<(i32, String, String, String)>,
+) {
+    let Node::Split { side_by_side, ratio, first, second } = node else {
+        return;
+    };
+    let (a, b) = split_rect(rect, *side_by_side, *ratio);
+    if *side_by_side {
+        let seam_x = a.loc.x + a.size.w;
+        let dist = (point.x - seam_x).abs();
+        if dist <= margin && point.y >= rect.loc.y && point.y <= rect.loc.y + rect.size.h {
+            let py = point.y.clamp(rect.loc.y, (rect.loc.y + rect.size.h - 1).max(rect.loc.y));
+            let first_leaf = leaf_closest_in(first, a, Point::from(((seam_x - 1).max(a.loc.x), py)));
+            let second_leaf = leaf_closest_in(second, b, Point::from((seam_x.max(b.loc.x), py)));
+            let (hover, sib) =
+                if point.x < seam_x { (first_leaf.clone(), second_leaf) } else { (second_leaf, first_leaf.clone()) };
+            if best_v.as_ref().is_none_or(|cur| dist <= cur.0) {
+                *best_v = Some((dist, first_leaf, hover, sib));
+            }
+        }
+    } else {
+        let seam_y = a.loc.y + a.size.h;
+        let dist = (point.y - seam_y).abs();
+        if dist <= margin && point.x >= rect.loc.x && point.x <= rect.loc.x + rect.size.w {
+            let px = point.x.clamp(rect.loc.x, (rect.loc.x + rect.size.w - 1).max(rect.loc.x));
+            let first_leaf = leaf_closest_in(first, a, Point::from((px, (seam_y - 1).max(a.loc.y))));
+            let second_leaf = leaf_closest_in(second, b, Point::from((px, seam_y.max(b.loc.y))));
+            let (hover, sib) =
+                if point.y < seam_y { (first_leaf.clone(), second_leaf) } else { (second_leaf, first_leaf.clone()) };
+            if best_h.as_ref().is_none_or(|cur| dist <= cur.0) {
+                *best_h = Some((dist, first_leaf, hover, sib));
+            }
+        }
+    }
+    visit_split_borders(first, a, point, margin, best_v, best_h);
+    visit_split_borders(second, b, point, margin, best_v, best_h);
+}
+
+/// Hit-test the shared border/gap seams between adjacent tiled windows in `tree` (`H245`).
+///
+/// The hit band covers the full inter-window gap (`2 * gaps_in`), both window borders (`2 * border_size`),
+/// plus a comfortable 4 px outer grab margin on each side (`>= 8 px` half-width) without stealing interior clicks.
+#[must_use]
+pub fn split_border_at(
+    tree: &Node,
+    work_area: Rectangle<i32, Logical>,
+    gaps: Gaps,
+    point: Point<i32, Logical>,
+) -> Option<SplitBorderHit> {
+    let area = tiling_area(work_area, gaps);
+    let margin = (gaps.gaps_in + gaps.border_size + 4).max(8);
+    if point.x < area.loc.x
+        || point.x > area.loc.x + area.size.w
+        || point.y < area.loc.y
+        || point.y > area.loc.y + area.size.h
+    {
+        return None;
+    }
+
+    let mut best_v: Option<(i32, String, String, String)> = None;
+    let mut best_h: Option<(i32, String, String, String)> = None;
+    visit_split_borders(tree, area, point, margin, &mut best_v, &mut best_h);
+
+    let (hover_leaf, sibling_leaf) = match (&best_v, &best_h) {
+        (Some(v), Some(h)) => {
+            if v.0 <= h.0 {
+                (v.2.clone(), v.3.clone())
+            } else {
+                (h.2.clone(), h.3.clone())
+            }
+        }
+        (Some(v), None) => (v.2.clone(), v.3.clone()),
+        (None, Some(h)) => (h.2.clone(), h.3.clone()),
+        (None, None) => return None,
+    };
+
+    Some(SplitBorderHit {
+        vertical_seam_leaf: best_v.map(|v| v.1),
+        horizontal_seam_leaf: best_h.map(|h| h.1),
+        hover_leaf,
+        sibling_leaf,
+    })
+}
+
 /// Move the split nearest to `address`'s near (`left`/`top`) or far (`right`/`bottom`) edge by `delta`
 /// logical pixels. Returns whether a split moved.
 pub fn resize_edge(
@@ -733,5 +847,41 @@ mod tests {
             }
             focused = Some(addr);
         }
+    }
+
+    #[test]
+    fn split_border_hit_tests_seams_junctions_and_ignores_interiors() {
+        let mut tree = None;
+        let windows = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        reconcile(&mut tree, &windows[..2], Some("a"), area(), Gaps::default());
+        reconcile(&mut tree, &windows, Some("b"), area(), Gaps::default());
+        let t = tree.as_ref().unwrap();
+        let gaps = Gaps::default();
+
+        // Interior of `a` does not hit any shared border.
+        assert_eq!(split_border_at(t, area(), gaps, Point::from((200, 400))), None);
+
+        // Vertical seam between `a` (left) and `b` (top-right) around x=640, y=200.
+        let v_hit = split_border_at(t, area(), gaps, Point::from((639, 200))).expect("vertical seam");
+        assert_eq!(v_hit.vertical_seam_leaf.as_deref(), Some("a"));
+        assert_eq!(v_hit.horizontal_seam_leaf, None);
+        assert_eq!(v_hit.hover_leaf, "a");
+        assert_eq!(v_hit.sibling_leaf, "b");
+
+        // Slightly on the right side of the seam picks `b` as hover_leaf (for Shift+drag).
+        let v_hit_r = split_border_at(t, area(), gaps, Point::from((643, 200))).expect("vertical seam right");
+        assert_eq!(v_hit_r.vertical_seam_leaf.as_deref(), Some("a"));
+        assert_eq!(v_hit_r.hover_leaf, "b");
+        assert_eq!(v_hit_r.sibling_leaf, "a");
+
+        // Horizontal seam between `b` (top-right) and `c` (bottom-right) around x=960, y=418.
+        let h_hit = split_border_at(t, area(), gaps, Point::from((960, 418))).expect("horizontal seam");
+        assert_eq!(h_hit.vertical_seam_leaf, None);
+        assert_eq!(h_hit.horizontal_seam_leaf.as_deref(), Some("b"));
+
+        // T-junction where vertical (`a | b/c`) and horizontal (`b / c`) meet around (640, 418).
+        let j_hit = split_border_at(t, area(), gaps, Point::from((640, 418))).expect("T-junction");
+        assert_eq!(j_hit.vertical_seam_leaf.as_deref(), Some("a"));
+        assert_eq!(j_hit.horizontal_seam_leaf.as_deref(), Some("b"));
     }
 }

@@ -5,6 +5,24 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-24
+
+### Added
+- **Direct Shared-Border Click-Drag Resize & `Shift`+Click-Drag Window Rearrange (`H245`, `crates/neodesk-comp/src/{layout,state,backend,protocols,drm,capture_render}.rs`, `crates/neodesk-shell/src/help_overlay/mod.rs`):**
+  - Hovering the shared border between any two adjacent tiled windows now displays a live `col-resize`, `row-resize`, or junction `move` cursor and allows direct 1:1 click-and-drag split-ratio resizing with zero crossfade lag.
+  - Holding **`Shift`** over a shared border flips the cursor live to `grab` and **`Shift`+Left-Drag** rearranges or swaps adjacent tiled windows seamlessly without interfering with `Shift`+click text selection inside window interiors.
+  - Documented both gestures in the `Super + H` Help Overlay and locked with unit & headless Wayland E2E tests (`shared_border_drag_resizes_and_shift_drag_rearranges_adjacent_windows`).
+- **Full Physical Elgato Stream Deck Hardware Support, `wine-neodesk 11.10.270-2` (Patches `73`–`75`), Wayland `SendInput` Bridge & `media-stop` (`H244`, `packaging/wine/`, `crates/neodesk-core/`, `crates/neodesk-comp/`, `crates/neodesk-services/`, `crates/neodesk-shell/`, `crates/neodesk/`):**
+  - Shipped **3 clean-room NeoDesk Wine patches (`73`–`75`)** in `wine-neodesk 11.10.270-2`: automatic `USB\Class_03` / `BTHENUM` HID `CompatibleIDs` in `winebus.sys` (`73`), exact `IOCTL_HID_WRITE_REPORT` numbered-report length accounting (`74`, unlocking 100% clean 15-key LCD JPEG uploads on physical Elgato Stream Deck MK.2 hardware with `0` `Upload Image: FAILED` errors), and `win32u` `NtUserSendInput` → `neodesk-comp` Wayland input bridging (`75`, translating Windows VKs, PS/2 scancodes, UTF-16 surrogate-pair Unicode/emoji, and global media keys into native Wayland apps and OS shortcuts while strictly honoring session lock).
+  - Added `Request::InjectKey` and `Request::InjectUnicode` (with `zwp_text_input_v3` plus universal single-key XKB `U{codepoint:04X}` fallback for non-IME Wayland clients) to `neodesk-comp`, plus complete `media-stop` (`XF86AudioStop` → `neodesk osd media-stop` → MPRIS `Stop`) support.
+  - Verified live on physical Elgato Stream Deck MK.2 (`0fd9:0080`, FW `1.02.000`) across Device Manager, official Windows **Elgato Stream Deck 8.0 (`8.0.0.24582`)**, and native Linux **StreamController (`1.5.0-beta.16`)**, and updated `docs/compat-index/data.json`.
+
+### Fixed
+- **Prevent Bottom-Pinned Scroll Contents From Snapping to Top on Resize, Slide-Out Animation & Sibling Window Open/Close (`H243`, `crates/neodesk-terminal/src/{screen,window}.rs`, `crates/neodesk-comp/src/state.rs`):**
+  - Fixed `neodesk-terminal` `Screen::resize` popping non-blank bottom rows below the cursor on vertical shrink, fixed bottom-anchored `scroll_offset` drift across height shrink/grow, implemented primary-screen wrapped-line logical reflow on width changes (preserving wide glyphs & cursor), and added a fractional `scroll_accum` accumulator so 120 Hz smooth scrolling advances exact intended lines per wheel detent instead of multiplying every sub-frame.
+  - Tightened `neodesk-comp::apply_pending_tile_location` so resize relocations/crossfades wait for the client's resized buffer (`size_matches`) rather than firing prematurely on an intermediate commit.
+- **Resilient Repo Build Retries (`packaging/repo/build-repo.sh`):** Added `--retry 4 --retry-delay 3 --retry-all-errors` to upstream PKGBUILD fetches so transient GitHub CDN `503` responses no longer interrupt `[neodesk]` repository builds.
+
 ## [0.2.6] - 2026-12-24
 
 ### Added

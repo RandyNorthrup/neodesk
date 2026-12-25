@@ -1,0 +1,65 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH 73] winebus.sys: include USB/Bluetooth HID compatible IDs for hidapi >= 0.14
+
+Modern Windows HID applications statically linking hidapi >= 0.14 (such as
+Elgato Stream Deck 8.0, Loupedeck, QMK/VIA, Corsair iCUE, and SteelSeries GG)
+enumerate HID interfaces via CM_Get_Device_Interface_ListW, walk to the parent
+devnode, and inspect DEVPKEY_Device_CompatibleIds looking for a bus class prefix
+("USB", "BTHENUM", or "BTHLEDEVICE") matching real Windows usbccgp.sys /
+bthport.sys PDOs.
+
+winebus.sys previously returned only WINEBUS\WINE_COMP_HID (and
+WINEBUS\WINE_COMP_XINPUT for gamepads), causing hidapi >= 0.14 to silently
+ignore every USB and Bluetooth HID device. Append the standard Windows HID
+class compatible IDs after WINEBUS\WINE_COMP_HID based on ext->desc.bus_type
+while preserving Wine INF driver matching and REG_MULTI_SZ double-NUL
+termination.
+
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -261,17 +261,41 @@ static WCHAR *get_compatible_ids(DEVICE_OBJECT *device)
+ {
+     static const WCHAR xinput_compat[] = L"WINEBUS\\WINE_COMP_XINPUT";
+     static const WCHAR hid_compat[] = L"WINEBUS\\WINE_COMP_HID";
++    static const WCHAR usb_compat[] =
++        L"USB\\Class_03&SubClass_00&Prot_00\0"
++        L"USB\\Class_03&SubClass_00\0"
++        L"USB\\Class_03";
++    static const WCHAR bt_compat[] =
++        L"BTHENUM\\{00001124-0000-1000-8000-00805f9b34fb}";
+     struct device_extension *ext = (struct device_extension *)device->DeviceExtension;
+     DWORD size = sizeof(hid_compat);
+-    WCHAR *dst;
++    WCHAR *dst, *ptr;
+ 
+     if (ext->desc.is_gamepad) size += sizeof(xinput_compat);
++    if (ext->desc.bus_type == BUS_TYPE_USB) size += sizeof(usb_compat);
++    else if (ext->desc.bus_type == BUS_TYPE_BLUETOOTH) size += sizeof(bt_compat);
+ 
+     if ((dst = ExAllocatePool(PagedPool, size + sizeof(WCHAR))))
+     {
+-        if (ext->desc.is_gamepad) memcpy(dst, xinput_compat, sizeof(xinput_compat));
+-        memcpy((char *)dst + size - sizeof(hid_compat), hid_compat, sizeof(hid_compat));
+-        dst[size / sizeof(WCHAR)] = 0;
++        ptr = dst;
++        if (ext->desc.is_gamepad)
++        {
++            memcpy(ptr, xinput_compat, sizeof(xinput_compat));
++            ptr += ARRAY_SIZE(xinput_compat);
++        }
++        memcpy(ptr, hid_compat, sizeof(hid_compat));
++        ptr += ARRAY_SIZE(hid_compat);
++        if (ext->desc.bus_type == BUS_TYPE_USB)
++        {
++            memcpy(ptr, usb_compat, sizeof(usb_compat));
++            ptr += ARRAY_SIZE(usb_compat);
++        }
++        else if (ext->desc.bus_type == BUS_TYPE_BLUETOOTH)
++        {
++            memcpy(ptr, bt_compat, sizeof(bt_compat));
++            ptr += ARRAY_SIZE(bt_compat);
++        }
++        *ptr = 0;
+     }
+ 
+     return dst;

@@ -99,7 +99,7 @@ fn run_players(case: &Value) -> Value {
         let (name, before) = players.control(key).unwrap();
         controls.insert(key.to_owned(), json!({"result": [name, before], "calls": players.bus_calls()}));
     }
-    let unknown = players.control("stop").unwrap_err().to_string();
+    let unknown = players.control("rewind").unwrap_err().to_string();
     json!({"names": names, "current": current, "states": states, "controls": controls, "unknown_key": unknown})
 }
 

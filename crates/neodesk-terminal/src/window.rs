@@ -369,6 +369,8 @@ struct TermTab {
     search_idx: Cell<usize>,
     last_mouse_cell: Cell<(usize, usize)>,
     mouse_button_down: Cell<Option<u8>>,
+    scroll_accum: Cell<f64>,
+    last_scroll_us: Cell<i64>,
     sync_timer: RefCell<Option<glib::SourceId>>,
     context_menu: RefCell<Option<gtk::Popover>>,
 }
@@ -850,6 +852,8 @@ impl TerminalWindow {
             search_idx: Cell::new(0),
             last_mouse_cell: Cell::new((0, 0)),
             mouse_button_down: Cell::new(None),
+            scroll_accum: Cell::new(0.0),
+            last_scroll_us: Cell::new(0),
             sync_timer: RefCell::new(None),
             context_menu: RefCell::new(None),
         });
@@ -1176,10 +1180,21 @@ impl TerminalWindow {
         });
         tab.area.add_controller(motion);
 
-        // Scroll controller (SGR wheel forwarding, alt-screen wheel-to-arrows, or scrollback).
+        // Scroll controller (SGR wheel forwarding, alt-screen wheel-to-arrows, or scrollback) with
+        // fractional sub-frame accumulation so 120 Hz smooth scrolling (`H235`/`H243`) never multiplies
+        // one mouse wheel detent into 18× jumps.
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         let tab_s = Rc::clone(tab);
         scroll.connect_scroll(move |ctrl, _, dy| {
+            if dy == 0.0 {
+                return glib::Propagation::Stop;
+            }
+            let now_us = glib::monotonic_time();
+            let prev_us = tab_s.last_scroll_us.replace(now_us);
+            let mut accum = tab_s.scroll_accum.get();
+            if now_us.saturating_sub(prev_us) > 250_000 || (accum != 0.0 && accum.signum() != dy.signum()) {
+                accum = 0.0;
+            }
             let mods = ctrl.current_event_state();
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
             let (mouse_mode, mouse_sgr, alt_screen, app_cursor) = {
@@ -1187,31 +1202,57 @@ impl TerminalWindow {
                 (scr.mouse_mode, scr.mouse_sgr, scr.in_alt_screen(), scr.app_cursor_keys)
             };
             if mouse_mode != MouseMode::None && !shift {
-                let (row, col) = tab_s.last_mouse_cell.get();
-                let btn = if dy < 0.0 { 64 } else { 65 };
-                if let Some(pty) = tab_s.pty.borrow().as_ref() {
-                    let bytes = encode_mouse_event(btn, col, row, mods, true, mouse_sgr);
-                    pty.write_bytes(&bytes);
+                accum += dy;
+                let whole = accum.trunc();
+                #[allow(clippy::cast_possible_truncation)]
+                let notches = whole as isize;
+                accum -= whole;
+                tab_s.scroll_accum.set(accum);
+                if notches != 0
+                    && let Some(pty) = tab_s.pty.borrow().as_ref()
+                {
+                    let (row, col) = tab_s.last_mouse_cell.get();
+                    let btn = if notches < 0 { 64 } else { 65 };
+                    for _ in 0..notches.unsigned_abs().min(8) {
+                        let bytes = encode_mouse_event(btn, col, row, mods, true, mouse_sgr);
+                        pty.write_bytes(&bytes);
+                    }
                 }
                 return glib::Propagation::Stop;
             }
             if alt_screen {
-                let seq: &[u8] = match (dy < 0.0, app_cursor) {
-                    (true, true) => b"\x1bOA",
-                    (true, false) => b"\x1b[A",
-                    (false, true) => b"\x1bOB",
-                    (false, false) => b"\x1b[B",
-                };
-                if let Some(pty) = tab_s.pty.borrow().as_ref() {
-                    for _ in 0..3 {
+                accum += dy * 3.0;
+                let whole = accum.trunc();
+                #[allow(clippy::cast_possible_truncation)]
+                let steps = whole as isize;
+                accum -= whole;
+                tab_s.scroll_accum.set(accum);
+                if steps != 0
+                    && let Some(pty) = tab_s.pty.borrow().as_ref()
+                {
+                    let seq: &[u8] = match (steps < 0, app_cursor) {
+                        (true, true) => b"\x1bOA",
+                        (true, false) => b"\x1b[A",
+                        (false, true) => b"\x1bOB",
+                        (false, false) => b"\x1b[B",
+                    };
+                    for _ in 0..steps.unsigned_abs().min(12) {
                         pty.write_bytes(seq);
                     }
                 }
                 return glib::Propagation::Stop;
             }
-            let lines = if dy < 0.0 { 3_isize } else { -3_isize };
-            tab_s.screen.borrow_mut().scroll_by(lines);
-            tab_s.area.queue_draw();
+            accum += dy * 3.0;
+            let whole = accum.trunc();
+            #[allow(clippy::cast_possible_truncation)]
+            let steps = whole as isize;
+            accum -= whole;
+            tab_s.scroll_accum.set(accum);
+            if steps != 0 {
+                // Positive `dy` scrolls down toward live bottom (-steps); negative `dy` scrolls up into history (+steps).
+                tab_s.screen.borrow_mut().scroll_by(-steps);
+                tab_s.area.queue_draw();
+            }
             glib::Propagation::Stop
         });
         tab.area.add_controller(scroll);

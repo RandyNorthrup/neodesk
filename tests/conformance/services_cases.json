@@ -55,7 +55,7 @@
       ]
      }
     },
-    "unknown_key": "unknown media key 'stop'"
+    "unknown_key": "unknown media key 'rewind'"
    }
   },
   {
@@ -285,7 +285,7 @@
       ]
      }
     },
-    "unknown_key": "unknown media key 'stop'"
+    "unknown_key": "unknown media key 'rewind'"
    }
   },
   {
@@ -590,7 +590,7 @@
       ]
      }
     },
-    "unknown_key": "unknown media key 'stop'"
+    "unknown_key": "unknown media key 'rewind'"
    }
   },
   {
@@ -817,7 +817,7 @@
       ]
      }
     },
-    "unknown_key": "unknown media key 'stop'"
+    "unknown_key": "unknown media key 'rewind'"
    }
   },
   {
@@ -965,7 +965,7 @@
       ]
      }
     },
-    "unknown_key": "unknown media key 'stop'"
+    "unknown_key": "unknown media key 'rewind'"
    }
   }
  ],

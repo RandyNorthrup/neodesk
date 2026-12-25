@@ -227,6 +227,7 @@ impl<B: Bus> Players<B> {
             "play-pause" => "PlayPause",
             "next" => "Next",
             "previous" => "Previous",
+            "stop" => "Stop",
             _ => return Err(PlayerError(format!("unknown media key {}", neodesk_core::pyrepr::string(key)))),
         };
         let Some(name) = self.current()? else { return Ok((None, None)) };

@@ -25,7 +25,7 @@ use smithay::desktop::{
     layer_map_for_output,
 };
 use smithay::input::keyboard::{FilterResult, Keycode};
-use smithay::input::pointer::{ButtonEvent, CursorImageStatus, MotionEvent};
+use smithay::input::pointer::{ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
 use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode as OutputMode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -507,12 +507,14 @@ pub struct WindowGrab {
     pub initial_size: Size<i32, Logical>,
     /// Pointer delta already applied to the tiling tree during this grab.
     pub applied_delta: (i32, i32),
+    /// When a `GrabMode::Move` began via `Shift`+drag on a shared border (`H245`), the adjacent sibling window.
+    pub border_sibling: Option<String>,
 }
 
 /// Interactive window grab kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GrabMode {
-    /// Dragging the window by its titlebar or `Super+LeftDrag`.
+    /// Dragging the window by its titlebar, `Super+LeftDrag`, or `Shift+LeftDrag` on a shared border.
     Move,
     /// Resizing the window from one or two edges (`xdg_toplevel::ResizeEdge`).
     Resize {
@@ -524,6 +526,15 @@ pub enum GrabMode {
         left: bool,
         /// Whether resizing from the right edge.
         right: bool,
+    },
+    /// Dragging a shared split seam (or `+` junction) between adjacent tiled windows (`H245`).
+    SplitResize {
+        /// Workspace owning the dwindle split tree.
+        workspace: String,
+        /// Leaf whose right edge sits on the vertical divider, if resizing horizontally.
+        h_leaf: Option<String>,
+        /// Leaf whose bottom edge sits on the horizontal divider, if resizing vertically.
+        v_leaf: Option<String>,
     },
 }
 
@@ -906,6 +917,8 @@ pub struct NeoDeskComp {
     pub pointer_location: Point<f64, Logical>,
     /// Current cursor image requested by the focused client (or default named arrow).
     pub cursor_status: CursorImageStatus,
+    /// Compositor cursor override while hovering or dragging a shared tiled window border (`H245`).
+    pub border_cursor_override: Option<CursorIcon>,
     /// Active interactive pointer window move/resize grab, if any.
     pub active_grab: Option<WindowGrab>,
     /// `app_id`s registered as drop-down overlay (scratchpad) windows by a `@scratchpad` shortcut.
@@ -1077,6 +1090,7 @@ impl NeoDeskComp {
             lock_surfaces: HashMap::new(),
             pointer_location: Point::from((0.0, 0.0)),
             cursor_status: CursorImageStatus::default_named(),
+            border_cursor_override: None,
             active_grab: None,
             scratchpad_apps: HashSet::new(),
             super_chord_dirty: false,
@@ -2268,7 +2282,154 @@ impl NeoDeskComp {
         if self.shift_held != effective {
             self.shift_held = effective;
             self.emit_event(&Event::ShiftStateChanged { pressed: effective });
+            self.update_border_hover_cursor();
         }
+    }
+
+    /// Effective cursor image to paint (honors active shared-border resize/rearrange override when unlocked).
+    #[must_use]
+    pub fn effective_cursor(&self) -> CursorImageStatus {
+        if !self.is_locked()
+            && let Some(icon) = self.border_cursor_override
+        {
+            return CursorImageStatus::Named(icon);
+        }
+        self.cursor_status.clone()
+    }
+
+    /// Hit-test whether the pointer currently sits over a shared border between adjacent tiled windows (`H245`).
+    #[must_use]
+    pub fn tiled_border_under_pointer(&self) -> Option<(String, crate::layout::SplitBorderHit)> {
+        if self.is_locked() {
+            return None;
+        }
+        let pos = self.pointer_location;
+        // Never steal clicks or hover cursors from interactive layer surfaces (bar, dock, launcher, popups).
+        for target_layer in
+            [smithay::wayland::shell::wlr_layer::Layer::Overlay, smithay::wayland::shell::wlr_layer::Layer::Top]
+        {
+            if crate::backend::layer_focus_under(self, pos, target_layer).is_some() {
+                return None;
+            }
+        }
+        if crate::backend::window_popup_under_on_output(self, pos).is_some() {
+            return None;
+        }
+        // Never intercept clicks over floating child modals/dialogs sitting above tiled panes.
+        if let Some((win, _)) = self.window_under_on_output(pos)
+            && self
+                .windows
+                .iter()
+                .find(|m| m.window == win)
+                .is_some_and(|m| m.fullscreen || self.window_is_floating_child(m))
+        {
+            return None;
+        }
+        let output = self.output_at(pos)?;
+        let workspace = self.output_workspaces.get(&output.name())?.clone();
+        if self.windows.iter().any(|m| m.is_visible() && m.workspace == workspace && m.fullscreen) {
+            return None;
+        }
+        let tree = self.dwindle.get(&workspace).and_then(Option::as_ref)?;
+        let area = self.workspace_area(&workspace);
+        #[allow(clippy::cast_possible_truncation)] // logical pointer coords fit in i32
+        let pt = Point::from((pos.x.round() as i32, pos.y.round() as i32));
+        let hit = crate::layout::split_border_at(tree, area, self.gaps, pt)?;
+        Some((workspace, hit))
+    }
+
+    /// Refresh the compositor cursor override when hovering or dragging a shared tiled border (`H245`).
+    pub fn update_border_hover_cursor(&mut self) {
+        let next = if self.is_locked() {
+            None
+        } else if let Some(grab) = &self.active_grab {
+            match &grab.mode {
+                GrabMode::Move => Some(CursorIcon::Grabbing),
+                GrabMode::SplitResize { h_leaf: Some(_), v_leaf: Some(_), .. } => Some(CursorIcon::Move),
+                GrabMode::SplitResize { h_leaf: Some(_), v_leaf: None, .. } => Some(CursorIcon::ColResize),
+                GrabMode::SplitResize { h_leaf: None, v_leaf: Some(_), .. } => Some(CursorIcon::RowResize),
+                GrabMode::SplitResize { .. } => None,
+                GrabMode::Resize { top, bottom, left, right } => match (*top || *bottom, *left || *right) {
+                    (true, true) => Some(CursorIcon::NwseResize),
+                    (false, true) => Some(CursorIcon::EwResize),
+                    (true, false) => Some(CursorIcon::NsResize),
+                    (false, false) => None,
+                },
+            }
+        } else if let Some((_, hit)) = self.tiled_border_under_pointer() {
+            let shift_held = self.shift_held || self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
+            if shift_held {
+                Some(CursorIcon::Grab)
+            } else if hit.vertical_seam_leaf.is_some() && hit.horizontal_seam_leaf.is_some() {
+                Some(CursorIcon::Move)
+            } else if hit.vertical_seam_leaf.is_some() {
+                Some(CursorIcon::ColResize)
+            } else {
+                Some(CursorIcon::RowResize)
+            }
+        } else {
+            None
+        };
+        if self.border_cursor_override != next {
+            self.border_cursor_override = next;
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Try to start a compositor-owned pointer grab (`Super+Drag`, shared-border resize drag, or
+    /// `Shift`+border rearrange drag). Returns `true` if the press was consumed (`H245`).
+    pub fn try_begin_pointer_grab(&mut self, button: u32) -> bool {
+        const BTN_LEFT: u32 = 0x110;
+        const BTN_RIGHT: u32 = 0x111;
+        if self.is_locked() || (button != BTN_LEFT && button != BTN_RIGHT) {
+            return false;
+        }
+        let (super_held, shift_held) = self.seat.get_keyboard().map_or((false, self.shift_held), |k| {
+            let m = k.modifier_state();
+            (m.logo, m.shift || self.shift_held)
+        });
+        if super_held {
+            crate::handlers::focus_at(self, self.pointer_location);
+            if let Some(addr) = self.focused_window_address() {
+                self.super_chord_dirty = true;
+                let mode = if button == BTN_LEFT {
+                    GrabMode::Move
+                } else {
+                    GrabMode::Resize { top: false, bottom: true, left: false, right: true }
+                };
+                return self.begin_window_grab(&addr, mode);
+            }
+        }
+        if button == BTN_LEFT
+            && let Some((workspace, hit)) = self.tiled_border_under_pointer()
+        {
+            if shift_held {
+                self.focus_window_by_address(&hit.hover_leaf);
+                if self.begin_window_grab(&hit.hover_leaf, GrabMode::Move) {
+                    if let Some(grab) = self.active_grab.as_mut() {
+                        grab.border_sibling = Some(hit.sibling_leaf);
+                    }
+                    self.update_border_hover_cursor();
+                    return true;
+                }
+            } else {
+                let anchor = hit
+                    .vertical_seam_leaf
+                    .clone()
+                    .or_else(|| hit.horizontal_seam_leaf.clone())
+                    .unwrap_or_else(|| hit.hover_leaf.clone());
+                let mode = GrabMode::SplitResize {
+                    workspace,
+                    h_leaf: hit.vertical_seam_leaf,
+                    v_leaf: hit.horizontal_seam_leaf,
+                };
+                if self.begin_window_grab(&anchor, mode) {
+                    self.update_border_hover_cursor();
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Reap dead Wayland clipboard and primary selections immediately after any client disconnects
@@ -2461,6 +2622,14 @@ impl NeoDeskComp {
                 }
             }
             Request::WindowType { address, text } => match self.send_window_type(&address, &text) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
+            Request::InjectKey { keycode, pressed } => match self.inject_key(keycode, pressed) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
+            Request::InjectUnicode { codepoint } => match self.inject_unicode(codepoint) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
             },
@@ -2798,6 +2967,237 @@ impl NeoDeskComp {
         self.send_frame_to_window(&window);
         self.needs_redraw = true;
         Ok(())
+    }
+
+    /// Dispatch one XKB keycode transition through the live compositor shortcut and client keyboard pipeline.
+    ///
+    /// Shared by physical input (`allow_vt_switch = true`) and IPC `InjectKey` (`allow_vt_switch = false`).
+    pub fn dispatch_keyboard_key(
+        &mut self,
+        keycode: Keycode,
+        key_state: KeyState,
+        time: u32,
+        allow_vt_switch: bool,
+        mut on_vt_switch: impl FnMut(i32),
+    ) {
+        let serial = SERIAL_COUNTER.next_serial();
+        if key_state == KeyState::Pressed {
+            self.last_input_was_touch = false;
+            self.sync_touch_osk();
+        }
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        keyboard.input::<(), _>(self, keycode, key_state, serial, time, |comp, mods, keysym| {
+            let sym = keysym.modified_sym();
+            let name = smithay::input::keyboard::xkb::keysym_get_name(sym);
+            let raw_name = keysym.raw_syms().first().map(|&s| smithay::input::keyboard::xkb::keysym_get_name(s));
+            let mut m = Modifiers::NONE;
+            if mods.logo {
+                m |= Modifiers::SUPER;
+            }
+            if mods.ctrl {
+                m |= Modifiers::CTRL;
+            }
+            if mods.alt {
+                m |= Modifiers::ALT;
+            }
+            if mods.shift {
+                m |= Modifiers::SHIFT;
+            }
+            if allow_vt_switch
+                && key_state == KeyState::Pressed
+                && let Some(vt) = crate::drm::parse_vt_switch_keysym(m, &name)
+                    .or_else(|| raw_name.as_deref().and_then(|r| crate::drm::parse_vt_switch_keysym(m, r)))
+            {
+                on_vt_switch(vt);
+                return FilterResult::Intercept(());
+            }
+            let is_super_key = name.eq_ignore_ascii_case("Super_L") || name.eq_ignore_ascii_case("Super_R");
+            let is_shift_key = name.eq_ignore_ascii_case("Shift_L") || name.eq_ignore_ascii_case("Shift_R");
+            if is_shift_key {
+                comp.set_shift_held(key_state == KeyState::Pressed);
+            }
+            if key_state == KeyState::Pressed {
+                if !comp.is_locked() && name.eq_ignore_ascii_case("Escape") {
+                    comp.emit_event(&Event::EscapePressed);
+                }
+                if is_super_key {
+                    comp.super_chord_dirty = false;
+                } else if mods.logo {
+                    comp.super_chord_dirty = true;
+                }
+                if comp.try_shortcut(m, &name, false)
+                    || raw_name.as_deref().is_some_and(|raw| raw != name && comp.try_shortcut(m, raw, false))
+                {
+                    return FilterResult::Intercept(());
+                }
+                if mods.logo && !is_super_key && !comp.is_locked() {
+                    let mut chord = m.tokens().join("+");
+                    chord.push('+');
+                    chord.push_str(raw_name.as_deref().unwrap_or(&name));
+                    crate::log_line(&format!("no shortcut bound to {chord}"));
+                }
+            } else if is_super_key && !comp.super_chord_dirty {
+                let tap_mods = m | Modifiers::SUPER;
+                if comp.try_shortcut(tap_mods, &name, true)
+                    || (name.eq_ignore_ascii_case("Super_R") && comp.try_shortcut(tap_mods, "Super_L", true))
+                {
+                    return FilterResult::Intercept(());
+                }
+            }
+            FilterResult::Forward
+        });
+    }
+
+    /// Inject a system-wide Linux evdev key press or release into the live compositor keyboard pipeline
+    /// (shortcuts, media/volume keys, and focused native Wayland/XWayland clients). Refused while locked.
+    ///
+    /// # Errors
+    /// Returns an error if the session is locked, the evdev keycode is out of range, or the seat has no keyboard.
+    pub fn inject_key(&mut self, keycode: u32, pressed: bool) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("session is locked".to_owned());
+        }
+        if keycode == 0 || keycode > 767 {
+            return Err(format!("invalid evdev keycode {keycode}"));
+        }
+        if self.seat.get_keyboard().is_none() {
+            return Err("compositor seat has no keyboard".to_owned());
+        }
+        self.notify_user_activity();
+        let time = self.synthetic_time_msec();
+        let state = if pressed { KeyState::Pressed } else { KeyState::Released };
+        self.dispatch_keyboard_key(Keycode::new(keycode + 8), state, time, false, |_| {});
+        if let Some(addr) = self.focused_window_address()
+            && let Some(window) = self.find_window_by_handle(&addr).map(|w| w.window.clone())
+        {
+            self.send_frame_to_window(&window);
+        }
+        self.needs_redraw = true;
+        Ok(())
+    }
+
+    /// Inject one Unicode scalar value into the currently focused window (evdev for ASCII/Enter/Tab,
+    /// `zwp_text_input_v3` `commit_string` for non-ASCII characters). Refused while locked.
+    ///
+    /// # Errors
+    /// Returns an error if the session is locked, `codepoint` is invalid/NUL, or the seat has no keyboard.
+    pub fn inject_unicode(&mut self, codepoint: u32) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("session is locked".to_owned());
+        }
+        let ch = char::from_u32(codepoint)
+            .filter(|&c| c != '\0')
+            .ok_or_else(|| format!("invalid unicode scalar U+{codepoint:04X}"))?;
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return Err("compositor seat has no keyboard".to_owned());
+        };
+        self.notify_user_activity();
+        if let Some((evdev_code, shift)) = ascii_char_to_evdev(ch) {
+            let mut time = self.synthetic_time_msec();
+            if shift {
+                keyboard.input::<(), _>(
+                    self,
+                    Keycode::new(42 + 8),
+                    KeyState::Pressed,
+                    SERIAL_COUNTER.next_serial(),
+                    time,
+                    |_, _, _| FilterResult::Forward,
+                );
+                time = time.wrapping_add(1);
+            }
+            keyboard.input::<(), _>(
+                self,
+                Keycode::new(evdev_code + 8),
+                KeyState::Pressed,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+            time = time.wrapping_add(1);
+            keyboard.input::<(), _>(
+                self,
+                Keycode::new(evdev_code + 8),
+                KeyState::Released,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+            time = time.wrapping_add(1);
+            if shift {
+                keyboard.input::<(), _>(
+                    self,
+                    Keycode::new(42 + 8),
+                    KeyState::Released,
+                    SERIAL_COUNTER.next_serial(),
+                    time,
+                    |_, _, _| FilterResult::Forward,
+                );
+            }
+        } else {
+            let text = ch.to_string();
+            let mut committed = false;
+            self.seat.text_input().with_active_text_input(|ti, _| {
+                ti.commit_string(Some(text.clone()));
+                committed = true;
+            });
+            if committed {
+                self.seat.text_input().done(false);
+            } else {
+                self.inject_unicode_via_xkb(&keyboard, codepoint);
+            }
+        }
+        if let Some(addr) = self.focused_window_address()
+            && let Some(window) = self.find_window_by_handle(&addr).map(|w| w.window.clone())
+        {
+            self.send_frame_to_window(&window);
+        }
+        self.needs_redraw = true;
+        Ok(())
+    }
+
+    /// Fallback Unicode injection using a transient single-key XKB keymap (`U{codepoint:04X}`)
+    /// for clients without an active `zwp_text_input_v3` IME session (GTK 4 without IME,
+    /// terminals, browsers, Qt/Electron, Wine).
+    fn inject_unicode_via_xkb(&mut self, keyboard: &smithay::input::keyboard::KeyboardHandle<Self>, codepoint: u32) {
+        let keymap = format!(
+            "xkb_keymap {{\n\
+             xkb_keycodes \"neodesk_unicode\" {{\n\
+               minimum = 8;\n\
+               maximum = 255;\n\
+               <K240> = 248;\n\
+             }};\n\
+             xkb_types \"neodesk_unicode\" {{\n\
+               type \"ONE_LEVEL\" {{ modifiers = none; }};\n\
+             }};\n\
+             xkb_compatibility \"neodesk_unicode\" {{}};\n\
+             xkb_symbols \"neodesk_unicode\" {{\n\
+               key <K240> {{ [ U{codepoint:04X} ] }};\n\
+             }};\n\
+             }};\n"
+        );
+        if keyboard.set_keymap_from_string(self, keymap).is_ok() {
+            let mut time = self.synthetic_time_msec();
+            keyboard.input::<(), _>(
+                self,
+                Keycode::new(248),
+                KeyState::Pressed,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+            time = time.wrapping_add(1);
+            keyboard.input::<(), _>(
+                self,
+                Keycode::new(248),
+                KeyState::Released,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+            self.apply_keyboard_prefs();
+        }
     }
 
     /// Live-reload `[compositor]` settings, input/touchpad preferences, visual effects, and `shortcuts.toml`
@@ -3604,7 +4004,12 @@ impl NeoDeskComp {
         let mut floating_children: Vec<(u64, Window)> = Vec::new();
         let mut transition_updates: Vec<(String, Option<WindowTransition>)> = Vec::new();
         let now = Instant::now();
-        let animate_windows = self.effects.motion.enabled() && !self.game_mode.enabled;
+        let active_resize_on_ws = self.active_grab.as_ref().is_some_and(|g| match &g.mode {
+            GrabMode::SplitResize { workspace: ws, .. } => ws == workspace,
+            GrabMode::Resize { .. } => self.windows.iter().any(|w| w.address == g.address && w.workspace == workspace),
+            GrabMode::Move => false,
+        });
+        let animate_windows = self.effects.motion.enabled() && !self.game_mode.enabled && !active_resize_on_ws;
         let grabbed_addr = self.active_grab.as_ref().map(|g| g.address.clone());
         let mut next_gen = self.transition_generation;
         for managed in self.windows.iter().filter(|m| m.is_visible() && m.workspace == workspace) {
@@ -3913,13 +4318,18 @@ impl NeoDeskComp {
         })
         .is_some_and(|s| s >= pending.serial);
         let size_matches = self.windows[idx].window.geometry().size == pending.size;
-        if acked || size_matches || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT {
+        if size_matches
+            || (acked
+                && self.windows[idx].window.geometry().size != pending.size
+                && pending.queued_at.elapsed() >= Duration::from_millis(80))
+            || pending.queued_at.elapsed() >= PENDING_TILE_SYNC_TIMEOUT
+        {
             let window = self.windows[idx].window.clone();
             self.windows[idx].pending_tile_loc = None;
             if pending.tile_rect.is_some() {
                 self.windows[idx].tile_rect = pending.tile_rect;
             }
-            if let Some(tr) = self.windows[idx].transition.as_mut() {
+            if size_matches && let Some(tr) = self.windows[idx].transition.as_mut() {
                 tr.mark_new_buffer(Instant::now());
             }
             let workspace = self.windows[idx].workspace.clone();
@@ -4026,12 +4436,15 @@ impl NeoDeskComp {
             initial_loc,
             initial_size,
             applied_delta: (0, 0),
+            border_sibling: None,
         });
         self.space.raise_element(&window, true);
+        self.update_border_hover_cursor();
         true
     }
 
     /// Apply the current pointer position to any active interactive window move/resize grab.
+    #[allow(clippy::too_many_lines)] // handles Move, edge Resize, and shared-border SplitResize together
     pub fn update_window_grab(&mut self) {
         let Some(grab) = self.active_grab.clone() else {
             return;
@@ -4115,6 +4528,30 @@ impl NeoDeskComp {
                     self.relayout_workspace();
                 }
             }
+            GrabMode::SplitResize { workspace: split_ws, h_leaf, v_leaf } => {
+                let area = self.workspace_area(&split_ws);
+                let inc_x = dx - grab.applied_delta.0;
+                let inc_y = dy - grab.applied_delta.1;
+                let mut moved = false;
+                if let Some(tree) = self.dwindle.get_mut(&split_ws).and_then(Option::as_mut) {
+                    if let Some(ref leaf) = h_leaf
+                        && inc_x != 0
+                    {
+                        moved |= crate::layout::resize_edge(tree, area, self.gaps, leaf, true, false, inc_x);
+                    }
+                    if let Some(ref leaf) = v_leaf
+                        && inc_y != 0
+                    {
+                        moved |= crate::layout::resize_edge(tree, area, self.gaps, leaf, false, false, inc_y);
+                    }
+                }
+                if let Some(active) = self.active_grab.as_mut() {
+                    active.applied_delta = (dx, dy);
+                }
+                if moved {
+                    self.relayout_workspace();
+                }
+            }
         }
         self.needs_redraw = true;
     }
@@ -4122,6 +4559,7 @@ impl NeoDeskComp {
     /// Finish any active interactive window grab. Floating dialogs preserve their dropped position (and move
     /// cleanly across monitors); tiled windows dropped on another monitor join that monitor's workspace, or
     /// swap/split cells on their own monitor.
+    #[allow(clippy::too_many_lines)] // handles floating, cross-monitor, and tiled drop/swap completion
     pub fn end_window_grab(&mut self) {
         let Some(grab) = self.active_grab.take() else {
             return;
@@ -4129,6 +4567,13 @@ impl NeoDeskComp {
         let is_floating =
             self.windows.iter().find(|w| w.address == grab.address).is_some_and(|m| self.window_is_floating_child(m));
         if grab.mode == GrabMode::Move {
+            let drag_dist = (self.pointer_location.x - grab.start_pointer.x).abs()
+                + (self.pointer_location.y - grab.start_pointer.y).abs();
+            if grab.border_sibling.is_some() && drag_dist < 8.0 {
+                self.relayout_workspace();
+                self.update_border_hover_cursor();
+                return;
+            }
             let source = self.windows.iter().find(|w| w.address == grab.address).map(|w| w.workspace.clone());
             let dropped_on =
                 self.output_at(self.pointer_location).and_then(|o| self.output_workspaces.get(&o.name()).cloned());
@@ -4182,29 +4627,54 @@ impl NeoDeskComp {
             #[allow(clippy::cast_possible_truncation)] // logical pointer position fits in i32
             let point = Point::from((self.pointer_location.x.round() as i32, self.pointer_location.y.round() as i32));
             let area = self.workspace_area(&workspace);
-            let drop = self
+            let mut moving_addr = grab.address.clone();
+            let mut drop = self
                 .dwindle
                 .get(&workspace)
                 .and_then(Option::as_ref)
-                .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &grab.address, point));
+                .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &moving_addr, point));
+            // When Shift+dragging directly off a shared border, if the drop lands inside the initial
+            // hover side's own cell (e.g. cursor started 1 px on B's side of A|B and dragged right into B),
+            // treat the drag as carrying the opposite sibling (`A`) across the seam into `B`.
+            if drop.is_none()
+                && let Some(ref sibling) = grab.border_sibling
+            {
+                moving_addr.clone_from(sibling);
+                drop = self
+                    .dwindle
+                    .get(&workspace)
+                    .and_then(Option::as_ref)
+                    .and_then(|tree| crate::layout::classify_drop(tree, area, self.gaps, &moving_addr, point));
+            }
             if let Some(action) = drop {
-                let tree = self.dwindle.entry(workspace).or_default();
+                let before = self.dwindle.get(&workspace).cloned().flatten();
+                let tree = self.dwindle.entry(workspace.clone()).or_default();
                 match action {
                     crate::layout::DropTarget::Swap(target) => {
                         if let Some(node) = tree.as_mut() {
-                            crate::layout::swap_leaves(node, &grab.address, &target);
+                            crate::layout::swap_leaves(node, &moving_addr, &target);
                         }
                     }
                     crate::layout::DropTarget::Split { target, side_by_side, first } => {
-                        crate::layout::split_beside(tree, &target, &grab.address, side_by_side, first);
+                        crate::layout::split_beside(tree, &target, &moving_addr, side_by_side, first);
                     }
                     crate::layout::DropTarget::Edge { side_by_side, first } => {
-                        crate::layout::place_at_edge(tree, &grab.address, side_by_side, first);
+                        crate::layout::place_at_edge(tree, &moving_addr, side_by_side, first);
                     }
+                }
+                // If a Shift+border drag crossed into the adjacent sibling's near margin and produced
+                // an identical tree (no-op split back onto the same side), swap with that sibling cleanly.
+                if let Some(ref sibling) = grab.border_sibling
+                    && *tree == before
+                    && let Some(node) = tree.as_mut()
+                {
+                    let other = if moving_addr == grab.address { sibling } else { &grab.address };
+                    crate::layout::swap_leaves(node, &moving_addr, other);
                 }
             }
         }
         self.relayout_workspace();
+        self.update_border_hover_cursor();
     }
 
     /// Focus the most recently focused visible window on the active workspace (or clear focus if none).

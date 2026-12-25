@@ -24,12 +24,16 @@ pub const VOLUME_KEYS: [&str; 3] = ["volume-up", "volume-down", "mute"];
 /// The microphone mute key.
 pub const MIC_MUTE_KEY: &str = "mic-mute";
 /// The media keys and what each asks the player.
-pub const MEDIA_KEYS: [(&str, &str); 3] =
-    [("media-play-pause", "play-pause"), ("media-next", "next"), ("media-previous", "previous")];
+pub const MEDIA_KEYS: [(&str, &str); 4] = [
+    ("media-play-pause", "play-pause"),
+    ("media-next", "next"),
+    ("media-previous", "previous"),
+    ("media-stop", "stop"),
+];
 /// A card without a change (for testing).
 pub const SHOW: [&str; 4] = ["show-brightness", "show-kbd", "show-volume", "show-media"];
 /// Every action, in the order `neodesk osd` lists them.
-pub const ACTIONS: [&str; 15] = [
+pub const ACTIONS: [&str; 16] = [
     "brightness-up",
     "brightness-down",
     "kbd-up",
@@ -41,6 +45,7 @@ pub const ACTIONS: [&str; 15] = [
     "media-play-pause",
     "media-next",
     "media-previous",
+    "media-stop",
     "show-brightness",
     "show-kbd",
     "show-volume",

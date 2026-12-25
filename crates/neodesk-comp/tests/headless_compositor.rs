@@ -5027,3 +5027,372 @@ fn smooth_scroll_default_on_eases_wheel_and_live_reloads_off() -> TestResult {
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[derive(Default)]
+struct InjectKeyClient {
+    compositor: Option<wl_compositor::WlCompositor>,
+    shm: Option<wl_shm::WlShm>,
+    wm_base: Option<xdg_wm_base::XdgWmBase>,
+    seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    lock_mgr: Option<ext_session_lock_manager_v1::ExtSessionLockManagerV1>,
+    keys: Vec<(u32, u32)>,
+    locked: bool,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for InjectKeyClient {
+    fn event(
+        state: &mut Self,
+        reg: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global { name, interface, version } = event {
+            match interface.as_str() {
+                "wl_compositor" => state.compositor = Some(reg.bind(name, version.min(5), qh, ())),
+                "wl_shm" => state.shm = Some(reg.bind(name, 1, qh, ())),
+                "xdg_wm_base" => state.wm_base = Some(reg.bind(name, version.min(2), qh, ())),
+                "wl_seat" => state.seat = Some(reg.bind(name, version.min(8), qh, ())),
+                "ext_session_lock_manager_v1" => state.lock_mgr = Some(reg.bind(name, 1, qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_compositor::WlCompositor, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_compositor::WlCompositor,
+        _: wl_compositor::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_surface::WlSurface, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_surface::WlSurface,
+        _: wl_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_shm::WlShm, ()> for InjectKeyClient {
+    fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, (): &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<wl_shm_pool::WlShmPool, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_shm_pool::WlShmPool,
+        _: wl_shm_pool::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial);
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        xdg: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg.ack_configure(serial);
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        _: xdg_toplevel::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for InjectKeyClient {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities: wayland_client::WEnum::Value(caps) } = event
+            && caps.contains(wl_seat::Capability::Keyboard)
+            && state.keyboard.is_none()
+        {
+            state.keyboard = Some(seat.get_keyboard(qh, ()));
+        }
+    }
+}
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for InjectKeyClient {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key { key, state: wayland_client::WEnum::Value(ks), .. } = event {
+            state.keys.push((key, u32::from(ks)));
+        }
+    }
+}
+impl Dispatch<ext_session_lock_manager_v1::ExtSessionLockManagerV1, ()> for InjectKeyClient {
+    fn event(
+        _: &mut Self,
+        _: &ext_session_lock_manager_v1::ExtSessionLockManagerV1,
+        _: ext_session_lock_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<ext_session_lock_v1::ExtSessionLockV1, ()> for InjectKeyClient {
+    fn event(
+        state: &mut Self,
+        _: &ext_session_lock_v1::ExtSessionLockV1,
+        event: ext_session_lock_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, ext_session_lock_v1::Event::Locked) {
+            state.locked = true;
+        }
+    }
+}
+
+#[test]
+fn inject_key_and_unicode_drive_shortcuts_focused_clients_and_respect_lock() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-inject-key";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<InjectKeyClient>();
+    let qh = queue.handle();
+    let mut st = InjectKeyClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+
+    let surf = comp.create_surface(&qh, ());
+    let xdg = wm.get_xdg_surface(&surf, &qh, ());
+    let top = xdg.get_toplevel(&qh, ());
+    top.set_title("InjectTarget".to_owned());
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    let f = tempfile::NamedTempFile::new()?;
+    let len = 320_i32 * 240 * 4;
+    f.as_file().set_len(u64::try_from(len)?)?;
+    let pool = shm.create_pool(f.as_file().as_fd(), len, &qh, ());
+    let buf = pool.create_buffer(0, 320, 240, 320 * 4, wl_shm::Format::Argb8888, &qh, ());
+    surf.attach(Some(&buf), 0, 0);
+    surf.commit();
+    queue.roundtrip(&mut st)?;
+
+    // 1. InjectKey delivers evdev KEY_A (30) press + release directly to the focused native client.
+    client.inject_key(30, true)?;
+    client.inject_key(30, false)?;
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.keys, vec![(30, 1), (30, 0)], "focused native Wayland client must receive injected KEY_A");
+
+    // 2. InjectUnicode delivers shifted ASCII '!' (Shift 42 + KEY_1 2) cleanly and rejects invalid scalars.
+    st.keys.clear();
+    client.inject_unicode(u32::from('!'))?;
+    queue.roundtrip(&mut st)?;
+    assert_eq!(st.keys, vec![(42, 1), (2, 1), (2, 0), (42, 0)], "inject_unicode('!') must emit Shift + 1");
+    assert!(client.inject_unicode(0).is_err(), "NUL codepoint must be rejected");
+    assert!(client.inject_unicode(0xD800).is_err(), "UTF-16 surrogate must be rejected");
+    assert!(client.inject_key(0, true).is_err(), "evdev keycode 0 must be rejected");
+
+    // 3. InjectKey triggers real compositor shortcuts (Super_L 125 + KEY_2 3 switches workspace to "2").
+    client.inject_key(125, true)?;
+    client.inject_key(3, true)?;
+    client.inject_key(3, false)?;
+    client.inject_key(125, false)?;
+    let (_, active_ws) = client.workspaces()?;
+    assert_eq!(active_ws, "2", "Super+2 via InjectKey must switch active workspace to 2");
+
+    // 4. Atomic session lock strictly blocks BOTH InjectKey and InjectUnicode.
+    let lock_mgr = st.lock_mgr.as_ref().ok_or("missing ext_session_lock_manager_v1")?.clone();
+    let lock = lock_mgr.lock(&qh, ());
+    queue.roundtrip(&mut st)?;
+    assert!(st.locked, "session lock must engage");
+    assert!(client.inject_key(30, true).is_err(), "inject_key must be refused while locked");
+    assert!(client.inject_unicode(u32::from('x')).is_err(), "inject_unicode must be refused while locked");
+    lock.unlock_and_destroy();
+    queue.roundtrip(&mut st)?;
+
+    top.destroy();
+    xdg.destroy();
+    surf.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn shared_border_drag_resizes_and_shift_drag_rearranges_adjacent_windows() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-border-drag";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    let conn = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut queue = conn.new_event_queue::<SmoothScrollClient>();
+    let qh = queue.handle();
+    let mut st = SmoothScrollClient::default();
+    let _reg = conn.display().get_registry(&qh, ());
+    queue.roundtrip(&mut st)?;
+    queue.roundtrip(&mut st)?;
+
+    let comp = st.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let shm = st.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let wm = st.wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let vptr = st.vptr_mgr.as_ref().ok_or("missing vptr_mgr")?.create_virtual_pointer(None, &qh, ());
+
+    let map_win = |title: &str, queue: &mut EventQueue<SmoothScrollClient>, st: &mut SmoothScrollClient| {
+        let surf = comp.create_surface(&qh, ());
+        let xdg = wm.get_xdg_surface(&surf, &qh, ());
+        let top = xdg.get_toplevel(&qh, ());
+        top.set_title(title.to_owned());
+        surf.commit();
+        queue.roundtrip(st)?;
+        let f = tempfile::NamedTempFile::new()?;
+        let len = 400_i32 * 400 * 4;
+        f.as_file().set_len(u64::try_from(len)?)?;
+        let pool = shm.create_pool(f.as_file().as_fd(), len, &qh, ());
+        let buf = pool.create_buffer(0, 400, 400, 400 * 4, wl_shm::Format::Argb8888, &qh, ());
+        surf.attach(Some(&buf), 0, 0);
+        surf.commit();
+        queue.roundtrip(st)?;
+        Ok::<_, Box<dyn Error>>((surf, xdg, top, f, pool, buf))
+    };
+
+    let (s1, x1, t1, _f1, _p1, _b1) = map_win("PaneLeft", &mut queue, &mut st)?;
+    let (s2, x2, t2, _f2, _p2, _b2) = map_win("PaneRight", &mut queue, &mut st)?;
+
+    let before = client.wire_windows()?;
+    let left_before = before.iter().find(|w| w.title == "PaneLeft").ok_or("PaneLeft missing")?;
+    let right_before = before.iter().find(|w| w.title == "PaneRight").ok_or("PaneRight missing")?;
+    assert!(left_before.x < right_before.x, "PaneLeft must start on the left of PaneRight: {before:?}");
+    // The shared dwindle seam sits `gaps_in + border_size` (4 px) left of PaneRight's content origin.
+    let seam_x = u32::try_from(right_before.x - 4)?;
+
+    // 1. Plain left-click-drag on the shared vertical border by +140 px resizes PaneLeft wider & PaneRight narrower.
+    vptr.motion_absolute(10, seam_x, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(11, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.motion_absolute(12, seam_x + 140, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(13, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+
+    let resized = client.wire_windows()?;
+    let left_resized = resized.iter().find(|w| w.title == "PaneLeft").ok_or("PaneLeft after resize")?;
+    let right_resized = resized.iter().find(|w| w.title == "PaneRight").ok_or("PaneRight after resize")?;
+    assert!(
+        right_resized.x > right_before.x + 100,
+        "dragging shared border +140 px must shift PaneRight right (before={}, after={})",
+        right_before.x,
+        right_resized.x
+    );
+    assert_eq!(left_resized.x, left_before.x, "PaneLeft origin stays anchored on the left edge");
+
+    // 2. Shift + left-click-drag across the new shared border swaps PaneLeft and PaneRight!
+    let new_seam_x = u32::try_from(right_resized.x - 4)?;
+    client.inject_key(42, true)?; // Left Shift down
+    vptr.motion_absolute(20, new_seam_x, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(21, 0x110, wl_pointer::ButtonState::Pressed);
+    vptr.frame();
+    vptr.motion_absolute(22, 1050, 400, 1280, 800);
+    vptr.frame();
+    vptr.button(23, 0x110, wl_pointer::ButtonState::Released);
+    vptr.frame();
+    queue.roundtrip(&mut st)?;
+    client.inject_key(42, false)?; // Left Shift up
+
+    let swapped = client.wire_windows()?;
+    let left_after = swapped.iter().find(|w| w.title == "PaneLeft").ok_or("PaneLeft after swap")?;
+    let right_after = swapped.iter().find(|w| w.title == "PaneRight").ok_or("PaneRight after swap")?;
+    assert!(
+        right_after.x < left_after.x,
+        "Shift+drag across shared border must rearrange PaneRight left of PaneLeft: {swapped:?}"
+    );
+
+    t1.destroy();
+    x1.destroy();
+    s1.destroy();
+    t2.destroy();
+    x2.destroy();
+    s2.destroy();
+    vptr.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

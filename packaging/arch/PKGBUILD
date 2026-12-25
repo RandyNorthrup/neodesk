@@ -1,6 +1,6 @@
 # Maintainer: Randy Northrup
 pkgname=neodesk
-pkgver=0.2.6
+pkgver=0.2.7
 pkgrel=1
 pkgdesc="NeoDesk native Wayland desktop environment: compositor, frosted-glass shell, bar, File Explorer, and apps"
 arch=('x86_64' 'aarch64')
