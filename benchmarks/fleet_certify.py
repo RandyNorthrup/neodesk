@@ -582,6 +582,14 @@ class HeadlessComp:
             return False
 
     def stop(self) -> None:
+        # Kill any lingering client window PIDs still attached to this headless compositor first
+        for w in self.windows():
+            pid = w.get("pid")
+            if isinstance(pid, int) and pid > 1 and pid != os.getpid():
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except Exception:
+                    pass
         if self.proc is not None:
             try:
                 os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
@@ -790,6 +798,10 @@ def has_crash_marker(text: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _win_key(w: dict[str, Any]) -> str:
+    return str(w.get("address") or w.get("stable_id") or f"{w.get('pid')}:{w.get('title')}")
+
+
 def verify_gui_process(
     comp: HeadlessComp,
     cmd: list[str],
@@ -800,7 +812,11 @@ def verify_gui_process(
 ) -> tuple[bool, str, str]:
     """Launch a real GUI app against `comp`, wait for mapped window >= 60x40, check pixels."""
     comp.ensure_running()
-    before_ids = {w.get("id") for w in comp.windows()}
+    # Guarantee a 100% empty compositor before every app so a leaked window can never poison subsequent apps!
+    if comp.windows():
+        comp.stop()
+        comp.ensure_running()
+    before_ids = {_win_key(w) for w in comp.windows()}
     proc = subprocess.Popen(
         cmd,
         env=env,
@@ -810,13 +826,13 @@ def verify_gui_process(
         start_new_session=True,
     )
     mapped_win: dict[str, Any] | None = None
+    zero_exit_grace_end: float | None = None
     try:
         deadline = time.monotonic() + timeout_secs
         while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                break
+            rc_now = proc.poll()
             wins = comp.windows()
-            new_wins = [w for w in wins if w.get("id") not in before_ids]
+            new_wins = [w for w in wins if _win_key(w) not in before_ids]
             for w in new_wins:
                 title = (w.get("title") or "").lower()
                 if any(bad in title for bad in DIALOG_BAD_TITLES):
@@ -846,12 +862,29 @@ def verify_gui_process(
                     "pass",
                     f"Bare-metal GPU painted GUI ({ww}x{wh}, std={std:.2f}, edge={edge:.2f}, 0 Wine dialogs).",
                 )
+            if rc_now is not None:
+                if rc_now != 0:
+                    break
+                # Clean rc=0 exit may be a fork/launcher stub handing off to a child window; give 2.5s grace!
+                if zero_exit_grace_end is None:
+                    zero_exit_grace_end = min(deadline, time.monotonic() + 2.5)
+                elif time.monotonic() >= zero_exit_grace_end:
+                    break
             time.sleep(0.25)
-        if proc.poll() is not None:
+        if proc.poll() is not None and proc.returncode != 0:
             return False, "crash_before_window", f"Exited early rc={proc.returncode}"
         return False, "no_window_mapped", "No >=60x40 Wayland window mapped within timeout"
     finally:
         kill_proc_tree(proc)
+        # Also kill any detached child window PIDs mapped on this headless compositor
+        for w in comp.windows():
+            if _win_key(w) not in before_ids:
+                pid = w.get("pid")
+                if isinstance(pid, int) and pid > 1 and pid != os.getpid():
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except Exception:
+                        pass
 
 
 def verify_cli_binary(
@@ -1410,6 +1443,13 @@ def run_flathub_recipe(
         return False, f"flatpak_exc:{type(exc).__name__}", recipe
     finally:
         try:
+            subprocess.run(
+                ["flatpak", "kill", app_id],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                check=False,
+            )
             subprocess.run(
                 ["flatpak", "uninstall", "--user", "-y", "--noninteractive", "--delete-data", app_id],
                 stdout=subprocess.DEVNULL,
