@@ -87,7 +87,7 @@ DIALOG_BAD_TITLES = (
     "entry point not found",
     "system error",
 )
-SKIP_ARCH_PREFIXES = (
+SKIP_ARCH_BIN_PREFIXES = (
     "lib32-",
     "linux-",
     "nvidia-",
@@ -96,6 +96,18 @@ SKIP_ARCH_PREFIXES = (
     "otf-",
     "noto-fonts",
     "adobe-source-",
+    "kde-l10n",
+    "firefox-i18n",
+    "thunderbird-i18n",
+    "hunspell-",
+    "hyphen-",
+    "mythes-",
+    "aspell-",
+    "man-pages-",
+    "virtualbox-guest",
+    "dkms",
+)
+SKIP_ARCH_PREFIXES = SKIP_ARCH_BIN_PREFIXES + (
     "texlive-",
     "haskell-",
     "r-",
@@ -109,17 +121,7 @@ SKIP_ARCH_PREFIXES = (
     "arm-",
     "aarch64-",
     "riscv",
-    "kde-l10n",
-    "firefox-i18n",
-    "thunderbird-i18n",
     "libreoffice-",
-    "hunspell-",
-    "hyphen-",
-    "mythes-",
-    "aspell-",
-    "man-pages-",
-    "virtualbox-guest",
-    "dkms",
 )
 SKIP_ARCH_SUFFIXES = (
     "-docs",
@@ -1424,6 +1426,7 @@ def discover_arch_candidates(already: set[str], limit: int, offset: int = 0) -> 
     # Prefer official pacman -F files DB when synced: lists ONLY packages with real GUI .desktop or usr/bin/ executables!
     gui_set: set[str] = set()
     ordered_pkgs: list[str] = []
+    used_files_db = False
     try:
         gui_lines = subprocess.check_output(
             ["pacman", "-Fqx", r"^usr/share/applications/.*\.desktop$"],
@@ -1441,14 +1444,16 @@ def discover_arch_candidates(already: set[str], limit: int, offset: int = 0) -> 
         bin_set = {ln.strip().split("/", 1)[-1] for ln in bin_lines if ln.strip()}
         # GUI desktop apps first (sorted), then all remaining real binary packages (sorted)!
         ordered_pkgs = sorted(gui_set) + sorted(bin_set - gui_set)
+        used_files_db = True
     except Exception:
         ordered_pkgs = subprocess.check_output(["pacman", "-Slq", "core", "extra"], text=True).splitlines()
 
+    skip_prefixes = SKIP_ARCH_BIN_PREFIXES if used_files_db else SKIP_ARCH_PREFIXES
     out: list[dict[str, Any]] = []
     skipped = 0
     for pkg in ordered_pkgs:
         low = pkg.lower()
-        if any(low.startswith(p) for p in SKIP_ARCH_PREFIXES) or any(low.endswith(s) for s in SKIP_ARCH_SUFFIXES):
+        if any(low.startswith(p) for p in skip_prefixes) or any(low.endswith(s) for s in SKIP_ARCH_SUFFIXES):
             continue
         rid = f"arch-native:{pkg}"
         if rid in already:
@@ -1597,6 +1602,104 @@ def run_choco_recipe(
             )
             return run_windows_portable_or_installer(recipe, comp, pfx_tpl, job_dir, max_mb=max_mb)
     return False, "choco_no_upstream_url", recipe
+
+
+def discover_appimage_candidates(already: set[str], limit: int, offset: int = 0) -> list[dict[str, Any]]:
+    """Discover official Linux GUI AppImages from AppImageHub (https://appimage.github.io/feed.json)."""
+    try:
+        req = urllib.request.Request("https://appimage.github.io/feed.json", headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            feed = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    skipped = 0
+    for item in feed.get("items", []):
+        name = (item.get("name") or "").strip()
+        if not name:
+            continue
+        slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", name).strip("-").lower()
+        rid = f"appimage:{slug}"
+        if rid in already:
+            continue
+        gh_repo = ""
+        for lnk in item.get("links") or []:
+            if isinstance(lnk, dict) and lnk.get("type") == "GitHub" and lnk.get("url"):
+                gh_repo = lnk["url"].strip().rstrip("/")
+                break
+        if not gh_repo:
+            continue
+        if skipped < offset:
+            skipped += 1
+            continue
+        cats = item.get("categories") or []
+        cat = str(cats[0]) if cats else "Desktop Applications"
+        out.append(
+            {
+                "id": rid,
+                "name": name,
+                "version": "latest",
+                "platform": "Native Linux",
+                "source": "appimage",
+                "category": cat,
+                "kind": "gui",
+                "install": {"method": "appimage", "pkg_id": slug, "github_repo": gh_repo},
+                "launch": {"probe_type": "gui"},
+                "toolkits": ["AppImage Wayland"],
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def run_appimage_recipe(
+    recipe: dict[str, Any], comp: HeadlessComp, job_dir: Path, max_mb: int
+) -> tuple[bool, str, dict[str, Any]]:
+    """Download official x86_64 AppImage from GitHub releases, run on headless GPU Wayland, verify pixels, purge."""
+    inst = recipe["install"]
+    url = inst.get("installer_url", "")
+    if not url:
+        repo = inst.get("github_repo", "")
+        if not repo:
+            return False, "appimage_no_repo", recipe
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
+        tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or _cached_gh_token()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        try:
+            api = f"https://api.github.com/repos/{repo}/releases/latest"
+            with urllib.request.urlopen(urllib.request.Request(api, headers=headers), timeout=12) as resp:
+                rel = json.loads(resp.read().decode("utf-8", errors="replace"))
+            recipe["version"] = str(rel.get("tag_name") or "latest").lstrip("v")
+            assets = rel.get("assets") or []
+            cand = [
+                a["browser_download_url"]
+                for a in assets
+                if a.get("name", "").lower().endswith(".appimage")
+                and not any(b in a["name"].lower() for b in ("arm64", "aarch64", "armhf", "i386", "i686"))
+            ]
+            if not cand:
+                return False, "appimage_no_x64_asset", recipe
+            url = cand[0]
+            inst["installer_url"] = url
+        except Exception:
+            return False, "appimage_release_unavailable", recipe
+    ai_path = job_dir / "app.AppImage"
+    ok, err = download_file(url, ai_path, max_mb=max_mb, timeout=45)
+    if not ok:
+        return False, err, recipe
+    os.chmod(ai_path, 0o755)
+    env = comp.env()
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    shot = job_dir / "shot.png"
+    ok, code, proof = verify_gui_process(comp, [str(ai_path), "--no-sandbox"], env, job_dir, shot, timeout_secs=11.0)
+    if ok:
+        recipe["kind"] = "gui"
+        recipe["toolkits"] = ["AppImage Wayland"]
+        recipe["launch"] = {"probe_type": "gui", "args": ["--no-sandbox"]}
+        return True, proof, recipe
+    return False, code, recipe
 
 
 def discover_flathub_candidates(already: set[str], limit: int, offset: int = 0) -> list[dict[str, Any]]:
@@ -1791,6 +1894,8 @@ def execute_recipe(
             return run_arch_native_recipe(recipe, comp, job_dir, max_mb=max_mb)
         if method == "flathub":
             return run_flathub_recipe(recipe, comp, job_dir)
+        if method == "appimage":
+            return run_appimage_recipe(recipe, comp, job_dir, max_mb=max_mb)
         if method == "winget":
             if not recipe["install"].get("installer_url"):
                 info = _winget_manifest_info(
@@ -1873,6 +1978,8 @@ def run_batch(args: argparse.Namespace) -> None:
                 queue.extend(discover_winget_candidates(already, per_src, offset=args.offset))
             elif src == "flathub":
                 queue.extend(discover_flathub_candidates(already, per_src, offset=args.offset))
+            elif src == "appimage":
+                queue.extend(discover_appimage_candidates(already, per_src, offset=args.offset))
         queue = queue[: args.limit]
 
     print(
