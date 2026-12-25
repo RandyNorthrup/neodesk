@@ -278,10 +278,10 @@ impl Bar {
             menubar_indicator: menubar_indicator.clone(),
         }));
         let right = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        right.append(&tray_box);
         for name in RIGHT_ITEMS {
             right.append(&bar.status_item(name));
         }
-        right.append(&tray_box);
         let layout = gtk4::CenterBox::builder().height_request(HEIGHT_PX).build();
         layout.set_start_widget(Some(&workspace_box));
         layout.set_center_widget(Some(&bar.item("clock")));

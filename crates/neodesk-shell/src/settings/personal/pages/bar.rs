@@ -57,16 +57,16 @@ impl BarPage {
         self.desktop.set_config("bar", "preview_background", &ConfigValue::Str(trimmed.to_owned()))
     }
 
-    /// Add one background tray identifier into the bar's collapsible `^` hidden-icons overflow (`H137`).
+    /// Pin one background tray identifier directly visible on the top bar (`H251`).
     ///
     /// # Errors
     /// The input is empty or `tray-visibility.toml` cannot be written.
-    pub fn add_hidden_tray_icon(&self, raw: &str) -> Res<()> {
+    pub fn add_pinned_tray_icon(&self, raw: &str) -> Res<()> {
         let trimmed = neodesk_core::pyrepr::strip(raw);
         if trimmed.is_empty() {
             return Ok(());
         }
-        tray_prefs::set_hidden(&self.desktop.dirs, trimmed, "", true).map_err(SettingError::new)?;
+        tray_prefs::set_pinned(&self.desktop.dirs, trimmed, "", true).map_err(SettingError::new)?;
         Ok(())
     }
 
@@ -88,21 +88,21 @@ impl BarPage {
                 title: "Background tray icons".to_owned(),
                 controls: vec![
                     items(
-                        "Hidden bar icons",
-                        get(move || Ok(tray_prefs::load_hidden(&p11.desktop.dirs))),
+                        "Pinned bar icons",
+                        get(move || Ok(tray_prefs::load_pinned(&p11.desktop.dirs))),
                         set(move |list: Vec<String>| {
-                            tray_prefs::save_hidden(&p12.desktop.dirs, &list).map_err(SettingError::new)
+                            tray_prefs::save_pinned(&p12.desktop.dirs, &list).map_err(SettingError::new)
                         }),
                         None,
                         false,
-                        "Running backup and background apps tucked into the bar's ▾ overflow popout (remove to pin back in the bar)",
+                        "Background tray apps default inside the bar's chevron hidden-icons drawer; pinned apps stay visible directly on the bar",
                     ),
                     text(
-                        "Hide a tray icon",
+                        "Pin a tray icon",
                         always(String::new),
-                        set(move |v: String| p13.add_hidden_tray_icon(&v)),
-                        "neodesk.onedrive or app name",
-                        "Type a tray app ID or title and press Enter to hide it inside the bar's overflow menu",
+                        set(move |v: String| p13.add_pinned_tray_icon(&v)),
+                        "wine:Stream Deck or app name",
+                        "Type a tray app ID or title and press Enter to pin it visible directly on the top bar",
                     ),
                 ],
             },
@@ -229,7 +229,7 @@ mod tests {
         change(&control(&spec, "Clock click"), "kitty").unwrap();
         assert_eq!(page.bar().unwrap().clock_click, "kitty");
 
-        change(&control(&spec, "Hide a tray icon"), tray_prefs::ONEDRIVE_TRAY_ID).unwrap();
-        assert_eq!(tray_prefs::load_hidden(&desktop.dirs), vec![tray_prefs::ONEDRIVE_TRAY_ID.to_owned()]);
+        change(&control(&spec, "Pin a tray icon"), tray_prefs::ONEDRIVE_TRAY_ID).unwrap();
+        assert_eq!(tray_prefs::load_pinned(&desktop.dirs), vec![tray_prefs::ONEDRIVE_TRAY_ID.to_owned()]);
     }
 }

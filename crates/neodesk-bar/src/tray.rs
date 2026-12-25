@@ -60,6 +60,9 @@ const RELOAD_ALL: &str = "";
 /// DBusMenu toggle-state: 1 on, 0 off, -1 indeterminate.
 const TOGGLED: i64 = 1;
 const MIXED: i64 = -1;
+/// Synthetic DBusMenu IDs appended to SNI right-click menus for quick Pin/Unpin without colliding with app IDs.
+const PIN_MENU_SEP_ID: i32 = i32::MIN + 1;
+const PIN_MENU_ITEM_ID: i32 = i32::MIN;
 
 // Reading items -----------------------------------------------------------------------------------------------------
 
@@ -128,14 +131,23 @@ impl Item {
     }
 
     /// Stable identifier used to persist bar visibility in `tray-visibility.toml`.
+    ///
+    /// Wine's Wayland SNI bridge uses generic Win32 window-class IDs (e.g.
+    /// `wine-Qt6113TrayIconMessageWindowClass-0`) that collide across unrelated Windows apps, so
+    /// Wine items with a title are keyed by `wine:<title>`.
     #[must_use]
-    pub fn canonical_id(&self) -> &str {
-        if !self.id.trim().is_empty() {
-            &self.id
-        } else if self.title.trim().is_empty() {
-            &self.key
+    pub fn canonical_id(&self) -> String {
+        let id = self.id.trim();
+        let title = self.title.trim();
+        if id.starts_with("wine-") && !title.is_empty() {
+            return format!("wine:{title}");
+        }
+        if !id.is_empty() {
+            id.to_owned()
+        } else if !title.is_empty() {
+            title.to_owned()
         } else {
-            &self.title
+            self.key.clone()
         }
     }
 
@@ -491,7 +503,7 @@ struct TrayInner {
     dirs: Option<XdgDirs>,
     items: RefCell<IndexMap<String, Item>>,
     builtin_onedrive: RefCell<Option<Item>>,
-    hidden: RefCell<Vec<String>>,
+    pinned: RefCell<Vec<String>>,
     listeners: ChangedList,
     next_listener: Cell<u64>,
     watcher: RefCell<Option<Watcher>>,
@@ -509,14 +521,14 @@ impl Tray {
     #[must_use]
     pub fn new(bus: Option<Connection>) -> Self {
         let dirs = paths::resolve().ok();
-        let hidden = dirs.as_ref().map_or_else(Vec::new, tray_prefs::load_hidden);
+        let pinned = dirs.as_ref().map_or_else(Vec::new, tray_prefs::load_pinned);
         let builtin_onedrive = dirs.as_ref().and_then(builtin_onedrive_item);
         let tray = Self(Rc::new(TrayInner {
             bus: bus.clone(),
             dirs,
             items: RefCell::new(IndexMap::new()),
             builtin_onedrive: RefCell::new(builtin_onedrive),
-            hidden: RefCell::new(hidden),
+            pinned: RefCell::new(pinned),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
             watcher: RefCell::new(None),
@@ -612,14 +624,14 @@ impl Tray {
         self.0.monitors.replace(monitors);
     }
 
-    /// Re-read persisted tray visibility prefs and built-in `OneDrive` status from disk (`H137`).
+    /// Re-read persisted tray pin prefs and built-in `OneDrive` status from disk (`H137` / `H251`).
     pub fn reload_local_state(&self) {
         let Some(dirs) = self.0.dirs.as_ref() else { return };
-        let new_hidden = tray_prefs::load_hidden(dirs);
+        let new_pinned = tray_prefs::load_pinned(dirs);
         let new_onedrive = builtin_onedrive_item(dirs);
         let mut changed = false;
-        if *self.0.hidden.borrow() != new_hidden {
-            self.0.hidden.replace(new_hidden);
+        if *self.0.pinned.borrow() != new_pinned {
+            self.0.pinned.replace(new_pinned);
             changed = true;
         }
         if *self.0.builtin_onedrive.borrow() != new_onedrive {
@@ -631,16 +643,25 @@ impl Tray {
         }
     }
 
-    /// Whether `item` is tucked into the bar's collapsible `▾` hidden-icons overflow (`H137`).
+    /// Whether `item` is pinned directly visible in the top bar (unpinned apps tuck into the chevron drawer).
     #[must_use]
-    pub fn is_hidden(&self, item: &Item) -> bool {
-        tray_prefs::is_hidden(&self.0.hidden.borrow(), item.canonical_id(), &item.title)
+    pub fn is_pinned(&self, item: &Item) -> bool {
+        let canonical = item.canonical_id();
+        let pinned = self.0.pinned.borrow();
+        tray_prefs::is_pinned(&pinned, &canonical, &item.title) || tray_prefs::is_pinned(&pinned, &item.id, "")
     }
 
-    /// Pin or hide `item` in the bar overflow and persist immediately to `tray-visibility.toml` (`H137`).
-    pub fn set_hidden(&self, item: &Item, hide: bool) {
+    /// Whether `item` is tucked into the bar's collapsible chevron hidden-icons overflow (`H251`).
+    #[must_use]
+    pub fn is_hidden(&self, item: &Item) -> bool {
+        !self.is_pinned(item)
+    }
+
+    /// Pin `item` directly visible on the top bar or unpin it back into the hidden chevron drawer (`H251`).
+    pub fn set_pinned(&self, item: &Item, pin: bool) {
+        let canonical = item.canonical_id();
         let updated = if let Some(dirs) = self.0.dirs.as_ref() {
-            match tray_prefs::set_hidden(dirs, item.canonical_id(), &item.title, hide) {
+            match tray_prefs::set_pinned(dirs, &canonical, &item.title, pin) {
                 Ok(list) => list,
                 Err(err) => {
                     crate::log::warn(&format!("tray-visibility.toml could not be saved: {err}"));
@@ -648,15 +669,18 @@ impl Tray {
                 }
             }
         } else {
-            let mut list = self.0.hidden.borrow().clone();
-            let canonical = item.canonical_id();
-            list.retain(|e| !e.eq_ignore_ascii_case(canonical) && !e.eq_ignore_ascii_case(&item.title));
-            if hide && !canonical.is_empty() {
-                list.push(canonical.to_owned());
+            let mut list = self.0.pinned.borrow().clone();
+            list.retain(|e| {
+                !e.eq_ignore_ascii_case(&canonical)
+                    && !e.eq_ignore_ascii_case(&item.title)
+                    && !e.eq_ignore_ascii_case(&item.id)
+            });
+            if pin && !canonical.is_empty() {
+                list.push(canonical);
             }
             list
         };
-        self.0.hidden.replace(updated);
+        self.0.pinned.replace(updated);
         self.notify(RELOAD_ALL);
     }
 
@@ -878,7 +902,7 @@ impl Tray {
                     }
                 });
             } else {
-                DBusMenu::popup(bus, item.bus_name.clone(), item.menu.clone(), widget.clone(), x, y);
+                DBusMenu::popup(bus, self.clone(), item.clone(), widget.clone(), x, y);
             }
         } else if button == LEFT {
             call("Activate");
@@ -993,7 +1017,7 @@ fn popup_onedrive_menu(tray: &Tray, dirs: &XdgDirs, item: &Item, under: &gtk4::W
         Entry::separator(19),
         bg_sub,
         Entry::separator(29),
-        Entry::item(30, if hidden { "Show in bar" } else { "Hide in bar overflow" }),
+        Entry::item(30, if hidden { "Pin visible in bar" } else { "Unpin to hidden tray" }),
         Entry::item(31, "Cloud & Backup Settings…"),
     ];
 
@@ -1014,7 +1038,7 @@ fn popup_onedrive_menu(tray: &Tray, dirs: &XdgDirs, item: &Item, under: &gtk4::W
             23 => frame::open_settings("updates"),
             25 => spawn_detached(&["systemctl", "--user", "restart", "neodesk-usbmux-bridge.service"]),
             26 => spawn_detached(&["systemctl", "--user", "restart", "neodesk-ble-bridge.service"]),
-            30 => tray_c.set_hidden(&item_c, !hidden),
+            30 => tray_c.set_pinned(&item_c, hidden),
             31 => frame::open_settings("maintenance"),
             _ => {}
         }),
@@ -1031,13 +1055,13 @@ fn popup_fallback_sni_menu(tray: &Tray, item: &Item, under: &gtk4::Widget, x: f6
     let entries = vec![
         Entry::item(1, &label),
         Entry::separator(2),
-        Entry::item(3, if hidden { "Show in bar" } else { "Hide in bar overflow" }),
+        Entry::item(3, if hidden { "Pin visible in bar" } else { "Unpin to hidden tray" }),
     ];
     let (tray_c, item_c, widget_c) = (tray.clone(), item.clone(), under.clone());
     let hooks = Rc::new(Hooks {
         chosen: Box::new(move |id| match id {
             1 => tray_c.clicked(&item_c, &widget_c, LEFT, x, y),
-            3 => tray_c.set_hidden(&item_c, !hidden),
+            3 => tray_c.set_pinned(&item_c, hidden),
             _ => {}
         }),
         opened: Box::new(|_| {}),
@@ -1083,7 +1107,12 @@ impl TrayIcon {
         click.connect_pressed(move |gesture, _presses, x, y| {
             if let Some(icon) = weak.upgrade() {
                 let item = icon.item.borrow().clone();
-                tray.clicked(&item, icon.image.upcast_ref(), gesture.current_button(), x, y);
+                let shift = gesture.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+                if shift && gesture.current_button() == RIGHT {
+                    popup_fallback_sni_menu(&tray, &item, icon.image.upcast_ref(), x, y);
+                } else {
+                    tray.clicked(&item, icon.image.upcast_ref(), gesture.current_button(), x, y);
+                }
             }
         });
         image.add_controller(click);
@@ -1160,32 +1189,33 @@ fn apply_item_picture(image: &gtk4::Image, item: &Item) {
     }
 }
 
-/// A bar's row of tray icons plus collapsible `▾` hidden-icons overflow popout (`H137` / `H138`).
+/// A bar's row of pinned tray icons plus collapsible chevron hidden-icons drawer (`H137` / `H251`).
 struct TrayView {
     tray: Tray,
     tray_box: gtk4::Box,
     overflow_btn: gtk4::Button,
-    overflow_label: gtk4::Label,
+    overflow_chevron: gtk4::Image,
     overflow_popover: RefCell<Option<gtk4::Popover>>,
     icons: RefCell<IndexMap<String, Rc<TrayIcon>>>,
 }
 
 impl TrayView {
     fn new(tray: Tray, tray_box: gtk4::Box) -> Rc<Self> {
-        let overflow_label = gtk4::Label::new(Some("▾"));
+        let overflow_chevron = gtk4::Image::builder().icon_name("go-down-symbolic").pixel_size(13).build();
         let overflow_btn = gtk4::Button::builder()
-            .child(&overflow_label)
+            .child(&overflow_chevron)
             .css_classes(["tray-overflow-btn"])
+            .valign(gtk4::Align::Center)
             .focusable(false)
             .visible(false)
             .build();
-        overflow_btn.update_property(&[gtk4::accessible::Property::Label("Hidden background apps")]);
+        overflow_btn.update_property(&[gtk4::accessible::Property::Label("Hidden background tray icons")]);
         tray_box.prepend(&overflow_btn);
         let view = Rc::new(Self {
             tray,
             tray_box,
             overflow_btn: overflow_btn.clone(),
-            overflow_label,
+            overflow_chevron,
             overflow_popover: RefCell::new(None),
             icons: RefCell::new(IndexMap::new()),
         });
@@ -1275,20 +1305,24 @@ impl TrayView {
     fn fit(&self) {
         let visible_count = self.icons.borrow().len();
         let hidden_count = self.tray.hidden_items().len();
-        let any = visible_count > 0 || hidden_count > 0;
-        self.overflow_btn.set_visible(any);
-        let tip = if hidden_count > 0 {
-            format!(
-                "{hidden_count} hidden background app{} — click to view & manage",
-                if hidden_count == 1 { "" } else { "s" }
-            )
-        } else {
-            "Manage background tray icons".to_owned()
-        };
-        if self.overflow_btn.tooltip_text().as_deref() != Some(tip.as_str()) {
-            self.overflow_btn.set_tooltip_text(Some(&tip));
+        let has_hidden = hidden_count > 0;
+        if !has_hidden
+            && let Some(pop) = self.overflow_popover.borrow().clone()
+            && pop.is_visible()
+        {
+            pop.popdown();
         }
-        self.tray_box.set_visible(any);
+        self.overflow_btn.set_visible(has_hidden);
+        if has_hidden {
+            let tip = format!(
+                "{hidden_count} hidden background app{} — click to open or pin visible",
+                if hidden_count == 1 { "" } else { "s" }
+            );
+            if self.overflow_btn.tooltip_text().as_deref() != Some(tip.as_str()) {
+                self.overflow_btn.set_tooltip_text(Some(&tip));
+            }
+        }
+        self.tray_box.set_visible(visible_count > 0 || has_hidden);
     }
 
     fn toggle_overflow(self: &Rc<Self>) {
@@ -1308,7 +1342,7 @@ impl TrayView {
         let weak = Rc::downgrade(self);
         popover.connect_closed(move |pop| {
             if let Some(view) = weak.upgrade() {
-                view.overflow_label.set_text("▾");
+                view.overflow_chevron.set_icon_name(Some("go-down-symbolic"));
                 view.overflow_btn.remove_css_class("open");
                 view.overflow_popover.replace(None);
             }
@@ -1321,7 +1355,7 @@ impl TrayView {
         });
         self.overflow_popover.replace(Some(popover.clone()));
         self.populate_overflow();
-        self.overflow_label.set_text("▴");
+        self.overflow_chevron.set_icon_name(Some("go-up-symbolic"));
         self.overflow_btn.add_css_class("open");
         popover.popup();
     }
@@ -1333,11 +1367,8 @@ impl TrayView {
         let visible = self.tray.visible_items();
 
         if !hidden.is_empty() {
-            let hdr = gtk4::Label::builder()
-                .label("HIDDEN IN BAR")
-                .xalign(0.0)
-                .css_classes(["tray-overflow-section"])
-                .build();
+            let hdr =
+                gtk4::Label::builder().label("HIDDEN ICONS").xalign(0.0).css_classes(["tray-overflow-section"]).build();
             body.append(&hdr);
             for item in &hidden {
                 body.append(&self.overflow_row(item, true));
@@ -1347,8 +1378,11 @@ impl TrayView {
             if !hidden.is_empty() {
                 body.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
             }
-            let hdr =
-                gtk4::Label::builder().label("SHOWN IN BAR").xalign(0.0).css_classes(["tray-overflow-section"]).build();
+            let hdr = gtk4::Label::builder()
+                .label("PINNED TO BAR")
+                .xalign(0.0)
+                .css_classes(["tray-overflow-section"])
+                .build();
             body.append(&hdr);
             for item in &visible {
                 body.append(&self.overflow_row(item, false));
@@ -1365,12 +1399,21 @@ impl TrayView {
             .spacing(8)
             .css_classes(["tray-overflow-row"])
             .build();
-        let img = gtk4::Image::builder().pixel_size(ICON_PX).build();
+
+        // Wrap both the app icon and text so clicking anywhere on the app activates/opens its menu.
+        let hit_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .build();
+        let img = gtk4::Image::builder().pixel_size(18).build();
         apply_item_picture(&img, item);
-        row.append(&img);
+        hit_box.append(&img);
 
         let text_box = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(1).hexpand(true).build();
-        let title_text = if item.title.is_empty() { item.canonical_id() } else { &item.title };
+        let canonical = item.canonical_id();
+        let title_text = if item.title.is_empty() { canonical.as_str() } else { item.title.as_str() };
         let title = gtk4::Label::builder()
             .label(title_text)
             .xalign(0.0)
@@ -1392,7 +1435,7 @@ impl TrayView {
                 .build();
             text_box.append(&detail);
         }
-        row.append(&text_box);
+        hit_box.append(&text_box);
 
         let click = gtk4::GestureClick::new();
         click.set_button(0);
@@ -1411,16 +1454,29 @@ impl TrayView {
                 });
             }
         });
-        text_box.add_controller(click);
+        hit_box.add_controller(click);
+        row.append(&hit_box);
 
+        let pin_content = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(4)
+            .valign(gtk4::Align::Center)
+            .build();
+        pin_content.append(&gtk4::Image::builder().icon_name("view-pin-symbolic").pixel_size(12).build());
+        pin_content.append(&gtk4::Label::new(Some(if is_hidden { "Pin" } else { "Unpin" })));
         let pin = gtk4::Button::builder()
-            .label(if is_hidden { "Show" } else { "Hide" })
-            .css_classes(["tray-pin-btn"])
+            .child(&pin_content)
+            .css_classes(if is_hidden { vec!["tray-pin-btn"] } else { vec!["tray-pin-btn", "pinned"] })
+            .tooltip_text(if is_hidden {
+                "Pin icon visible in the top bar"
+            } else {
+                "Unpin icon back into the hidden tray"
+            })
             .valign(gtk4::Align::Center)
             .build();
         let (tray_c, item_c) = (self.tray.clone(), item.clone());
         pin.connect_clicked(move |_| {
-            tray_c.set_hidden(&item_c, !is_hidden);
+            tray_c.set_pinned(&item_c, is_hidden);
         });
         row.append(&pin);
         row
@@ -1428,24 +1484,17 @@ impl TrayView {
 
     fn overflow_footer(self: &Rc<Self>) -> gtk4::Box {
         let footer = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).build();
-        let updates = gtk4::Button::builder().label("Check Updates").css_classes(["tray-pin-btn"]).build();
-        let weak = Rc::downgrade(self);
-        updates.connect_clicked(move |_| {
-            if let Some(view) = weak.upgrade()
-                && let Some(pop) = view.overflow_popover.borrow().clone()
-            {
-                pop.popdown();
-            }
-            spawn_detached(&["neodesk-compat", "--update-office-all", "--quiet"]);
-            spawn_detached(&["neodesk-compat", "--update-adobe-all", "--quiet"]);
-            frame::open_settings("updates");
-        });
-        footer.append(&updates);
+        let hint = gtk4::Label::builder()
+            .label("Click app to open · Pin to keep in bar")
+            .xalign(0.0)
+            .hexpand(true)
+            .css_classes(["tray-overflow-detail"])
+            .build();
+        footer.append(&hint);
 
         let settings = gtk4::Button::builder()
             .label("Bar Settings…")
             .css_classes(["tray-pin-btn"])
-            .hexpand(true)
             .halign(gtk4::Align::End)
             .build();
         let weak = Rc::downgrade(self);
@@ -1467,6 +1516,8 @@ impl TrayView {
 /// An item's menu (`com.canonical.dbusmenu`), shown where it was asked for and kept current while open.
 struct DBusMenu {
     bus: Connection,
+    tray: Tray,
+    item: Item,
     bus_name: String,
     path: String,
     menu: RefCell<Option<TrayMenu>>,
@@ -1475,78 +1526,132 @@ struct DBusMenu {
 
 impl DBusMenu {
     /// Let the app prepare the menu (some fill it only now), read it, and show it at (x, y) in `under`.
-    fn popup(bus: Connection, bus_name: String, path: String, under: gtk4::Widget, x: f64, y: f64) {
-        let menu =
-            Rc::new(Self { bus, bus_name, path, menu: RefCell::new(None), subscriptions: RefCell::new(Vec::new()) });
+    ///
+    /// If the app exposes an empty `/MenuBar` placeholder (as Wine's Wayland SNI bridge does when
+    /// delegating to native Win32 menus), fall back to `StatusNotifierItem.ContextMenu`, and if
+    /// that fails show NeoDesk's fallback menu with Open + Pin/Unpin.
+    fn popup(bus: Connection, tray: Tray, item: Item, under: gtk4::Widget, x: f64, y: f64) {
+        let bus_name = item.bus_name.clone();
+        let path = item.menu.clone();
+        let menu = Rc::new(Self {
+            bus,
+            tray,
+            item,
+            bus_name,
+            path,
+            menu: RefCell::new(None),
+            subscriptions: RefCell::new(Vec::new()),
+        });
         dbus::spawn(async move {
             menu.about_to_show(0).await; // whatever the answer, read the layout after it
-            let Some(lines) = menu.read().await else { return };
-            let hooks = {
-                let (chosen, opened, closed) = (Rc::downgrade(&menu), Rc::downgrade(&menu), Rc::downgrade(&menu));
-                Rc::new(Hooks {
-                    chosen: Box::new(move |id| {
-                        if let Some(menu) = chosen.upgrade() {
-                            menu.event(id, "clicked");
-                        }
-                    }),
-                    opened: Box::new(move |id| {
-                        if let Some(menu) = opened.upgrade() {
-                            let about = Rc::clone(&menu);
-                            dbus::spawn(async move { about.about_to_show(id).await });
-                            menu.event(id, "opened");
-                        }
-                    }),
-                    closed: Box::new(move |id| {
-                        if let Some(menu) = closed.upgrade() {
-                            menu.event(id, "closed");
-                        }
-                    }),
-                })
-            };
-            let tray_menu = TrayMenu::new(&lines, hooks);
+            let lines = menu.read().await.unwrap_or_default();
+            if lines.is_empty() {
+                #[allow(clippy::cast_possible_truncation)]
+                let at = (x.round_ties_even() as i32, y.round_ties_even() as i32);
+                let ctx = dbus::call(
+                    &menu.bus,
+                    (&menu.item.bus_name, &menu.item.path, ITEM, "ContextMenu"),
+                    &at,
+                    CALL_TIMEOUT,
+                )
+                .await;
+                if ctx.is_err() {
+                    popup_fallback_sni_menu(&menu.tray, &menu.item, &under, x, y);
+                }
+                return;
+            }
+            let with_pin = menu.with_pin_action(lines);
+            let hooks = Self::build_hooks(&menu);
+            let tray_menu = TrayMenu::new(&with_pin, hooks);
             tray_menu.popover().set_parent(&under);
             let held = Rc::clone(&menu);
             tray_menu.popover().connect_closed(move |popover| held.closed(popover));
             menu.menu.replace(Some(tray_menu.clone()));
-            let unique = if menu.bus_name.starts_with(':') {
-                Some(menu.bus_name.clone())
-            } else {
-                dbus::call_for::<_, (String,)>(
-                    &menu.bus,
-                    (dbus::DBUS, dbus::DBUS_PATH, dbus::DBUS, "GetNameOwner"),
-                    &(menu.bus_name.as_str(),),
-                    CALL_TIMEOUT,
-                )
-                .await
-                .ok()
-                .map(|(owner,)| owner)
-            };
-            if let Some(unique) = unique {
-                let mut subscriptions = Vec::new();
-                for member in MENU_SIGNALS {
-                    let weak = Rc::downgrade(&menu);
-                    subscriptions.push(dbus::subscribe(
-                        &menu.bus,
-                        dbus::rule(Some(&unique), Some(MENU), Some(member), Some(&menu.path)),
-                        move |_| {
-                            if let Some(menu) = weak.upgrade() {
-                                dbus::spawn(async move {
-                                    if let Some(lines) = menu.read().await
-                                        && let Some(open) = menu.menu.borrow().as_ref()
-                                    {
-                                        open.show_entries(&lines);
-                                    }
-                                });
-                            }
-                        },
-                        || {},
-                    ));
-                }
-                menu.subscriptions.replace(subscriptions);
-            }
+            menu.subscribe_updates().await;
             menu.event(0, "opened");
             tray_menu.popup_at(x, y);
         });
+    }
+
+    fn build_hooks(menu: &Rc<Self>) -> Rc<Hooks> {
+        let (chosen, opened, closed) = (Rc::downgrade(menu), Rc::downgrade(menu), Rc::downgrade(menu));
+        Rc::new(Hooks {
+            chosen: Box::new(move |id| {
+                if let Some(menu) = chosen.upgrade() {
+                    if id == PIN_MENU_ITEM_ID {
+                        let pin = menu.tray.is_hidden(&menu.item);
+                        menu.tray.set_pinned(&menu.item, pin);
+                    } else {
+                        menu.event(id, "clicked");
+                    }
+                }
+            }),
+            opened: Box::new(move |id| {
+                if let Some(menu) = opened.upgrade()
+                    && id != PIN_MENU_ITEM_ID
+                    && id != PIN_MENU_SEP_ID
+                {
+                    let about = Rc::clone(&menu);
+                    dbus::spawn(async move { about.about_to_show(id).await });
+                    menu.event(id, "opened");
+                }
+            }),
+            closed: Box::new(move |id| {
+                if let Some(menu) = closed.upgrade()
+                    && id != PIN_MENU_ITEM_ID
+                    && id != PIN_MENU_SEP_ID
+                {
+                    menu.event(id, "closed");
+                }
+            }),
+        })
+    }
+
+    async fn subscribe_updates(self: &Rc<Self>) {
+        let unique = if self.bus_name.starts_with(':') {
+            Some(self.bus_name.clone())
+        } else {
+            dbus::call_for::<_, (String,)>(
+                &self.bus,
+                (dbus::DBUS, dbus::DBUS_PATH, dbus::DBUS, "GetNameOwner"),
+                &(self.bus_name.as_str(),),
+                CALL_TIMEOUT,
+            )
+            .await
+            .ok()
+            .map(|(owner,)| owner)
+        };
+        if let Some(unique) = unique {
+            let mut subscriptions = Vec::new();
+            for member in MENU_SIGNALS {
+                let weak = Rc::downgrade(self);
+                subscriptions.push(dbus::subscribe(
+                    &self.bus,
+                    dbus::rule(Some(&unique), Some(MENU), Some(member), Some(&self.path)),
+                    move |_| {
+                        if let Some(menu) = weak.upgrade() {
+                            dbus::spawn(async move {
+                                if let Some(lines) = menu.read().await
+                                    && !lines.is_empty()
+                                    && let Some(open) = menu.menu.borrow().as_ref()
+                                {
+                                    open.show_entries(&menu.with_pin_action(lines));
+                                }
+                            });
+                        }
+                    },
+                    || {},
+                ));
+            }
+            self.subscriptions.replace(subscriptions);
+        }
+    }
+
+    fn with_pin_action(&self, mut lines: Vec<Entry>) -> Vec<Entry> {
+        let hidden = self.tray.is_hidden(&self.item);
+        lines.push(Entry::separator(PIN_MENU_SEP_ID));
+        lines.push(Entry::item(PIN_MENU_ITEM_ID, if hidden { "Pin visible in bar" } else { "Unpin to hidden tray" }));
+        lines
     }
 
     async fn about_to_show(&self, item_id: i32) {
@@ -1851,7 +1956,7 @@ mod tests {
             dirs: Some(dirs.clone()),
             items: RefCell::new(IndexMap::new()),
             builtin_onedrive: RefCell::new(Some(od.clone())),
-            hidden: RefCell::new(Vec::new()),
+            pinned: RefCell::new(Vec::new()),
             listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(0),
             watcher: RefCell::new(None),
@@ -1859,16 +1964,39 @@ mod tests {
             subscriptions: RefCell::new(Vec::new()),
             monitors: RefCell::new(Vec::new()),
         }));
-        assert_eq!(tray.visible_items().len(), 1);
-        assert_eq!(tray.hidden_items(), Vec::<Item>::new());
-
-        tray.set_hidden(&od, true);
+        // Background tray apps default inside the chevron hidden-icons overflow until pinned visible.
         assert_eq!(tray.visible_items(), Vec::<Item>::new());
         assert_eq!(tray.hidden_items().len(), 1);
-        assert_eq!(tray_prefs::load_hidden(&dirs), vec![tray_prefs::ONEDRIVE_TRAY_ID.to_owned()]);
 
-        tray.set_hidden(&od, false);
+        // Pin visible onto the top bar and verify persistence.
+        tray.set_pinned(&od, true);
         assert_eq!(tray.visible_items().len(), 1);
         assert_eq!(tray.hidden_items(), Vec::<Item>::new());
+        assert_eq!(tray_prefs::load_pinned(&dirs), vec![tray_prefs::ONEDRIVE_TRAY_ID.to_owned()]);
+
+        // Unpin back into the hidden chevron drawer.
+        tray.set_pinned(&od, false);
+        assert_eq!(tray.visible_items(), Vec::<Item>::new());
+        assert_eq!(tray.hidden_items().len(), 1);
+        assert_eq!(tray_prefs::load_pinned(&dirs), Vec::<String>::new());
+
+        // Wine SNI items with generic window-class IDs normalize to stable `wine:<title>` keys.
+        let wine_sd = Item {
+            key: "org.kde.StatusNotifierItem-1-1/StatusNotifierItem".to_owned(),
+            id: "wine-Qt6113TrayIconMessageWindowClass-0".to_owned(),
+            bus_name: "org.kde.StatusNotifierItem-1-1".to_owned(),
+            path: "/StatusNotifierItem".to_owned(),
+            title: "Stream Deck".to_owned(),
+            tooltip: "Stream Deck".to_owned(),
+            status: "Active".to_owned(),
+            icon_name: String::new(),
+            icon_theme_path: String::new(),
+            pixmaps: Vec::new(),
+            attention_icon_name: String::new(),
+            attention_pixmaps: Vec::new(),
+            menu: "/MenuBar".to_owned(),
+            item_is_menu: false,
+        };
+        assert_eq!(wine_sd.canonical_id(), "wine:Stream Deck");
     }
 }

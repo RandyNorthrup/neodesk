@@ -78,9 +78,9 @@ popover.neodesk-tray-menu menuitem arrow { min-width: 16px; min-height: 16px; ma
 popover.neodesk-tray-menu menuitem accelerator { color: rgba(224, 191, 184, 0.5); margin: 0 3px 0 0; }
 popover.neodesk-tray-menu separator { min-height: 1px; margin: 0; background-color: rgba(183, 110, 121, 0.25); }
 button.tray-overflow-btn { background: transparent; border: none; box-shadow: none; outline: none;
-  color: #2b1a1e; border-radius: 5px; min-width: 18px; min-height: 18px; padding: 0 3px; margin: 0 2px 0 0; }
-button.tray-overflow-btn:hover, button.tray-overflow-btn.open { background: rgba(43, 26, 30, 0.24); color: #ffffff; }
-button.tray-overflow-btn label { font-family: \"DejaVu Sans\"; font-size: 11px; color: inherit; }
+  color: #2b1a1e; border-radius: 6px; min-width: 20px; min-height: 20px; padding: 1px 4px; margin: 0 2px 0 0; }
+button.tray-overflow-btn:hover, button.tray-overflow-btn.open { background: rgba(43, 26, 30, 0.28); color: #ffffff; }
+button.tray-overflow-btn image { color: inherit; }
 popover.neodesk-tray-overflow { background: none; border: none; box-shadow: none; padding: 0; margin: 0; }
 popover.neodesk-tray-overflow > contents {
   background: linear-gradient(170deg, rgba(74, 44, 51, 0.95) 0%, rgba(20, 12, 14, 0.96) 50%, rgba(13, 8, 9, 0.98) 100%);
@@ -89,7 +89,7 @@ popover.neodesk-tray-overflow > contents {
 popover.neodesk-tray-overflow .tray-overflow-section {
   font-family: \"DejaVu Sans\"; font-size: 10px; font-weight: bold; letter-spacing: 0.5px;
   color: rgba(224, 191, 184, 0.68); margin: 4px 2px 4px 2px; }
-popover.neodesk-tray-overflow .tray-overflow-row { border-radius: 8px; padding: 4px 6px; min-width: 240px; }
+popover.neodesk-tray-overflow .tray-overflow-row { border-radius: 8px; padding: 5px 6px; min-width: 260px; }
 popover.neodesk-tray-overflow .tray-overflow-row:hover { background: rgba(183, 110, 121, 0.26); }
 popover.neodesk-tray-overflow .tray-overflow-title { font-family: \"DejaVu Sans\"; font-size: 12px; color: #f0d4cf; }
 popover.neodesk-tray-overflow .tray-overflow-detail { font-family: \"DejaVu Sans\"; font-size: 10px; color: rgba(224, 191, 184, 0.68); }
@@ -97,7 +97,9 @@ popover.neodesk-tray-overflow button.tray-pin-btn {
   background: rgba(224, 191, 184, 0.08); border: 1px solid rgba(224, 191, 184, 0.22); border-radius: 6px;
   color: #e0bfb8; padding: 2px 8px; min-height: 22px; font-family: \"DejaVu Sans\"; font-size: 10px;
   box-shadow: none; outline: none; }
-popover.neodesk-tray-overflow button.tray-pin-btn:hover { background: rgba(183, 110, 121, 0.42); color: #ffffff; }
+popover.neodesk-tray-overflow button.tray-pin-btn.pinned {
+  background: rgba(183, 110, 121, 0.30); border-color: rgba(224, 191, 184, 0.42); color: #ffffff; }
+popover.neodesk-tray-overflow button.tray-pin-btn:hover { background: rgba(183, 110, 121, 0.48); color: #ffffff; }
 popover.neodesk-tray-overflow separator { min-height: 1px; margin: 6px 0; background-color: rgba(183, 110, 121, 0.28); }
 ";
 

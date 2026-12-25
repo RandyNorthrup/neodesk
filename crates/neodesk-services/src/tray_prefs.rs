@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Persisted system-tray icon visibility preferences (`$XDG_CONFIG_HOME/neodesk/tray-visibility.toml`, `H137`).
+//! Persisted system-tray icon visibility preferences (`$XDG_CONFIG_HOME/neodesk/tray-visibility.toml`, `H137` / `H251`).
 //!
-//! Tracks which background/resident tray apps are tucked into `neodesk-bar`'s collapsible `^`
-//! hidden-icons overflow popout rather than pinned directly in the top bar.
+//! Background tray apps default cleanly inside `neodesk-bar`'s collapsible chevron hidden-icons
+//! drawer. Apps listed in `pinned` stay visible directly in the top bar.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -20,7 +20,11 @@ pub const ONEDRIVE_TRAY_ID: &str = "neodesk.onedrive";
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrayVisibilityConfig {
-    /// Case-insensitive identifiers (SNI `Id`, app title, or `neodesk.onedrive`) tucked into the bar's `^` overflow.
+    /// Case-insensitive identifiers (canonical SNI `Id`, `wine:<title>`, app title, or `neodesk.onedrive`)
+    /// pinned directly visible in the top bar instead of tucked inside the hidden-icons chevron drawer.
+    pub pinned: Vec<String>,
+    /// Legacy opt-in hidden list retained read-only so older config files deserialize without error.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
 }
 
@@ -30,25 +34,25 @@ pub fn config_path(dirs: &XdgDirs) -> PathBuf {
     dirs.config_home.join("neodesk").join("tray-visibility.toml")
 }
 
-/// Load the list of hidden tray identifiers, returning an empty list if unset or unreadable.
+/// Load the list of tray identifiers pinned directly visible in the top bar.
 #[must_use]
-pub fn load_hidden(dirs: &XdgDirs) -> Vec<String> {
+pub fn load_pinned(dirs: &XdgDirs) -> Vec<String> {
     fs::read_to_string(config_path(dirs))
         .ok()
         .and_then(|raw| toml::from_str::<TrayVisibilityConfig>(&raw).ok())
-        .map_or_else(Vec::new, |cfg| normalize_list(cfg.hidden))
+        .map_or_else(Vec::new, |cfg| normalize_list(cfg.pinned))
 }
 
-/// Atomically persist `hidden` into `$XDG_CONFIG_HOME/neodesk/tray-visibility.toml` (`0600`).
+/// Atomically persist `pinned` into `$XDG_CONFIG_HOME/neodesk/tray-visibility.toml` (`0600`).
 ///
 /// # Errors
 /// Returns a descriptive error string on filesystem or serialization failure.
-pub fn save_hidden(dirs: &XdgDirs, hidden: &[String]) -> Result<(), String> {
+pub fn save_pinned(dirs: &XdgDirs, pinned: &[String]) -> Result<(), String> {
     let path = config_path(dirs);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create config dir: {e}"))?;
     }
-    let clean = TrayVisibilityConfig { hidden: normalize_list(hidden.to_vec()) };
+    let clean = TrayVisibilityConfig { pinned: normalize_list(pinned.to_vec()), hidden: Vec::new() };
     let body = toml::to_string_pretty(&clean).map_err(|e| format!("serialize tray-visibility.toml: {e}"))?;
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, body.as_bytes()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
@@ -58,12 +62,12 @@ pub fn save_hidden(dirs: &XdgDirs, hidden: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `id` (or optional fallback `title`) is currently hidden into the bar's `^` overflow popout.
+/// Whether `id` (or optional fallback `title`) is currently pinned visible directly in the top bar.
 #[must_use]
-pub fn is_hidden(hidden: &[String], id: &str, title: &str) -> bool {
+pub fn is_pinned(pinned: &[String], id: &str, title: &str) -> bool {
     let id_clean = id.trim();
     let title_clean = title.trim();
-    hidden.iter().any(|entry| {
+    pinned.iter().any(|entry| {
         let e = entry.trim();
         !e.is_empty()
             && ((!id_clean.is_empty() && e.eq_ignore_ascii_case(id_clean))
@@ -71,22 +75,22 @@ pub fn is_hidden(hidden: &[String], id: &str, title: &str) -> bool {
     })
 }
 
-/// Set whether `id` is hidden in the bar overflow and persist immediately. Returns the updated list.
+/// Set whether `id` is pinned visible directly in the top bar and persist immediately. Returns the updated list.
 ///
 /// # Errors
 /// Returns a descriptive error string if persisting `tray-visibility.toml` fails.
-pub fn set_hidden(dirs: &XdgDirs, id: &str, title: &str, hide: bool) -> Result<Vec<String>, String> {
+pub fn set_pinned(dirs: &XdgDirs, id: &str, title: &str, pin: bool) -> Result<Vec<String>, String> {
     let canonical = if id.trim().is_empty() { title.trim() } else { id.trim() };
-    let mut list = load_hidden(dirs);
+    let mut list = load_pinned(dirs);
     list.retain(|entry| {
         let e = entry.trim();
         !(e.eq_ignore_ascii_case(id.trim()) || (!title.trim().is_empty() && e.eq_ignore_ascii_case(title.trim())))
     });
-    if hide && !canonical.is_empty() {
+    if pin && !canonical.is_empty() {
         list.push(canonical.to_owned());
     }
     let clean = normalize_list(list);
-    save_hidden(dirs, &clean)?;
+    save_pinned(dirs, &clean)?;
     Ok(clean)
 }
 
@@ -107,7 +111,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hides_unhides_and_deduplicates_tray_apps_case_insensitively() {
+    fn pins_unpins_and_deduplicates_tray_apps_case_insensitively() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dirs = XdgDirs {
             home: tmp.path().join("home"),
@@ -118,17 +122,19 @@ mod tests {
             runtime_dir: Some(tmp.path().join("run")),
         };
 
-        assert_eq!(load_hidden(&dirs), Vec::<String>::new());
-        let hidden = set_hidden(&dirs, ONEDRIVE_TRAY_ID, "OneDrive", true).expect("hide onedrive");
-        assert!(is_hidden(&hidden, ONEDRIVE_TRAY_ID, "OneDrive"));
-        assert!(is_hidden(&hidden, "NEODESK.ONEDRIVE", ""));
+        assert_eq!(load_pinned(&dirs), Vec::<String>::new());
+        assert!(!is_pinned(&load_pinned(&dirs), "wine:Stream Deck", "Stream Deck"));
 
-        let hidden2 = set_hidden(&dirs, "ost-desktop", "Open Source Teams", true).expect("hide ost");
-        assert_eq!(hidden2.len(), 2);
-        assert!(is_hidden(&hidden2, "ost-desktop", "Open Source Teams"));
+        let pinned = set_pinned(&dirs, "wine:Stream Deck", "Stream Deck", true).expect("pin stream deck");
+        assert!(is_pinned(&pinned, "wine:Stream Deck", "Stream Deck"));
+        assert!(is_pinned(&pinned, "WINE:STREAM DECK", ""));
 
-        let unhidden = set_hidden(&dirs, ONEDRIVE_TRAY_ID, "OneDrive", false).expect("unhide onedrive");
-        assert!(!is_hidden(&unhidden, ONEDRIVE_TRAY_ID, "OneDrive"));
-        assert_eq!(unhidden, vec!["ost-desktop".to_owned()]);
+        let pinned2 = set_pinned(&dirs, ONEDRIVE_TRAY_ID, "OneDrive", true).expect("pin onedrive");
+        assert_eq!(pinned2.len(), 2);
+        assert!(is_pinned(&pinned2, ONEDRIVE_TRAY_ID, "OneDrive"));
+
+        let unpinned = set_pinned(&dirs, "wine:Stream Deck", "Stream Deck", false).expect("unpin stream deck");
+        assert!(!is_pinned(&unpinned, "wine:Stream Deck", "Stream Deck"));
+        assert_eq!(unpinned, vec![ONEDRIVE_TRAY_ID.to_owned()]);
     }
 }
