@@ -173,6 +173,17 @@ SKIP_WIN_SUBSTRS = (
     "jetbrainsmono",
     "font",
     "sdk",
+    "visualstudio",
+    "buildtools",
+    "workload",
+    "dotnet3",
+    "dotnet4",
+    "dotnet5",
+    "dotnet6",
+    "dotnet7",
+    "dotnet8",
+    "dotnet9",
+    "sql20",
     ".extension",
     ".template",
     "kb2",
@@ -274,14 +285,23 @@ class ResourceGuard:
         return self.mem_avail_mb() >= (self.min_avail_ram_mb * 3 // 4)
 
     def emergency_reclaim(self) -> None:
-        # Remove any orphaned job directories older than 90s under work_root.
+        # Remove any orphaned job directories older than 90s under work_root and stale /tmp unpack dirs.
         now = time.time()
+        uid = os.getuid()
         try:
             for wdir in self.work_root.glob("w*"):
                 for jdir in wdir.glob("job_*"):
                     try:
                         if now - jdir.stat().st_mtime > 90:
                             safe_rmtree(jdir)
+                    except Exception:
+                        pass
+            for pat in ("appimage_extracted_*", "_MEI*"):
+                for tp in Path("/tmp").glob(pat):
+                    try:
+                        st = tp.stat()
+                        if st.st_uid == uid and now - st.st_mtime > 90:
+                            safe_rmtree(tp)
                     except Exception:
                         pass
         except Exception:
@@ -330,7 +350,7 @@ def analyze_png_region(
                 return 0.0, 0.0, "png_too_small"
             sample = crop.resize((min(48, cw), min(48, ch)), Image.Resampling.NEAREST)
             sw, sh = sample.size
-            px = list(sample.getdata())
+            px = list(sample.tobytes())
         n = len(px)
         if n < 8:
             return 0.0, 0.0, "png_too_small"
@@ -1752,17 +1772,17 @@ def run_choco_recipe(
         recipe["install"]["installer_url"] = nupkg_url
         recipe["install"]["installer_type"] = "zip"
         return run_windows_portable_or_installer(recipe, comp, pfx_tpl, job_dir, max_mb=max_mb)
-    # 2. Parse tools/chocolateyInstall.ps1 for official upstream url64bit / url + silentArgs
+    # 2. Parse tools/*.ps1 for official upstream url64bit / $url64 / url
     for ps1 in ext_dir.rglob("*.ps1"):
         txt = ps1.read_text(errors="replace")
-        urls = re.findall(r"""(?i)(?:url64bit|url64|url)\s*=\s*['"](https?://[^'"]+)['"]""", txt)
+        urls = re.findall(r"""(?i)\$?(?:url64bit|url64|url)\s*=\s*['"](https?://[^'"]+)['"]""", txt)
         if not urls:
-            urls = re.findall(r"""(?i)(https?://[^\s'"`)]+\.(?:exe|msi|zip|7z))""", txt)
+            urls = re.findall(r"""(?i)(https?://[^\s'"`)]+\.(?:exe|msi|zip|7z|tar\.gz|tar\.xz))""", txt)
         if urls:
             chosen = next((u for u in urls if "64" in u or "amd64" in u.lower()), urls[0])
             recipe["install"]["installer_url"] = chosen
             recipe["install"]["installer_type"] = (
-                "portable_archive" if chosen.lower().endswith((".zip", ".7z")) else "exe"
+                "portable_archive" if chosen.lower().endswith((".zip", ".7z", ".tar.gz", ".tar.xz")) else "exe"
             )
             return run_windows_portable_or_installer(recipe, comp, pfx_tpl, job_dir, max_mb=max_mb)
     return False, "choco_no_upstream_url", recipe
@@ -1854,10 +1874,29 @@ def run_appimage_recipe(
     if not ok:
         return False, err, recipe
     os.chmod(ai_path, 0o755)
+    jtmp = job_dir / "tmp"
+    jtmp.mkdir(parents=True, exist_ok=True)
     env = comp.env()
-    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(jtmp)
+    # Extract explicitly inside job_dir (NEVER use APPIMAGE_EXTRACT_AND_RUN which leaks /tmp/appimage_extracted_*)!
+    ext_r = subprocess.run(
+        [str(ai_path), "--appimage-extract"],
+        cwd=str(job_dir),
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=30,
+        check=False,
+    )
+    ai_path.unlink(missing_ok=True)
+    apprun = job_dir / "squashfs-root" / "AppRun"
+    if ext_r.returncode != 0 or not apprun.is_file():
+        return False, "appimage_extract_failed", recipe
+    os.chmod(apprun, 0o755)
     shot = job_dir / "shot.png"
-    ok, code, proof = verify_gui_process(comp, [str(ai_path), "--no-sandbox"], env, job_dir, shot, timeout_secs=11.0)
+    ok, code, proof = verify_gui_process(
+        comp, [str(apprun), "--no-sandbox"], env, apprun.parent, shot, timeout_secs=12.0
+    )
     if ok:
         recipe["kind"] = "gui"
         recipe["toolkits"] = ["AppImage Wayland"]
