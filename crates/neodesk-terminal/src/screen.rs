@@ -633,7 +633,17 @@ impl Screen {
         self.cursor_row = self.cursor_row.min(rows - 1);
         self.cursor_col = self.cursor_col.min(cols - 1);
         self.pending_wrap = false;
-        self.sync_snapshot = None;
+        if self.sync_output {
+            self.sync_snapshot = Some(SyncSnapshot {
+                grid: self.grid.clone(),
+                cursor_row: self.cursor_row,
+                cursor_col: self.cursor_col,
+                cursor_visible: self.cursor_visible,
+                cursor_style: self.cursor_style,
+            });
+        } else {
+            self.sync_snapshot = None;
+        }
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
     }
 
@@ -747,7 +757,7 @@ impl Screen {
         let (cur_v, cur_c) = new_cursor_virt.unwrap_or((reflowed.len().saturating_sub(1), 0));
         let split_at = reflowed.len().saturating_sub(new_rows);
         let split_at = split_at.min(cur_v);
-        let keep_sb_start = split_at.saturating_sub(MAX_SCROLLBACK);
+        let mut keep_sb_start = split_at.saturating_sub(MAX_SCROLLBACK);
 
         let mut iter = reflowed.into_iter();
         for _ in 0..keep_sb_start {
@@ -759,12 +769,18 @@ impl Screen {
             }
         }
         self.grid.extend(iter);
+        let mut grid_start_virt = split_at;
         while self.grid.len() > new_rows {
-            if self.grid.last().is_some_and(Row::is_blank) && cur_v.saturating_sub(split_at) + 1 < self.grid.len() {
+            if self.grid.last().is_some_and(Row::is_blank)
+                && cur_v.saturating_sub(grid_start_virt) + 1 < self.grid.len()
+            {
                 self.grid.pop();
             } else {
                 let top = self.grid.remove(0);
-                self.push_scrollback(top);
+                if self.push_scrollback_tracked(top) {
+                    keep_sb_start += 1;
+                }
+                grid_start_virt += 1;
             }
         }
         while self.grid.len() < new_rows {
@@ -772,7 +788,7 @@ impl Screen {
         }
 
         let sb_len = self.scrollback.len();
-        self.cursor_row = cur_v.saturating_sub(keep_sb_start + sb_len).min(new_rows - 1);
+        self.cursor_row = cur_v.saturating_sub(grid_start_virt).min(new_rows - 1);
         self.cursor_col = cur_c.min(new_cols - 1);
         if was_scrolled {
             let adjusted_anchor = new_anchor_virt.unwrap_or(0).saturating_sub(keep_sb_start);
@@ -1721,14 +1737,15 @@ impl Screen {
                 }
                 self.erase_line(1);
             }
-            2 | 3 => {
+            2 => {
                 for row in &mut self.grid {
                     row.clear_with_bg(bg);
                 }
-                if mode == 3 {
-                    self.scrollback.clear();
-                    self.scroll_offset = 0;
-                }
+            }
+            3 => {
+                // Standard xterm/VT `CSI 3 J` erases ONLY scrollback history, preserving the live grid (`H253`).
+                self.scrollback.clear();
+                self.scroll_offset = 0;
             }
             _ => {}
         }
@@ -2183,5 +2200,48 @@ mod tests {
         h.resize(30, 4);
         let bottom_shrunk: String = h.visible_row(3).iter().map(|c| c.ch).collect();
         assert_eq!(bottom_before, bottom_shrunk, "scrolled viewport anchor must stay steady on shrink");
+    }
+
+    #[test]
+    fn csi_3j_preserves_live_screen_and_wide_narrow_reflow_keeps_footer_bottom_pinned() {
+        // 1. `CSI 3 J` must erase ONLY scrollback history, never wiping the visible screen (`H253`).
+        let mut s = Screen::new(40, 6);
+        for i in 0..10 {
+            s.feed(format!("HISTORY_{i:02}\r\n").as_bytes());
+        }
+        s.feed(b"> active prompt\r\nFOOTER_STATUS");
+        assert!(s.scrollback_len() > 0);
+        s.feed(b"\x1b[3J");
+        assert_eq!(s.scrollback_len(), 0, "CSI 3 J must clear scrollback");
+        let vis = s.visible_text();
+        assert!(vis.contains("> active prompt"), "CSI 3 J must NOT wipe visible screen:\n{vis}");
+        assert!(vis.contains("FOOTER_STATUS"), "CSI 3 J must NOT wipe visible footer:\n{vis}");
+
+        // 2. Repeated narrow <-> wide resize with full scrollback and bottom footer below cursor (`H253`).
+        let mut t = Screen::new(150, 35);
+        for i in 0..80 {
+            t.feed(format!("Turn {i:02}: {}", "word ".repeat(22)).as_bytes());
+            t.feed(b"\r\n");
+        }
+        t.feed(b"----------------------------------------\r\n> input prompt\r\n----------------------------------------\r\nesc to cancel        auto");
+        t.feed(b"\x1b[2A"); // cursor sits on `> input prompt`, 2 rows above footer
+        assert_eq!(t.cursor_row, 32);
+
+        // Sibling window opens -> narrows to 74 cols; then closes -> widens back to 150 cols.
+        t.resize(74, 35);
+        let narrow = t.visible_text();
+        assert!(
+            narrow.lines().last().unwrap_or("").contains("esc to cancel"),
+            "footer must stay at bottom when narrowed:\n{narrow}"
+        );
+        t.resize(150, 35);
+        let wide = t.visible_text();
+        let last = wide.lines().last().unwrap_or("");
+        assert!(last.contains("esc to cancel"), "footer must remain at bottom row (NOT row 0) after widening:\n{wide}");
+        assert!(
+            !wide.lines().next().unwrap_or("").contains("esc to cancel"),
+            "footer must never jump to row 0:\n{wide}"
+        );
+        assert_eq!(t.scroll_offset, 0);
     }
 }

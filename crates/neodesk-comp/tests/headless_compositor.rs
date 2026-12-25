@@ -5396,3 +5396,112 @@ fn shared_border_drag_resizes_and_shift_drag_rearranges_adjacent_windows() -> Te
     assert!(guard.child.wait()?.success());
     Ok(())
 }
+
+#[test]
+fn standalone_small_dialogs_float_centered_without_splitting_tiled_windows() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-small-dialog";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // 1. Open a tiled main window (e.g. Terminal) on workspace 1.
+    let conn1 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q1 = conn1.new_event_queue::<ProtoClient>();
+    let qh1 = q1.handle();
+    let mut p1 = ProtoClient::default();
+    let _r1 = conn1.display().get_registry(&qh1, ());
+    q1.roundtrip(&mut p1)?;
+    let s1 = p1.compositor.as_ref().ok_or("compositor")?.create_surface(&qh1, ());
+    let x1 = p1.xdg_wm_base.as_ref().ok_or("xdg_wm_base")?.get_xdg_surface(&s1, &qh1, ());
+    let t1 = x1.get_toplevel(&qh1, ());
+    t1.set_app_id("org.neodesk.Terminal".to_owned());
+    t1.set_title("Terminal".to_owned());
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+    let (w1, h1) = p1.last_configure_size;
+    let f1 = tempfile::NamedTempFile::new()?;
+    f1.as_file().set_len(u64::try_from(w1 * h1 * 4)?)?;
+    let pool1 = p1.shm.as_ref().ok_or("shm")?.create_pool(f1.as_file().as_fd(), w1 * h1 * 4, &qh1, ());
+    let b1 = pool1.create_buffer(0, w1, h1, w1 * 4, wl_shm::Format::Argb8888, &qh1, ());
+    s1.attach(Some(&b1), 0, 0);
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+
+    let before = client.wire_windows()?;
+    assert_eq!(before.len(), 1);
+    assert!(!before[0].floating, "main terminal must be tiled");
+    let term_rect = (before[0].x, before[0].y, before[0].width, before[0].height);
+
+    // 2. Open a standalone small fixed-size dialog (e.g. Stream Deck quit confirmation 310x185)
+    // with NO set_parent and NO open main window — must float centered and NEVER split Terminal!
+    let conn2 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q2 = conn2.new_event_queue::<ProtoClient>();
+    let qh2 = q2.handle();
+    let mut p2 = ProtoClient::default();
+    let _r2 = conn2.display().get_registry(&qh2, ());
+    q2.roundtrip(&mut p2)?;
+    let s2 = p2.compositor.as_ref().ok_or("compositor")?.create_surface(&qh2, ());
+    let x2 = p2.xdg_wm_base.as_ref().ok_or("xdg_wm_base")?.get_xdg_surface(&s2, &qh2, ());
+    let t2 = x2.get_toplevel(&qh2, ());
+    t2.set_app_id("streamdeck.exe".to_owned());
+    t2.set_title("Stream Deck".to_owned());
+    t2.set_min_size(310, 185);
+    t2.set_max_size(310, 185);
+    s2.commit();
+    q2.roundtrip(&mut p2)?;
+    let f2 = tempfile::NamedTempFile::new()?;
+    f2.as_file().set_len(u64::try_from(310 * 185 * 4)?)?;
+    let pool2 = p2.shm.as_ref().ok_or("shm")?.create_pool(f2.as_file().as_fd(), 310 * 185 * 4, &qh2, ());
+    let b2 = pool2.create_buffer(0, 310, 185, 310 * 4, wl_shm::Format::Argb8888, &qh2, ());
+    s2.attach(Some(&b2), 0, 0);
+    s2.commit();
+    q2.roundtrip(&mut p2)?;
+    q1.roundtrip(&mut p1)?;
+
+    let during = client.wire_windows()?;
+    let term_during = during.iter().find(|w| w.title == "Terminal").ok_or("Terminal missing")?;
+    let dlg_during = during.iter().find(|w| w.title == "Stream Deck").ok_or("Stream Deck dialog missing")?;
+    assert_eq!(
+        (term_during.x, term_during.y, term_during.width, term_during.height),
+        term_rect,
+        "opening a standalone small dialog must NEVER split or resize the tiled Terminal behind it"
+    );
+    assert!(dlg_during.floating, "small fixed-size dialog must float");
+    assert_eq!((dlg_during.width, dlg_during.height), (310, 185));
+    let expected_x = (1280 - 310) / 2;
+    let expected_y = (800 - 185) / 2;
+    assert!(
+        (dlg_during.x - expected_x).abs() <= 4 && (dlg_during.y - expected_y).abs() <= 4,
+        "small dialog must be centered over the monitor work area (got ({}, {}), expected ~({expected_x}, {expected_y}))",
+        dlg_during.x,
+        dlg_during.y
+    );
+
+    // 3. Closing the floating dialog leaves Terminal's geometry untouched and returns focus to it.
+    t2.destroy();
+    x2.destroy();
+    s2.destroy();
+    q2.roundtrip(&mut p2)?;
+    q1.roundtrip(&mut p1)?;
+    let after = client.wire_windows()?;
+    assert_eq!(after.len(), 1);
+    assert_eq!(
+        (after[0].x, after[0].y, after[0].width, after[0].height),
+        term_rect,
+        "closing a floating dialog must not resize Terminal"
+    );
+    assert_eq!(client.active_window()?.map(|w| w.title), Some("Terminal".to_owned()));
+
+    t1.destroy();
+    x1.destroy();
+    s1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}

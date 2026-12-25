@@ -23,7 +23,7 @@ use std::time::Duration;
 use futures_channel::mpsc;
 use futures_util::StreamExt;
 use gtk4::prelude::*;
-use gtk4::{gdk, gio, glib};
+use gtk4::{gdk, gio, glib, graphene};
 use indexmap::IndexMap;
 use neodesk_core::paths::{self, XdgDirs};
 use neodesk_services::{onedrive, tray_prefs};
@@ -43,6 +43,10 @@ const NO_MENU: [&str; 3] = ["", "/", "/NO_DBUSMENU"];
 const MENU: &str = "com.canonical.dbusmenu";
 /// Waybar's default tray icon size.
 pub const ICON_PX: i32 = 16;
+/// Spillover grid icon size inside the chevron flyout (`H252`).
+const OVERFLOW_ICON_PX: i32 = 20;
+/// Maximum columns per row in the icon-only spillover grid (`H252`).
+const OVERFLOW_COLS: i32 = 4;
 /// `"tray": {"spacing": 8}`.
 pub const SPACING_PX: i32 = 8;
 const LEFT: u32 = 1;
@@ -882,8 +886,7 @@ impl Tray {
             return;
         }
         let Some(bus) = self.0.bus.clone() else { return };
-        #[allow(clippy::cast_possible_truncation)] // rounded on purpose, as the Python did
-        let at = (x.round_ties_even() as i32, y.round_ties_even() as i32);
+        let at = widget_root_point(widget, x, y);
         let call = |method: &'static str| {
             let (bus, name, path) = (bus.clone(), item.bus_name.clone(), item.path.clone());
             dbus::spawn(async move {
@@ -1091,7 +1094,48 @@ fn popup_ephemeral_menu(entries: &[Entry], hooks: Rc<Hooks>, under: &gtk4::Widge
 
 // The icons ---------------------------------------------------------------------------------------------------------
 
+/// Translate a widget-local `(x, y)` into top-level bar surface coordinates for SNI D-Bus calls
+/// (`Activate`, `SecondaryActivate`, `ContextMenu`) so native Wine/Qt popup menus open at the icon.
+#[allow(clippy::cast_possible_truncation)] // rounded on purpose, as StatusNotifierItem takes i32 coordinates
+fn widget_root_point(widget: &gtk4::Widget, x: f64, y: f64) -> (i32, i32) {
+    if let Some(root) = widget.root()
+        && let Some(pt) = widget.compute_point(&root, &graphene::Point::new(x as f32, y as f32))
+    {
+        return (f64::from(pt.x()).round_ties_even() as i32, f64::from(pt.y()).round_ties_even() as i32);
+    }
+    (x.round_ties_even() as i32, y.round_ties_even() as i32)
+}
+
+/// Reveal `pin` only when `container` is hovered or `target` is long-pressed, returning the
+/// shared `long_pressed` flag so click-release handlers ignore releases after a long press (`H252`).
+fn wire_pin_reveal(
+    container: &impl IsA<gtk4::Widget>,
+    target: &impl IsA<gtk4::Widget>,
+    pin: &gtk4::Button,
+) -> Rc<Cell<bool>> {
+    let long_pressed = Rc::new(Cell::new(false));
+    let motion = gtk4::EventControllerMotion::new();
+    let pin_enter = pin.clone();
+    motion.connect_enter(move |_, _, _| pin_enter.set_visible(true));
+    let (pin_leave, lp_leave) = (pin.clone(), Rc::clone(&long_pressed));
+    motion.connect_leave(move |_| {
+        lp_leave.set(false);
+        pin_leave.set_visible(false);
+    });
+    container.add_controller(motion);
+
+    let hold = gtk4::GestureLongPress::new();
+    let (pin_hold, lp_hold) = (pin.clone(), Rc::clone(&long_pressed));
+    hold.connect_pressed(move |_, _, _| {
+        lp_hold.set(true);
+        pin_hold.set_visible(true);
+    });
+    target.add_controller(hold);
+    long_pressed
+}
+
 struct TrayIcon {
+    root: gtk4::Overlay,
     image: gtk4::Image,
     item: RefCell<Item>,
     drawn: RefCell<Option<(String, Option<Pixmap>)>>,
@@ -1099,23 +1143,82 @@ struct TrayIcon {
 
 impl TrayIcon {
     fn new(tray: &Tray, item: &Item) -> Rc<Self> {
-        let image = gtk4::Image::builder().pixel_size(ICON_PX).build();
-        let icon = Rc::new(Self { image: image.clone(), item: RefCell::new(item.clone()), drawn: RefCell::new(None) });
+        let image =
+            gtk4::Image::builder().pixel_size(ICON_PX).halign(gtk4::Align::Center).valign(gtk4::Align::Center).build();
+        let root =
+            gtk4::Overlay::builder().child(&image).css_classes(["tray-bar-tile"]).valign(gtk4::Align::Center).build();
+        let pin = gtk4::Button::builder()
+            .child(&gtk4::Image::builder().icon_name("view-pin-symbolic").pixel_size(8).build())
+            .css_classes(["tray-tile-pin", "pinned"])
+            .halign(gtk4::Align::End)
+            .valign(gtk4::Align::Start)
+            .focusable(false)
+            .visible(false)
+            .tooltip_text("Unpin to hidden tray")
+            .build();
+        root.add_overlay(&pin);
+        let icon = Rc::new(Self {
+            root: root.clone(),
+            image: image.clone(),
+            item: RefCell::new(item.clone()),
+            drawn: RefCell::new(None),
+        });
+
+        let long_pressed = wire_pin_reveal(&root, &image, &pin);
+
         let click = gtk4::GestureClick::new();
         click.set_button(0);
-        let (weak, tray) = (Rc::downgrade(&icon), tray.clone());
+        let pressed_button = Rc::new(Cell::new(0_u32));
+        let (weak_p, tray_p, pb_p) = (Rc::downgrade(&icon), tray.clone(), Rc::clone(&pressed_button));
         click.connect_pressed(move |gesture, _presses, x, y| {
-            if let Some(icon) = weak.upgrade() {
+            let button = gesture.current_button();
+            pb_p.set(button);
+            if button == RIGHT
+                && let Some(icon) = weak_p.upgrade()
+            {
                 let item = icon.item.borrow().clone();
                 let shift = gesture.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
-                if shift && gesture.current_button() == RIGHT {
-                    popup_fallback_sni_menu(&tray, &item, icon.image.upcast_ref(), x, y);
+                if shift {
+                    popup_fallback_sni_menu(&tray_p, &item, icon.root.upcast_ref(), x, y);
                 } else {
-                    tray.clicked(&item, icon.image.upcast_ref(), gesture.current_button(), x, y);
+                    tray_p.clicked(&item, icon.root.upcast_ref(), RIGHT, x, y);
                 }
             }
         });
+        let (weak_r, tray_r, lp_rel, pb_r) =
+            (Rc::downgrade(&icon), tray.clone(), Rc::clone(&long_pressed), Rc::clone(&pressed_button));
+        click.connect_released(move |gesture, _presses, x, y| {
+            let button = match gesture.current_button() {
+                0 => pb_r.replace(0),
+                b => {
+                    pb_r.set(0);
+                    b
+                }
+            };
+            if button == 0 || button == RIGHT {
+                return;
+            }
+            if lp_rel.replace(false) {
+                return;
+            }
+            if let Some(icon) = weak_r.upgrade() {
+                let item = icon.item.borrow().clone();
+                tray_r.clicked(&item, icon.root.upcast_ref(), button, x, y);
+            }
+        });
         image.add_controller(click);
+
+        let (weak_pin, tray_pin) = (Rc::downgrade(&icon), tray.clone());
+        pin.connect_clicked(move |_| {
+            if let Some(icon) = weak_pin.upgrade() {
+                let item = icon.item.borrow().clone();
+                let tray = tray_pin.clone();
+                glib::idle_add_local_once(move || {
+                    tray.set_pinned(&item, false);
+                });
+            }
+        });
+
         let weak = Rc::downgrade(&icon);
         image.connect_scale_factor_notify(move |_| {
             // sharp on a 2x screen
@@ -1156,9 +1259,15 @@ impl TrayIcon {
                 self.image.clear();
             }
         }
-        let tooltip = (!item.tooltip.is_empty()).then_some(item.tooltip.as_str());
-        if self.image.tooltip_text().as_deref() != tooltip {
-            self.image.set_tooltip_text(tooltip);
+        let tip = if !item.tooltip.is_empty() {
+            Some(item.tooltip.as_str())
+        } else if !item.title.is_empty() {
+            Some(item.title.as_str())
+        } else {
+            None
+        };
+        if self.image.tooltip_text().as_deref() != tip {
+            self.image.set_tooltip_text(tip);
         }
     }
 }
@@ -1171,9 +1280,9 @@ fn add_search_path(display: &gdk::Display, folder: &str) {
     }
 }
 
-fn apply_item_picture(image: &gtk4::Image, item: &Item) {
+fn apply_item_picture(image: &gtk4::Image, item: &Item, icon_px: i32) {
     let (name, pixmaps) = item.icon();
-    let pixmap = if name.is_empty() { best_pixmap(pixmaps, ICON_PX * image.scale_factor()).cloned() } else { None };
+    let pixmap = if name.is_empty() { best_pixmap(pixmaps, icon_px * image.scale_factor()).cloned() } else { None };
     if !name.is_empty() {
         if !item.icon_theme_path.is_empty() {
             add_search_path(&image.display(), &item.icon_theme_path);
@@ -1189,7 +1298,7 @@ fn apply_item_picture(image: &gtk4::Image, item: &Item) {
     }
 }
 
-/// A bar's row of pinned tray icons plus collapsible chevron hidden-icons drawer (`H137` / `H251`).
+/// A bar's row of pinned tray icons plus a pure icon-only spillover chevron drawer (`H251` / `H252`).
 struct TrayView {
     tray: Tray,
     tray_box: gtk4::Box,
@@ -1228,14 +1337,30 @@ impl TrayView {
         view
     }
 
-    /// Re-sync every visible icon and refresh the overflow popout if open.
+    /// Clone the currently open spillover popover without holding the `RefCell` borrow across GTK signals.
+    fn open_popover(&self) -> Option<gtk4::Popover> {
+        self.overflow_popover.borrow().clone()
+    }
+
+    /// Close the spillover popover safely (never holding `overflow_popover`'s `RefCell` borrow while
+    /// `popdown()` synchronously emits `closed` and clears the slot).
+    fn close_overflow(&self) {
+        let pop = self.open_popover();
+        if let Some(pop) = pop
+            && pop.is_visible()
+        {
+            pop.popdown();
+        }
+    }
+
+    /// Re-sync every visible icon and refresh the spillover grid if open.
     fn sync_all(self: &Rc<Self>) {
         let visible = self.tray.visible_items();
         let wanted: Vec<String> = visible.iter().map(|i| i.key.clone()).collect();
         let remove: Vec<String> = self.icons.borrow().keys().filter(|k| !wanted.contains(k)).cloned().collect();
         for key in remove {
             if let Some(icon) = self.icons.borrow_mut().shift_remove(&key) {
-                self.tray_box.remove(&icon.image);
+                self.tray_box.remove(&icon.root);
             }
         }
         let mut previous: gtk4::Widget = self.overflow_btn.clone().upcast();
@@ -1246,13 +1371,13 @@ impl TrayView {
             } else {
                 let created = TrayIcon::new(&self.tray, item);
                 self.icons.borrow_mut().insert(item.key.clone(), Rc::clone(&created));
-                self.tray_box.insert_child_after(&created.image, Some(&previous));
+                self.tray_box.insert_child_after(&created.root, Some(&previous));
                 created
             };
-            previous = icon.image.clone().upcast();
+            previous = icon.root.clone().upcast();
         }
         self.fit();
-        if self.overflow_popover.borrow().as_ref().is_some_and(WidgetExt::is_visible) {
+        if self.open_popover().is_some_and(|p| p.is_visible()) {
             self.populate_overflow();
         }
     }
@@ -1274,13 +1399,13 @@ impl TrayView {
                 self.place(key);
             }
             (_, Some(icon)) => {
-                self.tray_box.remove(&icon.image);
+                self.tray_box.remove(&icon.root);
                 self.icons.borrow_mut().shift_remove(key);
             }
             _ => {}
         }
         self.fit();
-        if self.overflow_popover.borrow().as_ref().is_some_and(WidgetExt::is_visible) {
+        if self.open_popover().is_some_and(|p| p.is_visible()) {
             self.populate_overflow();
         }
     }
@@ -1294,11 +1419,11 @@ impl TrayView {
                 break;
             }
             if let Some(icon) = icons.get(&other.key) {
-                previous = icon.image.clone().upcast();
+                previous = icon.root.clone().upcast();
             }
         }
         if let Some(icon) = icons.get(key) {
-            self.tray_box.insert_child_after(&icon.image, Some(&previous));
+            self.tray_box.insert_child_after(&icon.root, Some(&previous));
         }
     }
 
@@ -1306,30 +1431,19 @@ impl TrayView {
         let visible_count = self.icons.borrow().len();
         let hidden_count = self.tray.hidden_items().len();
         let has_hidden = hidden_count > 0;
-        if !has_hidden
-            && let Some(pop) = self.overflow_popover.borrow().clone()
-            && pop.is_visible()
-        {
-            pop.popdown();
+        if !has_hidden {
+            self.close_overflow();
         }
         self.overflow_btn.set_visible(has_hidden);
-        if has_hidden {
-            let tip = format!(
-                "{hidden_count} hidden background app{} — click to open or pin visible",
-                if hidden_count == 1 { "" } else { "s" }
-            );
-            if self.overflow_btn.tooltip_text().as_deref() != Some(tip.as_str()) {
-                self.overflow_btn.set_tooltip_text(Some(&tip));
-            }
-        }
         self.tray_box.set_visible(visible_count > 0 || has_hidden);
     }
 
     fn toggle_overflow(self: &Rc<Self>) {
-        if let Some(pop) = self.overflow_popover.borrow().clone()
-            && pop.is_visible()
-        {
-            pop.popdown();
+        if self.open_popover().is_some_and(|p| p.is_visible()) {
+            self.close_overflow();
+            return;
+        }
+        if self.tray.hidden_items().is_empty() {
             return;
         }
         let popover = gtk4::Popover::builder()
@@ -1344,7 +1458,9 @@ impl TrayView {
             if let Some(view) = weak.upgrade() {
                 view.overflow_chevron.set_icon_name(Some("go-down-symbolic"));
                 view.overflow_btn.remove_css_class("open");
-                view.overflow_popover.replace(None);
+                if view.open_popover().as_ref() == Some(pop) {
+                    view.overflow_popover.replace(None);
+                }
             }
             let pop = pop.clone();
             glib::idle_add_local_once(move || {
@@ -1361,153 +1477,122 @@ impl TrayView {
     }
 
     fn populate_overflow(self: &Rc<Self>) {
-        let Some(popover) = self.overflow_popover.borrow().clone() else { return };
-        let body = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let Some(popover) = self.open_popover() else { return };
         let hidden = self.tray.hidden_items();
-        let visible = self.tray.visible_items();
-
-        if !hidden.is_empty() {
-            let hdr =
-                gtk4::Label::builder().label("HIDDEN ICONS").xalign(0.0).css_classes(["tray-overflow-section"]).build();
-            body.append(&hdr);
-            for item in &hidden {
-                body.append(&self.overflow_row(item, true));
-            }
+        if hidden.is_empty() {
+            self.close_overflow();
+            return;
         }
-        if !visible.is_empty() {
-            if !hidden.is_empty() {
-                body.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-            }
-            let hdr = gtk4::Label::builder()
-                .label("PINNED TO BAR")
-                .xalign(0.0)
-                .css_classes(["tray-overflow-section"])
-                .build();
-            body.append(&hdr);
-            for item in &visible {
-                body.append(&self.overflow_row(item, false));
-            }
+        let grid = gtk4::Grid::builder().column_spacing(4).row_spacing(4).build();
+        for (idx, item) in hidden.iter().enumerate() {
+            let idx_i32 = i32::try_from(idx).unwrap_or(0);
+            let col = idx_i32 % OVERFLOW_COLS;
+            let row = idx_i32 / OVERFLOW_COLS;
+            grid.attach(&self.overflow_tile(item), col, row, 1, 1);
         }
-        body.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-        body.append(&self.overflow_footer());
-        popover.set_child(Some(&body));
+        popover.set_child(Some(&grid));
     }
 
-    fn overflow_row(self: &Rc<Self>, item: &Item, is_hidden: bool) -> gtk4::Box {
-        let row = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .css_classes(["tray-overflow-row"])
-            .build();
-
-        // Wrap both the app icon and text so clicking anywhere on the app activates/opens its menu.
-        let hit_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(8)
-            .hexpand(true)
+    fn overflow_tile(self: &Rc<Self>, item: &Item) -> gtk4::Overlay {
+        let tile = gtk4::Overlay::builder().css_classes(["tray-overflow-tile"]).build();
+        let hit = gtk4::Box::builder()
+            .css_classes(["tray-tile-hit"])
+            .halign(gtk4::Align::Center)
             .valign(gtk4::Align::Center)
             .build();
-        let img = gtk4::Image::builder().pixel_size(18).build();
-        apply_item_picture(&img, item);
-        hit_box.append(&img);
-
-        let text_box = gtk4::Box::builder().orientation(gtk4::Orientation::Vertical).spacing(1).hexpand(true).build();
-        let canonical = item.canonical_id();
-        let title_text = if item.title.is_empty() { canonical.as_str() } else { item.title.as_str() };
-        let title = gtk4::Label::builder()
-            .label(title_text)
-            .xalign(0.0)
-            .ellipsize(pango::EllipsizeMode::End)
-            .max_width_chars(24)
-            .css_classes(["tray-overflow-title"])
+        let img = gtk4::Image::builder()
+            .pixel_size(OVERFLOW_ICON_PX)
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::Center)
+            .hexpand(true)
+            .vexpand(true)
             .build();
-        text_box.append(&title);
-        if let Some(first_line) = item.tooltip.lines().next()
-            && !first_line.is_empty()
-            && first_line != title_text
-        {
-            let detail = gtk4::Label::builder()
-                .label(first_line)
-                .xalign(0.0)
-                .ellipsize(pango::EllipsizeMode::End)
-                .max_width_chars(30)
-                .css_classes(["tray-overflow-detail"])
-                .build();
-            text_box.append(&detail);
-        }
-        hit_box.append(&text_box);
+        apply_item_picture(&img, item, OVERFLOW_ICON_PX);
+        let tip = if !item.tooltip.is_empty() {
+            Some(item.tooltip.as_str())
+        } else if !item.title.is_empty() {
+            Some(item.title.as_str())
+        } else {
+            None
+        };
+        hit.set_tooltip_text(tip);
+        hit.append(&img);
+        tile.set_child(Some(&hit));
+
+        let pin = gtk4::Button::builder()
+            .child(&gtk4::Image::builder().icon_name("view-pin-symbolic").pixel_size(9).build())
+            .css_classes(["tray-tile-pin"])
+            .halign(gtk4::Align::End)
+            .valign(gtk4::Align::Start)
+            .focusable(false)
+            .visible(false)
+            .tooltip_text("Pin to bar")
+            .build();
+        tile.add_overlay(&pin);
+
+        let long_pressed = wire_pin_reveal(&tile, &hit, &pin);
 
         let click = gtk4::GestureClick::new();
         click.set_button(0);
-        let (weak, item_c) = (Rc::downgrade(self), item.clone());
+        let pressed_button = Rc::new(Cell::new(0_u32));
+        let (weak_p, item_p, pb_p) = (Rc::downgrade(self), item.clone(), Rc::clone(&pressed_button));
         click.connect_pressed(move |gesture, _, _, _| {
             let button = gesture.current_button();
-            if let Some(view) = weak.upgrade() {
-                if let Some(pop) = view.overflow_popover.borrow().clone() {
-                    pop.popdown();
-                }
-                let anchor: gtk4::Widget = view.overflow_btn.clone().upcast();
-                let y = f64::from(anchor.height());
-                let (tray, item) = (view.tray.clone(), item_c.clone());
-                glib::idle_add_local_once(move || {
-                    tray.clicked(&item, &anchor, button, 0.0, y);
-                });
+            pb_p.set(button);
+            if button != RIGHT {
+                return;
             }
+            let (weak, item) = (weak_p.clone(), item_p.clone());
+            glib::idle_add_local_once(move || {
+                if let Some(view) = weak.upgrade() {
+                    view.close_overflow();
+                    let anchor: gtk4::Widget = view.overflow_btn.clone().upcast();
+                    let ax = f64::from(anchor.width()) * 0.5;
+                    let ay = f64::from(anchor.height());
+                    view.tray.clicked(&item, &anchor, RIGHT, ax, ay);
+                }
+            });
         });
-        hit_box.add_controller(click);
-        row.append(&hit_box);
+        let (weak_r, item_r, lp_rel, hit_w, pb_r) =
+            (Rc::downgrade(self), item.clone(), Rc::clone(&long_pressed), hit.clone(), Rc::clone(&pressed_button));
+        click.connect_released(move |gesture, _, x, y| {
+            let button = match gesture.current_button() {
+                0 => pb_r.replace(0),
+                b => {
+                    pb_r.set(0);
+                    b
+                }
+            };
+            if button == 0 || button == RIGHT {
+                return;
+            }
+            if lp_rel.replace(false) {
+                return;
+            }
+            if x < 0.0 || y < 0.0 || x > f64::from(hit_w.width()) || y > f64::from(hit_w.height()) {
+                return;
+            }
+            let (weak, item) = (weak_r.clone(), item_r.clone());
+            glib::idle_add_local_once(move || {
+                if let Some(view) = weak.upgrade() {
+                    view.close_overflow();
+                    let anchor: gtk4::Widget = view.overflow_btn.clone().upcast();
+                    let ax = f64::from(anchor.width()) * 0.5;
+                    let ay = f64::from(anchor.height());
+                    view.tray.clicked(&item, &anchor, button, ax, ay);
+                }
+            });
+        });
+        hit.add_controller(click);
 
-        let pin_content = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(4)
-            .valign(gtk4::Align::Center)
-            .build();
-        pin_content.append(&gtk4::Image::builder().icon_name("view-pin-symbolic").pixel_size(12).build());
-        pin_content.append(&gtk4::Label::new(Some(if is_hidden { "Pin" } else { "Unpin" })));
-        let pin = gtk4::Button::builder()
-            .child(&pin_content)
-            .css_classes(if is_hidden { vec!["tray-pin-btn"] } else { vec!["tray-pin-btn", "pinned"] })
-            .tooltip_text(if is_hidden {
-                "Pin icon visible in the top bar"
-            } else {
-                "Unpin icon back into the hidden tray"
-            })
-            .valign(gtk4::Align::Center)
-            .build();
         let (tray_c, item_c) = (self.tray.clone(), item.clone());
         pin.connect_clicked(move |_| {
-            tray_c.set_pinned(&item_c, is_hidden);
+            let (tray, item) = (tray_c.clone(), item_c.clone());
+            glib::idle_add_local_once(move || {
+                tray.set_pinned(&item, true);
+            });
         });
-        row.append(&pin);
-        row
-    }
-
-    fn overflow_footer(self: &Rc<Self>) -> gtk4::Box {
-        let footer = gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(6).build();
-        let hint = gtk4::Label::builder()
-            .label("Click app to open · Pin to keep in bar")
-            .xalign(0.0)
-            .hexpand(true)
-            .css_classes(["tray-overflow-detail"])
-            .build();
-        footer.append(&hint);
-
-        let settings = gtk4::Button::builder()
-            .label("Bar Settings…")
-            .css_classes(["tray-pin-btn"])
-            .halign(gtk4::Align::End)
-            .build();
-        let weak = Rc::downgrade(self);
-        settings.connect_clicked(move |_| {
-            if let Some(view) = weak.upgrade()
-                && let Some(pop) = view.overflow_popover.borrow().clone()
-            {
-                pop.popdown();
-            }
-            frame::open_settings("bar");
-        });
-        footer.append(&settings);
-        footer
+        tile
     }
 }
 
@@ -1542,16 +1627,15 @@ impl DBusMenu {
             menu: RefCell::new(None),
             subscriptions: RefCell::new(Vec::new()),
         });
+        let root_at = widget_root_point(&under, x, y);
         dbus::spawn(async move {
             menu.about_to_show(0).await; // whatever the answer, read the layout after it
             let lines = menu.read().await.unwrap_or_default();
             if lines.is_empty() {
-                #[allow(clippy::cast_possible_truncation)]
-                let at = (x.round_ties_even() as i32, y.round_ties_even() as i32);
                 let ctx = dbus::call(
                     &menu.bus,
                     (&menu.item.bus_name, &menu.item.path, ITEM, "ContextMenu"),
-                    &at,
+                    &root_at,
                     CALL_TIMEOUT,
                 )
                 .await;

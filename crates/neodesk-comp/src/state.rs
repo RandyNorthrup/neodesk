@@ -223,6 +223,8 @@ pub struct ManagedWindow {
     pub modal_dialog: bool,
     /// True when the user explicitly floated this window (e.g. Shift-menu Float/Tile toggle).
     pub user_floating: bool,
+    /// True when the user explicitly forced an auto-floated dialog back into tiling (`H253`).
+    pub user_tiled: bool,
     /// User-dragged logical origin for a floating dialog/modal (`None` = auto-center over parent).
     pub floating_pos: Option<Point<i32, Logical>>,
     /// User-resized logical size for a floating dialog/modal (`None` = natural client size).
@@ -358,6 +360,38 @@ impl ManagedWindow {
                     min_w > 0 && min_w == max_w && min_h > 0 && min_h == max_h
                 }
                 _ => false,
+            });
+        }
+        false
+    }
+
+    /// True when the client declares fixed or small bounded dialog dimensions (`min_size == max_size`
+    /// within dialog/utility bounds, or explicit `max_size <= 720x560`) so the window floats centered
+    /// above the workspace even when spawned from a background tray app with no tiled parent (`H253`).
+    #[must_use]
+    pub fn is_small_dialog_bounds(&self) -> bool {
+        if let Some(_toplevel) = self.window.toplevel() {
+            let (min_sz, max_sz) = self.toplevel_size_bounds();
+            let fixed_small = min_sz.w > 0
+                && min_sz.w == max_sz.w
+                && min_sz.h > 0
+                && min_sz.h == max_sz.h
+                && min_sz.w <= 960
+                && min_sz.h <= 760;
+            let bounded_dialog = max_sz.w > 0 && max_sz.w <= 720 && max_sz.h > 0 && max_sz.h <= 560;
+            return fixed_small || bounded_dialog;
+        }
+        if let Some(x11) = self.window.x11_surface() {
+            return x11.size_hints().is_some_and(|hints| {
+                let fixed_small = match (hints.min_size, hints.max_size) {
+                    (Some((min_w, min_h)), Some((max_w, max_h))) => {
+                        min_w > 0 && min_w == max_w && min_h > 0 && min_h == max_h && min_w <= 960 && min_h <= 760
+                    }
+                    _ => false,
+                };
+                let bounded_dialog =
+                    hints.max_size.is_some_and(|(max_w, max_h)| max_w > 0 && max_w <= 720 && max_h > 0 && max_h <= 560);
+                fixed_small || bounded_dialog
             });
         }
         false
@@ -2148,6 +2182,7 @@ impl NeoDeskComp {
             tile_rect: None,
             modal_dialog: false,
             user_floating: false,
+            user_tiled: false,
             floating_pos: None,
             floating_size: None,
             transition: None,
@@ -3497,8 +3532,10 @@ impl NeoDeskComp {
         if self.windows[idx].fullscreen {
             return false;
         }
-        let next = !self.windows[idx].user_floating;
+        let currently_floating = self.window_is_floating_child(&self.windows[idx]);
+        let next = !currently_floating;
         self.windows[idx].user_floating = next;
+        self.windows[idx].user_tiled = !next;
         if !next {
             self.windows[idx].floating_pos = None;
             self.windows[idx].floating_size = None;
@@ -3745,11 +3782,15 @@ impl NeoDeskComp {
     /// Whether `managed` should float as a child/transient/dialog window rather than claim a tiled grid slot.
     ///
     /// Covers explicit protocol parents (`xdg_toplevel::set_parent`, X11 `WM_TRANSIENT_FOR`, X11 dialog/popup
-    /// window types) AND fixed-size secondary dialogs spawned by an already-mapped parent window of the same
-    /// process (e.g. Win32 `WS_POPUP` owned dialogs on `winewayland.drv`, which omit `xdg_toplevel::set_parent`).
+    /// window types), standalone fixed-size or small-bounded dialogs (e.g. tray-spawned quit/confirmation
+    /// prompts like Stream Deck's quit dialog with no open main window, `H253`), AND fixed-size secondary
+    /// dialogs spawned by an already-mapped parent window of the same process.
     #[must_use]
     pub fn window_is_floating_child(&self, managed: &ManagedWindow) -> bool {
-        if managed.is_floating_child() {
+        if managed.user_tiled {
+            return false;
+        }
+        if managed.is_floating_child() || managed.is_small_dialog_bounds() {
             return true;
         }
         managed.is_fixed_size() && self.same_pid_parent_address(managed).is_some()
@@ -5034,39 +5075,39 @@ impl NeoDeskComp {
     /// Refresh initial class, size bounds, auxiliary-tiny status, and `ext-foreign-toplevel-list-v1` metadata.
     pub fn refresh_window_metadata(&mut self, surface: &WlSurface) {
         let mut needs_relayout = false;
-        for managed in &mut self.windows {
-            if managed.window.wl_surface().is_some_and(|s| s.id() == surface.id()) {
-                let app_id = managed.app_id();
-                let title = managed.title();
-                if managed.initial_class.is_empty() {
-                    managed.initial_class.clone_from(&app_id);
-                    if self.scratchpad_apps.contains(&app_id) {
-                        needs_relayout = true;
-                    }
-                }
-                let bounds = managed.toplevel_size_bounds();
-                if bounds != managed.last_size_bounds {
-                    managed.last_size_bounds = bounds;
+        let idx = self.windows.iter().position(|m| m.window.wl_surface().is_some_and(|s| s.id() == surface.id()));
+        if let Some(idx) = idx {
+            let is_floating = self.window_is_floating_child(&self.windows[idx]);
+            let managed = &mut self.windows[idx];
+            let app_id = managed.app_id();
+            let title = managed.title();
+            if managed.initial_class.is_empty() {
+                managed.initial_class.clone_from(&app_id);
+                if self.scratchpad_apps.contains(&app_id) {
                     needs_relayout = true;
                 }
-                let tiny = managed.is_auxiliary_tiny();
-                if tiny != managed.auxiliary_tiny {
-                    managed.auxiliary_tiny = tiny;
+            }
+            let bounds = managed.toplevel_size_bounds();
+            if bounds != managed.last_size_bounds {
+                managed.last_size_bounds = bounds;
+                needs_relayout = true;
+            }
+            let tiny = managed.is_auxiliary_tiny();
+            if tiny != managed.auxiliary_tiny {
+                managed.auxiliary_tiny = tiny;
+                needs_relayout = true;
+            }
+            if is_floating {
+                let geo_sz = managed.window.geometry().size;
+                if geo_sz != managed.last_floating_size && geo_sz.w > 0 && geo_sz.h > 0 {
+                    managed.last_floating_size = geo_sz;
                     needs_relayout = true;
                 }
-                if managed.is_floating_child() {
-                    let geo_sz = managed.window.geometry().size;
-                    if geo_sz != managed.last_floating_size && geo_sz.w > 0 && geo_sz.h > 0 {
-                        managed.last_floating_size = geo_sz;
-                        needs_relayout = true;
-                    }
-                }
-                if let Some(handle) = &managed.foreign_handle {
-                    handle.send_title(&title);
-                    handle.send_app_id(&app_id);
-                    handle.send_done();
-                }
-                break;
+            }
+            if let Some(handle) = &managed.foreign_handle {
+                handle.send_title(&title);
+                handle.send_app_id(&app_id);
+                handle.send_done();
             }
         }
         if needs_relayout {

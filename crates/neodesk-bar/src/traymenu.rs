@@ -84,23 +84,19 @@ button.tray-overflow-btn image { color: inherit; }
 popover.neodesk-tray-overflow { background: none; border: none; box-shadow: none; padding: 0; margin: 0; }
 popover.neodesk-tray-overflow > contents {
   background: linear-gradient(170deg, rgba(74, 44, 51, 0.95) 0%, rgba(20, 12, 14, 0.96) 50%, rgba(13, 8, 9, 0.98) 100%);
-  border: 1px solid rgba(224, 191, 184, 0.34); border-radius: 12px; padding: 10px 12px; color: #e0bfb8;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px rgba(255, 255, 255, 0.10); }
-popover.neodesk-tray-overflow .tray-overflow-section {
-  font-family: \"DejaVu Sans\"; font-size: 10px; font-weight: bold; letter-spacing: 0.5px;
-  color: rgba(224, 191, 184, 0.68); margin: 4px 2px 4px 2px; }
-popover.neodesk-tray-overflow .tray-overflow-row { border-radius: 8px; padding: 5px 6px; min-width: 260px; }
-popover.neodesk-tray-overflow .tray-overflow-row:hover { background: rgba(183, 110, 121, 0.26); }
-popover.neodesk-tray-overflow .tray-overflow-title { font-family: \"DejaVu Sans\"; font-size: 12px; color: #f0d4cf; }
-popover.neodesk-tray-overflow .tray-overflow-detail { font-family: \"DejaVu Sans\"; font-size: 10px; color: rgba(224, 191, 184, 0.68); }
-popover.neodesk-tray-overflow button.tray-pin-btn {
-  background: rgba(224, 191, 184, 0.08); border: 1px solid rgba(224, 191, 184, 0.22); border-radius: 6px;
-  color: #e0bfb8; padding: 2px 8px; min-height: 22px; font-family: \"DejaVu Sans\"; font-size: 10px;
-  box-shadow: none; outline: none; }
-popover.neodesk-tray-overflow button.tray-pin-btn.pinned {
-  background: rgba(183, 110, 121, 0.30); border-color: rgba(224, 191, 184, 0.42); color: #ffffff; }
-popover.neodesk-tray-overflow button.tray-pin-btn:hover { background: rgba(183, 110, 121, 0.48); color: #ffffff; }
-popover.neodesk-tray-overflow separator { min-height: 1px; margin: 6px 0; background-color: rgba(183, 110, 121, 0.28); }
+  border: 1px solid rgba(224, 191, 184, 0.34); border-radius: 12px; padding: 6px; color: #e0bfb8;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52), inset 0 1px rgba(255, 255, 255, 0.10); }
+popover.neodesk-tray-overflow .tray-overflow-tile { min-width: 36px; min-height: 36px; border-radius: 8px; }
+popover.neodesk-tray-overflow .tray-tile-hit { min-width: 36px; min-height: 36px; border-radius: 8px; }
+popover.neodesk-tray-overflow .tray-overflow-tile:hover .tray-tile-hit { background: rgba(183, 110, 121, 0.28); }
+.tray-bar-tile { min-width: 22px; min-height: 22px; border-radius: 5px; }
+button.tray-tile-pin {
+  min-width: 13px; min-height: 13px; padding: 0; margin: 1px; border-radius: 999px;
+  background: rgba(20, 12, 14, 0.88); border: 1px solid rgba(224, 191, 184, 0.42);
+  color: #e0bfb8; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); outline: none; }
+.tray-bar-tile button.tray-tile-pin { min-width: 10px; min-height: 10px; margin: 0; }
+button.tray-tile-pin.pinned { background: rgba(183, 110, 121, 0.90); color: #ffffff; border-color: rgba(255, 255, 255, 0.55); }
+button.tray-tile-pin:hover { background: rgba(183, 110, 121, 0.98); color: #ffffff; border-color: #ffffff; }
 ";
 
 /// What an item shows in front of its label.
