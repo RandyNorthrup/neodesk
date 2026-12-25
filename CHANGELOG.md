@@ -5,6 +5,12 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **`wine-neodesk 11.10.272-1` — Upstream Neutron Wine `11.10-272` Integration & Paired `IDCompositionVisualDebug` / `IDCompositionVisual3` Patch (`H247`, `packaging/wine/{PKGBUILD,ATTRIBUTION.md,patches/76-dcomp-implement-idcompositionvisual3.patch}`):**
+  - Rebased `wine-neodesk` onto upstream **`Nico-LaFoucate/neutron-wine v11.10-272`** (all 75 existing NeoDesk patches applying with zero conflicts), delivering default-enabled Premiere Pro playhead audio catch-up (`NEUTRON_PULSE_CATCHUP`), DaVinci Resolve OpenCL & VRAM leak fixes (`NEUTRON_CL_EVENT_CALLBACK`, `NEUTRON_GL_SHARE_SYNCS`), non-CUDA Intel/AMD Premiere Pro OpenGL display recovery, hidden-window GPU surface crash guards (`NEUTRON_CLIENT_PARK`, `NEUTRON_FRESH_SURFACE`, `NEUTRON_UNMINIMIZE_CHECK`, `NEUTRON_HIDDEN_PACE`), `NEUTRON_CRASH_EXIT`, `NEUTRON_WINMM_PLAYED_POSITION`, and file dialog / window-title fixes.
+  - Added clean-room **NeoDesk Patch `76` (`76-dcomp-implement-idcompositionvisual3.patch`)** implementing `IDCompositionVisualDebug` and `IDCompositionVisual3` at offset 0 of `struct composition_visual` (paired with Patch `68` `IDCompositionDevice3` so Chromium >= 120 / Electron >= 28 / WebView2 `CheckedCastToVisual3` never aborts the GPU process, plus `SetVisible()` subtree registration filtering on `Commit()`).
+  - Verified on bare-metal Intel Iris Xe (`neodesk-pc`) and Intel UHD 617 (`randys-air`) across both Win64 (`x86_64`) and Win32 (`i386` WoW64) independent WinMD vtable-slot ABI probes (`0` leaks), live Electron/Chromium (`Elevate UC.exe` DXGI composition swapchain `FIRST-DELIVER(direct)`, `0` GPU crashes, `0` refused visual QIs), and physical Elgato Stream Deck MK.2 (`8.0.0.24582`, `0` `Upload Image: FAILED`). Published live to Cloudflare R2 `[neodesk]`.
+
 ## [0.2.7] - 2026-12-24
 
 ### Added

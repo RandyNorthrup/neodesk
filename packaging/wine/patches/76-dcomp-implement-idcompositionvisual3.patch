@@ -1,0 +1,500 @@
+From: NeoDesk OS <dev@neodesk.local>
+Subject: [PATCH] dcomp: implement IDCompositionVisualDebug and IDCompositionVisual3
+
+When a DirectComposition device exposes IDCompositionDevice3, modern
+Chromium (>= 120) / Electron (>= 28) / WebView2 GPU processes query
+IDCompositionVisual3 via CheckedCastToVisual3 in ui/gl/dc_layer_tree.cc
+and CHECK-abort if QueryInterface returns E_NOINTERFACE.
+
+Declare IDCompositionVisualDebug and IDCompositionVisual3 in
+include/dcomp.idl matching the exact Windows DirectComposition COM ABI
+vtable slot layout, and upgrade struct composition_visual's offset-0
+interface from IDCompositionVisual2 to IDCompositionVisual3 so IUnknown,
+IDCompositionVisual, IDCompositionVisual2, IDCompositionVisualDebug, and
+IDCompositionVisual3 share a single offset-0 vtable pointer with zero
+pointer-offset changes in AddVisual, RemoveVisual, SetRoot, or Commit.
+Also track visual visibility in SetVisible() so hidden subtrees are not
+registered during Commit().
+
+--- a/include/dcomp.idl	2026-12-25 07:18:58.173772378 +0000
++++ b/include/dcomp.idl	2026-12-25 07:18:58.192624926 +0000
+@@ -354,6 +354,40 @@
+ 
+ [
+     object,
++    uuid(fed2b808-5eb4-43a0-aea3-35f65280f91b),
++    local,
++    pointer_default(unique)
++]
++interface IDCompositionVisualDebug : IDCompositionVisual2
++{
++    /* C++ method: HRESULT EnableHeatMap(const D2D1_COLOR_F &color); Use pointer instead of reference */
++    HRESULT EnableHeatMap([in] const D2D1_COLOR_F *color);
++    HRESULT DisableHeatMap();
++    HRESULT EnableRedrawRegions();
++    HRESULT DisableRedrawRegions();
++}
++
++[
++    object,
++    uuid(2775f462-b6c1-4015-b0be-b3e7d6a4976d),
++    local,
++    pointer_default(unique)
++]
++interface IDCompositionVisual3 : IDCompositionVisualDebug
++{
++    HRESULT SetDepthMode([in] enum DCOMPOSITION_DEPTH_MODE mode);
++    HRESULT SetOffsetZAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetOffsetZ([in] float offset_z);
++    HRESULT SetOpacityAnimation([in] IDCompositionAnimation *animation);
++    HRESULT SetOpacity([in] float opacity);
++    HRESULT SetTransform3DObject([in] IDCompositionTransform3D *transform);
++    /* C++ method: HRESULT SetTransform(const D2D_MATRIX_4X4_F &matrix); Use pointer instead of reference */
++    HRESULT SetTransform3D([in] const D2D_MATRIX_4X4_F *matrix);
++    HRESULT SetVisible([in] BOOL visible);
++}
++
++[
++    object,
+     uuid(eacdd04c-117e-4e17-88f4-d1b12b0e3d89),
+     local,
+     pointer_default(unique)
+--- a/dlls/dcomp/device.c	2026-12-25 07:18:58.174772378 +0000
++++ b/dlls/dcomp/device.c	2026-12-25 07:18:58.195079658 +0000
+@@ -68,15 +68,17 @@
+     LONG refcount;
+     HWND hwnd;
+     struct composition_device *device;
+-    IDCompositionVisual2 *root;
++    IDCompositionVisual3 *root;
+     struct list entry;
+ };
+ 
+ struct composition_visual
+ {
+-    IDCompositionVisual2 IDCompositionVisual2_iface;
++    IDCompositionVisual3 IDCompositionVisual3_iface;
+     LONG refcount;
+     IUnknown *content;
++    BOOL hidden;
++    float opacity;
+     struct list children;
+     struct list entry;
+ };
+@@ -101,9 +103,9 @@
+     return CONTAINING_RECORD(iface, struct composition_target, IDCompositionTarget_iface);
+ }
+ 
+-static struct composition_visual *impl_visual_from_IDCompositionVisual2(IDCompositionVisual2 *iface)
++static struct composition_visual *impl_visual_from_IDCompositionVisual3(IDCompositionVisual3 *iface)
+ {
+-    return CONTAINING_RECORD(iface, struct composition_visual, IDCompositionVisual2_iface);
++    return CONTAINING_RECORD(iface, struct composition_visual, IDCompositionVisual3_iface);
+ }
+ 
+ /* ----------------------------------------------------------------------
+@@ -2878,6 +2880,9 @@
+ {
+     struct composition_visual *child;
+ 
++    if (!visual || visual->hidden)
++        return;
++
+     if (visual->content)
+     {
+         drop_fallback_presentations(visual->content, hwnd);
+@@ -2889,23 +2894,27 @@
+ }
+ 
+ /* ----------------------------------------------------------------------
+- * IDCompositionVisual2
++ * IDCompositionVisual3 (covers IDCompositionVisual, IDCompositionVisual2,
++ * and IDCompositionVisualDebug at offset 0)
+  * -------------------------------------------------------------------- */
+ 
+-static const IDCompositionVisual2Vtbl composition_visual_vtbl;
++static const IDCompositionVisual3Vtbl composition_visual_vtbl;
+ 
+-static HRESULT WINAPI visual_QueryInterface(IDCompositionVisual2 *iface, REFIID iid, void **out)
++static HRESULT WINAPI visual_QueryInterface(IDCompositionVisual3 *iface, REFIID iid, void **out)
+ {
+-    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
+ 
+     TRACE("%p, %s, %p.\n", iface, debugstr_guid(iid), out);
++    if (!out) return E_POINTER;
+ 
+     if (IsEqualGUID(iid, &IID_IUnknown)
+             || IsEqualGUID(iid, &IID_IDCompositionVisual)
+-            || IsEqualGUID(iid, &IID_IDCompositionVisual2))
++            || IsEqualGUID(iid, &IID_IDCompositionVisual2)
++            || IsEqualGUID(iid, &IID_IDCompositionVisualDebug)
++            || IsEqualGUID(iid, &IID_IDCompositionVisual3))
+     {
+-        IDCompositionVisual2_AddRef(&visual->IDCompositionVisual2_iface);
+-        *out = &visual->IDCompositionVisual2_iface;
++        IDCompositionVisual3_AddRef(&visual->IDCompositionVisual3_iface);
++        *out = &visual->IDCompositionVisual3_iface;
+         return S_OK;
+     }
+ 
+@@ -2915,15 +2924,15 @@
+     return E_NOINTERFACE;
+ }
+ 
+-static ULONG WINAPI visual_AddRef(IDCompositionVisual2 *iface)
++static ULONG WINAPI visual_AddRef(IDCompositionVisual3 *iface)
+ {
+-    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
+     return InterlockedIncrement(&visual->refcount);
+ }
+ 
+-static ULONG WINAPI visual_Release(IDCompositionVisual2 *iface)
++static ULONG WINAPI visual_Release(IDCompositionVisual3 *iface)
+ {
+-    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
+     ULONG refcount = InterlockedDecrement(&visual->refcount);
+     struct composition_visual *child, *next;
+ 
+@@ -2933,89 +2942,89 @@
+         LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct composition_visual, entry)
+         {
+             list_remove(&child->entry);
+-            IDCompositionVisual2_Release(&child->IDCompositionVisual2_iface);
++            IDCompositionVisual3_Release(&child->IDCompositionVisual3_iface);
+         }
+         free(visual);
+     }
+     return refcount;
+ }
+ 
+-static HRESULT WINAPI visual_SetOffsetXAnimation(IDCompositionVisual2 *iface, IDCompositionAnimation *animation)
++static HRESULT WINAPI visual_SetOffsetXAnimation(IDCompositionVisual3 *iface, IDCompositionAnimation *animation)
+ {
+     TRACE("%p, %p.\n", iface, animation);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetOffsetX(IDCompositionVisual2 *iface, float offset_x)
++static HRESULT WINAPI visual_SetOffsetX(IDCompositionVisual3 *iface, float offset_x)
+ {
+     TRACE("%p, %.8e.\n", iface, offset_x);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetOffsetYAnimation(IDCompositionVisual2 *iface, IDCompositionAnimation *animation)
++static HRESULT WINAPI visual_SetOffsetYAnimation(IDCompositionVisual3 *iface, IDCompositionAnimation *animation)
+ {
+     TRACE("%p, %p.\n", iface, animation);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetOffsetY(IDCompositionVisual2 *iface, float offset_y)
++static HRESULT WINAPI visual_SetOffsetY(IDCompositionVisual3 *iface, float offset_y)
+ {
+     TRACE("%p, %.8e.\n", iface, offset_y);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetTransformObject(IDCompositionVisual2 *iface, IDCompositionTransform *transform)
++static HRESULT WINAPI visual_SetTransformObject(IDCompositionVisual3 *iface, IDCompositionTransform *transform)
+ {
+     TRACE("%p, %p.\n", iface, transform);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetTransform(IDCompositionVisual2 *iface, const D2D_MATRIX_3X2_F *matrix)
++static HRESULT WINAPI visual_SetTransform(IDCompositionVisual3 *iface, const D2D_MATRIX_3X2_F *matrix)
+ {
+     TRACE("%p, %p.\n", iface, matrix);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetTransformParent(IDCompositionVisual2 *iface, IDCompositionVisual *visual)
++static HRESULT WINAPI visual_SetTransformParent(IDCompositionVisual3 *iface, IDCompositionVisual *visual)
+ {
+     TRACE("%p, %p.\n", iface, visual);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetEffect(IDCompositionVisual2 *iface, IDCompositionEffect *effect)
++static HRESULT WINAPI visual_SetEffect(IDCompositionVisual3 *iface, IDCompositionEffect *effect)
+ {
+     TRACE("%p, %p.\n", iface, effect);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetBitmapInterpolationMode(IDCompositionVisual2 *iface,
++static HRESULT WINAPI visual_SetBitmapInterpolationMode(IDCompositionVisual3 *iface,
+         enum DCOMPOSITION_BITMAP_INTERPOLATION_MODE mode)
+ {
+     TRACE("%p, %d.\n", iface, mode);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetBorderMode(IDCompositionVisual2 *iface, enum DCOMPOSITION_BORDER_MODE mode)
++static HRESULT WINAPI visual_SetBorderMode(IDCompositionVisual3 *iface, enum DCOMPOSITION_BORDER_MODE mode)
+ {
+     TRACE("%p, %d.\n", iface, mode);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetClipObject(IDCompositionVisual2 *iface, IDCompositionClip *clip)
++static HRESULT WINAPI visual_SetClipObject(IDCompositionVisual3 *iface, IDCompositionClip *clip)
+ {
+     TRACE("%p, %p.\n", iface, clip);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetClip(IDCompositionVisual2 *iface, const D2D_RECT_F *rect)
++static HRESULT WINAPI visual_SetClip(IDCompositionVisual3 *iface, const D2D_RECT_F *rect)
+ {
+     TRACE("%p, %p.\n", iface, rect);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetContent(IDCompositionVisual2 *iface, IUnknown *content)
++static HRESULT WINAPI visual_SetContent(IDCompositionVisual3 *iface, IUnknown *content)
+ {
+-    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
+ 
+     TRACE("%p, %p.\n", iface, content);
+ 
+@@ -3064,37 +3073,37 @@
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_AddVisual(IDCompositionVisual2 *iface, IDCompositionVisual *child,
++static HRESULT WINAPI visual_AddVisual(IDCompositionVisual3 *iface, IDCompositionVisual *child,
+         BOOL insert_above, IDCompositionVisual *reference)
+ {
+-    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
+     struct composition_visual *child_impl;
+ 
+     TRACE("%p, %p, %d, %p.\n", iface, child, insert_above, reference);
+ 
+     if (!child) return E_INVALIDARG;
+-    child_impl = CONTAINING_RECORD((IDCompositionVisual2 *)child, struct composition_visual, IDCompositionVisual2_iface);
+-    IDCompositionVisual2_AddRef(&child_impl->IDCompositionVisual2_iface);
++    child_impl = CONTAINING_RECORD((IDCompositionVisual3 *)child, struct composition_visual, IDCompositionVisual3_iface);
++    IDCompositionVisual3_AddRef(&child_impl->IDCompositionVisual3_iface);
+     list_add_tail(&visual->children, &child_impl->entry);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_RemoveVisual(IDCompositionVisual2 *iface, IDCompositionVisual *child)
++static HRESULT WINAPI visual_RemoveVisual(IDCompositionVisual3 *iface, IDCompositionVisual *child)
+ {
+     struct composition_visual *child_impl;
+ 
+     TRACE("%p, %p.\n", iface, child);
+ 
+     if (!child) return E_INVALIDARG;
+-    child_impl = CONTAINING_RECORD((IDCompositionVisual2 *)child, struct composition_visual, IDCompositionVisual2_iface);
++    child_impl = CONTAINING_RECORD((IDCompositionVisual3 *)child, struct composition_visual, IDCompositionVisual3_iface);
+     list_remove(&child_impl->entry);
+-    IDCompositionVisual2_Release(&child_impl->IDCompositionVisual2_iface);
++    IDCompositionVisual3_Release(&child_impl->IDCompositionVisual3_iface);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_RemoveAllVisuals(IDCompositionVisual2 *iface)
++static HRESULT WINAPI visual_RemoveAllVisuals(IDCompositionVisual3 *iface)
+ {
+-    struct composition_visual *visual = impl_visual_from_IDCompositionVisual2(iface);
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
+     struct composition_visual *child, *next;
+ 
+     TRACE("%p.\n", iface);
+@@ -3102,31 +3111,107 @@
+     LIST_FOR_EACH_ENTRY_SAFE(child, next, &visual->children, struct composition_visual, entry)
+     {
+         list_remove(&child->entry);
+-        IDCompositionVisual2_Release(&child->IDCompositionVisual2_iface);
++        IDCompositionVisual3_Release(&child->IDCompositionVisual3_iface);
+     }
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetCompositeMode(IDCompositionVisual2 *iface, enum DCOMPOSITION_COMPOSITE_MODE mode)
++static HRESULT WINAPI visual_SetCompositeMode(IDCompositionVisual3 *iface, enum DCOMPOSITION_COMPOSITE_MODE mode)
+ {
+     TRACE("%p, %d.\n", iface, mode);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetOpacityMode(IDCompositionVisual2 *iface, enum DCOMPOSITION_OPACITY_MODE mode)
++static HRESULT WINAPI visual_SetOpacityMode(IDCompositionVisual3 *iface, enum DCOMPOSITION_OPACITY_MODE mode)
+ {
+     TRACE("%p, %d.\n", iface, mode);
+     return S_OK;
+ }
+ 
+-static HRESULT WINAPI visual_SetBackFaceVisibility(IDCompositionVisual2 *iface,
++static HRESULT WINAPI visual_SetBackFaceVisibility(IDCompositionVisual3 *iface,
+         enum DCOMPOSITION_BACKFACE_VISIBILITY visibility)
+ {
+     TRACE("%p, %d.\n", iface, visibility);
+     return S_OK;
+ }
+ 
+-static const IDCompositionVisual2Vtbl composition_visual_vtbl =
++static HRESULT WINAPI visual_EnableHeatMap(IDCompositionVisual3 *iface, const D2D1_COLOR_F *color)
++{
++    TRACE("%p, %p.\n", iface, color);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_DisableHeatMap(IDCompositionVisual3 *iface)
++{
++    TRACE("%p.\n", iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_EnableRedrawRegions(IDCompositionVisual3 *iface)
++{
++    TRACE("%p.\n", iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_DisableRedrawRegions(IDCompositionVisual3 *iface)
++{
++    TRACE("%p.\n", iface);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetDepthMode(IDCompositionVisual3 *iface, enum DCOMPOSITION_DEPTH_MODE mode)
++{
++    TRACE("%p, %d.\n", iface, mode);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetOffsetZAnimation(IDCompositionVisual3 *iface, IDCompositionAnimation *animation)
++{
++    TRACE("%p, %p.\n", iface, animation);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetOffsetZ(IDCompositionVisual3 *iface, float offset_z)
++{
++    TRACE("%p, %.8e.\n", iface, offset_z);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetOpacityAnimation(IDCompositionVisual3 *iface, IDCompositionAnimation *animation)
++{
++    TRACE("%p, %p.\n", iface, animation);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetOpacity(IDCompositionVisual3 *iface, float opacity)
++{
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
++    TRACE("%p, %.8e.\n", iface, opacity);
++    visual->opacity = opacity;
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetTransform3DObject(IDCompositionVisual3 *iface, IDCompositionTransform3D *transform)
++{
++    TRACE("%p, %p.\n", iface, transform);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetTransform3D(IDCompositionVisual3 *iface, const D2D_MATRIX_4X4_F *matrix)
++{
++    TRACE("%p, %p.\n", iface, matrix);
++    return S_OK;
++}
++
++static HRESULT WINAPI visual_SetVisible(IDCompositionVisual3 *iface, BOOL visible)
++{
++    struct composition_visual *visual = impl_visual_from_IDCompositionVisual3(iface);
++    TRACE("%p, %d.\n", iface, visible);
++    visual->hidden = !visible;
++    return S_OK;
++}
++
++static const IDCompositionVisual3Vtbl composition_visual_vtbl =
+ {
+     visual_QueryInterface,
+     visual_AddRef,
+@@ -3150,6 +3235,18 @@
+     visual_SetCompositeMode,
+     visual_SetOpacityMode,
+     visual_SetBackFaceVisibility,
++    visual_EnableHeatMap,
++    visual_DisableHeatMap,
++    visual_EnableRedrawRegions,
++    visual_DisableRedrawRegions,
++    visual_SetDepthMode,
++    visual_SetOffsetZAnimation,
++    visual_SetOffsetZ,
++    visual_SetOpacityAnimation,
++    visual_SetOpacity,
++    visual_SetTransform3DObject,
++    visual_SetTransform3D,
++    visual_SetVisible,
+ };
+ 
+ static HRESULT create_visual(struct composition_visual **out)
+@@ -3158,8 +3255,9 @@
+ 
+     if (!(visual = calloc(1, sizeof(*visual))))
+         return E_OUTOFMEMORY;
+-    visual->IDCompositionVisual2_iface.lpVtbl = &composition_visual_vtbl;
++    visual->IDCompositionVisual3_iface.lpVtbl = &composition_visual_vtbl;
+     visual->refcount = 1;
++    visual->opacity = 1.0f;
+     list_init(&visual->children);
+     *out = visual;
+     return S_OK;
+@@ -3207,7 +3305,7 @@
+         EnterCriticalSection(&device->cs);
+         list_remove(&target->entry);
+         LeaveCriticalSection(&device->cs);
+-        if (target->root) IDCompositionVisual2_Release(target->root);
++        if (target->root) IDCompositionVisual3_Release(target->root);
+         IDCompositionDesktopDevice_Release(&device->IDCompositionDesktopDevice_iface);
+         free(target);
+     }
+@@ -3217,13 +3315,13 @@
+ static HRESULT WINAPI target_SetRoot(IDCompositionTarget *iface, IDCompositionVisual *visual)
+ {
+     struct composition_target *target = impl_target_from_IDCompositionTarget(iface);
+-    IDCompositionVisual2 *visual2 = (IDCompositionVisual2 *)visual;
++    IDCompositionVisual3 *visual3 = (IDCompositionVisual3 *)visual;
+ 
+     TRACE("%p, %p.\n", iface, visual);
+ 
+-    if (visual2) IDCompositionVisual2_AddRef(visual2);
+-    if (target->root) IDCompositionVisual2_Release(target->root);
+-    target->root = visual2;
++    if (visual3) IDCompositionVisual3_AddRef(visual3);
++    if (target->root) IDCompositionVisual3_Release(target->root);
++    target->root = visual3;
+     return S_OK;
+ }
+ 
+@@ -3305,7 +3403,7 @@
+     LIST_FOR_EACH_ENTRY(target, &device->targets, struct composition_target, entry)
+     {
+         if (target->root && target->hwnd)
+-            visual_register(impl_visual_from_IDCompositionVisual2(target->root), target->hwnd);
++            visual_register(impl_visual_from_IDCompositionVisual3(target->root), target->hwnd);
+     }
+     LeaveCriticalSection(&device->cs);
+     return S_OK;
+@@ -3334,7 +3432,7 @@
+ 
+     if (FAILED(hr = create_visual(&object)))
+         return hr;
+-    *visual = &object->IDCompositionVisual2_iface;
++    *visual = (IDCompositionVisual2 *)&object->IDCompositionVisual3_iface;
+     return S_OK;
+ }
+ 
