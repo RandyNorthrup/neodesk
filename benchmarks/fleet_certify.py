@@ -1044,7 +1044,8 @@ def run_windows_portable_or_installer(
     ext = Path(hint_name).suffix.lower() if hint_name else Path(urllib.parse.urlparse(url).path).suffix.lower()
     if not ext or len(ext) > 8:
         ext = ".exe"
-    dl_file = job_dir / f"installer{ext}"
+    # Never name the payload `installer.exe` because candidate discovery skips `*installer*` helpers!
+    dl_file = job_dir / f"payload_dl{ext}"
     ok, err = download_file(url, dl_file, max_mb=max_mb, timeout=40)
     if not ok:
         return False, err, recipe
@@ -1067,8 +1068,28 @@ def run_windows_portable_or_installer(
         ):
             if not _extract_archive(dl_file, app_root):
                 return False, "extract_failed", recipe
-        elif inst_type == "portable_exe" or inst.get("method") == "scoop" and ext == ".exe":
-            shutil.copy2(dl_file, app_root / (inst.get("exe_name") or dl_file.name))
+        elif inst_type == "portable_exe" or (inst.get("method") == "scoop" and ext == ".exe"):
+            # Scoop `.exe` payloads may be either portable EXEs or NSIS/7z-SFX archives: try 7z unpack first if archive!
+            unpacked = False
+            if inst.get("method") == "scoop":
+                sfx_dir = job_dir / "sfx_probe"
+                r7 = subprocess.run(
+                    ["7z", "x", "-y", f"-o{sfx_dir}", str(dl_file)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=35,
+                    check=False,
+                )
+                if r7.returncode == 0 and any(
+                    p.suffix.lower() == ".exe" and not any(b in p.name.lower() for b in ("unins", "setup"))
+                    for p in sfx_dir.rglob("*.exe")
+                ):
+                    shutil.copytree(sfx_dir, app_root, dirs_exist_ok=True)
+                    unpacked = True
+                safe_rmtree(sfx_dir)
+            if not unpacked:
+                exe_name = inst.get("exe_name") or (Path(hint_name).name if hint_name.lower().endswith(".exe") else f"{re.sub(r'[^a-zA-Z0-9_-]', '', recipe['name']) or 'app'}.exe")
+                shutil.copy2(dl_file, app_root / exe_name)
         else:
             # Snapshot existing EXEs in Program Files & AppData before silent install
             pf_dirs = [
@@ -1322,15 +1343,22 @@ def _winget_manifest_info(pkg_id: str, latest_version: str = "") -> dict[str, An
     if ver:
         ver_q = urllib.parse.quote(ver, safe="")
         for suffix in (f"{pkg_id}.installer.yaml", f"{pkg_id}.yaml"):
-            raw_url = f"https://raw.githubusercontent.com/microsoft/winget-pkgs/master/{rel}/{ver_q}/{urllib.parse.quote(suffix, safe='')}"
-            try:
-                req = urllib.request.Request(raw_url, headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req, timeout=12) as resp:
-                    yml = resp.read().decode("utf-8", errors="replace")
-                if "InstallerUrl:" in yml:
-                    break
-            except Exception:
-                continue
+            suf_q = urllib.parse.quote(suffix, safe="")
+            for base in (
+                "https://cdn.jsdelivr.net/gh/microsoft/winget-pkgs@master",
+                "https://raw.githubusercontent.com/microsoft/winget-pkgs/master",
+            ):
+                raw_url = f"{base}/{rel}/{ver_q}/{suf_q}"
+                try:
+                    req = urllib.request.Request(raw_url, headers={"User-Agent": USER_AGENT})
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        yml = resp.read().decode("utf-8", errors="replace")
+                    if "InstallerUrl:" in yml:
+                        break
+                except Exception:
+                    continue
+            if "InstallerUrl:" in yml:
+                break
     if not yml or "InstallerUrl:" not in yml:
         return None
     raw_urls = [u.strip("'\"") for u in re.findall(r"InstallerUrl:\s*(\S+)", yml)]
