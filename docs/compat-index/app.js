@@ -15,12 +15,13 @@ const STATUS_META = {
 };
 
 const DEVICE_META = {
-  uhd617:  { short: "UHD 617",   full: "Apple MacBook Air T2 · Intel Core i5-8210Y · Intel UHD 617 (2x Retina)" },
-  irisxe:  { short: "Iris Xe",   full: "Lenovo ThinkPad L14 Gen 2 · Intel Core i5-1135G7 · Intel Iris Xe" },
-  gtx1650: { short: "GTX 1650",  full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1650 4 GB" },
-  l40s:    { short: "L40S 48GB", full: "AMD EPYC 9124 (15 vCPU) · NVIDIA L40S 48 GB (CUDA / Vulkan)" },
+  uhd617:   { short: "UHD 617",    full: "Apple MacBook Air T2 · Intel Core i5-8210Y · Intel UHD 617 (2x Retina)" },
+  irisxe:   { short: "Iris Xe",    full: "Lenovo ThinkPad L14 Gen 2 · Intel Core i5-1135G7 · Intel Iris Xe" },
+  gtx1650:  { short: "GTX 1650",   full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1650 4 GB" },
+  gtx1080ti:{ short: "GTX 1080 Ti",full: "Acer Aspire TC-865 · Intel Core i5-8400 · NVIDIA GeForce GTX 1080 Ti 11 GB (nvidia-580xx)" },
+  l40s:     { short: "L40S 48GB",  full: "AMD EPYC 9124 (15 vCPU) · NVIDIA L40S 48 GB (CUDA / Vulkan)" },
 };
-const DEVICE_ORDER = ["uhd617", "irisxe", "gtx1650", "l40s"];
+const DEVICE_ORDER = ["uhd617", "irisxe", "gtx1650", "gtx1080ti", "l40s"];
 
 const state = {
   featured: [],
@@ -79,7 +80,13 @@ function normalizeFleetEntry(raw) {
     "scoop-extras": "Scoop Extras",
     "scoop-games": "Scoop Games",
     "scoop-main": "Scoop Main",
+    "scoop-nirsoft": "Scoop NirSoft",
+    "scoop-nonportable": "Scoop Nonportable",
+    "scoop-versions": "Scoop Versions",
+    "scoop-java": "Scoop Java",
+    "scoop-php": "Scoop PHP",
     "arch-native": "Arch Linux Native",
+    "flathub": "Flathub Flatpak",
     "winget": "Microsoft winget",
     "choco": "Chocolatey",
     "fdroid": "F-Droid Android APK",
@@ -122,7 +129,7 @@ function renderSummary() {
     { label: "Total Verified Apps", value: totalVerified.toLocaleString(), color: "#ffffff" },
     { label: "Modern GUI Verified", value: guiCount.toLocaleString(), color: STATUS_META.high_confidence.color },
     { label: "Multi-GPU Tested", value: multiGpu.toLocaleString(), color: "#38bdf8" },
-    { label: "Hardware GPU Runs (4 GPUs)", value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
+    { label: "Hardware GPU Runs (5 GPUs)", value: totalHwRuns.toLocaleString(), color: "#a78bfa" },
   ];
 
   const cardsHost = document.getElementById("stat-cards");
