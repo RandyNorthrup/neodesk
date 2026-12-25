@@ -306,6 +306,59 @@ def analyze_png_region(
 ) -> tuple[float, float, str]:
     """Return (stddev, edge_density, defect) over the client interior of a PNG."""
     try:
+        from PIL import Image  # type: ignore
+
+        with Image.open(png_path) as im:
+            img_w, img_h = im.size
+            if img_w <= 0 or img_h <= 0:
+                return 0.0, 0.0, "png_unsupported"
+            rx0 = max(0, x)
+            ry0 = max(0, y)
+            rx1 = min(img_w, x + w) if w > 0 else img_w
+            ry1 = min(img_h, y + h) if h > 0 else img_h
+            ins_x = max(4, (rx1 - rx0) // 10)
+            ins_y = max(4, (ry1 - ry0) // 10)
+            if (rx1 - rx0) > 2 * ins_x + 8:
+                rx0 += ins_x
+                rx1 -= ins_x
+            if (ry1 - ry0) > 2 * ins_y + 8:
+                ry0 += ins_y
+                ry1 -= ins_y
+            crop = im.crop((rx0, ry0, rx1, ry1)).convert("L")
+            cw, ch = crop.size
+            if cw < 4 or ch < 4:
+                return 0.0, 0.0, "png_too_small"
+            sample = crop.resize((min(48, cw), min(48, ch)), Image.Resampling.NEAREST)
+            sw, sh = sample.size
+            px = list(sample.getdata())
+        n = len(px)
+        if n < 8:
+            return 0.0, 0.0, "png_too_small"
+        mean = sum(px) / n
+        var = sum((v - mean) ** 2 for v in px) / n
+        std = math.sqrt(var)
+        edges = 0
+        total_pairs = 0
+        for row_i in range(sh):
+            off = row_i * sw
+            for col_i in range(1, sw):
+                total_pairs += 1
+                if abs(px[off + col_i] - px[off + col_i - 1]) >= 12:
+                    edges += 1
+        edge_ratio = (edges / total_pairs) if total_pairs else 0.0
+        if std < 0.8:
+            if mean < 8.0:
+                return std, edge_ratio, "blank_black"
+            if mean > 248.0:
+                return std, edge_ratio, "blank_white"
+            return std, edge_ratio, "blank_solid"
+        return std, edge_ratio, ""
+    except ImportError:
+        pass
+    except Exception:
+        return 0.0, 0.0, "png_unreadable"
+
+    try:
         raw = png_path.read_bytes()
     except Exception:
         return 0.0, 0.0, "png_unreadable"
@@ -1098,6 +1151,24 @@ def _unpack_windows_installer(dl_file: Path, app_root: Path, job_dir: Path) -> b
     return False
 
 
+_REUSABLE_PFX_USES: dict[str, int] = {}
+
+
+def _get_reusable_pfx(worker_dir: Path, pfx_tpl: PrefixTemplate) -> Path:
+    """Return a clean per-worker Wine prefix refreshed every 25 portable runs (eliminates Btrfs churn)."""
+    pfx = worker_dir / "reusable_pfx"
+    key = str(pfx)
+    uses = _REUSABLE_PFX_USES.get(key, 0)
+    if uses >= 25 or not (pfx / "system.reg").exists():
+        kill_wineserver(pfx)
+        safe_rmtree(pfx)
+        pfx_tpl.clone_to(pfx)
+        _REUSABLE_PFX_USES[key] = 1
+    else:
+        _REUSABLE_PFX_USES[key] = uses + 1
+    return pfx
+
+
 def run_windows_portable_or_installer(
     recipe: dict[str, Any],
     comp: HeadlessComp,
@@ -1105,7 +1176,7 @@ def run_windows_portable_or_installer(
     job_dir: Path,
     max_mb: int,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Download/install a Windows app (Scoop / Winget / Choco) into a CoW prefix & verify real execution!"""
+    """Download/install a Windows app (Scoop / Winget / Choco) into an isolated prefix & verify real execution!"""
     inst = recipe["install"]
     url = inst.get("installer_url", "")
     if not url:
@@ -1121,17 +1192,12 @@ def run_windows_portable_or_installer(
     if not ok:
         return False, err, recipe
 
-    pfx = job_dir / "pfx"
-    pfx_tpl.clone_to(pfx)
-    env = comp.env()
-    env["WINEPREFIX"] = str(pfx)
-    env["WINEDEBUG"] = "-all"
-    env["WINEDLLOVERRIDES"] = "dxgi,d3d11,d3d10core,d3d9=n,b;winemenubuilder.exe=d"
-
+    pfx: Path | None = None
     try:
-        app_root = pfx / "drive_c" / "neodesk_app"
+        app_root = job_dir / "neodesk_app"
         app_root.mkdir(parents=True, exist_ok=True)
         inst_type = inst.get("installer_type", "").lower()
+        needs_silent_install = False
 
         if ext in (".zip", ".7z", ".rar", ".tar.gz", ".tgz", ".tar.xz", ".nupkg", ".msix") or inst_type in (
             "zip",
@@ -1159,65 +1225,74 @@ def run_windows_portable_or_installer(
                 exe_name = inst.get("exe_name") or (Path(hint_name).name if hint_name.lower().endswith(".exe") else f"{re.sub(r'[^a-zA-Z0-9_-]', '', recipe['name']) or 'app'}.exe")
                 shutil.copy2(dl_file, app_root / exe_name)
         else:
-            # First try fast native unpack (Inno Setup / NSIS / Electron-builder / MSI) to avoid installer wizard hangs!
+            # First try fast native unpack (Inno Setup / NSIS / Electron-builder / MSI) with ZERO Wine prefix churn!
             unpacked = _unpack_windows_installer(dl_file, app_root, job_dir)
             if not unpacked:
-                # Snapshot existing EXEs in Program Files, ProgramData & AppData before silent install
-                user_name = os.environ.get("USER", "randy")
-                pf_dirs = [
-                    pfx / "drive_c" / "Program Files",
-                    pfx / "drive_c" / "Program Files (x86)",
-                    pfx / "drive_c" / "ProgramData",
-                    pfx / "drive_c" / "users" / user_name / "AppData" / "Local",
-                    pfx / "drive_c" / "users" / user_name / "AppData" / "Roaming",
-                ]
-                before_exes: set[Path] = set()
-                for d in pf_dirs:
-                    if d.is_dir():
-                        before_exes.update(d.rglob("*.exe"))
-                silent = inst.get("silent_args") or (
-                    ["/qn", "/norestart"] if ext == ".msi" else ["/S", "/VERYSILENT", "/NORESTART"]
-                )
-                if ext == ".msi":
-                    icmd = [WINE_BIN, "msiexec", "/i", str(dl_file)] + silent
-                else:
-                    icmd = [WINE_BIN, str(dl_file)] + silent
-                iproc = subprocess.Popen(
-                    icmd,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-                try:
-                    iproc.wait(timeout=38)
-                except subprocess.TimeoutExpired:
-                    kill_proc_tree(iproc)
-                    return False, "install_timeout", recipe
-                after_exes: list[Path] = []
-                for d in pf_dirs:
-                    if d.is_dir():
-                        for p in d.rglob("*.exe"):
-                            if p not in before_exes and "unins" not in p.name.lower() and "setup" not in p.name.lower():
-                                after_exes.append(p)
-                if after_exes:
-                    app_root = after_exes[0].parent
-                elif ext == ".exe" and detect_pe_subsystem(dl_file) in ("gui", "cli"):
-                    # Portable single-EXE that didn't install anything into Program Files
-                    shutil.copy2(dl_file, app_root / dl_file.name)
-                else:
-                    return False, "install_no_exe", recipe
+                needs_silent_install = True
+
+        if needs_silent_install:
+            # True silent installer gets a fresh disposable CoW prefix clone
+            pfx = job_dir / "pfx"
+            pfx_tpl.clone_to(pfx)
+            env = comp.env()
+            env["WINEPREFIX"] = str(pfx)
+            env["WINEDEBUG"] = "-all"
+            env["WINEDLLOVERRIDES"] = "dxgi,d3d11,d3d10core,d3d9=n,b;winemenubuilder.exe=d"
+            user_name = os.environ.get("USER", "randy")
+            pf_dirs = [
+                pfx / "drive_c" / "Program Files",
+                pfx / "drive_c" / "Program Files (x86)",
+                pfx / "drive_c" / "ProgramData",
+                pfx / "drive_c" / "users" / user_name / "AppData" / "Local",
+                pfx / "drive_c" / "users" / user_name / "AppData" / "Roaming",
+            ]
+            before_exes: set[Path] = set()
+            for d in pf_dirs:
+                if d.is_dir():
+                    before_exes.update(d.rglob("*.exe"))
+            silent = inst.get("silent_args") or (
+                ["/qn", "/norestart"] if ext == ".msi" else ["/S", "/VERYSILENT", "/NORESTART"]
+            )
+            if ext == ".msi":
+                icmd = [WINE_BIN, "msiexec", "/i", str(dl_file)] + silent
+            else:
+                icmd = [WINE_BIN, str(dl_file)] + silent
+            iproc = subprocess.Popen(
+                icmd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            try:
+                iproc.wait(timeout=38)
+            except subprocess.TimeoutExpired:
+                kill_proc_tree(iproc)
+                return False, "install_timeout", recipe
+            after_exes: list[Path] = []
+            for d in pf_dirs:
+                if d.is_dir():
+                    for p in d.rglob("*.exe"):
+                        if p not in before_exes and "unins" not in p.name.lower() and "setup" not in p.name.lower():
+                            after_exes.append(p)
+            if after_exes:
+                app_root = after_exes[0].parent
+            elif ext == ".exe" and detect_pe_subsystem(dl_file) in ("gui", "cli"):
+                shutil.copy2(dl_file, app_root / dl_file.name)
+            else:
+                return False, "install_no_exe", recipe
 
         dl_file.unlink(missing_ok=True)
 
-        # Pick target EXE: honor saved recipe exe_rel first, else scan app_root
+        # Pick target EXE BEFORE acquiring reusable prefix (zero Wine overhead if no_exe_found!)
         candidates: list[Path] = []
         saved_rel = recipe.get("launch", {}).get("exe_rel")
         if saved_rel:
-            p1 = pfx / "drive_c" / saved_rel
-            p2 = app_root / saved_rel
-            for p in (p1, p2):
+            probe_paths = [app_root / saved_rel]
+            if pfx is not None:
+                probe_paths.insert(0, pfx / "drive_c" / saved_rel)
+            for p in probe_paths:
                 if p.is_file():
                     candidates.append(p)
         if not candidates:
@@ -1239,6 +1314,13 @@ def run_windows_portable_or_installer(
 
         if not candidates:
             return False, "no_exe_found", recipe
+
+        if pfx is None:
+            pfx = _get_reusable_pfx(job_dir.parent, pfx_tpl)
+            env = comp.env()
+            env["WINEPREFIX"] = str(pfx)
+            env["WINEDEBUG"] = "-all"
+            env["WINEDLLOVERRIDES"] = "dxgi,d3d11,d3d10core,d3d9=n,b;winemenubuilder.exe=d"
 
         toolkits = detect_toolkits(app_root, is_windows=True)
         recipe["toolkits"] = toolkits
@@ -1268,7 +1350,8 @@ def run_windows_portable_or_installer(
                     return True, proof, recipe
         return False, "win_verify_failed", recipe
     finally:
-        kill_wineserver(pfx)
+        if pfx is not None:
+            kill_wineserver(pfx)
 
 
 def run_flathub_recipe(
