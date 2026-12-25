@@ -496,9 +496,28 @@ class HeadlessComp:
         self.ipc_path = self.rt_dir / "neodesk-comp.sock"
         self.ev_path = self.rt_dir / "neodesk-comp-events.sock"
         self.proc: subprocess.Popen[bytes] | None = None
+        self.x11_display: str | None = None
+
+    def _detect_child_xwayland(self) -> str | None:
+        if self.proc is None:
+            return None
+        pid_str = str(self.proc.pid)
+        try:
+            out = subprocess.check_output(["ps", "-eo", "ppid=,args="], text=True, timeout=3)
+            for ln in out.splitlines():
+                parts = ln.strip().split(None, 1)
+                if len(parts) == 2 and parts[0] == pid_str and "Xwayland" in parts[1]:
+                    m = re.search(r"Xwayland\s+(:\d+)", parts[1])
+                    if m:
+                        return m.group(1)
+        except Exception:
+            pass
+        return None
 
     def ensure_running(self) -> None:
         if self.proc is not None and self.proc.poll() is None and (self.rt_dir / self.sock_name).exists():
+            if not self.x11_display:
+                self.x11_display = self._detect_child_xwayland()
             return
         self.stop()
         if self.rt_dir.exists():
@@ -508,8 +527,10 @@ class HeadlessComp:
         env = os.environ.copy()
         env["XDG_RUNTIME_DIR"] = str(self.rt_dir)
         env["NEODESK_HEADLESS_GPU"] = "1"
+        env["NEODESK_HEADLESS_XWAYLAND"] = "1"
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("DISPLAY", None)
+        self.x11_display = None
         self.proc = subprocess.Popen(
             [
                 COMP_BIN,
@@ -533,21 +554,33 @@ class HeadlessComp:
         )
         for _ in range(60):
             if (self.rt_dir / self.sock_name).exists() and self.ipc_path.exists():
+                for _ in range(15):
+                    self.x11_display = self._detect_child_xwayland()
+                    if self.x11_display:
+                        break
+                    time.sleep(0.1)
                 return
             time.sleep(0.1)
         raise RuntimeError(f"neodesk-comp --headless failed to start for worker {self.worker_id}")
 
-    def env(self) -> dict[str, str]:
+    def env(self, allow_x11: bool = False) -> dict[str, str]:
         e = os.environ.copy()
         e["XDG_RUNTIME_DIR"] = str(self.rt_dir)
         e["WAYLAND_DISPLAY"] = self.sock_name
-        e.pop("DISPLAY", None)
-        e["GDK_BACKEND"] = "wayland"
-        e["QT_QPA_PLATFORM"] = "wayland"
-        e["SDL_VIDEODRIVER"] = "wayland"
+        if allow_x11 and self.x11_display:
+            e["DISPLAY"] = self.x11_display
+            e["GDK_BACKEND"] = "wayland,x11"
+            e["QT_QPA_PLATFORM"] = "wayland;xcb"
+            e["SDL_VIDEODRIVER"] = "wayland,x11"
+            e["ELECTRON_OZONE_PLATFORM_HINT"] = "auto"
+        else:
+            e.pop("DISPLAY", None)
+            e["GDK_BACKEND"] = "wayland"
+            e["QT_QPA_PLATFORM"] = "wayland"
+            e["SDL_VIDEODRIVER"] = "wayland"
+            e["ELECTRON_OZONE_PLATFORM_HINT"] = "wayland"
         e["MOZ_ENABLE_WAYLAND"] = "1"
         e["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
-        e["ELECTRON_OZONE_PLATFORM_HINT"] = "wayland"
         return e
 
     def windows(self) -> list[dict[str, Any]]:
@@ -1053,7 +1086,7 @@ def run_arch_native_recipe(
     bin_dir = root / "usr" / "bin"
     lib_dir = root / "usr" / "lib"
     share_dir = root / "usr" / "share"
-    env = comp.env()
+    env = comp.env(allow_x11=True)
     env["PATH"] = f"{bin_dir}:{env.get('PATH', '/usr/bin')}"
     env["LD_LIBRARY_PATH"] = f"{lib_dir}:{env.get('LD_LIBRARY_PATH', '')}".rstrip(":")
     env["XDG_DATA_DIRS"] = f"{share_dir}:{env.get('XDG_DATA_DIRS', '/usr/share')}"
@@ -1423,13 +1456,26 @@ def run_flathub_recipe(
         if r.returncode != 0:
             return False, "flatpak_install_failed", recipe
         shot = job_dir / "shot.png"
+        f_env = comp.env(allow_x11=True)
+        f_cmd = [
+            "flatpak",
+            "run",
+            "--socket=wayland",
+            "--socket=x11",
+            "--env=GDK_BACKEND=wayland,x11",
+            "--env=QT_QPA_PLATFORM=wayland;xcb",
+            "--env=SDL_VIDEODRIVER=wayland,x11",
+            "--env=ELECTRON_OZONE_PLATFORM_HINT=auto",
+            "--env=MOZ_ENABLE_WAYLAND=1",
+            app_id,
+        ]
         ok, code, proof = verify_gui_process(
             comp,
-            ["flatpak", "run", app_id],
-            comp.env(),
+            f_cmd,
+            f_env,
             None,
             shot,
-            timeout_secs=12.0,
+            timeout_secs=14.0,
         )
         if ok:
             recipe["kind"] = "gui"
@@ -1916,7 +1962,7 @@ def run_appimage_recipe(
     os.chmod(ai_path, 0o755)
     jtmp = job_dir / "tmp"
     jtmp.mkdir(parents=True, exist_ok=True)
-    env = comp.env()
+    env = comp.env(allow_x11=True)
     env["TMPDIR"] = env["TEMP"] = env["TMP"] = str(jtmp)
     # Extract explicitly inside job_dir (NEVER use APPIMAGE_EXTRACT_AND_RUN which leaks /tmp/appimage_extracted_*)!
     ext_r = subprocess.run(
