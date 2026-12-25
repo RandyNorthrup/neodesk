@@ -21,7 +21,7 @@ pkgname=wine-neodesk
 _neutron_ver=11.10-272
 _wineasio_ver=1.3.0
 pkgver=11.10.272
-pkgrel=1
+pkgrel=2
 pkgdesc="NeoDesk OS native Windows compatibility runtime (Wine + Neutron + NeoDesk patches + clean-room mspatcha)"
 arch=('x86_64')
 url="https://github.com/RandyNorthrup/neodesk"
@@ -237,7 +237,12 @@ PY
 		73-winebus-usb-bluetooth-compatible-ids.patch \
 		74-winebus-write-report-length.patch \
 		75-win32u-neodesk-sendinput-bridge.patch \
-		76-dcomp-implement-idcompositionvisual3.patch; do
+		76-dcomp-implement-idcompositionvisual3.patch \
+		77-winebus-hidclass-rgb-hidraw-exposure.patch \
+		78-winebus-hidraw-full-ioctls-and-usb-interface.patch \
+		79-hidclass-windows-hardware-ids-mi-rev.patch \
+		80-wineboot-appwiz-winedbg-hide-wine-dialogs.patch \
+		81-mountmgr-usb-serial-comport-pnp.patch; do
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"

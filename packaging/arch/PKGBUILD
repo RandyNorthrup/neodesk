@@ -25,7 +25,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
          'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'openxr'
-         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'dkms' 'hwdata' 'pciutils' 'usbutils' 'dfu-util'
+         'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'openrgb' 'liquidctl' 'libratbag' 'dkms' 'hwdata' 'pciutils' 'usbutils' 'dfu-util'
          'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
          'libretro-mesen' 'libretro-nestopia' 'libretro-bsnes' 'libretro-snes9x' 'libretro-mgba' 'libretro-gambatte'
@@ -267,6 +267,7 @@ package() {
 	install -Dm644 data/os/environment.d/90-neodesk-perf.conf "$pkgdir/usr/lib/environment.d/90-neodesk-perf.conf"
 	install -Dm644 data/os/drirc/99-neodesk-vulkan.conf "$pkgdir/usr/share/drirc.d/99-neodesk-vulkan.conf"
 	install -Dm644 data/os/udev/70-neodesk-hardware.rules "$pkgdir/usr/lib/udev/rules.d/70-neodesk-hardware.rules"
+	install -Dm644 data/os/udev/71-neodesk-rgb-peripherals.rules "$pkgdir/usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules"
 	install -Dm644 data/os/firewalld/neodesk-pcvr.xml "$pkgdir/usr/lib/firewalld/services/neodesk-pcvr.xml"
 	install -Dm644 data/os/firewalld/neodesk-shared-isolated.xml \
 		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-isolated.xml"

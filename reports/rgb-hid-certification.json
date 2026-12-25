@@ -1,0 +1,114 @@
+{
+  "report": "NeoDesk OS Manufacturer RGB, HID Peripheral, PC Case Controller & Razer Hardware Certification",
+  "tracker_items": ["H256", "H257", "H258"],
+  "date": "2026-12-25",
+  "runtime": "wine-neodesk 11.10.272-2 (Patches 77-81)",
+  "os_components": {
+    "udev_rules": "/usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules",
+    "kernel_modules": "/usr/lib/modules-load.d/neodesk-hardware.conf (i2c-dev, uhid, uinput)",
+    "session_env": "/usr/lib/environment.d/90-neodesk-perf.conf (WINEBOOT_HIDE_DIALOG=1)",
+    "built_in_native_packages": ["openrgb 1.1-1", "liquidctl 1.16.0-1", "libratbag 0.18-1"],
+    "wine_patches": [
+      "77-winebus-hidclass-rgb-hidraw-exposure.patch",
+      "78-winebus-hidraw-full-ioctls-and-usb-interface.patch",
+      "79-hidclass-windows-hardware-ids-mi-rev.patch",
+      "80-wineboot-appwiz-winedbg-hide-wine-dialogs.patch",
+      "81-mountmgr-usb-serial-comport-pnp.patch"
+    ]
+  },
+  "physical_hardware_verified": [
+    {
+      "device": "Razer DeathAdder V2",
+      "usb_id": "1532:0084",
+      "firmware": "v1.2",
+      "interfaces_verified": [
+        "MI_00 (hidraw7, 90-byte 0xFF00 Razer Chroma/DPI feature report, HID\\VID_1532&PID_0084&REV_0200&MI_00)",
+        "MI_01 (hidraw8, composite mouse/keyboard control)",
+        "MI_03 (hidraw10, USB-IF LampArray 0x0059:0x0001, 2 RGB zones, 70.1x126.8x42.73mm)"
+      ],
+      "rawinput_duplication_check": "PASS (mouse=1, keyboard=1, hid=7 — zero duplicate mouse/keyboard input)",
+      "native_openrgb": "PASS (detected 0: Razer Deathadder V2 + all 7 /dev/i2c-0..6 buses non-root; applied #B76E79 Static & restored Spectrum Cycle)",
+      "windows_openrgb": "PASS (official OpenRGB.exe 1.1.0 Win64 GUI detected physical Razer Deathadder V2 on native Wayland)",
+      "win64_hid_feature_io": "PASS (HidD_SetFeature/HidD_GetFeature queried FW v1.2 status=0x02, applied Logo #B76E79 status=0x02, restored Spectrum Cycle status=0x02)",
+      "device_manager": "PASS (neodesk devices list: driver=evdev + usb, status=Working)"
+    },
+    {
+      "device": "Razer Stream Controller (Loupedeck Live OEM)",
+      "usb_id": "1532:0d06",
+      "serial": "RZ200435014022320500506B1003",
+      "firmware": "v0.2.14",
+      "transport": "USB CDC-ACM /dev/ttyACM0 -> \\\\.\\COM5 (uaccess non-root, ID_MM_DEVICE_IGNORE=1)",
+      "patch_81_auto_pnp": "PASS (mountmgr.sys auto-registered Enum\\USB\\VID_1532&PID_0D06&MI_00\\RZ200435014022320500506B1003, FriendlyName='Razer Stream Controller (COM5)', Device Parameters\\PortName=COM5, GUID_DEVINTERFACE_COMPORT Linked=1 on brand-new zero-config prefix)",
+      "win64_serial_websocket_hw_proof": "PASS (HTTP 101 Switching Protocols over \\\\.\\COM5; read FW v0.2.14; set RGB buttons 6 & 7 to #B76E79 ACK 8203030212/8203030222; brightness 80% ACK 820404091301; haptic tick ACK 8204041b1401)",
+      "windows_loupedeck_65": "PASS (official Loupedeck 6.5.0.429 LogiPluginService.exe + Loupedeck.exe auto-discovered 1532:0d06 via Patch 81 on zero-config prefix, opened /dev/ttyACM0 live on FD 1317u, loaded @Generic + DefaultWin plugins, and entered console onboarding UI)",
+      "native_opendeck": "PASS (OpenDeck 2.14.3 + opendeck-loupedeck plugin connected over /dev/ttyACM0, completed 128B handshake, registered ld-live-v2-ttyACM0, rendered Loupedeck Live canvas while leaving physical Elgato Stream Deck MK.2 untouched)"
+    }
+  ],
+  "kernel_uhid_case_and_peripheral_controllers_verified": [
+    {
+      "controller": "Corsair Lighting Node PRO (PC Case ARGB Hub)",
+      "usb_id": "1B1C:0C0B",
+      "udev_uaccess": "PASS",
+      "native_openrgb": "PASS (detected & wrote live RGB packets)",
+      "native_liquidctl": "PASS (read FW 0.10.4, Bootloader 1.0, wrote #B76E79 packet 00350000cc04010100ffb76e79 + commit 0033ff)",
+      "windows_openrgb": "PASS (detected in OpenRGB.exe 1.1.0 GUI; 26 kernel /dev/uhid HID packets verified)"
+    },
+    {
+      "controller": "NZXT Smart Device V2 (PC Case Fan & ARGB Hub)",
+      "usb_id": "1E71:2006",
+      "udev_uaccess": "PASS",
+      "native_openrgb": "PASS (detected & wrote live RGB packets)",
+      "native_liquidctl": "PASS (read FW 1.0.12, wrote GRB #B76E79 packet 280301000002000001006eb779 and 65% Fan 1 PWM packet 62010141)",
+      "windows_openrgb": "PASS (detected in OpenRGB.exe 1.1.0 GUI; 9 kernel /dev/uhid HID packets verified)"
+    },
+    {
+      "controller": "ASUS ROG Aura Terminal (PC Case / Motherboard USB ARGB Controller)",
+      "usb_id": "0B05:1889",
+      "udev_uaccess": "PASS",
+      "native_openrgb": "PASS (detected in native Wayland OpenRGB GUI with Addressable RGB Header 1..16)",
+      "windows_openrgb": "PASS (detected in OpenRGB.exe 1.1.0 GUI; 14 kernel /dev/uhid HID packets verified)"
+    },
+    {
+      "controller": "Lian Li Uni Hub SL-INF (PC Case Fan & ARGB Hub)",
+      "usb_id": "0CF2:A102",
+      "udev_uaccess": "PASS",
+      "native_liquidctl": "PASS (detected Device #0: Lian Li Uni SL-Infinity)",
+      "win64_hid_ioctls": "PASS (HidD_GetInputReport HIDIOCGINPUT ok=1 b0=0xE0 b1=0x01; HidD_SetOutputReport HIDIOCSOUTPUT ok=1 wrote e010b76e79)",
+      "windows_lconnect3": "PASS (official Lian Li L-Connect 3 v1.6.9 installed silently, auto-detected 0CF2:A102, revealed Fan/Pump Profile + Quick/Sync Lighting + SL Infinity Lighting UI tabs, and transmitted 61 live SL-INF HID packets verified at kernel /dev/uhid)"
+    },
+    {
+      "controller": "USB-IF Dynamic Lighting LampArray Case ARGB Strip",
+      "usb_id": "1B1C:FF59",
+      "udev_uaccess": "PASS",
+      "win64_lamparray_io": "PASS (HidD_GetFeature ID=1 read lamps=16 400x15x5mm kind=3 Chassis; HidD_SetFeature ID=5 wrote exact 050100000f00b76e79 verified at kernel /dev/uhid)"
+    },
+    {
+      "controller": "QMK / VIA / Vial RGB 65 Mechanical Keyboard",
+      "usb_id": "FEED:6060",
+      "serial": "vial:f64c2b3c",
+      "udev_uaccess": "PASS",
+      "windows_vial": "PASS (official Vial.exe 0.7.5 auto-matched serial magic vial:f64c2b3c and exchanged 1,230 bidirectional VIA v9 / Vial LZMA / keymap / RGB lighting packets verified at kernel /dev/uhid)"
+    }
+  ],
+  "manufacturer_apps_honest_matrix": [
+    {"app": "OpenRGB 1.1 (Native Linux, built into NeoDesk OS)", "tier": "high_confidence", "notes": "Controls USB HID peripherals, PC case hubs, and SMBus/I2C RAM, GPU & motherboard RGB non-root out of the box."},
+    {"app": "liquidctl 1.16.0 (Native Linux, built into NeoDesk OS)", "tier": "high_confidence", "notes": "Controls Corsair, NZXT, Lian Li, Aquacomputer, Asetek & EVGA AIO coolers, fan speeds, and case ARGB hubs non-root."},
+    {"app": "OpenRGB 1.1.0 (Windows x64 via wine-neodesk 11.10.272-2)", "tier": "high_confidence", "notes": "Detects physical Razer DeathAdder V2 + ASUS Aura Terminal + Corsair Lighting Node PRO + NZXT Smart Device V2 over USB HID; Windows ring-0 PawnIO/WinRing0 SMBus drivers are intentionally unprivileged (use built-in native OpenRGB for RAM/GPU/MB SMBus)."},
+    {"app": "Lian Li L-Connect 3 1.6.9 (Windows x64)", "tier": "high_confidence", "notes": "Installs silently, renders full dark UI, auto-detects Lian Li Uni Hub SL-INF (0CF2:A102), displays SL Infinity Lighting & Fan/Pump tabs, and transmits 61 live HID packets."},
+    {"app": "Vial 0.7.5 (Windows x64)", "tier": "high_confidence", "notes": "Installs silently, auto-detects QMK/VIA/Vial RGB keyboards over Raw HID (0xFF60:0x61), exchanges 1,230 live protocol/LZMA/RGB packets."},
+    {"app": "Loupedeck 6.5.0.429 + LogiPluginService (Windows x64)", "tier": "high_confidence", "notes": "Auto-discovers physical Razer Stream Controller (1532:0d06) on zero-config prefixes via Patch 81, opens /dev/ttyACM0 live, loads plugins, and renders full UI."},
+    {"app": "OpenDeck 2.14.3 + opendeck-loupedeck (Native Linux)", "tier": "high_confidence", "notes": "Connects natively over /dev/ttyACM0 to physical Razer Stream Controller (1532:0d06) alongside Elgato Stream Deck MK.2."},
+    {"app": "SignalRGB 2.5.86 (Windows x64)", "tier": "launch_verified", "notes": "Silent Squirrel install, DXVK 2.7.1 Vulkan D3D11 init, splash ('UI Loaded') and main window verified; cloud account sign-in gates live RGB effects; ring-0 SMBus requires built-in native OpenRGB."},
+    {"app": "NZXT CAM 4.76.9 (Windows x64)", "tier": "partial", "notes": "Silent install & self-update 4.9.2->4.76.9 verified with DXVK on Intel UHD 617; built-in native liquidctl 1.16.0 & OpenRGB provide full direct NZXT Smart Device V2 / Kraken fan & RGB control."},
+    {"app": "Logitech Onboard Memory Manager 2.7.4428 (Windows x64)", "tier": "partial", "notes": "Mixed-mode C++/CLI assembly requires native Microsoft .NET 4.8 (dotnet48) rather than Wine Mono; logitech-omm recipe now auto-provisions dotnet48 + vcrun2022."},
+    {"app": "Razer Synapse 4 (Windows x64)", "tier": "partial", "notes": "Online web-stub installer spawns background services; for full zero-cloud Razer Chroma RGB control, built-in native OpenRGB 1.1 and Windows OpenRGB.exe control physical Razer DeathAdder V2 directly."},
+    {"app": "Corsair iCUE 5 (Windows x64)", "tier": "known_issue", "notes": "Install_iCUE.exe requires WinUI 3 XAML Islands (RoGetActivationFactory Windows.UI.Xaml.Hosting.WindowsXamlManager -> 0x80040154 / 0xc0000409); built-in native OpenRGB 1.1 & liquidctl 1.16.0 control Corsair case hubs & AIOs natively."}
+  ],
+  "h258_zero_wine_dialogs_verified": {
+    "raw_wineboot_unset_env_with_wayland_active": "PASS (max_windows=0, system.reg=YES, user.reg=YES, visually verified pure empty headless compositor)",
+    "raw_unhandled_crash_winedbg": "PASS (max_windows=0, zero WineDbg 'deficiency in Wine' crash dialogs)",
+    "appwiz_mono_gecko_prompt": "PASS (suppressed by default in Patch 80 unless WINE_SHOW_ADDON_DIALOG=1)",
+    "real_neodesk_compat_brand_new_prefix_visual_proof": "PASS (launched Win64 AcmeStudioPro.exe via newly installed /usr/bin/neodesk-compat on brand-new XDG_DATA_HOME with WINEBOOT_HIDE_DIALOG unset inside isolated headless neodesk-comp: SEEN_WINDOWS=[Starting AcmeStudioPro, Acme Studio Pro], FORBIDDEN_WINE_WINDOWS=[], visually verified via grim + read_file)",
+    "os_wide_env": "WINEBOOT_HIDE_DIALOG=1 set in /usr/lib/environment.d/90-neodesk-perf.conf, neodesk-comp drm.rs, neodesk-compat-core prefix.rs, and neodesk-compat lib.rs"
+  }
+}

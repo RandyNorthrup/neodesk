@@ -221,7 +221,7 @@ pub fn fetch_ge_proton_releases() -> Result<Vec<AvailableRelease>, String> {
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-        .map_err(|err| format!("could not fetch GE-Proton releases: {err}"))?;
+        .map_err(|err| format!("could not fetch runtime releases: {err}"))?;
     if !out.status.success() {
         return Err("could not reach upstream release server (offline or rate-limited)".to_owned());
     }

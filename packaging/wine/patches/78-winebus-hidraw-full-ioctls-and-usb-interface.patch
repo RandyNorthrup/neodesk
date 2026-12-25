@@ -1,0 +1,297 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH 78] winebus.sys: implement IOCTL_HID_GET_INPUT_REPORT, HIDIOCSOUTPUT, safe feature buffers & USB bInterfaceNumber
+
+Add HIDIOCGINPUT support for IOCTL_HID_GET_INPUT_REPORT, route
+IOCTL_HID_SET_OUTPUT_REPORT through HIDIOCSOUTPUT with write() fallback,
+zero-initialize unnumbered feature/input buffers with clamped memcpy, and
+populate desc.input from USB bInterfaceNumber when HID_PHYS lacks /inputN.
+
+--- a/dlls/winebus.sys/unixlib.h
++++ b/dlls/winebus.sys/unixlib.h
+@@ -153,6 +153,8 @@
+     device_set_output_report,
+     device_get_feature_report,
+     device_set_feature_report,
++    device_get_input_report,
++    device_set_output_report_control,
+     unix_funcs_count,
+ };
+ 
+--- a/dlls/winebus.sys/unix_private.h
++++ b/dlls/winebus.sys/unix_private.h
+@@ -103,6 +103,8 @@
+     void (*set_output_report)(struct unix_device *iface, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io);
+     void (*get_feature_report)(struct unix_device *iface, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io);
+     void (*set_feature_report)(struct unix_device *iface, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io);
++    void (*get_input_report)(struct unix_device *iface, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io);
++    void (*set_output_report_control)(struct unix_device *iface, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io);
+ };
+ 
+ struct hid_device_vtbl
+--- a/dlls/winebus.sys/unixlib.c
++++ b/dlls/winebus.sys/unixlib.c
+@@ -299,6 +299,28 @@
+     return STATUS_SUCCESS;
+ }
+ 
++static NTSTATUS unix_device_get_input_report(void *args)
++{
++    struct device_report_params *params = args;
++    struct unix_device *iface = (struct unix_device *)(UINT_PTR)params->device;
++    if (iface->vtbl->get_input_report)
++        iface->vtbl->get_input_report(iface, params->packet, params->io);
++    else
++        params->io->Status = STATUS_NOT_SUPPORTED;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS unix_device_set_output_report_control(void *args)
++{
++    struct device_report_params *params = args;
++    struct unix_device *iface = (struct unix_device *)(UINT_PTR)params->device;
++    if (iface->vtbl->set_output_report_control)
++        iface->vtbl->set_output_report_control(iface, params->packet, params->io);
++    else
++        iface->vtbl->set_output_report(iface, params->packet, params->io);
++    return STATUS_SUCCESS;
++}
++
+ const unixlib_entry_t __wine_unix_call_funcs[] =
+ {
+     sdl_bus_init,
+@@ -318,6 +340,8 @@
+     unix_device_set_output_report,
+     unix_device_get_feature_report,
+     unix_device_set_feature_report,
++    unix_device_get_input_report,
++    unix_device_set_output_report_control,
+ };
+ 
+ C_ASSERT(ARRAYSIZE(__wine_unix_call_funcs) == unix_funcs_count);
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -405,8 +405,13 @@
+         ERR("id %d length %u >= 8192, cannot read\n", packet->reportId, length);
+     else
+     {
++        memset(buffer, 0, length + 1);
+         count = ioctl(impl->base.device_fd, HIDIOCGFEATURE(length + 1), buffer);
+-        memcpy(packet->reportBuffer, buffer + 1, length);
++        if (count > 1)
++        {
++            unsigned int copy_len = (unsigned int)(count - 1);
++            memcpy(packet->reportBuffer, buffer + 1, copy_len < length ? copy_len : length);
++        }
+     }
+ 
+     if (count > 0)
+@@ -462,6 +467,90 @@
+ #endif
+ }
+ 
++static void hidraw_device_get_input_report(struct unix_device *iface, HID_XFER_PACKET *packet,
++                                           IO_STATUS_BLOCK *io)
++{
++#if defined(HAVE_LINUX_HIDRAW_H) && defined(HIDIOCGINPUT)
++    struct hidraw_device *impl = hidraw_impl_from_unix_device(iface);
++    unsigned int length = packet->reportBufferLen;
++    BYTE buffer[8192];
++    int count = 0;
++
++    if ((buffer[0] = packet->reportId) && length <= 0x1fff)
++        count = ioctl(impl->base.device_fd, HIDIOCGINPUT(length), packet->reportBuffer);
++    else if (length > sizeof(buffer) - 1)
++        ERR("id %d length %u >= 8192, cannot read input report\n", packet->reportId, length);
++    else
++    {
++        memset(buffer, 0, length + 1);
++        count = ioctl(impl->base.device_fd, HIDIOCGINPUT(length + 1), buffer);
++        if (count > 1)
++        {
++            unsigned int copy_len = (unsigned int)(count - 1);
++            memcpy(packet->reportBuffer, buffer + 1, copy_len < length ? copy_len : length);
++        }
++    }
++
++    if (count > 0)
++    {
++        io->Information = count;
++        io->Status = STATUS_SUCCESS;
++    }
++    else
++    {
++        ERR("id %d input report read failed, error: %d %s\n", packet->reportId, errno, strerror(errno));
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++    }
++#else
++    io->Information = 0;
++    io->Status = STATUS_NOT_IMPLEMENTED;
++#endif
++}
++
++static void hidraw_device_set_output_report_control(struct unix_device *iface, HID_XFER_PACKET *packet,
++                                                    IO_STATUS_BLOCK *io)
++{
++#if defined(HAVE_LINUX_HIDRAW_H) && defined(HIDIOCSOUTPUT)
++    struct hidraw_device *impl = hidraw_impl_from_unix_device(iface);
++    unsigned int length = packet->reportBufferLen;
++    BYTE buffer[8192];
++    int count = 0;
++
++    if ((buffer[0] = packet->reportId) && length <= 0x1fff)
++        count = ioctl(impl->base.device_fd, HIDIOCSOUTPUT(length), packet->reportBuffer);
++    else if (length > sizeof(buffer) - 1)
++    {
++        ERR("id %d length %u >= 8192, cannot send output report\n", packet->reportId, length);
++        io->Information = 0;
++        io->Status = STATUS_UNSUCCESSFUL;
++        return;
++    }
++    else
++    {
++        memcpy(buffer + 1, packet->reportBuffer, length);
++        count = ioctl(impl->base.device_fd, HIDIOCSOUTPUT(length + 1), buffer);
++    }
++
++    if (count > 0)
++    {
++        io->Information = count;
++        io->Status = STATUS_SUCCESS;
++        return;
++    }
++    if (errno == ENOTTY || errno == EOPNOTSUPP || errno == EINVAL)
++    {
++        hidraw_device_set_output_report(iface, packet, io);
++        return;
++    }
++    ERR("id %d HIDIOCSOUTPUT failed, error: %d %s\n", packet->reportId, errno, strerror(errno));
++    io->Information = 0;
++    io->Status = STATUS_UNSUCCESSFUL;
++#else
++    hidraw_device_set_output_report(iface, packet, io);
++#endif
++}
++
+ static const struct raw_device_vtbl hidraw_device_vtbl =
+ {
+     hidraw_device_destroy,
+@@ -471,6 +560,8 @@
+     hidraw_device_set_output_report,
+     hidraw_device_get_feature_report,
+     hidraw_device_set_feature_report,
++    hidraw_device_get_input_report,
++    hidraw_device_set_output_report_control,
+ };
+ 
+ #ifdef HAS_PROPER_INPUT_HEADER
+@@ -1367,6 +1458,14 @@
+     get_device_subsystem_info(dev, "hid", NULL, &desc, &bus);
+     get_device_subsystem_info(dev, "input", NULL, &desc, &bus);
+     get_device_subsystem_info(dev, "usb", "usb_device", &desc, &bus);
++    if (desc.input == -1)
++    {
++        struct udev_device *intf = udev_device_get_parent_with_subsystem_devtype(dev, "usb", "usb_interface");
++        const char *bintf = intf ? udev_device_get_sysattr_value(intf, "bInterfaceNumber") : NULL;
++        unsigned int num = 0;
++        if (bintf && sscanf(bintf, "%x", &num) == 1)
++            desc.input = num;
++    }
+     if (bus == BUS_BLUETOOTH) desc.bus_type = BUS_TYPE_BLUETOOTH;
+     else if (bus == BUS_USB) desc.bus_type = BUS_TYPE_USB;
+ 
+--- a/dlls/winebus.sys/bus_iohid.c
++++ b/dlls/winebus.sys/bus_iohid.c
+@@ -264,6 +264,8 @@
+     iohid_device_set_output_report,
+     iohid_device_get_feature_report,
+     iohid_device_set_feature_report,
++    NULL,
++    NULL,
+ };
+ 
+ static void handle_DeviceMatchingCallback(void *context, IOReturn result, void *sender, IOHIDDeviceRef IOHIDDevice)
+--- a/dlls/winebus.sys/hid.c
++++ b/dlls/winebus.sys/hid.c
+@@ -1461,6 +1461,8 @@
+     hid_device_set_output_report,
+     hid_device_get_feature_report,
+     hid_device_set_feature_report,
++    NULL,
++    NULL,
+ };
+ 
+ void *hid_device_create(const struct hid_device_vtbl *vtbl, SIZE_T size)
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -164,6 +164,30 @@
+     winebus_call(device_set_feature_report, &params);
+ }
+ 
++static void unix_device_get_input_report(DEVICE_OBJECT *device, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io)
++{
++    struct device_extension *ext = (struct device_extension *)device->DeviceExtension;
++    struct device_report_params params =
++    {
++        .device = ext->unix_device,
++        .packet = packet,
++        .io = io,
++    };
++    winebus_call(device_get_input_report, &params);
++}
++
++static void unix_device_set_output_report_control(DEVICE_OBJECT *device, HID_XFER_PACKET *packet, IO_STATUS_BLOCK *io)
++{
++    struct device_extension *ext = (struct device_extension *)device->DeviceExtension;
++    struct device_report_params params =
++    {
++        .device = ext->unix_device,
++        .packet = packet,
++        .io = io,
++    };
++    winebus_call(device_set_output_report_control, &params);
++}
++
+ static DWORD get_device_index(struct device_desc *desc, struct list **before)
+ {
+     struct device_extension *ext;
+@@ -1615,12 +1639,21 @@
+         case IOCTL_HID_GET_INPUT_REPORT:
+         {
+             HID_XFER_PACKET *packet = (HID_XFER_PACKET *)irp->UserBuffer;
+-            struct hid_report *last_report = ext->last_reports[packet->reportId];
+-            memcpy(packet->reportBuffer, last_report->buffer, last_report->length);
+-            packet->reportBufferLen = last_report->length;
+-            irp->IoStatus.Information = packet->reportBufferLen;
+-            irp->IoStatus.Status = STATUS_SUCCESS;
+-            if (TRACE_ON(hid))
++            unix_device_get_input_report(device, packet, &irp->IoStatus);
++            if (!irp->IoStatus.Status)
++            {
++                packet->reportBufferLen = irp->IoStatus.Information;
++                hidraw_disable_report_fixups(device);
++            }
++            else if (irp->IoStatus.Status == STATUS_NOT_SUPPORTED || irp->IoStatus.Status == STATUS_NOT_IMPLEMENTED)
++            {
++                struct hid_report *last_report = ext->last_reports[packet->reportId];
++                memcpy(packet->reportBuffer, last_report->buffer, last_report->length);
++                packet->reportBufferLen = last_report->length;
++                irp->IoStatus.Information = packet->reportBufferLen;
++                irp->IoStatus.Status = STATUS_SUCCESS;
++            }
++            if (!irp->IoStatus.Status && TRACE_ON(hid))
+             {
+                 TRACE("read input report id %u length %lu:\n", packet->reportId, packet->reportBufferLen);
+                 for (i = 0; i < packet->reportBufferLen;)
+@@ -1662,7 +1695,10 @@
+                     TRACE("%s\n", buffer);
+                 }
+             }
+-            unix_device_set_output_report(device, packet, &irp->IoStatus);
++            if (code == IOCTL_HID_SET_OUTPUT_REPORT)
++                unix_device_set_output_report_control(device, packet, &irp->IoStatus);
++            else
++                unix_device_set_output_report(device, packet, &irp->IoStatus);
+             if (!irp->IoStatus.Status)
+             {
+                 if (code == IOCTL_HID_WRITE_REPORT && irp->IoStatus.Information > 0 && packet->reportId)

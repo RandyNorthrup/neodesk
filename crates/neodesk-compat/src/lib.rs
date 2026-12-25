@@ -1128,6 +1128,7 @@ pub(crate) fn headless_wine_env<S: std::hash::BuildHasher>(
     headless.remove("WAYLAND_DISPLAY");
     headless.remove("WAYLAND_SOCKET");
     headless.insert("WINEDLLOVERRIDES".to_owned(), "mscoree,mshtml,winemenubuilder.exe=".to_owned());
+    headless.insert("WINEBOOT_HIDE_DIALOG".to_owned(), "1".to_owned());
     headless.insert("WINEDEBUG".to_owned(), "-all".to_owned());
     headless
 }

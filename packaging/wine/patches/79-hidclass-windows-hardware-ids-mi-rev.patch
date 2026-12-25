@@ -1,0 +1,59 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH 79] hidclass.sys: include &REV_xxxx, &MI_xx, and &Colxx in SPDRP_HARDWAREID
+
+Match real Windows 10/11 hidclass.sys SPDRP_HARDWAREID REG_MULTI_SZ output by
+including &REV_xxxx, &MI_xx, and &Colxx suffixes ahead of generic VID/PID and
+usage-page IDs so manufacturer RGB and peripheral apps identify exact USB HID
+control interfaces.
+
+--- a/dlls/hidclass.sys/pnp.c
++++ b/dlls/hidclass.sys/pnp.c
+@@ -421,6 +421,9 @@
+ 
+ static WCHAR *query_hardware_ids(DEVICE_OBJECT *device)
+ {
++    static const WCHAR rev_mi_format[] = L"HID\\VID_%04X&PID_%04X&REV_%04X%s";
++    static const WCHAR mi_format[] = L"HID\\VID_%04X&PID_%04X%s";
++    static const WCHAR rev_format[] = L"HID\\VID_%04X&PID_%04X&REV_%04X";
+     static const WCHAR vid_pid_format[] = L"HID\\VID_%04X&PID_%04X";
+     static const WCHAR vid_usage_format[] = L"HID\\VID_%04X&UP:%04X_U:%04X";
+     static const WCHAR usage_format[] = L"HID_DEVICE_UP:%04X_U:%04X";
+@@ -429,17 +432,37 @@
+     struct phys_device *pdo = pdo_from_DEVICE_OBJECT( device );
+     HIDP_COLLECTION_DESC *desc = pdo->collection_desc;
+     HID_COLLECTION_INFORMATION *info = &pdo->information;
++    const WCHAR *suffix = wcsstr( pdo->base.device_id, L"&MI_" );
++    DWORD suffix_chars;
+     WCHAR *dst;
+     DWORD size;
+ 
+-    size = sizeof(vid_pid_format);
++    if (!suffix) suffix = wcsstr( pdo->base.device_id, L"&Col" );
++    suffix_chars = suffix ? (DWORD)wcslen( suffix ) : 0;
++
++    size = sizeof(rev_format);
++    size += sizeof(vid_pid_format);
+     size += sizeof(vid_usage_format);
+     size += sizeof(usage_format);
+     size += sizeof(hid_format);
++    if (suffix)
++    {
++        size += sizeof(rev_mi_format) + suffix_chars * sizeof(WCHAR);
++        size += sizeof(mi_format) + suffix_chars * sizeof(WCHAR);
++    }
+ 
+     if ((dst = ExAllocatePool(PagedPool, size + sizeof(WCHAR))))
+     {
+         DWORD len = size / sizeof(WCHAR), pos = 0;
++        if (suffix)
++        {
++            pos += swprintf( dst + pos, len - pos, rev_mi_format,
++                             info->VendorID, info->ProductID, info->VersionNumber, suffix ) + 1;
++            pos += swprintf( dst + pos, len - pos, mi_format,
++                             info->VendorID, info->ProductID, suffix ) + 1;
++        }
++        pos += swprintf( dst + pos, len - pos, rev_format,
++                         info->VendorID, info->ProductID, info->VersionNumber ) + 1;
+         pos += swprintf( dst + pos, len - pos, vid_pid_format, info->VendorID, info->ProductID ) + 1;
+         pos += swprintf( dst + pos, len - pos, vid_usage_format, info->VendorID, desc->UsagePage, desc->Usage ) + 1;
+         pos += swprintf( dst + pos, len - pos, usage_format, desc->UsagePage, desc->Usage ) + 1;

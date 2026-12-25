@@ -86,6 +86,9 @@ v4l-utils
 libgphoto2
 gphoto2
 ddcutil
+openrgb
+liquidctl
+libratbag
 dkms
 hwdata
 pciutils

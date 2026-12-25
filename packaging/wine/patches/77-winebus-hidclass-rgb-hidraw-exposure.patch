@@ -1,0 +1,151 @@
+From: Randy Northrup <randy@neodesk.org>
+Subject: [PATCH 77] winebus.sys + hidclass.sys: expose RGB/vendor-control hidraw mice & keyboards without duplicate input
+
+Expose physical USB/Bluetooth hidraw mouse and keyboard interfaces that carry
+vendor/LampArray/consumer collections, Feature reports, or multi-byte Output
+reports (> 2 bytes) so Windows manufacturer RGB and peripheral configuration
+apps can detect and configure real devices, while suppressing RawInput /
+GUID_DEVINTERFACE_{MOUSE,KEYBOARD} duplication for non-0x845e devices.
+
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -528,7 +528,8 @@
+     return default_value;
+ }
+ 
+-static BOOL is_hidraw_enabled(WORD vid, WORD pid, const USAGE_AND_PAGE *usages, UINT buttons)
++static BOOL is_hidraw_enabled(WORD vid, WORD pid, const USAGE_AND_PAGE *usages, UINT buttons,
++                              BOOL has_rgb_or_vendor_ctrl)
+ {
+     char buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[1024])];
+     KEY_VALUE_PARTIAL_INFORMATION *info = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
+@@ -556,6 +557,11 @@
+     if (usages->UsagePage != HID_USAGE_PAGE_GENERIC) return TRUE;
+     if (usages->Usage == HID_USAGE_GENERIC_MOUSE || usages->Usage == HID_USAGE_GENERIC_KEYBOARD)
+     {
++        if (has_rgb_or_vendor_ctrl)
++        {
++            TRACE("Exposing %04X:%04X hidraw mouse/keyboard with RGB/vendor control reports\n", vid, pid);
++            return TRUE;
++        }
+         WARN("Ignoring unsupported %04X:%04X hidraw mouse/keyboard\n", vid, pid);
+         return FALSE;
+     }
+@@ -891,11 +897,12 @@
+     return STATUS_SUCCESS;
+ }
+ 
+-static USAGE_AND_PAGE get_device_usages(UINT64 unix_device, UINT *buttons)
++static USAGE_AND_PAGE get_device_usages(UINT64 unix_device, UINT *buttons, BOOL *has_rgb_or_vendor_ctrl)
+ {
+     HIDP_DEVICE_DESC device_desc;
+     USAGE_AND_PAGE usages = {0};
+     UINT i, count = 0, report_desc_length;
++    BOOL has_ctrl = FALSE;
+     HIDP_BUTTON_CAPS *button_caps;
+     BYTE *report_desc;
+     NTSTATUS status;
+@@ -907,6 +914,26 @@
+         usages.UsagePage = device_desc.CollectionDesc[0].UsagePage;
+         usages.Usage = device_desc.CollectionDesc[0].Usage;
+ 
++        for (i = 0; i < device_desc.CollectionDescLength; i++)
++        {
++            USAGE up = device_desc.CollectionDesc[i].UsagePage;
++            USAGE u = device_desc.CollectionDesc[i].Usage;
++            if (up >= 0xff00 || up == 0x0059 || up == HID_USAGE_PAGE_CONSUMER || up == 0x0084)
++                has_ctrl = TRUE;
++            else if (i > 0 && !(up == HID_USAGE_PAGE_GENERIC &&
++                                (u == HID_USAGE_GENERIC_MOUSE || u == HID_USAGE_GENERIC_KEYBOARD)))
++                has_ctrl = TRUE;
++        }
++        for (i = 0; i < device_desc.ReportIDsLength; i++)
++        {
++            if (device_desc.ReportIDs[i].FeatureLength > 0)
++                has_ctrl = TRUE;
++            /* Plain keyboard Num/Caps/Scroll Lock LED output report is <= 2 bytes
++             * (1-byte report ID + 1-byte LED bitmask); larger output reports carry RGB/config data. */
++            if (device_desc.ReportIDs[i].OutputLength > 2)
++                has_ctrl = TRUE;
++        }
++
+         if ((status = HidP_GetCaps(preparsed, &caps)) == HIDP_STATUS_SUCCESS &&
+             (button_caps = malloc(sizeof(*button_caps) * caps.NumberInputButtonCaps)))
+         {
+@@ -926,6 +953,7 @@
+     }
+ 
+     *buttons = count;
++    *has_rgb_or_vendor_ctrl = has_ctrl;
+     return usages;
+ }
+ 
+@@ -975,11 +1003,13 @@
+         case BUS_EVENT_TYPE_DEVICE_CREATED:
+         {
+             struct device_desc desc = event->device_created.desc;
++            BOOL has_rgb_or_vendor_ctrl = FALSE;
+             USAGE_AND_PAGE usages;
+             UINT buttons;
+ 
+-            usages = get_device_usages(event->device, &buttons);
+-            if (!desc.is_hidraw != !is_hidraw_enabled(desc.vid, desc.pid, &usages, buttons))
++            usages = get_device_usages(event->device, &buttons, &has_rgb_or_vendor_ctrl);
++            if (!desc.is_hidraw != !is_hidraw_enabled(desc.vid, desc.pid, &usages, buttons,
++                                                      desc.is_hidraw && has_rgb_or_vendor_ctrl))
+             {
+                 struct device_remove_params params = {.device = event->device};
+                 WARN("ignoring %shidraw device %04x:%04x with usages %04x:%04x\n", desc.is_hidraw ? "" : "non-",
+--- a/dlls/hidclass.sys/pnp.c
++++ b/dlls/hidclass.sys/pnp.c
+@@ -307,9 +307,11 @@
+ 
+         page = pdo->collection_desc->UsagePage;
+         usage = pdo->collection_desc->Usage;
+-        if (page == HID_USAGE_PAGE_GENERIC && usage == HID_USAGE_GENERIC_MOUSE)
++        if (fdo->attrs.VendorID == 0x845e &&
++            page == HID_USAGE_PAGE_GENERIC && usage == HID_USAGE_GENERIC_MOUSE)
+             pdo->rawinput_handle = WINE_MOUSE_HANDLE;
+-        else if (page == HID_USAGE_PAGE_GENERIC && usage == HID_USAGE_GENERIC_KEYBOARD)
++        else if (fdo->attrs.VendorID == 0x845e &&
++                 page == HID_USAGE_PAGE_GENERIC && usage == HID_USAGE_GENERIC_KEYBOARD)
+             pdo->rawinput_handle = WINE_KEYBOARD_HANDLE;
+         else
+             pdo->rawinput_handle = alloc_rawinput_handle();
+@@ -563,12 +565,14 @@
+             }
+ 
+             /* FIXME: This should probably be done in mouhid.sys. */
+-            if (desc->UsagePage == HID_USAGE_PAGE_GENERIC && desc->Usage == HID_USAGE_GENERIC_MOUSE)
++            if (pdo->information.VendorID == 0x845e &&
++                desc->UsagePage == HID_USAGE_PAGE_GENERIC && desc->Usage == HID_USAGE_GENERIC_MOUSE)
+             {
+                 if (!IoRegisterDeviceInterface( device, &GUID_DEVINTERFACE_MOUSE, NULL, &pdo->mouse_link_name ))
+                     pdo->is_mouse = TRUE;
+             }
+-            if (desc->UsagePage == HID_USAGE_PAGE_GENERIC && desc->Usage == HID_USAGE_GENERIC_KEYBOARD)
++            if (pdo->information.VendorID == 0x845e &&
++                desc->UsagePage == HID_USAGE_PAGE_GENERIC && desc->Usage == HID_USAGE_GENERIC_KEYBOARD)
+             {
+                 if (!IoRegisterDeviceInterface( device, &GUID_DEVINTERFACE_KEYBOARD, NULL, &pdo->keyboard_link_name ))
+                     pdo->is_keyboard = TRUE;
+--- a/dlls/hidclass.sys/device.c
++++ b/dlls/hidclass.sys/device.c
+@@ -224,11 +224,16 @@
+     struct hid_queue *queue;
+     LIST_ENTRY completed, *entry;
+     KIRQL irql;
++    BOOL suppress_rawinput;
+     IRP *irp;
+ 
+     TRACE( "pdo %p, packet %p\n", pdo, packet );
+ 
+-    if (IsEqualGUID( pdo->base.class_guid, &GUID_DEVINTERFACE_HID ))
++    suppress_rawinput = (pdo->information.VendorID != 0x845e &&
++                         desc->UsagePage == HID_USAGE_PAGE_GENERIC &&
++                         (desc->Usage == HID_USAGE_GENERIC_MOUSE || desc->Usage == HID_USAGE_GENERIC_KEYBOARD));
++
++    if (!suppress_rawinput && IsEqualGUID( pdo->base.class_guid, &GUID_DEVINTERFACE_HID ))
+     {
+         struct hid_packet *hid;
+ 

@@ -698,7 +698,9 @@ pub fn build_launch_env_with_profile(
         env.insert("WINEASIO_NUMBER_INPUTS".to_owned(), "4".to_owned());
         env.insert("WINEASIO_NUMBER_OUTPUTS".to_owned(), "4".to_owned());
     }
-    // Silence internal runtime debug spam so apps launch fast and never expose abstraction logs.
+    // Silence internal runtime debug spam & wait dialogs so apps launch fast and never expose
+    // translation-layer popups or logs.
+    env.insert("WINEBOOT_HIDE_DIALOG".to_owned(), "1".to_owned());
     env.insert("WINEDEBUG".to_owned(), "-all".to_owned());
     env.insert("DXVK_LOG_LEVEL".to_owned(), "none".to_owned());
     env.insert("VKD3D_DEBUG".to_owned(), "none".to_owned());
@@ -1502,6 +1504,7 @@ mod tests {
         manifest.umu_id = Some("umu-battlenet".to_owned());
         let env = build_launch_env_with_system(&manifest, Path::new("/tmp/pfx-root"), true, false, false);
         assert_eq!(env.get("WINE_NTSYNC").map(String::as_str), Some("1"));
+        assert_eq!(env.get("WINEBOOT_HIDE_DIALOG").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_USE_NTSYNC").map(String::as_str), Some("1"));
         assert_eq!(env.get("PROTON_ENABLE_WAYLAND").map(String::as_str), Some("1"));
         assert_eq!(env.get("GAMEID").map(String::as_str), Some("umu-battlenet"));

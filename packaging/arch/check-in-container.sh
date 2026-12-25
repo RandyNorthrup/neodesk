@@ -52,11 +52,13 @@ docker run --rm -e HOST_IDS="$(id -u):$(id -g)" -v "$work:/build" "$image" bash 
 	test -f /usr/lib/systemd/user-preset/80-neodesk.preset
 	test -f /usr/lib/udev/rules.d/60-neodesk-ioschedulers.rules
 	test -f /usr/lib/udev/rules.d/61-neodesk-power-perf.rules
+	test -f /usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules
 	test -f /usr/lib/modprobe.d/90-neodesk-usb-storage-quirks.conf
 	test -x /usr/lib/neodesk/neodesk-cpu-epp
 	test -f /usr/lib/tmpfiles.d/99-neodesk-perf.conf
 	test -f /usr/lib/environment.d/90-neodesk-perf.conf
 	grep -q "QT_QPA_PLATFORM=wayland;xcb" /usr/lib/environment.d/90-neodesk-perf.conf
+	grep -q "WINEBOOT_HIDE_DIALOG=1" /usr/lib/environment.d/90-neodesk-perf.conf
 	test -f /usr/lib/systemd/system/seatd.service.d/10-neodesk.conf
 	grep -q "ReadWritePaths=/run" /usr/lib/systemd/system/seatd.service.d/10-neodesk.conf
 	test -f /usr/share/drirc.d/99-neodesk-vulkan.conf

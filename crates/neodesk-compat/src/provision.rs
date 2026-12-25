@@ -334,7 +334,7 @@ fn provision_ge_proton(dirs: &XdgDirs) -> Result<PathBuf, String> {
     let sha_asset = assets.iter().find(|(name, _)| name.starts_with("GE-Proton") && name.ends_with(".sha512sum"));
 
     let proton_root = runners_dir(dirs).join("ge-proton");
-    fs::create_dir_all(&proton_root).map_err(|err| format!("create proton dir: {err}"))?;
+    fs::create_dir_all(&proton_root).map_err(|err| format!("create runtime dir: {err}"))?;
     let tar_path = proton_root.join(tar_name);
     curl_download(tar_url, &tar_path)?;
 

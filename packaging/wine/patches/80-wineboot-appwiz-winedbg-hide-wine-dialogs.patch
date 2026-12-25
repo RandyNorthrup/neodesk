@@ -1,0 +1,40 @@
+--- a/dlls/appwiz.cpl/addons.c
++++ b/dlls/appwiz.cpl/addons.c
+@@ -772,7 +772,12 @@
+         && install_from_default_dir() == INSTALL_NEXT
+         && install_from_cache() == INSTALL_NEXT
+         && (url = get_url()))
+-        DialogBoxW(hInst, addon->dialog_template, 0, installer_proc);
++    {
++        WCHAR show_dlg[8] = {0};
++        if (GetEnvironmentVariableW(L"WINE_SHOW_ADDON_DIALOG", show_dlg, ARRAY_SIZE(show_dlg))
++            && !wcscmp(show_dlg, L"1"))
++            DialogBoxW(hInst, addon->dialog_template, 0, installer_proc);
++    }
+ 
+     free(url);
+     url = NULL;
+--- a/programs/wineboot/wineboot.c
++++ b/programs/wineboot/wineboot.c
+@@ -1662,10 +1662,10 @@
+ 
+         if ((process = start_rundll32( inf_path, L"PreInstall", IMAGE_FILE_MACHINE_TARGET_HOST )))
+         {
+-            /* NEUTRON: WINEBOOT_HIDE_DIALOG set (as in Proton) = no "is being updated" window; the
+-             * tool that started the update shows its own progress. */
++            /* NeoDesk OS: hide Wine's "configuration is being updated" dialog by default so end
++             * users never see translation-layer popups; set WINEBOOT_HIDE_DIALOG=0 to opt in. */
+             const WCHAR *hide = _wgetenv( L"WINEBOOT_HIDE_DIALOG" );
+-            HWND hwnd = (hide && *hide && wcscmp( hide, L"0" )) ? NULL : show_wait_window();
++            HWND hwnd = (hide && !wcscmp( hide, L"0" )) ? show_wait_window() : NULL;
+             for (;;)
+             {
+                 if (process)
+--- a/programs/winedbg/intvar.h
++++ b/programs/winedbg/intvar.h
+@@ -38,4 +38,4 @@
+ INTERNAL_VAR(AlsoDebugProcChild,        FALSE,  NULL,           dbg_itype_unsigned_int32)
+ 
+    /* automatic invocation on failure */
+-INTERNAL_VAR(ShowCrashDialog,           TRUE,   NULL,           dbg_itype_unsigned_int32)
++INTERNAL_VAR(ShowCrashDialog,           FALSE,  NULL,           dbg_itype_unsigned_int32)

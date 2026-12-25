@@ -2569,6 +2569,7 @@ pub fn session_env_pairs(
         ("ELECTRON_OZONE_PLATFORM_HINT", "auto"),
         ("MOZ_ENABLE_WAYLAND", "1"),
         ("GDK_BACKEND", "wayland,x11,*"),
+        ("WINEBOOT_HIDE_DIALOG", "1"),
     ] {
         let value = std::env::var(key).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default_val.to_owned());
         pairs.push((key, value));

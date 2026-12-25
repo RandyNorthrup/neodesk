@@ -63,13 +63,14 @@ post_install() {
 		systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
 		if command -v udevadm >/dev/null 2>&1; then
 			# Remove any legacy /etc/udev override that would shadow /usr/lib/udev/rules.d/70-neodesk-hardware.rules.
-			rm -f /etc/udev/rules.d/70-neodesk-hardware.rules >/dev/null 2>&1 || true
+			rm -f /etc/udev/rules.d/70-neodesk-hardware.rules /etc/udev/rules.d/71-neodesk-rgb-peripherals.rules >/dev/null 2>&1 || true
 			udevadm control --reload-rules >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=block --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=power_supply --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=drm --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=usb --action=change >/dev/null 2>&1 || true
 			udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
+			udevadm trigger --subsystem-match=i2c-dev --action=change >/dev/null 2>&1 || true
 		fi
 		if command -v firewall-offline-cmd >/dev/null 2>&1; then
 			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true

@@ -1,0 +1,243 @@
+# NeoDesk OS — Universal RGB, HID Peripheral, PC Case, AIO Cooler, Fan Hub & Motherboard Controller Rules
+# Installed to /usr/lib/udev/rules.d/71-neodesk-rgb-peripherals.rules
+#
+# Grants active local desktop session users (`TAG+="uaccess"`) zero-config non-root access to
+# hidraw, hiddev, raw USB (/dev/bus/usb), and SMBus/I2C (/dev/i2c-*) interfaces across PC case
+# controllers, AIO liquid coolers, fan/ARGB hubs, motherboard USB/SMBus RGB controllers, RAM/GPU
+# lighting controllers, and RGB HID peripherals (keyboards, mice, headsets, LED strips, pads)
+# for both native Linux controllers (OpenRGB, liquidctl, libratbag/Piper, Solaar, ckb-next)
+# and Windows manufacturer suites running under wine-neodesk (iCUE, Synapse, G HUB, SteelSeries GG,
+# NZXT CAM, Lian Li L-Connect 3, SignalRGB, Wootility, VIA/VIAL, HyperX NGENUITY, Glorious Core, etc.).
+
+# ============================================================================
+# 1. SMBus / I2C (DDR4/DDR5 RAM, Motherboard RGB Headers, GPU RGB) & LED Class
+# ============================================================================
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660", TAG+="uaccess"
+
+# ============================================================================
+# 2. PC Case Controllers, AIO Coolers, Fan Hubs & Standalone ARGB Hubs
+# ============================================================================
+# Corsair (Commander Pro/Core/Core XT, Lighting Node Pro/Core, iCUE LINK Hub, H100i/H150i/Elite LCD AIO, K/M/HS)
+KERNEL=="hidraw*", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
+# NZXT (Smart Device / V2, RGB & Fan Controller, H-series Cases, Kraken X/Z/Elite AIO, N7 MB, Function/Lift)
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e71", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1e71", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1e71", TAG+="uaccess"
+# Lian Li (Uni Hub SL / AL / SL-INF / SL V2 / TL / TL-LCD, Strimer Plus V2, Galahad II LCD AIO)
+KERNEL=="hidraw*", ATTRS{idVendor}=="0cf2", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0cf2", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0cf2", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0416", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0416", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0416", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1a86", TAG+="uaccess"
+# HYTE (Nexus Portal NP50, Y70 Touch Infinite, THICC Q60 AIO, CNVS, Keeb TKL)
+KERNEL=="hidraw*", ATTRS{idVendor}=="3402", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="3402", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3402", TAG+="uaccess"
+# Cooler Master (MasterPlus ARGB Gen1/Gen2 Controllers, ML/PL AIO, CK/MK/MM/MH Peripherals)
+KERNEL=="hidraw*", ATTRS{idVendor}=="2516", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="2516", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2516", TAG+="uaccess"
+# Thermaltake (TT RGB Plus Riing / Toughfan / Floe / Pacific / Sync Controllers)
+KERNEL=="hidraw*", ATTRS{idVendor}=="264a", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="264a", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="264a", TAG+="uaccess"
+# Aquacomputer (Farbwerk 360 / Nano, Octo, Quadro, D5 Next, High Flow Next, Aquaero)
+KERNEL=="hidraw*", ATTRS{idVendor}=="0c70", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0c70", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0c70", TAG+="uaccess"
+# Asetek (OEM USB controller inside EVGA CLC, Corsair Hydro, ASUS ROG Ryuo/Ryujin, MSI CoreLiquid, NZXT Kraken)
+KERNEL=="hidraw*", ATTRS{idVendor}=="2433", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="2433", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2433", TAG+="uaccess"
+# DeepCool (AK/LT/LS/MYSTIQUE LCD AIOs, CH560/Morpheus Digital Cases)
+KERNEL=="hidraw*", ATTRS{idVendor}=="3633", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="3633", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3633", TAG+="uaccess"
+# EVGA (CLC AIO, Z15/Z20 Keyboards, X12/X15/X17/X20 Mice)
+KERNEL=="hidraw*", ATTRS{idVendor}=="3842", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="3842", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3842", TAG+="uaccess"
+# Zalman (Z-Sync ARGB Controller) & Phanteks / EKWB / STM32-based Case Controllers
+KERNEL=="hidraw*", ATTRS{idVendor}=="1c57", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1c57", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0483", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0483", TAG+="uaccess"
+# SRGBmods / SignalRGB / OpenRGB Pico & RP2040 / Arduino / Espressif DIY ARGB Case Controllers
+KERNEL=="hidraw*", ATTRS{idVendor}=="16d0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="16d0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2e8a", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2341", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="303a", TAG+="uaccess"
+
+# ============================================================================
+# 3. Motherboard USB RGB Controllers (ASUS Aura, MSI Mystic Light, Gigabyte/ITE, ASRock, Biostar, Colorful)
+# ============================================================================
+# ASUS / ROG / TUF (Aura USB Motherboard Controllers, Aura Terminal, ROG AIOs, Peripherals)
+KERNEL=="hidraw*", ATTRS{idVendor}=="0b05", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0b05", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0b05", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="040b", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="040b", TAG+="uaccess"
+# MSI (Mystic Light USB Motherboard Controllers, MEG/MPG/MAG, CoreLiquid AIO, Peripherals)
+KERNEL=="hidraw*", ATTRS{idVendor}=="1462", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1462", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1462", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0db0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0db0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0db0", TAG+="uaccess"
+# Gigabyte / AORUS (ITE Tech IT8297 / IT8295 / IT5701 / IT5702 RGB Fusion USB Controllers, AORUS Peripherals)
+KERNEL=="hidraw*", ATTRS{idVendor}=="048d", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="048d", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="048d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1044", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1044", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1044", TAG+="uaccess"
+# ASRock (Polychrome USB RGB Motherboard Controllers)
+KERNEL=="hidraw*", ATTRS{idVendor}=="26ce", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="26ce", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="26ce", TAG+="uaccess"
+# Colorful / iGame
+KERNEL=="hidraw*", ATTRS{idVendor}=="5131", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="5131", TAG+="uaccess"
+
+# ============================================================================
+# 4. Major RGB Peripherals (Keyboards, Mice, Headsets, Pads, Desk Lighting)
+# ============================================================================
+# Razer (Chroma Addressable RGB Controller, Mice, Keyboards, Headsets, Base Stations, Laptops, Stream Controller)
+KERNEL=="hidraw*", ATTRS{idVendor}=="1532", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1532", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1532", TAG+="uaccess"
+# Razer Stream Controller (1532:0d06 / 1532:0d09) & Loupedeck (2ec2:*) use USB CDC-ACM WebSocket-over-serial;
+# prevent ModemManager from probing them with AT commands.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0d06", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0d06", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0d09", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0d09", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2ec2", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2ec2", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# Logitech G (Lightsync, PowerPlay, Lightspeed Receivers, G-Series Keyboards/Mice/Headsets)
+KERNEL=="hidraw*", ATTRS{idVendor}=="046d", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="046d", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="046d", TAG+="uaccess"
+# SteelSeries (Apex, Rival, Aerox, Sensei, Arctis, PrismSync, QcK Prism)
+KERNEL=="hidraw*", ATTRS{idVendor}=="1038", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1038", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1038", TAG+="uaccess"
+# HyperX / Kingston / HP Omen
+KERNEL=="hidraw*", ATTRS{idVendor}=="0951", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0951", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0951", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="03f0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="03f0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="03f0", TAG+="uaccess"
+# ROCCAT / Turtle Beach
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1e7d", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1e7d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="10f5", TAG+="uaccess"
+# Glorious / GMMK / Sino Wealth / Sonix / Redragon / Holtek / Royal Kludge / Keychron / Wooting
+KERNEL=="hidraw*", ATTRS{idVendor}=="320f", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="320f", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="258a", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="258a", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0c45", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0c45", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="04d9", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04d9", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="31e3", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="31e3", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3434", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3434", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="19f5", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="19f5", TAG+="uaccess"
+# Ducky, Akko / MonsGeek, Epomaker, DrunkDeer, Mountain, Das Keyboard, ZSA, Drop, Kinesis, QMK/VIA/VIAL
+KERNEL=="hidraw*", ATTRS{idVendor}=="3233", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3233", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3151", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3151", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="36b0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="36b0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="352d", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="352d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3282", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3282", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="24f0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="24f0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3297", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3297", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="04d8", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04d8", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="29ea", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="29ea", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="feed", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="feed", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="16c0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="03eb", TAG+="uaccess"
+# Gaming Mice & Enthusiast Brands: Endgame Gear, Pulsar, Lamzu, Finalmouse, Fnatic, Mad Catz, G.Skill, Patriot Viper, Cougar
+KERNEL=="hidraw*", ATTRS{idVendor}=="3367", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3367", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3710", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3710", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3554", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="3554", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="361d", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="361d", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2f0e", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2f0e", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0738", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0738", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="28da", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="28da", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="12cf", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="12cf", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="25a7", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="25a7", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1a2c", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a2c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="145f", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="145f", TAG+="uaccess"
+# Laptop & System RGB: Alienware / Dell AlienFX, Lenovo Legion, Acer Predator, Creative Sound Blaster
+KERNEL=="hidraw*", ATTRS{idVendor}=="187c", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="187c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0d62", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0d62", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="17ef", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="04f2", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="041e", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="041e", TAG+="uaccess"
+# Ambient / Desk RGB: Nanoleaf, BlinkStick, Govee / WLED USB bridges
+KERNEL=="hidraw*", ATTRS{idVendor}=="37fa", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="37fa", TAG+="uaccess"
+# Bluetooth & virtual uhid HID peripherals/controllers (sysfs HID devname is BBBB:VVVV:PPPP.NNNN)
+KERNEL=="hidraw*", KERNELS=="*:1532:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:046D:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:1B1C:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:1038:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:0B05:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:1462:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:048D:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:26CE:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:1E71:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:0CF2:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:0416:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:2516:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:264A:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:0C70:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:3402:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:0951:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:1E7D:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:320F:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:31E3:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:3434:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:3842:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:3633:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:2433:*", TAG+="uaccess"
+# Universal QMK/Vial custom mechanical keyboards (any VID advertising `vial:` serial)
+KERNEL=="hidraw*", ATTRS{serial}=="vial:*", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*:FEED:*", TAG+="uaccess"

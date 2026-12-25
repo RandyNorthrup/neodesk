@@ -315,13 +315,14 @@ configure_services() {
 	[ -x /usr/lib/neodesk/neodesk-cpu-epp ] && sudo /usr/lib/neodesk/neodesk-cpu-epp >/dev/null 2>&1 || true
 	[ -x /usr/lib/neodesk/neodesk-sync-wine-mono ] && sudo /usr/lib/neodesk/neodesk-sync-wine-mono >/dev/null 2>&1 || true
 	sudo systemctl disable NetworkManager-wait-online.service >/dev/null 2>&1 || true
-	sudo rm -f /etc/udev/rules.d/70-neodesk-hardware.rules >/dev/null 2>&1 || true
+	sudo rm -f /etc/udev/rules.d/70-neodesk-hardware.rules /etc/udev/rules.d/71-neodesk-rgb-peripherals.rules >/dev/null 2>&1 || true
 	sudo udevadm control --reload-rules >/dev/null 2>&1 || true
 	sudo udevadm trigger --subsystem-match=block --action=change >/dev/null 2>&1 || true
 	sudo udevadm trigger --subsystem-match=power_supply --action=change >/dev/null 2>&1 || true
 	sudo udevadm trigger --subsystem-match=drm --action=change >/dev/null 2>&1 || true
 	sudo udevadm trigger --subsystem-match=usb --action=change >/dev/null 2>&1 || true
 	sudo udevadm trigger --subsystem-match=hidraw --action=change >/dev/null 2>&1 || true
+	sudo udevadm trigger --subsystem-match=i2c-dev --action=change >/dev/null 2>&1 || true
 	sudo systemctl restart systemd-binfmt.service >/dev/null 2>&1 || true
 	sudo update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 	sudo gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
