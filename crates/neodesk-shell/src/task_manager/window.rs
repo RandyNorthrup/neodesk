@@ -1673,7 +1673,7 @@ mod tests {
             ppid: 1,
             name: name.to_owned(),
             cmdline: format!("/usr/bin/{name}"),
-            user: "randy".to_owned(),
+            user: "alex".to_owned(),
             uid: 1000,
             state: 'S',
             cpu_pct: cpu,

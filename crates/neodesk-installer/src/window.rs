@@ -1600,8 +1600,8 @@ fn build_primary_account_card() -> (gtk::Box, gtk::Entry, gtk::Entry, gtk::Passw
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).css_classes(["inst-card"]).build();
     primary.append(&gtk::Label::builder().label("Primary Administrator").halign(gtk::Align::Start).build());
     let row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).homogeneous(true).build();
-    let name_entry = gtk::Entry::builder().placeholder_text("Full Name (e.g. Randy Northrup)").build();
-    let user_entry = gtk::Entry::builder().placeholder_text("Username (lowercase, e.g. randy)").build();
+    let name_entry = gtk::Entry::builder().placeholder_text("Full Name (e.g. Alex Rivera)").build();
+    let user_entry = gtk::Entry::builder().placeholder_text("Username (lowercase, e.g. alex)").build();
     row.append(&name_entry);
     row.append(&user_entry);
     let pass_entry = gtk::PasswordEntry::builder().placeholder_text("Password").show_peek_icon(true).build();

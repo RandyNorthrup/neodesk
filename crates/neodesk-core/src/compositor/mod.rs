@@ -108,9 +108,8 @@ pub fn is_minimised(window: &Window) -> bool {
     window.workspace == MINIMISED_WORKSPACE
 }
 
-/// Whether `window` is kept out of sight on a special workspace (a scratchpad such as the owner's Super+G overlay)
-/// rather than minimised: such a window is shown as open nowhere, not in the dock nor the switcher (owner,
-/// 2026-11-29: the overlay "should not show as open anywhere").
+/// Whether `window` is kept out of sight on a special workspace (a hidden scratchpad workspace) rather than
+/// minimised: such a window is shown as open nowhere, neither in the dock nor the switcher.
 #[must_use]
 pub fn is_hidden_away(window: &Window) -> bool {
     window.workspace.starts_with("special:") && !is_minimised(window)

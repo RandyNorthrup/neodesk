@@ -364,7 +364,14 @@ impl ShortcutSet {
         push("lock-session", "Lock Screen", "Super+l", false, "@lock-session");
         push("close-focused", "Close Focused Window", "Super+c", false, "@close-focused");
         push("exit-session", "Log Out", "Super+Shift+e", false, "@exit-session");
-        push("menubar-toggle", "Toggle App Menu Bar Tray", "Super+Alt+m", false, "neodesk bar menubar toggle");
+        push(
+            "menubar-toggle",
+            "Toggle Slide-Out Menu Bar & Smart Widgets",
+            "Super+Alt+m",
+            false,
+            "neodesk bar menubar toggle",
+        );
+        push("game-mode", "Toggle Game Mode", "Super+g", false, "neodesk game-mode toggle");
         push("clipboard", "Open Clipboard History", "Super+Shift+v", false, "neodesk clipboard toggle");
         push("clipboard-type", "Type Clipboard as Keystrokes", "Super+Ctrl+v", false, "neodesk clipboard type");
         push("snap-zones", "Toggle Window Snap Zones", "Super+Alt+s", false, "neodesk snap toggle");
@@ -435,9 +442,9 @@ impl ShortcutSet {
 
     /// Load shortcuts from `path`; returns [`Self::defaults`] if the file does not exist yet.
     ///
-    /// Automatically migrates legacy stock default `task-manager` (`Super+s`) to `Ctrl+Alt+Delete`
-    /// when `Ctrl+Alt+Delete` is not already claimed by another binding, preserving any user
-    /// customisation.
+    /// Automatically migrates legacy stock defaults (`task-manager` `Super+s` → `Ctrl+Alt+Delete`,
+    /// legacy `gba-overlay` / mGBA scratchpad → `game-mode` `Super+g`, and backfilling `game-mode`
+    /// on older stock shortcut tables when `Super+g` is unclaimed), preserving user customisations.
     ///
     /// # Errors
     /// Returns an error if the file exists but cannot be read or contains invalid TOML / bindings.
@@ -453,18 +460,69 @@ impl ShortcutSet {
         }
     }
 
-    fn migrate_legacy_defaults(&mut self) {
-        let Ok(legacy_tm) = KeyCombo::parse("Super+s", false) else { return };
-        let Ok(new_tm) = KeyCombo::parse("Ctrl+Alt+Delete", false) else { return };
-        let already_used = self.bindings.iter().any(|b| b.combo == new_tm);
-        if already_used {
-            return;
+    fn is_legacy_gba_overlay(binding: &Shortcut) -> bool {
+        if binding.id.eq_ignore_ascii_case("gba-overlay") {
+            return true;
         }
-        for binding in &mut self.bindings {
-            if binding.id == "task-manager" && binding.combo == legacy_tm {
-                binding.combo = new_tm.clone();
-                break;
+        if let Action::Scratchpad { app_id, command } = &binding.action {
+            return app_id.to_ascii_lowercase().contains("mgba")
+                || command.iter().any(|c| c.to_ascii_lowercase().contains("mgba"));
+        }
+        false
+    }
+
+    fn migrate_legacy_defaults(&mut self) {
+        if let (Ok(legacy_tm), Ok(new_tm)) =
+            (KeyCombo::parse("Super+s", false), KeyCombo::parse("Ctrl+Alt+Delete", false))
+            && !self.bindings.iter().any(|b| b.combo == new_tm)
+        {
+            for binding in &mut self.bindings {
+                if binding.id == "task-manager" && binding.combo == legacy_tm {
+                    binding.combo = new_tm.clone();
+                    break;
+                }
             }
+        }
+
+        // Remove any legacy personal Game Boy overlay binding and migrate Super+G to NeoDesk Game Mode.
+        let Ok(super_g) = KeyCombo::parse("Super+g", false) else { return };
+        let Ok(game_mode_action) = Action::parse("neodesk game-mode toggle") else { return };
+        let had_legacy_gba = self.bindings.iter().any(Self::is_legacy_gba_overlay);
+        let mut replaced_with_game_mode = self.bindings.iter().any(|b| b.id == "game-mode");
+        let mut migrated = Vec::with_capacity(self.bindings.len());
+        for mut binding in std::mem::take(&mut self.bindings) {
+            if Self::is_legacy_gba_overlay(&binding) {
+                if !replaced_with_game_mode {
+                    migrated.push(Shortcut {
+                        id: "game-mode".to_owned(),
+                        label: "Toggle Game Mode".to_owned(),
+                        combo: super_g.clone(),
+                        action: game_mode_action.clone(),
+                    });
+                    replaced_with_game_mode = true;
+                }
+                continue;
+            }
+            if binding.id == "menubar-toggle" && binding.label == "Toggle App Menu Bar Tray" {
+                "Toggle Slide-Out Menu Bar & Smart Widgets".clone_into(&mut binding.label);
+            }
+            migrated.push(binding);
+        }
+        self.bindings = migrated;
+
+        // Backfill Super+G Game Mode onto older full stock tables that predate it (when Super+G is unclaimed).
+        let is_stock_table =
+            self.bindings.iter().any(|b| b.id == "dock-toggle") && self.bindings.iter().any(|b| b.id == "launcher");
+        if (had_legacy_gba || is_stock_table)
+            && !self.bindings.iter().any(|b| b.id == "game-mode")
+            && !self.bindings.iter().any(|b| b.combo == super_g)
+        {
+            self.bindings.push(Shortcut {
+                id: "game-mode".to_owned(),
+                label: "Toggle Game Mode".to_owned(),
+                combo: super_g,
+                action: game_mode_action,
+            });
         }
     }
 
@@ -610,6 +668,7 @@ mod tests {
         assert_eq!(action(Modifiers::SUPER, "Return").as_deref(), Some("neodesk terminal"));
         assert_eq!(action(Modifiers::SUPER, "f").as_deref(), Some("neodesk explorer"));
         assert_eq!(action(Modifiers::SUPER, "c").as_deref(), Some("@close-focused"));
+        assert_eq!(action(Modifiers::SUPER, "g").as_deref(), Some("neodesk game-mode toggle"));
         assert_eq!(action(Modifiers::CTRL | Modifiers::ALT, "Delete").as_deref(), Some("neodesk task-manager"));
         assert!(action(Modifiers::SUPER, "s").is_none(), "Task Manager uses Ctrl+Alt+Delete");
 
@@ -638,17 +697,59 @@ mod tests {
     }
 
     #[test]
+    fn legacy_gba_overlay_migrates_cleanly_to_game_mode() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let legacy = tmp.path().join("shortcuts.toml");
+        fs::write(
+            &legacy,
+            concat!(
+                "[[shortcut]]\nid = \"gba-overlay\"\nlabel = \"GBA Overlay (mGBA)\"\n",
+                "keys = \"Super+g\"\naction = \"@scratchpad io.mgba.mGBA mgba-qt\"\n",
+                "[[shortcut]]\nid = \"menubar-toggle\"\nlabel = \"Toggle App Menu Bar Tray\"\n",
+                "keys = \"Super+Alt+m\"\naction = \"neodesk bar menubar toggle\"\n",
+            ),
+        )
+        .expect("write legacy");
+        let loaded = ShortcutSet::load_or_default(&legacy).expect("load legacy");
+        let gm = loaded.match_input(Modifiers::SUPER, "g", false).expect("Super+g migrated to game-mode");
+        assert_eq!(gm.id, "game-mode");
+        assert_eq!(gm.label, "Toggle Game Mode");
+        assert_eq!(gm.action.to_spec(), "neodesk game-mode toggle");
+        assert!(!loaded.bindings.iter().any(|b| b.id == "gba-overlay"));
+        assert_eq!(
+            loaded.bindings.iter().find(|b| b.id == "menubar-toggle").map(|b| b.label.as_str()),
+            Some("Toggle Slide-Out Menu Bar & Smart Widgets")
+        );
+
+        // Older stock table without game-mode backfills Super+g cleanly.
+        let stock = tmp.path().join("stock.toml");
+        fs::write(
+            &stock,
+            concat!(
+                "[[shortcut]]\nid = \"dock-toggle\"\nkeys = \"Super+Super_L\"\naction = \"neodesk dock toggle\"\nrelease = true\n",
+                "[[shortcut]]\nid = \"launcher\"\nkeys = \"Super+space\"\naction = \"neodesk launcher\"\n",
+            ),
+        )
+        .expect("write stock");
+        let backfilled = ShortcutSet::load_or_default(&stock).expect("load stock");
+        assert_eq!(
+            backfilled.match_input(Modifiers::SUPER, "g", false).map(|b| b.action.to_spec()),
+            Some("neodesk game-mode toggle".to_owned())
+        );
+    }
+
+    #[test]
     fn scratchpad_action_round_trips_and_rejects_missing_command() {
-        let parsed = Action::parse("@scratchpad io.mgba.mGBA env QT_QPA_PLATFORMTHEME=qt5ct mgba-qt").expect("valid");
+        let parsed = Action::parse("@scratchpad org.neodesk.Notes neodesk notes").expect("valid");
         assert_eq!(
             parsed,
             Action::Scratchpad {
-                app_id: "io.mgba.mGBA".to_owned(),
-                command: vec!["env".into(), "QT_QPA_PLATFORMTHEME=qt5ct".into(), "mgba-qt".into()],
+                app_id: "org.neodesk.Notes".to_owned(),
+                command: vec!["neodesk".into(), "notes".into()],
             }
         );
         assert_eq!(Action::parse(&parsed.to_spec()).expect("round trip"), parsed);
-        assert!(matches!(Action::parse("@scratchpad io.mgba.mGBA"), Err(ShortcutError::InvalidAction(_))));
+        assert!(matches!(Action::parse("@scratchpad org.neodesk.Notes"), Err(ShortcutError::InvalidAction(_))));
     }
 
     #[test]

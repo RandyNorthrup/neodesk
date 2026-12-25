@@ -212,7 +212,7 @@ impl NetworkPage {
 
         let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
         let hint = gtk::Label::new(Some(
-            "Enter a computer name, IP address, or shared folder (e.g. \\\\MINI-DT\\shared or smb://10.10.11.127/shared):",
+            "Enter a computer name, IP address, or shared folder (e.g. \\\\server\\shared or smb://192.168.1.50/shared):",
         ));
         hint.set_xalign(0.0);
         hint.set_wrap(true);
@@ -240,7 +240,7 @@ impl NetworkPage {
                 }
                 let text = entry_ref.text().to_string();
                 let Some((host, share_opt)) = parse_smb_target(&text) else {
-                    err_ref.set_label("Enter a valid server name or share path (for example \\\\MINI-DT\\shared).");
+                    err_ref.set_label("Enter a valid server name or share path (for example \\\\server\\shared).");
                     err_ref.set_visible(true);
                     return false;
                 };
@@ -971,7 +971,7 @@ pub fn show_map_network_drive_dialog<F>(
     let lbl_folder = gtk::Label::new(Some("Folder:"));
     lbl_folder.set_xalign(0.0);
     lbl_folder.set_size_request(76, -1);
-    let folder_entry = gtk::Entry::builder().placeholder_text("\\\\MINI-DT\\shared").hexpand(true).build();
+    let folder_entry = gtk::Entry::builder().placeholder_text("\\\\server\\shared").hexpand(true).build();
     if let Some(init) = initial_target {
         folder_entry.set_text(init);
     }
@@ -1042,7 +1042,7 @@ pub fn show_map_network_drive_dialog<F>(
             }
             let target_raw = folder_entry.text().to_string();
             let Some((host, Some(share))) = parse_smb_target(&target_raw) else {
-                status_lbl.set_label("Enter both server and share name (for example \\\\MINI-DT\\shared).");
+                status_lbl.set_label("Enter both server and share name (for example \\\\server\\shared).");
                 status_lbl.set_visible(true);
                 return false;
             };

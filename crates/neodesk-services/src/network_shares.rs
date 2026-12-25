@@ -61,9 +61,9 @@ impl HostKind {
 /// One discovered computer or file server on the local network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkHost {
-    /// Friendly display name (e.g. `MINI-DT`, `Randy's Mac Mini`).
+    /// Friendly display name (e.g. `FILESERVER`, `Studio Mac Mini`).
     pub name: String,
-    /// Connectable IPv4 address or `.local` hostname (e.g. `10.10.11.127`, `Randys-Mac-Mini.local`).
+    /// Connectable IPv4 address or `.local` hostname (e.g. `192.168.1.50`, `Studio-Mac-Mini.local`).
     pub address: String,
     /// Optional SMB workgroup/domain (e.g. `WORKGROUP`).
     pub workgroup: Option<String>,
@@ -85,7 +85,7 @@ pub struct NetworkShare {
 /// SMB login credentials (held only in memory or stored in `libsecret`).
 #[derive(Clone, Default)]
 pub struct SmbCredentials {
-    /// Username (`randy`, `guest`, ...).
+    /// Username (`alex`, `guest`, ...).
     pub username: String,
     /// Optional Windows domain or workgroup.
     pub domain: String,
@@ -793,14 +793,14 @@ mod tests {
     #[test]
     fn parses_avahi_smb_records_and_unescapes_names() {
         let sample = "\
-+;enp67s0u2u4;IPv4;Randy\\039s\\032Mac\\032Mini;Microsoft Windows Network;local
-=;enp67s0u2u4;IPv6;Randy\\039s\\032Mac\\032Mini;Microsoft Windows Network;local;Randys-Mac-Mini.local;fe80::1;445;
-=;enp67s0u2u4;IPv4;Randy\\039s\\032Mac\\032Mini;Microsoft Windows Network;local;Randys-Mac-Mini.local;10.10.11.191;445;
++;enp67s0u2u4;IPv4;Alex\\039s\\032Mac\\032Mini;Microsoft Windows Network;local
+=;enp67s0u2u4;IPv6;Alex\\039s\\032Mac\\032Mini;Microsoft Windows Network;local;Alexs-Mac-Mini.local;fe80::1;445;
+=;enp67s0u2u4;IPv4;Alex\\039s\\032Mac\\032Mini;Microsoft Windows Network;local;Alexs-Mac-Mini.local;192.168.1.191;445;
 ";
         let hosts = parse_avahi_smb_output(sample);
         assert_eq!(hosts.len(), 1);
-        assert_eq!(hosts[0].name, "Randy's Mac Mini");
-        assert_eq!(hosts[0].address, "10.10.11.191");
+        assert_eq!(hosts[0].name, "Alex's Mac Mini");
+        assert_eq!(hosts[0].address, "192.168.1.191");
         assert_eq!(hosts[0].kind, HostKind::MacOrNas);
     }
 
@@ -814,13 +814,13 @@ Disk|shared|Team files
 Disk|Backups|NAS Backup Volume
 Printer|HP_Laser|Office Printer
 ";
-        let shares = parse_smbclient_shares("10.10.11.127", sample);
+        let shares = parse_smbclient_shares("192.168.1.50", sample);
         assert_eq!(shares.len(), 2);
         assert_eq!(shares[0].name, "Backups");
-        assert_eq!(shares[0].uri, "smb://10.10.11.127/Backups");
+        assert_eq!(shares[0].uri, "smb://192.168.1.50/Backups");
         assert_eq!(shares[1].name, "shared");
         assert_eq!(shares[1].comment, "Team files");
-        assert_eq!(shares[1].uri, "smb://10.10.11.127/shared");
+        assert_eq!(shares[1].uri, "smb://192.168.1.50/shared");
     }
 
     #[test]
@@ -833,15 +833,15 @@ Printer|HP_Laser|Office Printer
         pkt[72] = 0x00;
         pkt[73] = 0x80;
         pkt[74] = 0x00;
-        // Entry 1: MINI-DT <20> unique (0x0400)
+        // Entry 1: FILESRV <20> unique (0x0400)
         let off = 57 + 18;
-        pkt[off..off + 7].copy_from_slice(b"MINI-DT");
+        pkt[off..off + 7].copy_from_slice(b"FILESRV");
         pkt[off + 7..off + 15].fill(b' ');
         pkt[off + 15] = 0x20;
         pkt[off + 16] = 0x04;
         pkt[off + 17] = 0x00;
 
         let parsed = parse_nbstat_response(&pkt);
-        assert_eq!(parsed, Some(("MINI-DT".to_owned(), Some("WORKGROUP".to_owned()))));
+        assert_eq!(parsed, Some(("FILESRV".to_owned(), Some("WORKGROUP".to_owned()))));
     }
 }

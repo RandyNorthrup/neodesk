@@ -888,6 +888,7 @@ impl Surfaces {
         handlers.insert(self.overview_handler().0, self.overview_handler().1);
         handlers.insert(self.emoji_handler().0, self.emoji_handler().1);
         handlers.insert(self.help_overlay_handler().0, self.help_overlay_handler().1);
+        handlers.insert(self.game_mode_handler().0, self.game_mode_handler().1);
         handlers.insert(self.keyboard_handler().0, self.keyboard_handler().1);
         handlers.insert(self.snap_handler().0, self.snap_handler().1);
         handlers.insert(self.dock_handler().0, self.dock_handler().1);
@@ -1068,6 +1069,50 @@ impl Surfaces {
         ("shortcuts".to_owned(), handler)
     }
 
+    fn game_mode_handler(self: &Rc<Self>) -> (String, Handler) {
+        let surfaces = Rc::clone(self);
+        let handler: Handler = Box::new(move |args| surfaces.handle_game_mode(&text_arg(args, "action")));
+        ("game-mode".to_owned(), handler)
+    }
+
+    fn handle_game_mode(&self, action: &str) -> Result<Value, String> {
+        use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply as CompReply, Request as CompRequest};
+
+        let (current, vrr_active) = NeoDeskComp::from_env()
+            .and_then(|c| c.send(&CompRequest::GameModeState).ok())
+            .and_then(|r| match r {
+                CompReply::GameModeState { enabled, vrr_active } => Some((enabled, vrr_active)),
+                _ => None,
+            })
+            .unwrap_or_else(|| (self.applied.borrow().compositor.game_mode, false));
+
+        if action == "status" {
+            return Ok(json!({ "enabled": current, "vrr_active": vrr_active }));
+        }
+        let next = match action {
+            "" | "toggle" => !current,
+            "on" => true,
+            "off" => false,
+            other => {
+                return Err(format!(
+                    "game-mode: unknown action {} (toggle, on, off, status)",
+                    neodesk_core::pyrepr::string(other)
+                ));
+            }
+        };
+        let mut updated = config::load(&self.dirs.config_file()).unwrap_or_else(|_| self.applied.borrow().clone());
+        updated.compositor.game_mode = next;
+        config::write(&updated, &self.dirs.config_file()).map_err(|err| err.to_string())?;
+        self.applied.replace(updated);
+        if let Some(comp) = NeoDeskComp::from_env() {
+            let _ = comp.send(&CompRequest::SetGameMode { enabled: next });
+        }
+        if let Some(osd) = &self.osd {
+            osd.show_game_mode(next);
+        }
+        Ok(json!({ "enabled": next }))
+    }
+
     fn keyboard_handler(self: &Rc<Self>) -> (String, Handler) {
         let surfaces = Rc::clone(self);
         let handler = self.timed(
@@ -1139,6 +1184,9 @@ impl Surfaces {
                 }
                 "devices" => {
                     let _ = surfaces.device_manager().toggle();
+                }
+                "game-mode" => {
+                    let _ = surfaces.handle_game_mode("toggle");
                 }
                 "settings" => {
                     if let Some(settings) = surfaces.settings() {

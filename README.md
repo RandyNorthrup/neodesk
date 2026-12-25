@@ -302,6 +302,7 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 |---|---|---|
 | `neodesk launcher [QUERY]` | `Super+Space` | Spotlight Launcher (apps, FTS5 files, BigInt math, unit conversion, windows) |
 | `neodesk shortcuts [toggle\|open\|close]` | `Super+H` / `Super+F1` | Live searchable Keyboard Shortcuts &amp; Help overlay reflecting `shortcuts.toml` |
+| `neodesk game-mode [toggle\|on\|off\|status]` | `Super+G` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
 | `neodesk dock wake` / `toggle` | `Super` (tap) | Wake the orb or open/close the Arc Burst Dock |
 | `neodesk apps` | `Super+A` | Open All Applications overlay |
 | `neodesk overview` | `Super+Tab` | Open Workspace Overview |
@@ -314,7 +315,7 @@ Reboot or log out and choose **NeoDesk** on the login screen — the First-Run S
 | `neodesk keyboard [toggle\|flip\|position ...]` | `Super+Ctrl+K` | Toggle resizable tiled Wayland On-Screen &amp; Full-Color Emoji Keyboard |
 | `neodesk emoji` | `Super+.` | Open standalone Emoji &amp; Symbol Picker |
 | `neodesk clipboard [toggle\|type\|list\|clear]` | `Super+V` / `Super+Ctrl+V` | Open `0600` SQLite Clipboard History, or type clipboard directly into any window (`Super+Ctrl+V`) |
-| `neodesk bar menubar toggle` | `Super+Alt+M` | Toggle the 30 px Top Bar Slide-Out Menu Bar Tray (native apps, Windows apps &amp; Console ROMs) |
+| `neodesk bar menubar toggle` | `Super+Alt+M` / Top Bar Click | Toggle the 30 px Top Bar Slide-Out Menu Bar &amp; Smart Widget Strip (hold `Shift` to flip; `⚙` gear to customize widgets &amp; alignment) |
 | `neodesk colour-picker` | `Super+Shift+C` | Open Screen Colour Picker (HEX, RGB, HSL, swatch history) |
 | `neodesk screenshot {screen\|selection\|toolbar\|window\|stop}` | `Alt+Shift+Super+3/4/5`, `Print` | macOS-style screenshots (region, window, freehand lasso) &amp; screen recording |
 | `neodesk osd ACTION` | Media / Brightness / Vol keys | Hardware action + frosted-glass OSD card |

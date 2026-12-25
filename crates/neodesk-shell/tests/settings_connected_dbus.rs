@@ -775,8 +775,8 @@ fn bluez_is_read_and_changed_with_gdbus_own_words() {
         assert!(!backend.powered().unwrap());
         backend.set_discoverable(true).unwrap();
         assert!(backend.discoverable().unwrap());
-        backend.set_name("  Randy's laptop ").unwrap();
-        assert_eq!(state.lock().unwrap().alias, "Randy's laptop");
+        backend.set_name("  Alex's laptop ").unwrap();
+        assert_eq!(state.lock().unwrap().alias, "Alex's laptop");
         assert_eq!(backend.set_name(&"x".repeat(249)).unwrap_err().0, "the Bluetooth name has 1 to 248 bytes");
         backend.scan(true).unwrap();
         assert!(backend.scanning().unwrap());

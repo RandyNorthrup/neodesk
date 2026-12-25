@@ -36,7 +36,7 @@ pub const DEFAULT_SHARE_USER: &str = "neodesk";
 pub struct ShareableDrive {
     /// Stable display and SMB share name (`Home`, `Storage 4TB`, `System Root`, ...).
     pub name: String,
-    /// Absolute canonical mount path (`/home/randy`, `/run/media/...`, `/`).
+    /// Absolute canonical mount path (`/home/alex`, `/run/media/...`, `/`).
     pub path: PathBuf,
     /// Optional underlying block device node (`/dev/nvme0n1p2`, `/dev/sda1`).
     pub device: Option<String>,
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn ephemeral_smb_conf_enables_apple_fruit_windows_smb3_and_strict_interface_binding() {
         let req = DriveShareRequest {
-            unix_user: "randy".to_owned(),
+            unix_user: "alex".to_owned(),
             pin: "ABCD2345".to_owned(),
             interfaces: vec!["thunderbolt0".to_owned()],
             transport: ShareTransport::ThunderboltOnly,
@@ -614,22 +614,22 @@ mod tests {
             advertise_mdns: true,
             gadget_block_device: None,
             shares: vec![
-                ShareSpec { name: "Home".to_owned(), path: "/home/randy".to_owned(), writable: true },
+                ShareSpec { name: "Home".to_owned(), path: "/home/alex".to_owned(), writable: true },
                 ShareSpec {
                     name: "Storage 4TB".to_owned(),
-                    path: "/run/media/randy/Storage 4TB".to_owned(),
+                    path: "/run/media/alex/Storage 4TB".to_owned(),
                     writable: true,
                 },
             ],
         };
-        let conf = render_ephemeral_smb_conf(&req, Path::new(RUNTIME_DIR), "randys-air").unwrap();
+        let conf = render_ephemeral_smb_conf(&req, Path::new(RUNTIME_DIR), "neodesk-host").unwrap();
         assert!(conf.contains("interfaces = thunderbolt0 lo"));
         assert!(conf.contains("bind interfaces only = yes"));
         assert!(conf.contains("server min protocol = SMB2"));
         assert!(conf.contains("fruit:aapl = yes"));
         assert!(conf.contains("vfs objects = catia fruit streams_xattr"));
         assert!(conf.contains("read only = no"));
-        assert!(conf.contains("valid users = randy"));
+        assert!(conf.contains("valid users = alex"));
         assert!(conf.contains("[Home]"));
         assert!(conf.contains("[Storage 4TB]"));
         assert!(conf.contains("passdb backend = tdbsam:/run/neodesk-drive-share/private/passdb.tdb"));
@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn unescapes_octal_spaces_in_mountinfo() {
-        assert_eq!(unescape_mount_path(r"/run/media/randy/Storage\0404TB"), "/run/media/randy/Storage 4TB");
+        assert_eq!(unescape_mount_path(r"/run/media/alex/Storage\0404TB"), "/run/media/alex/Storage 4TB");
     }
 
     #[test]
@@ -679,7 +679,7 @@ mod tests {
     #[test]
     fn request_status_uris_capacity_and_validation_edge_cases() {
         let req = DriveShareRequest {
-            unix_user: "randy".to_owned(),
+            unix_user: "alex".to_owned(),
             pin: "ABCD2345".to_owned(),
             interfaces: vec!["nd-cluster0".to_owned()],
             transport: ShareTransport::ThunderboltAndLan,

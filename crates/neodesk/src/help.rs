@@ -26,6 +26,7 @@ commands:
   overview        open or close Workspace Overview
   emoji           open or close Emoji & Symbol Picker
   shortcuts       open or close Keyboard Shortcuts & Help overlay (Super+H)
+  game-mode       toggle or inspect NeoDesk Game Mode (Super+G)
   colour-picker   open Screen Colour Picker (hex, rgb, hsl, history)
   clipboard       open or manage Clipboard History
   keyboard        toggle the Wayland On-Screen Keyboard
@@ -96,6 +97,9 @@ pub fn subcommand(name: &str) -> Option<&'static str> {
         "emoji" => "usage: neodesk emoji [-h]\n\nOpen or close the searchable Emoji & Symbol Picker.",
         "shortcuts" => {
             "usage: neodesk shortcuts [-h] [toggle|open|close]\n\nOpen or close the Keyboard Shortcuts & Help overlay (Super+H or Super+F1)."
+        }
+        "game-mode" => {
+            "usage: neodesk game-mode [-h] [toggle|on|off|status]\n\nToggle, enable, disable, or inspect NeoDesk Game Mode (VRR, direct scanout, low latency; Super+G)."
         }
         "colour-picker" => {
             "usage: neodesk colour-picker [-h] [hex|rgb|hsl|history]\n\nPick a pixel colour from the screen with live magnified loupe."
@@ -191,6 +195,9 @@ mod tests {
             "clipboard",
             "overview",
             "compat",
+            "game-mode",
+            "shortcuts",
+            "devices",
         ] {
             assert!(top.contains(cmd), "top-level help missing {cmd}");
             let sub = render(Some(cmd)).expect("subcommand help");

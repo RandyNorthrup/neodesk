@@ -260,7 +260,7 @@ impl ClusterSurface {
 
         let peer_row = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
         let peer_entry = gtk::Entry::builder()
-            .placeholder_text("Add chained peer IP (e.g. 10.240.x.y or 10.10.11.40)")
+            .placeholder_text("Add chained peer IP (e.g. 10.240.x.y or 192.168.1.40)")
             .hexpand(true)
             .build();
         let add_peer_btn = gtk::Button::builder().label("Add Peer").css_classes(["cl-btn"]).build();

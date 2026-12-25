@@ -509,11 +509,11 @@ mod tests {
             0
         };
         let mut env = crate::tests::test_env(dir.path(), &mut run);
-        let home = dir.path().join("home/randy");
+        let home = dir.path().join("home/alex");
         fs::create_dir_all(&home).expect("mkdir home");
         fs::write(
             &env.passwd_file,
-            format!("root:x:0:0:root:/root:/bin/bash\nrandy:x:1000:1000:Randy:{}:/bin/bash\n", home.display()),
+            format!("root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex:{}:/bin/bash\n", home.display()),
         )
         .expect("passwd");
         env.caller_uid_override = Some(1000);
@@ -535,7 +535,7 @@ mod tests {
 
         // Valid loopback start writes isolated smb.conf + state.json without leaking PIN!
         let good_req = DriveShareRequest {
-            unix_user: "randy".to_owned(),
+            unix_user: "alex".to_owned(),
             pin: "X7K9P2M4".to_owned(),
             interfaces: vec!["lo".to_owned()],
             transport: ShareTransport::LoopbackOnly,

@@ -624,8 +624,8 @@ mod tests {
         let acc = Account {
             id: "acc-1".into(),
             provider: Provider::Apple,
-            label: "randy@icloud.com".into(),
-            username: "randy@icloud.com".into(),
+            label: "alex@icloud.com".into(),
+            username: "alex@icloud.com".into(),
             endpoint: ICLOUD_CALDAV_URL.into(),
             enabled: true,
             last_sync: String::new(),

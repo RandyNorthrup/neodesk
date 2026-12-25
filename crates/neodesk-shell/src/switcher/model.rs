@@ -138,8 +138,7 @@ pub fn entry_of<S: BuildHasher>(window: &Window, apps: &HashMap<String, WindowAp
 }
 
 /// The windows the switcher shows, labelled, in the compositor's order: every window but the minimised ones, which
-/// wait in the dock (owner, 2026-11-29; choosing one opened the hidden workspace they wait on), and those kept on a
-/// special workspace, which are shown as open nowhere (the owner's Super+G overlay).
+/// wait in the dock, and those kept on a special workspace (hidden scratchpads), which are shown as open nowhere.
 #[must_use]
 pub fn entries_of<S: BuildHasher>(windows: &[Window], apps: &HashMap<String, WindowApp, S>) -> Vec<Entry> {
     windows.iter().filter(|w| !is_minimised(w) && !is_hidden_away(w)).map(|w| entry_of(w, apps)).collect()
@@ -341,11 +340,11 @@ mod tests {
         let windows = [
             window("0x1", "2"),
             window("0x2", neodesk_core::compositor::MINIMISED_WORKSPACE),
-            window("0x3", "special:gba"),
+            window("0x3", "special:scratch"),
             window("0x4", "1"),
         ];
         let shown: Vec<String> =
             entries_of(&windows, &HashMap::<String, WindowApp>::new()).into_iter().map(|e| e.window.address).collect();
-        assert_eq!(shown, ["0x1", "0x4"], "the Super+G overlay is shown as open nowhere");
+        assert_eq!(shown, ["0x1", "0x4"], "special-workspace scratchpad windows are shown as open nowhere");
     }
 }

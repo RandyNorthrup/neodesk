@@ -383,7 +383,7 @@ mod tests {
                 hint_system: false,
                 hint_ignore: false,
                 has_filesystem: true,
-                mount_points: vec!["/run/media/randy/BACKUP".to_owned()],
+                mount_points: vec!["/run/media/alex/BACKUP".to_owned()],
             },
             BlockInfo {
                 object_path: "/block/nvme0n1p2".to_owned(),
@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn nul_bytes_and_sizes_format_cleanly() {
-        assert_eq!(decode_nul_bytes(b"/run/media/randy/USB\0"), "/run/media/randy/USB");
+        assert_eq!(decode_nul_bytes(b"/run/media/alex/USB\0"), "/run/media/alex/USB");
         assert_eq!(decode_nul_bytes(b"/dev/sda1"), "/dev/sda1");
         assert_eq!(format_size(32_000_000_000), "32.0 GB");
         assert_eq!(format_size(512_000_000), "512 MB");

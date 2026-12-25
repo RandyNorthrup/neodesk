@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn workspaces_skip_special_ones_and_sort_by_number() {
-        let listed = r#"[{"id": 2, "name": "2", "monitor": "eDP-1"}, {"id": -98, "name": "special:gba", "monitor": "eDP-1"},
+        let listed = r#"[{"id": 2, "name": "2", "monitor": "eDP-1"}, {"id": -98, "name": "special:scratch", "monitor": "eDP-1"},
             {"id": 1, "name": "1", "monitor": "eDP-1"}, {"id": 3, "name": "3", "monitor": "HDMI-A-1"}]"#;
         let monitors = r#"[{"name": "eDP-1", "activeWorkspace": {"id": 2}}]"#;
         let found = parse_workspaces(listed, monitors).unwrap();

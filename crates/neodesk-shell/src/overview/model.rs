@@ -88,7 +88,7 @@ mod tests {
         let windows = vec![
             win("0x1", "Ten", "kitty", "10"),
             win("0x2", "Two", "chrome", "2"),
-            win("0x3", "Hidden", "mgba", "special:gba"),
+            win("0x3", "Hidden", "scratch", "special:scratch"),
             win("0x4", "Minimised", "chrome", "special:minimized"),
             win("0x5", "One", "subl", "1"),
             win("0x6", "Named", "kitty", "music"),

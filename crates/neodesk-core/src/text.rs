@@ -159,8 +159,8 @@ mod tests {
     #[test]
     fn preserves_model_numbers_and_brand_casings() {
         assert_eq!(
-            format_device_name("Randy's WH-1000XM5 Wireless Headphones"),
-            "Randy's WH-1000XM5 Wireless Headphones"
+            format_device_name("Alex's WH-1000XM5 Wireless Headphones"),
+            "Alex's WH-1000XM5 Wireless Headphones"
         );
         assert_eq!(format_device_name("Scarlett 2i2"), "Scarlett 2i2");
         assert_eq!(format_device_name("MX Master 3"), "MX Master 3");

@@ -120,7 +120,7 @@ mod tests {
         write("dmi/product_name", "MacBookAir8,2\n");
         assert_eq!(about::model_name(&dir.path().join("dmi")), "Apple Inc. MacBookAir8,2");
         assert_eq!(about::model_name(&dir.path().join("none")), "Unknown");
-        assert_eq!(about::static_name("  Randy's Mac Air! "), "randy-s-mac-air");
+        assert_eq!(about::static_name("  Alex's Laptop! "), "alex-s-laptop");
         assert_eq!(about::static_name("---"), "localhost");
     }
 }

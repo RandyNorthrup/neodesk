@@ -23,11 +23,12 @@
 
 ---
 
-## Stateful Slide-Out App Menu Bar Tray & 3D-Flip Shift Global Actions
+## Always-Available Slide-Out Menu Bar & Customizable Smart Widget Strip
 
-Clicking open space on the top bar or invoking `neodesk bar menubar toggle` (`Super+Alt+M` under `neodesk-comp`) smoothly slides down a bar-height (`30 px`) left-aligned frosted-glass menu bar (`File  Edit  View …`) flush beneath the top bar:
-- **Stateful across restarts & zero accidental dismissal:** Open/closed state persists cleanly in `$XDG_STATE_HOME/neodesk/menubar.state`. Clicking inside the app, clicking open space on the slide-out tray itself, picking a menu item, or pressing `Esc` never closes the tray—it stays open until you manually toggle it closed.
-- **Hover + Hold `Shift` 3D Flip Global Actions:** Hovering over the slide-out menu bar and holding **`Shift`** flips the bar with the same smooth 3D `FlipCard` animation as the On-Screen Keyboard, revealing customizable Global Quick Actions (`Window`, `Capture`, `Clipboard`, `System`, configured via `$XDG_CONFIG_HOME/neodesk/menubar-shift.toml` or `neodesk bar menubar edit-shift`).
+Clicking open space on the top bar or invoking `neodesk bar menubar toggle` (`Super+Alt+M` under `neodesk-comp`) smoothly slides down a bar-height (`30 px`) frosted-glass strip flush beneath the top bar:
+- **Always available — even with no app menu bar:** When the focused window exports a menu bar (`File  Edit  View …`), the strip displays it and flips with a smooth 3D `FlipCard` animation when hovering and holding **`Shift`**. On empty workspaces or windows with no menu bar, the slide-out defaults directly to the **Smart Widget & Quick Actions Strip**.
+- **Customizable Smart Widgets & Alignment (`⚙` Gear):** Click the right-side **Settings Gear (`⚙`)** (or run `neodesk bar menubar customize`) to toggle, reorder (`↑`/`↓`), and align (`Left` / `Center` / `Right` / `Split`) theme-matched frosted-glass widgets including **Quick Actions**, **Media Controls**, **Weather**, **System Monitor**, **Storage**, **Network Speed**, **Power & Battery**, and **System Uptime** — persisted live in `$XDG_CONFIG_HOME/neodesk/menubar-shift.toml` with `0%` CPU cost while closed.
+- **Stateful across restarts & zero accidental dismissal:** Open/closed state persists cleanly in `$XDG_STATE_HOME/neodesk/menubar.state`. Clicking inside the app, clicking open space on the slide-out strip itself, picking a menu item, or pressing `Esc` never closes the strip—it stays open until you manually toggle it closed.
 - **Universal app, Windows app & Console ROM support:** Works with XWayland/Qt/Electron apps (`com.canonical.AppMenu.Registrar`, matched reliably by Unix PID), native Wayland apps (`org.neodesk.Bar.MenuBar`, implemented in `neodesk-edit` and peers), AND every natively launched **Windows app** and **Console ROM** (`SetPidMenu` bridge in `neodesk-compat` — exposing Save/Load State, Fast Forward, Rewind, Pause, Reset, Screenshot, Video/Shader settings, and Fullscreen right inside the shared top bar tray with zero extra floating windows).
 
 ---

@@ -140,6 +140,9 @@ enum Native {
     Config(String),
     /// A request for the resident process (a key).
     Surface(Request),
+    /// `shortcuts`: open/close Keyboard Shortcuts & Help overlay.
+    /// `game-mode [toggle|on|off|status]`: toggle or inspect NeoDesk Game Mode (`Super+G`).
+    GameMode(String),
     /// A key OSD action: the host makes the change, or the Python command makes it without a host.
     Osd(String),
     /// `indexer ACTION [WORDS]`: the native file index runs it (the words after `indexer`).
@@ -243,6 +246,8 @@ fn parse(args: &[String]) -> Option<Native> {
         ["shortcuts", action @ ("toggle" | "open" | "close")] => {
             Native::Surface(Request::new("shortcuts").with("action", *action))
         }
+        ["game-mode"] => Native::GameMode("toggle".to_owned()),
+        ["game-mode", action @ ("toggle" | "on" | "off" | "status")] => Native::GameMode((*action).to_owned()),
         ["colour-picker"] => Native::Surface(Request::new("colour-picker").with("action", "toggle")),
         ["colour-picker", "history"] => Native::Surface(Request::new("colour-picker").with("action", "history")),
         ["colour-picker", fmt] if COLOUR_FORMATS.contains(fmt) => {
@@ -477,6 +482,66 @@ fn timed_out(err: &io::Error) -> bool {
 
 fn not_running(err: &io::Error) -> bool {
     matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+}
+
+/// Toggle, enable, disable, or inspect NeoDesk Game Mode (`Super+G`).
+///
+/// Routes through `neodesk-warm` so the frosted-glass Game Mode OSD pill appears alongside updating
+/// `[compositor] game_mode` and live compositor state; falls back to updating config and `neodesk-comp` directly
+/// when the resident warm host is not running.
+fn game_mode_command(dirs: &XdgDirs, action: &str) -> u8 {
+    use neodesk_core::compositor::neodesk::{NeoDeskComp, Reply as CompReply, Request as CompRequest};
+
+    let Ok(socket) = warm_socket(dirs) else { return EXIT_FAILED };
+    match ipc::call(&socket, &with_start(Request::new("game-mode").with("action", action)), ipc::DEFAULT_TIMEOUT) {
+        Ok(val) => {
+            if action == "status" {
+                say(&val.to_string());
+            }
+            return EXIT_OK;
+        }
+        Err(IpcError::Io(err)) if not_running(&err) => {}
+        Err(IpcError::Io(err)) if timed_out(&err) => {
+            complain("the warm host did not answer in time");
+            return EXIT_FAILED;
+        }
+        Err(err) => {
+            complain(&err.to_string());
+            return EXIT_FAILED;
+        }
+    }
+
+    let cfg = config::load(&dirs.config_file()).unwrap_or_default();
+    let (current, vrr_active) = NeoDeskComp::from_env()
+        .and_then(|c| c.send(&CompRequest::GameModeState).ok())
+        .and_then(|r| match r {
+            CompReply::GameModeState { enabled, vrr_active } => Some((enabled, vrr_active)),
+            _ => None,
+        })
+        .unwrap_or((cfg.compositor.game_mode, false));
+    if action == "status" {
+        say(&serde_json::json!({ "enabled": current, "vrr_active": vrr_active }).to_string());
+        return EXIT_OK;
+    }
+    let next = match action {
+        "toggle" => !current,
+        "on" => true,
+        "off" => false,
+        _ => {
+            complain(&format!("game-mode: unknown action '{action}'"));
+            return EXIT_USAGE;
+        }
+    };
+    let mut updated = cfg;
+    updated.compositor.game_mode = next;
+    if let Err(err) = config::write(&updated, &dirs.config_file()) {
+        complain(&err.to_string());
+        return EXIT_FAILED;
+    }
+    if let Some(comp) = NeoDeskComp::from_env() {
+        let _ = comp.send(&CompRequest::SetGameMode { enabled: next });
+    }
+    EXIT_OK
 }
 
 /// A key OSD action: the host makes the change and shows the card; without a host the Python command makes the
@@ -1091,6 +1156,43 @@ fn compat_headless_command(dirs: &XdgDirs, rest: &[String]) -> Option<u8> {
     }
 }
 
+fn comp_command(rest: &[String]) -> u8 {
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    if let ["float"] | ["float", _] = words.as_slice() {
+        let comp = match connect_native_compositor() {
+            Ok(comp) => comp,
+            Err(code) => return code,
+        };
+        let address = words.get(1).copied();
+        return match comp.toggle_floating(address) {
+            Ok(()) => EXIT_OK,
+            Err(err) => {
+                complain(&err.to_string());
+                EXIT_FAILED
+            }
+        };
+    }
+    if matches!(words.as_slice(), ["reload-config" | "reload-shortcuts"]) {
+        let comp = match connect_native_compositor() {
+            Ok(comp) => comp,
+            Err(code) => return code,
+        };
+        let res = if words[0] == "reload-shortcuts" {
+            comp.send(&neodesk_core::compositor::neodesk::Request::ReloadShortcuts).map(|_| ())
+        } else {
+            comp.reload_config()
+        };
+        return match res {
+            Ok(()) => EXIT_OK,
+            Err(err) => {
+                complain(&err.to_string());
+                EXIT_FAILED
+            }
+        };
+    }
+    beside(COMP, rest)
+}
+
 fn run(args: &[String]) -> u8 {
     let Some(native) = parse(args) else { return hand_over(args) };
     match &native {
@@ -1120,24 +1222,7 @@ fn run(args: &[String]) -> u8 {
         Native::Play(files) => return beside(PLAYER, &resolve_drive_args(files)),
         Native::Edit(files) => return beside(EDIT, &resolve_drive_args(files)),
         Native::Terminal(rest) => return beside(TERMINAL, rest),
-        Native::Comp(rest) => {
-            let words: Vec<&str> = rest.iter().map(String::as_str).collect();
-            if let ["float"] | ["float", _] = words.as_slice() {
-                let comp = match connect_native_compositor() {
-                    Ok(comp) => comp,
-                    Err(code) => return code,
-                };
-                let address = words.get(1).copied();
-                return match comp.toggle_floating(address) {
-                    Ok(()) => EXIT_OK,
-                    Err(err) => {
-                        complain(&err.to_string());
-                        EXIT_FAILED
-                    }
-                };
-            }
-            return beside(COMP, rest);
-        }
+        Native::Comp(rest) => return comp_command(rest),
         Native::Compat(rest) => {
             // Fast-path headless compat queries in-process (zero GTK 4 dynamic linker overhead: ~8 ms vs 64 ms).
             if let Ok(dirs) = paths::resolve()
@@ -1186,6 +1271,7 @@ fn run(args: &[String]) -> u8 {
         Native::Theme(action, name) => theme_command(&dirs, &action, name.as_deref()),
         Native::Migrate { mode, rollback } => migrate_command(&dirs, mode, rollback),
         Native::Surface(request) => surface(&dirs, request),
+        Native::GameMode(action) => game_mode_command(&dirs, &action),
         Native::Osd(action) => osd(&dirs, &action),
     }
 }
@@ -1598,6 +1684,16 @@ mod tests {
             parse(&words("switcher --view=gallery")),
             Some(Native::Surface(Request::new("switcher").with("view", "gallery")))
         );
+    }
+
+    #[test]
+    fn game_mode_subcommands_are_parsed_natively() {
+        assert_eq!(parse(&words("game-mode")), Some(Native::GameMode("toggle".to_owned())));
+        for action in ["toggle", "on", "off", "status"] {
+            assert_eq!(parse(&words(&format!("game-mode {action}"))), Some(Native::GameMode(action.to_owned())));
+        }
+        assert_eq!(parse(&words("game-mode bogus")), None);
+        assert_eq!(parse(&words("game-mode --help")), Some(Native::Help(Some("game-mode".to_owned()))));
     }
 
     #[test]

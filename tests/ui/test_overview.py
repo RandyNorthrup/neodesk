@@ -33,7 +33,7 @@ MONITOR = {
 WINDOWS = [
     ("0x10", "", "kitty", "kitty", "Build terminal", "1"),
     ("0x20", "", "google-chrome", "google-chrome", "NeoDesk Docs", "2"),
-    ("0x30", "", "io.mgba.mGBA", "io.mgba.mGBA", "Hidden overlay", "special:gba"),
+    ("0x30", "", "org.neodesk.Scratch", "org.neodesk.Scratch", "Hidden overlay", "special:scratch"),
 ]
 
 

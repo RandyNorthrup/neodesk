@@ -30,7 +30,7 @@ WINDOWS = [  # (address, stable id, class, initial class, title, workspace), mos
     ("0x30", "", "NotesApp", "NotesApp", "draft.txt", "4"),  # no id: it keeps its icon
     ("0x40", "id-other", "unknown-tool", "unknown-tool", "Tool", "3"),
     ("0x50", "id-hidden", "test-browser", "test-browser", "Hidden page", "special:minimized"),  # waits in the dock
-    ("0x60", "id-gba", "io.mgba.mGBA", "io.mgba.mGBA", "Secret game", "special:gba"),  # the owner's Super+G overlay
+    ("0x60", "id-scratch", "org.neodesk.Scratch", "org.neodesk.Scratch", "Hidden scratchpad", "special:scratch"),
 ]
 CARDS = ["Test Browser, Example page", "Calculator, Calculator", "Notes, draft.txt", "unknown-tool, Tool"]
 MONITOR = {

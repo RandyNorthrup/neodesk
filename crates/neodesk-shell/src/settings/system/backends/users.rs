@@ -17,7 +17,7 @@ const NOBODY_UID: u32 = 65534;
 /// A local human user account on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalUser {
-    /// UNIX login name (`"randy"`).
+    /// UNIX login name (`"alex"`).
     pub username: String,
     /// GECOS display name (falls back to `username`).
     pub display_name: String,
@@ -144,17 +144,17 @@ mod tests {
         let passwd = "\
 root:x:0:0:root:/root:/bin/bash
 daemon:x:2:2::/:/usr/bin/nologin
-randy:x:1000:1000:Randy Northrup,,,:/home/randy:/bin/bash
+alex:x:1000:1000:Alex Rivera,,,:/home/alex:/bin/bash
 guest:x:1001:1001::/home/guest:/bin/bash
 svc:x:1002:1002:Service:/var/empty:/usr/bin/nologin
 nobody:x:65534:65534:Nobody:/:/usr/bin/nologin
 ";
-        let groups = "wheel:x:998:randy\nusers:x:984:randy,guest\n";
+        let groups = "wheel:x:998:alex\nusers:x:984:alex,guest\n";
         let admins = parse_admin_users(groups);
         let users = parse_passwd_users(passwd, &admins);
         assert_eq!(users.len(), 2);
-        assert_eq!(users[0].username, "randy");
-        assert_eq!(users[0].display_name, "Randy Northrup");
+        assert_eq!(users[0].username, "alex");
+        assert_eq!(users[0].display_name, "Alex Rivera");
         assert!(users[0].is_admin);
         assert_eq!(users[1].username, "guest");
         assert_eq!(users[1].display_name, "guest");

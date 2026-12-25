@@ -385,8 +385,8 @@ mod tests {
             .upsert_account(&Account {
                 id: "apple-1".into(),
                 provider: Provider::Apple,
-                label: "Randy iCloud".into(),
-                username: "randy@icloud.com".into(),
+                label: "Alex iCloud".into(),
+                username: "alex@icloud.com".into(),
                 endpoint: format!("http://{addr}/cal"),
                 enabled: true,
                 last_sync: String::new(),
@@ -394,7 +394,7 @@ mod tests {
             })
             .unwrap();
         let keyring = MemKeyring(std::cell::RefCell::new(std::collections::HashMap::new()));
-        keyring.store("apple-1", Provider::Apple, "Randy iCloud", "abcd-efgh-ijkl-mnop").unwrap();
+        keyring.store("apple-1", Provider::Apple, "Alex iCloud", "abcd-efgh-ijkl-mnop").unwrap();
 
         let outcomes = sync_all(&mut store, &keyring);
         server.join().unwrap();

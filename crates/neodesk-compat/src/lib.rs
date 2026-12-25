@@ -2983,7 +2983,7 @@ WINE REGISTRY Version 2
         let td = tempfile::tempdir().expect("tempdir");
         let pfx = td.path().join("adobe");
         let fonts = pfx.join("pfx/drive_c/windows/Fonts");
-        let cache = pfx.join("pfx/drive_c/users/randy/AppData/Local/Temp/Adobe/After Effects/27.0/Typesupport");
+        let cache = pfx.join("pfx/drive_c/users/alex/AppData/Local/Temp/Adobe/After Effects/27.0/Typesupport");
         fs::create_dir_all(&fonts).expect("fonts");
         fs::create_dir_all(&cache).expect("cache");
         let genuine_arial = vec![b'A'; 275_572];

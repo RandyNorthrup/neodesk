@@ -257,10 +257,10 @@ system default destination: Brother_HL
         assert!(!list[1].enabled);
         assert_eq!(list[1].status, "Paused");
 
-        let jobs = parse_jobs("Brother_HL-42 randy 2048 Thu 04 Dec 2026 09:05:00 AM\n");
+        let jobs = parse_jobs("Brother_HL-42 alex 2048 Thu 04 Dec 2026 09:05:00 AM\n");
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].id, "Brother_HL-42");
-        assert_eq!(jobs[0].owner, "randy");
+        assert_eq!(jobs[0].owner, "alex");
     }
 
     #[test]

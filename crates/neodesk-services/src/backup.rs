@@ -455,11 +455,11 @@ mod tests {
     fn parses_writable_external_mountinfo_destinations() {
         let sample = "\
 29 1 259:2 / / rw,relatime - ext4 /dev/nvme0n1p2 rw
-88 29 8:1 / /run/media/randy/BackupUSB rw,nosuid,nodev - ext4 /dev/sdb1 rw
-89 29 8:2 / /run/media/randy/ReadOnlyISO ro,nosuid,nodev - iso9660 /dev/sdc1 ro
+88 29 8:1 / /run/media/alex/BackupUSB rw,nosuid,nodev - ext4 /dev/sdb1 rw
+89 29 8:2 / /run/media/alex/ReadOnlyISO ro,nosuid,nodev - iso9660 /dev/sdc1 ro
 90 29 0:55 / /mnt/NAS\\040Backup rw,relatime - cifs //nas/backup rw
 ";
         let found = parse_backup_destinations(sample, None);
-        assert_eq!(found, vec![PathBuf::from("/run/media/randy/BackupUSB"), PathBuf::from("/mnt/NAS Backup")]);
+        assert_eq!(found, vec![PathBuf::from("/run/media/alex/BackupUSB"), PathBuf::from("/mnt/NAS Backup")]);
     }
 }

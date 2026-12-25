@@ -315,7 +315,7 @@ pub struct MappedNetworkDrive {
     pub host: String,
     /// SMB share name.
     pub share: String,
-    /// Friendly display label shown in File Explorer (`shared on MINI-DT`).
+    /// Friendly display label shown in File Explorer (`shared on FILESERVER`).
     pub label: String,
     /// Optional non-secret username (associated password is stored in `libsecret`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -447,7 +447,7 @@ pub fn normalize_smb_uri(host: &str, share: &str) -> String {
     format!("smb://{host_clean}/{esc_share}")
 }
 
-/// Parse a user-entered SMB target (`\\MINI-DT\shared`, `//10.10.11.127/shared`, `smb://host/share`, `\\MINI-DT`)
+/// Parse a user-entered SMB target (`\\FILESERVER\shared`, `//192.168.1.50/shared`, `smb://host/share`, `\\FILESERVER`)
 /// into `(host, optional_share)`.
 #[must_use]
 pub fn parse_smb_target(raw: &str) -> Option<(String, Option<String>)> {
@@ -777,14 +777,17 @@ mod tests {
 
     #[test]
     fn parses_normalizes_and_persists_mapped_network_drives() {
-        assert_eq!(parse_smb_target(r"\\MINI-DT\shared"), Some(("MINI-DT".to_owned(), Some("shared".to_owned()))));
         assert_eq!(
-            parse_smb_target("smb://randy@10.10.11.127/my%20share/"),
-            Some(("10.10.11.127".to_owned(), Some("my share".to_owned())))
+            parse_smb_target(r"\\FILESERVER\shared"),
+            Some(("FILESERVER".to_owned(), Some("shared".to_owned())))
         );
-        assert_eq!(parse_smb_target(r"\\MINI-DT"), Some(("MINI-DT".to_owned(), None)));
-        assert!(smb_uris_match("smb://MINI-DT/shared/", "smb://user@mini-dt/SHARED"));
-        assert!(!smb_uris_match("smb://MINI-DT/shared", "smb://MINI-DT/other"));
+        assert_eq!(
+            parse_smb_target("smb://alex@192.168.1.50/my%20share/"),
+            Some(("192.168.1.50".to_owned(), Some("my share".to_owned())))
+        );
+        assert_eq!(parse_smb_target(r"\\FILESERVER"), Some(("FILESERVER".to_owned(), None)));
+        assert!(smb_uris_match("smb://FILESERVER/shared/", "smb://user@fileserver/SHARED"));
+        assert!(!smb_uris_match("smb://FILESERVER/shared", "smb://FILESERVER/other"));
 
         let mut used = BTreeSet::from(['C', 'Z']);
         assert_eq!(next_network_drive_letter(&used), Some('Y'));
@@ -795,11 +798,11 @@ mod tests {
         let path = tmp.path().join("network-drives.toml");
         let entry = MappedNetworkDrive {
             letter: 'z',
-            uri: normalize_smb_uri("10.10.11.127", "shared"),
-            host: "10.10.11.127".to_owned(),
+            uri: normalize_smb_uri("192.168.1.50", "shared"),
+            host: "192.168.1.50".to_owned(),
             share: "shared".to_owned(),
-            label: "shared on MINI-DT".to_owned(),
-            username: Some("randy".to_owned()),
+            label: "shared on FILESERVER".to_owned(),
+            username: Some("alex".to_owned()),
             domain: Some("WORKGROUP".to_owned()),
             auto_mount: true,
         };
@@ -807,8 +810,8 @@ mod tests {
         let loaded = load_network_drives_from(&path);
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].letter, 'Z');
-        assert_eq!(loaded[0].uri, "smb://10.10.11.127/shared");
-        assert_eq!(loaded[0].username.as_deref(), Some("randy"));
+        assert_eq!(loaded[0].uri, "smb://192.168.1.50/shared");
+        assert_eq!(loaded[0].username.as_deref(), Some("alex"));
         assert!(loaded[0].auto_mount);
     }
 

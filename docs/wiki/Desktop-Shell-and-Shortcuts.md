@@ -70,11 +70,12 @@ Press `Super+Space` (`neodesk launcher`) to launch apps, jump to open windows, s
 | `Super + Tab` | `neodesk overview` | Toggle Workspace Overview |
 | `F3` (`XF86LaunchA`) | `neodesk switcher` | Toggle Window Switcher |
 | `Super + C` | `neodesk-comp` close | Close focused window cleanly (repeating within 6 s safely escalates hung single-window apps to `SIGTERM` / `SIGKILL`) |
+| `Super + G` | `neodesk game-mode toggle` | Toggle NeoDesk Game Mode (VRR, direct scanout, low latency, OLED empty-screen blackout + OSD) |
 | `Super + E` | `neodesk explorer` | Open File Explorer |
-| `Super + Z` | `neodesk snap` | Open Window Snap Zones |
+| `Super + Alt + S` | `neodesk snap toggle` | Open Window Snap Zones (`1–8` to snap focused window) |
 | `Super + 1–9` | `neodesk-comp` workspace | Swap workspace with another monitor or park current workspace in background |
 | `Super + Shift + 1–9` | `neodesk-comp` move | Move focused window to workspace `1–9` |
-| `Super + Alt + M` | `neodesk bar menubar toggle` | Toggle Top Bar Slide-Out App / Game / ROM Menu Bar Tray |
+| `Super + Alt + M` / Click Open Top Bar | `neodesk bar menubar toggle` | Toggle Top Bar Slide-Out Menu Bar & Smart Widget Strip (hold `Shift` on app menu bar to flip; click right-side `⚙` gear to customize widgets & Left/Center/Right alignment) |
 | `Super + .` | `neodesk emoji` | Open Emoji & Symbol Picker |
 | `Super + V` / `Super + Shift + V` | `neodesk clipboard` | Open Clipboard History |
 | `Super + Ctrl + V` | `neodesk clipboard type` | Type current clipboard directly into the focused window |

@@ -510,6 +510,13 @@ const QUICK_ACTIONS: &[QuickAction] = &[
         ],
     },
     QuickAction {
+        id: "game-mode",
+        title: "Toggle Game Mode",
+        detail: "Enable or disable VRR, direct scanout, and low-latency gaming mode (Super+G)",
+        icon: "input-gaming-symbolic",
+        keywords: &["game mode", "gaming", "vrr", "direct scanout", "fps", "low latency", "super+g"],
+    },
+    QuickAction {
         id: "settings",
         title: "NeoDesk Settings",
         detail: "Configure appearance, displays, network, sound, power and accessibility",

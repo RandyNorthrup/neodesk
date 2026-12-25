@@ -17,6 +17,8 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk switcher --print` | List open windows as text |
 | `neodesk overview` | Open or close Workspace Overview |
 | `neodesk snap [toggle\|open\|close\|left\|right\|top-left\|top-right\|bottom-left\|bottom-right\|center\|maximize]` | Open visual Snap Zones or immediately snap the focused window |
+| `neodesk shortcuts [toggle\|open\|close]` | Open or close the live searchable Keyboard Shortcuts & Help overlay (`Super+H` / `Super+F1`) |
+| `neodesk game-mode [toggle\|on\|off\|status]` | Toggle, enable, disable, or inspect NeoDesk Game Mode with frosted-glass OSD feedback (`Super+G`) |
 | `neodesk power-menu` | Open or close the Power Menu (Lock, Sleep, Restart, Shut down, Log out) |
 
 ---
@@ -65,8 +67,8 @@ Every command below is implemented by the native `/usr/bin/neodesk` binary (`neo
 | `neodesk-installer [--demo]` | Launch the centered Sand frosted-glass NeoDesk OS bare-metal installer |
 | `neodesk drive-share [toggle\|open\|close\|stop\|status]` | Open Thunderbolt / USB-C Target Drive Share mode to expose selected drives R/W strictly while enabled (Windows, macOS, iOS, iPadOS, Linux) |
 | `neodesk cluster [toggle\|open\|close\|status\|probe\|worker\|encode\|llm\|offload]` | Open or manage the Thunderbolt Daisy-Chain Supercomputer Cluster (pool multi-device CPU, RAM & GPU for local LLMs, distributed `ffmpeg` encoding, and Moonlight GPU offload) |
-| `neodesk comp [float [ADDR] \| --auto \| --headless \| --nested \| --greeter \| --quiet]` | Run NeoDesk's standalone pure-Rust Wayland compositor (`neodesk-comp`) or toggle floating mode on a window |
-| `neodesk bar [menubar {toggle\|show\|hide\|state\|shift-on\|shift-off\|shift-state\|edit-shift}]` | Run the native Top Bar or control/customize the stateful 3D-flip Slide-Out App / Global Quick Actions Menu Bar Tray |
+| `neodesk comp [float [ADDR] \| reload-config \| reload-shortcuts \| --auto \| --headless \| --nested \| --greeter \| --quiet]` | Run NeoDesk's standalone pure-Rust Wayland compositor (`neodesk-comp`), toggle floating, or live-reload config & shortcuts |
+| `neodesk bar [menubar {toggle\|show\|hide\|state\|shift-on\|shift-off\|shift-state\|customize\|edit-shift}]` | Run the native Top Bar or control/customize the stateful 3D-flip Slide-Out Menu Bar & Smart Widget Strip |
 | `scripts/dev-live-reload.sh [all\|shell\|bar\|compat\|explorer\|setup\|assets\|comp-preview]` | Live hot-swap updated NeoDesk binaries, ROM/MIME icons, wallpapers, and compositor config/shortcuts with zero logout |
 
 ---

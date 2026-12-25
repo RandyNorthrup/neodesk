@@ -202,6 +202,14 @@ pub fn bluetooth_card(name: &str, connected: bool, battery: Option<i64>, is_audi
     card("bluetooth", icon, &title, value, &detail, clamped.map(fraction), !connected)
 }
 
+/// Game Mode toggled on / off card (`Super+G` / `neodesk game-mode`).
+#[must_use]
+pub fn game_mode_card(enabled: bool) -> Card {
+    let value = if enabled { "On" } else { "Off" };
+    let detail = if enabled { "VRR · Direct Scanout · Low Latency" } else { "Desktop effects restored" };
+    card("game-mode", "input-gaming-symbolic", "Game Mode", value, detail, None, !enabled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +256,17 @@ mod tests {
         assert_eq!(bt_off.detail, "");
         assert_eq!(bt_off.fraction, None);
         assert!(bt_off.dimmed);
+
+        let gm_on = game_mode_card(true);
+        assert_eq!(gm_on.kind, "game-mode");
+        assert_eq!(gm_on.icon, "input-gaming-symbolic");
+        assert_eq!(gm_on.title, "Game Mode");
+        assert_eq!(gm_on.value, "On");
+        assert!(gm_on.detail.contains("VRR"));
+        assert!(!gm_on.dimmed);
+
+        let gm_off = game_mode_card(false);
+        assert_eq!(gm_off.value, "Off");
+        assert!(gm_off.dimmed);
     }
 }

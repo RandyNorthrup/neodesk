@@ -175,7 +175,7 @@ mod tests {
     fn recovery_document_writes_with_0600_and_contains_move_disclaimer() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let key = RecoveryKey::from_bytes([0xAB; 32]);
-        let doc = render_recovery_key_document(&key, "randy", "Samsung 990 PRO 2 TB");
+        let doc = render_recovery_key_document(&key, "alex", "Samsung 990 PRO 2 TB");
         assert!(doc.contains("OFF this computer"));
         assert!(doc.contains("delete this file from your Desktop"));
         assert!(doc.contains(key.as_str()));

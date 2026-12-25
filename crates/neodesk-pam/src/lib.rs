@@ -451,7 +451,7 @@ mod tests {
         let with_nul = format!("{sample}\0{sample}");
         assert!(authenticate("login", "", &sample).is_err());
         assert!(authenticate("login", &with_nul, &sample).is_err());
-        assert!(authenticate("login", "randy", &with_nul).is_err());
+        assert!(authenticate("login", "alex", &with_nul).is_err());
     }
 
     #[test]

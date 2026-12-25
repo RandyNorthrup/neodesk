@@ -5,6 +5,20 @@ All notable changes to NeoDesk are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-24
+
+### Added
+- **Global `Super + G` Game Mode Hotkey, CLI & Frosted-Glass OSD (`H241`, `crates/neodesk-core/src/shortcuts.rs`, `crates/neodesk-shell/src/{shell.rs,osd/{card,cards}.rs,launcher/ranking.rs}`, `crates/neodesk/src/{main,help}.rs`):**
+  - Added `neodesk game-mode [toggle|on|off|status]` CLI subcommand, resident `neodesk-warm` IPC handler, Launcher Quick Action (`Toggle Game Mode`), and theme-adaptive frosted-glass **Game Mode On / Off** OSD feedback pill (`input-gaming-symbolic`) persisting `[compositor] game_mode`, pushing live `SetGameMode` to `neodesk-comp` (enabling VRR, direct scanout, low-latency tearing, pausing animations & live wallpapers, and switching empty idle monitors to OLED blackout).
+  - Bound `Super + G` by default to `neodesk game-mode toggle` in `ShortcutSet::defaults()`, completely removed all legacy personal Game Boy overlay (`gba-overlay` / `special:gba`) references from the shell and shortcuts, and added automatic migration so existing `shortcuts.toml` files upgrade seamlessly to `Super + G` = Game Mode (while keeping native Console ROM playback in NeoDesk Games intact).
+  - Added `neodesk comp reload-config` and `neodesk comp reload-shortcuts` live IPC commands for zero-restart compositor config/shortcut reloads.
+- **Updated Interactive Keyboard Shortcuts & Help Overlay (`H240`, `crates/neodesk-shell/src/help_overlay/mod.rs`):**
+  - Enriched `Super + H` / `Super + F1` (`neodesk shortcuts`) with `Super + G` (**Toggle Game Mode**), Top Bar Slide-Out Smart Widget Strip controls (**Click Open Top Bar**, **Hold Shift** to flip App Menu Bar ↔ Smart Widgets, **⚙ Gear** right-side widget & alignment customizer), **Snap Window to Zone 1–8** (`Super + Alt + S` → `1–8`), **Open Device Manager**, **File Explorer Quick Look** (`Space`), and multi-monitor `Super + 1–9` workspace swap documentation.
+
+### Fixed
+- **Privacy & Neutral UI Placeholders Across Installer, File Explorer & Cluster (`H242`, `crates/neodesk-installer/src/window.rs`, `crates/neodesk-explorer/src/network.rs`, `crates/neodesk-shell/src/cluster.rs`, workspace tests):**
+  - Replaced personal name and personal hostname placeholders (`Full Name (e.g. Alex Rivera)`, `Username (lowercase, e.g. alex)`, `\\server\shared`, `192.168.1.40`) across the OS installer, File Explorer network dialogs, Cluster peer entry, and internal test fixtures.
+
 ## [0.2.5] - 2026-12-24
 
 ### Added

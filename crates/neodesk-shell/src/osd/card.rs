@@ -306,6 +306,11 @@ impl Osd {
         }
     }
 
+    /// Show the frosted-glass Game Mode On/Off feedback card (`Super+G` / `neodesk game-mode`).
+    pub fn show_game_mode(&self, enabled: bool) {
+        self.show(&cards::game_mode_card(enabled));
+    }
+
     /// Put `card` on screen and keep it there for [`VISIBLE`] from now.
     fn show(&self, card: &Card) {
         let was_visible = self.inner.window.is_visible();
@@ -473,6 +478,8 @@ fn looks() -> Vec<Card> {
     }
     all.push(cards::no_output_card());
     all.push(cards::media_card(None, None));
+    all.push(cards::game_mode_card(true));
+    all.push(cards::game_mode_card(false));
     for status in [neodesk_services::players::PLAYING, "Paused", neodesk_services::players::STOPPED, ""] {
         for (title, artist, player) in [("Title", "Artist", "Player"), ("", "", "Player"), ("Title", "", "")] {
             let state = MediaState {

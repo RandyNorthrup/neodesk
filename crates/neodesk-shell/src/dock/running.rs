@@ -211,9 +211,12 @@ mod tests {
 
     #[test]
     fn a_window_kept_on_a_special_workspace_is_shown_nowhere() {
-        // owner, 2026-11-29: the Super+G overlay "should not show as open anywhere"
-        let windows =
-            [window("0x1", "gba", "special:gba"), window("0x2", "a", "1"), window("0x3", "pinned", "special:x")];
+        // Hidden scratchpad workspaces are shown as open nowhere.
+        let windows = [
+            window("0x1", "scratch", "special:scratch"),
+            window("0x2", "a", "1"),
+            window("0x3", "pinned", "special:x"),
+        ];
         let arranged = arrange(&pins(&["pinned"]), &windows, &mut Vec::new(), by_class);
         assert_eq!(ids(&arranged), ["pinned", "a"], "no tile for the overlay");
         assert!(arranged[0].windows.is_empty(), "nor a running badge on a pin whose only window is hidden away");

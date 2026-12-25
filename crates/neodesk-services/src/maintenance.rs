@@ -131,7 +131,7 @@ pub struct StorageVolume {
     pub device: PathBuf,
     /// Whole underlying physical disk (`/dev/nvme0n1`, `/dev/sda`).
     pub whole_disk: PathBuf,
-    /// Mounted folder (`/`, `/run/media/randy/WINSETUP`).
+    /// Mounted folder (`/`, `/run/media/alex/WINSETUP`).
     pub mount_point: PathBuf,
     /// Drive letter if assigned (`C`, `L`, ...).
     pub letter: Option<char>,

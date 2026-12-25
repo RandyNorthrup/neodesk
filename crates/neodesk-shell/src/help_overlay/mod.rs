@@ -243,7 +243,7 @@ pub fn categorize_shortcut(shortcut: &Shortcut) -> Category {
                 Category::CaptureAndInput
             } else if lower.contains("osd ") {
                 Category::MediaAndHardware
-            } else if lower.contains("power-menu") {
+            } else if lower.contains("power-menu") || lower.contains("game-mode") {
                 Category::SystemAndGestures
             } else {
                 Category::Apps
@@ -271,7 +271,7 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
                 collapsed_ws_switch = true;
                 entries.push(HelpEntry {
                     category: Category::Workspaces,
-                    label: "Switch to Workspace 1–9".to_owned(),
+                    label: "Switch to Workspace 1–9 (Swap on Multi-Monitor)".to_owned(),
                     keycaps: vec!["Super".to_owned(), "1–9".to_owned()],
                 });
             }
@@ -303,12 +303,18 @@ pub fn build_entries(set: &ShortcutSet) -> Vec<HelpEntry> {
         entries.push(HelpEntry { category: categorize_shortcut(s), label: s.label.clone(), keycaps });
     }
 
-    // Core built-in compositor interactions & gestures always available in NeoDesk OS.
+    // Core built-in compositor interactions, top-bar smart strip controls, and gestures.
     let builtins: &[(Category, &str, &[&str])] = &[
         (Category::Windows, "Move, Smart-Snap, or Drag-Swap Window", &["Super", "Left-Drag"]),
         (Category::Windows, "Resize Window Split", &["Super", "Right-Drag"]),
+        (Category::Windows, "Snap Window to Zone 1–8", &["Super", "Alt", "S", "1–8"]),
         (Category::Windows, "Swap Active Window in Switcher", &["Alt", "Tab", "Shift+Enter"]),
         (Category::Workspaces, "Switch Workspace (Touchpad / Touch)", &["3-Finger Swipe"]),
+        (Category::Apps, "Open Slide-Out Smart Widget Strip", &["Click Open Top Bar"]),
+        (Category::Apps, "Flip App Menu Bar ↔ Smart Widgets", &["Hold Shift", "Slide-Out Strip"]),
+        (Category::Apps, "Customize Slide-Out Widgets & Alignment", &["⚙ Gear", "Right of Strip"]),
+        (Category::Apps, "Open Device Manager", &["Launcher", "Device Manager"]),
+        (Category::Apps, "File Explorer Quick Look Preview", &["Space"]),
         (Category::SystemAndGestures, "Switch Virtual Terminal", &["Ctrl", "Alt", "F1–F12"]),
         (Category::SystemAndGestures, "Close Active Overlay or Dialog", &["Esc"]),
     ];
@@ -614,6 +620,17 @@ mod tests {
         assert_eq!(ws_switch_count, 1, "workspaces 1..=9 collapse into one clean summary row");
         assert!(entries.iter().any(|e| e.keycaps == vec!["Super", "H"]));
         assert!(entries.iter().any(|e| e.keycaps == vec!["Super", "F1"]));
+        assert!(entries.iter().any(|e| e.category == Category::SystemAndGestures
+            && e.label.contains("Game Mode")
+            && e.keycaps == vec!["Super", "G"]));
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.label.contains("Flip App Menu Bar") && e.keycaps.contains(&"Hold Shift".to_owned()))
+        );
+        assert!(entries.iter().any(|e| e.label.contains("Customize Slide-Out Widgets")));
+        assert!(entries.iter().any(|e| e.label.contains("Device Manager")));
+        assert!(entries.iter().any(|e| e.label.contains("Quick Look")));
     }
 
     #[test]
@@ -625,6 +642,8 @@ mod tests {
 
         let key_hits = filter_entries(&entries, "F1");
         assert!(key_hits.iter().any(|e| e.label.contains("Keyboard Shortcuts")));
+        assert!(filter_entries(&entries, "shift").iter().any(|e| e.label.contains("Smart Widgets")));
+        assert!(filter_entries(&entries, "game mode").iter().any(|e| e.keycaps == vec!["Super", "G"]));
         assert_eq!(filter_entries(&entries, "zzz_no_such_shortcut").len(), 0);
     }
 }

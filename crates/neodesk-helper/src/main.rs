@@ -1812,7 +1812,7 @@ mod tests {
 
         let mut run = |_argv: &[&str]| 0;
         let mut env = test_env(dir.path(), &mut run);
-        fs::write(&env.passwd_file, "root:x:0:0:root:/root:/bin/bash\nrandy:x:1000:1000:Randy:/home/randy:/bin/bash\n")
+        fs::write(&env.passwd_file, "root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex:/home/alex:/bin/bash\n")
             .expect("passwd");
         env.mock_verify_password = Some("CorrectHorse!".to_owned());
 
@@ -1826,7 +1826,7 @@ mod tests {
         env.caller_uid_override = Some(1000);
         env.pin_stdin = Some("1234".to_owned());
         assert_eq!(run_with(&words(&["keyring-seal"]), &mut env), EXIT_REFUSED);
-        assert!(!env.keyring_seal_dir.join("randy.cred").exists());
+        assert!(!env.keyring_seal_dir.join("alex.cred").exists());
 
         // Unlock with no sealed credential yet is a clean non-fatal no-op.
         assert_eq!(run_with(&words(&["keyring-unlock"]), &mut env), EXIT_OK);
@@ -1858,9 +1858,9 @@ mod tests {
 
         env.pin_stdin = Some("CorrectHorse!\n".to_owned());
         assert_eq!(run_with(&words(&["keyring-seal"]), &mut env), EXIT_OK);
-        assert!(env.keyring_seal_dir.join("randy.cred").is_file());
+        assert!(env.keyring_seal_dir.join("alex.cred").is_file());
 
-        // Subsequent Touch ID / PIN unlock unseals randy.cred and unlocks the control socket.
+        // Subsequent Touch ID / PIN unlock unseals alex.cred and unlocks the control socket.
         assert_eq!(run_with(&words(&["keyring-unlock"]), &mut env), EXIT_OK);
         let received = server.join().expect("server");
         assert_eq!(received, vec!["CorrectHorse!".to_owned(), "CorrectHorse!".to_owned()]);

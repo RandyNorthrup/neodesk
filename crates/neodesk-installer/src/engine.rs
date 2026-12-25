@@ -425,11 +425,11 @@ mod tests {
 
     #[test]
     fn username_validator_enforces_posix_rules_and_blocks_reserved_names() {
-        assert!(valid_username("randy"));
+        assert!(valid_username("alex"));
         assert!(valid_username("alex_99"));
         assert!(!valid_username(""));
         assert!(!valid_username("root"));
-        assert!(!valid_username("Randy"));
+        assert!(!valid_username("Alex"));
         assert!(!valid_username("bad user"));
         assert!(!valid_username("1numeric"));
     }
@@ -450,13 +450,13 @@ mod tests {
         );
         tx.send(WorkerCommand::SetBundle { id: "gaming".to_owned(), selected: true }).expect("bundle");
         tx.send(WorkerCommand::CommitAccount {
-            full_name: "Randy Northrup".to_owned(),
-            username: "randy".to_owned(),
+            full_name: "Alex Rivera".to_owned(),
+            username: "alex".to_owned(),
             password: "test-password".to_owned(),
             extra_users: vec![ExtraUser {
-                username: "alex".to_owned(),
-                full_name: "Alex".to_owned(),
-                password: "alex-password".to_owned(),
+                username: "sam".to_owned(),
+                full_name: "Sam".to_owned(),
+                password: "sam-password".to_owned(),
                 is_admin: false,
             }],
             enable_guest: true,
@@ -488,15 +488,15 @@ mod tests {
             password: "secret".to_owned(),
             is_admin: false,
         };
-        assert!(validate_account_plan("randy", "pass", std::slice::from_ref(&valid_extra), true).is_ok());
+        assert!(validate_account_plan("alex", "pass", std::slice::from_ref(&valid_extra), true).is_ok());
 
         let dup = ExtraUser {
-            username: "randy".to_owned(),
+            username: "alex".to_owned(),
             full_name: "Dup".to_owned(),
             password: "secret".to_owned(),
             is_admin: false,
         };
-        assert!(validate_account_plan("randy", "pass", &[dup], false).is_err());
+        assert!(validate_account_plan("alex", "pass", &[dup], false).is_err());
 
         let guest_clash = ExtraUser {
             username: "guest".to_owned(),
@@ -504,7 +504,7 @@ mod tests {
             password: "secret".to_owned(),
             is_admin: false,
         };
-        assert!(validate_account_plan("randy", "pass", std::slice::from_ref(&guest_clash), true).is_err());
-        assert!(validate_account_plan("randy", "pass", &[guest_clash], false).is_ok());
+        assert!(validate_account_plan("alex", "pass", std::slice::from_ref(&guest_clash), true).is_err());
+        assert!(validate_account_plan("alex", "pass", &[guest_clash], false).is_ok());
     }
 }

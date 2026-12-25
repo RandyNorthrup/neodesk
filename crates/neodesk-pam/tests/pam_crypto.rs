@@ -106,7 +106,7 @@ fn auto_submit_only_fires_on_fixed_digit_pin_in_pin_mode() {
 fn round_trip_verification_lockout_and_path_traversal_rejection() {
     assert!(!is_valid_username("../root"));
     assert!(!is_valid_username("Alice"));
-    assert!(is_valid_username("randy"));
+    assert!(is_valid_username("alex"));
     assert!(is_valid_username("dev_user-1"));
 
     let valid_pin = random_digits(4);
@@ -114,33 +114,33 @@ fn round_trip_verification_lockout_and_path_traversal_rejection() {
 
     let dir = tempfile::tempdir().unwrap();
     let rec = create_record(PinKind::Pin4, &valid_pin, 1000).unwrap();
-    let rec_path = record_path(dir.path(), "randy").unwrap();
-    let m_path = meta_path(dir.path(), "randy").unwrap();
+    let rec_path = record_path(dir.path(), "alex").unwrap();
+    let m_path = meta_path(dir.path(), "alex").unwrap();
     fs::write(&rec_path, render_record(&rec)).unwrap();
     fs::write(&m_path, render_meta(PinMeta { enabled: true, kind: PinKind::Pin4 })).unwrap();
 
-    assert_eq!(read_pin_meta(dir.path(), "randy"), Some(PinMeta { enabled: true, kind: PinKind::Pin4 }));
+    assert_eq!(read_pin_meta(dir.path(), "alex"), Some(PinMeta { enabled: true, kind: PinKind::Pin4 }));
     assert_eq!(verify_user_pin(dir.path(), "nobody", &valid_pin, 100), PinVerifyOutcome::NoPin);
-    assert_eq!(verify_user_pin(dir.path(), "../randy", &valid_pin, 100), PinVerifyOutcome::NoPin);
+    assert_eq!(verify_user_pin(dir.path(), "../alex", &valid_pin, 100), PinVerifyOutcome::NoPin);
 
     // 4 mismatches leave 1 attempt; 5th triggers 300s lockout.
     for attempt in 1..MAX_FAILED_ATTEMPTS {
         assert_eq!(
-            verify_user_pin(dir.path(), "randy", &wrong_pin, 1000),
+            verify_user_pin(dir.path(), "alex", &wrong_pin, 1000),
             PinVerifyOutcome::Mismatch { remaining_attempts: MAX_FAILED_ATTEMPTS - attempt }
         );
     }
     assert_eq!(
-        verify_user_pin(dir.path(), "randy", &wrong_pin, 1000),
+        verify_user_pin(dir.path(), "alex", &wrong_pin, 1000),
         PinVerifyOutcome::LockedOut { remaining_secs: LOCKOUT_SECONDS }
     );
     // Even the right PIN is blocked during the lockout window.
     assert_eq!(
-        verify_user_pin(dir.path(), "randy", &valid_pin, 1100),
+        verify_user_pin(dir.path(), "alex", &valid_pin, 1100),
         PinVerifyOutcome::LockedOut { remaining_secs: LOCKOUT_SECONDS - 100 }
     );
     // After cooldown expires, the correct PIN matches and resets counters.
-    assert_eq!(verify_user_pin(dir.path(), "randy", &valid_pin, 1000 + LOCKOUT_SECONDS + 1), PinVerifyOutcome::Matched);
+    assert_eq!(verify_user_pin(dir.path(), "alex", &valid_pin, 1000 + LOCKOUT_SECONDS + 1), PinVerifyOutcome::Matched);
     let after = parse_record(&fs::read_to_string(&rec_path).unwrap()).unwrap();
     assert_eq!((after.failed_attempts, after.locked_until_unix), (0, 0));
 }
@@ -247,8 +247,8 @@ fn rejects_invalid_usernames_and_empty_or_nul_passwords() {
     assert!(cred_path(&seal_dir, "../root").is_none());
     assert!(cred_path(&seal_dir, "BadUser").is_none());
     assert!(seal_password_with_bin(&mock, &seal_dir, "../root", &valid_secret).is_err());
-    assert!(seal_password_with_bin(&mock, &seal_dir, "randy", &empty_secret).is_err());
-    assert!(seal_password_with_bin(&mock, &seal_dir, "randy", &nul_secret).is_err());
+    assert!(seal_password_with_bin(&mock, &seal_dir, "alex", &empty_secret).is_err());
+    assert!(seal_password_with_bin(&mock, &seal_dir, "alex", &nul_secret).is_err());
 }
 
 #[test]
@@ -257,18 +257,18 @@ fn seals_with_strict_permissions_falls_back_to_host_key_and_unseals_round_trip()
     let mock = write_mock_systemd_creds(dir.path(), true);
     let seal_dir = dir.path().join("seal");
 
-    assert_eq!(unseal_password_with_bin(&mock, &seal_dir, "randy").unwrap(), None);
+    assert_eq!(unseal_password_with_bin(&mock, &seal_dir, "alex").unwrap(), None);
 
     let secret = random_ascii_secret(14);
-    seal_password_with_bin(&mock, &seal_dir, "randy", &secret).unwrap();
+    seal_password_with_bin(&mock, &seal_dir, "alex", &secret).unwrap();
 
     let dir_mode = fs::metadata(&seal_dir).unwrap().permissions().mode() & 0o777;
     assert_eq!(dir_mode, 0o700);
-    let cred = cred_path(&seal_dir, "randy").unwrap();
+    let cred = cred_path(&seal_dir, "alex").unwrap();
     let file_mode = fs::metadata(&cred).unwrap().permissions().mode() & 0o777;
     assert_eq!(file_mode, 0o600);
 
-    let restored = unseal_password_with_bin(&mock, &seal_dir, "randy").unwrap().unwrap();
+    let restored = unseal_password_with_bin(&mock, &seal_dir, "alex").unwrap().unwrap();
     assert_eq!(restored.as_str(), Some(secret.as_str()));
 }
 
@@ -279,8 +279,8 @@ fn refuses_symlink_credential_file() {
     let seal_dir = dir.path().join("seal");
     fs::create_dir_all(&seal_dir).unwrap();
     let decoy = dir.path().join("decoy");
-    fs::write(&decoy, b"--name=neodesk-keyring-randy\nsecret").unwrap();
-    std::os::unix::fs::symlink(&decoy, cred_path(&seal_dir, "randy").unwrap()).unwrap();
+    fs::write(&decoy, b"--name=neodesk-keyring-alex\nsecret").unwrap();
+    std::os::unix::fs::symlink(&decoy, cred_path(&seal_dir, "alex").unwrap()).unwrap();
 
-    assert!(unseal_password_with_bin(&mock, &seal_dir, "randy").is_err());
+    assert!(unseal_password_with_bin(&mock, &seal_dir, "alex").is_err());
 }

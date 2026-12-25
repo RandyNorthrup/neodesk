@@ -605,7 +605,7 @@ mod tests {
         );
         assert!(accounts.link(Provider::Microsoft, "me@outlook.com", "http://evil.example", "tok").is_err());
 
-        let linked = accounts.link(Provider::Apple, "randy@icloud.com", "", "app-pass-123").unwrap();
+        let linked = accounts.link(Provider::Apple, "alex@icloud.com", "", "app-pass-123").unwrap();
         assert!(linked.contains("Apple iCloud"));
         let list = accounts.accounts().unwrap();
         assert_eq!(list.len(), 1);
@@ -621,7 +621,7 @@ mod tests {
         );
         let rows = view.account_rows().unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].title, "randy@icloud.com");
+        assert_eq!(rows[0].title, "alex@icloud.com");
         assert_eq!(rows[0].detail, "Apple iCloud \u{00b7} Linked");
 
         accounts.remove(&list[0].id, Provider::Apple).unwrap();

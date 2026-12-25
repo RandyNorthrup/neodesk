@@ -237,7 +237,7 @@ pub struct NodeGpu {
 /// Live hardware & capability snapshot of one machine in the cluster.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClusterNodeInfo {
-    /// Hostname (`randys-air`, `neodesk-pc`, ...).
+    /// Hostname (`node-a`, `node-b`, ...).
     pub hostname: String,
     /// Reachable IPv4 address on the Thunderbolt fabric or LAN.
     pub address: String,
@@ -500,7 +500,7 @@ pub struct DistributedEncodeReport {
     pub chunks: usize,
     /// Total wall-clock encode + concat time in milliseconds.
     pub total_ms: u64,
-    /// Per-chunk worker attribution (`"(chunk 0 -> randys-air, 142 ms)"`).
+    /// Per-chunk worker attribution (`"(chunk 0 -> node-a, 142 ms)"`).
     pub chunk_workers: Vec<(usize, String, u64)>,
 }
 

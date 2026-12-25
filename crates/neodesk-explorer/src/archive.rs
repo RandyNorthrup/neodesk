@@ -305,9 +305,9 @@ mod tests {
     #[test]
     fn verbose_listing_parser_handles_spaces_dirs_and_rejects_zip_slip() {
         let sample = "\
-drwxr-xr-x  0 randy  randy       0 Dec  6 10:00 project/
--rw-r--r--  0 randy  randy    1024 Dec  6 10:01 project/my report.pdf
-lrwxrwxrwx  0 randy  randy       0 Dec  6 10:01 project/latest -> my report.pdf
+drwxr-xr-x  0 alex   alex        0 Dec  6 10:00 project/
+-rw-r--r--  0 alex   alex     1024 Dec  6 10:01 project/my report.pdf
+lrwxrwxrwx  0 alex   alex        0 Dec  6 10:01 project/latest -> my report.pdf
 ";
         let entries = parse_verbose_listing(sample).expect("parse safe listing");
         assert_eq!(entries.len(), 3);
@@ -315,7 +315,7 @@ lrwxrwxrwx  0 randy  randy       0 Dec  6 10:01 project/latest -> my report.pdf
         assert_eq!(entries[1], ArchiveEntry { path: "project/my report.pdf".to_owned(), is_dir: false, size: 1024 });
         assert_eq!(entries[2], ArchiveEntry { path: "project/latest".to_owned(), is_dir: false, size: 0 });
 
-        let evil = "-rw-r--r--  0 randy  randy       5 Dec  6 10:01 ../escape.txt\n";
+        let evil = "-rw-r--r--  0 alex   alex        5 Dec  6 10:01 ../escape.txt\n";
         assert!(parse_verbose_listing(evil).is_err());
     }
 

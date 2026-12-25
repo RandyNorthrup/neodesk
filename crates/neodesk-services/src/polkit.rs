@@ -599,8 +599,8 @@ mod tests {
 
     #[test]
     fn lookup_uid_in_passwd_extracts_username_and_gecos() {
-        let passwd = "root:x:0:0:root:/root:/bin/bash\nrandy:x:1000:1000:Randy Northrup,,,:/home/randy:/bin/bash\nplain:x:1001:1001::/home/plain:/bin/sh\n";
-        assert_eq!(lookup_uid_in_passwd(passwd, 1000), Some(("randy".to_owned(), "Randy Northrup".to_owned())));
+        let passwd = "root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex Rivera,,,:/home/alex:/bin/bash\nplain:x:1001:1001::/home/plain:/bin/sh\n";
+        assert_eq!(lookup_uid_in_passwd(passwd, 1000), Some(("alex".to_owned(), "Alex Rivera".to_owned())));
         assert_eq!(lookup_uid_in_passwd(passwd, 1001), Some(("plain".to_owned(), "plain".to_owned())));
         assert_eq!(lookup_uid_in_passwd(passwd, 9999), None);
     }
@@ -623,12 +623,12 @@ mod tests {
         )
             .to_variant();
         let req =
-            parse_begin_authentication(&params, &|uid| (uid == 1000).then(|| ("randy".to_owned(), "Randy".to_owned())))
+            parse_begin_authentication(&params, &|uid| (uid == 1000).then(|| ("alex".to_owned(), "Alex".to_owned())))
                 .expect("valid request");
         assert_eq!(req.action_id, "org.neodesk.helper.run");
         assert_eq!(req.cookie, "cookie-abc-123");
         assert_eq!(req.identities.len(), 1);
-        assert_eq!(req.identities[0].username, "randy");
+        assert_eq!(req.identities[0].username, "alex");
         assert_eq!(select_default_identity(&req.identities, 1000), 0);
 
         // Reject newline injection in cookie.
@@ -677,7 +677,7 @@ mod tests {
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).expect("chmod");
 
         let (tx, rx) = mpsc::channel();
-        let session = HelperSession::start(&helper, "randy", "tok-1", move |ev| {
+        let session = HelperSession::start(&helper, "alex", "tok-1", move |ev| {
             let _ = tx.send(ev);
         })
         .expect("start helper");
@@ -694,7 +694,7 @@ mod tests {
 
         // Wrong password yields ErrorMsg + Failure.
         let (tx2, rx2) = mpsc::channel();
-        let session2 = HelperSession::start(&helper, "randy", "tok-1", move |ev| {
+        let session2 = HelperSession::start(&helper, "alex", "tok-1", move |ev| {
             let _ = tx2.send(ev);
         })
         .expect("start helper 2");
@@ -722,7 +722,7 @@ mod tests {
             let mut cookie = String::new();
             let _ = reader.read_line(&mut user);
             let _ = reader.read_line(&mut cookie);
-            assert_eq!(user.trim(), "randy");
+            assert_eq!(user.trim(), "alex");
             assert_eq!(cookie.trim(), "sock-cookie-42");
             writeln!(conn, "PAM_PROMPT_ECHO_OFF Password: ").expect("write prompt");
             conn.flush().expect("flush");
@@ -740,7 +740,7 @@ mod tests {
         let missing_helper = dir.path().join("nonexistent-helper");
         let (tx, rx) = mpsc::channel();
         let session =
-            HelperSession::start_with_socket(Some(&sock_path), &missing_helper, "randy", "sock-cookie-42", move |ev| {
+            HelperSession::start_with_socket(Some(&sock_path), &missing_helper, "alex", "sock-cookie-42", move |ev| {
                 let _ = tx.send(ev);
             })
             .expect("start via socket even when setuid helper missing");
@@ -758,7 +758,7 @@ mod tests {
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).expect("chmod");
         let missing_sock = dir.path().join("missing.socket");
         let (tx2, rx2) = mpsc::channel();
-        let _fallback = HelperSession::start_with_socket(Some(&missing_sock), &helper, "randy", "c2", move |ev| {
+        let _fallback = HelperSession::start_with_socket(Some(&missing_sock), &helper, "alex", "c2", move |ev| {
             let _ = tx2.send(ev);
         })
         .expect("fallback to child spawn");
