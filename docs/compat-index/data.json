@@ -2,15 +2,11 @@
   "summary": {
     "consoleSystems": 43,
     "packageManagerCertified": 500,
-    "updated": "2026-12-25T21:12:19Z",
+    "updated": "2026-12-25",
     "devicesCertified": 4,
-    "fleetCatalogCertified": 13081,
-    "fleetGuiCertified": 6140,
-    "totalHardwareRuns": 18211,
-    "fleet_verified_apps": 13649,
-    "fleet_verified_gui": 6611,
-    "fleet_verified_cli": 7038,
-    "fleet_hardware_runs": 18779
+    "fleetCatalogCertified": 13649,
+    "fleetGuiCertified": 6611,
+    "totalHardwareRuns": 18779
   },
   "entries": [
     {
