@@ -191,12 +191,19 @@ for nv_aur in nvidia-580xx-utils lib32-nvidia-580xx-utils nvidia-580xx-settings;
 done
 
 echo "==> Indexing [neodesk] Pacman repository database..."
-repo_args=()
+repo_args=(-R)
 if [ -n "${NEODESK_GPG_KEY:-}" ]; then
 	repo_args+=(--sign --key "$NEODESK_GPG_KEY")
 fi
 (
 	cd "$out_dir"
+	# Preserve prebuilt companion packages (wine-neodesk, nvidia-580xx-*, opencl-mesa-neodesk, etc.)
+	# already hosted in the channel DB when a tag CI build only rebuilds core NeoDesk packages.
+	if [ "${NEODESK_MERGE_UPSTREAM_DB:-1}" = "1" ]; then
+		upstream_base="${NEODESK_UPSTREAM_REPO_URL:-https://neodesk-updates.objectipy.workers.dev}/${NEODESK_CHANNEL:-stable}/x86_64"
+		curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/neodesk.db.tar.zst" -o neodesk.db.tar.zst 2>/dev/null || rm -f neodesk.db.tar.zst
+		curl -fsSL --retry 4 --retry-delay 3 --retry-all-errors "${upstream_base}/neodesk.files.tar.zst" -o neodesk.files.tar.zst 2>/dev/null || rm -f neodesk.files.tar.zst
+	fi
 	repo-add "${repo_args[@]}" neodesk.db.tar.zst ./*.pkg.tar.zst
 	# Replace symlinks with real copies so object storage (Cloudflare R2 / S3) serves neodesk.db & neodesk.files directly.
 	for sym in neodesk.db neodesk.db.sig neodesk.files neodesk.files.sig; do
