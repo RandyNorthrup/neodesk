@@ -90,7 +90,7 @@ impl PtySession {
         let (tx, rx) = mpsc::unbounded::<Vec<u8>>();
 
         let _ = thread::Builder::new().name("neodesk-pty-read".to_owned()).spawn(move || {
-            let mut buf = [0_u8; 8192];
+            let mut buf = vec![0_u8; 65_536];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,

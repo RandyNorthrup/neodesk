@@ -3730,6 +3730,15 @@ fn exclusive_zone_relocate_syncs_atomically_on_resized_commit_and_layer_redraw_s
     let mid = client.wire_windows()?;
     assert_eq!(mid[0].y, y0, "window must not jump down before committing its resized buffer");
 
+    // A follow-up relayout targeting the exact same size before the resized buffer arrives
+    // (e.g. a slide-out tray unmapping right after releasing exclusive_zone) must keep holding
+    // `PendingTileLocation` instead of teleporting the old buffer early (`H254`).
+    bar_layer.set_size(0, 60);
+    bar_surf.commit();
+    lqueue.roundtrip(&mut lc)?;
+    let mid2 = client.wire_windows()?;
+    assert_eq!(mid2[0].y, y0, "follow-up relayout with unchanged target_size must preserve PendingTileLocation");
+
     // Client receives the new configure, acks it, and commits the matching resized buffer.
     wqueue.roundtrip(&mut proto)?;
     let (w1, h1) = proto.last_configure_size;
@@ -5498,6 +5507,113 @@ fn standalone_small_dialogs_float_centered_without_splitting_tiled_windows() -> 
     );
     assert_eq!(client.active_window()?.map(|w| w.title), Some("Terminal".to_owned()));
 
+    t1.destroy();
+    x1.destroy();
+    s1.destroy();
+    client.exit_session()?;
+    assert!(guard.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn sibling_split_defers_left_tile_until_resized_buffer_commits() -> TestResult {
+    use std::os::fd::AsFd;
+
+    let tmp = tempfile::tempdir()?;
+    let (runtime, config_home, state_home) =
+        (tmp.path().join("run"), tmp.path().join("config"), tmp.path().join("state"));
+    let wayland_name = "wayland-neodesk-size-only-defer";
+
+    let (mut guard, control_sock, _) =
+        spawn_headless_with(&runtime, &config_home, &state_home, wayland_name, "1", &["--output", "1280x800@1"])?;
+    let client = NeoDeskComp::new(&control_sock);
+
+    // 1. Map Terminal filling the full workspace (exact configure-tracking client).
+    let c1 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q1 = c1.new_event_queue::<ProtoClient>();
+    let qh1 = q1.handle();
+    let mut p1 = ProtoClient::default();
+    let _r1 = c1.display().get_registry(&qh1, ());
+    q1.roundtrip(&mut p1)?;
+    let comp1 = p1.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let wm1 = p1.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let shm1 = p1.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let s1 = comp1.create_surface(&qh1, ());
+    let x1 = wm1.get_xdg_surface(&s1, &qh1, ());
+    let t1 = x1.get_toplevel(&qh1, ());
+    t1.set_title("LeftTerminal".to_owned());
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+    let (w0, h0) = p1.last_configure_size;
+    assert!(w0 > 1200 && h0 > 750, "expected full-workspace initial tile, got {w0}x{h0}");
+
+    let make_buf =
+        |shm: &wl_shm::WlShm,
+         qh: &QueueHandle<ProtoClient>,
+         w: i32,
+         h: i32|
+         -> Result<(tempfile::NamedTempFile, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer), Box<dyn Error>> {
+            let f = tempfile::NamedTempFile::new()?;
+            let len = i32::try_from(usize::try_from(w)? * usize::try_from(h)? * 4)?;
+            f.as_file().set_len(u64::try_from(len)?)?;
+            let pool = shm.create_pool(f.as_file().as_fd(), len, qh, ());
+            let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, qh, ());
+            Ok((f, pool, buf))
+        };
+    let (_f0, _pool0, b0) = make_buf(&shm1, &qh1, w0, h0)?;
+    x1.set_window_geometry(0, 0, w0, h0);
+    s1.attach(Some(&b0), 0, 0);
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+
+    // 2. Open a full tiled sibling on the right: LeftTerminal's origin stays unchanged while its
+    //    target width halves. Compositor must configure the narrower width and hold LeftTerminal's
+    //    geometry/clip atomically until LeftTerminal commits the matching resized buffer (`H254`).
+    let c2 = Connection::from_socket(UnixStream::connect(runtime.join(wayland_name))?)?;
+    let mut q2 = c2.new_event_queue::<ProtoClient>();
+    let qh2 = q2.handle();
+    let mut p2 = ProtoClient::default();
+    let _r2 = c2.display().get_registry(&qh2, ());
+    q2.roundtrip(&mut p2)?;
+    let comp2 = p2.compositor.as_ref().ok_or("missing wl_compositor")?.clone();
+    let wm2 = p2.xdg_wm_base.as_ref().ok_or("missing xdg_wm_base")?.clone();
+    let shm2 = p2.shm.as_ref().ok_or("missing wl_shm")?.clone();
+    let s2 = comp2.create_surface(&qh2, ());
+    let x2 = wm2.get_xdg_surface(&s2, &qh2, ());
+    let t2 = x2.get_toplevel(&qh2, ());
+    t2.set_title("RightSibling".to_owned());
+    s2.commit();
+    q2.roundtrip(&mut p2)?;
+    let (rw, rh) = p2.last_configure_size;
+    let (_fr, _pr, br) = make_buf(&shm2, &qh2, rw, rh)?;
+    x2.set_window_geometry(0, 0, rw, rh);
+    s2.attach(Some(&br), 0, 0);
+    s2.commit();
+    q2.roundtrip(&mut p2)?;
+
+    // Before LeftTerminal commits its resized buffer, its mapped size is still w0 (no premature chop).
+    let mid = client.wire_windows()?;
+    let left_mid = mid.iter().find(|w| w.title == "LeftTerminal").ok_or("LeftTerminal missing")?;
+    assert_eq!(left_mid.width, w0, "LeftTerminal must keep full buffer size until resized commit arrives");
+
+    // LeftTerminal receives the half-width configure, acks it, and commits the exact matching buffer.
+    q1.roundtrip(&mut p1)?;
+    let (w1, h1) = p1.last_configure_size;
+    assert!(w1 < w0 - 500, "sibling split must configure narrower width for LeftTerminal (w0={w0}, w1={w1})");
+    let (_f1, _pool1, b1) = make_buf(&shm1, &qh1, w1, h1)?;
+    x1.set_window_geometry(0, 0, w1, h1);
+    s1.attach(Some(&b1), 0, 0);
+    s1.commit();
+    q1.roundtrip(&mut p1)?;
+
+    let after = client.wire_windows()?;
+    let left_after = after.iter().find(|w| w.title == "LeftTerminal").ok_or("LeftTerminal missing after")?;
+    assert_eq!(left_after.width, w1, "LeftTerminal updates atomically to exact 1:1 width on commit");
+    assert_eq!(left_after.height, h1);
+
+    t2.destroy();
+    x2.destroy();
+    s2.destroy();
     t1.destroy();
     x1.destroy();
     s1.destroy();

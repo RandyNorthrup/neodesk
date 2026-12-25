@@ -12,9 +12,15 @@
 //! scrollback, text selection extraction, URL detection, and scrollback search.
 
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 /// Maximum lines retained in the scrollback ring buffer.
 pub const MAX_SCROLLBACK: usize = 10_000;
+/// Window after sending `SIGWINCH` during which a sudden primary-screen collapse to a handful of
+/// lines (e.g. Ink/Node TUIs debouncing resize redraws) is treated as a transient broken frame (`H254`).
+const SIGWINCH_TRANSIENT_WINDOW: Duration = Duration::from_millis(500);
+/// Window after a resize during which a TUI-emitted `CSI 3 J` preserves the user's scrolled-up offset (`H254`).
+const RESIZE_SCROLL_PRESERVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// RGB colour triple (`0..=255`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,8 +371,8 @@ struct SavedMainScreen {
     attr: Attr,
 }
 
-/// Frozen clean viewport captured when `CSI ? 2026 h` (Synchronized Output) begins so repaints
-/// triggered mid-update never expose half-erased or half-scrolled TUI frames.
+/// Frozen clean viewport captured when `CSI ? 2026 h` (Synchronized Output) or a full-screen
+/// resize/history replay (`H254`) begins so repaints never expose blank, collapsed, or mid-replay frames.
 #[derive(Clone)]
 struct SyncSnapshot {
     grid: Vec<Row>,
@@ -374,6 +380,47 @@ struct SyncSnapshot {
     cursor_col: usize,
     cursor_visible: bool,
     cursor_style: CursorStyle,
+}
+
+/// Active viewport freeze reason during non-synchronized TUI resize/replay redraws (`H254`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayFreezeKind {
+    /// Post-`SIGWINCH` transient collapse (e.g. Ink/Node clearing rows 2..N for ~150 ms before full redraw).
+    SigwinchTransient,
+    /// Un-bracketed `CSI 2 J` full-screen erase + multi-chunk history replay (e.g. 500 KiB transcript blast).
+    FullReplay,
+}
+
+/// Count rows containing at least one non-blank visible cell.
+fn count_non_blank_rows(grid: &[Row]) -> usize {
+    grid.iter().filter(|r| !r.is_blank()).count()
+}
+
+/// Index of the lowest non-blank row in `grid` (or `0` if blank).
+fn last_non_blank_row(grid: &[Row]) -> usize {
+    grid.iter().rposition(|r| !r.is_blank()).unwrap_or(0)
+}
+
+/// Adjust a frozen snapshot's dimensions cleanly when a second resize arrives mid-freeze (`H254`).
+fn resize_snapshot_grid(snap: &mut SyncSnapshot, new_cols: usize, new_rows: usize) {
+    for row in &mut snap.grid {
+        row.cells.resize(new_cols, Cell::default());
+        row.wrapped = false;
+    }
+    while snap.grid.len() > new_rows {
+        let can_pop_blank_bottom = snap.cursor_row + 1 < snap.grid.len() && snap.grid.last().is_some_and(Row::is_blank);
+        if can_pop_blank_bottom {
+            snap.grid.pop();
+        } else {
+            snap.grid.remove(0);
+            snap.cursor_row = snap.cursor_row.saturating_sub(1);
+        }
+    }
+    while snap.grid.len() < new_rows {
+        snap.grid.push(Row::blank(new_cols, None));
+    }
+    snap.cursor_row = snap.cursor_row.min(new_rows.saturating_sub(1));
+    snap.cursor_col = snap.cursor_col.min(new_cols.saturating_sub(1));
 }
 
 /// Terminal screen grid + bounded 10,000-line scrollback + full VT100/VT220/xterm state machine.
@@ -385,6 +432,14 @@ pub struct Screen {
     scrollback: VecDeque<Row>,
     alt_saved: Option<SavedMainScreen>,
     sync_snapshot: Option<SyncSnapshot>,
+    replay_snapshot: Option<SyncSnapshot>,
+    replay_freeze_kind: Option<ReplayFreezeKind>,
+    sigwinch_sent_at: Option<Instant>,
+    sigwinch_pre_non_blank: usize,
+    sigwinch_pre_bottom_row: usize,
+    sigwinch_baseline: Option<SyncSnapshot>,
+    resize_saved_scroll: Option<(usize, Instant)>,
+    pending_scroll_restore: Option<usize>,
     cursor_row: usize,
     cursor_col: usize,
     pending_wrap: bool,
@@ -440,6 +495,14 @@ impl Screen {
             scrollback: VecDeque::new(),
             alt_saved: None,
             sync_snapshot: None,
+            replay_snapshot: None,
+            replay_freeze_kind: None,
+            sigwinch_sent_at: None,
+            sigwinch_pre_non_blank: 0,
+            sigwinch_pre_bottom_row: 0,
+            sigwinch_baseline: None,
+            resize_saved_scroll: None,
+            pending_scroll_restore: None,
             cursor_row: 0,
             cursor_col: 0,
             pending_wrap: false,
@@ -530,6 +593,7 @@ impl Screen {
 
     /// Adjust scroll offset (clamped to `0..=scrollback_len()`).
     pub fn scroll_by(&mut self, delta_lines: isize) {
+        self.pending_scroll_restore = None;
         if self.in_alt_screen() {
             self.scroll_offset = 0;
             return;
@@ -540,6 +604,7 @@ impl Screen {
 
     /// Scroll so that `virt_row` is centered inside the viewport.
     pub fn scroll_to_virtual_row(&mut self, virt_row: usize) {
+        self.pending_scroll_restore = None;
         if self.in_alt_screen() {
             return;
         }
@@ -552,6 +617,146 @@ impl Screen {
     pub fn clear_scrollback(&mut self) {
         self.scrollback.clear();
         self.scroll_offset = 0;
+        self.resize_saved_scroll = None;
+        self.pending_scroll_restore = None;
+    }
+
+    /// Number of rows in the live grid containing visible non-blank content.
+    #[must_use]
+    pub fn non_blank_row_count(&self) -> usize {
+        count_non_blank_rows(&self.grid)
+    }
+
+    /// Active replay-freeze kind (`SigwinchTransient` or `FullReplay`), if any (`H254`).
+    #[must_use]
+    pub const fn replay_freeze_kind(&self) -> Option<ReplayFreezeKind> {
+        self.replay_freeze_kind
+    }
+
+    /// True while a frozen pre-clear/pre-collapse snapshot is hiding an in-progress TUI replay (`H254`).
+    #[must_use]
+    pub const fn replay_freeze_active(&self) -> bool {
+        self.replay_snapshot.is_some()
+    }
+
+    fn capture_viewport_snapshot(&self) -> SyncSnapshot {
+        let grid = if self.scroll_offset == 0 {
+            self.grid.clone()
+        } else {
+            (0..self.rows).map(|r| self.virtual_row(self.viewport_to_virtual_row(r)).clone()).collect()
+        };
+        SyncSnapshot {
+            grid,
+            cursor_row: self.cursor_row,
+            cursor_col: self.cursor_col,
+            cursor_visible: self.scroll_offset == 0 && self.cursor_visible,
+            cursor_style: self.cursor_style,
+        }
+    }
+
+    /// Record that `SIGWINCH` was just delivered to the foreground PTY process and snapshot the cleanly
+    /// reflowed viewport so post-`SIGWINCH` debounce collapses (e.g. footer jumping to row 0 for 150 ms)
+    /// can be hidden cleanly until the TUI completes its redraw (`H254`).
+    pub fn note_sigwinch_sent(&mut self) {
+        if self.in_alt_screen() {
+            return;
+        }
+        let now = Instant::now();
+        self.sigwinch_sent_at = Some(now);
+        if self.scroll_offset > 0 {
+            self.resize_saved_scroll = Some((self.scroll_offset, now));
+        }
+        if self.replay_snapshot.is_none() {
+            let non_blank = self.non_blank_row_count();
+            if non_blank >= 2 {
+                self.sigwinch_pre_non_blank = non_blank;
+                self.sigwinch_pre_bottom_row = last_non_blank_row(&self.grid);
+                self.sigwinch_baseline = Some(self.capture_viewport_snapshot());
+            }
+        }
+    }
+
+    /// True once a post-`SIGWINCH` transient collapse has visibly recovered its pre-collapse rows (`H254`).
+    #[must_use]
+    pub fn replay_transient_recovered(&self) -> bool {
+        let now_non_blank = self.non_blank_row_count();
+        let now_bottom = last_non_blank_row(&self.grid);
+        now_non_blank + 2 >= self.sigwinch_pre_non_blank
+            || (now_non_blank >= 4 && now_bottom + 3 >= self.sigwinch_pre_bottom_row)
+    }
+
+    /// Detect a post-`SIGWINCH` transient viewport collapse (where a populated primary screen suddenly
+    /// shrinks to `<= 3` rows OR an inline TUI erases `>= 6` bottom rows within [`SIGWINCH_TRANSIENT_WINDOW`],
+    /// such as Ink/Node TUIs collapsing to their status line for ~150 ms before issuing `CSI 2 J` + full redraw)
+    /// and freeze the clean pre-collapse baseline until the full redraw completes (`H254`).
+    pub fn check_post_sigwinch_collapse(&mut self) -> bool {
+        if self.in_alt_screen() || self.sync_output || self.replay_snapshot.is_some() {
+            return false;
+        }
+        let Some(sent_at) = self.sigwinch_sent_at else {
+            return false;
+        };
+        if sent_at.elapsed() > SIGWINCH_TRANSIENT_WINDOW {
+            self.sigwinch_sent_at = None;
+            self.sigwinch_baseline = None;
+            return false;
+        }
+        let now_non_blank = self.non_blank_row_count();
+        let now_bottom = last_non_blank_row(&self.grid);
+        let collapsed = (self.sigwinch_pre_non_blank >= 4 && now_non_blank <= 2)
+            || (self.sigwinch_pre_non_blank >= 6 && now_non_blank <= 3)
+            || (self.sigwinch_pre_non_blank >= 2 && now_non_blank == 0)
+            || (self.sigwinch_pre_bottom_row >= now_bottom + 6 && self.sigwinch_pre_non_blank >= now_non_blank + 4);
+        if collapsed && let Some(baseline) = self.sigwinch_baseline.clone() {
+            self.replay_snapshot = Some(baseline);
+            self.replay_freeze_kind = Some(ReplayFreezeKind::SigwinchTransient);
+            return true;
+        }
+        false
+    }
+
+    fn clear_replay_freeze_state(&mut self) {
+        self.sync_snapshot = None;
+        self.replay_snapshot = None;
+        self.replay_freeze_kind = None;
+        self.sigwinch_sent_at = None;
+        self.sigwinch_baseline = None;
+        self.pending_scroll_restore = None;
+    }
+
+    fn set_sync_output(&mut self, on: bool) {
+        if on && !self.sync_output {
+            self.sync_snapshot = Some(self.capture_viewport_snapshot());
+        } else if !on {
+            let prev_sync = self.sync_snapshot.take();
+            if !self.in_alt_screen()
+                && self.replay_snapshot.is_none()
+                && self.non_blank_row_count() == 0
+                && let Some(snap) = prev_sync
+                && count_non_blank_rows(&snap.grid) >= 2
+            {
+                // App bracketed ONLY a full clear (`2026h + CSI 2 J + 2026l`) before streaming
+                // its replacement frame un-bracketed: hold the clean frame across the gap (`H254`).
+                self.replay_snapshot = Some(snap);
+                self.replay_freeze_kind = Some(ReplayFreezeKind::FullReplay);
+            } else if self.replay_freeze_kind == Some(ReplayFreezeKind::SigwinchTransient)
+                && self.replay_transient_recovered()
+            {
+                // A clean synchronized repaint restored the full UI after a transient collapse.
+                self.finish_replay_freeze();
+            }
+        }
+        self.sync_output = on;
+    }
+
+    /// Release an active replay freeze once PTY output settles and restore any scrollback offset
+    /// preserved across a `SIGWINCH`-triggered `CSI 3 J` history replay (`H254`).
+    pub fn finish_replay_freeze(&mut self) {
+        self.replay_snapshot = None;
+        self.replay_freeze_kind = None;
+        if let Some(saved) = self.pending_scroll_restore.take() {
+            self.scroll_offset = saved.min(self.scrollback.len());
+        }
     }
 
     /// Resize the grid while preserving visible lines, bottom-pinned content, wrapped logical lines,
@@ -634,15 +839,17 @@ impl Screen {
         self.cursor_col = self.cursor_col.min(cols - 1);
         self.pending_wrap = false;
         if self.sync_output {
-            self.sync_snapshot = Some(SyncSnapshot {
-                grid: self.grid.clone(),
-                cursor_row: self.cursor_row,
-                cursor_col: self.cursor_col,
-                cursor_visible: self.cursor_visible,
-                cursor_style: self.cursor_style,
-            });
+            self.sync_snapshot = Some(self.capture_viewport_snapshot());
         } else {
             self.sync_snapshot = None;
+        }
+        if let Some(snap) = self.replay_snapshot.as_mut() {
+            resize_snapshot_grid(snap, cols, rows);
+        } else if let Some(base) = self.sigwinch_baseline.as_mut() {
+            resize_snapshot_grid(base, cols, rows);
+        }
+        if self.scroll_offset > 0 {
+            self.resize_saved_scroll = Some((self.scroll_offset, Instant::now()));
         }
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
     }
@@ -852,10 +1059,16 @@ impl Screen {
         &self.virtual_row(self.viewport_to_virtual_row(row_idx)).cells
     }
 
-    /// Return the row to paint at viewport index `row_idx`, preferring the frozen pre-update snapshot while
-    /// `CSI ? 2026 h` synchronized output is active on the live viewport so repaints never tear or scramble TUI frames.
+    /// Return the row to paint at viewport index `row_idx`, preferring any active replay/sync freeze
+    /// snapshot so mid-update TUI erases, post-`SIGWINCH` collapses, and 500 KiB history replays never
+    /// tear or teleport visible content (`H254`).
     #[must_use]
     pub fn render_row(&self, row_idx: usize) -> &[Cell] {
+        if let Some(snap) = &self.replay_snapshot
+            && let Some(row) = snap.grid.get(row_idx)
+        {
+            return &row.cells;
+        }
         if self.scroll_offset == 0
             && self.sync_output
             && let Some(snap) = &self.sync_snapshot
@@ -866,9 +1079,13 @@ impl Screen {
         self.visible_row(row_idx)
     }
 
-    /// Return `(row, col, visible, style)` for painting the cursor, frozen consistently during `DEC 2026` updates.
+    /// Return `(row, col, visible, style)` for painting the cursor, frozen consistently during
+    /// replay freezes and `DEC 2026` synchronized updates.
     #[must_use]
     pub fn render_cursor(&self) -> (usize, usize, bool, CursorStyle) {
+        if let Some(snap) = &self.replay_snapshot {
+            return (snap.cursor_row, snap.cursor_col, snap.cursor_visible, snap.cursor_style);
+        }
         if self.scroll_offset == 0
             && self.sync_output
             && let Some(snap) = &self.sync_snapshot
@@ -1680,7 +1897,7 @@ impl Screen {
                         self.scroll_top = 0;
                         self.scroll_bottom = self.rows - 1;
                         self.scroll_offset = 0;
-                        self.sync_snapshot = None;
+                        self.clear_replay_freeze_state();
                     } else if !on && let Some(saved) = self.alt_saved.take() {
                         self.grid = saved.grid;
                         self.resize_saved_grid();
@@ -1689,27 +1906,14 @@ impl Screen {
                         self.pending_wrap = saved.pending_wrap;
                         self.scroll_top = saved.scroll_top.min(self.rows - 1);
                         self.scroll_bottom = saved.scroll_bottom.min(self.rows - 1).max(self.scroll_top);
-                        self.sync_snapshot = None;
+                        self.clear_replay_freeze_state();
                         if mode == 1049 {
                             self.attr = saved.attr;
                         }
                     }
                 }
                 2004 => self.bracketed_paste = on,
-                2026 => {
-                    if on && !self.sync_output {
-                        self.sync_snapshot = Some(SyncSnapshot {
-                            grid: self.grid.clone(),
-                            cursor_row: self.cursor_row,
-                            cursor_col: self.cursor_col,
-                            cursor_visible: self.cursor_visible,
-                            cursor_style: self.cursor_style,
-                        });
-                    } else if !on {
-                        self.sync_snapshot = None;
-                    }
-                    self.sync_output = on;
-                }
+                2026 => self.set_sync_output(on),
                 _ => {}
             }
         }
@@ -1738,12 +1942,32 @@ impl Screen {
                 self.erase_line(1);
             }
             2 => {
+                if !self.in_alt_screen() && !self.sync_output {
+                    if self.replay_snapshot.is_some() {
+                        // Already holding a clean pre-SIGWINCH baseline: keep it intact and upgrade to FullReplay.
+                        self.replay_freeze_kind = Some(ReplayFreezeKind::FullReplay);
+                    } else if self.non_blank_row_count() >= 2 {
+                        // Freeze the clean visible viewport before clearing so un-bracketed multi-chunk
+                        // TUI history replays (`CSI 2 J + CSI 3 J + 500 KiB`) never flash mid-history (`H254`).
+                        self.replay_snapshot = Some(self.capture_viewport_snapshot());
+                        self.replay_freeze_kind = Some(ReplayFreezeKind::FullReplay);
+                    }
+                }
                 for row in &mut self.grid {
                     row.clear_with_bg(bg);
                 }
             }
             3 => {
                 // Standard xterm/VT `CSI 3 J` erases ONLY scrollback history, preserving the live grid (`H253`).
+                // If triggered shortly after a resize while the user was scrolled up, remember their scroll
+                // offset so `finish_replay_freeze` restores it once the TUI finishes replaying history (`H254`).
+                if self.scroll_offset > 0 {
+                    self.pending_scroll_restore = Some(self.scroll_offset);
+                } else if let Some((saved, at)) = self.resize_saved_scroll
+                    && at.elapsed() <= RESIZE_SCROLL_PRESERVE_WINDOW
+                {
+                    self.pending_scroll_restore = Some(saved);
+                }
                 self.scrollback.clear();
                 self.scroll_offset = 0;
             }
@@ -2243,5 +2467,139 @@ mod tests {
             "footer must never jump to row 0:\n{wide}"
         );
         assert_eq!(t.scroll_offset, 0);
+    }
+
+    #[test]
+    fn replay_freeze_holds_clean_frame_across_chunked_csi_2j_history_replay() {
+        let mut s = Screen::new(80, 10);
+        for i in 0..40 {
+            s.feed(format!("OLD_SESSION_LINE_{i:03}\r\n").as_bytes());
+        }
+        s.feed("> active bottom prompt\r\n? for shortcuts   auto · Gemini Neon · xhigh".as_bytes());
+        assert!(!s.replay_freeze_active());
+
+        // Chunk 1: un-bracketed CSI 2 J + CSI 3 J + CSI H + first slice of old history (`Batch 28`).
+        s.feed(b"\x1b[2J\x1b[3J\x1b[HBatch 28 (TransMac, JulTools, OBS Studio)\r\nMID_HISTORY_1\r\n");
+        assert_eq!(s.replay_freeze_kind(), Some(ReplayFreezeKind::FullReplay));
+        let rendered_bottom: String = s.render_row(9).iter().map(|c| c.ch).collect();
+        assert!(
+            rendered_bottom.contains("? for shortcuts"),
+            "mid-replay repaint must keep clean frozen bottom frame instead of flashing old history: {rendered_bottom:?}"
+        );
+        let rendered_top: String = s.render_row(0).iter().map(|c| c.ch).collect();
+        assert!(
+            !rendered_top.contains("Batch 28"),
+            "old mid-stream history must NEVER paint on row 0: {rendered_top:?}"
+        );
+
+        // Chunk 2: remainder of transcript + new bottom prompt.
+        for i in 0..30 {
+            s.feed(format!("REPLAYED_LINE_{i:03}\r\n").as_bytes());
+        }
+        s.feed("> fresh bottom prompt\r\n? for shortcuts   auto · Gemini Neon · xhigh".as_bytes());
+
+        // Quiescence releases the freeze atomically straight onto the new bottom prompt.
+        s.finish_replay_freeze();
+        assert!(!s.replay_freeze_active());
+        let final_bottom: String = s.render_row(9).iter().map(|c| c.ch).collect();
+        assert!(final_bottom.contains("? for shortcuts"), "final frame must show bottom footer: {final_bottom:?}");
+        let final_prompt: String = s.render_row(8).iter().map(|c| c.ch).collect();
+        assert!(final_prompt.contains("> fresh bottom prompt"), "final frame must show new prompt: {final_prompt:?}");
+    }
+
+    #[test]
+    fn sigwinch_transient_collapse_hides_one_row_footer_at_top_until_full_redraw() {
+        let mut s = Screen::new(80, 12);
+        for i in 0..25 {
+            s.feed(format!("Conversation line {i:02}\r\n").as_bytes());
+        }
+        s.feed("> working...\r\n? for shortcuts   auto · Gemini Neon · xhigh".as_bytes());
+
+        // Slide-out menu opens: height shrinks 12 -> 10, SIGWINCH delivered.
+        s.resize(80, 10);
+        s.note_sigwinch_sent();
+
+        // Real `agy` t=0.021 burst: erases rows 2..N and prints ONLY footer at row 0 inside DEC 2026.
+        s.feed("\x1b[?2026h\r\x1b[2d\x1b[J\x1b[1;30Hauto · Gemini Neon · xhigh\x1b[?2026l".as_bytes());
+        assert!(s.check_post_sigwinch_collapse(), "must detect 1-row collapse after SIGWINCH");
+        assert_eq!(s.replay_freeze_kind(), Some(ReplayFreezeKind::SigwinchTransient));
+
+        // Rendered output must STILL show the clean 10-row bottom-anchored frame, NEVER footer at row 0!
+        let row0: String = s.render_row(0).iter().map(|c| c.ch).collect();
+        let row9: String = s.render_row(9).iter().map(|c| c.ch).collect();
+        assert!(!row0.contains("auto · Gemini"), "row 0 must NOT flash the orphaned footer: {row0:?}");
+        assert!(row9.contains("? for shortcuts"), "bottom row must stay cleanly anchored: {row9:?}");
+
+        // Real `agy` t=0.171 burst: un-bracketed CSI 2 J + CSI 3 J + full redraw keeps the clean baseline frozen!
+        s.feed(b"\x1b[2J\x1b[3J\x1b[HOLD_CHUNK_1\r\n");
+        assert_eq!(s.replay_freeze_kind(), Some(ReplayFreezeKind::FullReplay));
+        let still_clean_row9: String = s.render_row(9).iter().map(|c| c.ch).collect();
+        assert!(still_clean_row9.contains("? for shortcuts"), "upgrade to FullReplay must keep clean baseline");
+
+        // Second resize mid-freeze (slide-out immediately toggled back 10 -> 12) must keep snapshot valid!
+        s.resize(80, 12);
+        assert!(s.replay_freeze_active());
+        assert_eq!(s.render_row(0).len(), 80);
+
+        for i in 0..20 {
+            s.feed(format!("Redrawn line {i:02}\r\n").as_bytes());
+        }
+        s.feed("> redrawn prompt\r\n? for shortcuts   auto · Gemini Neon · xhigh".as_bytes());
+        s.finish_replay_freeze();
+        let final_bottom: String = s.render_row(11).iter().map(|c| c.ch).collect();
+        assert!(final_bottom.contains("? for shortcuts"), "final bottom row after redraw: {final_bottom:?}");
+    }
+
+    #[test]
+    fn sigwinch_csi_3j_replay_preserves_scrolled_up_viewport_offset() {
+        let mut s = Screen::new(60, 8);
+        for i in 0..50 {
+            s.feed(format!("HISTORY_ROW_{i:03}\r\n").as_bytes());
+        }
+        s.feed(b"> bottom prompt\r\nFOOTER");
+        s.scroll_by(20);
+        let viewed_before: String = s.render_row(0).iter().map(|c| c.ch).collect();
+        assert!(viewed_before.contains("HISTORY_ROW_"), "scrolled up into history: {viewed_before:?}");
+
+        // Slide-out resize while scrolled up + SIGWINCH + TUI CSI 2J/3J history replay.
+        s.resize(60, 6);
+        s.note_sigwinch_sent();
+        s.feed(b"\x1b[2J\x1b[3J\x1b[H");
+        // During replay, frozen snapshot must still show the scrolled-up history (never jumping to bottom).
+        let during_replay: String = s.render_row(0).iter().map(|c| c.ch).collect();
+        assert!(during_replay.contains("HISTORY_ROW_"), "must stay on scrolled view during replay: {during_replay:?}");
+        for i in 0..50 {
+            s.feed(format!("HISTORY_ROW_{i:03}\r\n").as_bytes());
+        }
+        s.feed(b"> bottom prompt\r\nFOOTER");
+        s.finish_replay_freeze();
+        assert!(
+            s.scroll_offset >= 18,
+            "scroll_offset must be restored after SIGWINCH CSI 3J replay, got {}",
+            s.scroll_offset
+        );
+    }
+
+    #[test]
+    fn sigwinch_inline_tui_erase_below_bash_history_stays_frozen() {
+        let mut s = Screen::new(80, 30);
+        // 15 lines of prior bash history at the top, followed by 15 lines of inline TUI at the bottom.
+        for i in 0..15 {
+            s.feed(format!("BASH_HIST_{i:02}\r\n").as_bytes());
+        }
+        for i in 0..14 {
+            s.feed(format!("TUI_PANEL_ROW_{i:02}\r\n").as_bytes());
+        }
+        s.feed(b"? for shortcuts   auto");
+
+        s.resize(80, 28);
+        s.note_sigwinch_sent();
+        // Inline TUI erases only its own bottom 14 rows (`CSI 16 d` + `CSI J`) and prints 1 footer row mid-screen.
+        s.feed(b"\x1b[?2026h\x1b[16d\x1b[J? for shortcuts   auto\x1b[?2026l");
+        assert!(s.check_post_sigwinch_collapse(), "must catch inline bottom-panel collapse below bash history");
+        assert_eq!(s.replay_freeze_kind(), Some(ReplayFreezeKind::SigwinchTransient));
+        assert!(!s.replay_transient_recovered(), "must not prematurely treat bash history as recovered");
+        let bot: String = s.render_row(27).iter().map(|c| c.ch).collect();
+        assert!(bot.contains("? for shortcuts"), "frozen baseline keeps bottom footer anchored: {bot:?}");
     }
 }

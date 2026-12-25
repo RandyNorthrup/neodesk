@@ -22,7 +22,7 @@ use neodesk_core::theme::{self, model as theme_model, recolour};
 use neodesk_core::{config, paths};
 
 use crate::pty::PtySession;
-use crate::screen::{Color, CursorStyle, GridPos, MouseMode, Screen, SearchHit};
+use crate::screen::{Color, CursorStyle, GridPos, MouseMode, ReplayFreezeKind, Screen, SearchHit};
 
 const DEFAULT_WIDTH: i32 = 960;
 const DEFAULT_HEIGHT: i32 = 620;
@@ -36,6 +36,19 @@ const CUSTOM_WALLPAPER_ALPHA: f64 = 0.22;
 const CONFIG_DEBOUNCE_MS: u64 = 120;
 const SYNC_OUTPUT_FALLBACK_MS: u64 = 200;
 const MAX_PTY_DRAIN_BYTES: usize = 128 * 1024;
+/// Larger PTY drain cap while a replay freeze is active so 500 KiB+ TUI history redraws drain in one pass (`H254`).
+const REPLAY_PTY_DRAIN_BYTES: usize = 2 * 1024 * 1024;
+/// Quiet interval after the last replay chunk before releasing the frozen snapshot atomically (`H254`).
+/// Wide enough (`120 ms`) to survive brief Node.js/V8 GC or 2-core CPU scheduling gaps mid-500 KiB replay.
+const REPLAY_QUIESCE_MS: u64 = 120;
+/// Hard ceiling for holding a post-`SIGWINCH` transient-collapse snapshot while waiting for full redraw (`H254`).
+const REPLAY_TRANSIENT_CAP_MS: u64 = 450;
+/// Hard ceiling for holding a full `CSI 2 J` history replay snapshot so continuous streams never stall (`H254`).
+const REPLAY_FULL_CAP_MS: u64 = 1200;
+/// Minimum interval between immediate `SIGWINCH` dispatches; faster steps (border drags) coalesce cleanly (`H254`).
+const PTY_RESIZE_IMMEDIATE_COOLDOWN_US: i64 = 120_000;
+/// Trailing debounce when coalescing rapid resize steps during continuous border drags (`H254`).
+const PTY_RESIZE_COALESCE_MS: u64 = 75;
 const IMAGE_SUFFIXES: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 const CSS: &str = r"
@@ -372,6 +385,12 @@ struct TermTab {
     scroll_accum: Cell<f64>,
     last_scroll_us: Cell<i64>,
     sync_timer: RefCell<Option<glib::SourceId>>,
+    replay_quiesce_timer: RefCell<Option<glib::SourceId>>,
+    replay_max_timer: RefCell<Option<glib::SourceId>>,
+    replay_max_is_full: Cell<bool>,
+    pty_resize_timer: RefCell<Option<glib::SourceId>>,
+    last_pty_resize_us: Cell<i64>,
+    pending_pty_size: Cell<(u16, u16, u16, u16)>,
     context_menu: RefCell<Option<gtk::Popover>>,
 }
 
@@ -855,6 +874,12 @@ impl TerminalWindow {
             scroll_accum: Cell::new(0.0),
             last_scroll_us: Cell::new(0),
             sync_timer: RefCell::new(None),
+            replay_quiesce_timer: RefCell::new(None),
+            replay_max_timer: RefCell::new(None),
+            replay_max_is_full: Cell::new(false),
+            pty_resize_timer: RefCell::new(None),
+            last_pty_resize_us: Cell::new(0),
+            pending_pty_size: Cell::new((80, 24, 0, 0)),
             context_menu: RefCell::new(None),
         });
 
@@ -909,23 +934,40 @@ impl TerminalWindow {
                 glib::MainContext::default().spawn_local(async move {
                     while let Some(chunk) = rx.next().await {
                         let Some(tab) = tab_rx.upgrade() else { break };
-                        let (replies, title, sync_active, hit_budget) = {
+                        let (replies, title, sync_active, replay_kind, transient_recovered, hit_budget) = {
                             let mut scr = tab.screen.borrow_mut();
                             let mut drained = chunk.len();
                             scr.feed(&chunk);
                             // Drain queued PTY chunks in one bounded batch so multi-chunk TUI frames paint
                             // atomically while massive scroll floods still yield cleanly to GTK's VSync clock.
+                            // During an active replay freeze (`H254`), raise the budget to 2 MiB so 500 KiB+
+                            // TUI history replays finish cleanly in a single pass with zero mid-stream pauses.
                             let mut hit_budget = false;
-                            while drained < MAX_PTY_DRAIN_BYTES
-                                && let Ok(more) = rx.try_recv()
-                            {
+                            loop {
+                                let budget = if scr.replay_freeze_active() {
+                                    REPLAY_PTY_DRAIN_BYTES
+                                } else {
+                                    MAX_PTY_DRAIN_BYTES
+                                };
+                                if drained >= budget {
+                                    hit_budget = true;
+                                    break;
+                                }
+                                let Ok(more) = rx.try_recv() else { break };
                                 drained += more.len();
                                 scr.feed(&more);
-                                if drained >= MAX_PTY_DRAIN_BYTES {
-                                    hit_budget = true;
-                                }
                             }
-                            (scr.take_replies(), scr.title.clone(), scr.sync_output, hit_budget)
+                            if !scr.sync_output {
+                                scr.check_post_sigwinch_collapse();
+                            }
+                            (
+                                scr.take_replies(),
+                                scr.title.clone(),
+                                scr.sync_output,
+                                scr.replay_freeze_kind(),
+                                scr.replay_transient_recovered(),
+                                hit_budget,
+                            )
                         };
                         if !replies.is_empty()
                             && let Some(pty) = tab.pty.borrow().as_ref()
@@ -972,7 +1014,12 @@ impl TerminalWindow {
                             if let Some(id) = tab.sync_timer.borrow_mut().take() {
                                 id.remove();
                             }
-                            schedule_tab_redraw(&tab);
+                            if let Some(kind) = replay_kind {
+                                update_replay_freeze_timers(&tab, kind, transient_recovered);
+                            } else {
+                                cancel_replay_freeze_timers(&tab);
+                                schedule_tab_redraw(&tab);
+                            }
                         }
                         if hit_budget {
                             glib::timeout_future(Duration::from_millis(1)).await;
@@ -1331,6 +1378,10 @@ impl TerminalWindow {
         if let Some(pos) = pos {
             let removed = self.tabs.borrow_mut().remove(pos);
             if let Some(id) = removed.sync_timer.borrow_mut().take() {
+                id.remove();
+            }
+            cancel_replay_freeze_timers(&removed);
+            if let Some(id) = removed.pty_resize_timer.borrow_mut().take() {
                 id.remove();
             }
             if let Some(pop) = removed.context_menu.borrow_mut().take() {
@@ -1952,7 +2003,75 @@ fn pixel_to_cell(tab: &TermTab, x: f64, y: f64) -> (usize, usize) {
     (row, col)
 }
 
-fn resize_tab_grid(tab: &TermTab, width: i32, height: i32) {
+fn cancel_replay_freeze_timers(tab: &TermTab) {
+    if let Some(id) = tab.replay_quiesce_timer.borrow_mut().take() {
+        id.remove();
+    }
+    if let Some(id) = tab.replay_max_timer.borrow_mut().take() {
+        id.remove();
+    }
+    tab.replay_max_is_full.set(false);
+}
+
+fn finish_tab_replay_freeze(tab: &TermTab) {
+    cancel_replay_freeze_timers(tab);
+    tab.screen.borrow_mut().finish_replay_freeze();
+    tab.area.queue_draw();
+}
+
+/// Manage quiescence and hard-cap timers for an active `H254` replay freeze (`SigwinchTransient` or `FullReplay`).
+fn update_replay_freeze_timers(tab: &Rc<TermTab>, kind: ReplayFreezeKind, transient_recovered: bool) {
+    let is_full = kind == ReplayFreezeKind::FullReplay;
+    let arm_quiesce = is_full || transient_recovered;
+
+    if arm_quiesce {
+        if let Some(id) = tab.replay_quiesce_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let t_weak = Rc::downgrade(tab);
+        let id = glib::timeout_add_local_once(Duration::from_millis(REPLAY_QUIESCE_MS), move || {
+            if let Some(t) = t_weak.upgrade() {
+                t.replay_quiesce_timer.borrow_mut().take();
+                finish_tab_replay_freeze(&t);
+            }
+        });
+        tab.replay_quiesce_timer.replace(Some(id));
+    } else if let Some(id) = tab.replay_quiesce_timer.borrow_mut().take() {
+        // Still in post-SIGWINCH 1-row collapse debounce: do NOT prematurely unfreeze on short silence.
+        id.remove();
+    }
+
+    let need_max = tab.replay_max_timer.borrow().is_none() || (is_full && !tab.replay_max_is_full.get());
+    if need_max {
+        if let Some(id) = tab.replay_max_timer.borrow_mut().take() {
+            id.remove();
+        }
+        tab.replay_max_is_full.set(is_full);
+        let cap_ms = if is_full { REPLAY_FULL_CAP_MS } else { REPLAY_TRANSIENT_CAP_MS };
+        let t_weak = Rc::downgrade(tab);
+        let id = glib::timeout_add_local_once(Duration::from_millis(cap_ms), move || {
+            if let Some(t) = t_weak.upgrade() {
+                t.replay_max_timer.borrow_mut().take();
+                finish_tab_replay_freeze(&t);
+            }
+        });
+        tab.replay_max_timer.replace(Some(id));
+    }
+}
+
+fn dispatch_pty_resize(tab: &TermTab, cols: u16, rows: u16, xpixel: u16, ypixel: u16) {
+    tab.screen.borrow_mut().note_sigwinch_sent();
+    tab.last_pty_resize_us.set(glib::monotonic_time());
+    if let Some(pty) = tab.pty.borrow().as_ref() {
+        pty.resize(cols, rows, xpixel, ypixel);
+    }
+}
+
+fn resize_tab_grid(tab: &Rc<TermTab>, width: i32, height: i32) {
+    resize_tab_grid_inner(tab, width, height, true);
+}
+
+fn resize_tab_grid_inner(tab: &Rc<TermTab>, width: i32, height: i32, queue_redraw: bool) {
     let (cw, ch) = tab.cell_size.get();
     if cw <= 1.0 || ch <= 1.0 || width <= 0 || height <= 0 {
         return;
@@ -1968,15 +2087,39 @@ fn resize_tab_grid(tab: &TermTab, width: i32, height: i32) {
         }
         scr.resize(cols, rows);
     }
-    if let Some(pty) = tab.pty.borrow().as_ref() {
-        pty.resize(
-            u16::try_from(cols).unwrap_or(80),
-            u16::try_from(rows).unwrap_or(24),
-            u16::try_from(width).unwrap_or(0),
-            u16::try_from(height).unwrap_or(0),
-        );
+    let cols_u16 = u16::try_from(cols).unwrap_or(80);
+    let rows_u16 = u16::try_from(rows).unwrap_or(24);
+    let xp_u16 = u16::try_from(width).unwrap_or(0);
+    let yp_u16 = u16::try_from(height).unwrap_or(0);
+    tab.pending_pty_size.set((cols_u16, rows_u16, xp_u16, yp_u16));
+
+    // Discrete resizes (slide-out toggle, sibling open/close, initial map) dispatch `SIGWINCH` immediately
+    // with 0 ms latency; rapid continuous border drags coalesce into one clean final `SIGWINCH` so TUIs
+    // never thrash mid-drag (`H254`).
+    let now_us = glib::monotonic_time();
+    let elapsed_us = now_us.saturating_sub(tab.last_pty_resize_us.get());
+    if elapsed_us >= PTY_RESIZE_IMMEDIATE_COOLDOWN_US {
+        if let Some(id) = tab.pty_resize_timer.borrow_mut().take() {
+            id.remove();
+        }
+        dispatch_pty_resize(tab, cols_u16, rows_u16, xp_u16, yp_u16);
+    } else {
+        if let Some(id) = tab.pty_resize_timer.borrow_mut().take() {
+            id.remove();
+        }
+        let t_weak = Rc::downgrade(tab);
+        let id = glib::timeout_add_local_once(Duration::from_millis(PTY_RESIZE_COALESCE_MS), move || {
+            if let Some(t) = t_weak.upgrade() {
+                t.pty_resize_timer.borrow_mut().take();
+                let (c, r, xp, yp) = t.pending_pty_size.get();
+                dispatch_pty_resize(&t, c, r, xp, yp);
+            }
+        });
+        tab.pty_resize_timer.replace(Some(id));
     }
-    tab.area.queue_draw();
+    if queue_redraw {
+        tab.area.queue_draw();
+    }
 }
 
 fn paint_backdrop(cr: &cairo::Context, width: i32, height: i32, visuals: &ThemeVisuals) {
@@ -2562,7 +2705,7 @@ fn draw_terminal(
     cr: &cairo::Context,
     width: i32,
     height: i32,
-    tab: &TermTab,
+    tab: &Rc<TermTab>,
     visuals: &ThemeVisuals,
     font_pt: i32,
 ) {
@@ -2574,11 +2717,14 @@ fn draw_terminal(
     if tab.cell_font_pt.get() != font_pt {
         sync_tab_metrics(area, tab, font_pt);
     }
+    // Guarantee `Screen` grid matches `(width, height)` synchronously BEFORE painting the first
+    // resized frame, even if GTK4 invokes `draw_func` ahead of `DrawingArea::resize` (`H254`).
+    resize_tab_grid_inner(tab, w, h, false);
     let (cw, ch) = tab.cell_size.get();
     let scr = tab.screen.borrow();
     let (cur_r, cur_c, cur_vis, cur_style) = scr.render_cursor();
     let focused = area.has_focus();
-    let show_cursor = scr.scroll_offset == 0 && cur_vis;
+    let show_cursor = (scr.scroll_offset == 0 || scr.replay_freeze_active()) && cur_vis;
     let selection = tab.selection.get();
     let search_hits = tab.search_hits.borrow();
     let active_search = search_hits.get(tab.search_idx.get()).copied();

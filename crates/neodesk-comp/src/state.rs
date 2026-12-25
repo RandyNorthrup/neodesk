@@ -4081,11 +4081,12 @@ impl NeoDeskComp {
                 }
                 let from = prev?;
                 let to = target.to_f64();
-                let changed = (from.loc.x - to.loc.x).abs() >= 1.0
-                    || (from.loc.y - to.loc.y).abs() >= 1.0
-                    || (from.size.w - to.size.w).abs() >= 1.0
-                    || (from.size.h - to.size.h).abs() >= 1.0;
-                if !changed {
+                // Only animate crisp 1:1 pure translations (e.g. swapping equal-sized tiles). Never stretch,
+                // squash, or cross-dissolve mismatched window textures during resizes, sibling splits, or
+                // slide-out menubar height changes (`H254`).
+                let pure_move = (from.size.w - to.size.w).abs() < 1.0 && (from.size.h - to.size.h).abs() < 1.0;
+                let moved = (from.loc.x - to.loc.x).abs() >= 1.0 || (from.loc.y - to.loc.y).abs() >= 1.0;
+                if !pure_move || !moved {
                     return None;
                 }
                 *gen_counter = gen_counter.wrapping_add(1).max(1);
@@ -4237,12 +4238,12 @@ impl NeoDeskComp {
                 let current_size = managed.window.geometry().size;
                 let prev_configured_size = toplevel.current_state().size;
                 let same_output = current_loc.is_some_and(|loc| output_rect.contains(loc));
-                let client_tracks_configure = prev_configured_size.is_some_and(|sz| sz == current_size);
+                let client_tracks_configure = prev_configured_size.is_some_and(|sz| sz == current_size)
+                    || managed.pending_tile_loc.is_some_and(|p| p.size == target_size);
                 let defer_relocate = initial_done
                     && managed.mapping == SurfaceMappingState::Mapped
                     && same_output
                     && client_tracks_configure
-                    && current_loc.is_some_and(|loc| loc != place_loc)
                     && current_size.w > 0
                     && current_size.h > 0
                     && current_size != target_size;
@@ -4264,23 +4265,44 @@ impl NeoDeskComp {
                 let configured_serial = if initial_done { toplevel.send_pending_configure() } else { None };
                 let target_rect = Rectangle::new(place_loc, target_size);
                 let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
-                if transition.is_some() {
+                let clear_stale_transition = managed.transition.is_some()
+                    && prev_visual_f64.is_some_and(|from| {
+                        (from.size.w - f64::from(target_rect.size.w)).abs() >= 1.0
+                            || (from.size.h - f64::from(target_rect.size.h)).abs() >= 1.0
+                    });
+                if transition.is_some() || clear_stale_transition {
                     transition_updates.push((managed.address.clone(), transition));
                 }
-                if defer_relocate && let Some(serial) = configured_serial {
-                    // Hold the window at its existing origin and keep its prior clip rect until the client
-                    // commits the matching resized buffer so exclusive-zone changes (e.g. slide-down menu)
-                    // never clip prematurely and glide/cross-dissolve smoothly (`H190`).
-                    pending_updates.push((
-                        managed.address.clone(),
+                let effective_pending = if defer_relocate {
+                    if let Some(serial) = configured_serial {
                         Some(PendingTileLocation {
                             serial,
                             location: place_loc,
                             size: target_size,
                             tile_rect: Some(target_rect),
                             queued_at: Instant::now(),
-                        }),
-                    ));
+                        })
+                    } else {
+                        // A follow-up relayout (e.g. slide-out tray unmapping right after releasing
+                        // exclusive_zone) asks for the exact same target_size so `send_pending_configure`
+                        // returns `None`: keep holding the in-flight `PendingTileLocation` until the
+                        // client commits the resized buffer instead of teleporting the old buffer early (`H254`).
+                        managed.pending_tile_loc.filter(|p| p.size == target_size).map(|existing| PendingTileLocation {
+                            serial: existing.serial,
+                            location: place_loc,
+                            size: target_size,
+                            tile_rect: Some(target_rect),
+                            queued_at: existing.queued_at,
+                        })
+                    }
+                } else {
+                    None
+                };
+                if let Some(pending) = effective_pending {
+                    // Hold the window at its existing origin and keep its prior clip rect until the client
+                    // commits the matching resized buffer so exclusive-zone changes (slide-out menu) AND
+                    // size-only sibling splits never clip prematurely or warp pixels (`H190`, `H254`).
+                    pending_updates.push((managed.address.clone(), Some(pending)));
                 } else {
                     self.space.map_element(managed.window.clone(), place_loc, false);
                     pending_updates.push((managed.address.clone(), None));
@@ -4306,7 +4328,12 @@ impl NeoDeskComp {
                     })
                     .unwrap_or(rect);
                 let transition = maybe_transition(prev_visual_f64, target_rect, &managed.address, &mut next_gen);
-                if transition.is_some() {
+                let clear_stale_transition = managed.transition.is_some()
+                    && prev_visual_f64.is_some_and(|from| {
+                        (from.size.w - f64::from(target_rect.size.w)).abs() >= 1.0
+                            || (from.size.h - f64::from(target_rect.size.h)).abs() >= 1.0
+                    });
+                if transition.is_some() || clear_stale_transition {
                     transition_updates.push((managed.address.clone(), transition));
                 }
                 self.space.map_element(managed.window.clone(), target_rect.loc, false);
