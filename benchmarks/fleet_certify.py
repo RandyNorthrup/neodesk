@@ -62,6 +62,7 @@ WINESERVER_BIN = "/usr/bin/wineserver"
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 USER_AGENT = "NeoDesk-Compat-Harness/2.0 (+https://github.com/RandyNorthrup/neodesk)"
 CLI_PROBES = [["--version"], ["-V"], ["-v"], ["--help"], ["-h"], ["help"], ["version"]]
+WIN_CLI_PROBES = [["--version"], ["--help"], ["-h"], ["/?"], ["-V"]]
 CRASH_MARKERS = (
     "unhandled exception",
     "page fault",
@@ -1029,6 +1030,74 @@ def run_arch_native_recipe(
     return False, "arch_cli_failed", recipe
 
 
+def _has_real_exe(root_dir: Path) -> bool:
+    bad = ("unins", "setup", "elevat", "crashpad")
+    return any(
+        p.suffix.lower() == ".exe" and not any(b in p.name.lower() for b in bad)
+        for p in root_dir.rglob("*.exe")
+    )
+
+
+def _unpack_windows_installer(dl_file: Path, app_root: Path, job_dir: Path) -> bool:
+    """Fast zero-hang unpacker for Inno Setup, NSIS, Electron-builder ($PLUGINSDIR/app-64.7z), Squirrel (.nupkg), and MSI."""
+    # 1. Try Inno Setup native extractor (0.1s reject on non-Inno, <1s clean unpack on Inno Setup!)
+    inno_probe = job_dir / "inno_probe"
+    try:
+        r_inno = subprocess.run(
+            ["innoextract", "--silent", "--extract", "--output-dir", str(inno_probe), str(dl_file)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=35,
+            check=False,
+        )
+        if r_inno.returncode == 0 and inno_probe.is_dir():
+            src_dir = inno_probe / "app" if (inno_probe / "app").is_dir() and _has_real_exe(inno_probe / "app") else inno_probe
+            if _has_real_exe(src_dir):
+                shutil.copytree(src_dir, app_root, dirs_exist_ok=True)
+                return True
+    except Exception:
+        pass
+    finally:
+        safe_rmtree(inno_probe)
+
+    # 2. Try 7z extraction (handles NSIS, 7z-SFX, WiX/MSI, Electron-builder, Squirrel)
+    sfx_probe = job_dir / "sfx_probe"
+    try:
+        r7 = subprocess.run(
+            ["7z", "x", "-y", f"-o{sfx_probe}", str(dl_file)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=35,
+            check=False,
+        )
+        if r7.returncode == 0 and sfx_probe.is_dir():
+            # Unwrap nested Electron-builder (`$PLUGINSDIR/app-64.7z`) or Squirrel (`*-full.nupkg`) bundles!
+            nested = sorted(
+                [
+                    p
+                    for p in sfx_probe.rglob("*")
+                    if p.is_file()
+                    and (
+                        p.name.lower() in ("app-64.7z", "app-32.7z")
+                        or p.name.lower().endswith(("-full.nupkg", ".nupkg"))
+                    )
+                ],
+                key=lambda p: (0 if "64" in p.name else 1, -p.stat().st_size),
+            )
+            for inner in nested[:2]:
+                if _extract_archive(inner, app_root) and _has_real_exe(app_root):
+                    return True
+            if _has_real_exe(sfx_probe):
+                shutil.copytree(sfx_probe, app_root, dirs_exist_ok=True)
+                return True
+    except Exception:
+        pass
+    finally:
+        safe_rmtree(sfx_probe)
+
+    return False
+
+
 def run_windows_portable_or_installer(
     recipe: dict[str, Any],
     comp: HeadlessComp,
@@ -1048,7 +1117,7 @@ def run_windows_portable_or_installer(
         ext = ".exe"
     # Never name the payload `installer.exe` because candidate discovery skips `*installer*` helpers!
     dl_file = job_dir / f"payload_dl{ext}"
-    ok, err = download_file(url, dl_file, max_mb=max_mb, timeout=40)
+    ok, err = download_file(url, dl_file, max_mb=max_mb, timeout=45)
     if not ok:
         return False, err, recipe
 
@@ -1070,72 +1139,75 @@ def run_windows_portable_or_installer(
         ):
             if not _extract_archive(dl_file, app_root):
                 return False, "extract_failed", recipe
-        elif inst_type == "portable_exe" or (inst.get("method") == "scoop" and ext == ".exe"):
-            # Scoop `.exe` payloads may be either portable EXEs or NSIS/7z-SFX archives: try 7z unpack first if archive!
-            unpacked = False
-            if inst.get("method") == "scoop":
-                sfx_dir = job_dir / "sfx_probe"
-                r7 = subprocess.run(
-                    ["7z", "x", "-y", f"-o{sfx_dir}", str(dl_file)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=35,
-                    check=False,
+            # Unwrap single nested archive or installer inside a zip bundle if no top-level EXEs exist yet
+            if not _has_real_exe(app_root):
+                inner_bins = sorted(
+                    [p for p in app_root.rglob("*") if p.is_file() and p.suffix.lower() in (".exe", ".msi", ".7z", ".zip", ".nupkg")],
+                    key=lambda p: -p.stat().st_size,
                 )
-                if r7.returncode == 0 and any(
-                    p.suffix.lower() == ".exe" and not any(b in p.name.lower() for b in ("unins", "setup"))
-                    for p in sfx_dir.rglob("*.exe")
-                ):
-                    shutil.copytree(sfx_dir, app_root, dirs_exist_ok=True)
-                    unpacked = True
-                safe_rmtree(sfx_dir)
+                for ib in inner_bins[:2]:
+                    if ib.suffix.lower() in (".7z", ".zip", ".nupkg"):
+                        _extract_archive(ib, app_root)
+                    else:
+                        _unpack_windows_installer(ib, app_root, job_dir)
+                    if _has_real_exe(app_root):
+                        break
+        elif inst_type == "portable_exe" or (inst.get("method") == "scoop" and ext == ".exe"):
+            # Scoop `.exe` payloads may be portable EXEs OR Inno/NSIS/Electron-builder installers!
+            unpacked = _unpack_windows_installer(dl_file, app_root, job_dir)
             if not unpacked:
                 exe_name = inst.get("exe_name") or (Path(hint_name).name if hint_name.lower().endswith(".exe") else f"{re.sub(r'[^a-zA-Z0-9_-]', '', recipe['name']) or 'app'}.exe")
                 shutil.copy2(dl_file, app_root / exe_name)
         else:
-            # Snapshot existing EXEs in Program Files & AppData before silent install
-            pf_dirs = [
-                pfx / "drive_c" / "Program Files",
-                pfx / "drive_c" / "Program Files (x86)",
-                pfx / "drive_c" / "users" / os.environ.get("USER", "randy") / "AppData" / "Local",
-            ]
-            before_exes: set[Path] = set()
-            for d in pf_dirs:
-                if d.is_dir():
-                    before_exes.update(d.rglob("*.exe"))
-            silent = inst.get("silent_args") or (
-                ["/qn", "/norestart"] if ext == ".msi" else ["/S", "/VERYSILENT", "/NORESTART"]
-            )
-            if ext == ".msi":
-                icmd = [WINE_BIN, "msiexec", "/i", str(dl_file)] + silent
-            else:
-                icmd = [WINE_BIN, str(dl_file)] + silent
-            iproc = subprocess.Popen(
-                icmd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-            try:
-                iproc.wait(timeout=55)
-            except subprocess.TimeoutExpired:
-                kill_proc_tree(iproc)
-                return False, "install_timeout", recipe
-            after_exes: list[Path] = []
-            for d in pf_dirs:
-                if d.is_dir():
-                    for p in d.rglob("*.exe"):
-                        if p not in before_exes and "unins" not in p.name.lower() and "setup" not in p.name.lower():
-                            after_exes.append(p)
-            if after_exes:
-                app_root = after_exes[0].parent
-            elif ext == ".exe" and detect_pe_subsystem(dl_file) in ("gui", "cli"):
-                # Portable single-EXE that didn't install anything into Program Files
-                shutil.copy2(dl_file, app_root / dl_file.name)
-            else:
-                return False, "install_no_exe", recipe
+            # First try fast native unpack (Inno Setup / NSIS / Electron-builder / MSI) to avoid installer wizard hangs!
+            unpacked = _unpack_windows_installer(dl_file, app_root, job_dir)
+            if not unpacked:
+                # Snapshot existing EXEs in Program Files, ProgramData & AppData before silent install
+                user_name = os.environ.get("USER", "randy")
+                pf_dirs = [
+                    pfx / "drive_c" / "Program Files",
+                    pfx / "drive_c" / "Program Files (x86)",
+                    pfx / "drive_c" / "ProgramData",
+                    pfx / "drive_c" / "users" / user_name / "AppData" / "Local",
+                    pfx / "drive_c" / "users" / user_name / "AppData" / "Roaming",
+                ]
+                before_exes: set[Path] = set()
+                for d in pf_dirs:
+                    if d.is_dir():
+                        before_exes.update(d.rglob("*.exe"))
+                silent = inst.get("silent_args") or (
+                    ["/qn", "/norestart"] if ext == ".msi" else ["/S", "/VERYSILENT", "/NORESTART"]
+                )
+                if ext == ".msi":
+                    icmd = [WINE_BIN, "msiexec", "/i", str(dl_file)] + silent
+                else:
+                    icmd = [WINE_BIN, str(dl_file)] + silent
+                iproc = subprocess.Popen(
+                    icmd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                try:
+                    iproc.wait(timeout=38)
+                except subprocess.TimeoutExpired:
+                    kill_proc_tree(iproc)
+                    return False, "install_timeout", recipe
+                after_exes: list[Path] = []
+                for d in pf_dirs:
+                    if d.is_dir():
+                        for p in d.rglob("*.exe"):
+                            if p not in before_exes and "unins" not in p.name.lower() and "setup" not in p.name.lower():
+                                after_exes.append(p)
+                if after_exes:
+                    app_root = after_exes[0].parent
+                elif ext == ".exe" and detect_pe_subsystem(dl_file) in ("gui", "cli"):
+                    # Portable single-EXE that didn't install anything into Program Files
+                    shutil.copy2(dl_file, app_root / dl_file.name)
+                else:
+                    return False, "install_no_exe", recipe
 
         dl_file.unlink(missing_ok=True)
 
@@ -1176,7 +1248,7 @@ def run_windows_portable_or_installer(
             if subsys == "gui" or recipe.get("launch", {}).get("probe_type") == "gui":
                 shot = job_dir / "shot.png"
                 ok, code, proof = verify_gui_process(
-                    comp, [WINE_BIN, str(exe)], env, exe.parent, shot, timeout_secs=11.0
+                    comp, [WINE_BIN, str(exe)], env, exe.parent, shot, timeout_secs=13.0
                 )
                 if ok:
                     recipe["kind"] = "gui"
@@ -1186,7 +1258,7 @@ def run_windows_portable_or_installer(
                     return False, code, recipe
             else:
                 saved_args = recipe.get("launch", {}).get("cli_args")
-                probes = [saved_args] + CLI_PROBES if isinstance(saved_args, list) and saved_args else CLI_PROBES
+                probes = [saved_args] + WIN_CLI_PROBES if isinstance(saved_args, list) and saved_args else WIN_CLI_PROBES
                 ok, used_args, proof = verify_cli_binary(
                     [WINE_BIN, str(exe)], env, exe.parent, probe_args=probes, timeout_secs=9.0
                 )
@@ -1258,6 +1330,8 @@ def discover_scoop_candidates(work_root: Path, already: set[str], limit: int, of
         ("scoop-extras", "https://github.com/ScoopInstaller/Extras.git"),
         ("scoop-nirsoft", "https://github.com/ScoopInstaller/Nirsoft.git"),
         ("scoop-games", "https://github.com/Calinou/scoop-games.git"),
+        ("scoop-sysinternals", "https://github.com/niheaven/scoop-sysinternals.git"),
+        ("scoop-dorado", "https://github.com/chawyehsu/dorado.git"),
         ("scoop-nonportable", "https://github.com/ScoopInstaller/Nonportable.git"),
         ("scoop-main", "https://github.com/ScoopInstaller/Main.git"),
         ("scoop-versions", "https://github.com/ScoopInstaller/Versions.git"),
@@ -1505,6 +1579,7 @@ def discover_choco_candidates(already: set[str], limit: int, offset: int = 0) ->
         "m": "http://schemas.microsoft.com/ado/2007/08/dataservices/metadata",
         "d": "http://schemas.microsoft.com/ado/2007/08/dataservices",
     }
+    seen_bases: set[str] = set()
     while len(out) < limit and skip < offset + max(limit * 4, 2000):
         url = (
             "https://community.chocolatey.org/api/v2/Packages()"
@@ -1535,11 +1610,13 @@ def discover_choco_candidates(already: set[str], limit: int, offset: int = 0) ->
             if not pkg_id or not nupkg_url:
                 continue
             low = pkg_id.lower()
-            if any(s in low for s in SKIP_WIN_SUBSTRS) or low.endswith((".install", ".portable", ".commandline")):
+            if any(s in low for s in SKIP_WIN_SUBSTRS):
                 continue
             rid = f"choco:{pkg_id}"
-            if rid in already:
+            base = re.sub(r"\.(?:install|portable|commandline)$", "", low)
+            if rid in already or f"choco:{base}" in already or base in seen_bases:
                 continue
+            seen_bases.add(base)
             out.append(
                 {
                     "id": rid,
@@ -1578,11 +1655,15 @@ def run_choco_recipe(
     if not _extract_archive(nupkg, ext_dir):
         return False, "choco_nupkg_extract_failed", recipe
     nupkg.unlink(missing_ok=True)
-    # 1. Check for directly bundled executables inside the .nupkg (portable Chocolatey packages!)
+    # 1. Check for directly bundled executables or archives inside the .nupkg (portable Chocolatey packages!)
     embedded_exes = [
         p
-        for p in ext_dir.rglob("*.exe")
-        if not any(b in p.name.lower() for b in ("unins", "setup", "install", "7z"))
+        for p in ext_dir.rglob("*")
+        if p.is_file()
+        and (
+            (p.suffix.lower() == ".exe" and not any(b in p.name.lower() for b in ("unins", "setup", "install", "7z")))
+            or p.suffix.lower() in (".zip", ".7z")
+        )
     ]
     if embedded_exes:
         recipe["install"]["installer_url"] = nupkg_url
@@ -1946,7 +2027,26 @@ def run_batch(args: argparse.Namespace) -> None:
     )
     pfx_tpl = PrefixTemplate(work_root)
 
-    already_device = load_jsonl_ids(results_path)
+    retry_prefixes = tuple(c.strip() for c in args.retry_codes.split(",") if c.strip())
+    if retry_prefixes and results_path.is_file():
+        already_device = set()
+        with open(results_path, encoding="utf-8") as fh:
+            for ln in fh:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                    if rec.get("passed"):
+                        already_device.add(rec["id"])
+                    else:
+                        pf = str(rec.get("proof") or "")
+                        if not any(pf.startswith(p) for p in retry_prefixes):
+                            already_device.add(rec["id"])
+                except Exception:
+                    pass
+    else:
+        already_device = load_jsonl_ids(results_path)
     already_catalog = {e["id"] for e in json.loads(FLEET_CATALOG.read_text()).get("entries", [])}
     saved_recipes = load_jsonl_ids(RECIPES_PATH)
 
@@ -2093,6 +2193,7 @@ def main() -> None:
     ap.add_argument("--min-ram-mb", type=int, default=2048, help="Min available RAM in MiB before starting a job")
     ap.add_argument("--max-load", type=float, default=6.0, help="Max 1-min loadavg before throttling")
     ap.add_argument("--max-download-mb", type=int, default=100, help="Max single installer/package size in MiB")
+    ap.add_argument("--retry-codes", default="", help="Comma-separated failure proof prefixes to retry (e.g. too_large,install_timeout)")
     ap.add_argument("--backfill-recipes", action="store_true", help="Backfill recipes for existing fleet-catalog.json entries")
     ap.add_argument("--merge", action="store_true", help="Merge all fleet-results-*.jsonl into fleet-catalog.json")
     ap.add_argument("--clean-after", action="store_true", help="Wipe work-root completely after batch completes")
