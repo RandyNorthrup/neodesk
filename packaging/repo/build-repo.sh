@@ -150,6 +150,17 @@ sed -i -e "s/^pkgver=.*/pkgver=${chrome_ver}/" -e "s/^sha256sums=.*/sha256sums=(
 echo "==> Building google-chrome ($chrome_ver) native Arch package..."
 (cd "$work/google-chrome" && makepkg --nodeps --noconfirm)
 
+if [ "${NEODESK_BUILD_NVIDIA_580XX:-0}" = "1" ]; then
+	echo "==> Building NVIDIA 580xx legacy proprietary driver suite (Maxwell/Pascal/Volta — GTX 1080 Ti, etc.)..."
+	for nv_aur in nvidia-580xx-utils lib32-nvidia-580xx-utils nvidia-580xx-settings; do
+		git clone --depth=1 "https://aur.archlinux.org/${nv_aur}.git" "$work/$nv_aur"
+		if [ "$nv_aur" = "lib32-nvidia-580xx-utils" ]; then
+			ln -sf "$work"/nvidia-580xx-utils/NVIDIA-Linux-x86_64-*.run "$work/$nv_aur/"
+		fi
+		(cd "$work/$nv_aur" && makepkg --nodeps --noconfirm)
+	done
+fi
+
 mkdir -p "$out_dir"
 cp "$work"/neodesk/neodesk-[0-9]*.pkg.tar.zst "$out_dir/"
 cp "$work"/neodesk-live/neodesk-live-[0-9]*.pkg.tar.zst "$out_dir/"
@@ -173,6 +184,11 @@ fi
 if [ -d "$work/displaylink" ]; then
 	cp "$work"/displaylink/displaylink-[0-9]*.pkg.tar.zst "$out_dir/"
 fi
+for nv_aur in nvidia-580xx-utils lib32-nvidia-580xx-utils nvidia-580xx-settings; do
+	if [ -d "$work/$nv_aur" ]; then
+		cp "$work/$nv_aur"/*.pkg.tar.zst "$out_dir/"
+	fi
+done
 
 echo "==> Indexing [neodesk] Pacman repository database..."
 repo_args=()

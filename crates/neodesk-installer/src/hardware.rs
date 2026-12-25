@@ -8,6 +8,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use neodesk_core::nvidia::{
+    NvidiaDriverBranch, detect_nvidia_gpus_in, driver_packages as nvidia_driver_packages, required_driver_branch,
+};
+
 /// Detected discrete or integrated GPU vendor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum GpuVendor {
@@ -50,8 +54,24 @@ pub fn detect_gpus_in(sysfs_pci: &Path) -> Vec<GpuVendor> {
 }
 
 /// Return the optimal Arch + `[multilib]` Vulkan/Wayland gaming driver packages for `vendors`.
+///
+/// Defaults NVIDIA entries to [`NvidiaDriverBranch::OpenModern`]; use
+/// [`gpu_driver_packages_with_nvidia`] or [`gpu_driver_packages_for_sysfs`] when exact PCI device
+/// IDs are available so Maxwell/Pascal/Volta GPUs (e.g. GTX 1080 Ti) receive `nvidia-580xx-*`
+/// and pre-Maxwell GPUs receive Mesa Nouveau.
 #[must_use]
 pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
+    let nvidia_branch = vendors.contains(&GpuVendor::Nvidia).then_some(NvidiaDriverBranch::OpenModern);
+    gpu_driver_packages_with_nvidia(vendors, nvidia_branch)
+}
+
+/// Return the optimal Arch + `[multilib]` + `[neodesk]` driver packages for `vendors` and an
+/// exact [`NvidiaDriverBranch`] (classified from PCI device IDs via `neodesk_core::nvidia`).
+#[must_use]
+pub fn gpu_driver_packages_with_nvidia(
+    vendors: &[GpuVendor],
+    nvidia_branch: Option<NvidiaDriverBranch>,
+) -> Vec<&'static str> {
     let mut pkgs = BTreeSet::from([
         "mesa",
         "lib32-mesa",
@@ -62,6 +82,7 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
         "vulkan-icd-loader",
         "lib32-vulkan-icd-loader",
     ]);
+    let hybrid_igpu = vendors.contains(&GpuVendor::Intel) || vendors.contains(&GpuVendor::Amd);
     for vendor in vendors {
         match vendor {
             GpuVendor::Amd => {
@@ -72,19 +93,23 @@ pub fn gpu_driver_packages(vendors: &[GpuVendor]) -> Vec<&'static str> {
                 pkgs.extend(["vulkan-intel", "lib32-vulkan-intel", "intel-media-driver", "intel-compute-runtime"]);
             }
             GpuVendor::Nvidia => {
-                pkgs.extend([
-                    "nvidia-open-dkms",
-                    "nvidia-utils",
-                    "lib32-nvidia-utils",
-                    "opencl-nvidia",
-                    "lib32-opencl-nvidia",
-                    "nvidia-settings",
-                    "libva-nvidia-driver",
-                ]);
+                let branch = nvidia_branch.unwrap_or(NvidiaDriverBranch::OpenModern);
+                pkgs.extend(nvidia_driver_packages(branch, hybrid_igpu));
             }
         }
     }
     pkgs.into_iter().collect()
+}
+
+/// Inspect `sysfs_pci` (`/sys/bus/pci/devices`) and return the exact generation-aware driver
+/// packages for every connected GPU (including `nvidia-580xx-*` for Pascal/Maxwell/Volta cards
+/// such as GTX 1080 Ti and `nvidia-open-dkms` for Turing/Ampere/Ada/Blackwell).
+#[must_use]
+pub fn gpu_driver_packages_for_sysfs(sysfs_pci: &Path) -> Vec<&'static str> {
+    let vendors = detect_gpus_in(sysfs_pci);
+    let nv_gpus = detect_nvidia_gpus_in(sysfs_pci);
+    let nv_branch = required_driver_branch(&nv_gpus);
+    gpu_driver_packages_with_nvidia(&vendors, nv_branch)
 }
 
 /// Human-readable description of the built-in hardware video acceleration stack for `vendors`.
@@ -582,10 +607,36 @@ mod tests {
             "nvidia-open-dkms",
             "nvidia-utils",
             "lib32-nvidia-utils",
+            "nvidia-prime",
             "lib32-vulkan-icd-loader",
         ] {
             assert!(pkgs.contains(&expected), "missing driver package {expected}");
         }
+    }
+
+    #[test]
+    fn selects_nvidia_580xx_automatically_for_pascal_gtx_1080_ti() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let gpu = tmp.path().join("0000:01:00.0");
+        fs::create_dir_all(&gpu).expect("mkdir");
+        fs::write(gpu.join("class"), "0x030000\n").expect("class");
+        fs::write(gpu.join("vendor"), "0x10de\n").expect("vendor");
+        fs::write(gpu.join("device"), "0x1b06\n").expect("device");
+
+        let pkgs = gpu_driver_packages_for_sysfs(tmp.path());
+        for expected in [
+            "nvidia-580xx-dkms",
+            "nvidia-580xx-utils",
+            "lib32-nvidia-580xx-utils",
+            "opencl-nvidia-580xx",
+            "lib32-opencl-nvidia-580xx",
+            "nvidia-580xx-settings",
+            "libva-nvidia-driver",
+            "egl-wayland",
+        ] {
+            assert!(pkgs.contains(&expected), "missing 580xx package {expected}: {pkgs:?}");
+        }
+        assert!(!pkgs.contains(&"nvidia-open-dkms"), "GTX 1080 Ti must never select nvidia-open-dkms");
     }
 
     #[test]

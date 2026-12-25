@@ -1250,11 +1250,20 @@ mod tests {
         let handle = std::thread::spawn(move || {
             let _ = run_worker_daemon("127.0.0.1", port, None, &bg_secret, &stop_bg);
         });
-        std::thread::sleep(Duration::from_millis(80));
 
         let ep = format!("127.0.0.1:{port}");
-        let err = probe_peer(&ep, "wrong-secret", Duration::from_secs(2)).expect_err("must reject wrong secret");
-        assert!(err.contains("unauthorized"));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let err = loop {
+            match probe_peer(&ep, "wrong-secret", Duration::from_secs(2)) {
+                Err(e) if e.contains("unauthorized") => break e,
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(e) => break e,
+                Ok(_) => panic!("must reject wrong secret"),
+            }
+        };
+        assert!(err.contains("unauthorized"), "unexpected probe error: {err}");
 
         let info = probe_peer(&ep, &secret, Duration::from_secs(2)).expect("valid secret must succeed");
         assert!(info.cpu_cores >= 1);

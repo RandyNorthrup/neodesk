@@ -108,6 +108,7 @@ package() {
 	install -Dm644 data/systemd/scx_lavd.service "$pkgdir/usr/lib/systemd/system/scx_lavd.service"
 	install -Dm644 data/systemd/neodesk-davinci-fix.path "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.path"
 	install -Dm644 data/systemd/neodesk-davinci-fix.service "$pkgdir/usr/lib/systemd/system/neodesk-davinci-fix.service"
+	install -Dm644 data/systemd/neodesk-gpu-driver.service "$pkgdir/usr/lib/systemd/system/neodesk-gpu-driver.service"
 	install -Dm644 data/systemd/neodesk-session.target "$pkgdir/usr/lib/systemd/user/neodesk-session.target"
 	install -Dm644 data/systemd/neodesk-warm.service "$pkgdir/usr/lib/systemd/user/neodesk-warm.service"
 	install -Dm644 data/systemd/neodesk-indexer.service "$pkgdir/usr/lib/systemd/user/neodesk-indexer.service"

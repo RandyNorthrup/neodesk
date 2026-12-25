@@ -1,0 +1,16 @@
+[Unit]
+Description=NeoDesk OS Automatic GPU Driver Generation Sync (NVIDIA 580xx / Open / Nouveau)
+Documentation=https://github.com/RandyNorthrup/neodesk
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=greetd.service display-manager.service
+ConditionPathExists=/sys/bus/pci/devices
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/neodesk/neodesk-helper gpu-sync --apply
+TimeoutStartSec=300
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

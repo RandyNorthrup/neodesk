@@ -31,8 +31,12 @@ post_install() {
 			udisks2.service \
 			scx_lavd.service \
 			neodesk-davinci-fix.path \
+			neodesk-gpu-driver.service \
 			seatd.service >/dev/null 2>&1 || true
 		systemctl start neodesk-davinci-fix.path >/dev/null 2>&1 || true
+		if [ -f /usr/lib/systemd/system/nvidia-suspend.service ]; then
+			systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service >/dev/null 2>&1 || true
+		fi
 		if [ -f /usr/lib/systemd/system/displaylink.service ]; then
 			systemctl enable displaylink.service >/dev/null 2>&1 || true
 		fi

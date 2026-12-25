@@ -14,6 +14,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use neodesk_core::nvidia::{
+    NvidiaDriverBranch, conflicting_driver_packages, detect_nvidia_gpus_in, required_driver_branch,
+};
+
 use crate::crypto::{
     DESKTOP_RECOVERY_FILENAME, RecoveryKey, luks2_add_recovery_key_argv, luks2_format_argv,
     render_recovery_key_document, write_recovery_key_file,
@@ -22,7 +26,7 @@ use crate::disk::{
     BTRFS_MOUNT_OPTS, ESP_SIZE_MIB, FreeSpaceSide, PartitionPlan, ResizeMoveOp, TargetKind, format_bytes, render_fstab,
     render_installed_limine_conf,
 };
-use crate::hardware::{GpuVendor, detect_gpus_in, gpu_driver_packages};
+use crate::hardware::{GpuVendor, detect_gpus_in, gpu_driver_packages_with_nvidia};
 
 /// Marker directory present when booted from a NeoDesk OS / Arch live ISO without `copytoram`.
 pub const LIVE_ISO_MARKER: &str = "/run/archiso/bootmnt";
@@ -1261,8 +1265,22 @@ pub fn target_install_packages<'a>(
     is_online_iso: bool,
     extra_packages: &[&'a str],
 ) -> Vec<&'a str> {
+    let nvidia_branch = gpus.contains(&GpuVendor::Nvidia).then_some(NvidiaDriverBranch::OpenModern);
+    target_install_packages_with_nvidia(gpus, nvidia_branch, is_online_iso, extra_packages)
+}
+
+/// Generation-aware variant of [`target_install_packages`] selecting `nvidia-580xx-*` for
+/// Maxwell/Pascal/Volta (e.g. GTX 1080 Ti), `nvidia-open-dkms` for Turing+, or Mesa Nouveau
+/// for pre-Maxwell GPUs.
+#[must_use]
+pub fn target_install_packages_with_nvidia<'a>(
+    gpus: &[GpuVendor],
+    nvidia_branch: Option<NvidiaDriverBranch>,
+    is_online_iso: bool,
+    extra_packages: &[&'a str],
+) -> Vec<&'a str> {
     let (pacman_extra, _) = split_target_packages(extra_packages);
-    let mut pkgs: BTreeSet<&'a str> = gpu_driver_packages(gpus).into_iter().collect();
+    let mut pkgs: BTreeSet<&'a str> = gpu_driver_packages_with_nvidia(gpus, nvidia_branch).into_iter().collect();
     if is_online_iso {
         pkgs.extend(ONLINE_COMPLETION_PACKAGES.iter().copied());
     }
@@ -1331,10 +1349,15 @@ pub fn finalize_live_target(
     }
 
     let is_online_iso = Path::new(ONLINE_ISO_MARKER).exists();
-    let gpus = detect_gpus_in(Path::new("/sys/bus/pci/devices"));
-    let has_nvidia = gpus.contains(&GpuVendor::Nvidia);
+    let pci_root = Path::new("/sys/bus/pci/devices");
+    let gpus = detect_gpus_in(pci_root);
+    let nvidia_gpus = detect_nvidia_gpus_in(pci_root);
+    let nvidia_branch = required_driver_branch(&nvidia_gpus);
+    let has_proprietary_nvidia =
+        matches!(nvidia_branch, Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580));
     let (_, flatpak_apps) = split_target_packages(extra_packages);
-    install_missing_target_packages(root, &gpus, is_online_iso, extra_packages, emit);
+    install_missing_target_packages(root, &gpus, nvidia_branch, is_online_iso, extra_packages, emit);
+    configure_target_nvidia_support(root, nvidia_branch);
 
     finalize_target_services_and_caches(root, &flatpak_apps, emit)?;
     configure_target_browser_selection(root, account, extra_packages);
@@ -1345,7 +1368,7 @@ pub fn finalize_live_target(
     run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/mkinitcpio", "-P"], None)?;
 
     emit(0.96, "Installing silent unified UEFI + Legacy BIOS bootloader (Limine)…");
-    install_target_limine_bootloader(root, plan, mounted, has_nvidia)?;
+    install_target_limine_bootloader(root, plan, mounted, has_proprietary_nvidia)?;
     verify_target_boot_artifacts(root, &staged_kernels)?;
 
     let _ = run_logged("/usr/bin/sync", &[], None);
@@ -1394,6 +1417,7 @@ fn initialize_target_machine_and_services(root: &Path) {
             "bolt.service",
             "power-profiles-daemon.service",
             "scx_lavd.service",
+            "neodesk-gpu-driver.service",
             "seatd.service",
         ],
         None,
@@ -1449,22 +1473,40 @@ fn initialize_target_pacman_keyring(root: &Path) {
 fn install_missing_target_packages(
     root: &Path,
     gpus: &[GpuVendor],
+    nvidia_branch: Option<NvidiaDriverBranch>,
     is_online_iso: bool,
     extra_packages: &[&str],
     emit: &mut dyn FnMut(f64, &str),
 ) {
     initialize_target_pacman_keyring(root);
-    let pkgs = target_install_packages(gpus, is_online_iso, extra_packages);
+    let pkgs = target_install_packages_with_nvidia(gpus, nvidia_branch, is_online_iso, extra_packages);
+    let installed: BTreeSet<String> =
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
+            .map_or_default(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect());
+
+    // On pre-Maxwell GPUs (Nouveau fallback), strip any ISO-bundled proprietary NVIDIA packages so
+    // `nouveau` is never blacklisted on the installed system.
+    if nvidia_branch == Some(NvidiaDriverBranch::NouveauFallback) {
+        let stale: Vec<&str> = conflicting_driver_packages(NvidiaDriverBranch::NouveauFallback)
+            .iter()
+            .copied()
+            .filter(|p| installed.contains(*p))
+            .collect();
+        if !stale.is_empty() {
+            let mut rm = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Rdd", "--noconfirm", "--"];
+            rm.extend(stale);
+            let _ = run_logged("/usr/bin/arch-chroot", &rm, None);
+        }
+    }
+
     if !pkgs.is_empty() {
-        let installed: BTreeSet<String> =
-            run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
-                .map_or_default(|out| out.lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect());
         let missing: Vec<&str> = pkgs.into_iter().filter(|p| !installed.contains(*p)).collect();
         if missing.is_empty() {
             log_line("All hardware & requested packages are already installed offline; skipping pacman network sync.");
         } else {
             emit(0.90, &format!("Installing {} hardware & optional packages in parallel…", missing.len()));
-            let mut argv = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Syu", "--noconfirm", "--needed", "--"];
+            // `--ask 4` automatically confirms replacing conflicting nvidia-open-* <-> nvidia-580xx-*.
+            let mut argv = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Syu", "--noconfirm", "--ask", "4", "--needed", "--"];
             argv.extend(missing);
             let _ = run_logged("/usr/bin/arch-chroot", &argv, None);
         }
@@ -1483,6 +1525,33 @@ fn install_missing_target_packages(
             let _ = run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-U", "--noconfirm", pkg_str], None);
         }
         let _ = fs::remove_dir_all(&pkg_dir);
+    }
+}
+
+fn configure_target_nvidia_support(root: &Path, nvidia_branch: Option<NvidiaDriverBranch>) {
+    let mkinit_dir = root.join("etc/mkinitcpio.conf.d");
+    let mkinit_nv = mkinit_dir.join("98-neodesk-nvidia.conf");
+    if matches!(nvidia_branch, Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580)) {
+        let _ = fs::create_dir_all(&mkinit_dir);
+        let _ = fs::write(
+            &mkinit_nv,
+            "# NeoDesk OS early KMS preload for NVIDIA Wayland & silent Plymouth splash\n\
+             MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)\n",
+        );
+        let _ = run_logged(
+            "/usr/bin/arch-chroot",
+            &[
+                TARGET_MOUNT,
+                "/usr/bin/systemctl",
+                "enable",
+                "nvidia-suspend.service",
+                "nvidia-hibernate.service",
+                "nvidia-resume.service",
+            ],
+            None,
+        );
+    } else {
+        let _ = fs::remove_file(&mkinit_nv);
     }
 }
 

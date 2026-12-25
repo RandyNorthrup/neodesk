@@ -23,6 +23,7 @@ pub mod lock_config;
 pub mod memory;
 pub mod menubar;
 pub mod migrate;
+pub mod nvidia;
 pub mod paths;
 pub mod process;
 pub mod pyjson;

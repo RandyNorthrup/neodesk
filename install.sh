@@ -251,8 +251,19 @@ configure_silent_boot() {
 				*) kms_mods="${kms_mods:+$kms_mods }$dname" ;;
 				esac
 				;;
+			nvidia)
+				for nvmod in nvidia nvidia_modeset nvidia_uvm nvidia_drm; do
+					case " $kms_mods " in
+					*" $nvmod "*) ;;
+					*) kms_mods="${kms_mods:+$kms_mods }$nvmod" ;;
+					esac
+				done
+				;;
 			esac
 		done
+		if [ -x /usr/lib/neodesk/neodesk-helper ]; then
+			sudo /usr/lib/neodesk/neodesk-helper gpu-sync --apply >/dev/null 2>&1 || true
+		fi
 		if [ -n "$kms_mods" ]; then
 			printf '# NeoDesk OS early KMS preload for instant graphical Plymouth splash\nMODULES+=(%s)\n' "$kms_mods" |
 				sudo tee /etc/mkinitcpio.conf.d/98-neodesk-kms.conf >/dev/null

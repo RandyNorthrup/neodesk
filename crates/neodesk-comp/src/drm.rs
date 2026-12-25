@@ -2616,8 +2616,44 @@ fn session_unit_commands(action: &'static str, units: &[&'static str]) -> Vec<Ve
     units.iter().map(|unit| vec!["--user", "--no-block", action, *unit]).collect()
 }
 
+/// True when an active proprietary NVIDIA DRM device is the host's primary/sole GPU
+/// (so VA-API NVDEC hardware video decoding can be enabled via `libva-nvidia-driver`
+/// without overriding Intel/AMD VA-API on hybrid laptops).
+fn should_enable_nvidia_vaapi(drm_root: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(drm_root) else {
+        return false;
+    };
+    let mut has_nvidia = false;
+    let mut has_other_hw_gpu = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let Ok(vendor) = std::fs::read_to_string(dev.join("vendor")) else { continue };
+        let driver = std::fs::read_link(dev.join("driver"))
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        if vendor.trim().eq_ignore_ascii_case("0x10de") && driver == "nvidia" {
+            has_nvidia = true;
+        } else if matches!(vendor.trim().to_ascii_lowercase().as_str(), "0x8086" | "0x1002") {
+            has_other_hw_gpu = true;
+        }
+    }
+    has_nvidia && !has_other_hw_gpu
+}
+
 fn start_bare_metal_session_services(wayland_display: &str, control_socket: &Path, events_socket: &Path) {
     let mut pairs = session_env_pairs(wayland_display, None, control_socket, events_socket);
+    if should_enable_nvidia_vaapi(Path::new("/sys/class/drm")) {
+        for (key, val) in [("LIBVA_DRIVER_NAME", "nvidia"), ("NVD_BACKEND", "direct")] {
+            if std::env::var(key).ok().is_none_or(|v| v.is_empty()) {
+                pairs.push((key, val.to_owned()));
+            }
+        }
+    }
     if std::env::var("DBUS_SESSION_BUS_ADDRESS").ok().is_none_or(|v| v.is_empty())
         && let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR")
         && Path::new(&runtime).join("bus").exists()

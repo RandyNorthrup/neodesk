@@ -11,6 +11,7 @@ mod cluster_ops;
 mod device_ops;
 mod disk_ops;
 mod drive_share_ops;
+mod gpu_ops;
 mod keyring_ops;
 mod maint_ops;
 mod migrate_ops;
@@ -1172,6 +1173,15 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             device_ops::device_set_enabled(bus, sysfs_id, state, Path::new("/sys"))
         }
         ["device-reload-driver", module] => device_ops::device_reload_driver(module, env),
+        ["gpu-sync", "--check"] => {
+            let json = gpu_ops::gpu_sync_check();
+            let _ = writeln!(std::io::stdout(), "{json}");
+            Ok(EXIT_OK)
+        }
+        ["gpu-sync", "--apply"] => {
+            gpu_ops::gpu_sync_apply(env)?;
+            Ok(EXIT_OK)
+        }
         ["drive-share-status"] => {
             let status = drive_share_ops::drive_share_status(env);
             if let Ok(json) = status.to_json() {
