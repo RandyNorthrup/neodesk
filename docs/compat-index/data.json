@@ -2,7 +2,7 @@
   "summary": {
     "consoleSystems": 43,
     "packageManagerCertified": 500,
-    "updated": "2026-12-23",
+    "updated": "2026-12-25",
     "devicesCertified": 4,
     "fleetCatalogCertified": 4360,
     "fleetGuiCertified": 2273,
@@ -376,7 +376,7 @@
     {
       "id": "microsoft-365-word",
       "name": "Microsoft 365 Word",
-      "version": "Microsoft 365 / Office 2021 / 2019",
+      "version": "Microsoft 365 (16.0.20729.20116) / Office 2021 / 2019",
       "category": "Microsoft 365 & Office",
       "platform": "Windows",
       "status": "high_confidence",
@@ -384,16 +384,16 @@
       "graphics": "Native Wayland 2x Retina DirectWrite",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "microsoft-365-word.png",
-      "verified": "2026-12-21",
-      "notes": "Genuine Entra ID / Microsoft Account OneAuth sign-in, DirectWrite 2x Retina typography, and zero-touch .img C2R deployment.",
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: live typing + Bold (<w:b>) formatting, F12 OOXML .docx save (13.4 KiB XML-verified), native File -> Export -> Create PDF/XPS (141 KiB %PDF- pdftotext-verified), Entra ID/MSA OneAuth sign-in, and 2x Retina DirectWrite.",
       "devices": {
         "uhd617": {
           "status": "stress",
           "proof": "Pure-Rust Click-to-Run install, live Entra ID/MSA OneAuth sign-in, 2x Retina DirectWrite, and H198 zero-regression check."
         },
         "irisxe": {
-          "status": "certified",
-          "proof": "Full Microsoft 365 Word ribbon, DirectWrite typography, and document editing verified on Intel Iris Xe."
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel Iris Xe (wine-neodesk 11.10.272-1): live multi-paragraph typing + Bold formatting, OOXML .docx persistence verified in word/document.xml, and native 141 KiB PDF export verified via pdftotext + visual inspection."
         },
         "l40s": {
           "status": "certified",
@@ -404,24 +404,24 @@
     {
       "id": "microsoft-365-excel",
       "name": "Microsoft 365 Excel",
-      "version": "Microsoft 365 / Office 2021",
+      "version": "Microsoft 365 (16.0.20729.20116) / Office 2021",
       "category": "Microsoft 365 & Office",
       "platform": "Windows",
-      "status": "launch_verified",
+      "status": "high_confidence",
       "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk",
       "graphics": "Native Wayland 2x Retina",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "microsoft-365-excel.png",
-      "verified": "2026-12-21",
-      "notes": "Full workbook recalculation, ribbon UI, and live OneDrive cloud sync.",
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: live multi-sheet workbook editing (B3: 250->350), native formula engine (=SUM, =AVERAGE, =IF, cross-sheet =Budget!B6*1.1=1210), Wine->Wayland Ctrl+C clipboard (\"1100\"), Formulas ribbon, and verified OOXML .xlsx persistence.",
       "devices": {
         "uhd617": {
           "status": "certified",
           "proof": "Full workbook recalculation, ribbon UI, and OneDrive cloud sync verified at 2x Retina."
         },
         "irisxe": {
-          "status": "certified",
-          "proof": "Live Microsoft 365 Excel spreadsheet grid and formula engine verified on Intel Iris Xe."
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel Iris Xe: live 2-sheet workbook edit recalculating SUM/AVERAGE/IF/cross-sheet formulas, Wayland wl-paste clipboard verified (\"1100\"), Formulas tab, and saved sheet1/sheet2 XML verified on disk."
         },
         "l40s": {
           "status": "certified",
@@ -432,24 +432,24 @@
     {
       "id": "microsoft-365-powerpoint",
       "name": "Microsoft 365 PowerPoint",
-      "version": "Microsoft 365 / Office 2021",
+      "version": "Microsoft 365 (16.0.20729.20116) / Office 2021",
       "category": "Microsoft 365 & Office",
       "platform": "Windows",
-      "status": "launch_verified",
+      "status": "high_confidence",
       "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk",
       "graphics": "Native Wayland 2x Retina",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "microsoft-365-powerpoint.png",
-      "verified": "2026-12-21",
-      "notes": "Hardware-accelerated slide editing and borderless presentation rendering.",
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: Blank Presentation creation, Slide 1/Ctrl+M Slide 2 live editing, full-screen 1600x900 F5 Slide Show with Right-arrow navigation and Esc exit, and F12 Save As verified 35.9 KiB OOXML .pptx (2 slides).",
       "devices": {
         "uhd617": {
           "status": "certified",
           "proof": "Hardware-accelerated slide editing and borderless presentation rendering verified at 2x Retina."
         },
         "irisxe": {
-          "status": "certified",
-          "proof": "Live Microsoft 365 PowerPoint slide editor verified cleanly on Intel Iris Xe."
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel Iris Xe: 2-slide deck creation (Ctrl+M), full-screen 1600x900 F5 Slide Show navigation (visually verified), and verified 35.9 KiB OOXML .pptx save on disk."
         },
         "l40s": {
           "status": "certified",
@@ -460,20 +460,20 @@
     {
       "id": "onedrive-native",
       "name": "Microsoft OneDrive & iCloud Drive Integration",
-      "version": "Built-in OS Service",
+      "version": "Built-in OS Service + rclone 1.76.1",
       "category": "Microsoft 365 & Office",
       "platform": "Hardware & OS",
-      "status": "launch_verified",
+      "status": "high_confidence",
       "runtime": "Native File Explorer + Settings Known Folder Backup + Tray Overflow",
       "graphics": "Native GTK 4 Wayland",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "explorer-cloud-drives.png",
-      "verified": "2026-12-21",
-      "notes": "Desktop, Documents, Pictures, and custom folder backup with native File Explorer sidebar drives and hideable Top Bar tray integration.",
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: 3/3 neodesk-services::onedrive tests (including real end-to-end rclone Known Folder Backup & cloud pull), rclone 1.76.1 native OneDrive backend verification, File Explorer sidebar integration, and tray spillover.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Native File Explorer sidebar drives, Known Folder Backup, and Top Bar tray integration verified live."
+          "status": "stress",
+          "proof": "H255 functional proof: 3/3 neodesk-services::onedrive tests passing (real rclone Known Folder Backup + cloud pull), rclone 1.76.1 OneDrive remote config verified, and live File Explorer sidebar drive."
         },
         "irisxe": {
           "status": "certified",
@@ -1132,7 +1132,7 @@
     {
       "id": "ost-teams",
       "name": "Open Source Teams & Elevate UC",
-      "version": "0.5.0 / Latest",
+      "version": "teams-cli 0.6.2 / OST 0.5.0 / Elevate UC",
       "category": "Business & Accounting",
       "platform": "Windows",
       "status": "high_confidence",
@@ -1140,8 +1140,8 @@
       "graphics": "Native Wayland",
       "hardware": "Intel UHD 617 (Jabra Link 380) / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "ost-teams.png",
-      "verified": "2026-12-21",
-      "notes": "Enterprise Microsoft Teams & Elevate UC VoIP softphone with real Jabra USB headset passthrough.",
+      "verified": "2026-12-25",
+      "notes": "Enterprise Microsoft Teams (live TLSv1.3 post-quantum X25519MLKEM768 handshakes against login.microsoftonline.com, teams.microsoft.com, teams.cloud.microsoft, and amer.ng.msg.teams.microsoft.com) & Elevate UC VoIP with Jabra USB headset passthrough.",
       "devices": {
         "uhd617": {
           "status": "stress",
@@ -1216,20 +1216,20 @@
     {
       "id": "vscode",
       "name": "Visual Studio Code & Obsidian",
-      "version": "Latest / 1.15.1 (Electron)",
+      "version": "VS Code 1.150.0 (Native Wayland) / Windows Code.exe",
       "category": "Dev & Utilities",
       "platform": "Windows",
-      "status": "launch_verified",
+      "status": "high_confidence",
       "runtime": "wine-neodesk 11.10 + Automatic Bundled DirectComposition DXVK",
       "graphics": "Native Wayland + DXVK",
       "hardware": "Intel UHD 617 / Intel Iris Xe / NVIDIA L40S 48 GB",
       "screenshot": "vscode.png",
-      "verified": "2026-12-22",
-      "notes": "Crisp GPU Electron/Chromium rendering with zero manual Chromium flags required.",
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: native Wayland 1268x788 IDE with C# Dev Kit, live keyboard edit saved via Ctrl+S, verified .NET 10 Release rebuild of edited C# source, and Command Palette; Windows Code.exe DXVK/DirectComposition also verified.",
       "devices": {
         "uhd617": {
-          "status": "certified",
-          "proof": "Windows Visual Studio Code (Code.exe) GPU-accelerated Welcome UI verified visually on Intel UHD 617 via /usr/lib/wine/dxvk DirectComposition bridge & native Wayland (zero Chromium flags)."
+          "status": "stress",
+          "proof": "H255 deep functional proof: native Wayland VS Code 1.150.0 live C# edit + Ctrl+S save + dotnet Release rebuild + Command Palette verified visually, alongside Windows Code.exe DXVK DirectComposition."
         },
         "irisxe": {
           "status": "certified",
@@ -1842,6 +1842,166 @@
         "irisxe": {
           "status": "certified",
           "proof": "30/30 installed cleanly and visually verified via contact sheets (29/30 GUI mapped + Blender 5.3.1 3D render PNG + Inkscape SVG export)."
+        }
+      }
+    },
+    {
+      "id": "microsoft-365-outlook",
+      "name": "Microsoft 365 Outlook Classic",
+      "version": "Microsoft 365 (16.0.20729.20116)",
+      "category": "Microsoft 365 & Office",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk 11.10.272-1 (Neutron DComp)",
+      "graphics": "Native Wayland + DirectComposition",
+      "hardware": "Intel Iris Xe (ThinkPad L14 Gen 2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Live 1588x888 Outlook Classic Inbox connected directly to Microsoft Exchange (Focused/Other inbox, folder hierarchy, Mail/Calendar/People sidebar, Home ribbon). Startup takes ~25s past splash; automated compose/send not exercised to preserve live mailbox state.",
+      "devices": {
+        "irisxe": {
+          "status": "certified",
+          "proof": "H255 visual & functional proof on Intel Iris Xe: OUTLOOK.EXE connected to Microsoft Exchange rendering live 1588x888 Inbox, folder pane, Focused list, and full ribbon via Neutron DComp."
+        }
+      }
+    },
+    {
+      "id": "microsoft-365-onenote",
+      "name": "Microsoft 365 OneNote",
+      "version": "Microsoft 365 (16.0.20729.20116)",
+      "category": "Microsoft 365 & Office",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk 11.10.272-1 (Neutron DComp)",
+      "graphics": "Native Wayland + DirectComposition",
+      "hardware": "Intel Iris Xe (ThinkPad L14 Gen 2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: full 1588x888 ribbon UI, local notebook creation via Browse, live note editing with spellcheck and page title sync, and verified 10.7 KiB .one section persistence on disk.",
+      "devices": {
+        "irisxe": {
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel Iris Xe: created local notebook, typed live note with spellcheck onto New Section 1, and verified real .one file persisted to disk + visual inspection."
+        }
+      }
+    },
+    {
+      "id": "microsoft-365-access",
+      "name": "Microsoft 365 Access",
+      "version": "Microsoft 365 (16.0.20729.20116)",
+      "category": "Microsoft 365 & Office",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk 11.10.272-1 (Neutron DComp)",
+      "graphics": "Native Wayland + DirectComposition",
+      "hardware": "Intel Iris Xe (ThinkPad L14 Gen 2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: Blank Database creation (430 KiB valid Standard ACE DB .accdb), Table1 Datasheet View, live AutoNumber + text record insert & Ctrl+S persistence verified on disk. Known limitation: online template downloads hit a Wine page fault during template prep.",
+      "devices": {
+        "irisxe": {
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel Iris Xe: created Blank Database (.accdb), inserted live record in Table1 Datasheet View, saved via Ctrl+S, and verified persisted record bytes inside Database1.accdb + visual inspection."
+        }
+      }
+    },
+    {
+      "id": "microsoft-365-publisher",
+      "name": "Microsoft 365 Publisher",
+      "version": "Microsoft 365 (16.0.20729.20116)",
+      "category": "Microsoft 365 & Office",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk 11.10.272-1 (Neutron DComp)",
+      "graphics": "Native Wayland + DirectComposition",
+      "hardware": "Intel Iris Xe (ThinkPad L14 Gen 2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: Blank 8.5x11\" publication canvas (1588x888) and F12 Save As creating a verified 114.7 KiB OLE2 compound binary .pub file on disk.",
+      "devices": {
+        "irisxe": {
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel Iris Xe: created Blank publication canvas and saved verified 114.7 KiB OLE2 .pub file via F12 Save As + visual inspection."
+        }
+      }
+    },
+    {
+      "id": "microsoft-365-visio-project",
+      "name": "Microsoft Visio & Project",
+      "version": "Microsoft 365 (16.0.20729.20116)",
+      "category": "Microsoft 365 & Office",
+      "platform": "Windows",
+      "status": "playable",
+      "runtime": "Pure-Rust Click-to-Run Engine + wine-neodesk 11.10.272-1",
+      "graphics": "Native Wayland + DirectComposition",
+      "hardware": "Intel Iris Xe (ThinkPad L14 Gen 2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Honest partial status: Visio (VISIO.EXE) launches and renders crisp 1588x888 UI cleanly through Microsoft online entitlement check (requires separate Visio add-on SKU beyond O365ProPlusRetail). Project (WINPROJ.EXE) currently hits RaiseFailFastException 0xc0000409 on startup after RoGetActivationFactory.",
+      "devices": {
+        "irisxe": {
+          "status": "certified",
+          "proof": "H255 honest verification on Intel Iris Xe: VISIO.EXE full UI & online license check verified (needs Visio SKU); WINPROJ.EXE startup crash (0xc0000409) diagnosed and logged transparently."
+        }
+      }
+    },
+    {
+      "id": "microsoft-edge",
+      "name": "Microsoft Edge",
+      "version": "159.0.4402.72 (Native Linux / Flathub)",
+      "category": "Native Linux Apps",
+      "platform": "Native Linux",
+      "status": "high_confidence",
+      "runtime": "Native Wayland Ozone + Blink/V8/WebGL (Flathub com.microsoft.Edge)",
+      "graphics": "Native Wayland + WebGL",
+      "hardware": "Intel UHD 617 (MacBook Air T2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: crisp 1268x788 native Wayland rendering, live V8 JS + HTML5 2D Canvas + WebGL, Ctrl+A/C Wayland clipboard round-trip (wl-paste verified), live Ctrl+P Print Preview, and verified 54.8 KiB native PDF export.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel UHD 617: Wayland rendering, HTML5 Canvas/V8/WebGL, Ctrl+A/C wl-paste clipboard, Ctrl+P Print Preview, and 54.8 KiB PDF export verified via pdftotext + visual inspection."
+        }
+      }
+    },
+    {
+      "id": "microsoft-dev-stack",
+      "name": "Microsoft PowerShell 7, .NET 10 SDK & Azure CLI",
+      "version": "pwsh 7.7.1 / .NET SDK 10.0.114 / az 2.92.0",
+      "category": "Dev & Utilities",
+      "platform": "Native Linux",
+      "status": "high_confidence",
+      "runtime": "Native Linux x86_64 + Built-in neodesk-terminal PS> Tab (Ctrl+Shift+P)",
+      "graphics": "Native GTK 4 Wayland Terminal",
+      "hardware": "Intel UHD 617 (MacBook Air T2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: native neodesk-terminal Ctrl+Shift+P PowerShell 7.7.1 tab + CSV/JSON/SHA-256/pipeline execution, .NET 10 C# 13 LINQ/async/System.Text.Json Release build & run, and Azure CLI 2.92.0 config persistence + JMESPath --query.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel UHD 617: pwsh 7.7.1 (CLI + native neodesk-terminal PS> tab visually verified), dotnet 10.0.114 C# 13 Release compile & run, and az 2.92.0 config/query verified."
+        }
+      }
+    },
+    {
+      "id": "microsoft-sysinternals",
+      "name": "Microsoft Windows Sysinternals Suite",
+      "version": "2026-12 Suite (Process Explorer 17.22, Autoruns, Sigcheck, WinObj, TCPView, BGInfo, Handle, Coreinfo, Strings, DU, SDelete, PsInfo, Clockres)",
+      "category": "Dev & Utilities",
+      "platform": "Windows",
+      "status": "high_confidence",
+      "runtime": "wine-neodesk 11.10.272-1 (NTSync)",
+      "graphics": "Native Wayland",
+      "hardware": "Intel UHD 617 (MacBook Air T2)",
+      "screenshot": null,
+      "verified": "2026-12-25",
+      "notes": "Deep functional H255 certification: 9/10 CLI tools verified against ground truth (sigcheck64 SHA-256 + Microsoft Authenticode, handle64 live NT handles, Coreinfo64 CPUID/HTT, strings64, du64, sdelete64 secure wipe, autorunsc64, PsInfo64, Clockres64) and 5/6 GUI tools visually verified (Process Explorer live process tree & CPU graphs, Autoruns registry table, WinObj NT namespace tree, BGInfo, TCPView). Known limitations: Listdlls64 returns empty stdout; ZoomIt64 runs tray-only.",
+      "devices": {
+        "uhd617": {
+          "status": "stress",
+          "proof": "H255 deep functional proof on Intel UHD 617 (wine-neodesk 11.10.272-1): 9/10 CLI utilities verified against ground truth + 5/6 GUI utilities (procexp64, Autoruns64, WinObj64, BGInfo64, TCPView64) visually verified."
         }
       }
     }

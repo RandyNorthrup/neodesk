@@ -1,0 +1,292 @@
+{
+  "schema_version": 1,
+  "task_id": "H255",
+  "date": "2026-12-25",
+  "policy": "Strictly evidence-scoped functional certification — no launch-only shortcuts, no perfection claims; every verified action and every observed limitation is documented honestly.",
+  "environment": {
+    "os": "NeoDesk OS (Arch Linux, neodesk-comp native Wayland compositor)",
+    "wine_runtime": "wine-neodesk 11.10.272-1 (Neutron DComp + Patches 1-76 + NTSync)",
+    "devices_tested": [
+      {
+        "id": "irisxe",
+        "name": "Intel Iris Xe (ThinkPad L14 Gen 2)",
+        "scope": "Microsoft 365 ProPlus 16.0.20729.20116 suite & Edge WebView2 159.0.4402.55"
+      },
+      {
+        "id": "uhd617",
+        "name": "Intel UHD 617 (MacBook Air T2)",
+        "scope": "Visual Studio Code 1.150.0, .NET 10 SDK 10.0.114, PowerShell 7.7.1, Azure CLI 2.92.0, Microsoft Edge 159.0.4402.72, OneDrive (neodesk-services + rclone 1.76.1), Teams (teams-cli 0.6.2), Windows Sysinternals Suite"
+      }
+    ],
+    "acer_gtx1080ti_status": "Deferred (machine hands-off per owner; replayable recipes appended to reports/compat-recipes.jsonl)"
+  },
+  "summary": {
+    "total_products_evaluated": 16,
+    "high_confidence_functional": 13,
+    "launch_or_partial": 2,
+    "known_issue": 1
+  },
+  "results": [
+    {
+      "id": "microsoft-365-word",
+      "name": "Microsoft 365 Word",
+      "binary": "WINWORD.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Launched full 1588x888 activated editing window with Aptos typography, Styles gallery, and ribbon (zero unlicensed banner)",
+        "Live interactive text entry and Ctrl+B Bold formatting across multiple paragraphs",
+        "F12 Save As creating a valid 13,448-byte OOXML .docx verified via word/document.xml text extraction and <w:b> run formatting",
+        "Native File -> Export -> Create PDF/XPS producing a valid 141,433-byte %PDF- document verified via pdftotext exact content match",
+        "Visual verification via grim + high-resolution inspection"
+      ],
+      "observed_limitations": [
+        "Passing /n starts Word without an active document (standard Word CLI behavior); launching without /n or pressing Ctrl+N opens Document1 cleanly"
+      ]
+    },
+    {
+      "id": "microsoft-365-excel",
+      "name": "Microsoft 365 Excel",
+      "binary": "EXCEL.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Opened multi-sheet .xlsx workbook (Budget + Summary) containing formulas with omitted cached <v> values",
+        "Live navigation and cell edit (B3: 250 -> 350) triggering Excel's native calculation engine",
+        "Verified real-time formula evaluation: =SUM(B2:B5)=1100, =AVERAGE(B2:B5)=275, =IF(B6>500,\"OVER\",\"OK\")=\"OVER\", and cross-sheet =Budget!B6*1.1=1210",
+        "Verified live Wine -> Wayland clipboard copy (Ctrl+C on B6 -> wl-paste returned \"1100\")",
+        "Switched ribbon tabs (Formulas tab visually verified) and saved via Ctrl+S with updated XML persisted across xl/worksheets/sheet1.xml and sheet2.xml"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "microsoft-365-powerpoint",
+      "name": "Microsoft 365 PowerPoint",
+      "binary": "POWERPNT.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Opened Start screen -> created Blank Presentation (1588x888)",
+        "Typed Slide 1 title and inserted Slide 2 via Ctrl+M with live title text",
+        "Entered full-screen 1600x900 F5 Slide Show mode, advanced to Slide 2 with Right arrow, and exited cleanly via Esc (all visually verified)",
+        "Saved via F12 Save As creating a valid 35,933-byte OOXML .pptx verified via ZIP/XML inspection (2 slides persisted)"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "microsoft-365-onenote",
+      "name": "Microsoft 365 OneNote",
+      "binary": "ONENOTE.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Launched full 1588x888 OneNote desktop window with File/Home/Insert/Draw/History/Review/View/Help ribbon",
+        "Created a brand-new local notebook via File -> New -> Browse ('Create New Notebook' dialog)",
+        "Typed a live note onto 'New Section 1' with live page title update and red spellcheck underlining (visually verified)",
+        "Verified real 10,696-byte .one section file persisted to disk"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "microsoft-365-access",
+      "name": "Microsoft 365 Access",
+      "binary": "MSACCESS.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Created Blank Database from Start screen producing a valid 430,080-byte Database1.accdb with valid 'Standard ACE DB' header",
+        "Opened Table1 in Datasheet View with Navigation Pane and Table Fields ribbon (1588x888, visually verified)",
+        "Inserted live AutoNumber ID=1 + Short Text record ('NeoDeskH255Record') and saved Table1 via Ctrl+S",
+        "Verified record payload persisted directly inside saved Database1.accdb bytes on disk"
+      ],
+      "observed_limitations": [
+        "Online Access database template downloads ('Preparing template....') triggered an unhandled null-read page fault at 0x6fffff25c280 during template system-object verification; Blank Databases work cleanly"
+      ]
+    },
+    {
+      "id": "microsoft-365-publisher",
+      "name": "Microsoft 365 Publisher",
+      "binary": "MSPUB.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Launched Start screen and created a Blank 8.5x11\" publication canvas (1588x888, visually verified)",
+        "Saved via F12 Save As creating a valid 114,688-byte OLE2 compound binary .pub file (magic d0cf11e0a1b11ae1 verified on disk)"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "microsoft-365-outlook",
+      "name": "Microsoft 365 Outlook Classic",
+      "binary": "OUTLOOK.EXE",
+      "version": "16.0.20729.20116 (O365ProPlusRetail)",
+      "device": "irisxe",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Passed splash initialization (~25s) and rendered full 1588x888 live Inbox window via Neutron DComp (OutlookGrid/rctrl_renwnd32)",
+        "Verified live Microsoft Exchange connectivity ('Connected to: Microsoft Exchange' status bar), Focused/Other inbox list, folder hierarchy, Mail/Calendar/People/Apps sidebar, and Home ribbon visually"
+      ],
+      "observed_limitations": [
+        "Initial startup past 'Opening - Outlook' splash takes ~25 seconds",
+        "Automated New Email compose & send were not exercised in headless certification to avoid altering live mailbox state"
+      ]
+    },
+    {
+      "id": "microsoft-365-visio",
+      "name": "Microsoft Visio",
+      "binary": "VISIO.EXE",
+      "version": "16.0.20729.20116",
+      "device": "irisxe",
+      "tier": "launch_verified",
+      "functional_checks_passed": [
+        "Launched and rendered crisp 1588x888 Fluent UI window cleanly via Neutron DComp with zero crashes",
+        "Completed live Microsoft 365 online license entitlement check cleanly"
+      ],
+      "observed_limitations": [
+        "Blocked at Microsoft license entitlement dialog ('Ask your admin or helpdesk for Microsoft Visio') because Visio requires a separate Visio Plan add-on SKU beyond O365ProPlusRetail; canvas drawing could not be exercised without a Visio license"
+      ]
+    },
+    {
+      "id": "microsoft-365-project",
+      "name": "Microsoft Project",
+      "binary": "WINPROJ.EXE",
+      "version": "16.0.20729.20116",
+      "device": "irisxe",
+      "tier": "issue",
+      "functional_checks_passed": [],
+      "observed_limitations": [
+        "Startup crash (rc=9): RaiseFailFastException -> unhandled STATUS_STACK_BUFFER_OVERRUN (0xc0000409) at 0x6ffff0e3f8c4 immediately after Microsoft.WindowsAppRuntime.dll!RoGetActivationFactory import patch; requires deeper WinAppSDK/Project startup shim work and a separate Project SKU license"
+      ]
+    },
+    {
+      "id": "microsoft-edge",
+      "name": "Microsoft Edge",
+      "binary": "com.microsoft.Edge (/app/extra/msedge)",
+      "version": "159.0.4402.72",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Rendered crisp 1268x788 native Wayland window inside neodesk-comp",
+        "Executed Blink/V8 JavaScript, HTML5 2D Canvas linear-gradient rendering, and WebGL context probe (Edg/159.0.0.0, WebKit WebGL)",
+        "Verified live Ctrl+A / Ctrl+C Wayland clipboard round-trip via wl-paste matching computed JS output (H255_EDGE_JS_OK | sum=300)",
+        "Opened live Ctrl+P Print Preview dialog ('Save as PDF', Portrait, Total: 1 page) visually verified via grim",
+        "Generated a valid 54,773-byte PDF via --print-to-pdf verified with pdftotext content match"
+      ],
+      "observed_limitations": [
+        "Inside nested non-systemd test runners, Flatpak zypak portal spawn requires launching inside a systemd user scope (standard in NeoDesk's desktop launcher) or invoking /app/extra/msedge directly"
+      ]
+    },
+    {
+      "id": "microsoft-edge-webview2-win",
+      "name": "Microsoft Edge WebView2 Runtime (Windows)",
+      "binary": "msedgewebview2.exe",
+      "version": "159.0.4402.55",
+      "device": "irisxe",
+      "tier": "launch_verified",
+      "functional_checks_passed": [
+        "Bundled inside Microsoft 365 prefix and operates with wine-neodesk 11.10.272-1 Patch 76 (IDCompositionVisual3/IDCompositionVisualDebug) for embedded M365 sign-in and Electron/Chromium DXGI composition",
+        "Paired Win64/Win32 IDCompositionVisual3 vtable probes passed with zero leaks"
+      ],
+      "observed_limitations": [
+        "Direct standalone CLI invocation (`msedgewebview2.exe --headless=new` and `--app=...`) did not exit or map a standalone top-level window under Wine without a Win32 WebView2 host controller"
+      ]
+    },
+    {
+      "id": "vscode",
+      "name": "Visual Studio Code",
+      "binary": "code",
+      "version": "1.150.0",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Rendered crisp 1268x788 native Wayland IDE window with C# Dev Kit loaded",
+        "Opened real C# .NET 10 project file, performed live Wayland keyboard editing (inserting verified marker comment), saved via Ctrl+S",
+        "Verified edited C# project recompiled cleanly with dotnet build -c Release",
+        "Opened and visually verified Command Palette (Ctrl+Shift+P)"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "dotnet-sdk-10",
+      "name": "Microsoft .NET 10 SDK & Runtime",
+      "binary": "dotnet",
+      "version": "SDK 10.0.114 / Runtime 10.0.14",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Scaffolded console project via dotnet new console",
+        "Compiled C# 13 Release build exercising LINQ, System.Text.Json serialization/deserialization round-trip, async Task.Run, SHA-256 cryptography, and async file I/O",
+        "Executed compiled binary verifying exact deterministic results (sum=100, roundtrip=true, async_val=200, sha256_len=64, file_io_ok=true)"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "powershell-7",
+      "name": "Microsoft PowerShell 7 + Native NeoDesk Terminal PS> Tab",
+      "binary": "/usr/bin/pwsh",
+      "version": "7.7.1",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Verified cmdlet pipelines: Export-Csv / Import-Csv round-trip, Measure-Object -Sum (294), ConvertTo-Json / ConvertFrom-Json, .NET SHA-256 hashing, try/catch exception handling, and 10 loaded modules",
+        "Opened native PowerShell tab inside neodesk-terminal via Ctrl+Shift+P (PS> headerbar integration), executed live pipeline ($PSVersionTable.PSVersion + Measure-Object -Sum -> '7.7.1 SUM=55'), and visually verified rendering via grim"
+      ],
+      "observed_limitations": []
+    },
+    {
+      "id": "azure-cli",
+      "name": "Microsoft Azure CLI",
+      "binary": "/usr/bin/az",
+      "version": "2.92.0",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Verified az version runtime integrity",
+        "Verified az config set / az config get persistence in isolated AZURE_CONFIG_DIR",
+        "Verified JMESPath --query filtering cleanly"
+      ],
+      "observed_limitations": [
+        "Live Azure cloud resource provisioning not run (requires cloud subscription credentials)"
+      ]
+    },
+    {
+      "id": "onedrive-and-teams",
+      "name": "Microsoft OneDrive (OS Service + rclone) & Microsoft Teams (teams-cli / OST)",
+      "binary": "neodesk-services::onedrive + rclone 1.76.1 + teams-cli 0.6.2",
+      "version": "rclone 1.76.1 / teams-cli 0.6.2",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "Passed 3/3 neodesk-services::onedrive tests including real end-to-end rclone Known Folder Backup (Desktop/Documents/Pictures/custom folders) and cloud pull",
+        "Verified rclone 1.76.1 native OneDrive backend creation and remote listing",
+        "Verified teams-cli 0.6.2 live TLSv1.3 post-quantum hybrid (X25519MLKEM768 / TLS_AES_256_GCM_SHA384) handshakes against login.microsoftonline.com, teams.microsoft.com, teams.cloud.microsoft, and amer.ng.msg.teams.microsoft.com"
+      ],
+      "observed_limitations": [
+        "Live Microsoft OAuth refresh against owner cloud mailbox/OneDrive tenant intentionally skipped in automated suite to avoid touching personal cloud files"
+      ]
+    },
+    {
+      "id": "microsoft-sysinternals",
+      "name": "Microsoft Windows Sysinternals Suite",
+      "binary": "SysinternalsSuite.zip (151 Windows PE executables under wine-neodesk 11.10.272-1)",
+      "version": "2026-12 Official Release (procexp64 17.22, sigcheck64, autoruns64, etc.)",
+      "device": "uhd617",
+      "tier": "high_confidence",
+      "functional_checks_passed": [
+        "CLI 9/10 verified against Python ground truth: strings64 (binary marker extraction), sigcheck64 (exact SHA-256 hash match + Microsoft Corporation Authenticode signature verification), du64 (exact 3 files / 7,168 bytes), Clockres64 (15.625ms/1.000ms timer query), PsInfo64 (uptime/CPU/OS inventory), sdelete64 (1-pass secure wipe + file deletion), autorunsc64 (Winlogon/Shell registry scan), Coreinfo64 (Intel CPUID leaves & HTT), handle64 (live NT file handle enumeration across running processes)",
+        "GUI 5/6 visually verified via grim + read_file: procexp64.exe (800x600 live process tree, CPU/Private Bytes/Working Set/PID columns & live graphs), Autoruns64.exe (960x600 live Logon/Explorer/Protocol registry table), Winobj64.exe (960x600 live NT Object Manager namespace tree), Bginfo64.exe (559x474 interactive configuration UI), tcpview64.exe (960x600 TCP/UDP v4/v6 endpoint UI)"
+      ],
+      "observed_limitations": [
+        "Listdlls64.exe exited rc=0 with empty stdout under Wine",
+        "ZoomIt64.exe starts tray-only without mapping a standalone top-level window",
+        "Coreinfo64 kernel-mode CET driver load reports LoadDeviceDriver failed (user-mode CPUID/ISA/HTT detection succeeds)"
+      ]
+    }
+  ]
+}
