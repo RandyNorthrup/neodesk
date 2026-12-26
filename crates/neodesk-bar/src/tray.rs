@@ -665,7 +665,7 @@ impl Tray {
     pub fn set_pinned(&self, item: &Item, pin: bool) {
         let canonical = item.canonical_id();
         let updated = if let Some(dirs) = self.0.dirs.as_ref() {
-            match tray_prefs::set_pinned(dirs, &canonical, &item.title, pin) {
+            match tray_prefs::set_pinned_aliases(dirs, &canonical, &item.title, &[item.id.as_str()], pin) {
                 Ok(list) => list,
                 Err(err) => {
                     crate::log::warn(&format!("tray-visibility.toml could not be saved: {err}"));
@@ -749,9 +749,13 @@ impl Tray {
                 CALL_TIMEOUT,
             )
             .await;
-            let keys: Vec<String> = match reply.as_ref().map(|(v,)| &**v) {
-                Ok(Value::Array(array)) => array.iter().map(dbus::value_string).collect(),
-                _ => Vec::new(),
+            let Ok((val,)) = reply else {
+                // Keep the existing tray icon list intact if the external watcher briefly times out (`L17`).
+                return;
+            };
+            let keys: Vec<String> = match &*val {
+                Value::Array(array) => array.iter().map(dbus::value_string).collect(),
+                _ => return,
             };
             if let Some(inner) = weak.upgrade() {
                 Tray(inner).listed(&bus, &keys);
@@ -1554,8 +1558,11 @@ impl TrayView {
             });
         });
         let (weak_r, item_r, lp_rel, hit_w, pb_r) =
-            (Rc::downgrade(self), item.clone(), Rc::clone(&long_pressed), hit.clone(), Rc::clone(&pressed_button));
+            (Rc::downgrade(self), item.clone(), Rc::clone(&long_pressed), hit.downgrade(), Rc::clone(&pressed_button));
         click.connect_released(move |gesture, _, x, y| {
+            let Some(hit_w) = hit_w.upgrade() else {
+                return;
+            };
             let button = match gesture.current_button() {
                 0 => pb_r.replace(0),
                 b => {
@@ -1629,9 +1636,16 @@ impl DBusMenu {
         });
         let root_at = widget_root_point(&under, x, y);
         dbus::spawn(async move {
+            menu.subscribe_updates().await;
             menu.about_to_show(0).await; // whatever the answer, read the layout after it
             let lines = menu.read().await.unwrap_or_default();
+            if under.root().is_none() {
+                // Icon was removed while awaiting D-Bus: abort cleanly and drop subscriptions (`M23`).
+                menu.subscriptions.borrow_mut().clear();
+                return;
+            }
             if lines.is_empty() {
+                menu.subscriptions.borrow_mut().clear();
                 let ctx = dbus::call(
                     &menu.bus,
                     (&menu.item.bus_name, &menu.item.path, ITEM, "ContextMenu"),
@@ -1639,7 +1653,7 @@ impl DBusMenu {
                     CALL_TIMEOUT,
                 )
                 .await;
-                if ctx.is_err() {
+                if ctx.is_err() && under.root().is_some() {
                     popup_fallback_sni_menu(&menu.tray, &menu.item, &under, x, y);
                 }
                 return;
@@ -1651,7 +1665,6 @@ impl DBusMenu {
             let held = Rc::clone(&menu);
             tray_menu.popover().connect_closed(move |popover| held.closed(popover));
             menu.menu.replace(Some(tray_menu.clone()));
-            menu.subscribe_updates().await;
             menu.event(0, "opened");
             tray_menu.popup_at(x, y);
         });

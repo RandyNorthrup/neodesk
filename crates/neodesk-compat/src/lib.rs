@@ -1029,14 +1029,14 @@ fn clone_base_prefix_into<S: std::hash::BuildHasher>(
 /// Returns an error if Wine is unavailable or the template could not be initialized.
 pub fn warm_base_prefix(dirs: &XdgDirs, progress: &mut dyn FnMut(&str)) -> Result<PathBuf, String> {
     if !binary_in_path("wine") && !binary_in_path("wineboot") {
-        return Err("Windows runtime (wine) is not installed".to_owned());
+        return Err("NeoDesk Windows App Runtime is not installed".to_owned());
     }
     let base_dir = base_prefix_dir(dirs);
     let env: HashMap<String, String> = std::env::vars().collect();
     if ensure_base_prefix_template(&base_dir, &env, progress) {
         Ok(base_dir)
     } else {
-        Err("could not initialize Windows base prefix template (check free disk space)".to_owned())
+        Err("could not initialize Windows app environment template (check free disk space)".to_owned())
     }
 }
 
@@ -1515,7 +1515,7 @@ pub fn spawn_windows_child_with_progress(
     }
     let pfx = prefix_dir(dirs, &manifest.app_id);
 
-    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
+    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare app environment: {err}"))?;
     ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
     let mut normalized_manifest = manifest.clone();
     office_c2r::normalize_office_dll_overrides(&pfx, &mut normalized_manifest);
@@ -1854,7 +1854,7 @@ pub fn launch_installed_app(dirs: &XdgDirs, app_id: &str) -> Result<(), String> 
 pub fn launch_installed_app_with_args(dirs: &XdgDirs, app_id: &str, extra_args: &[String]) -> Result<(), String> {
     let pfx = prefix_dir(dirs, app_id);
     let mut manifest = load_manifest(&pfx).map_err(|err| format!("unknown Windows app '{app_id}': {err}"))?;
-    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare prefix: {err}"))?;
+    ensure_isolated_library_link(&pfx).map_err(|err| format!("prepare app environment: {err}"))?;
     ensure_cloud_app_home_folders(&pfx, &dirs.home, &manifest.app_id);
     office_c2r::normalize_office_dll_overrides(&pfx, &mut manifest);
     refresh_neodesk_reg_if_changed(dirs, &pfx, &manifest);

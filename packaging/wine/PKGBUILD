@@ -246,6 +246,9 @@ PY
 		if [ -f "$patch_dir/$p" ]; then
 			msg2 "Applying NeoDesk patch $p"
 			patch --batch -Np1 -i "$patch_dir/$p"
+		else
+			error "Missing required NeoDesk Wine patch: $patch_dir/$p"
+			return 1
 		fi
 	done
 
@@ -257,6 +260,9 @@ PY
 			if [ -f "$patch_dir/$p" ]; then
 				msg2 "Applying NeoDesk dxvk-dxgi patch $p"
 				patch --batch -Np1 -d "$srcdir/src/external/dxvk-dxgi" -i "$patch_dir/$p"
+			else
+				error "Missing required dxvk-dxgi patch: $patch_dir/$p"
+				return 1
 			fi
 		done
 	fi
@@ -272,6 +278,9 @@ PY
 			if [ -f "$patch_dir/$p" ]; then
 				msg2 "Applying DXVK patch $p"
 				patch --batch -Np1 -d "$srcdir/src/external/dxvk" -i "$patch_dir/$p"
+			else
+				error "Missing required DXVK patch: $patch_dir/$p"
+				return 1
 			fi
 		done
 	fi
@@ -282,6 +291,9 @@ PY
 			if [ -f "$patch_dir/$p" ]; then
 				msg2 "Applying VKD3D-Proton patch $p"
 				patch --batch -Np1 -d "$srcdir/src/external/vkd3d-proton" -i "$patch_dir/$p"
+			else
+				error "Missing required VKD3D-Proton patch: $patch_dir/$p"
+				return 1
 			fi
 		done
 	fi
@@ -296,7 +308,7 @@ build() {
 	cd "$srcdir/wine-build" || exit 1
 	export CFLAGS="${CFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
 	export CXXFLAGS="${CXXFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
-	if [ "${CARCH:-$(uname -m)}" = "x86_64" ] && [ "${NEODESK_PORTABLE_X86_64:-0}" != "1" ]; then
+	if [ "${CARCH:-$(uname -m)}" = "x86_64" ] && [ "${NEODESK_PORTABLE_X86_64:-1}" != "1" ]; then
 		CFLAGS="${CFLAGS//-march=x86-64/}"
 		CFLAGS="${CFLAGS//-O2/}"
 		CXXFLAGS="${CXXFLAGS//-march=x86-64/}"

@@ -424,14 +424,27 @@ impl XdgShellHandler for NeoDeskComp {
         // window minimized behind a splash screen from getting trapped in `special:minimized`.
     }
 
-    fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, _serial: Serial) {
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: WlSeat, serial: Serial) {
         if self.is_locked() {
+            return;
+        }
+        let valid_grab = self.seat.get_pointer().is_some_and(|pointer| {
+            pointer.has_grab(serial)
+                && pointer.current_focus().as_ref().is_some_and(|focused| {
+                    let mut root = focused.clone();
+                    while let Some(parent) = get_parent(&root) {
+                        root = parent;
+                    }
+                    root.id() == surface.wl_surface().id()
+                })
+        });
+        if !valid_grab {
             return;
         }
         let addr =
             self.windows.iter().find(|w| w.window.toplevel().is_some_and(|t| t == &surface)).map(|w| w.address.clone());
         if let Some(address) = addr {
-            self.begin_window_grab(&address, GrabMode::Move);
+            self.begin_window_grab(&address, GrabMode::Move, None);
         }
     }
 
@@ -439,10 +452,23 @@ impl XdgShellHandler for NeoDeskComp {
         &mut self,
         surface: ToplevelSurface,
         _seat: WlSeat,
-        _serial: Serial,
+        serial: Serial,
         edges: xdg_toplevel::ResizeEdge,
     ) {
         if self.is_locked() {
+            return;
+        }
+        let valid_grab = self.seat.get_pointer().is_some_and(|pointer| {
+            pointer.has_grab(serial)
+                && pointer.current_focus().as_ref().is_some_and(|focused| {
+                    let mut root = focused.clone();
+                    while let Some(parent) = get_parent(&root) {
+                        root = parent;
+                    }
+                    root.id() == surface.wl_surface().id()
+                })
+        });
+        if !valid_grab {
             return;
         }
         let addr =
@@ -474,7 +500,7 @@ impl XdgShellHandler for NeoDeskComp {
                     GrabMode::Resize { top: false, bottom: true, left: false, right: true }
                 }
             };
-            self.begin_window_grab(&address, mode);
+            self.begin_window_grab(&address, mode, None);
         }
     }
 }
@@ -837,11 +863,21 @@ impl PointerConstraintsHandler for NeoDeskComp {
         pointer: &PointerHandle<Self>,
         location: Point<f64, Logical>,
     ) {
+        let mut root = surface.clone();
+        while let Some(parent) = get_parent(&root) {
+            root = parent;
+        }
+        let origin = self
+            .windows
+            .iter()
+            .find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))
+            .and_then(|m| self.space.element_location(&m.window))
+            .map_or_else(|| Point::from((0.0, 0.0)), Point::to_f64);
         with_pointer_constraint(surface, pointer, |constraint| {
             if let Some(constraint) = constraint
                 && constraint.is_active()
             {
-                self.pointer_location = location;
+                self.pointer_location = origin + location;
             }
         });
     }
@@ -1056,11 +1092,15 @@ impl SecurityContextHandler for NeoDeskComp {
 
 impl InputMethodHandler for NeoDeskComp {
     fn new_popup(&mut self, surface: InputMethodPopupSurface) {
+        let _ = self.popups.track_popup(PopupKind::from(surface.clone()));
         self.input_method_popups.push(surface);
         self.needs_redraw = true;
     }
 
     fn dismiss_popup(&mut self, surface: InputMethodPopupSurface) {
+        if let Some(parent) = surface.get_parent().map(|p| p.surface.clone()) {
+            let _ = smithay::desktop::PopupManager::dismiss_popup(&parent, &PopupKind::from(surface.clone()));
+        }
         self.input_method_popups.retain(|p| p != &surface);
         self.needs_redraw = true;
     }
@@ -1075,7 +1115,7 @@ impl InputMethodHandler for NeoDeskComp {
             root = up;
         }
         if let Some(managed) = self.windows.iter().find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))
-            && let Some(rect) = self.space.element_bbox(&managed.window)
+            && let Some(rect) = self.space.element_geometry(&managed.window)
         {
             return rect;
         }

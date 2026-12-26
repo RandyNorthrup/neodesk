@@ -10,11 +10,13 @@
 //! so the running OS system disk can never be overwritten, and overlapping source/target devices are always refused.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use rustix::fs::{Gid, Mode, OFlags, Uid};
 
 use crate::{Environment, HelperError};
 
@@ -24,7 +26,6 @@ const SECTOR_BYTES: u64 = 512;
 const PARTPROBE: &str = "/usr/bin/partprobe";
 const UDEVADM: &str = "/usr/bin/udevadm";
 const UMOUNT: &str = "/usr/bin/umount";
-const CHOWN: &str = "/usr/bin/chown";
 
 const SYSTEM_MOUNTS: &[&str] =
     &["/", "/boot", "/boot/efi", "/efi", "/home", "/usr", "/var", "/etc", "/opt", "/srv", "/root"];
@@ -35,6 +36,8 @@ const FORBIDDEN_OUTPUT_PREFIXES: &[&str] = &["/dev", "/proc", "/sys", "/boot", "
 struct MountEntry {
     dev: (u64, u64),
     mount_point: PathBuf,
+    fstype: String,
+    source: String,
 }
 
 fn split_dev(rdev: u64) -> (u64, u64) {
@@ -50,14 +53,66 @@ fn unescape_mount_field(field: &str) -> String {
 fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
     text.lines()
         .filter_map(|line| {
-            let (before, _) = line.split_once(" - ")?;
+            let (before, after) = line.split_once(" - ")?;
             let cols: Vec<&str> = before.split(' ').collect();
             let (maj, min) = cols.get(2)?.split_once(':')?;
             let dev = (maj.parse().ok()?, min.parse().ok()?);
             let mp = PathBuf::from(unescape_mount_field(cols.get(4)?));
-            Some(MountEntry { dev, mount_point: mp })
+            let after_cols: Vec<&str> = after.split(' ').collect();
+            let fstype = after_cols.first().copied().unwrap_or_default().to_owned();
+            let source = unescape_mount_field(after_cols.get(1).copied().unwrap_or_default());
+            Some(MountEntry { dev, mount_point: mp, fstype, source })
         })
         .collect()
+}
+
+/// Resolve all real block `(major, minor)` devices backing `entry`, including Btrfs filesystems whose
+/// `mountinfo` device number is an anonymous `0:NN` (`H7`).
+fn mount_backing_devs(entry: &MountEntry) -> Vec<(u64, u64)> {
+    let mut devs = Vec::new();
+    if entry.dev.0 != 0 {
+        devs.push(entry.dev);
+    }
+    if entry.source.starts_with("/dev/")
+        && let Ok(meta) = fs::metadata(&entry.source)
+        && meta.file_type().is_block_device()
+    {
+        let d = split_dev(meta.rdev());
+        if !devs.contains(&d) {
+            devs.push(d);
+        }
+    }
+    // Multi-device Btrfs volumes expose all member block devices under `/sys/fs/btrfs/*/devices/*`.
+    if entry.fstype == "btrfs"
+        && let Ok(fs_entries) = fs::read_dir("/sys/fs/btrfs")
+    {
+        for fs_dir in fs_entries.flatten() {
+            let dev_dir = fs_dir.path().join("devices");
+            let Ok(members) = fs::read_dir(&dev_dir) else { continue };
+            let mut member_devs = Vec::new();
+            let mut matches_source = false;
+            for member in members.flatten() {
+                if let Ok(dev_txt) = fs::read_to_string(member.path().join("dev"))
+                    && let Some((maj, min)) = dev_txt.trim().split_once(':')
+                    && let (Ok(maj), Ok(min)) = (maj.parse::<u64>(), min.parse::<u64>())
+                {
+                    let d = (maj, min);
+                    if devs.contains(&d) {
+                        matches_source = true;
+                    }
+                    member_devs.push(d);
+                }
+            }
+            if matches_source {
+                for d in member_devs {
+                    if !devs.contains(&d) {
+                        devs.push(d);
+                    }
+                }
+            }
+        }
+    }
+    devs
 }
 
 fn read_mountinfo() -> Vec<MountEntry> {
@@ -130,7 +185,9 @@ fn system_disk_nodes() -> BTreeSet<PathBuf> {
     for entry in read_mountinfo() {
         let is_sys = SYSTEM_MOUNTS.iter().any(|s| entry.mount_point == Path::new(s));
         if is_sys {
-            disks.extend(underlying_disks_for_dev(entry.dev));
+            for dev in mount_backing_devs(&entry) {
+                disks.extend(underlying_disks_for_dev(dev));
+            }
         }
     }
     for swap_dev in read_swap_devices() {
@@ -141,6 +198,24 @@ fn system_disk_nodes() -> BTreeSet<PathBuf> {
         }
     }
     disks
+}
+
+/// Resolve all real block devices backing a canonical filesystem path by matching both non-zero
+/// `st_dev` AND the longest matching mount-point prefix in `/proc/self/mountinfo` (crucial for
+/// Btrfs subvolumes whose per-subvolume `st_dev` `0:NN` never matches `mountinfo`, Pass 4 `G`).
+fn resolve_path_backing_devs(canon_path: &Path, fs_dev: (u64, u64)) -> Vec<(u64, u64)> {
+    if fs_dev.0 != 0 {
+        return vec![fs_dev];
+    }
+    let mounts = read_mountinfo();
+    let best = mounts
+        .iter()
+        .filter(|m| canon_path == m.mount_point || canon_path.starts_with(&m.mount_point))
+        .max_by_key(|m| m.mount_point.as_os_str().len());
+    if let Some(entry) = best {
+        return mount_backing_devs(entry);
+    }
+    Vec::new()
 }
 
 fn is_dev_on_system_disk(dev: (u64, u64)) -> bool {
@@ -254,21 +329,28 @@ fn validate_output_image(raw: &str) -> Result<(PathBuf, PathBuf, (u64, u64)), He
         return Err(HelperError::Refused(format!("{} is not a directory", parent_canon.display())));
     }
     let out_path = parent_canon.join(file_name);
-    if out_path.exists() {
-        let meta = fs::symlink_metadata(&out_path)?;
-        if meta.file_type().is_symlink() || meta.is_dir() || meta.file_type().is_block_device() {
-            return Err(HelperError::Refused(format!(
-                "refusing to overwrite non-regular destination {}",
-                out_path.display()
-            )));
+    // Use `symlink_metadata` directly (never `.exists()`, which returns false for dangling symlinks, `M1`).
+    match fs::symlink_metadata(&out_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || meta.is_dir() || meta.file_type().is_block_device() {
+                return Err(HelperError::Refused(format!(
+                    "refusing to overwrite non-regular destination {}",
+                    out_path.display()
+                )));
+            }
         }
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(HelperError::from(err)),
     }
     Ok((out_path, parent_canon, split_dev(parent_meta.dev())))
 }
 
 fn unmount_target_mounts(target_dev: (u64, u64), env: &mut Environment<'_>) -> Result<(), HelperError> {
-    let mut to_unmount: Vec<PathBuf> =
-        read_mountinfo().into_iter().filter(|m| devices_overlap(m.dev, target_dev)).map(|m| m.mount_point).collect();
+    let mut to_unmount: Vec<PathBuf> = read_mountinfo()
+        .into_iter()
+        .filter(|m| mount_backing_devs(m).into_iter().any(|d| devices_overlap(d, target_dev)))
+        .map(|m| m.mount_point)
+        .collect();
     // Unmount deepest paths first.
     to_unmount.sort_by_key(|a| std::cmp::Reverse(a.as_os_str().len()));
     to_unmount.dedup();
@@ -348,16 +430,11 @@ fn refresh_partition_table(target_path: &Path, env: &mut Environment<'_>) {
     let _ = (env.run)(&[UDEVADM, "settle", "--timeout=5"]);
 }
 
-fn chown_to_pkexec_caller(path: &Path, env: &mut Environment<'_>) {
-    let uid = std::env::var("PKEXEC_UID").ok().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-    let gid = std::env::var("PKEXEC_GID").ok().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-    if let Some(u) = uid {
-        let owner = match gid {
-            Some(g) => format!("{u}:{g}"),
-            None => format!("{u}:{u}"),
-        };
-        let path_str = path.to_string_lossy();
-        let _ = (env.run)(&[CHOWN, &owner, "--", &path_str]);
+fn fchown_to_pkexec_caller(file: &File) {
+    let uid = std::env::var("PKEXEC_UID").ok().and_then(|s| s.parse::<u32>().ok()).map(Uid::from_raw);
+    let gid = std::env::var("PKEXEC_GID").ok().and_then(|s| s.parse::<u32>().ok()).map(Gid::from_raw);
+    if uid.is_some() || gid.is_some() {
+        let _ = rustix::fs::fchown(file, uid, gid);
     }
 }
 
@@ -369,9 +446,10 @@ pub(crate) fn image_write(source_image: &str, target_dev: &str, env: &mut Enviro
     if is_dev_on_system_disk(dst_dev) {
         return Err(HelperError::Refused(format!("refusing to write onto system disk {}", dst_path.display())));
     }
-    if devices_overlap(img_fs_dev, dst_dev) {
+    let img_backing = resolve_path_backing_devs(&img_path, img_fs_dev);
+    if img_backing.is_empty() || img_backing.into_iter().any(|d| devices_overlap(d, dst_dev)) {
         return Err(HelperError::Refused(
-            "refusing to write a disk image onto the same disk that holds the image file".to_owned(),
+            "refusing to write a disk image onto the same (or unresolvable) disk that holds the image file".to_owned(),
         ));
     }
     let dst_size = block_device_size(&dst_path, dst_dev)?;
@@ -386,7 +464,11 @@ pub(crate) fn image_write(source_image: &str, target_dev: &str, env: &mut Enviro
     unmount_target_mounts(dst_dev, env)?;
 
     let mut src = File::open(&img_path)?;
-    let mut dst = OpenOptions::new().write(true).open(&dst_path)?;
+    // Open with `O_EXCL` so the kernel refuses writing any block device still claimed by a filesystem (`H7`).
+    let dst_fd = rustix::fs::open(&dst_path, OFlags::WRONLY | OFlags::EXCL, Mode::empty()).map_err(|err| {
+        HelperError::Failed(format!("open {} exclusively (device may be busy/mounted): {err}", dst_path.display()))
+    })?;
+    let mut dst = File::from(dst_fd);
     let started = Instant::now();
     let mut stdout = io::stdout();
     let copied = stream_copy(&mut src, &mut dst, img_size, &mut stdout)?;
@@ -398,12 +480,19 @@ pub(crate) fn image_write(source_image: &str, target_dev: &str, env: &mut Enviro
 }
 
 /// Create a raw `.img` backup file (`output_image`) from a block device (`source_dev`).
-pub(crate) fn image_create(source_dev: &str, output_image: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+pub(crate) fn image_create(
+    source_dev: &str,
+    output_image: &str,
+    _env: &mut Environment<'_>,
+) -> Result<(), HelperError> {
     let (src_path, src_dev) = validate_block_device(source_dev)?;
     let (out_path, out_dir, out_fs_dev) = validate_output_image(output_image)?;
 
-    if devices_overlap(src_dev, out_fs_dev) {
-        return Err(HelperError::Refused("cannot save a drive image onto the same drive being imaged".to_owned()));
+    let out_backing = resolve_path_backing_devs(&out_dir, out_fs_dev);
+    if out_backing.is_empty() || out_backing.into_iter().any(|d| devices_overlap(src_dev, d)) {
+        return Err(HelperError::Refused(
+            "cannot save a drive image onto the same (or unresolvable) drive being imaged".to_owned(),
+        ));
     }
 
     let src_size = block_device_size(&src_path, src_dev)?;
@@ -423,14 +512,22 @@ pub(crate) fn image_create(source_dev: &str, output_image: &str, env: &mut Envir
     }
 
     let mut src = File::open(&src_path)?;
-    let mut dst = OpenOptions::new().create(true).truncate(true).write(true).open(&out_path)?;
+    // Open with `O_NOFOLLOW` and apply permissions/ownership directly to the open fd (`fchmod`/`fchown`)
+    // so dangling or race-swapped symlinks can never redirect root writes or chown (`M1`).
+    let dst_fd = rustix::fs::open(
+        &out_path,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|err| HelperError::Refused(format!("cannot safely open output image {}: {err}", out_path.display())))?;
+    let mut dst = File::from(dst_fd);
     let started = Instant::now();
     let mut stdout = io::stdout();
     let copied = stream_copy(&mut src, &mut dst, src_size, &mut stdout)?;
     dst.sync_all()?;
+    let _ = rustix::fs::fchmod(&dst, Mode::from_raw_mode(0o644));
+    fchown_to_pkexec_caller(&dst);
     drop(dst);
-    let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(0o644));
-    chown_to_pkexec_caller(&out_path, env);
     emit_progress(&mut stdout, copied, src_size, started.elapsed(), true);
     Ok(())
 }
@@ -467,7 +564,10 @@ pub(crate) fn disk_clone(source_dev: &str, target_dev: &str, env: &mut Environme
     unmount_target_mounts(dst_dev, env)?;
 
     let mut src = File::open(&src_path)?;
-    let mut dst = OpenOptions::new().write(true).open(&dst_path)?;
+    let dst_fd = rustix::fs::open(&dst_path, OFlags::WRONLY | OFlags::EXCL, Mode::empty()).map_err(|err| {
+        HelperError::Failed(format!("open {} exclusively (device may be busy/mounted): {err}", dst_path.display()))
+    })?;
+    let mut dst = File::from(dst_fd);
     let started = Instant::now();
     let mut stdout = io::stdout();
     let copied = stream_copy(&mut src, &mut dst, src_size, &mut stdout)?;

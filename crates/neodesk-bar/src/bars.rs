@@ -566,7 +566,8 @@ impl Bars {
         }
         for name in gone {
             self.0.menubar.detach_monitor(&name);
-            if let Some(bar) = self.0.bars.borrow_mut().remove(&name) {
+            let bar = self.0.bars.borrow_mut().remove(&name);
+            if let Some(bar) = bar {
                 bar.close();
             }
         }

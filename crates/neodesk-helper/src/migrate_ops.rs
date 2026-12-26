@@ -292,8 +292,10 @@ pub(crate) fn migrate_create_user(
     };
     let groups = if is_admin { "wheel,video,input,audio,seat,storage" } else { "video,input,audio,seat,storage" };
     let code = (env.run)(&[USERADD, "-m", "-s", "/bin/bash", "-c", full_name, "-G", groups, "--", username]);
-    if code != 0 && code != 9 {
-        // exit 9 = user already exists (safe idempotent handoff)
+    if code == 9 {
+        return Err(HelperError::Refused(format!("user account {username:?} already exists")));
+    }
+    if code != 0 {
         return Err(HelperError::Failed(format!("useradd for {username} failed (exit {code})")));
     }
     let password = read_secret_stdin(env)?;
@@ -305,6 +307,7 @@ pub(crate) fn migrate_create_user(
             run_with_stdin_bytes(CHPASSWD, &[], line.as_bytes())?
         };
         if ch_code != 0 {
+            let _ = (env.run)(&["/usr/bin/userdel", "-r", "--", username]);
             return Err(HelperError::Failed(format!("failed to set password for {username}")));
         }
         if !env.use_mock_stdin_exec {

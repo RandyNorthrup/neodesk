@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 use neodesk_core::paths::XdgDirs;
 
-use crate::provision::{self, curl_download, dxvk_dir, extract_tar, runners_dir, verify_sha512, vkd3d_dir};
+use crate::provision::{self, curl_download, dxvk_dir, runners_dir, verify_sha512, vkd3d_dir};
 
 const GITHUB_GE_PROTON_RELEASES: &str =
     "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases?per_page=10";
@@ -279,19 +279,28 @@ pub fn install_ge_proton_release(
     release: &AvailableRelease,
     progress: &mut dyn FnMut(&str),
 ) -> Result<PathBuf, String> {
+    // Reject empty tags, path separators, or traversal components from upstream metadata (`L7`).
+    if release.tag.is_empty()
+        || release.tag.contains('/')
+        || release.tag.contains('\\')
+        || release.tag.contains("..")
+        || release.tag.contains('\0')
+    {
+        return Err(format!("invalid release tag {:?}", release.tag));
+    }
     let proton_root = runners_dir(dirs).join("ge-proton");
     let expected_dir = proton_root.join(&release.tag);
     if expected_dir.join("proton").is_file() {
         return Ok(expected_dir);
     }
     fs::create_dir_all(&proton_root).map_err(|err| format!("create runner dir: {err}"))?;
-    let tar_path = proton_root.join(format!("{}.tar.gz", release.tag));
+    let tar_path = proton_root.join(format!(".{}.{}.tar.gz", release.tag, std::process::id()));
     progress(&format!("Downloading {}…", release.tag));
     curl_download(&release.tar_url, &tar_path)?;
 
     if let Some(ref sha_url) = release.sha512_url {
         progress(&format!("Verifying SHA-512 checksum for {}…", release.tag));
-        let sha_path = proton_root.join(format!("{}.sha512sum", release.tag));
+        let sha_path = proton_root.join(format!(".{}.{}.sha512sum", release.tag, std::process::id()));
         curl_download(sha_url, &sha_path)?;
         let res = verify_sha512(&tar_path, &sha_path);
         let _ = fs::remove_file(&sha_path);
@@ -302,12 +311,14 @@ pub fn install_ge_proton_release(
     }
 
     progress(&format!("Extracting {}…", release.tag));
-    let extract_res = extract_tar(&tar_path, &proton_root);
+    let extract_res = provision::extract_tar_subdir_atomic(&tar_path, &proton_root, "GE-Proton");
     let _ = fs::remove_file(&tar_path);
-    extract_res?;
+    let installed_dir = extract_res?;
 
     if expected_dir.join("proton").is_file() {
         Ok(expected_dir)
+    } else if installed_dir.join("proton").is_file() {
+        Ok(installed_dir)
     } else {
         provision::find_ge_proton_dir(dirs)
             .ok_or_else(|| "extracted runner archive contained no proton binary".to_owned())

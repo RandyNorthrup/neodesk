@@ -29,9 +29,13 @@ const CLOSE_GRACE: Duration = Duration::from_millis(80);
 /// Poll interval while waiting for clean shell shutdown.
 const CLOSE_POLL: Duration = Duration::from_millis(10);
 
+/// Bounded PTY read channel capacity (backpressure prevents OOM/latency spikes under fast floods, `M17`).
+const PTY_READ_QUEUE_CAP: usize = 256;
+
 /// Active PTY session bound to one user shell process.
 pub struct PtySession {
-    master_writer: Arc<Mutex<File>>,
+    master_ctrl: Arc<Mutex<File>>,
+    write_tx: std::sync::mpsc::Sender<Vec<u8>>,
     child: Mutex<Option<Child>>,
     child_pid: u32,
 }
@@ -40,7 +44,8 @@ impl PtySession {
     /// Allocate a PTY (`cols x rows`), spawn `$SHELL` (or `/bin/bash`) optionally inside `cwd`, and return the
     /// session + async output stream.
     ///
-    /// Output is read on a dedicated blocking thread so the GTK main thread performs **zero polling** while idle.
+    /// Output is read on a dedicated blocking thread so the GTK main thread performs **zero polling** while idle,
+    /// and writes drain on a dedicated writer thread so large pastes never block the GTK UI thread (`H7`).
     ///
     /// # Errors
     /// Returns an error if PTY allocation or shell spawn fails.
@@ -49,7 +54,7 @@ impl PtySession {
         rows: u16,
         command: Option<&[String]>,
         cwd: Option<&Path>,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Vec<u8>>), String> {
+    ) -> Result<(Self, mpsc::Receiver<Vec<u8>>), String> {
         let ws = Winsize { ws_row: rows.max(4), ws_col: cols.max(10), ws_xpixel: 0, ws_ypixel: 0 };
         let OpenptyResult { master, slave } = openpty(Some(&ws), None).map_err(|e| format!("openpty failed: {e}"))?;
 
@@ -87,7 +92,9 @@ impl PtySession {
 
         let master_file = File::from(master);
         let mut reader = master_file.try_clone().map_err(|e| format!("dup master reader: {e}"))?;
-        let (tx, rx) = mpsc::unbounded::<Vec<u8>>();
+        let mut writer = master_file.try_clone().map_err(|e| format!("dup master writer: {e}"))?;
+        let (mut tx, rx) = mpsc::channel::<Vec<u8>>(PTY_READ_QUEUE_CAP);
+        let (write_tx, write_rx) = std::sync::mpsc::channel::<Vec<u8>>();
 
         let _ = thread::Builder::new().name("neodesk-pty-read".to_owned()).spawn(move || {
             let mut buf = vec![0_u8; 65_536];
@@ -95,28 +102,59 @@ impl PtySession {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
-                        if tx.unbounded_send(buf[..n].to_vec()).is_err() {
-                            break;
+                        let mut payload = buf[..n].to_vec();
+                        loop {
+                            match tx.try_send(payload) {
+                                Ok(()) => break,
+                                Err(err) if err.is_full() => {
+                                    payload = err.into_inner();
+                                    thread::sleep(Duration::from_millis(1));
+                                }
+                                Err(_) => return,
+                            }
                         }
                     }
                 }
             }
         });
 
-        Ok((Self { master_writer: Arc::new(Mutex::new(master_file)), child: Mutex::new(Some(child)), child_pid }, rx))
+        let _ = thread::Builder::new().name("neodesk-pty-write".to_owned()).spawn(move || {
+            while let Ok(chunk) = write_rx.recv() {
+                if writer.write_all(&chunk).is_err() {
+                    break;
+                }
+                let _ = writer.flush();
+            }
+        });
+
+        Ok((
+            Self {
+                master_ctrl: Arc::new(Mutex::new(master_file)),
+                write_tx,
+                child: Mutex::new(Some(child)),
+                child_pid,
+            },
+            rx,
+        ))
     }
 
-    /// Write raw UTF-8/ANSI key bytes to the shell PTY.
+    /// Enqueue raw UTF-8/ANSI key bytes for asynchronous delivery to the shell PTY (never blocks GTK UI
+    /// and never drops paste bytes or `Ctrl+C`, `H7`).
     pub fn write_bytes(&self, bytes: &[u8]) {
-        if let Ok(mut f) = self.master_writer.lock() {
-            let _ = f.write_all(bytes);
-            let _ = f.flush();
+        if bytes.is_empty() {
+            return;
+        }
+        // Split very large pastes into 16 KiB chunks so writer thread drains incrementally without dropping.
+        for chunk in bytes.chunks(16_384) {
+            if self.write_tx.send(chunk.to_vec()).is_err() {
+                break;
+            }
         }
     }
 
     /// Notify the kernel PTY driver of a new terminal grid size (`cols x rows`) and pixel geometry.
     pub fn resize(&self, cols: u16, rows: u16, xpixel: u16, ypixel: u16) {
-        if let Ok(f) = self.master_writer.lock() {
+        if let Ok(f) = self.master_ctrl.lock() {
             let ws = RustixWinsize { ws_row: rows.max(4), ws_col: cols.max(10), ws_xpixel: xpixel, ws_ypixel: ypixel };
             let _ = tcsetwinsize(&*f, ws);
         }

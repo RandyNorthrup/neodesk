@@ -628,8 +628,9 @@ fn adjust(
     }
     #[allow(clippy::cast_precision_loss)] // a logical-pixel delta over a logical span
     let shift = f64::from(delta) / f64::from(span);
+    let prev = *ratio;
     *ratio = (*ratio + shift).clamp(SPLIT_MIN, SPLIT_MAX);
-    true
+    (*ratio - prev).abs() > f64::EPSILON
 }
 
 /// Bring `tree` in line with `tiled` (the workspace's tiled windows, in opening order): windows no longer tiled

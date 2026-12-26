@@ -37,10 +37,23 @@ pub fn config_path(dirs: &XdgDirs) -> PathBuf {
 /// Load the list of tray identifiers pinned directly visible in the top bar.
 #[must_use]
 pub fn load_pinned(dirs: &XdgDirs) -> Vec<String> {
-    fs::read_to_string(config_path(dirs))
-        .ok()
-        .and_then(|raw| toml::from_str::<TrayVisibilityConfig>(&raw).ok())
-        .map_or_else(Vec::new, |cfg| normalize_list(cfg.pinned))
+    load_pinned_strict(dirs).unwrap_or_default()
+}
+
+/// Strictly load the pinned tray list, treating only `ErrorKind::NotFound` as empty so a malformed or
+/// unreadable config file never silently wipes existing user pins on the next write (`M27`).
+///
+/// # Errors
+/// Returns a descriptive error string if the file exists but cannot be read or parsed as TOML.
+pub fn load_pinned_strict(dirs: &XdgDirs) -> Result<Vec<String>, String> {
+    let path = config_path(dirs);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(format!("read {}: {err}", path.display())),
+    };
+    let cfg: TrayVisibilityConfig = toml::from_str(&raw).map_err(|err| format!("parse {}: {err}", path.display()))?;
+    Ok(normalize_list(cfg.pinned))
 }
 
 /// Atomically persist `pinned` into `$XDG_CONFIG_HOME/neodesk/tray-visibility.toml` (`0600`).
@@ -78,13 +91,31 @@ pub fn is_pinned(pinned: &[String], id: &str, title: &str) -> bool {
 /// Set whether `id` is pinned visible directly in the top bar and persist immediately. Returns the updated list.
 ///
 /// # Errors
-/// Returns a descriptive error string if persisting `tray-visibility.toml` fails.
+/// Returns a descriptive error string if reading or persisting `tray-visibility.toml` fails.
 pub fn set_pinned(dirs: &XdgDirs, id: &str, title: &str, pin: bool) -> Result<Vec<String>, String> {
+    set_pinned_aliases(dirs, id, title, &[], pin)
+}
+
+/// Like [`set_pinned`], also removing any legacy alias identifiers (such as raw pre-normalization Wine SNI
+/// IDs, `L16`) so items pinned under an older key can always be unpinned cleanly.
+///
+/// # Errors
+/// Returns a descriptive error string if reading or persisting `tray-visibility.toml` fails.
+pub fn set_pinned_aliases(
+    dirs: &XdgDirs,
+    id: &str,
+    title: &str,
+    aliases: &[&str],
+    pin: bool,
+) -> Result<Vec<String>, String> {
     let canonical = if id.trim().is_empty() { title.trim() } else { id.trim() };
-    let mut list = load_pinned(dirs);
+    let mut list = load_pinned_strict(dirs)?;
     list.retain(|entry| {
         let e = entry.trim();
-        !(e.eq_ignore_ascii_case(id.trim()) || (!title.trim().is_empty() && e.eq_ignore_ascii_case(title.trim())))
+        let matches_main = (!id.trim().is_empty() && e.eq_ignore_ascii_case(id.trim()))
+            || (!title.trim().is_empty() && e.eq_ignore_ascii_case(title.trim()));
+        let matches_alias = aliases.iter().any(|a| !a.trim().is_empty() && e.eq_ignore_ascii_case(a.trim()));
+        !(matches_main || matches_alias)
     });
     if pin && !canonical.is_empty() {
         list.push(canonical.to_owned());

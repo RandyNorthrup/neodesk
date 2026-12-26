@@ -543,6 +543,8 @@ pub struct WindowGrab {
     pub applied_delta: (i32, i32),
     /// When a `GrabMode::Move` began via `Shift`+drag on a shared border (`H245`), the adjacent sibling window.
     pub border_sibling: Option<String>,
+    /// Pointer button code that started this grab (when known) so releasing a different button doesn't cancel it (`L1`).
+    pub button: Option<u32>,
 }
 
 /// Interactive window grab kind.
@@ -2392,8 +2394,10 @@ impl NeoDeskComp {
                 },
             }
         } else if let Some((_, hit)) = self.tiled_border_under_pointer() {
-            let shift_held = self.shift_held || self.seat.get_keyboard().is_some_and(|k| k.modifier_state().shift);
-            if shift_held {
+            // Never query `seat.get_keyboard().modifier_state()` here: `set_shift_held` is called from
+            // `KeyboardTarget::modifiers` while Smithay holds the keyboard mutex (`C1`). `self.shift_held`
+            // is already synchronized on every modifier transition.
+            if self.shift_held {
                 Some(CursorIcon::Grab)
             } else if hit.vertical_seam_leaf.is_some() && hit.horizontal_seam_leaf.is_some() {
                 Some(CursorIcon::Move)
@@ -2432,7 +2436,7 @@ impl NeoDeskComp {
                 } else {
                     GrabMode::Resize { top: false, bottom: true, left: false, right: true }
                 };
-                return self.begin_window_grab(&addr, mode);
+                return self.begin_window_grab(&addr, mode, Some(button));
             }
         }
         if button == BTN_LEFT
@@ -2440,7 +2444,7 @@ impl NeoDeskComp {
         {
             if shift_held {
                 self.focus_window_by_address(&hit.hover_leaf);
-                if self.begin_window_grab(&hit.hover_leaf, GrabMode::Move) {
+                if self.begin_window_grab(&hit.hover_leaf, GrabMode::Move, Some(button)) {
                     if let Some(grab) = self.active_grab.as_mut() {
                         grab.border_sibling = Some(hit.sibling_leaf);
                     }
@@ -2458,7 +2462,7 @@ impl NeoDeskComp {
                     h_leaf: hit.vertical_seam_leaf,
                     v_leaf: hit.horizontal_seam_leaf,
                 };
-                if self.begin_window_grab(&anchor, mode) {
+                if self.begin_window_grab(&anchor, mode, Some(button)) {
                     self.update_border_hover_cursor();
                     return true;
                 }
@@ -2471,7 +2475,7 @@ impl NeoDeskComp {
     /// so `ext-data-control` / `zwlr-data-control` watchers (`ClipboardService`) receive
     /// `Selection(None)` right away and take over persistence without a blank-paste window (`H185`).
     pub fn reap_dead_selections(&mut self) {
-        if !CLIENT_DISCONNECTED.swap(false, Ordering::AcqRel) || self.is_locked() {
+        if self.is_locked() || !CLIENT_DISCONNECTED.swap(false, Ordering::AcqRel) {
             return;
         }
         let focused_client = self
@@ -3541,9 +3545,13 @@ impl NeoDeskComp {
             self.windows[idx].floating_size = None;
         } else if let Some(frame) = self.space.element_geometry(&self.windows[idx].window) {
             let area = self.workspace_area(&self.windows[idx].workspace);
-            let w = (frame.size.w.min(area.size.w * 3 / 4)).max(360);
-            let h = (frame.size.h.min(area.size.h * 3 / 4)).max(240);
-            self.windows[idx].floating_size = Some((w, h).into());
+            if self.windows[idx].is_small_dialog_bounds() {
+                self.windows[idx].floating_size = Some(frame.size);
+            } else {
+                let w = (frame.size.w.min(area.size.w * 3 / 4)).max(360);
+                let h = (frame.size.h.min(area.size.h * 3 / 4)).max(240);
+                self.windows[idx].floating_size = Some((w, h).into());
+            }
             self.windows[idx].floating_pos = None; // center cleanly on toggle-to-float
         }
         self.relayout_workspace();
@@ -4275,12 +4283,15 @@ impl NeoDeskComp {
                 }
                 let effective_pending = if defer_relocate {
                     if let Some(serial) = configured_serial {
+                        // Preserve the earliest `queued_at` across consecutive configures (e.g. live seam drags)
+                        // so a client lagging one frame never starves tile relocation (`M6`).
+                        let queued_at = managed.pending_tile_loc.map_or_else(Instant::now, |p| p.queued_at);
                         Some(PendingTileLocation {
                             serial,
                             location: place_loc,
                             size: target_size,
                             tile_rect: Some(target_rect),
-                            queued_at: Instant::now(),
+                            queued_at,
                         })
                     } else {
                         // A follow-up relayout (e.g. slide-out tray unmapping right after releasing
@@ -4487,7 +4498,7 @@ impl NeoDeskComp {
     }
 
     /// Begin an interactive move or resize grab on the window identified by `address`.
-    pub fn begin_window_grab(&mut self, address: &str, mode: GrabMode) -> bool {
+    pub fn begin_window_grab(&mut self, address: &str, mode: GrabMode, button: Option<u32>) -> bool {
         let Some(idx) = self.windows.iter().position(|w| w.address == address) else {
             return false;
         };
@@ -4496,7 +4507,15 @@ impl NeoDeskComp {
         }
         let window = self.windows[idx].window.clone();
         let initial_loc = self.space.element_location(&window).unwrap_or_else(|| Point::from((0, 0)));
-        let initial_size = self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size);
+        let geom_sz = window.geometry().size;
+        let initial_size = if geom_sz.w > 0 && geom_sz.h > 0 {
+            geom_sz
+        } else {
+            self.space.element_bbox(&window).map_or_else(|| Size::from((640, 480)), |b| b.size)
+        };
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.synthetic_time_msec());
+        }
         self.active_grab = Some(WindowGrab {
             address: address.to_owned(),
             mode,
@@ -4505,6 +4524,7 @@ impl NeoDeskComp {
             initial_size,
             applied_delta: (0, 0),
             border_sibling: None,
+            button,
         });
         self.space.raise_element(&window, true);
         self.update_border_hover_cursor();
@@ -4523,6 +4543,7 @@ impl NeoDeskComp {
         let dy = (self.pointer_location.y - grab.start_pointer.y).round() as i32;
         let Some(managed) = self.windows.iter().find(|w| w.address == grab.address) else {
             self.active_grab = None;
+            self.update_border_hover_cursor();
             return;
         };
         let is_floating = self.window_is_floating_child(managed);
@@ -4654,9 +4675,11 @@ impl NeoDeskComp {
                     }
                     self.move_window_to_workspace(&grab.address, target_ws);
                     self.focus_window_by_address(&grab.address);
+                    self.update_border_hover_cursor();
                     return;
                 }
                 self.relayout_workspace();
+                self.update_border_hover_cursor();
                 return;
             }
             if let (Some(source), Some(target_ws)) = (&source, &dropped_on)
@@ -4689,6 +4712,7 @@ impl NeoDeskComp {
                     }
                 }
                 self.focus_window_by_address(&grab.address);
+                self.update_border_hover_cursor();
                 return;
             }
             let workspace = source.unwrap_or_else(|| self.active_workspace.clone());
@@ -4820,6 +4844,18 @@ impl NeoDeskComp {
                     && let Some(m) = self.windows.iter_mut().find(|w| w.address == addr)
                 {
                     m.fullscreen = !m.fullscreen;
+                    let fs = m.fullscreen;
+                    if let Some(toplevel) = m.window.toplevel() {
+                        toplevel.with_pending_state(|state| {
+                            if fs {
+                                state.states.set(xdg_toplevel::State::Fullscreen);
+                            } else {
+                                state.states.unset(xdg_toplevel::State::Fullscreen);
+                            }
+                        });
+                    } else if let Some(x11) = m.window.x11_surface() {
+                        let _ = x11.set_fullscreen(fs);
+                    }
                     self.relayout_workspace();
                 }
             }
@@ -5078,10 +5114,21 @@ impl NeoDeskComp {
         let _ = neodesk_core::launching::spawn(argv, Some(&env));
     }
 
-    /// Clear keyboard & pointer focus from all normal clients (used atomically on session lock).
+    /// Clear keyboard & pointer focus, active grabs, and smooth-scroll state atomically on session lock (`M2`).
     pub fn clear_client_focus(&mut self) {
+        self.active_grab = None;
+        self.shift_held = false;
+        self.border_cursor_override = None;
+        self.smooth_scroller.cancel();
+        let serial = SERIAL_COUNTER.next_serial();
+        let time = self.synthetic_time_msec();
         if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            keyboard.set_focus(self, None, serial);
+        }
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.unset_grab(self, serial, time);
+            pointer.motion(self, None, &MotionEvent { location: self.pointer_location, serial, time });
+            pointer.frame(self);
         }
         self.needs_redraw = true;
     }

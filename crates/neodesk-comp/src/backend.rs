@@ -35,10 +35,11 @@ use smithay::input::pointer::{
 use smithay::output::{Mode as OutputMode, Output, Scale};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
-use smithay::reexports::wayland_server::Display;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{Display, Resource};
 use smithay::utils::{Clock, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 use smithay::wayland::socket::ListeningSocketSource;
@@ -561,6 +562,7 @@ pub fn run_nested(config: &CompConfig) -> Result<(), String> {
 
         let _ = display.dispatch_clients(&mut state);
         state.reap_dead_selections();
+        state.flush_expired_pending_tile_locations();
         state.space.refresh();
         state.popups.cleanup();
         state.prune_closed_windows();
@@ -868,22 +870,115 @@ pub(crate) fn dispatch_input<B: InputBackend>(
         InputEvent::Keyboard { event } => handle_keyboard_input::<B>(state, &event, on_vt_switch),
         InputEvent::PointerMotion { event } => {
             let delta = event.delta();
+            let serial = SERIAL_COUNTER.next_serial();
+            let time = InputEventTrait::time_msec(&event);
+            if state.active_grab.is_some() {
+                let prev_output = state.output_at_point(state.pointer_location);
+                let pos = clamp_pointer(state, state.pointer_location + delta);
+                state.pointer_location = pos;
+                if state.output_at_point(pos) != prev_output {
+                    state.sync_cursor_surface_output();
+                }
+                state.update_window_grab();
+                return;
+            }
+            // Enforce active `zwp_pointer_constraints_v1` lock/confinement on the focused surface (`H4`, Pass 4 A & E).
+            // Never call `get_parent` / `surface_origin_logical` inside `with_pointer_constraint` (which holds
+            // the surface's mutex — doing so deadlocks!). Also deactivate if the surface lost keyboard focus.
+            let focused_surface = state.seat.get_pointer().and_then(|p| p.current_focus());
+            let kb_focused_root = state
+                .seat
+                .get_keyboard()
+                .and_then(|k| k.current_focus())
+                .and_then(|t| t.wl_surface().map(std::borrow::Cow::into_owned));
+            let mut pointer_locked = false;
+            let mut pointer_confined = false;
+            if let (Some(pointer), Some(focused)) = (state.seat.get_pointer(), focused_surface.as_ref()) {
+                let under_now = surface_under(state, state.pointer_location);
+                let still_under = under_now.as_ref().is_some_and(|(s, _)| s.id() == focused.id());
+                let kb_matches = kb_focused_root.as_ref().is_some_and(|kb| {
+                    let mut root = focused.clone();
+                    while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+                        root = parent;
+                    }
+                    root.id() == kb.id()
+                });
+                with_pointer_constraint(focused, &pointer, |constraint| {
+                    if let Some(constraint) = constraint
+                        && constraint.is_active()
+                    {
+                        if !still_under || !kb_matches {
+                            constraint.deactivate();
+                        } else {
+                            match &*constraint {
+                                PointerConstraint::Locked(_) => pointer_locked = true,
+                                PointerConstraint::Confined(_) => pointer_confined = true,
+                            }
+                        }
+                    }
+                });
+            }
+            let confined_bounds = if pointer_confined {
+                focused_surface.as_ref().and_then(|focused| {
+                    let origin = surface_origin_logical(state, focused)?;
+                    let size = surface_size_logical(state, focused)?;
+                    Some(Rectangle::new(origin, size))
+                })
+            } else {
+                None
+            };
+            if pointer_locked {
+                if let Some(pointer) = state.seat.get_pointer() {
+                    let under = surface_under(state, state.pointer_location);
+                    pointer.relative_motion(
+                        state,
+                        under,
+                        &RelativeMotionEvent {
+                            delta,
+                            delta_unaccel: event.delta_unaccel(),
+                            utime: InputEventTrait::time(&event),
+                        },
+                    );
+                    pointer.frame(state);
+                }
+                return;
+            }
             let prev_output = state.output_at_point(state.pointer_location);
-            let pos = clamp_pointer(state, state.pointer_location + delta);
+            let mut pos = clamp_pointer(state, state.pointer_location + delta);
+            if let Some(bounds) = confined_bounds {
+                let max_x = (bounds.loc.x + bounds.size.w - 1.0).max(bounds.loc.x);
+                let max_y = (bounds.loc.y + bounds.size.h - 1.0).max(bounds.loc.y);
+                pos = Point::from((pos.x.clamp(bounds.loc.x, max_x), pos.y.clamp(bounds.loc.y, max_y)));
+            }
             state.pointer_location = pos;
             if state.output_at_point(pos) != prev_output {
                 state.sync_cursor_surface_output();
             }
-            if state.active_grab.is_some() {
-                state.update_window_grab();
-                return;
-            }
             state.update_border_hover_cursor();
-            let serial = SERIAL_COUNTER.next_serial();
-            let time = InputEventTrait::time_msec(&event);
             let under = surface_under(state, pos);
+            let next_focus_id = under.as_ref().map(|(s, _)| s.id());
+            let prev_focus_id = focused_surface.as_ref().map(Resource::id);
+            if next_focus_id != prev_focus_id {
+                state.smooth_scroller.cancel();
+            }
             if let Some(pointer) = state.seat.get_pointer() {
                 pointer.motion(state, under.clone(), &MotionEvent { location: pos, serial, time });
+                // Only activate a pointer constraint when the surface also owns keyboard focus (`E`).
+                if let (Some((surf, _)), Some(kb)) = (under.as_ref(), kb_focused_root.as_ref()) {
+                    let mut root = surf.clone();
+                    while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+                        root = parent;
+                    }
+                    if root.id() == kb.id() {
+                        with_pointer_constraint(surf, &pointer, |c| {
+                            if let Some(c) = c
+                                && !c.is_active()
+                            {
+                                c.activate();
+                            }
+                        });
+                    }
+                }
                 pointer.relative_motion(
                     state,
                     under,
@@ -928,8 +1023,17 @@ pub(crate) fn dispatch_input<B: InputBackend>(
             let time = InputEventTrait::time_msec(&event);
             let button = event.button_code();
             let bstate = event.state();
-            if bstate == ButtonState::Released && state.active_grab.is_some() {
+            if bstate == ButtonState::Released
+                && state.active_grab.as_ref().is_some_and(|g| g.button.is_none_or(|b| b == button))
+            {
                 state.end_window_grab();
+                // Still forward the release to Smithay so `pressed_buttons` stays synchronized after
+                // client-initiated move/resize grabs (`H5` follow-up).
+                if let Some(pointer) = state.seat.get_pointer() {
+                    pointer.button(state, &ButtonEvent { button, state: bstate, serial, time });
+                    pointer.frame(state);
+                }
+                state.needs_redraw = true;
                 return;
             }
             if bstate == ButtonState::Pressed {
@@ -1128,19 +1232,20 @@ pub(crate) fn dispatch_input<B: InputBackend>(
 /// Queue a discrete mouse wheel delta into the 120 Hz smooth-scroll interpolator (`H235`), emit the
 /// immediate zero-latency first sub-step, and arm the on-demand calloop tick timer if idle.
 pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, h: f64, v: f64, time: u32) {
-    let (step, should_arm) = state.smooth_scroller.enqueue(h, v, std::time::Instant::now());
+    let base_instant = std::time::Instant::now();
+    let (step, should_arm) = state.smooth_scroller.enqueue(h, v, base_instant);
     emit_smooth_scroll_step(state, step, time);
     if should_arm {
         let _ = state.loop_handle.insert_source(
             smithay::reexports::calloop::timer::Timer::from_duration(crate::smooth_scroll::SMOOTH_SCROLL_TICK),
-            |_, &mut (), comp| {
-                if !comp.input_prefs.smooth_scroll {
+            move |_, &mut (), comp| {
+                if !comp.input_prefs.smooth_scroll || comp.is_locked() {
                     comp.smooth_scroller.cancel();
                     return smithay::reexports::calloop::timer::TimeoutAction::Drop;
                 }
                 let step = comp.smooth_scroller.tick(std::time::Instant::now());
-                let elapsed_ms = u32::try_from(comp.start_time.elapsed().as_millis()).unwrap_or(0);
-                emit_smooth_scroll_step(comp, step, elapsed_ms);
+                let delta_ms = u32::try_from(base_instant.elapsed().as_millis()).unwrap_or(0);
+                emit_smooth_scroll_step(comp, step, time.wrapping_add(delta_ms));
                 if step.keep_running {
                     smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
                         crate::smooth_scroll::SMOOTH_SCROLL_TICK,
@@ -1151,6 +1256,32 @@ pub fn enqueue_smooth_wheel(state: &mut NeoDeskComp, h: f64, v: f64, time: u32) 
             },
         );
     }
+}
+
+fn surface_origin_logical(state: &NeoDeskComp, surface: &WlSurface) -> Option<Point<f64, Logical>> {
+    let mut root = surface.clone();
+    while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+        root = parent;
+    }
+    state
+        .windows
+        .iter()
+        .find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))
+        .and_then(|m| state.space.element_geometry(&m.window))
+        .map(|g| g.loc.to_f64())
+}
+
+fn surface_size_logical(state: &NeoDeskComp, surface: &WlSurface) -> Option<smithay::utils::Size<f64, Logical>> {
+    let mut root = surface.clone();
+    while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+        root = parent;
+    }
+    state
+        .windows
+        .iter()
+        .find(|m| m.window.wl_surface().is_some_and(|s| s.id() == root.id()))
+        .and_then(|m| state.space.element_geometry(&m.window))
+        .map(|g| g.size.to_f64())
 }
 
 fn emit_smooth_scroll_step(state: &mut NeoDeskComp, step: crate::smooth_scroll::ScrollStep, time: u32) {

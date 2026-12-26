@@ -102,7 +102,7 @@ install_from_release() {
 	sudo pacman -Sy --noconfirm --needed curl jq >/dev/null
 	local urls
 	urls="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | jq -r '
-		.assets // [] | map({(.name): .browser_download_url}) | add // {} as $assets
+		(.assets // [] | map({(.name): .browser_download_url}) | add // {}) as $assets
 		| [($assets | to_entries | map(select(.key | startswith("neodesk-") and endswith(".pkg.tar.zst"))) | first | .value // ""),
 		   ($assets["SHA256SUMS"] // "")]
 		| if .[0] == "" or .[1] == "" then error("No Arch package or SHA256SUMS found in latest GitHub release") else .[] end
@@ -221,9 +221,18 @@ configure_neodesk_update_repo() {
 }
 
 configure_multilib_and_32bit() {
-	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib])..."
+	echo "==> Ensuring 32-bit Windows & Vulkan runtime support ([multilib] + [neodesk])..."
 	enable_multilib_repo
+	configure_neodesk_update_repo
+	sudo pacman -Sy --noconfirm >/dev/null 2>&1 || true
+	local header_pkgs=()
+	for kpkg in linux linux-zen linux-lts linux-hardened; do
+		if pacman -Q "$kpkg" >/dev/null 2>&1; then
+			header_pkgs+=("${kpkg}-headers")
+		fi
+	done
 	sudo pacman -S --noconfirm --needed \
+		"${header_pkgs[@]}" \
 		lib32-vulkan-icd-loader lib32-mesa lib32-ocl-icd lib32-opencl-mesa ocl-icd opencl-mesa-neodesk unixodbc xcb-util-cursor \
 		wine-neodesk ttf-carlito ttf-caladea ttf-liberation exfatprogs xfsprogs f2fs-tools udftools cups udisks2 \
 		gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-dnssd \
@@ -232,7 +241,7 @@ configure_multilib_and_32bit() {
 		gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly \
 		gst-libav gst-plugin-va gst-plugin-pipewire ffmpeg libva-utils libheif libavif libjxl dav1d x264 x265 libdvdcss \
 		lib32-gnutls lib32-libpulse lib32-pipewire \
-		umu-launcher innoextract qt5-wayland qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox >/dev/null 2>&1 || true
+		umu-launcher innoextract qt5-wayland qt6-wayland dolphin-emu ppsspp mgba-qt mame scummvm dosbox || true
 }
 
 configure_silent_boot() {
@@ -278,17 +287,43 @@ configure_silent_boot() {
 		sudo plymouth-set-default-theme -R neodesk-slate >/dev/null 2>&1 || true
 	fi
 	if [ -f /etc/default/grub ] && command -v grub-mkconfig >/dev/null 2>&1; then
-		echo "==> Configuring silent zero-menu GRUB boot..."
+		echo "==> Configuring silent GRUB boot (preserving existing kernel parameters)..."
 		if [ ! -f /etc/default/grub.before-neodesk ]; then
 			sudo cp /etc/default/grub /etc/default/grub.before-neodesk
 		fi
-		sudo sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub
+		sudo sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=2/' /etc/default/grub
 		if grep -q '^GRUB_TIMEOUT_STYLE=' /etc/default/grub; then
 			sudo sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=hidden/' /etc/default/grub
 		else
 			echo 'GRUB_TIMEOUT_STYLE=hidden' | sudo tee -a /etc/default/grub >/dev/null
 		fi
-		sudo sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer splash plymouth.enable=1 plymouth.use-simpledrm"|' /etc/default/grub
+		# Parse existing GRUB_CMDLINE_LINUX_DEFAULT in a subshell so single-quoted, double-quoted,
+		# unquoted, and trailing-comment formats are all preserved intact (LUKS cryptdevice=, resume=,
+		# etc.) and rewrite via awk ENVIRON to avoid sed metacharacter hazards (`H11` / Pass 4 `H`).
+		if bash -n /etc/default/grub 2>/dev/null; then
+			local cur_cmdline new_cmdline arg
+			cur_cmdline="$(bash -c 'set -a; . /etc/default/grub 2>/dev/null; printf "%s" "${GRUB_CMDLINE_LINUX_DEFAULT-}"')"
+			new_cmdline="$cur_cmdline"
+			for arg in quiet loglevel=0 systemd.show_status=false rd.systemd.show_status=false udev.log_priority=3 rd.udev.log_level=0 vt.global_cursor_default=0 fbcon=nodefer splash plymouth.enable=1 plymouth.use-simpledrm; do
+				case " $new_cmdline " in
+				*" $arg "*) ;;
+				*) new_cmdline="${new_cmdline:+$new_cmdline }$arg" ;;
+				esac
+			done
+			local grub_tmp="$WORK/grub.new"
+			NEW_CMDLINE="$new_cmdline" awk '
+				BEGIN { done = 0 }
+				/^[[:space:]]*GRUB_CMDLINE_LINUX_DEFAULT=/ {
+					print "GRUB_CMDLINE_LINUX_DEFAULT=\"" ENVIRON["NEW_CMDLINE"] "\""
+					done = 1
+					next
+				}
+				{ print }
+				END {
+					if (!done) print "GRUB_CMDLINE_LINUX_DEFAULT=\"" ENVIRON["NEW_CMDLINE"] "\""
+				}
+			' /etc/default/grub >"$grub_tmp" && sudo install -Dm644 "$grub_tmp" /etc/default/grub
+		fi
 		sudo grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
 	fi
 }
@@ -406,6 +441,7 @@ configure_services() {
 }
 
 enable_multilib_repo
+configure_neodesk_update_repo
 if [ "$MODE" = "source" ]; then
 	install_from_source
 else

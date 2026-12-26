@@ -438,7 +438,7 @@ pub struct TerminalWindow {
     search_entry: gtk::Entry,
     search_count: gtk::Label,
     tabs: RefCell<Vec<Rc<TermTab>>>,
-    font_pt: Cell<i32>,
+    font_pt: Rc<Cell<i32>>,
     visuals: Rc<RefCell<ThemeVisuals>>,
     css_provider: Option<gtk::CssProvider>,
     command: Option<Vec<String>>,
@@ -565,7 +565,7 @@ impl TerminalWindow {
             search_entry,
             search_count,
             tabs: RefCell::new(Vec::new()),
-            font_pt: Cell::new(DEFAULT_FONT_PT),
+            font_pt: Rc::new(Cell::new(DEFAULT_FONT_PT)),
             visuals,
             css_provider,
             command,
@@ -884,17 +884,21 @@ impl TerminalWindow {
         });
 
         let visuals = Rc::clone(&self.visuals);
-        let font_pt_ref = self.font_pt.clone();
-        let tab_draw = Rc::clone(&tab);
+        let font_pt_ref = Rc::clone(&self.font_pt);
+        let tab_draw = Rc::downgrade(&tab);
         area.set_draw_func(move |area, cr, width, height| {
-            draw_terminal(area, cr, width, height, &tab_draw, &visuals.borrow(), font_pt_ref.get());
+            if let Some(tab_draw) = tab_draw.upgrade() {
+                draw_terminal(area, cr, width, height, &tab_draw, &visuals.borrow(), font_pt_ref.get());
+            }
         });
 
-        let tab_resize = Rc::clone(&tab);
-        let font_pt_resize = self.font_pt.clone();
+        let tab_resize = Rc::downgrade(&tab);
+        let font_pt_resize = Rc::clone(&self.font_pt);
         area.connect_resize(move |area, w, h| {
-            sync_tab_metrics(area, &tab_resize, font_pt_resize.get());
-            resize_tab_grid(&tab_resize, w, h);
+            if let Some(tab_resize) = tab_resize.upgrade() {
+                sync_tab_metrics(area, &tab_resize, font_pt_resize.get());
+                resize_tab_grid(&tab_resize, w, h);
+            }
         });
 
         self.wire_tab_pointer(&tab);
@@ -1003,7 +1007,12 @@ impl TerminalWindow {
                                     move || {
                                         if let Some(t) = t_weak.upgrade() {
                                             t.sync_timer.borrow_mut().take();
-                                            t.screen.borrow_mut().abort_sync_output();
+                                            {
+                                                let mut scr = t.screen.borrow_mut();
+                                                scr.abort_sync_output();
+                                                scr.finish_replay_freeze();
+                                            }
+                                            cancel_replay_freeze_timers(&t);
                                             t.area.queue_draw();
                                         }
                                     },
@@ -1068,9 +1077,10 @@ impl TerminalWindow {
     fn wire_tab_pointer(self: &Rc<Self>, tab: &Rc<TermTab>) {
         // Click gesture (all mouse buttons: 1=left, 2=middle, 3=right).
         let click = gtk::GestureClick::builder().button(0).build();
-        let tab_p = Rc::clone(tab);
+        let tab_p = Rc::downgrade(tab);
         let win_p = Rc::downgrade(self);
         click.connect_pressed(move |g, n_press, x, y| {
+            let Some(tab_p) = tab_p.upgrade() else { return };
             let was_focused = tab_p.area.has_focus();
             tab_p.area.grab_focus();
             tab_p.pending_ctrl_url.borrow_mut().take();
@@ -1146,8 +1156,9 @@ impl TerminalWindow {
             }
         });
 
-        let tab_r = Rc::clone(tab);
+        let tab_r = Rc::downgrade(tab);
         click.connect_released(move |g, _, x, y| {
+            let Some(tab_r) = tab_r.upgrade() else { return };
             let button = g.current_button();
             let mods = g.current_event_state();
             let (row, col) = pixel_to_cell(&tab_r, x, y);
@@ -1188,8 +1199,9 @@ impl TerminalWindow {
 
         // Motion controller (drag selection + SGR mouse motion reporting).
         let motion = gtk::EventControllerMotion::new();
-        let tab_m = Rc::clone(tab);
+        let tab_m = Rc::downgrade(tab);
         motion.connect_motion(move |ctrl, x, y| {
+            let Some(tab_m) = tab_m.upgrade() else { return };
             let (row, col) = pixel_to_cell(&tab_m, x, y);
             let prev = tab_m.last_mouse_cell.replace((row, col));
             if tab_m.dragging.get() {
@@ -1231,8 +1243,11 @@ impl TerminalWindow {
         // fractional sub-frame accumulation so 120 Hz smooth scrolling (`H235`/`H243`) never multiplies
         // one mouse wheel detent into 18× jumps.
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let tab_s = Rc::clone(tab);
+        let tab_s = Rc::downgrade(tab);
         scroll.connect_scroll(move |ctrl, _, dy| {
+            let Some(tab_s) = tab_s.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             if dy == 0.0 {
                 return glib::Propagation::Stop;
             }
@@ -1731,13 +1746,17 @@ impl TerminalWindow {
     }
 }
 
-/// Format pasted text as one atomic byte buffer, stripping embedded bracketed-paste markers to avoid escape injection.
+/// Format pasted text as one atomic byte buffer in linear `O(n)` time, stripping bracketed-paste
+/// markers and all remaining ESC (`\x1b`) / C1 control characters (`\u{80}`..=`\u{9f}`) when bracketed
+/// paste is enabled so crafted payloads (including nested `\x1b[20\x1b[201~1~` sequences) can never
+/// terminate bracketed paste early or stall on large clipboards (`H8`).
 fn format_paste_payload(text: &str, bracketed: bool) -> Vec<u8> {
     let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
     if !bracketed {
         return normalized.into_bytes();
     }
-    let clean = normalized.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    let mut clean = normalized.replace("\x1b[200~", "").replace("\x1b[201~", "");
+    clean.retain(|c| c != '\x1b' && !('\u{0080}'..='\u{009f}').contains(&c));
     let mut out = Vec::with_capacity(clean.len() + 12);
     out.extend_from_slice(b"\x1b[200~");
     out.extend_from_slice(clean.as_bytes());
@@ -1772,8 +1791,11 @@ fn build_search_bar() -> (gtk::Revealer, gtk::Entry, gtk::Label, gtk::Button, gt
 
 fn wire_tab_drop_target(tab: &Rc<TermTab>) {
     let drop_files = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
-    let tab_d = Rc::clone(tab);
+    let tab_d = Rc::downgrade(tab);
     drop_files.connect_drop(move |_, value, _, _| {
+        let Some(tab_d) = tab_d.upgrade() else {
+            return false;
+        };
         let Ok(list) = value.get::<gdk::FileList>() else {
             return false;
         };
@@ -1793,8 +1815,11 @@ fn wire_tab_drop_target(tab: &Rc<TermTab>) {
 
     // Also accept dragged URLs / plain text directly into the terminal prompt as atomic bracketed paste.
     let drop_text = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::COPY);
-    let tab_t = Rc::clone(tab);
+    let tab_t = Rc::downgrade(tab);
     drop_text.connect_drop(move |_, value, _, _| {
+        let Some(tab_t) = tab_t.upgrade() else {
+            return false;
+        };
         let Ok(text) = value.get::<String>() else {
             return false;
         };

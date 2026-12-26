@@ -788,9 +788,8 @@ impl TraySurface {
             let surface_click = self.clone();
             let bus_click = bus.cloned();
             let target_click = target.cloned();
-            let btn_click = btn.clone();
-            btn.connect_clicked(move |_| {
-                surface_click.open_top_item(&btn_click, entry_id, &children, bus_click.as_ref(), target_click.as_ref());
+            btn.connect_clicked(move |btn_click| {
+                surface_click.open_top_item(btn_click, entry_id, &children, bus_click.as_ref(), target_click.as_ref());
             });
 
             // Hover-glide between top-level app menus while an app dropdown is already open.
@@ -798,9 +797,10 @@ impl TraySurface {
             let surface_hover = self.clone();
             let bus_hover = bus.cloned();
             let target_hover = target.cloned();
-            let btn_hover = btn.clone();
+            let btn_hover = btn.downgrade();
             let hover_children = entry.children.clone().unwrap_or_default();
             motion.connect_enter(move |_, _, _| {
+                let Some(btn_hover) = btn_hover.upgrade() else { return };
                 let already_open =
                     surface_hover.open_menu.borrow().as_ref().and_then(|(id, is_shift, _)| (!*is_shift).then_some(*id));
                 if let Some(open_id) = already_open
@@ -835,9 +835,9 @@ impl TraySurface {
         bus: Option<&Connection>,
         target: Option<&MenuTarget>,
     ) {
-        if let Some((open_id, false, _)) = self.open_menu.borrow().as_ref()
-            && *open_id == item_id
-        {
+        let is_same =
+            self.open_menu.borrow().as_ref().is_some_and(|(open_id, is_shift, _)| !*is_shift && *open_id == item_id);
+        if is_same {
             self.close_dropdown();
             return;
         }
@@ -904,6 +904,10 @@ impl TraySurface {
 
     fn close_window(&self) {
         self.close_dropdown();
+        // Clear menu buttons on monitor unplug so click/motion closures release `TraySurface` (`H13`).
+        while let Some(child) = self.items_box.first_child() {
+            self.items_box.remove(&child);
+        }
         self.secondary.teardown();
         self.window.close();
     }
@@ -929,9 +933,8 @@ fn open_secondary_group_menu(
     children: &[Entry],
     commands: &Rc<HashMap<i32, Vec<String>>>,
 ) {
-    if let Some((open_id, true, _)) = open_menu.borrow().as_ref()
-        && *open_id == group_id
-    {
+    let is_same = open_menu.borrow().as_ref().is_some_and(|(open_id, is_shift, _)| *is_shift && *open_id == group_id);
+    if is_same {
         close_dropdown_slots(open_menu, active_button);
         return;
     }
@@ -1185,7 +1188,8 @@ impl MenuBarManager {
 
     /// Remove the tray surface when a monitor unplugs.
     pub fn detach_monitor(&self, connector: &str) {
-        if let Some(surface) = self.0.surfaces.borrow_mut().remove(connector) {
+        let surface = self.0.surfaces.borrow_mut().remove(connector);
+        if let Some(surface) = surface {
             surface.close_window();
         }
     }

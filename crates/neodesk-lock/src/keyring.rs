@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Randy Northrup
 
-//! Automatic keyring/wallet sealing and unlocking on screen unlock (password, PIN, and Touch ID).
+//! Automatic keyring/wallet sealing on password screen unlock.
 //!
-//! Invokes `/usr/lib/neodesk/neodesk-helper` via `pkexec` (authorized password-free for the active
-//! local user by `50-neodesk-trusted.rules`) with a strict wall-clock timeout so lock-screen
-//! teardown can never stall even if `polkitd` is unavailable.
+//! Invokes `/usr/lib/neodesk/neodesk-helper keyring-seal` via `pkexec` (authorized password-free
+//! for the active local user by `50-neodesk-trusted.rules`, after verifying the stdin password
+//! against `/etc/shadow`) with a strict wall-clock timeout so lock-screen teardown can never
+//! stall even if `polkitd` is unavailable.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -56,17 +57,17 @@ fn run_helper(action: &str, stdin_secret: Option<&str>) -> bool {
     wait_bounded(&mut child, HELPER_TIMEOUT).unwrap_or(false)
 }
 
-/// Seal a verified Linux password (and unlock the session keyring/wallet), or fall back to
-/// unsealing the existing machine-bound credential when `token` was a NeoDesk PIN.
+/// Seal a verified Linux password (and unlock the session keyring/wallet) after a password unlock.
+///
+/// PIN and biometric unlocks no longer call `keyring-unlock` via `pkexec` (`C1`: unsealing without
+/// admin auth would expose the login password over the user-owned runtime socket); initial login
+/// keyring unlock is handled directly by `pam_neodesk_pin.so` (`keyring_load`) inside `greetd`.
 pub fn sync_after_token_unlock(token: &str) {
-    if !token.is_empty() && run_helper("keyring-seal", Some(token)) {
-        return;
+    if !token.is_empty() {
+        let _ = run_helper("keyring-seal", Some(token));
     }
-    let _ = run_helper("keyring-unlock", None);
 }
 
-/// Unlock the active user's session keyring/wallet using their machine-sealed credential
-/// after a biometric (Touch ID) unlock.
-pub fn unlock_via_helper() {
-    let _ = run_helper("keyring-unlock", None);
-}
+/// No-op after biometric (Touch ID) unlock: `greetd`'s root PAM session unlocks the login keyring
+/// at sign-in without exposing a prompt-free `keyring-unlock` helper to unprivileged user processes.
+pub const fn unlock_via_helper() {}

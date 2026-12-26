@@ -125,7 +125,9 @@ pub(crate) fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create download directory: {err}"))?;
     }
-    let tmp = dest.with_extension("part");
+    // Use a per-process temp filename so concurrent launches never clobber each other's download (`M5`).
+    let fname = dest.file_name().and_then(|n| n.to_str()).unwrap_or("download");
+    let tmp = dest.with_file_name(format!(".{fname}.part.{}", std::process::id()));
     let status = Command::new("curl")
         .args(["-fsSL", "--connect-timeout", "15", "--max-time", "600", "-A", "NeoDesk/0.1", "-o"])
         .arg(&tmp)
@@ -373,6 +375,10 @@ fn find_file_recursive(root: &Path, wanted: &str, max_depth: usize) -> Option<Pa
     None
 }
 
+fn parse_numeric_version_key(name: &str) -> Vec<u32> {
+    name.split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse::<u32>().ok()).collect()
+}
+
 fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root)
         .ok()?
@@ -380,8 +386,58 @@ fn find_subdir_matching(root: &Path, prefix: &str) -> Option<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix)))
         .collect();
-    dirs.sort();
+    // Sort by numeric version tuple so `dxvk-2.10` ranks above `dxvk-2.9` (`M5`).
+    dirs.sort_by(|a, b| {
+        let ka = a.file_name().and_then(|n| n.to_str()).map(parse_numeric_version_key).unwrap_or_default();
+        let kb = b.file_name().and_then(|n| n.to_str()).map(parse_numeric_version_key).unwrap_or_default();
+        ka.cmp(&kb).then_with(|| a.cmp(b))
+    });
     dirs.pop()
+}
+
+/// Extract a tarball into a sibling temp directory and atomically rename the extracted `prefix*`
+/// subdirectory into `root` so interrupted extractions never leave half-populated caches (`M5`).
+pub(crate) fn extract_tar_subdir_atomic(archive: &Path, root: &Path, prefix: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(root).map_err(|err| format!("create cache dir: {err}"))?;
+    let staging = root.join(format!(".staging-{}-{}", prefix.trim_end_matches('-'), std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    if let Err(err) = extract_tar(archive, &staging) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+    let Some(extracted) = find_subdir_matching(&staging, prefix) else {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("archive contained no '{prefix}*' directory"));
+    };
+    let Some(leaf) = extracted.file_name() else {
+        let _ = fs::remove_dir_all(&staging);
+        return Err("extracted directory missing name".to_owned());
+    };
+    let target = root.join(leaf);
+    if target.exists() {
+        // Replace any stale/half-extracted directory with the freshly verified extraction (`M5` follow-up).
+        let backup = root.join(format!(".old-{}-{}", leaf.to_string_lossy(), std::process::id()));
+        let _ = fs::remove_dir_all(&backup);
+        if fs::rename(&target, &backup).is_ok() {
+            match fs::rename(&extracted, &target) {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&backup);
+                    let _ = fs::remove_dir_all(&staging);
+                    return Ok(target);
+                }
+                Err(err) => {
+                    let _ = fs::rename(&backup, &target);
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(format!("commit extracted runtime: {err}"));
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Ok(target);
+    }
+    let res = fs::rename(&extracted, &target).map_err(|err| format!("commit extracted runtime: {err}"));
+    let _ = fs::remove_dir_all(&staging);
+    res.map(|()| target)
 }
 
 pub(crate) fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
@@ -395,11 +451,11 @@ pub(crate) fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
         .find(|(n, _)| n.starts_with("dxvk-") && n.ends_with(".tar.gz"))
         .ok_or_else(|| "no DirectX graphics package found upstream".to_owned())?;
     fs::create_dir_all(&root).map_err(|err| format!("create graphics cache dir: {err}"))?;
-    let archive = root.join(name);
+    let archive = root.join(format!(".{name}.{}", std::process::id()));
     curl_download(url, &archive)?;
-    extract_tar(&archive, &root)?;
+    let res = extract_tar_subdir_atomic(&archive, &root, "dxvk-");
     let _ = fs::remove_file(&archive);
-    find_subdir_matching(&root, "dxvk-").ok_or_else(|| "graphics acceleration archive was empty".to_owned())
+    res
 }
 
 pub(crate) fn ensure_vkd3d_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
@@ -413,11 +469,11 @@ pub(crate) fn ensure_vkd3d_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
         .find(|(n, _)| n.starts_with("vkd3d-proton-") && (n.ends_with(".tar.zst") || n.ends_with(".tar.gz")))
         .ok_or_else(|| "no DirectX 12 graphics package found upstream".to_owned())?;
     fs::create_dir_all(&root).map_err(|err| format!("create dx12 cache dir: {err}"))?;
-    let archive = root.join(name);
+    let archive = root.join(format!(".{name}.{}", std::process::id()));
     curl_download(url, &archive)?;
-    extract_tar(&archive, &root)?;
+    let res = extract_tar_subdir_atomic(&archive, &root, "vkd3d-proton-");
     let _ = fs::remove_file(&archive);
-    find_subdir_matching(&root, "vkd3d-proton-").ok_or_else(|| "DirectX 12 graphics archive was empty".to_owned())
+    res
 }
 
 fn copy_dlls_into(src_dir: &Path, dst_dir: &Path, dlls: &[&str]) -> usize {
@@ -1768,7 +1824,8 @@ pub fn ensure_windows_runtime(
 
     if !binary_in_path("wine") {
         progress("Installing NeoDesk Windows App Runtime…");
-        let _ = helper::ask(&["install-package", "wine"], "install Windows app runtime", &helper::run_status);
+        // Always install `wine-neodesk` (with NeoDesk hardware/DComp/zero-dialog patches, `L2`).
+        let _ = helper::ask(&["install-package", "wine-neodesk"], "install Windows app runtime", &helper::run_status);
     }
     if binary_in_path("wine") {
         return Ok(ResolvedWindowsRunner { program: "wine".to_owned(), extra_env: HashMap::new(), is_umu: false });

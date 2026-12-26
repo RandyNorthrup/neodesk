@@ -363,6 +363,8 @@ pub fn char_width(ch: char) -> u8 {
 
 struct SavedMainScreen {
     grid: Vec<Row>,
+    cols: usize,
+    rows: usize,
     cursor_row: usize,
     cursor_col: usize,
     pending_wrap: bool,
@@ -744,6 +746,12 @@ impl Screen {
             {
                 // A clean synchronized repaint restored the full UI after a transient collapse.
                 self.finish_replay_freeze();
+            } else if self.replay_snapshot.is_none()
+                && let Some(saved) = self.pending_scroll_restore.take()
+            {
+                // Consume scroll restore at `CSI ? 2026 l` when no replay freeze is active so synchronized
+                // `2026h + 2J + 3J + content + 2026l` redraws preserve scroll position without leaking it (`M15`).
+                self.scroll_offset = saved.min(self.scrollback.len());
             }
         }
         self.sync_output = on;
@@ -839,7 +847,11 @@ impl Screen {
         self.cursor_col = self.cursor_col.min(cols - 1);
         self.pending_wrap = false;
         if self.sync_output {
-            self.sync_snapshot = Some(self.capture_viewport_snapshot());
+            if let Some(snap) = self.sync_snapshot.as_mut() {
+                resize_snapshot_grid(snap, cols, rows);
+            } else {
+                self.sync_snapshot = Some(self.capture_viewport_snapshot());
+            }
         } else {
             self.sync_snapshot = None;
         }
@@ -1598,11 +1610,11 @@ impl Screen {
             'B' | 'e' => {
                 self.pending_wrap = false;
                 let bot = if self.cursor_row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
-                self.cursor_row = (self.cursor_row + p0.max(1)).min(bot);
+                self.cursor_row = self.cursor_row.saturating_add(p0.max(1)).min(bot);
             }
             'C' | 'a' => {
                 self.pending_wrap = false;
-                self.cursor_col = (self.cursor_col + p0.max(1)).min(self.cols - 1);
+                self.cursor_col = self.cursor_col.saturating_add(p0.max(1)).min(self.cols - 1);
             }
             'D' | 'j' => {
                 self.pending_wrap = false;
@@ -1611,7 +1623,7 @@ impl Screen {
             'E' => {
                 self.pending_wrap = false;
                 let bot = if self.cursor_row <= self.scroll_bottom { self.scroll_bottom } else { self.rows - 1 };
-                self.cursor_row = (self.cursor_row + p0.max(1)).min(bot);
+                self.cursor_row = self.cursor_row.saturating_add(p0.max(1)).min(bot);
                 self.cursor_col = 0;
             }
             'F' => {
@@ -1884,6 +1896,8 @@ impl Screen {
                         let saved = std::mem::replace(&mut self.grid, blank);
                         self.alt_saved = Some(SavedMainScreen {
                             grid: saved,
+                            cols: self.cols,
+                            rows: self.rows,
                             cursor_row: self.cursor_row,
                             cursor_col: self.cursor_col,
                             pending_wrap: self.pending_wrap,
@@ -1899,16 +1913,24 @@ impl Screen {
                         self.scroll_offset = 0;
                         self.clear_replay_freeze_state();
                     } else if !on && let Some(saved) = self.alt_saved.take() {
+                        let target_cols = self.cols;
+                        let target_rows = self.rows;
                         self.grid = saved.grid;
-                        self.resize_saved_grid();
-                        self.cursor_row = saved.cursor_row.min(self.rows - 1);
-                        self.cursor_col = saved.cursor_col.min(self.cols - 1);
+                        self.cols = saved.cols;
+                        self.rows = saved.rows;
+                        self.cursor_row = saved.cursor_row.min(self.rows.saturating_sub(1));
+                        self.cursor_col = saved.cursor_col.min(self.cols.saturating_sub(1));
                         self.pending_wrap = saved.pending_wrap;
-                        self.scroll_top = saved.scroll_top.min(self.rows - 1);
-                        self.scroll_bottom = saved.scroll_bottom.min(self.rows - 1).max(self.scroll_top);
+                        self.scroll_top = saved.scroll_top.min(self.rows.saturating_sub(1));
+                        self.scroll_bottom = saved.scroll_bottom.min(self.rows.saturating_sub(1)).max(self.scroll_top);
                         self.clear_replay_freeze_state();
                         if mode == 1049 {
                             self.attr = saved.attr;
+                        }
+                        if self.cols != target_cols || self.rows != target_rows {
+                            // Reflow & push excess lines into scrollback via the standard primary-screen resize
+                            // path so shrinking the window during a full-screen app never discards shell output (`H11`).
+                            self.resize(target_cols, target_rows);
                         }
                     }
                 }
@@ -1917,13 +1939,6 @@ impl Screen {
                 _ => {}
             }
         }
-    }
-
-    fn resize_saved_grid(&mut self) {
-        for row in &mut self.grid {
-            row.cells.resize(self.cols, Cell::default());
-        }
-        self.grid.resize_with(self.rows, || Row::blank(self.cols, None));
     }
 
     fn erase_display(&mut self, mode: usize) {
@@ -2203,8 +2218,9 @@ impl Screen {
             self.scrollback.pop_front();
         }
         self.scrollback.push_back(line);
-        // Keep scrolled-back history viewports anchored on the exact lines being read while new output rolls in.
-        if self.scroll_offset > 0 && !dropped_front {
+        // Keep scrolled-back history viewports anchored on the exact lines being read while new output rolls in,
+        // including after `MAX_SCROLLBACK` evicts from the front (`M16`).
+        if self.scroll_offset > 0 {
             self.scroll_offset = (self.scroll_offset + 1).min(self.scrollback.len());
         }
     }

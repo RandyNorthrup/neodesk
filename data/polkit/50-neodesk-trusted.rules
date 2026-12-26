@@ -1,17 +1,16 @@
-/* Allow active local administrators (wheel) to install PGP-signed packages from official
- * repositories (`package-install`), apply PGP-signed system updates (`system-upgrade`),
- * and sync the built-in NeoDesk Plymouth boot/shutdown splash (`plymouth-theme`)
- * via `/usr/lib/neodesk/neodesk-helper` without repeated password prompts.
+/* Allow active local administrators (wheel) to apply PGP-signed system updates
+ * (`system-upgrade`), sync the built-in NeoDesk Plymouth boot/shutdown splash
+ * (`plymouth-theme`), and run bounded maintenance operations via
+ * `/usr/lib/neodesk/neodesk-helper` without repeated password prompts.
  *
- * Also allow any active local human user to invoke `keyring-seal` (which verifies the
- * stdin password against `/etc/shadow` for `PKEXEC_UID` before sealing it `0600 root:root`)
- * and `keyring-unlock` (which unlocks only `PKEXEC_UID`'s own active session keyring
- * without returning or logging secrets) so Touch ID, PIN, and password logins/unlocks
- * never trigger secondary keyring password dialogs.
+ * Also allow any active local human user to invoke `keyring-seal` (which strictly
+ * verifies the stdin password against `/etc/shadow` via `pam_unix.so` for `PKEXEC_UID`
+ * before sealing it `0600 root:root`) so `pam_neodesk_pin.so` (`keyring_load`) inside
+ * `greetd`'s root PAM session can unlock the login keyring at sign-in.
  *
- * Untrusted/local package installation (`install-verified-package`), package removal,
- * user management, service control, and all other privileged actions still require
- * administrator authentication (`auth_admin_keep`).
+ * Package installation (`install-package`, `install-verified-package`), `keyring-unlock`,
+ * service/firewall/DNS/snapshot deletion, user management, and all other privileged
+ * actions require administrator authentication (`auth_admin_keep`).
  */
 polkit.addRule(function(action, subject) {
     if (!subject.local || !subject.active) {
@@ -37,11 +36,15 @@ polkit.addRule(function(action, subject) {
         return;
     }
     var cmd = action.lookup("command_line") || "";
-    if (/^\/usr\/lib\/neodesk\/neodesk-helper (keyring-seal|keyring-unlock)$/.test(cmd)) {
+    // Only `keyring-seal` (which strictly verifies the user's real Linux password against `/etc/shadow`
+    // via `pam_unix.so`) is prompt-free; `keyring-unlock` requires admin authentication (`C1`), while
+    // initial sign-in keyring unlock is performed directly by `pam_neodesk_pin.so` (`keyring_load`)
+    // inside `greetd`'s root PAM session.
+    if (/^\/usr\/lib\/neodesk\/neodesk-helper keyring-seal$/.test(cmd)) {
         return polkit.Result.YES;
     }
     if (subject.isInGroup("wheel")) {
-        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|configure-neodesk-repo (stable|testing)|package-install [a-z0-9][a-z0-9@._+-]*|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services|codecs)|device-rescan|android-init|android-start|android-enable-bluetooth|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+|snapshot-create [a-z0-9_-]+|snapshot-delete neodesk-[0-9]{8}-[0-9]{6}-[a-z0-9_-]+|snapshot-sync-limine|firewall-enable|firewall-default-zone (public|home)|dns-mode (auto|cloudflare|quad9|adguard)|sshd-toggle (on|off))$/.test(cmd)) {
+        if (/^\/usr\/lib\/neodesk\/neodesk-helper (system-upgrade|configure-neodesk-repo (stable|testing)|plymouth-theme (rose-gold|slate|powder-blue|forest-green|sand)|disk-cleanup-system|disk-optimize \/dev\/[a-z0-9]+|disk-check \/dev\/[a-z0-9]+|os-autofix (network|bluetooth|printers|packages|services|codecs)|device-rescan|android-init|android-start|android-enable-bluetooth|android-install-arm (libhoudini|libndk)|android-install-splits \/[^\s;]+|android-fit-window [A-Za-z0-9._]+ [0-9]+ [0-9]+|snapshot-create [a-z0-9_-]+|snapshot-sync-limine|firewall-enable)$/.test(cmd)) {
             return polkit.Result.YES;
         }
     }

@@ -14,50 +14,62 @@
 #  8. Drawing tablets, touchscreens, 3D mice, programmable QMK/VIA/VIAL/ZMK/Wooting keyboards & RGB HID
 #  9. Cameras, capture cards, depth/IR sensors, DDC/CI monitors & display colorimeters
 # 10. USB/Bluetooth/network edge devices (preventing ModemManager from hijacking serial/Zigbee/Flipper/SDR)
+#
+# Security:
+# - Every `hidraw*`/`hiddev*` node across ALL buses (USB, Bluetooth/BLE, wireless receivers, NKRO
+#   protocol-00 interfaces, uhid) is classified from its kernel HID report descriptor and driver
+#   binding by `/usr/lib/neodesk/neodesk-helper hid-classify`. All hidraw/hiddev grants below
+#   strictly require `ENV{NEODESK_HID_KEYBOARD}=="0"` (fail-closed if unreadable, missing, or keyboard).
+# - Every `SUBSYSTEM=="usb"` rule matches direct `ENV{DEVTYPE}=="usb_device", ATTR{idVendor}` (never
+#   `ATTRS{idVendor}`), so USB hubs/docks can never propagate raw USB permissions to child keyboards.
+
+ACTION!="remove", KERNEL=="hidraw*|hiddev*", IMPORT{program}="/usr/lib/neodesk/neodesk-helper hid-classify %S%p"
 
 # ============================================================================
 # 1. Gaming Consoles, Controllers, Wheels, HOTAS & Accessories
 # ============================================================================
 # Sony (DualShock 3/4, DualSense, DualSense Edge, PSVR, PlayStation Classic/Move)
-KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
-KERNEL=="hidraw*", KERNELS=="*054C:*", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="054c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="054c", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*054C:*", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="054c", TAG+="uaccess"
 
 # Microsoft (Xbox 360, Xbox One, Xbox Series X|S, Adaptive Controller, Wireless Adapter)
-KERNEL=="hidraw*", ATTRS{idVendor}=="045e", TAG+="uaccess"
-KERNEL=="hidraw*", KERNELS=="*045E:*", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="045e", TAG+="uaccess"
+# Exclude HID keyboard descriptors and scope raw USB to Xbox controller/adapter PIDs so Microsoft
+# USB keyboards are never exposed to unprivileged session processes.
+KERNEL=="hidraw*", ATTRS{idVendor}=="045e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*045E:*", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="045e", ATTR{idProduct}=="028e|028f|0291|02a1|02d1|02dd|02e0|02e3|02e6|02ea|02fd|02fe|0b00|0b05|0b0a|0b12|0b13|0b20|0b21|0b22", TAG+="uaccess"
 
 # Nintendo (Switch Pro, Joy-Con L/R, GameCube USB Adapter, N64/SNES/NES Online, Switch USB/MTP)
-KERNEL=="hidraw*", ATTRS{idVendor}=="057e", TAG+="uaccess"
-KERNEL=="hidraw*", KERNELS=="*057E:*", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="057e", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:*", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="057e", TAG+="uaccess"
 # NVIDIA Tegra RCM (Nintendo Switch recovery / homebrew USB)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0955", ATTRS{idProduct}=="7321", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0955", ATTR{idProduct}=="7321", TAG+="uaccess"
 
 # Valve (Steam Controller, Steam Deck, Index, Watchman Dongles)
-KERNEL=="hidraw*", ATTRS{idVendor}=="28de", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="28de", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="28de", TAG+="uaccess", ATTR{power/control}="on"
 
 # Third-party controllers, fightsticks, wheels & HOTAS:
 # 8BitDo, Logitech, HORI, PowerA, Razer, SteelSeries, Thrustmaster, Mayflash, GameSir, Flydigi,
 # Gulikit, Fanatec, Moza, VKB, Virpil, Panic Playdate
-KERNEL=="hidraw*", ATTRS{idVendor}=="2dc8", TAG+="uaccess"
-KERNEL=="hidraw*", KERNELS=="*2DC8:*", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="046d", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0f0d", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="20d6", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1532", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1038", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="044f", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0079", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="3537", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="3285", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0eb7", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="346e", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="231d", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="3344", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1331", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2dc8", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*2DC8:*", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0f0d", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="20d6", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1532", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1038", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="044f", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0079", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3537", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3285", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0eb7", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="346e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="231d", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3344", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1331", TAG+="uaccess"
 
 # Generic joysticks, gamepads, uinput & uhid (Steam Input, Wine/Proton, RetroArch, Dolphin, Ryujinx)
 SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", TAG+="uaccess"
@@ -68,171 +80,174 @@ KERNEL=="uhid", MODE="0660", GROUP="input", TAG+="uaccess"
 # 2. Smart Glasses, XR / AR Spatial Displays & VR Headsets (IMU + USB + ADB)
 # ============================================================================
 # XREAL / Nreal (Air, Air 2, Air 2 Pro, Air 2 Ultra, One, Light, Beam)
-KERNEL=="hidraw*", ATTRS{idVendor}=="3318", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="3318", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="3318", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="3318", TAG+="uaccess"
 # Rokid (Air, Max, Max 2, Station)
-KERNEL=="hidraw*", ATTRS{idVendor}=="04d2", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="04d2", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="04d2", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="04d2", TAG+="uaccess"
 # VITURE (One, One Lite, Pro, XR)
-KERNEL=="hidraw*", ATTRS{idVendor}=="35ca", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="35ca", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="35ca", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="35ca", TAG+="uaccess"
 # RayNeo / TCL Nxtwear Air / S / Air 2
-KERNEL=="hidraw*", ATTRS{idVendor}=="1bbb", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1bbb", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="33d2", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="33d2", TAG+="uaccess"
-# Bigscreen Beyond, Meta/Oculus Quest & Rift (USB 3.20 Link XRSP + ADB + HID, autosuspend disabled), Valve, HTC Vive, Pico XR
-KERNEL=="hidraw*", ATTRS{idVendor}=="35bd", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="35bd", TAG+="uaccess", ATTR{power/control}="on"
-KERNEL=="hidraw*", ATTRS{idVendor}=="2833", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2833", TAG+="uaccess", ATTR{power/control}="on"
-KERNEL=="hidraw*", ATTRS{idVendor}=="28de", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="28de", TAG+="uaccess", ATTR{power/control}="on"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0bb4", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0bb4", TAG+="uaccess", ATTR{power/control}="on"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2d40", TAG+="uaccess", ATTR{power/control}="on"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1bbb", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1bbb", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="33d2", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="33d2", TAG+="uaccess"
+# Bigscreen Beyond, Meta/Oculus Quest & Rift (USB 3.20 Link XRSP + ADB + HID, autosuspend disabled), HTC Vive, Pico XR
+KERNEL=="hidraw*", ATTRS{idVendor}=="35bd", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="35bd", TAG+="uaccess", ATTR{power/control}="on"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2833", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2833", TAG+="uaccess", ATTR{power/control}="on"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0bb4", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0bb4", TAG+="uaccess", ATTR{power/control}="on"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2d40", TAG+="uaccess", ATTR{power/control}="on"
 
 # ============================================================================
 # 3. Stream Deck, Broadcast Mixers, Studio Audio, DJ & MIDI Hardware
 # ============================================================================
 # Elgato (Stream Deck Original/Mini/XL/MK.2/Pedal/Plus/Neo, Cam Link, HD60/4K, Wave)
-KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0fd9", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0fd9", TAG+="uaccess"
 # Loupedeck & Razer Stream Controller
-KERNEL=="hidraw*", ATTRS{idVendor}=="2ec2", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2ec2", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2ec2", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2ec2", TAG+="uaccess"
 # TC-Helicon GoXLR & GoXLR Mini (goxlr-utility / native mixer control)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1220", ATTRS{idProduct}=="8fe0", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1220", ATTRS{idProduct}=="8fe4", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1220", ATTR{idProduct}=="8fe0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1220", ATTR{idProduct}=="8fe4", TAG+="uaccess"
 # Pro Audio / DJ / MIDI interfaces (Focusrite, Behringer, PreSonus, Native Instruments, Pioneer DJ,
 # MOTU, RME, Universal Audio, Rode, Shure, Akai, Novation, Arturia, Ableton, Roland, Korg, Yamaha, M-Audio)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1235", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1235", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1397", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1397", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="194f", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="194f", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="17cc", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="17cc", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2b73", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="2b73", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="07fd", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2a39", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2b5a", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="19f7", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="14ed", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="09e8", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="09e8", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1c75", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1c75", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2982", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="2982", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0582", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0582", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0944", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0944", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0499", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0499", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0763", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0763", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1235", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1235", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1397", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1397", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="194f", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="194f", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="17cc", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="17cc", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2b73", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2b73", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="07fd", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2a39", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2b5a", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="19f7", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="14ed", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="09e8", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="09e8", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1c75", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1c75", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2982", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2982", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0582", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0582", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0944", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0944", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0499", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0499", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0763", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0763", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
 
 # ============================================================================
 # 4. Security Keys (FIDO2/WebAuthn/U2F), Smartcards & Hardware Wallets
 # ============================================================================
 # YubiKey, SoloKey, Nitrokey, Google Titan, Feitian, OnlyKey, TrustKey, Token2, Ledger, Trezor, Coldcard
-KERNEL=="hidraw*", ATTRS{idVendor}=="1050", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1050", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="20a0", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="20a0", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="a2ca", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1209", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="18d1", ATTRS{idProduct}=="5026", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="096e", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="60fc", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="2c97", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2c97", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="534c", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="534c", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="53c1", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="d13e", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1050", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1050", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="20a0", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="20a0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="a2ca", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="18d1", ATTRS{idProduct}=="5026", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="096e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="60fc", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="2c97", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2c97", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="534c", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="534c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="53c1", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="d13e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
 
 # ============================================================================
 # 5. Microcontrollers, Debug Probes, USB-Serial, Logic Analyzers & CAN Bus
 # ============================================================================
 # All USB-Serial & CDC-ACM ports (Arduino, ESP32, Pico, Zigbee, Flipper, consoles, network switches)
 SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", TAG+="uaccess"
-# FTDI, Silicon Labs CP210x, QinHeng CH340/CH341/WCH-Link, Prolific PL2303
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0403", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="10c4", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="067b", TAG+="uaccess"
-# Arduino, Espressif ESP32-S2/S3/C3/C6/H2, Raspberry Pi Pico/RP2040/RP2350, Adafruit, SparkFun, PJRC Teensy
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2341", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="239a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1b4f", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="16c0", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-# STMicroelectronics (ST-Link / STM32 DFU / Flipper Zero), Segger J-Link, ARM CMSIS-DAP, Black Magic Probe,
-# Nordic Semiconductor, Microchip/Atmel, Texas Instruments, Saleae & Sigrok/fx2lafw logic analyzers, USB-CAN
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1366", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0d28", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1915", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="03eb", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0451", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="21a9", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0925", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="606f", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0c72", TAG+="uaccess"
+# FTDI, Silicon Labs CP210x, QinHeng CH340/CH341/WCH-Link (excluding USB hubs), Prolific PL2303
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0403", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="10c4", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", ATTR{bDeviceClass}!="09", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="067b", TAG+="uaccess"
+# Arduino, Espressif ESP32-S2/S3/C3/C6/H2, Raspberry Pi Pico/RP2040/RP2350, Adafruit, SparkFun,
+# PJRC Teensy: scope raw USB strictly to bootloader/DFU/JTAG/RawHID PIDs (serial flashing uses
+# ttyACM*/ttyUSB* above) so DIY HID keyboards sharing these VIDs are never exposed via raw USB.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2341", ATTR{idProduct}=="0036|0037|003d|004d|004e|0053|0054|0056|0057|0058|005a|005d|005e|0069|006d|0070|035b|0366", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="303a", ATTR{idProduct}=="0002|0009|1001|1002|4001", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="0003|0004|000a|000c|000f", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="239a", ATTR{idProduct}=="000c|000e|000f|0013|0014|0015|001b|001e|0021|0022|0024|0029|002b|002d|002f|0031|0035|0037|003d|0045|0047|004d|0052|0071|0077|0081|0087|00cb", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1b4f", ATTR{idProduct}=="000d|0010|0016|0018|001f|0023|0026|9203|9205|9207|9d0e", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="16c0", ATTR{idProduct}=="0478|0483|0486|0489|05dc", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# STMicroelectronics (ST-Link / STM32 DFU / Flipper Zero PIDs), Segger J-Link, ARM CMSIS-DAP,
+# OpenMoko/Great Scott/Black Magic Probe/Ubertooth/HackRF/gs_usb/OnlyKey PIDs (excluding ZMK keyboards),
+# Nordic Semiconductor nRF DFU/dongle PIDs (excluding wireless keyboards), Atmel/Microchip DFU &
+# JTAG/EDBG debug probe PIDs (excluding Atmel/QMK keyboards), Texas Instruments (excluding USB hubs),
+# Saleae & Sigrok/fx2lafw logic analyzers, PEAK USB-CAN
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0483", ATTR{idProduct}=="3748|374b|374d|374e|374f|3752|3753|3754|5740|df11", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1366", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0d28", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d50", ATTR{idProduct}=="6000|6002|6017|6018|604b|605b|606f|6089|60e6|60fc|cc15", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1915", ATTR{idProduct}=="520f|521f|522a|522f|c00a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03eb", ATTR{idProduct}=="2103|2104|2107|2110|2111|2141|2145|2175|2fef|2ff0|2ff3|2ff4|2ff7|2ff9|2ffa|2ffb|2ffd|2ffe", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0451", ATTR{bDeviceClass}!="09", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="21a9", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0925", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0c72", TAG+="uaccess"
 
 # ============================================================================
 # 6. Hacking, Security Research, RF / SDR & NFC / RFID Hardware
 # ============================================================================
 # RTL-SDR (RTL2832U / Blog V3/V4 / Nooelec)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2832", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2832", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", TAG+="uaccess"
 # Airspy, SDRplay, LimeSDR, BladeRF, Ettus USRP, PlutoSDR
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1df7", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2cf0", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2500", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0456", ATTRS{idProduct}=="b673", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1df7", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2cf0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2500", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0456", ATTR{idProduct}=="b673", TAG+="uaccess"
 # Proxmark3 (Iceman/RDV4), Chameleon Ultra/Tiny, Hak5 (Pineapple/Ducky/Bunny/Squirrel/OMG)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="9ac4", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2d2d", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="6868", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2b3e", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="9ac4", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2d2d", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="6868", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2b3e", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 # ChipWhisperer / NewAE, Crazyradio PA, ACS ACR122U / NFC readers
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2b3a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="072f", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2b3a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="072f", TAG+="uaccess"
 
 # ============================================================================
 # 7. Smart Home & IoT Coordinators (Zigbee, Z-Wave, Thread/Matter RCP)
 # ============================================================================
 # Dresden Elektronik ConBee II/III / RaspBee, Sigma Designs Z-Wave (Aeotec/Zooz),
 # Nabu Casa Home Assistant SkyConnect / Connect ZBT-1
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1cf1", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0658", ATTRS{idProduct}=="0200", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d4", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1cf1", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0658", ATTR{idProduct}=="0200", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="10c4", ATTR{idProduct}=="ea60", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1a86", ATTR{idProduct}=="55d4", ENV{ID_MM_DEVICE_IGNORE}="1"
 
 # ============================================================================
 # 8. Drawing Tablets, Touch/HID, 3D Mice & Programmable Keyboards
 # ============================================================================
 # Wacom, Huion, XP-Pen, Gaomon, UGEE, 3Dconnexion SpaceMouse
-KERNEL=="hidraw*", ATTRS{idVendor}=="056a", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="256c", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="28bd", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="256f", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="056a", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="256c", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="28bd", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="256f", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
 # Programmable QMK / VIA / VIAL / ZMK / Keychron / Wooting / Corsair / Glorious / NuPhy keyboards & mice
-KERNEL=="hidraw*", ATTRS{idVendor}=="3434", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="feed", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1b1c", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="31e3", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="320f", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="19f5", TAG+="uaccess"
+# Grant only non-keyboard vendor/config HID interfaces (never Keyboard/Keypad HID descriptors).
+KERNEL=="hidraw*", ATTRS{idVendor}=="3434", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="feed", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1b1c", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="31e3", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="320f", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="19f5", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
 
 # ============================================================================
 # 9. Display Tech (DDC/CI, Colorimeters), Cameras, Capture & Media Devices
@@ -240,16 +255,16 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="19f5", TAG+="uaccess"
 # DDC/CI external monitor brightness & input switching (ddcutil)
 SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", TAG+="uaccess"
 # Display colorimeters (X-Rite / Calibrite, Datacolor Spyder, ColorHug)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0765", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="085c", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="273f", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0765", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="085c", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="273f", TAG+="uaccess"
 # Depth/IR cameras (Intel RealSense) & HDMI/SDI capture / broadcast panels (Blackmagic Design, AverMedia, Magewell)
-SUBSYSTEM=="usb", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b*", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1edb", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="1edb", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1edb", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="07ca", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="2935", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b*", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1edb", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1edb", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1edb", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="07ca", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2935", TAG+="uaccess"
 # Standard V4L2 webcams, capture cards, media controllers, ALSA/MIDI sound
 SUBSYSTEM=="video4linux", TAG+="uaccess"
 SUBSYSTEM=="media", TAG+="uaccess"
@@ -261,23 +276,22 @@ SUBSYSTEM=="sound", TAG+="uaccess"
 # Jabra / GN Netcom (0b0e), Poly / Plantronics (047f), EPOS / Sennheiser (1395),
 # Yealink (6993), Cisco (05a6), Logitech UC headsets (046d), Dell UC headsets (413c):
 # allow active desktop users to read UCQ strings (hiddev/usb) and sync mute/hook LEDs (hidraw).
-KERNEL=="hidraw*", ATTRS{idVendor}=="0b0e", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="0b0e", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="0b0e", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="047f", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="047f", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="047f", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="1395", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="1395", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1395", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="6993", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="6993", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="6993", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="05a6", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="05a6", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="05a6", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="046d", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="046d", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="046d", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="413c", TAG+="uaccess"
-KERNEL=="hiddev*", ATTRS{idVendor}=="413c", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0b0e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="0b0e", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0b0e", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="047f", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="047f", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="047f", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1395", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="1395", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1395", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="6993", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="6993", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="6993", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="05a6", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="05a6", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05a6", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="046d", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="046d", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="413c", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"
+KERNEL=="hiddev*", ATTRS{idVendor}=="413c", ENV{NEODESK_HID_KEYBOARD}=="0", TAG+="uaccess"

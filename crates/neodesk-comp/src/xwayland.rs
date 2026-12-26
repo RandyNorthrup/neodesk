@@ -294,7 +294,7 @@ impl XwmHandler for NeoDeskComp {
                     crate::state::GrabMode::Resize { top: false, bottom: true, left: false, right: true }
                 }
             };
-            self.begin_window_grab(&addr, mode);
+            self.begin_window_grab(&addr, mode, None);
         }
     }
 
@@ -305,7 +305,7 @@ impl XwmHandler for NeoDeskComp {
             .find(|m| m.window.x11_surface().is_some_and(|x| x == &window))
             .map(|m| m.address.clone())
         {
-            self.begin_window_grab(&addr, crate::state::GrabMode::Move);
+            self.begin_window_grab(&addr, crate::state::GrabMode::Move, None);
         }
     }
 

@@ -421,20 +421,33 @@ pub const fn smithay_to_wl_transform(t: Transform) -> wl_output::Transform {
     }
 }
 
+/// Whether a Wayland client is unsandboxed (not wrapped by `wp_security_context_manager_v1`) and thus
+/// permitted to bind privileged compositor protocols (`H1`).
+fn is_unsandboxed_client(client: &Client) -> bool {
+    client.get_data::<crate::state::ClientState>().is_none_or(|d| !d.is_sandboxed())
+}
+
 /// Parse a raw gamma LUT file descriptor (expected exact length `GAMMA_RAMP_SIZE * 3 * 2` bytes).
 ///
-/// Always rewinds the file descriptor to offset 0 before reading so `memfd` clients that did not
-/// seek back after writing still deliver their full LUT cleanly.
+/// Validates that the descriptor refers to a regular file or `memfd` (rejecting pipes/sockets/char
+/// devices that could block or grow unboundedly), rewinds to offset 0, and reads at most
+/// `expected_bytes + 1` bytes (`H2`).
 ///
 /// # Errors
-/// Returns an error if the descriptor cannot be read or does not match the exact 16-bit RGB LUT byte length.
+/// Returns an error if the descriptor is not a regular file/memfd, cannot be sought/read, or does not
+/// match the exact 16-bit RGB LUT byte length.
 pub fn read_gamma_lut(fd: OwnedFd, expected_size: u32) -> Result<Vec<u16>, String> {
     let expected_entries = usize::try_from(expected_size).unwrap_or(0).saturating_mul(3);
     let expected_bytes = expected_entries.saturating_mul(2);
     let mut file = std::fs::File::from(fd);
-    let _ = file.seek(SeekFrom::Start(0));
-    let mut raw = Vec::with_capacity(expected_bytes);
-    file.read_to_end(&mut raw).map_err(|err| format!("read gamma LUT: {err}"))?;
+    let meta = file.metadata().map_err(|err| format!("stat gamma LUT fd: {err}"))?;
+    if !meta.file_type().is_file() {
+        return Err("gamma LUT fd must be a regular file or memfd".to_owned());
+    }
+    file.seek(SeekFrom::Start(0)).map_err(|err| format!("seek gamma LUT: {err}"))?;
+    let max_read = u64::try_from(expected_bytes.saturating_add(1)).unwrap_or(u64::MAX);
+    let mut raw = Vec::with_capacity(expected_bytes.min(1024 * 1024));
+    file.take(max_read).read_to_end(&mut raw).map_err(|err| format!("read gamma LUT: {err}"))?;
     if raw.len() != expected_bytes {
         return Err(format!("invalid gamma LUT length {} (expected {expected_bytes})", raw.len()));
     }
@@ -574,6 +587,10 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for NeoDeskComp {
         data_init: &mut DataInit<'_, Self>,
     ) {
         data_init.init(resource, ());
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
     }
 }
 
@@ -722,6 +739,10 @@ impl GlobalDispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for NeoDe
     ) {
         data_init.init(resource, ());
     }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
+    }
 }
 
 impl Dispatch<ExtForeignToplevelImageCaptureSourceManagerV1, ()> for NeoDeskComp {
@@ -766,6 +787,10 @@ impl GlobalDispatch<ExtImageCopyCaptureManagerV1, ()> for NeoDeskComp {
         data_init: &mut DataInit<'_, Self>,
     ) {
         data_init.init(resource, ());
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
     }
 }
 
@@ -879,6 +904,15 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, CaptureSessionData> for NeoDeskComp 
             _ => {}
         }
     }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: smithay::reexports::wayland_server::backend::ClientId,
+        resource: &ExtImageCopyCaptureSessionV1,
+        _data: &CaptureSessionData,
+    ) {
+        state.protocols.capture_session_sizes.remove(&resource.id());
+    }
 }
 
 impl Dispatch<ExtImageCopyCaptureFrameV1, CaptureFrameData> for NeoDeskComp {
@@ -926,6 +960,15 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, CaptureFrameData> for NeoDeskComp {
             _ => {}
         }
     }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: smithay::reexports::wayland_server::backend::ClientId,
+        resource: &ExtImageCopyCaptureFrameV1,
+        _data: &CaptureFrameData,
+    ) {
+        state.protocols.capture_frame_buffers.remove(&resource.id());
+    }
 }
 
 // 2. zwlr_output_manager_v1 ------------------------------------------------------------------------------------------
@@ -946,6 +989,10 @@ impl GlobalDispatch<ZwlrOutputManagerV1, ()> for NeoDeskComp {
         }
         mgr.done(state.protocols.output_serial);
         state.protocols.output_managers.push(mgr);
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
     }
 }
 
@@ -1127,6 +1174,10 @@ impl GlobalDispatch<ZwlrOutputPowerManagerV1, ()> for NeoDeskComp {
     ) {
         data_init.init(resource, ());
     }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
+    }
 }
 
 impl Dispatch<ZwlrOutputPowerManagerV1, ()> for NeoDeskComp {
@@ -1196,6 +1247,10 @@ impl GlobalDispatch<ZwlrGammaControlManagerV1, ()> for NeoDeskComp {
         data_init: &mut DataInit<'_, Self>,
     ) {
         data_init.init(resource, ());
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
     }
 }
 
@@ -1267,6 +1322,20 @@ impl Dispatch<ZwlrGammaControlV1, GammaControlData> for NeoDeskComp {
             _ => {}
         }
     }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: smithay::reexports::wayland_server::backend::ClientId,
+        resource: &ZwlrGammaControlV1,
+        data: &GammaControlData,
+    ) {
+        if state.protocols.gamma_owners.get(&data.output_name).is_some_and(|o| o == resource) {
+            state.protocols.gamma_owners.remove(&data.output_name);
+            state.protocols.output_gamma.remove(&data.output_name);
+            state.protocols.gamma_generation = state.protocols.gamma_generation.wrapping_add(1).max(1);
+            state.needs_redraw = true;
+        }
+    }
 }
 
 // 5. wp_tearing_control_manager_v1 -----------------------------------------------------------------------------------
@@ -1325,6 +1394,15 @@ impl Dispatch<WpTearingControlV1, TearingControlData> for NeoDeskComp {
             _ => {}
         }
     }
+
+    fn destroyed(
+        state: &mut Self,
+        _client: smithay::reexports::wayland_server::backend::ClientId,
+        _resource: &WpTearingControlV1,
+        data: &TearingControlData,
+    ) {
+        state.protocols.tearing_surfaces.remove(&data.surface_id);
+    }
 }
 
 // 6. zwlr_virtual_pointer_manager_v1 ---------------------------------------------------------------------------------
@@ -1339,6 +1417,10 @@ impl GlobalDispatch<ZwlrVirtualPointerManagerV1, ()> for NeoDeskComp {
         data_init: &mut DataInit<'_, Self>,
     ) {
         data_init.init(resource, ());
+    }
+
+    fn can_view(client: Client, _global_data: &()) -> bool {
+        is_unsandboxed_client(&client)
     }
 }
 
@@ -1434,7 +1516,9 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for NeoDeskComp {
                     _ => ButtonState::Released,
                 };
                 let serial = SERIAL_COUNTER.next_serial();
-                if bstate == ButtonState::Released && state.active_grab.is_some() {
+                if bstate == ButtonState::Released
+                    && state.active_grab.as_ref().is_some_and(|g| g.button.is_none_or(|b| b == button))
+                {
                     state.end_window_grab();
                     return;
                 }

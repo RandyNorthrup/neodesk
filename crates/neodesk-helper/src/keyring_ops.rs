@@ -162,7 +162,8 @@ pub(crate) fn keyring_unlock(env: &mut Environment<'_>) -> Result<(), HelperErro
     unlock_user_runtime_keyrings(uid, gid, password, env)
 }
 
-/// Internal unprivileged client invoked with dropped UID/GID to send `OP_UNLOCK` to `$XDG_RUNTIME_DIR/keyring/control`.
+/// Internal unprivileged client invoked with dropped UID/GID to send `OP_UNLOCK` to `$XDG_RUNTIME_DIR/keyring/control`
+/// (and optional `KWallet` sockets). Access to `keyring-unlock` requires admin authentication in Polkit (`C1`).
 pub(crate) fn keyring_unlock_client(runtime_dir_str: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     let runtime_dir = Path::new(runtime_dir_str);
     if !runtime_dir.is_absolute() || !runtime_dir.is_dir() {

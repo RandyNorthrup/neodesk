@@ -169,8 +169,11 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "btrfs-progs",
     "rsync",
     "udisks2",
-    // Full-ISO dual-kernel, multilib gaming, and standalone emulator suite
+    // Full-ISO dual-kernel (+ DKMS headers), multilib gaming, and standalone emulator suite
+    "linux-zen-headers",
     "linux-lts",
+    "linux-lts-headers",
+    "firewalld",
     "sof-firmware",
     "alsa-firmware",
     "alsa-ucm-conf",
@@ -601,9 +604,12 @@ pub fn filesystem_shrink_steps(part_path: &str, fstype: &str, new_kept_bytes: u6
         return Err("refused resize smaller than 1 MiB".to_owned());
     }
     let mib = new_kept_bytes / ONE_MIB;
+    let floored_bytes = mib.saturating_mul(ONE_MIB);
     match fstype.to_ascii_lowercase().as_str() {
         "ntfs" => {
-            let bytes_str = new_kept_bytes.to_string();
+            // Floor NTFS target to exact whole-MiB partition boundary so the NTFS volume can never
+            // exceed the rounded-down GPT partition size (`H8`).
+            let bytes_str = floored_bytes.to_string();
             Ok(vec![
                 vec![
                     "/usr/bin/ntfsresize".to_owned(),
@@ -1287,6 +1293,11 @@ pub fn target_install_packages_with_nvidia<'a>(
     if is_online_iso {
         pkgs.extend(ONLINE_COMPLETION_PACKAGES.iter().copied());
     }
+    if matches!(nvidia_branch, Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580)) {
+        // Ensure matching kernel headers are installed so DKMS always builds `nvidia.ko` cleanly (`H3`).
+        pkgs.insert("linux-zen-headers");
+        pkgs.insert("linux-lts-headers");
+    }
     pkgs.extend(pacman_extra);
     pkgs.into_iter().collect()
 }
@@ -1359,8 +1370,9 @@ pub fn finalize_live_target(
     let has_proprietary_nvidia =
         matches!(nvidia_branch, Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580));
     let (_, flatpak_apps) = split_target_packages(extra_packages);
-    install_missing_target_packages(root, &gpus, nvidia_branch, is_online_iso, extra_packages, emit);
-    configure_target_nvidia_support(root, nvidia_branch);
+    install_missing_target_packages(root, &gpus, nvidia_branch, is_online_iso, extra_packages, emit)?;
+    enable_target_services(root)?;
+    let nvidia_module_ready = configure_target_nvidia_support(root, nvidia_branch);
 
     finalize_target_services_and_caches(root, &flatpak_apps, emit)?;
     configure_target_browser_selection(root, account, extra_packages);
@@ -1371,8 +1383,11 @@ pub fn finalize_live_target(
     run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/mkinitcpio", "-P"], None)?;
 
     emit(0.96, "Installing silent unified UEFI + Legacy BIOS bootloader (Limine)…");
-    install_target_limine_bootloader(root, plan, mounted, has_proprietary_nvidia)?;
+    install_target_limine_bootloader(root, plan, mounted, has_proprietary_nvidia && nvidia_module_ready)?;
     verify_target_boot_artifacts(root, &staged_kernels)?;
+    if !root.join("usr/bin/neodesk-greeter").is_file() {
+        return Err("target desktop verification failed: /usr/bin/neodesk-greeter is missing".to_owned());
+    }
 
     let _ = run_logged("/usr/bin/sync", &[], None);
     let _ = run_logged("/usr/bin/umount", &["-R", TARGET_MOUNT], None);
@@ -1402,36 +1417,37 @@ fn initialize_target_machine_and_services(root: &Path) {
             let _ = fs::write(root.join("etc/nsswitch.conf"), updated);
         }
     }
-    let _ = run_logged(
-        "/usr/bin/arch-chroot",
-        &[
-            TARGET_MOUNT,
-            "/usr/bin/systemctl",
-            "enable",
-            "greetd.service",
-            "NetworkManager.service",
-            "firewalld.service",
-            "bluetooth.service",
-            "avahi-daemon.socket",
-            "cups.socket",
-            "cups-browsed.service",
-            "pcscd.socket",
-            "ModemManager.service",
-            "bolt.service",
-            "power-profiles-daemon.service",
-            "scx_lavd.service",
-            "neodesk-gpu-driver.service",
-            "seatd.service",
-        ],
-        None,
-    );
-    if root.join("usr/lib/systemd/system/displaylink.service").is_file() {
-        let _ = run_logged(
-            "/usr/bin/arch-chroot",
-            &[TARGET_MOUNT, "/usr/bin/systemctl", "enable", "displaylink.service"],
-            None,
-        );
+}
+
+/// Enable target systemd units AFTER all packages (including online-ISO completion packages and
+/// `neodesk`) are installed, enabling each unit individually so one optional missing unit never
+/// aborts the rest, and treating `greetd.service` and `firewalld.service` as mandatory (`H2`).
+fn enable_target_services(root: &Path) -> Result<(), String> {
+    const MANDATORY_UNITS: &[&str] = &["greetd.service", "NetworkManager.service", "firewalld.service"];
+    const OPTIONAL_UNITS: &[&str] = &[
+        "bluetooth.service",
+        "avahi-daemon.socket",
+        "cups.socket",
+        "cups-browsed.service",
+        "pcscd.socket",
+        "ModemManager.service",
+        "bolt.service",
+        "power-profiles-daemon.service",
+        "scx_lavd.service",
+        "neodesk-gpu-driver.service",
+        "seatd.service",
+        "displaylink.service",
+    ];
+    for unit in MANDATORY_UNITS {
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemctl", "enable", unit], None)
+            .map_err(|err| format!("failed to enable mandatory service {unit}: {err}"))?;
     }
+    for unit in OPTIONAL_UNITS {
+        if root.join("usr/lib/systemd/system").join(unit).is_file() {
+            let _ = run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemctl", "enable", unit], None);
+        }
+    }
+    Ok(())
 }
 
 /// Ensure `/etc/nsswitch.conf` resolves `.local` mDNS devices (`AirPrint`, `Mopria`, `NAS`, `AirPlay`) via `mdns_minimal`.
@@ -1480,7 +1496,7 @@ fn install_missing_target_packages(
     is_online_iso: bool,
     extra_packages: &[&str],
     emit: &mut dyn FnMut(f64, &str),
-) {
+) -> Result<(), String> {
     initialize_target_pacman_keyring(root);
     let pkgs = target_install_packages_with_nvidia(gpus, nvidia_branch, is_online_iso, extra_packages);
     let installed: BTreeSet<String> =
@@ -1511,51 +1527,121 @@ fn install_missing_target_packages(
             // `--ask 4` automatically confirms replacing conflicting nvidia-open-* <-> nvidia-580xx-*.
             let mut argv = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Syu", "--noconfirm", "--ask", "4", "--needed", "--"];
             argv.extend(missing);
-            let _ = run_logged("/usr/bin/arch-chroot", &argv, None);
+            let sync_res = run_logged("/usr/bin/arch-chroot", &argv, None);
+            if is_online_iso {
+                sync_res.map_err(|err| format!("online OS package installation failed: {err}"))?;
+            } else if let Err(err) = sync_res {
+                log_line(&format!("Offline/optional package sync skipped or partial: {err}"));
+            }
         }
     }
     if is_online_iso {
         let pkg_dir = root.join(ONLINE_OFFLINE_PKG_DIR);
-        if let Ok(entries) = fs::read_dir(&pkg_dir)
-            && let Some(full_pkg) = entries
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".pkg.tar.zst")))
+        let full_pkg = fs::read_dir(&pkg_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".pkg.tar.zst")));
+        if let Some(full_pkg) = full_pkg
             && let Some(pkg_str) = full_pkg.to_str()
         {
-            let _ =
-                run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-Rdd", "--noconfirm", "neodesk-live"], None);
-            let _ = run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-U", "--noconfirm", pkg_str], None);
+            // Replace `neodesk-live` with full `neodesk` atomically via `--ask 4` (never `-Rdd` first,
+            // so a failure cannot leave the installed drive without a desktop package, `H1`).
+            run_logged("/usr/bin/pacman", &["--root", TARGET_MOUNT, "-U", "--noconfirm", "--ask", "4", pkg_str], None)
+                .map_err(|err| format!("failed to install full NeoDesk desktop package: {err}"))?;
+        } else {
+            run_logged(
+                "/usr/bin/arch-chroot",
+                &[TARGET_MOUNT, "/usr/bin/pacman", "-S", "--noconfirm", "--ask", "4", "neodesk"],
+                None,
+            )
+            .map_err(|err| format!("failed to install NeoDesk desktop package from [neodesk]: {err}"))?;
         }
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Q", "neodesk"], None)
+            .map_err(|err| format!("post-install check failed: neodesk package missing ({err})"))?;
         let _ = fs::remove_dir_all(&pkg_dir);
     }
+    Ok(())
 }
 
-fn configure_target_nvidia_support(root: &Path, nvidia_branch: Option<NvidiaDriverBranch>) {
+/// Check whether EVERY installed kernel under `<root>/usr/lib/modules` has a built `nvidia.ko*` module
+/// AND the expected NVIDIA DKMS branch package (`nvidia-580xx-dkms` or `nvidia-open-dkms`) is installed (`F`).
+fn target_has_matching_nvidia_modules(root: &Path, branch: NvidiaDriverBranch) -> bool {
+    let expected_pkg = match branch {
+        NvidiaDriverBranch::Legacy580 => "nvidia-580xx-dkms",
+        NvidiaDriverBranch::OpenModern => "nvidia-open-dkms",
+        NvidiaDriverBranch::NouveauFallback => return false,
+    };
+    let pkg_ok =
+        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Q", expected_pkg], None).is_ok();
+    if !pkg_ok {
+        return false;
+    }
+    let Ok(kernels) = fs::read_dir(root.join("usr/lib/modules")) else {
+        return false;
+    };
+    let mut saw_kernel = false;
+    for k in kernels.flatten() {
+        if !k.path().join("vmlinuz").is_file() {
+            continue;
+        }
+        saw_kernel = true;
+        let has_mod = ["extramodules", "updates/dkms", "kernel/drivers/video"].iter().any(|sub| {
+            fs::read_dir(k.path().join(sub))
+                .ok()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("nvidia.ko"))
+        });
+        if !has_mod {
+            return false;
+        }
+    }
+    saw_kernel
+}
+
+fn configure_target_nvidia_support(root: &Path, nvidia_branch: Option<NvidiaDriverBranch>) -> bool {
     let mkinit_dir = root.join("etc/mkinitcpio.conf.d");
     let mkinit_nv = mkinit_dir.join("98-neodesk-nvidia.conf");
-    if matches!(nvidia_branch, Some(NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580)) {
-        let _ = fs::create_dir_all(&mkinit_dir);
-        let _ = fs::write(
-            &mkinit_nv,
-            "# NeoDesk OS early KMS preload for NVIDIA Wayland & silent Plymouth splash\n\
-             MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)\n",
-        );
-        let _ = run_logged(
-            "/usr/bin/arch-chroot",
-            &[
-                TARGET_MOUNT,
-                "/usr/bin/systemctl",
-                "enable",
-                "nvidia-suspend.service",
-                "nvidia-hibernate.service",
-                "nvidia-resume.service",
-            ],
-            None,
-        );
-    } else {
-        let _ = fs::remove_file(&mkinit_nv);
+    if let Some(branch @ (NvidiaDriverBranch::OpenModern | NvidiaDriverBranch::Legacy580)) = nvidia_branch {
+        if target_has_matching_nvidia_modules(root, branch) {
+            let _ = fs::create_dir_all(&mkinit_dir);
+            let _ = fs::write(
+                &mkinit_nv,
+                "# NeoDesk OS early KMS preload for NVIDIA Wayland & silent Plymouth splash\n\
+                 MODULES+=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)\n",
+            );
+            for unit in ["nvidia-suspend.service", "nvidia-hibernate.service", "nvidia-resume.service"] {
+                if root.join("usr/lib/systemd/system").join(unit).is_file() {
+                    let _ =
+                        run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/systemctl", "enable", unit], None);
+                }
+            }
+            return true;
+        }
+        // Offline Pascal/Maxwell/Volta fallback: if the 580xx swap could not complete offline, remove
+        // the incompatible ISO-bundled `nvidia-open` stack so `nouveau` isn't blacklisted on boot (`F`).
+        if branch == NvidiaDriverBranch::Legacy580 {
+            let installed: BTreeSet<String> =
+                run_logged("/usr/bin/arch-chroot", &[TARGET_MOUNT, "/usr/bin/pacman", "-Qq"], None)
+                    .map_or_default(|out| out.lines().map(|l| l.trim().to_owned()).collect());
+            let stale: Vec<&str> = conflicting_driver_packages(NvidiaDriverBranch::Legacy580)
+                .iter()
+                .copied()
+                .filter(|p| installed.contains(*p))
+                .collect();
+            if !stale.is_empty() {
+                let mut rm = vec![TARGET_MOUNT, "/usr/bin/pacman", "-Rdd", "--noconfirm", "--"];
+                rm.extend(stale);
+                let _ = run_logged("/usr/bin/arch-chroot", &rm, None);
+            }
+        }
     }
+    let _ = fs::remove_file(&mkinit_nv);
+    false
 }
 
 fn install_target_limine_bootloader(

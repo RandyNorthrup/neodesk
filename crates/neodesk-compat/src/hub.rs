@@ -1378,8 +1378,21 @@ fn build_runners_pane(ctx: &HubCtx) -> gtk::ScrolledWindow {
                 .css_classes(["hub-game-card"])
                 .build();
             let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-            col.append(&gtk::Label::builder().label(&r.name).halign(gtk::Align::Start).build());
-            let mut detail = format!("{} • {}", r.kind.label(), r.path.display());
+            // Present clean native component labels without raw filesystem paths or internal engine branding (`M6`).
+            let ver_suffix = r
+                .name
+                .trim_start_matches("GE-Proton")
+                .trim_start_matches("dxvk-")
+                .trim_start_matches("vkd3d-proton-")
+                .trim_start_matches('-');
+            let display_name = if r.removable && !ver_suffix.is_empty() && ver_suffix != r.name {
+                format!("{} {ver_suffix}", r.kind.label())
+            } else {
+                r.kind.label().to_owned()
+            };
+            col.append(&gtk::Label::builder().label(&display_name).halign(gtk::Align::Start).build());
+            let mut detail =
+                if r.removable { "Managed component".to_owned() } else { "Built into NeoDesk OS".to_owned() };
             if r.size_bytes > 0 {
                 let mb = r.size_bytes / (1024 * 1024);
                 let _ = std::fmt::Write::write_fmt(&mut detail, format_args!(" • {mb} MiB"));
@@ -1419,13 +1432,17 @@ fn build_available_ge_row(ctx: &HubCtx, rel: AvailableRelease, status_lbl: &gtk:
     let row =
         gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).css_classes(["compat-card"]).build();
     let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    col.append(&gtk::Label::builder().label(&rel.tag).halign(gtk::Align::Start).build());
+    let display_tag = rel.tag.trim_start_matches("GE-Proton").trim_start_matches('-');
+    let title =
+        if display_tag.is_empty() { "Game Engine Update".to_owned() } else { format!("Game Engine {display_tag}") };
+    col.append(&gtk::Label::builder().label(&title).halign(gtk::Align::Start).build());
+    let subtitle = if rel.sha512_url.is_some() {
+        format!("Released {} • SHA-512 verified", rel.published_at)
+    } else {
+        format!("Released {}", rel.published_at)
+    };
     col.append(
-        &gtk::Label::builder()
-            .label(format!("Released {} • SHA-512 verified", rel.published_at))
-            .halign(gtk::Align::Start)
-            .css_classes(["compat-subtitle"])
-            .build(),
+        &gtk::Label::builder().label(&subtitle).halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build(),
     );
     row.append(&col);
 

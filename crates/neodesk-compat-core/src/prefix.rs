@@ -1333,7 +1333,11 @@ pub fn render_desktop_entry(manifest: &AppManifest) -> String {
         .icon_path
         .as_ref()
         .map_or_else(|| "application-x-ms-dos-executable".to_owned(), |p| p.to_string_lossy().into_owned());
-    let wm_class = Path::new(&manifest.executable).file_name().and_then(|n| n.to_str()).unwrap_or(&manifest.app_id);
+    let sanitize_desktop_val =
+        |raw: &str| -> String { raw.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned() };
+    let clean_name = sanitize_desktop_val(&manifest.name);
+    let wm_class_raw = Path::new(&manifest.executable).file_name().and_then(|n| n.to_str()).unwrap_or(&manifest.app_id);
+    let wm_class = sanitize_desktop_val(wm_class_raw);
     let categories = if manifest.is_game { "Game;" } else { "Utility;" };
     let (exec_suffix, mime_line) = if manifest.mime_types.is_empty() {
         (String::new(), String::new())
@@ -1346,7 +1350,7 @@ pub fn render_desktop_entry(manifest: &AppManifest) -> String {
     };
     format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec=neodesk compat launch {}{}\nIcon={}\nCategories={}\n{}StartupWMClass={}\nX-NeoDesk-Compat=windows\n",
-        manifest.name, manifest.app_id, exec_suffix, icon_line, categories, mime_line, wm_class
+        clean_name, manifest.app_id, exec_suffix, icon_line, categories, mime_line, wm_class
     )
 }
 

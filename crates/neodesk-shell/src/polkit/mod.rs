@@ -16,7 +16,6 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use gio::prelude::*;
 use neodesk_services::polkit::{
     self, AGENT_INTERFACE, AGENT_PATH, AGENT_XML, AUTHORITY_INTERFACE, AUTHORITY_PATH, AuthRequest, ERROR_CANCELLED,
     HelperEvent, HelperSession, POLKIT_BUS,
@@ -72,42 +71,10 @@ fn spawn_keyring_helper_async(action: &'static str, stdin_secret: Option<String>
     });
 }
 
-/// On desktop session startup, silently unlock `login.keyring` (and optional `KWallet`) via
-/// `neodesk-helper keyring-unlock` if the Secret Service reports it is still locked (e.g.
-/// after a fast-boot socket activation race during Touch ID or PIN login).
-pub fn ensure_session_keyring_unlocked_async() {
-    let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
-        return;
-    };
-    let control_sock = PathBuf::from(runtime_dir).join("keyring").join("control");
-    if !control_sock.exists() || !Path::new(PKEXEC_BIN).is_file() || !Path::new(HELPER_BIN).is_file() {
-        return;
-    }
-    std::thread::spawn(move || {
-        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
-            return;
-        };
-        let params =
-            glib::Variant::tuple_from_iter(["org.freedesktop.Secret.Collection".to_variant(), "Locked".to_variant()]);
-        let Ok(reply) = bus.call_sync(
-            Some("org.freedesktop.secrets"),
-            "/org/freedesktop/secrets/collection/login",
-            "org.freedesktop.DBus.Properties",
-            "Get",
-            Some(&params),
-            Some(glib::VariantTy::new("(v)").unwrap_or(glib::VariantTy::TUPLE)),
-            gio::DBusCallFlags::NONE,
-            CALL_TIMEOUT_MS,
-            gio::Cancellable::NONE,
-        ) else {
-            return;
-        };
-        let locked = reply.child_value(0).get::<glib::Variant>().and_then(|v| v.get::<bool>()).unwrap_or(false);
-        if locked {
-            spawn_keyring_helper_async("keyring-unlock", None);
-        }
-    });
-}
+/// No-op startup hook retained for API stability: `greetd`'s root PAM session unlocks `login.keyring`
+/// via `pam_neodesk_pin.so` (`keyring_load`) at login without exposing a prompt-free `keyring-unlock`
+/// Polkit helper to unprivileged session processes (`C1`).
+pub const fn ensure_session_keyring_unlocked_async() {}
 
 struct PendingAuth {
     request: AuthRequest,

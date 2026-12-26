@@ -248,7 +248,13 @@ pub(crate) fn ensure_limine_nvidia_cmdline(limine_path: &Path) -> Result<bool, H
         out.push('\n');
     }
     if changed {
-        fs::write(limine_path, out)?;
+        // Atomic write via sibling temp file + fsync + rename so power loss never corrupts `limine.conf` (`M9`).
+        let tmp_path = limine_path.with_extension("conf.neodesk-tmp");
+        let mut f = fs::File::create(&tmp_path)?;
+        std::io::Write::write_all(&mut f, out.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp_path, limine_path)?;
     }
     Ok(changed)
 }
@@ -293,6 +299,11 @@ pub(crate) fn apply_plan(
     env: &mut Environment<'_>,
 ) -> Result<(), HelperError> {
     let Some(req) = plan.required_branch else {
+        // Clean up stale NVIDIA early-KMS preload if an NVIDIA card was physically removed (`L9`).
+        if mkinitcpio_conf.is_file() {
+            let _ = fs::remove_file(mkinitcpio_conf);
+            let _ = (env.run)(&[MKINITCPIO_BIN, "-P"]);
+        }
         return Ok(());
     };
 
@@ -370,9 +381,11 @@ pub(crate) fn apply_plan(
     let _ = (env.run)(&enable_argv);
 
     if swapped_packages || mkinit_changed || !plan.kernel_module_ready {
-        // Unload any incompatible/nouveau module if unused and bind the freshly installed NVIDIA stack
-        // right before greetd + neodesk-comp launch so the very first boot after a GPU swap is accelerated.
-        let _ = (env.run)(&[MODPROBE_BIN, "-r", "nouveau"]);
+        // Unload any previously loaded conflicting NVIDIA/nouveau modules before binding the newly
+        // swapped branch (`M8`) so the very first boot after a GPU swap is accelerated.
+        for old_mod in ["nvidia_drm", "nvidia_modeset", "nvidia_uvm", "nvidia", "nouveau"] {
+            let _ = (env.run)(&[MODPROBE_BIN, "-r", old_mod]);
+        }
         let _ = (env.run)(&[MODPROBE_BIN, "nvidia"]);
         let _ = (env.run)(&[MODPROBE_BIN, "nvidia_modeset"]);
         let _ = (env.run)(&[MODPROBE_BIN, "nvidia_uvm"]);

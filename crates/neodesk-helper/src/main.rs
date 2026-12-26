@@ -950,8 +950,51 @@ fn install_verified_package(
     if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > MAX_LOCAL_PKG_BYTES {
         return Err(HelperError::Refused("update package must be a non-empty regular file (no symlinks)".to_owned()));
     }
-    verify_file_sha256(path, expected_sha256)?;
-    Ok((env.run)(&[PACMAN, "-U", "--noconfirm", "--", path_text]))
+    if env.use_mock_stdin_exec {
+        verify_file_sha256(path, expected_sha256)?;
+        return Ok((env.run)(&[PACMAN, "-U", "--noconfirm", "--", path_text]));
+    }
+    // Copy into a root-owned 0700 staging file via `O_NOFOLLOW`, verify SHA-256 on that immutable root
+    // copy, and hand ONLY the root-owned copy to `pacman -U` so an unprivileged user cannot swap the
+    // file between hashing and installation (`M3`).
+    let stage_dir = Path::new("/var/lib/neodesk/verified-pkg");
+    fs::create_dir_all(stage_dir)?;
+    let _ = fs::set_permissions(stage_dir, fs::Permissions::from_mode(0o700));
+    let staged = stage_dir.join(format!("{}-{fname}", std::process::id()));
+    let _ = fs::remove_file(&staged);
+    let src_fd =
+        rustix::fs::open(path, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW, rustix::fs::Mode::empty())
+            .map_err(|err| HelperError::Refused(format!("cannot open package '{}': {err}", path.display())))?;
+    let mut src = fs::File::from(src_fd);
+    let dst_fd = rustix::fs::open(
+        &staged,
+        rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CREATE | rustix::fs::OFlags::EXCL,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .map_err(std::io::Error::from)?;
+    let mut dst = fs::File::from(dst_fd);
+    let copied = match std::io::copy(&mut std::io::Read::take(&mut src, MAX_LOCAL_PKG_BYTES + 1), &mut dst) {
+        Ok(n) => n,
+        Err(err) => {
+            drop(dst);
+            let _ = fs::remove_file(&staged);
+            return Err(HelperError::from(err));
+        }
+    };
+    if copied == 0 || copied > MAX_LOCAL_PKG_BYTES {
+        let _ = fs::remove_file(&staged);
+        return Err(HelperError::Refused("update package size out of allowed bounds".to_owned()));
+    }
+    drop(dst);
+    let verify_res = verify_file_sha256(&staged, expected_sha256);
+    if let Err(err) = verify_res {
+        let _ = fs::remove_file(&staged);
+        return Err(err);
+    }
+    let staged_str = staged.to_string_lossy().into_owned();
+    let code = (env.run)(&[PACMAN, "-U", "--noconfirm", "--", &staged_str]);
+    let _ = fs::remove_file(&staged);
+    Ok(code)
 }
 
 /// Install every mandatory official Arch package required for a complete NeoDesk desktop environment in a
@@ -1173,6 +1216,7 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             device_ops::device_set_enabled(bus, sysfs_id, state, Path::new("/sys"))
         }
         ["device-reload-driver", module] => device_ops::device_reload_driver(module, env),
+        ["hid-classify", syspath] => Ok(device_ops::hid_classify(syspath, Path::new("/sys"))),
         ["gpu-sync", "--check"] => {
             let json = gpu_ops::gpu_sync_check();
             let _ = writeln!(std::io::stdout(), "{json}");
@@ -1233,8 +1277,21 @@ fn pin_set(username: &str, kind_raw: &str, env: &mut Environment<'_>) -> Result<
         return Err(HelperError::Refused("invalid PIN metadata path".to_owned()));
     };
 
-    fs::write(&rec_path, pin::render_record(&record))?;
-    fs::set_permissions(&rec_path, fs::Permissions::from_mode(0o640))?;
+    // Create the PIN hash file atomically with mode 0600 before writing a single byte so it is never
+    // briefly world-readable (`L2`), then grant read-only access to the owning user group (`0640`).
+    let rec_fd = rustix::fs::open(
+        &rec_path,
+        rustix::fs::OFlags::WRONLY
+            | rustix::fs::OFlags::CREATE
+            | rustix::fs::OFlags::TRUNC
+            | rustix::fs::OFlags::NOFOLLOW,
+        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+    )
+    .map_err(std::io::Error::from)?;
+    let mut rec_file = fs::File::from(rec_fd);
+    Write::write_all(&mut rec_file, pin::render_record(&record).as_bytes())?;
+    rec_file.sync_all()?;
+    drop(rec_file);
     // Allow the owning user's unprivileged lock screen (`neodesk-lock`) to verify its own hash while
     // blocking all other users and the unprivileged `greeter` account from reading the hash.
     if env.pins_dir == Path::new(pin::SYSTEM_PINS_DIR) {
@@ -1242,6 +1299,7 @@ fn pin_set(username: &str, kind_raw: &str, env: &mut Environment<'_>) -> Result<
         let owner_group = format!("root:{username}");
         let _ = (env.run)(&["/usr/bin/chown", &owner_group, "--", &rec_str]);
     }
+    fs::set_permissions(&rec_path, fs::Permissions::from_mode(0o640))?;
     fs::write(&m_path, pin::render_meta(PinMeta { enabled: true, kind }))?;
     fs::set_permissions(&m_path, fs::Permissions::from_mode(0o644))?;
     Ok(())

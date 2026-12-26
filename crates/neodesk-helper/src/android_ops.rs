@@ -564,9 +564,14 @@ pub(crate) fn android_install_arm(translator: &str, _env: &mut Environment<'_>) 
         return Err(HelperError::Failed("Android runtime is not initialized yet — run android-init first.".to_owned()));
     }
 
-    let work = PathBuf::from(format!("/var/tmp/neodesk-arm-{translator}-{}", std::process::id()));
+    // Stage downloads in a root-owned 0700 directory under `/var/lib/neodesk` (never world-writable `/var/tmp`, `M2`).
+    let staging_root = Path::new("/var/lib/neodesk");
+    fs::create_dir_all(staging_root)?;
+    let _ = fs::set_permissions(staging_root, PermissionsExt::from_mode(0o700));
+    let work = staging_root.join(format!("arm-{translator}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work)?;
+    let _ = fs::set_permissions(&work, PermissionsExt::from_mode(0o700));
     let archive = work.join("translator.zip");
     let extract_dir = work.join("unpack");
     fs::create_dir_all(&extract_dir)?;
