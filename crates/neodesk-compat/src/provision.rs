@@ -121,6 +121,20 @@ pub const fn official_arch_emulator_pkg(system: ConsoleSystem) -> Option<&'stati
     }
 }
 
+const USER_AGENT: &str = concat!("NeoDesk/", env!("CARGO_PKG_VERSION"));
+
+fn log_warn(msg: &str) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "neodesk-compat: {msg}");
+}
+
+#[derive(Debug, Clone)]
+struct GitHubAsset {
+    name: String,
+    url: String,
+    sha256: Option<String>,
+}
+
 pub(crate) fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create download directory: {err}"))?;
@@ -129,7 +143,7 @@ pub(crate) fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     let fname = dest.file_name().and_then(|n| n.to_str()).unwrap_or("download");
     let tmp = dest.with_file_name(format!(".{fname}.part.{}", std::process::id()));
     let status = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "600", "-A", "NeoDesk/0.1", "-o"])
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "600", "-A", USER_AGENT, "-o"])
         .arg(&tmp)
         .arg(url)
         .stdin(Stdio::null())
@@ -144,9 +158,9 @@ pub(crate) fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
     fs::rename(&tmp, dest).map_err(|err| format!("finalize downloaded file: {err}"))
 }
 
-fn fetch_github_release_assets(api_url: &str) -> Result<Vec<(String, String)>, String> {
+fn fetch_github_release_assets(api_url: &str) -> Result<Vec<GitHubAsset>, String> {
     let out = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", "NeoDesk/0.1", api_url])
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", USER_AGENT, api_url])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -160,25 +174,52 @@ fn fetch_github_release_assets(api_url: &str) -> Result<Vec<(String, String)>, S
         .get("assets")
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| "release metadata contained no assets".to_owned())?;
-    let mut pairs = Vec::new();
+    let mut items = Vec::new();
     for item in assets {
         if let (Some(name), Some(url)) = (
             item.get("name").and_then(serde_json::Value::as_str),
             item.get("browser_download_url").and_then(serde_json::Value::as_str),
         ) {
-            pairs.push((name.to_owned(), url.to_owned()));
+            let sha256 = item
+                .get("digest")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(str::to_ascii_lowercase)
+                .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            items.push(GitHubAsset { name: name.to_owned(), url: url.to_owned(), sha256 });
         }
     }
-    Ok(pairs)
+    Ok(items)
 }
 
-pub(crate) fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), String> {
-    let expected_raw = fs::read_to_string(sha512_file).map_err(|err| format!("read checksum file: {err}"))?;
-    let expected = expected_raw
-        .split_whitespace()
-        .next()
-        .ok_or_else(|| "checksum file was empty".to_owned())?
-        .to_ascii_lowercase();
+pub(crate) fn verify_sha256_hex(file: &Path, expected_hex: &str) -> Result<(), String> {
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid SHA-256 integrity checksum format".to_owned());
+    }
+    let out = Command::new("sha256sum")
+        .arg("--")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|err| format!("run sha256sum: {err}"))?;
+    if !out.status.success() {
+        return Err("SHA-256 verification failed".to_owned());
+    }
+    let actual =
+        String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    if actual != expected {
+        return Err(format!("downloaded runtime failed SHA-256 integrity check (expected {expected}, got {actual})"));
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_sha512_hex(file: &Path, expected_hex: &str) -> Result<(), String> {
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if expected.len() != 128 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid SHA-512 integrity checksum format".to_owned());
+    }
     let out = Command::new("sha512sum")
         .arg("--")
         .arg(file)
@@ -195,6 +236,53 @@ pub(crate) fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), Strin
         return Err("downloaded runtime failed integrity verification".to_owned());
     }
     Ok(())
+}
+
+pub(crate) fn verify_sha512(file: &Path, sha512_file: &Path) -> Result<(), String> {
+    let expected_raw = fs::read_to_string(sha512_file).map_err(|err| format!("read checksum file: {err}"))?;
+    let expected = expected_raw
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| "checksum file was empty".to_owned())?
+        .to_ascii_lowercase();
+    verify_sha512_hex(file, &expected)
+}
+
+fn verify_github_asset_digest(file: &Path, asset: &GitHubAsset) -> Result<(), String> {
+    if let Some(expected) = &asset.sha256 {
+        verify_sha256_hex(file, expected)?;
+    }
+    Ok(())
+}
+
+fn parse_checksum_for_filename(manifest: &str, filename: &str) -> Option<String> {
+    for line in manifest.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        let Some(name) = parts.next() else { continue };
+        let clean = name.trim_start_matches('*');
+        if clean.eq_ignore_ascii_case(filename) && hash.len() == 128 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn verify_dotnet_archive_sha512(version: &str, filename: &str, file: &Path) -> Result<(), String> {
+    let sha_url = format!("https://builds.dotnet.microsoft.com/dotnet/checksums/{version}-sha.txt");
+    let out = Command::new("curl")
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", USER_AGENT, &sha_url])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|err| format!("fetch .NET {version} checksum manifest: {err}"))?;
+    if !out.status.success() {
+        return Err(format!("could not fetch official Microsoft SHA-512 checksums for .NET {version}"));
+    }
+    let manifest = String::from_utf8_lossy(&out.stdout);
+    let expected = parse_checksum_for_filename(&manifest, filename)
+        .ok_or_else(|| format!("official Microsoft checksum manifest missing entry for {filename}"))?;
+    verify_sha512_hex(file, &expected)
 }
 
 pub(crate) fn extract_tar(archive: &Path, dest: &Path) -> Result<(), String> {
@@ -292,14 +380,15 @@ fn provision_umu_launcher(dirs: &XdgDirs) -> Result<String, String> {
         return Ok(existing);
     }
     let assets = fetch_github_release_assets(GITHUB_UMU_LATEST)?;
-    let (_, url) = assets
+    let asset = assets
         .iter()
-        .find(|(name, _)| {
-            name.contains("zipapp") && Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
+        .find(|a| {
+            a.name.contains("zipapp")
+                && Path::new(&a.name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tar"))
         })
         .or_else(|| {
-            assets.iter().find(|(name, _)| {
-                let lower = name.to_ascii_lowercase();
+            assets.iter().find(|a| {
+                let lower = a.name.to_ascii_lowercase();
                 lower.ends_with(".tar.zst") || lower.ends_with(".tar.gz")
             })
         })
@@ -308,7 +397,11 @@ fn provision_umu_launcher(dirs: &XdgDirs) -> Result<String, String> {
     let umu_root = runners_dir(dirs).join("umu");
     fs::create_dir_all(&umu_root).map_err(|err| format!("create runner dir: {err}"))?;
     let archive = umu_root.join("umu-release.tar");
-    curl_download(url, &archive)?;
+    curl_download(&asset.url, &archive)?;
+    if let Err(err) = verify_github_asset_digest(&archive, asset) {
+        let _ = fs::remove_file(&archive);
+        return Err(err);
+    }
     extract_tar(&archive, &umu_root)?;
     let _ = fs::remove_file(&archive);
 
@@ -316,9 +409,10 @@ fn provision_umu_launcher(dirs: &XdgDirs) -> Result<String, String> {
     if let Some(found) = find_file_recursive(&umu_root, "umu-run", 4) {
         let dest = umu_root.join("umu-run");
         if found != dest {
-            let _ = fs::copy(&found, &dest);
+            fs::copy(&found, &dest).map_err(|err| format!("install umu-run binary: {err}"))?;
         }
-        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))
+            .map_err(|err| format!("chmod umu-run binary: {err}"))?;
         return Ok(dest.to_string_lossy().into_owned());
     }
     Err("could not locate launcher executable after extraction".to_owned())
@@ -329,26 +423,31 @@ fn provision_ge_proton(dirs: &XdgDirs) -> Result<PathBuf, String> {
         return Ok(existing);
     }
     let assets = fetch_github_release_assets(GITHUB_GE_PROTON_LATEST)?;
-    let (tar_name, tar_url) = assets
+    let tar_asset = assets
         .iter()
-        .find(|(name, _)| name.starts_with("GE-Proton") && name.ends_with(".tar.gz"))
+        .find(|a| a.name.starts_with("GE-Proton") && a.name.ends_with(".tar.gz"))
         .ok_or_else(|| "no high-performance runtime archive found upstream".to_owned())?;
-    let sha_asset = assets.iter().find(|(name, _)| name.starts_with("GE-Proton") && name.ends_with(".sha512sum"));
+    let sha_asset =
+        assets.iter().find(|a| a.name.starts_with("GE-Proton") && a.name.ends_with(".sha512sum")).ok_or_else(|| {
+            "upstream high-performance runtime release is missing its .sha512sum integrity file".to_owned()
+        })?;
 
     let proton_root = runners_dir(dirs).join("ge-proton");
     fs::create_dir_all(&proton_root).map_err(|err| format!("create runtime dir: {err}"))?;
-    let tar_path = proton_root.join(tar_name);
-    curl_download(tar_url, &tar_path)?;
+    let tar_path = proton_root.join(&tar_asset.name);
+    curl_download(&tar_asset.url, &tar_path)?;
 
-    if let Some((sha_name, sha_url)) = sha_asset {
-        let sha_path = proton_root.join(sha_name);
-        curl_download(sha_url, &sha_path)?;
-        let check = verify_sha512(&tar_path, &sha_path);
-        let _ = fs::remove_file(&sha_path);
-        if let Err(err) = check {
-            let _ = fs::remove_file(&tar_path);
-            return Err(err);
-        }
+    let sha_path = proton_root.join(&sha_asset.name);
+    curl_download(&sha_asset.url, &sha_path)?;
+    let check = verify_sha512(&tar_path, &sha_path);
+    let _ = fs::remove_file(&sha_path);
+    if let Err(err) = check {
+        let _ = fs::remove_file(&tar_path);
+        return Err(err);
+    }
+    if let Err(err) = verify_github_asset_digest(&tar_path, tar_asset) {
+        let _ = fs::remove_file(&tar_path);
+        return Err(err);
     }
 
     extract_tar(&tar_path, &proton_root)?;
@@ -446,13 +545,17 @@ pub(crate) fn ensure_dxvk_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
         return Ok(existing);
     }
     let assets = fetch_github_release_assets(GITHUB_DXVK_LATEST)?;
-    let (name, url) = assets
+    let asset = assets
         .iter()
-        .find(|(n, _)| n.starts_with("dxvk-") && n.ends_with(".tar.gz"))
+        .find(|a| a.name.starts_with("dxvk-") && a.name.ends_with(".tar.gz"))
         .ok_or_else(|| "no DirectX graphics package found upstream".to_owned())?;
     fs::create_dir_all(&root).map_err(|err| format!("create graphics cache dir: {err}"))?;
-    let archive = root.join(format!(".{name}.{}", std::process::id()));
-    curl_download(url, &archive)?;
+    let archive = root.join(format!(".{}.{}", asset.name, std::process::id()));
+    curl_download(&asset.url, &archive)?;
+    if let Err(err) = verify_github_asset_digest(&archive, asset) {
+        let _ = fs::remove_file(&archive);
+        return Err(err);
+    }
     let res = extract_tar_subdir_atomic(&archive, &root, "dxvk-");
     let _ = fs::remove_file(&archive);
     res
@@ -464,13 +567,17 @@ pub(crate) fn ensure_vkd3d_cached(dirs: &XdgDirs) -> Result<PathBuf, String> {
         return Ok(existing);
     }
     let assets = fetch_github_release_assets(GITHUB_VKD3D_LATEST)?;
-    let (name, url) = assets
+    let asset = assets
         .iter()
-        .find(|(n, _)| n.starts_with("vkd3d-proton-") && (n.ends_with(".tar.zst") || n.ends_with(".tar.gz")))
+        .find(|a| a.name.starts_with("vkd3d-proton-") && (a.name.ends_with(".tar.zst") || a.name.ends_with(".tar.gz")))
         .ok_or_else(|| "no DirectX 12 graphics package found upstream".to_owned())?;
     fs::create_dir_all(&root).map_err(|err| format!("create dx12 cache dir: {err}"))?;
-    let archive = root.join(format!(".{name}.{}", std::process::id()));
-    curl_download(url, &archive)?;
+    let archive = root.join(format!(".{}.{}", asset.name, std::process::id()));
+    curl_download(&asset.url, &archive)?;
+    if let Err(err) = verify_github_asset_digest(&archive, asset) {
+        let _ = fs::remove_file(&archive);
+        return Err(err);
+    }
     let res = extract_tar_subdir_atomic(&archive, &root, "vkd3d-proton-");
     let _ = fs::remove_file(&archive);
     res
@@ -667,7 +774,7 @@ fn parse_dotnet_desktop_major(verb: &str) -> Option<u8> {
 fn fetch_dotnet_latest_version(channel: &str, major: u8) -> Result<String, String> {
     let version_url = format!("https://builds.dotnet.microsoft.com/dotnet/{channel}/{major}.0/latest.version");
     let out = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", "NeoDesk/0.1", &version_url])
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", USER_AGENT, &version_url])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -690,24 +797,30 @@ fn ensure_dotnet_desktop_root(dirs: &XdgDirs, major: u8) -> Result<PathBuf, Stri
     }
     fs::create_dir_all(&root).map_err(|err| format!("create .NET runtime dir: {err}"))?;
 
-    // Download and extract official portable Microsoft .NET Core + Desktop Runtime ZIP archives
-    // directly into the shared x64 runtime tree (supports .NET 6/7/8/9/10 side-by-side cleanly
-    // with zero WiX/MSI quirks and zero duplication across prefixes).
+    // Download, SHA-512 verify against official Microsoft checksums, and extract portable Microsoft
+    // .NET Core + Desktop Runtime ZIP archives directly into the shared x64 runtime tree.
     let rt_ver = fetch_dotnet_latest_version("Runtime", major)?;
-    let rt_zip = root.join(format!("dotnet-runtime-{rt_ver}-win-x64.zip"));
-    let rt_url =
-        format!("https://builds.dotnet.microsoft.com/dotnet/Runtime/{rt_ver}/dotnet-runtime-{rt_ver}-win-x64.zip");
+    let rt_name = format!("dotnet-runtime-{rt_ver}-win-x64.zip");
+    let rt_zip = root.join(&rt_name);
+    let rt_url = format!("https://builds.dotnet.microsoft.com/dotnet/Runtime/{rt_ver}/{rt_name}");
     curl_download(&rt_url, &rt_zip)?;
+    if let Err(err) = verify_dotnet_archive_sha512(&rt_ver, &rt_name, &rt_zip) {
+        let _ = fs::remove_file(&rt_zip);
+        return Err(err);
+    }
     let rt_res = extract_zip(&rt_zip, &root);
     let _ = fs::remove_file(&rt_zip);
     rt_res?;
 
     let desk_ver = fetch_dotnet_latest_version("WindowsDesktop", major)?;
-    let desk_zip = root.join(format!("windowsdesktop-runtime-{desk_ver}-win-x64.zip"));
-    let desk_url = format!(
-        "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/{desk_ver}/windowsdesktop-runtime-{desk_ver}-win-x64.zip"
-    );
+    let desk_name = format!("windowsdesktop-runtime-{desk_ver}-win-x64.zip");
+    let desk_zip = root.join(&desk_name);
+    let desk_url = format!("https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/{desk_ver}/{desk_name}");
     curl_download(&desk_url, &desk_zip)?;
+    if let Err(err) = verify_dotnet_archive_sha512(&desk_ver, &desk_name, &desk_zip) {
+        let _ = fs::remove_file(&desk_zip);
+        return Err(err);
+    }
     let desk_res = extract_zip(&desk_zip, &root);
     let _ = fs::remove_file(&desk_zip);
     desk_res?;
@@ -715,17 +828,21 @@ fn ensure_dotnet_desktop_root(dirs: &XdgDirs, major: u8) -> Result<PathBuf, Stri
     // Best-effort ASP.NET Core Runtime (`Microsoft.AspNetCore.App`) for modern .NET desktop apps
     // that embed a local web server or Blazor/SignalR host (e.g. ColorControl, media managers).
     if let Ok(asp_ver) = fetch_dotnet_latest_version("aspnetcore/Runtime", major) {
-        let asp_zip = root.join(format!("aspnetcore-runtime-{asp_ver}-win-x64.zip"));
-        let asp_url = format!(
-            "https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/{asp_ver}/aspnetcore-runtime-{asp_ver}-win-x64.zip"
-        );
-        if curl_download(&asp_url, &asp_zip).is_ok() {
-            let _ = extract_zip(&asp_zip, &root);
+        let asp_name = format!("aspnetcore-runtime-{asp_ver}-win-x64.zip");
+        let asp_zip = root.join(&asp_name);
+        let asp_url = format!("https://builds.dotnet.microsoft.com/dotnet/aspnetcore/Runtime/{asp_ver}/{asp_name}");
+        if let Ok(()) = curl_download(&asp_url, &asp_zip) {
+            if let Err(err) =
+                verify_dotnet_archive_sha512(&asp_ver, &asp_name, &asp_zip).and_then(|()| extract_zip(&asp_zip, &root))
+            {
+                log_warn(&format!("optional ASP.NET Core {asp_ver} runtime skipped: {err}"));
+            }
             let _ = fs::remove_file(&asp_zip);
         }
     }
 
-    let _ = fs::write(&ready_stamp, format!("{rt_ver}\n{desk_ver}\n"));
+    fs::write(&ready_stamp, format!("{rt_ver}\n{desk_ver}\n"))
+        .map_err(|err| format!("write .NET {major} ready stamp: {err}"))?;
     Ok(root)
 }
 
@@ -736,24 +853,31 @@ fn install_dotnet_desktop_if_needed(dirs: &XdgDirs, pfx: &Path, major: u8, progr
         return;
     }
     progress(&format!("Preparing .NET {major} Desktop Runtime…"));
-    let Ok(shared_root) = ensure_dotnet_desktop_root(dirs, major) else {
-        return;
+    let shared_root = match ensure_dotnet_desktop_root(dirs, major) {
+        Ok(root) => root,
+        Err(err) => {
+            log_warn(&format!(".NET {major} Desktop Runtime setup failed: {err}"));
+            return;
+        }
     };
     if let Some(parent) = link_path.parent()
-        && fs::create_dir_all(parent).is_err()
+        && let Err(err) = fs::create_dir_all(parent)
     {
+        log_warn(&format!("could not create {}: {err}", parent.display()));
         return;
     }
     match link_path.symlink_metadata() {
-        Ok(meta) if meta.file_type().is_symlink() => {}
         Ok(_) => {}
         Err(_) => {
-            if std::os::unix::fs::symlink(&shared_root, &link_path).is_err() {
+            if let Err(err) = std::os::unix::fs::symlink(&shared_root, &link_path) {
+                log_warn(&format!("could not link .NET runtime into prefix: {err}"));
                 return;
             }
         }
     }
-    let _ = fs::write(&stamp, b"ok\n");
+    if let Err(err) = fs::write(&stamp, b"ok\n") {
+        log_warn(&format!("could not write .NET stamp {}: {err}", stamp.display()));
+    }
 }
 
 const TEMURIN_JRE21_API: &str =
@@ -776,9 +900,9 @@ const JAVASOFT_REGISTRY_PATCH: &str = "Windows Registry Editor Version 5.00\r\n\
 \"JavaHome\"=\"C:\\\\Program Files\\\\Java\\\\jre\"\r\n\
 \"RuntimeLib\"=\"C:\\\\Program Files\\\\Java\\\\jre\\\\bin\\\\server\\\\jvm.dll\"\r\n";
 
-fn fetch_temurin_jre21_url() -> Result<String, String> {
+fn fetch_temurin_jre21_asset() -> Result<(String, String), String> {
     let out = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", "NeoDesk/0.1", TEMURIN_JRE21_API])
+        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "30", "-A", USER_AGENT, TEMURIN_JRE21_API])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -788,15 +912,24 @@ fn fetch_temurin_jre21_url() -> Result<String, String> {
     }
     let parsed: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|err| format!("invalid Adoptium metadata: {err}"))?;
-    parsed
+    let pkg = parsed
         .as_array()
         .and_then(|arr| arr.first())
         .and_then(|item| item.get("binary"))
         .and_then(|bin| bin.get("package"))
-        .and_then(|pkg| pkg.get("link"))
+        .ok_or_else(|| "Adoptium metadata contained no Windows x64 JRE package".to_owned())?;
+    let link = pkg
+        .get("link")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| "Adoptium metadata contained no Windows x64 JRE link".to_owned())
+        .ok_or_else(|| "Adoptium metadata contained no Windows x64 JRE link".to_owned())?;
+    let checksum = pkg
+        .get("checksum")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_ascii_lowercase)
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| "Adoptium metadata contained no valid SHA-256 checksum".to_owned())?;
+    Ok((link, checksum))
 }
 
 fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
@@ -805,11 +938,15 @@ fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
         return Ok(root);
     }
     fs::create_dir_all(&root).map_err(|err| format!("create Windows JRE dir: {err}"))?;
-    let url = fetch_temurin_jre21_url()?;
+    let (url, expected_sha256) = fetch_temurin_jre21_asset()?;
     let tmp_dir = runners_dir(dirs).join("jre/.unpack");
     let _ = fs::remove_dir_all(&tmp_dir);
     let zip_path = runners_dir(dirs).join("jre/temurin-jre21-win-x64.zip");
     curl_download(&url, &zip_path)?;
+    if let Err(err) = verify_sha256_hex(&zip_path, &expected_sha256) {
+        let _ = fs::remove_file(&zip_path);
+        return Err(err);
+    }
     let extract_res = extract_zip(&zip_path, &tmp_dir);
     let _ = fs::remove_file(&zip_path);
     extract_res?;
@@ -820,7 +957,7 @@ fn ensure_windows_jre_root(dirs: &XdgDirs) -> Result<PathBuf, String> {
     if extracted_root != root {
         let _ = fs::remove_dir_all(&root);
         if fs::rename(&extracted_root, &root).is_err() {
-            let _ = copy_dir_recursive(&extracted_root, &root);
+            copy_dir_recursive(&extracted_root, &root).map_err(|err| format!("stage Windows JRE: {err}"))?;
         }
     }
     let _ = fs::remove_dir_all(&tmp_dir);
@@ -857,32 +994,49 @@ fn install_windows_jre_if_needed<S: std::hash::BuildHasher>(
         return;
     }
     progress("Preparing Java Runtime Environment…");
-    let Ok(shared_root) = ensure_windows_jre_root(dirs) else {
-        return;
+    let shared_root = match ensure_windows_jre_root(dirs) {
+        Ok(root) => root,
+        Err(err) => {
+            log_warn(&format!("Windows JRE setup failed: {err}"));
+            return;
+        }
     };
     if let Some(parent) = link_path.parent()
-        && fs::create_dir_all(parent).is_err()
+        && let Err(err) = fs::create_dir_all(parent)
     {
+        log_warn(&format!("could not create {}: {err}", parent.display()));
         return;
     }
-    if link_path.symlink_metadata().is_err() && std::os::unix::fs::symlink(&shared_root, &link_path).is_err() {
+    if link_path.symlink_metadata().is_err()
+        && let Err(err) = std::os::unix::fs::symlink(&shared_root, &link_path)
+    {
+        log_warn(&format!("could not link Windows JRE into prefix: {err}"));
         return;
     }
     let reg_path = pfx.join("javasoft-jre.reg");
-    if fs::write(&reg_path, JAVASOFT_REGISTRY_PATCH).is_ok() {
-        let headless = crate::headless_wine_env(env);
-        let _ = Command::new("wine")
-            .args(["regedit", "/S"])
-            .arg(&reg_path)
-            .env_clear()
-            .envs(&headless)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        crate::run_wineserver_wait(&headless);
+    if let Err(err) = fs::write(&reg_path, JAVASOFT_REGISTRY_PATCH) {
+        log_warn(&format!("could not write Java registry patch: {err}"));
+        return;
     }
-    let _ = fs::write(&stamp, b"ok\n");
+    let headless = crate::headless_wine_env(env);
+    let reg_ok = Command::new("wine")
+        .args(["regedit", "/S"])
+        .arg(&reg_path)
+        .env_clear()
+        .envs(&headless)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    crate::run_wineserver_wait(&headless);
+    if !reg_ok {
+        log_warn("wine regedit failed for JavaSoft keys; will retry on next launch");
+        return;
+    }
+    if let Err(err) = fs::write(&stamp, b"ok\n") {
+        log_warn(&format!("could not write JRE ready stamp: {err}"));
+    }
 }
 
 const WEBVIEW2_X64_URL: &str = "https://go.microsoft.com/fwlink/?linkid=2124701";
@@ -1825,7 +1979,11 @@ pub fn ensure_windows_runtime(
     if !binary_in_path("wine") {
         progress("Installing NeoDesk Windows App Runtime…");
         // Always install `wine-neodesk` (with NeoDesk hardware/DComp/zero-dialog patches, `L2`).
-        let _ = helper::ask(&["install-package", "wine-neodesk"], "install Windows app runtime", &helper::run_status);
+        if let Err(err) =
+            helper::ask(&["install-package", "wine-neodesk"], "install Windows app runtime", &helper::run_status)
+        {
+            log_warn(&format!("wine-neodesk helper install returned error: {err}"));
+        }
     }
     if binary_in_path("wine") {
         return Ok(ResolvedWindowsRunner { program: "wine".to_owned(), extra_env: HashMap::new(), is_umu: false });
@@ -1881,18 +2039,24 @@ fn download_libretro_core(dirs: &XdgDirs, core_stem: &str) -> Result<PathBuf, St
 }
 
 fn ensure_flatpak_app(app_id: &str) -> Result<(), String> {
-    if !binary_in_path("flatpak") {
-        let _ = helper::ask(&["install-package", "flatpak"], "install Flatpak", &helper::run_status);
+    if !binary_in_path("flatpak")
+        && let Err(err) = helper::ask(&["install-package", "flatpak"], "install Flatpak", &helper::run_status)
+    {
+        return Err(format!("could not install Flatpak automatically: {err}"));
     }
     if !binary_in_path("flatpak") {
         return Err("Flatpak is not available on this system".to_owned());
     }
-    let _ = Command::new("flatpak")
+    let remote_status = Command::new("flatpak")
         .args(["remote-add", "--user", "--if-not-exists", "flathub", FLATHUB_REPO_URL])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .map_err(|err| format!("configure Flathub repository: {err}"))?;
+    if !remote_status.success() {
+        return Err("could not configure Flathub repository".to_owned());
+    }
     let status = Command::new("flatpak")
         .args(["install", "--user", "-y", "--noninteractive", "flathub", app_id])
         .stdin(Stdio::null())
@@ -1910,23 +2074,28 @@ fn provision_xenia_canary(dirs: &XdgDirs) -> Result<PathBuf, String> {
         return Ok(dest);
     }
     let assets = fetch_github_release_assets(GITHUB_XENIA_LATEST)?;
-    let (name, url) = assets
+    let asset = assets
         .iter()
-        .find(|(n, _)| {
-            let low = n.to_ascii_lowercase();
+        .find(|a| {
+            let low = a.name.to_ascii_lowercase();
             low.contains("linux") && (low.ends_with(".tar.xz") || low.ends_with(".tar_.xz") || low.ends_with(".tar.gz"))
         })
         .ok_or_else(|| "no Linux Xbox 360 runtime archive found upstream".to_owned())?;
     fs::create_dir_all(&xenia_dir).map_err(|err| format!("create xenia dir: {err}"))?;
-    let archive = xenia_dir.join(name);
-    curl_download(url, &archive)?;
+    let archive = xenia_dir.join(&asset.name);
+    curl_download(&asset.url, &archive)?;
+    if let Err(err) = verify_github_asset_digest(&archive, asset) {
+        let _ = fs::remove_file(&archive);
+        return Err(err);
+    }
     extract_tar(&archive, &xenia_dir)?;
     let _ = fs::remove_file(&archive);
     if let Some(found) = find_file_recursive(&xenia_dir, "xenia_canary", 6) {
         if found != dest {
-            let _ = fs::copy(&found, &dest);
+            fs::copy(&found, &dest).map_err(|err| format!("install xenia_canary binary: {err}"))?;
         }
-        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))
+            .map_err(|err| format!("chmod xenia_canary binary: {err}"))?;
         return Ok(dest);
     }
     Err("Xbox 360 runtime extraction produced no xenia_canary executable".to_owned())
@@ -1939,16 +2108,20 @@ fn provision_rpcs3_official(dirs: &XdgDirs) -> Result<PathBuf, String> {
         return Ok(dest);
     }
     let assets = fetch_github_release_assets(GITHUB_RPCS3_LATEST)?;
-    let (_name, url) = assets
+    let asset = assets
         .iter()
-        .find(|(n, _)| {
-            let low = n.to_ascii_lowercase();
+        .find(|a| {
+            let low = a.name.to_ascii_lowercase();
             low.contains("linux64") && low.ends_with(".appimage")
         })
         .ok_or_else(|| "no official Linux PlayStation 3 AppImage found upstream".to_owned())?;
     fs::create_dir_all(&rpcs3_dir).map_err(|err| format!("create rpcs3 dir: {err}"))?;
     let tmp = rpcs3_dir.join("rpcs3.AppImage.part");
-    curl_download(url, &tmp)?;
+    curl_download(&asset.url, &tmp)?;
+    if let Err(err) = verify_github_asset_digest(&tmp, asset) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|err| format!("chmod rpcs3: {err}"))?;
     fs::rename(&tmp, &dest).map_err(|err| format!("install rpcs3 AppImage: {err}"))?;
     Ok(dest)
@@ -2492,5 +2665,22 @@ mod tests {
             fs::read(pfx.join("pfx/drive_c/windows/system32/d3d12core.dll")).expect("v2"),
             b"d3d12core-v2-directml-fl10core"
         );
+    }
+
+    #[test]
+    fn checksum_helpers_verify_sha256_and_parse_dotnet_sha512_manifests() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let sample = tmp.path().join("payload.bin");
+        fs::write(&sample, b"neodesk-integrity-check").expect("write");
+        let out = Command::new("sha256sum").arg(&sample).output().expect("sha256sum");
+        let digest = String::from_utf8_lossy(&out.stdout).split_whitespace().next().expect("hex").to_owned();
+        assert!(verify_sha256_hex(&sample, &digest).is_ok());
+        assert!(verify_sha256_hex(&sample, &"0".repeat(64)).is_err());
+        assert!(verify_sha256_hex(&sample, "not-a-hash").is_err());
+
+        let fake_sha512 = "a".repeat(128);
+        let manifest = format!("{fake_sha512}  dotnet-runtime-8.0.34-win-x64.zip\n");
+        assert_eq!(parse_checksum_for_filename(&manifest, "dotnet-runtime-8.0.34-win-x64.zip"), Some(fake_sha512));
+        assert_eq!(parse_checksum_for_filename(&manifest, "other.zip"), None);
     }
 }

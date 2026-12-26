@@ -447,12 +447,6 @@ impl ViewerWindow {
         Self::build(app, None, false)
     }
 
-    /// Build and present a centered preview / editor window for `path`.
-    #[allow(dead_code)] // public entry point alongside open_with_markup
-    pub fn open(app: &gtk::Application, path: &Path) -> Rc<Self> {
-        Self::open_with_markup(app, path, false)
-    }
-
     /// Build and present a centered preview / editor window, optionally starting with the Markup toolbar expanded.
     pub fn open_with_markup(app: &gtk::Application, path: &Path, open_markup: bool) -> Rc<Self> {
         Self::build(app, Some(path), open_markup)

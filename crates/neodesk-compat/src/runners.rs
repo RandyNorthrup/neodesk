@@ -217,7 +217,16 @@ pub fn list_selectable_proton_names(dirs: &XdgDirs) -> Vec<String> {
 /// Returns a user-facing error if offline or rate-limited.
 pub fn fetch_ge_proton_releases() -> Result<Vec<AvailableRelease>, String> {
     let out = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "15", "--max-time", "25", "-A", "NeoDesk/0.1", GITHUB_GE_PROTON_RELEASES])
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "25",
+            "-A",
+            concat!("NeoDesk/", env!("CARGO_PKG_VERSION")),
+            GITHUB_GE_PROTON_RELEASES,
+        ])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

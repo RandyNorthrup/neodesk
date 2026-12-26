@@ -478,8 +478,14 @@ impl ClusterSurface {
     }
 
     fn save_config(&self) {
+        use std::io::Write as _;
+
         let path = ClusterConfig::path(&self.0.dirs);
-        let _ = self.0.config.borrow().save(&path);
+        if let Err(err) = self.0.config.borrow().save(&path) {
+            let _ =
+                writeln!(std::io::stderr(), "neodesk-shell: could not save cluster config {}: {err}", path.display());
+            self.0.status_line.set_label(&format!("Warning: could not save cluster settings ({err})."));
+        }
     }
 
     fn set_role(&self, role: ClusterRole) {
@@ -495,12 +501,26 @@ impl ClusterSurface {
             let bg_stop = Arc::clone(&stop);
             self.0.worker_stop.replace(Some(stop));
             let rpc_port = cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port);
+            // Bind to the dedicated Thunderbolt fabric IP (`nd-cluster0`) when up, otherwise loopback
+            // (`127.0.0.1`) so the cluster worker never exposes an unrequested wildcard listener.
+            let bind_addr = cluster::cluster_fabric_ipv4().unwrap_or_else(|| "127.0.0.1".to_owned());
+            let bind_for_label = bind_addr.clone();
             std::thread::spawn(move || {
-                let _ = cluster::run_worker_daemon("0.0.0.0", cfg.control_port, rpc_port, &cfg.shared_secret, &bg_stop);
+                use std::io::Write as _;
+
+                if let Err(err) =
+                    cluster::run_worker_daemon(&bind_addr, cfg.control_port, rpc_port, &cfg.shared_secret, &bg_stop)
+                {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "neodesk-shell: cluster worker on {bind_addr}:{} stopped: {err}",
+                        cfg.control_port
+                    );
+                }
             });
             self.0.status_line.set_label(&format!(
-                "Active as {:?} listening on port {} (LLM RPC {}).",
-                role, cfg.control_port, cfg.llm_rpc_port
+                "Active as {:?} listening on {}:{} (LLM RPC {}).",
+                role, bind_for_label, cfg.control_port, cfg.llm_rpc_port
             ));
         } else {
             self.0.status_line.set_label("Cluster node switched to Standalone (Off).");

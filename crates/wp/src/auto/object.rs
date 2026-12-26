@@ -90,7 +90,6 @@ pub trait ObjectExt: IsA<Object> + 'static {
 
     //#[doc(alias = "wp_object_activate_closure")]
     //fn activate_closure(&self, features: ObjectFeatures, cancellable: Option<&impl IsA<gio::Cancellable>>, closure: /*Ignored*/glib::Closure) {
-    //    unsafe { TODO: call ffi:wp_object_activate_closure() }
     //}
 
     #[doc(alias = "wp_object_deactivate")]

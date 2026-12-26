@@ -50,12 +50,10 @@ pub trait ProxyExt: IsA<Proxy> + 'static {
     //#[doc(alias = "get_pw_proxy")]
     //#[doc(alias = "pw-proxy")]
     //fn pw_proxy(&self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_proxy_get_pw_proxy() }
     //}
 
     //#[doc(alias = "wp_proxy_set_pw_proxy")]
     //fn set_pw_proxy(&self, proxy: /*Unimplemented*/Option<Basic: Pointer>) {
-    //    unsafe { TODO: call ffi:wp_proxy_set_pw_proxy() }
     //}
 
     #[doc(alias = "bound")]

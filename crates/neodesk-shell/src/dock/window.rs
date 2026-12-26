@@ -2097,8 +2097,7 @@ impl Dock {
         let window = &self.inner.window;
         if window.is_active() {
             self.inner.state.borrow_mut().was_active = true;
-            // WORKAROUND (GTK 4.24, gtktext.c): a field focused before its window became active is redrawn only by
-            // its caret blink, which is off; redraw the focused widget once the window has the keyboard.
+            // Redraw the focused widget when the window becomes active so non-blinking carets render immediately.
             if let Some(focused) = GtkWindowExt::focus(window) {
                 focused.queue_draw();
             }

@@ -30,7 +30,6 @@ impl PipewireObject {
 pub trait PipewireObjectExt: IsA<PipewireObject> + 'static {
     //#[doc(alias = "wp_pipewire_object_enum_params")]
     //fn enum_params<P: FnOnce(Result</*Ignored*/Option<Iterator>, glib::Error>) + 'static>(&self, id: Option<&str>, filter: /*Ignored*/Option<&SpaPod>, cancellable: Option<&impl IsA<gio::Cancellable>>, callback: P) {
-    //    unsafe { TODO: call ffi:wp_pipewire_object_enum_params() }
     //}
 
     //
@@ -52,14 +51,12 @@ pub trait PipewireObjectExt: IsA<PipewireObject> + 'static {
 
     //#[doc(alias = "wp_pipewire_object_enum_params_sync")]
     //fn enum_params_sync(&self, id: &str, filter: /*Ignored*/Option<&SpaPod>) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_pipewire_object_enum_params_sync() }
     //}
 
     //#[doc(alias = "wp_pipewire_object_get_native_info")]
     //#[doc(alias = "get_native_info")]
     //#[doc(alias = "native-info")]
     //fn native_info(&self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_pipewire_object_get_native_info() }
     //}
 
     #[doc(alias = "wp_pipewire_object_get_param_info")]
@@ -85,12 +82,10 @@ pub trait PipewireObjectExt: IsA<PipewireObject> + 'static {
 
     //#[doc(alias = "wp_pipewire_object_new_properties_iterator")]
     //fn new_properties_iterator(&self) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_pipewire_object_new_properties_iterator() }
     //}
 
     //#[doc(alias = "wp_pipewire_object_set_param")]
     //fn set_param(&self, id: &str, flags: u32, param: /*Ignored*/SpaPod) -> bool {
-    //    unsafe { TODO: call ffi:wp_pipewire_object_set_param() }
     //}
 
     #[doc(alias = "params-changed")]

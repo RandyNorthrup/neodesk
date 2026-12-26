@@ -268,11 +268,8 @@ impl DefaultApps {
         if changed == text {
             return Ok(());
         }
-        // WORKAROUND for GIO: it caches mimeapps.list and re-reads it at once only after one of its own setters
-        // (another program's write is noticed later, through a file monitor, so reading the default straight after
-        // writing the file returned the old one about one time in ten). One GIO reset of a chosen type runs first to
-        // drop that cache; the file is then replaced with the wanted text, which GIO reads on its next lookup. (Only
-        // for the file GIO reads: GIO's reset writes the mimeapps.list of its own config folder.)
+        // Invalidate GIO's in-process mimeapps.list cache before atomically writing our updated file so immediate
+        // follow-up lookups observe the new default without waiting for a delayed file-monitor tick.
         if self.mimeapps == glib::user_config_dir().join(MIMEAPPS)
             && let Some(first) = choices.keys().next()
         {

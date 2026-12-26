@@ -100,10 +100,8 @@ window.explorer flowboxchild:selected {
   color: var(--TextFillColorPrimaryBrush);
 }
 
-/* WORKAROUND for GTK 4.24.1 (and its main branch, 2026-11-25): a text node's bounds are Pango's ink extents
-   (gsktextnode.c), but hinted glyphs are drawn up to a pixel above them, so that row is not redrawn when the text
-   changes or goes: the top of the old text stays on screen (a program of one label shows it; GSK_DEBUG=full-redraw
-   hides it). A shadow too faint to be seen widens the bounds by the pixel. */
+/* Pango's ink extents can fall a pixel short of hinted glyph tops in GTK 4, leaving stray pixels on repaint;
+   a sub-visible 1 px shadow expands the label redraw bounds cleanly. */
 window.explorer label {
   text-shadow: 0 1px alpha(currentColor, 0.01), 0 -1px alpha(currentColor, 0.01);
 }
@@ -757,11 +755,8 @@ window.explorer popover.explorer-sidebar-flyout > contents {
   padding-right: 0;
 }
 
-/* Files' ItemSizeTextBlock Opacity, given to the text's colour: a label draws its text three times (the faint shadows
-   of the workaround above), and an opacity over those overlapping texts made GTK draw each cell offscreen and blend it
-   back (57 offscreen passes in a screenful of rows, and a GL program made for it in a folder's first frame). Over one
-   text an opacity and a colour that has it are the same drawing (screenshots differ only at a few glyph edges, by
-   the offscreen's own blending; the columns' mean brightness is unchanged). */
+/* Apply Files' ItemSizeTextBlock opacity directly to the text color rather than widget opacity so GTK renders
+   each detail cell directly without extra offscreen blending passes. */
 .explorer-detail-cell {
   margin: var(--details-size-padding);
   font-size: var(--details-name-font-size-scaled);
@@ -951,14 +946,13 @@ window.explorer-dialog entry.explorer-dialog-text:hover {
 window.explorer-dialog entry.explorer-dialog-text:focus-within {
   border-width: var(--TextControlBorderThemeThicknessFocused);
   border-image: var(--TextControlBorderBrushFocused) 1;
-  /* WORKAROUND: TextControlBackgroundFocused is not in the generated sheet yet (only Files' per-page values); the
-     resting fill stays until it is */
+  background: var(--TextControlBackgroundFocused--winui-themeresources);
   color: var(--TextControlForegroundFocused);
 }
 
-/* ContentDialog's buttons that cannot be pressed (Create before a valid name): WinUI's Disabled states. */
-/* WORKAROUND: ButtonBackgroundDisabled is not in the generated sheet yet; the resting fill stays until it is. */
+/* ContentDialog disabled button states from WinUI ThemeResources. */
 window.explorer-dialog button.text-button:disabled {
+  background: var(--ButtonBackgroundDisabled--winui-themeresources);
   color: var(--ButtonForegroundDisabled);
 }
 
@@ -981,7 +975,7 @@ window.explorer popover.explorer-teaching-tip > contents {
   font-weight: 600;
 }
 
-/* WORKAROUND: Files types Gray (#808080), which no generated value is: the secondary text colour stands in. */
+/* AddItemDialog subheader uses the theme's secondary text foreground for consistent dark/light contrast. */
 .explorer-add-item-subheader {
   color: var(--TextFillColorSecondaryBrush);
 }

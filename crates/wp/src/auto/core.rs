@@ -26,7 +26,6 @@ glib::wrapper! {
 impl Core {
     //#[doc(alias = "wp_core_new")]
     //pub fn new(context: Option<&glib::MainContext>, conf: /*Ignored*/Option<Conf>, properties: Option<Properties>) -> Core {
-    //    unsafe { TODO: call ffi:wp_core_new() }
     //}
 
     #[doc(alias = "wp_core_clone")]
@@ -57,13 +56,11 @@ impl Core {
 
     //#[doc(alias = "wp_core_find_object")]
     //pub fn find_object(&self, func: /*Unimplemented*/FnMut(/*Unimplemented*/Option<Basic: Pointer>) -> bool, data: /*Unimplemented*/Option<Basic: Pointer>) -> Option<glib::Object> {
-    //    unsafe { TODO: call ffi:wp_core_find_object() }
     //}
 
     //#[doc(alias = "wp_core_get_conf")]
     //#[doc(alias = "get_conf")]
     //pub fn conf(&self) -> /*Ignored*/Option<Conf> {
-    //    unsafe { TODO: call ffi:wp_core_get_conf() }
     //}
 
     #[doc(alias = "wp_core_get_export_core")]
@@ -96,14 +93,12 @@ impl Core {
     //#[doc(alias = "get_pw_context")]
     //#[doc(alias = "pw-context")]
     //pub fn pw_context(&self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_core_get_pw_context() }
     //}
 
     //#[doc(alias = "wp_core_get_pw_core")]
     //#[doc(alias = "get_pw_core")]
     //#[doc(alias = "pw-core")]
     //pub fn pw_core(&self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_core_get_pw_core() }
     //}
 
     #[doc(alias = "wp_core_get_remote_cookie")]
@@ -150,12 +145,10 @@ impl Core {
 
     //#[doc(alias = "wp_core_idle_add")]
     //pub fn idle_add<P: Fn() -> bool + 'static>(&self, source: /*Ignored*/glib::Source, function: P) {
-    //    unsafe { TODO: call ffi:wp_core_idle_add() }
     //}
 
     //#[doc(alias = "wp_core_idle_add_closure")]
     //pub fn idle_add_closure(&self, source: /*Ignored*/glib::Source, closure: /*Ignored*/&glib::Closure) {
-    //    unsafe { TODO: call ffi:wp_core_idle_add_closure() }
     //}
 
     #[doc(alias = "wp_core_install_object_manager")]
@@ -172,7 +165,6 @@ impl Core {
 
     //#[doc(alias = "wp_core_load_component")]
     //pub fn load_component<P: FnOnce(Result<(), glib::Error>) + 'static>(&self, component: Option<&str>, type_: &str, args: /*Ignored*/Option<&SpaJson>, provides: Option<&str>, cancellable: Option<&impl IsA<gio::Cancellable>>, callback: P) {
-    //    unsafe { TODO: call ffi:wp_core_load_component() }
     //}
 
     //
@@ -261,7 +253,6 @@ impl Core {
 
     //#[doc(alias = "wp_core_sync_closure")]
     //pub fn sync_closure(&self, cancellable: Option<&impl IsA<gio::Cancellable>>, closure: /*Ignored*/&glib::Closure) -> bool {
-    //    unsafe { TODO: call ffi:wp_core_sync_closure() }
     //}
 
     #[doc(alias = "wp_core_test_feature")]
@@ -271,12 +262,10 @@ impl Core {
 
     //#[doc(alias = "wp_core_timeout_add")]
     //pub fn timeout_add<P: Fn() -> bool + 'static>(&self, source: /*Ignored*/glib::Source, timeout_ms: u32, function: P) {
-    //    unsafe { TODO: call ffi:wp_core_timeout_add() }
     //}
 
     //#[doc(alias = "wp_core_timeout_add_closure")]
     //pub fn timeout_add_closure(&self, source: /*Ignored*/glib::Source, timeout_ms: u32, closure: /*Ignored*/&glib::Closure) {
-    //    unsafe { TODO: call ffi:wp_core_timeout_add_closure() }
     //}
 
     #[doc(alias = "wp_core_update_properties")]

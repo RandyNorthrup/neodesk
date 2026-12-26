@@ -22,17 +22,14 @@ glib::wrapper! {
 impl Properties {
     //#[doc(alias = "wp_properties_new")]
     //pub fn new(key: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new() }
     //}
 
     //#[doc(alias = "wp_properties_new_copy")]
     //pub fn new_copy(props: /*Unimplemented*/Option<Basic: Pointer>) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_copy() }
     //}
 
     //#[doc(alias = "wp_properties_new_copy_dict")]
     //pub fn new_copy_dict(dict: /*Unimplemented*/Option<Basic: Pointer>) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_copy_dict() }
     //}
 
     #[doc(alias = "wp_properties_new_empty")]
@@ -42,7 +39,6 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_new_json")]
     //pub fn new_json(json: /*Ignored*/&SpaJson) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_json() }
     //}
 
     #[doc(alias = "wp_properties_new_string")]
@@ -52,22 +48,18 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_new_take")]
     //pub fn new_take(props: /*Unimplemented*/Option<Basic: Pointer>) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_take() }
     //}
 
     //#[doc(alias = "wp_properties_new_valist")]
     //pub fn new_valist(key: &str, args: /*Unknown conversion*//*Unimplemented*/Unsupported) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_valist() }
     //}
 
     //#[doc(alias = "wp_properties_new_wrap")]
     //pub fn new_wrap(props: /*Unimplemented*/Option<Basic: Pointer>) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_wrap() }
     //}
 
     //#[doc(alias = "wp_properties_new_wrap_dict")]
     //pub fn new_wrap_dict(dict: /*Unimplemented*/Option<Basic: Pointer>) -> Properties {
-    //    unsafe { TODO: call ffi:wp_properties_new_wrap_dict() }
     //}
 
     #[doc(alias = "wp_properties_add")]
@@ -77,12 +69,10 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_add_from_dict")]
     //pub fn add_from_dict(&self, dict: /*Unimplemented*/Option<Basic: Pointer>) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_add_from_dict() }
     //}
 
     //#[doc(alias = "wp_properties_add_keys")]
     //pub fn add_keys(&self, props: &Properties, key1: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_add_keys() }
     //}
 
     #[doc(alias = "wp_properties_add_keys_array")]
@@ -94,7 +84,6 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_add_keys_from_dict")]
     //pub fn add_keys_from_dict(&self, dict: /*Unimplemented*/Option<Basic: Pointer>, key1: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_add_keys_from_dict() }
     //}
 
     #[doc(alias = "wp_properties_clear")]
@@ -134,12 +123,10 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_new_iterator")]
     //pub fn new_iterator(&self) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_properties_new_iterator() }
     //}
 
     //#[doc(alias = "wp_properties_peek_dict")]
     //pub fn peek_dict(&self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_properties_peek_dict() }
     //}
 
     #[doc(alias = "wp_properties_set")]
@@ -149,12 +136,10 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_setf")]
     //pub fn setf(&self, key: &str, format: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_setf() }
     //}
 
     //#[doc(alias = "wp_properties_setf_valist")]
     //pub fn setf_valist(&self, key: &str, format: &str, args: /*Unknown conversion*//*Unimplemented*/Unsupported) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_setf_valist() }
     //}
 
     #[doc(alias = "wp_properties_sort")]
@@ -166,12 +151,10 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_to_pw_properties")]
     //pub fn to_pw_properties(&self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_properties_to_pw_properties() }
     //}
 
     //#[doc(alias = "wp_properties_unref_and_take_pw_properties")]
     //pub fn unref_and_take_pw_properties(self) -> /*Unimplemented*/Option<Basic: Pointer> {
-    //    unsafe { TODO: call ffi:wp_properties_unref_and_take_pw_properties() }
     //}
 
     #[doc(alias = "wp_properties_update")]
@@ -181,17 +164,14 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_update_from_dict")]
     //pub fn update_from_dict(&self, dict: /*Unimplemented*/Option<Basic: Pointer>) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_update_from_dict() }
     //}
 
     //#[doc(alias = "wp_properties_update_from_json")]
     //pub fn update_from_json(&self, json: /*Ignored*/&SpaJson) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_update_from_json() }
     //}
 
     //#[doc(alias = "wp_properties_update_keys")]
     //pub fn update_keys(&self, props: &Properties, key1: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_update_keys() }
     //}
 
     #[doc(alias = "wp_properties_update_keys_array")]
@@ -203,6 +183,5 @@ impl Properties {
 
     //#[doc(alias = "wp_properties_update_keys_from_dict")]
     //pub fn update_keys_from_dict(&self, dict: /*Unimplemented*/Option<Basic: Pointer>, key1: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> i32 {
-    //    unsafe { TODO: call ffi:wp_properties_update_keys_from_dict() }
     //}
 }

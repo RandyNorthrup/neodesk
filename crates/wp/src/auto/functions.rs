@@ -10,17 +10,14 @@ use glib::translate::*;
 
 //#[doc(alias = "wp_base_dirs_find_file")]
 //pub fn base_dirs_find_file(flags: /*Ignored*/BaseDirsFlags, subdir: Option<&str>, filename: &str) -> Option<glib::GString> {
-//    unsafe { TODO: call ffi:wp_base_dirs_find_file() }
 //}
 
 //#[doc(alias = "wp_base_dirs_new_files_iterator")]
 //pub fn base_dirs_new_files_iterator(flags: /*Ignored*/BaseDirsFlags, subdir: Option<&str>, suffix: Option<&str>) -> /*Ignored*/Option<Iterator> {
-//    unsafe { TODO: call ffi:wp_base_dirs_new_files_iterator() }
 //}
 
 //#[doc(alias = "wp_domain_library_quark")]
 //pub fn domain_library_quark() -> /*Ignored*/glib::Quark {
-//    unsafe { TODO: call ffi:wp_domain_library_quark() }
 //}
 
 #[doc(alias = "wp_get_library_api_version")]
@@ -44,22 +41,18 @@ pub fn init(flags: InitFlags) {
 
 //#[doc(alias = "wp_json_utils_match_rules")]
 //pub fn json_utils_match_rules(json: /*Ignored*/&SpaJson, match_props: &Properties, callback: /*Unimplemented*/FnMut(/*Unimplemented*/Option<Basic: Pointer>, &str, Option<&glib::Error>) -> bool, data: /*Unimplemented*/Option<Basic: Pointer>) -> Result<(), glib::Error> {
-//    unsafe { TODO: call ffi:wp_json_utils_match_rules() }
 //}
 
 //#[doc(alias = "wp_json_utils_match_rules_update_properties")]
 //pub fn json_utils_match_rules_update_properties(json: /*Ignored*/&SpaJson, props: &Properties) -> i32 {
-//    unsafe { TODO: call ffi:wp_json_utils_match_rules_update_properties() }
 //}
 
 //#[doc(alias = "wp_json_utils_merge_containers")]
 //pub fn json_utils_merge_containers(a: /*Ignored*/&SpaJson, b: /*Ignored*/&SpaJson) -> /*Ignored*/Option<SpaJson> {
-//    unsafe { TODO: call ffi:wp_json_utils_merge_containers() }
 //}
 
 //#[doc(alias = "wp_log_checked")]
 //pub fn log_checked(log_topic: &str, log_level: /*Ignored*/glib::LogLevelFlags, file: &str, line: &str, func: &str, object_type: glib::types::Type, object: /*Unimplemented*/Option<Basic: Pointer>, message_format: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) {
-//    unsafe { TODO: call ffi:wp_log_checked() }
 //}
 
 #[doc(alias = "wp_log_init")]
@@ -76,22 +69,18 @@ pub fn log_set_level(log_level: &str) -> bool {
 
 //#[doc(alias = "wp_log_writer_default")]
 //pub fn log_writer_default(log_level: /*Ignored*/glib::LogLevelFlags, fields: /*Ignored*/&glib::LogField, n_fields: usize, user_data: /*Unimplemented*/Option<Basic: Pointer>) -> /*Ignored*/glib::LogWriterOutput {
-//    unsafe { TODO: call ffi:wp_log_writer_default() }
 //}
 
 //#[doc(alias = "wp_logt_checked")]
 //pub fn logt_checked(topic: /*Ignored*/&LogTopic, log_level: /*Ignored*/glib::LogLevelFlags, file: &str, line: &str, func: &str, object_type: glib::types::Type, object: /*Unimplemented*/Option<Basic: Pointer>, message_format: &str, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) {
-//    unsafe { TODO: call ffi:wp_logt_checked() }
 //}
 
 //#[doc(alias = "wp_proc_utils_get_proc_info")]
 //pub fn proc_utils_get_proc_info(pid: libc::pid_t) -> /*Ignored*/Option<ProcInfo> {
-//    unsafe { TODO: call ffi:wp_proc_utils_get_proc_info() }
 //}
 
 //#[doc(alias = "wp_spa_dynamic_id_table_register")]
 //pub fn spa_dynamic_id_table_register(name: &str, values: /*Unimplemented*/Option<Basic: Pointer>) -> /*Unimplemented*/Option<SpaIdTable> {
-//    unsafe { TODO: call ffi:wp_spa_dynamic_id_table_register() }
 //}
 
 #[doc(alias = "wp_spa_dynamic_type_deinit")]
@@ -110,27 +99,22 @@ pub fn spa_dynamic_type_init() {
 
 //#[doc(alias = "wp_spa_dynamic_type_register")]
 //pub fn spa_dynamic_type_register(name: &str, parent: /*Ignored*/&SpaType, values: /*Unimplemented*/Option<Basic: Pointer>) -> /*Ignored*/Option<SpaType> {
-//    unsafe { TODO: call ffi:wp_spa_dynamic_type_register() }
 //}
 
 //#[doc(alias = "wp_spa_id_table_find_value")]
 //pub fn spa_id_table_find_value(table: /*Unimplemented*/SpaIdTable, value: u32) -> /*Unimplemented*/Option<SpaIdValue> {
-//    unsafe { TODO: call ffi:wp_spa_id_table_find_value() }
 //}
 
 //#[doc(alias = "wp_spa_id_table_find_value_from_name")]
 //pub fn spa_id_table_find_value_from_name(table: /*Unimplemented*/SpaIdTable, name: &str) -> /*Unimplemented*/Option<SpaIdValue> {
-//    unsafe { TODO: call ffi:wp_spa_id_table_find_value_from_name() }
 //}
 
 //#[doc(alias = "wp_spa_id_table_find_value_from_short_name")]
 //pub fn spa_id_table_find_value_from_short_name(table: /*Unimplemented*/SpaIdTable, short_name: &str) -> /*Unimplemented*/Option<SpaIdValue> {
-//    unsafe { TODO: call ffi:wp_spa_id_table_find_value_from_short_name() }
 //}
 
 //#[doc(alias = "wp_spa_id_table_from_name")]
 //pub fn spa_id_table_from_name(name: &str) -> /*Unimplemented*/Option<SpaIdTable> {
-//    unsafe { TODO: call ffi:wp_spa_id_table_from_name() }
 //}
 
 #[doc(alias = "wp_spa_id_table_get_type")]
@@ -140,27 +124,22 @@ pub fn spa_id_table_get_type() -> glib::types::Type {
 
 //#[doc(alias = "wp_spa_id_table_new_iterator")]
 //pub fn spa_id_table_new_iterator(table: /*Unimplemented*/SpaIdTable) -> /*Ignored*/Option<Iterator> {
-//    unsafe { TODO: call ffi:wp_spa_id_table_new_iterator() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_array_get_item_type")]
 //pub fn spa_id_value_array_get_item_type(id: /*Unimplemented*/SpaIdValue, table: /*Unimplemented*/&mut SpaIdTable) -> /*Ignored*/Option<SpaType> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_array_get_item_type() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_from_name")]
 //pub fn spa_id_value_from_name(name: &str) -> /*Unimplemented*/Option<SpaIdValue> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_from_name() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_from_number")]
 //pub fn spa_id_value_from_number(table_name: &str, id: u32) -> /*Unimplemented*/Option<SpaIdValue> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_from_number() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_from_short_name")]
 //pub fn spa_id_value_from_short_name(table_name: &str, short_name: &str) -> /*Unimplemented*/Option<SpaIdValue> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_from_short_name() }
 //}
 
 #[doc(alias = "wp_spa_id_value_get_type")]
@@ -170,25 +149,20 @@ pub fn spa_id_value_get_type() -> glib::types::Type {
 
 //#[doc(alias = "wp_spa_id_value_get_value_type")]
 //pub fn spa_id_value_get_value_type(id: /*Unimplemented*/SpaIdValue, table: /*Unimplemented*/&mut SpaIdTable) -> /*Ignored*/Option<SpaType> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_get_value_type() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_name")]
 //pub fn spa_id_value_name(id: /*Unimplemented*/SpaIdValue) -> Option<glib::GString> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_name() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_number")]
 //pub fn spa_id_value_number(id: /*Unimplemented*/SpaIdValue) -> u32 {
-//    unsafe { TODO: call ffi:wp_spa_id_value_number() }
 //}
 
 //#[doc(alias = "wp_spa_id_value_short_name")]
 //pub fn spa_id_value_short_name(id: /*Unimplemented*/SpaIdValue) -> Option<glib::GString> {
-//    unsafe { TODO: call ffi:wp_spa_id_value_short_name() }
 //}
 
 //#[doc(alias = "wp_spa_log_get_instance")]
 //pub fn spa_log_get_instance() -> /*Unimplemented*/Option<Basic: Pointer> {
-//    unsafe { TODO: call ffi:wp_spa_log_get_instance() }
 //}

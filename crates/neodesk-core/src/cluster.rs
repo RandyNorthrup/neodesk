@@ -221,6 +221,37 @@ pub fn local_fabric_cidr() -> String {
     fabric_cidr_for_machine_id(&mid)
 }
 
+/// Return the active IPv4 address bound to `nd-cluster0` when the Thunderbolt fabric bridge is up, or `None`.
+#[must_use]
+pub fn cluster_fabric_ipv4() -> Option<String> {
+    if !Path::new("/sys/class/net").join(CLUSTER_BRIDGE).exists() {
+        return None;
+    }
+    let out = Command::new("/usr/bin/ip")
+        .args(["-4", "-o", "addr", "show", "dev", CLUSTER_BRIDGE])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        while let Some(tok) = parts.next() {
+            if tok == "inet"
+                && let Some(cidr) = parts.next()
+                && let Some(ip) = cidr.split('/').next()
+                && !ip.is_empty()
+            {
+                return Some(ip.to_owned());
+            }
+        }
+    }
+    None
+}
+
 /// One GPU detected on a cluster node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeGpu {

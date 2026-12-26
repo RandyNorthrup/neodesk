@@ -118,9 +118,7 @@ fn begin(drag: &gdk::Drag, item: &gtk::Widget, count: usize, x: f64, y: f64) {
     caption.set_halign(gtk::Align::Start);
     caption.append(&glyph);
     caption.append(&text);
-    // WORKAROUND: a drag's picture keeps the size it was first shown at (a Wayland drag surface is not resized when
-    // its widget grows), so the caption is there from the start, unseen until there is something to say, and the
-    // picture is wide enough for a caption
+    // Wayland drag surfaces preserve their initial size, so keep the caption allocated at zero opacity until shown.
     caption.set_opacity(0.0);
     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let visual = gtk::Box::new(gtk::Orientation::Vertical, 0);

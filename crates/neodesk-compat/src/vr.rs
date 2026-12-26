@@ -741,7 +741,7 @@ pub fn vr_report_to_json(report: &VrEnvironmentReport) -> serde_json::Value {
 
 fn fetch_github_release_json(api_url: &str) -> Result<serde_json::Value, String> {
     let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "20", "-H", "User-Agent: NeoDesk/0.2", api_url])
+        .args(["-fsSL", "--max-time", "20", "-H", concat!("User-Agent: NeoDesk/", env!("CARGO_PKG_VERSION")), api_url])
         .stdin(Stdio::null())
         .stderr(Stdio::piped())
         .output()

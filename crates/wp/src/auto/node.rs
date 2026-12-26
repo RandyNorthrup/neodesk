@@ -76,27 +76,22 @@ impl Node {
 
     //#[doc(alias = "wp_node_lookup_port")]
     //pub fn lookup_port(&self, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> /*Ignored*/Option<Port> {
-    //    unsafe { TODO: call ffi:wp_node_lookup_port() }
     //}
 
     //#[doc(alias = "wp_node_lookup_port_full")]
     //pub fn lookup_port_full(&self, interest: ObjectInterest) -> /*Ignored*/Option<Port> {
-    //    unsafe { TODO: call ffi:wp_node_lookup_port_full() }
     //}
 
     //#[doc(alias = "wp_node_new_ports_filtered_iterator")]
     //pub fn new_ports_filtered_iterator(&self, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_node_new_ports_filtered_iterator() }
     //}
 
     //#[doc(alias = "wp_node_new_ports_filtered_iterator_full")]
     //pub fn new_ports_filtered_iterator_full(&self, interest: ObjectInterest) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_node_new_ports_filtered_iterator_full() }
     //}
 
     //#[doc(alias = "wp_node_new_ports_iterator")]
     //pub fn new_ports_iterator(&self) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_node_new_ports_iterator() }
     //}
 
     #[doc(alias = "wp_node_send_command")]

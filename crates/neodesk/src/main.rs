@@ -3,15 +3,10 @@
 
 //! The `neodesk` command.
 //!
-//! Every NeoDesk key runs it, so it starts in about a millisecond and sends the key's request straight to the
-//! resident desktop process. It handles the surfaces' requests, `ping`, `stats`, `config` and `--version` itself,
-//! with the same arguments, output, messages and exit codes as the Python command; `indexer` runs the native file
-//! index (`neodesk-indexer`, beside this command), `warm` the native desktop process (`neodesk-shell`) and `bar` the
-//! native bar (`neodesk-bar`), both beside it too, in its place; `explorer [PATH…]` asks File Explorer's resident
-//! process (`neodesk-explorer`) to open a window, and runs it beside this command when it is not running yet. Anything
-//! else (help, a
-//! subcommand not yet native, an argument it does not recognise) is handed to the Python command unchanged, so its
-//! behaviour stays exactly as it was until that part is native too.
+//! Fast native Rust CLI dispatcher for NeoDesk OS. Every NeoDesk shortcut invokes it in ~1 ms and forwards
+//! surface requests straight to the resident desktop process (`neodesk-shell`), launches sibling native
+//! binaries (`neodesk-bar`, `neodesk-explorer`, `neodesk-indexer`, `neodesk-comp`, `neodesk-compat`, etc.),
+//! and provides `ping`, `stats`, `config`, `theme`, `drives`, `cluster`, `devices`, and `--version`.
 
 mod help;
 
@@ -85,7 +80,6 @@ const OSD_ACTIONS: &[&str] = &[
     "show-volume",
     "show-media",
 ];
-/// The interpreter the Python command runs with (the one its package is installed for).
 /// The native file index's program, installed in the same folder as this command.
 const INDEXER: &str = "neodesk-indexer";
 const INDEXER_ACTIONS: &[&str] = &["serve", "status", "rebuild", "search"];
@@ -144,7 +138,7 @@ enum Native {
     /// `shortcuts`: open/close Keyboard Shortcuts & Help overlay.
     /// `game-mode [toggle|on|off|status]`: toggle or inspect NeoDesk Game Mode (`Super+G`).
     GameMode(String),
-    /// A key OSD action: the host makes the change, or the Python command makes it without a host.
+    /// A key OSD action dispatched directly to the resident desktop host.
     Osd(String),
     /// `indexer ACTION [WORDS]`: the native file index runs it (the words after `indexer`).
     Indexer(Vec<String>),
@@ -200,7 +194,7 @@ enum Native {
     },
 }
 
-/// The command line as this command understands it, or None to hand it to the Python command.
+/// Parse the command line into a native action, or `None` for unrecognized invocations.
 #[allow(clippy::too_many_lines)] // top-level CLI argument match table
 fn parse(args: &[String]) -> Option<Native> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -916,10 +910,14 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
             EXIT_OK
         }
         ["worker", extra @ ..] => {
-            let mut bind = "0.0.0.0".to_owned();
+            let mut bind = cluster::cluster_fabric_ipv4().unwrap_or_else(|| "127.0.0.1".to_owned());
             let mut port = cfg.control_port;
             let mut rpc_port = cfg.enable_llm_rpc.then_some(cfg.llm_rpc_port);
-            let mut secret = cfg.shared_secret.clone();
+            let mut secret = std::env::var("NEODESK_CLUSTER_SECRET")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| cfg.shared_secret.clone());
             let mut i = 0;
             while i < extra.len() {
                 match extra[i] {
@@ -939,7 +937,25 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                         rpc_port = None;
                         i += 1;
                     }
+                    "--secret-file" if i + 1 < extra.len() => {
+                        match std::fs::read_to_string(extra[i + 1]) {
+                            Ok(text) if !text.trim().is_empty() => text.trim().clone_into(&mut secret),
+                            Ok(_) => {
+                                complain("secret file is empty");
+                                return EXIT_USAGE;
+                            }
+                            Err(err) => {
+                                complain(&format!("could not read --secret-file: {err}"));
+                                return EXIT_FAILED;
+                            }
+                        }
+                        i += 2;
+                    }
                     "--secret" if i + 1 < extra.len() => {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "neodesk: note: prefer NEODESK_CLUSTER_SECRET or --secret-file over --secret to keep secrets out of process arguments"
+                        );
                         extra[i + 1].clone_into(&mut secret);
                         i += 2;
                     }
@@ -959,7 +975,11 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
         ["encode", input, output, extra @ ..] => {
             let mut codec = ClusterCodec::H264;
             let mut peers = cfg.peers.clone();
-            let mut secret = cfg.shared_secret.clone();
+            let mut secret = std::env::var("NEODESK_CLUSTER_SECRET")
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| cfg.shared_secret.clone());
             let mut i = 0;
             while i < extra.len() {
                 match extra[i] {
@@ -975,7 +995,25 @@ fn cluster_command(dirs: &XdgDirs, rest: &[String]) -> u8 {
                         peers = extra[i + 1].split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect();
                         i += 2;
                     }
+                    "--secret-file" if i + 1 < extra.len() => {
+                        match std::fs::read_to_string(extra[i + 1]) {
+                            Ok(text) if !text.trim().is_empty() => text.trim().clone_into(&mut secret),
+                            Ok(_) => {
+                                complain("secret file is empty");
+                                return EXIT_USAGE;
+                            }
+                            Err(err) => {
+                                complain(&format!("could not read --secret-file: {err}"));
+                                return EXIT_FAILED;
+                            }
+                        }
+                        i += 2;
+                    }
                     "--secret" if i + 1 < extra.len() => {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "neodesk: note: prefer NEODESK_CLUSTER_SECRET or --secret-file over --secret to keep secrets out of process arguments"
+                        );
                         extra[i + 1].clone_into(&mut secret);
                         i += 2;
                     }

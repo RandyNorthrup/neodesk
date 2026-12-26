@@ -77,7 +77,9 @@ const SECTIONS: &[MenuSection] = &[
 ];
 
 /// Active D-Bus menu registration kept alive for the lifetime of the editor window.
-pub struct MenuRegistration(#[allow(dead_code)] AppMenuRegistration);
+pub struct MenuRegistration {
+    _reg: AppMenuRegistration,
+}
 
 impl MenuRegistration {
     /// Export `/org/neodesk/TextEditor/Menu` on the session bus and register with `org.neodesk.Bar.MenuBar`.
@@ -93,7 +95,7 @@ impl MenuRegistration {
                 }
             }),
         )?;
-        Some(Self(reg))
+        Some(Self { _reg: reg })
     }
 }
 

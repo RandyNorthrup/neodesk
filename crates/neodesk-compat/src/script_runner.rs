@@ -61,7 +61,16 @@ pub fn search_community_catalog(query: &str) -> Vec<CatalogGame> {
     }
     let url = format!("{CATALOG_SEARCH_API}{}", percent_encode_query(trimmed));
     let Ok(out) = Command::new("curl")
-        .args(["-fsSL", "--connect-timeout", "8", "--max-time", "15", "-A", "NeoDesk/0.1", &url])
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "15",
+            "-A",
+            concat!("NeoDesk/", env!("CARGO_PKG_VERSION")),
+            &url,
+        ])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -95,7 +104,16 @@ pub fn fetch_installers_for_slug(slug: &str) -> Result<Vec<InstallScript>, Strin
     if !clean_slug.is_empty() {
         let url = format!("{CATALOG_INSTALLERS_API}{clean_slug}");
         if let Ok(resp) = Command::new("curl")
-            .args(["-fsSL", "--connect-timeout", "8", "--max-time", "15", "-A", "NeoDesk/0.1", &url])
+            .args([
+                "-fsSL",
+                "--connect-timeout",
+                "8",
+                "--max-time",
+                "15",
+                "-A",
+                concat!("NeoDesk/", env!("CARGO_PKG_VERSION")),
+                &url,
+            ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()

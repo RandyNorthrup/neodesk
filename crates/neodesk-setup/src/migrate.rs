@@ -1933,28 +1933,37 @@ fn write_migration_reports(plan: &MigrationPlan, dirs: &XdgDirs, outcome: &mut M
     }
 
     let desktop = dirs.home.join("Desktop");
-    if fs::create_dir_all(&desktop).is_ok() {
-        let summary_file = desktop.join("NeoDesk Migration Summary.md");
-        if fs::write(&summary_file, &md).is_ok() {
-            outcome.summary_path = Some(summary_file);
+    match fs::create_dir_all(&desktop) {
+        Ok(()) => {
+            let summary_file = desktop.join("NeoDesk Migration Summary.md");
+            match fs::write(&summary_file, &md) {
+                Ok(()) => outcome.summary_path = Some(summary_file),
+                Err(err) => outcome.warnings.push(format!("Could not write desktop summary: {err}")),
+            }
         }
+        Err(err) => outcome.warnings.push(format!("Could not prepare Desktop folder for summary: {err}")),
     }
 
     let state_dir = dirs.state_dir();
-    if fs::create_dir_all(&state_dir).is_ok() {
-        let json = serde_json::json!({
-            "source_title": plan.source.title,
-            "source_kind": plan.inspected.kind.label(),
-            "files_copied": outcome.files_copied,
-            "bytes_copied": outcome.bytes_copied,
-            "users_restored": outcome.users_restored,
-            "users_created": outcome.users_created,
-            "apps_installed": outcome.apps_installed,
-            "windows_apps_imported": outcome.windows_apps_imported,
-            "windows_apps_noted": outcome.windows_apps_noted,
-            "warnings": outcome.warnings,
-        });
-        let _ = fs::write(state_dir.join("migration-report.json"), format!("{json:#}\n"));
+    match fs::create_dir_all(&state_dir) {
+        Ok(()) => {
+            let json = serde_json::json!({
+                "source_title": plan.source.title,
+                "source_kind": plan.inspected.kind.label(),
+                "files_copied": outcome.files_copied,
+                "bytes_copied": outcome.bytes_copied,
+                "users_restored": outcome.users_restored,
+                "users_created": outcome.users_created,
+                "apps_installed": outcome.apps_installed,
+                "windows_apps_imported": outcome.windows_apps_imported,
+                "windows_apps_noted": outcome.windows_apps_noted,
+                "warnings": outcome.warnings,
+            });
+            if let Err(err) = fs::write(state_dir.join("migration-report.json"), format!("{json:#}\n")) {
+                outcome.warnings.push(format!("Could not write migration report: {err}"));
+            }
+        }
+        Err(err) => outcome.warnings.push(format!("Could not prepare state folder for report: {err}")),
     }
 }
 

@@ -517,7 +517,7 @@ fn url_encode_query(input: &str) -> String {
 fn http_get_json(session: &soup::Session, url: &str) -> Option<serde_json::Value> {
     let msg = soup::Message::new("GET", url).ok()?;
     if let Some(headers) = msg.request_headers() {
-        headers.append("User-Agent", "NeoDesk-Bar/1.0");
+        headers.append("User-Agent", concat!("NeoDesk-Bar/", env!("CARGO_PKG_VERSION")));
     }
     let bytes = session.send_and_read(&msg, gio::Cancellable::NONE).ok()?;
     if !(200..300).contains(&msg.status_code()) {

@@ -338,8 +338,7 @@ pub fn for_items(parent: &gtk::Window, services: &Rc<Services>, items: &[Rc<Item
     let (scroller, page) = page_box();
     let first = &items[0];
     let single = items.len() == 1;
-    // CombinedItemsIcon: Segoe's F571 (pages), drawn by Files' own Copy icon (two pages) here.
-    // WORKAROUND: the Segoe glyph is not in this program's icons, nor can its Fluent drawing be fetched this round.
+    // CombinedItemsIcon: multi-item overview uses the bundled Fluent Copy (two-page) icon.
     let icon = if single { crate::views::icon_for(first) } else { gio::ThemedIcon::new(&icons::name("Copy")).upcast() };
     let mut top = overview(&icon, single.then_some(first.edit_name.as_str()));
     if let Some(entry) = &top.name {
@@ -545,7 +544,7 @@ fn legend(grid: &gtk::Grid, row: i32, swatch: Option<&str>, label: &str, bytes: 
     value.add_css_class("explorer-property-value");
     set_value(&value, label, &short_size(bytes));
     grid.attach(&value, SIZE_COLUMN, row, 1, 1);
-    // WORKAROUND: Segoe's E946 (Info) is not in this program's icons; Files' own Info icon draws the same symbol
+    // Use the bundled Fluent Info icon for the exact byte-count popover button.
     let image = gtk::Image::from_icon_name(&icons::name("Info"));
     let long = gtk::Label::new(Some(&long_size(bytes)));
     long.set_selectable(true);
@@ -580,8 +579,7 @@ fn action_card(page: &gtk::Box, header: &str, clicked: impl Fn() + 'static) {
     text.set_xalign(0.0);
     text.set_hexpand(true);
     text.add_css_class("explorer-settings-card-header");
-    // WORKAROUND: Segoe's E8A7 (OpenInNewWindow) is not in this program's icons; Files' own OpenInWindow icon draws
-    // the same symbol
+    // Use the bundled Fluent OpenInWindow icon for the SettingsCard action button.
     let icon = gtk::Image::from_icon_name(&icons::name("OpenInWindow"));
     icon.add_css_class("explorer-properties-action-icon");
     content.append(&text);

@@ -273,9 +273,7 @@ impl Overlay {
         let window = &self.inner.window;
         if window.is_active() {
             self.inner.was_active.set(true);
-            // WORKAROUND (GTK 4.24, gtktext.c): a text field focused before its window became active is drawn again
-            // only by its caret blink; with blinking off (ui::style) nothing redraws it, so its caret stayed hidden
-            // until the first key. Redraw the focused widget once the window has the keyboard.
+            // Redraw the focused text field when the overlay becomes active so non-blinking carets render immediately.
             if let Some(focused) = GtkWindowExt::focus(window) {
                 focused.queue_draw();
             }

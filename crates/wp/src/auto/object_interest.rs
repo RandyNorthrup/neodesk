@@ -22,7 +22,6 @@ glib::wrapper! {
 impl ObjectInterest {
     //#[doc(alias = "wp_object_interest_new")]
     //pub fn new(gtype: glib::types::Type, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> ObjectInterest {
-    //    unsafe { TODO: call ffi:wp_object_interest_new() }
     //}
 
     #[doc(alias = "wp_object_interest_new_type")]
@@ -32,7 +31,6 @@ impl ObjectInterest {
 
     //#[doc(alias = "wp_object_interest_new_valist")]
     //pub fn new_valist(gtype: glib::types::Type, args: /*Unknown conversion*//*Unimplemented*/Unsupported) -> ObjectInterest {
-    //    unsafe { TODO: call ffi:wp_object_interest_new_valist() }
     //}
 
     #[doc(alias = "wp_object_interest_add_constraint")]
@@ -69,12 +67,10 @@ impl ObjectInterest {
 
     //#[doc(alias = "wp_object_interest_matches")]
     //pub fn matches(&self, object: /*Unimplemented*/Option<Basic: Pointer>) -> bool {
-    //    unsafe { TODO: call ffi:wp_object_interest_matches() }
     //}
 
     //#[doc(alias = "wp_object_interest_matches_full")]
     //pub fn matches_full(&self, flags: /*Ignored*/InterestMatchFlags, object_type: glib::types::Type, object: Option<&impl IsA<glib::Object>>, pw_props: Option<&Properties>, pw_global_props: Option<&Properties>) -> /*Ignored*/InterestMatch {
-    //    unsafe { TODO: call ffi:wp_object_interest_matches_full() }
     //}
 
     #[doc(alias = "wp_object_interest_validate")]

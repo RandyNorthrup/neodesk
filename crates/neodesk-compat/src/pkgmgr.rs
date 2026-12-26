@@ -109,7 +109,7 @@ fn curl_fetch_text(url: &str, accept: Option<&str>) -> Result<String, String> {
         "--max-time",
         "45",
         "-A",
-        "NeoDesk-PkgMgr/1.0",
+        concat!("NeoDesk-PkgMgr/", env!("CARGO_PKG_VERSION")),
     ]);
     if let Some(hdr) = accept {
         cmd.args(["-H", &format!("Accept: {hdr}")]);
@@ -126,7 +126,11 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|err| format!("create {}: {err}", parent.display()))?;
     }
-    let ua = if url.contains("chocolatey.org") { "Chocolatey Command Line" } else { "NeoDesk-PkgMgr/1.0" };
+    let ua = if url.contains("chocolatey.org") {
+        "Chocolatey Command Line"
+    } else {
+        concat!("NeoDesk-PkgMgr/", env!("CARGO_PKG_VERSION"))
+    };
     let output = Command::new("/usr/bin/curl")
         .args([
             "-fsSL",

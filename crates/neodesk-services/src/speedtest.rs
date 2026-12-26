@@ -145,7 +145,7 @@ fn send_request(
     let msg = soup::Message::new(method, url).map_err(|e| format!("Invalid speed test URL: {e}"))?;
     if let Some(headers) = msg.request_headers() {
         headers.append("Cache-Control", "no-store");
-        headers.append("User-Agent", "NeoDesk-SpeedTest/1.0");
+        headers.append("User-Agent", concat!("NeoDesk-SpeedTest/", env!("CARGO_PKG_VERSION")));
     }
     if let Some(payload) = body {
         msg.set_request_body_from_bytes(Some("application/octet-stream"), Some(payload));

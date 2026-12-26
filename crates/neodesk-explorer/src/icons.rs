@@ -182,13 +182,9 @@ pub fn drawn(icon: &gio::Icon, size: i32, scale: i32) -> Option<gtk::gdk::Textur
 /// The drawings drawn ahead ([`draw_ahead`]): a folder's and a file's.
 const AHEAD: [&str; 2] = ["folder", "text-x-generic"];
 
-/// WORKAROUND for GTK making a GL program the first time it draws each kind of node (3 to 25 ms each on Mesa;
-/// `neodesk-shell` draws its surfaces ahead for the same reason, `ui/rehearse.rs`): draw a folder's and a file's
-/// drawings ahead, at each of `sizes` (the Details and Grid icon sizes) on a screen of `scale`, and the items' focus
-/// ring ([`draw_focus_ring_ahead`]), while nothing waits. Their shadows' blurs, the pixels drawn as an item shows
-/// them and the ring's way of drawing then cost the first folder shown nothing (it made them in its first screen:
-/// about 10 and 7 ms of a 10 000-item folder's 100 ms); the pixels are kept (a few hundred kB at most). Each size and
-/// scale is drawn ahead once; the programs stay (`neodesk_core::memory::keep_gpu_caches`).
+/// Pre-warm GTK's GL shader programs and icon textures for a folder, a file, and the focus ring at each of `sizes`
+/// on `scale` while idle (`neodesk-shell` pre-warms its surfaces similarly in `ui/rehearse.rs`), avoiding first-frame
+/// Mesa shader compilation stalls when opening large folders. Each `(size, scale)` pair is cached once.
 pub fn draw_ahead(sizes: &[i32], scale: i32) {
     let Some(painter) = gtk::gdk::Display::default().and_then(|display| painter(&display)) else { return };
     for size in sizes {

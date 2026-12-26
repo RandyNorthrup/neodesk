@@ -31,12 +31,10 @@ impl ObjectManager {
 
     //#[doc(alias = "wp_object_manager_add_global")]
     //pub fn add_global(&self, global: /*Ignored*/&mut Global) {
-    //    unsafe { TODO: call ffi:wp_object_manager_add_global() }
     //}
 
     //#[doc(alias = "wp_object_manager_add_interest")]
     //pub fn add_interest(&self, gtype: glib::types::Type, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) {
-    //    unsafe { TODO: call ffi:wp_object_manager_add_interest() }
     //}
 
     #[doc(alias = "wp_object_manager_add_interest_full")]
@@ -48,7 +46,6 @@ impl ObjectManager {
 
     //#[doc(alias = "wp_object_manager_add_object")]
     //pub fn add_object(&self, object: /*Unimplemented*/Option<Basic: Pointer>) {
-    //    unsafe { TODO: call ffi:wp_object_manager_add_object() }
     //}
 
     #[doc(alias = "wp_object_manager_get_n_objects")]
@@ -64,7 +61,6 @@ impl ObjectManager {
 
     //#[doc(alias = "wp_object_manager_lookup")]
     //pub fn lookup(&self, gtype: glib::types::Type, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> Option<glib::Object> {
-    //    unsafe { TODO: call ffi:wp_object_manager_lookup() }
     //}
 
     #[doc(alias = "wp_object_manager_lookup_full")]
@@ -81,17 +77,14 @@ impl ObjectManager {
 
     //#[doc(alias = "wp_object_manager_new_filtered_iterator")]
     //pub fn new_filtered_iterator(&self, gtype: glib::types::Type, : /*Unknown conversion*//*Unimplemented*/Basic: VarArgs) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_object_manager_new_filtered_iterator() }
     //}
 
     //#[doc(alias = "wp_object_manager_new_filtered_iterator_full")]
     //pub fn new_filtered_iterator_full(&self, interest: ObjectInterest) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_object_manager_new_filtered_iterator_full() }
     //}
 
     //#[doc(alias = "wp_object_manager_new_iterator")]
     //pub fn new_iterator(&self) -> /*Ignored*/Option<Iterator> {
-    //    unsafe { TODO: call ffi:wp_object_manager_new_iterator() }
     //}
 
     #[doc(alias = "wp_object_manager_request_object_features")]
@@ -107,7 +100,6 @@ impl ObjectManager {
 
     //#[doc(alias = "wp_object_manager_rm_object")]
     //pub fn rm_object(&self, object: /*Unimplemented*/Option<Basic: Pointer>) {
-    //    unsafe { TODO: call ffi:wp_object_manager_rm_object() }
     //}
 
     pub fn core(&self) -> Option<Core> {

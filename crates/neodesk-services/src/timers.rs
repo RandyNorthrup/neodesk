@@ -336,11 +336,33 @@ impl ClockTools {
     }
 
     fn save_alarms(&self) {
-        if let Some(parent) = self.alarms_path.parent() {
-            let _ = fs::create_dir_all(parent);
+        use std::io::Write as _;
+
+        if let Some(parent) = self.alarms_path.parent()
+            && let Err(err) = fs::create_dir_all(parent)
+        {
+            let _ = writeln!(
+                std::io::stderr(),
+                "neodesk-services: could not create alarm directory {}: {err}",
+                parent.display()
+            );
+            return;
         }
-        if let Ok(json) = serde_json::to_string_pretty(&self.alarms) {
-            let _ = fs::write(&self.alarms_path, json);
+        match serde_json::to_string_pretty(&self.alarms) {
+            Ok(json) => {
+                let tmp = self.alarms_path.with_extension("json.tmp");
+                if let Err(err) = fs::write(&tmp, json).and_then(|()| fs::rename(&tmp, &self.alarms_path)) {
+                    let _ = fs::remove_file(&tmp);
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "neodesk-services: could not save alarms to {}: {err}",
+                        self.alarms_path.display()
+                    );
+                }
+            }
+            Err(err) => {
+                let _ = writeln!(std::io::stderr(), "neodesk-services: could not serialize alarms: {err}");
+            }
         }
     }
 }
