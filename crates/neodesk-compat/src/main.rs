@@ -382,10 +382,31 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--list-android" | "list-android"] => {
+            let apps = neodesk_compat::android::list_installed_android_apps(&dirs);
+            if let Ok(json) = serde_json::to_string_pretty(&neodesk_compat::android::installed_android_to_json(&apps)) {
+                write_stdout(&json);
+            }
+            return ExitCode::SUCCESS;
+        }
         ["--install-android", file] => {
             match neodesk_compat::android::install_android_package(&dirs, Path::new(file), &|msg| write_stdout(msg)) {
                 Ok(info) => {
                     write_stdout(&format!("Installed and launched {} ({})", info.app_name, info.package_name));
+                    return ExitCode::SUCCESS;
+                }
+                Err(err) => {
+                    write_stderr(&format!("neodesk-compat: {err}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        ["--install-android-only", file] => {
+            match neodesk_compat::android::install_android_package_only(&dirs, Path::new(file), &|msg| {
+                write_stdout(msg);
+            }) {
+                Ok(info) => {
+                    write_stdout(&format!("Installed {} ({})", info.app_name, info.package_name));
                     return ExitCode::SUCCESS;
                 }
                 Err(err) => {

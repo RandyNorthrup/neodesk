@@ -155,38 +155,47 @@ fn scrub_waydroid_desktop_leaks_with_sys_root(dirs: &XdgDirs, sys_apps_dir: &Pat
     }
 }
 
-/// Link the user's real Linux `$HOME` folders (`Downloads`, `Documents`, `Pictures`, `Music`,
-/// `Videos`) into Android shared storage whenever the target folder is empty or absent so
-/// installed APKs open and save real user files seamlessly just like bare-metal apps (`H197`).
-pub fn sync_android_user_folders(dirs: &XdgDirs) {
-    let media_root = dirs.data_home.join("waydroid/data/media/0");
-    if !media_root.is_dir() {
+/// Return the current desktop username for authorized LXC user-folder bind-mount configuration.
+fn current_username() -> Option<String> {
+    if let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::current()) {
+        return Some(user.name);
+    }
+    std::env::var("USER").ok().filter(|s| !s.is_empty())
+}
+
+/// Prepare an isolated `XDG_DATA_HOME` for Waydroid's background session (`android-session-xdg`)
+/// whose `waydroid` subdirectory symlinks to the user's real `$XDG_DATA_HOME/waydroid`.
+///
+/// Waydroid's `user_manager.py` writes raw `waydroid.<pkg>.desktop` phone-OS entries into
+/// `$XDG_DATA_HOME/applications`. Pointing the background session at this isolated directory keeps
+/// `~/.local/share/applications/` 100% clean so users ONLY ever see NeoDesk's native, zero-branding
+/// `neodesk-android-*.desktop` launchers while keeping all Android userdata in `~/.local/share/waydroid`.
+pub(crate) fn prepare_isolated_session_xdg(dirs: &XdgDirs) -> Result<PathBuf, String> {
+    let iso_xdg = dirs.data_home.join("neodesk/android-session-xdg");
+    let iso_apps = iso_xdg.join("applications");
+    fs::create_dir_all(&iso_apps).map_err(|err| format!("create isolated runtime data dir: {err}"))?;
+    let real_wd = dirs.data_home.join("waydroid");
+    fs::create_dir_all(&real_wd).map_err(|err| format!("create runtime data dir: {err}"))?;
+    let link_wd = iso_xdg.join("waydroid");
+    let link_matches = fs::read_link(&link_wd).is_ok_and(|target| target == real_wd);
+    if !link_matches {
+        if link_wd.symlink_metadata().is_ok() {
+            let _ = fs::remove_file(&link_wd).or_else(|_| fs::remove_dir_all(&link_wd));
+        }
+        std::os::unix::fs::symlink(&real_wd, &link_wd).map_err(|err| format!("link runtime userdata: {err}"))?;
+    }
+    Ok(iso_xdg)
+}
+
+/// Configure full native Android hardware I/O and real `$HOME` folder bind mounts via
+/// `neodesk-helper android-configure-io <username>` (replaces legacy host symlinks, which dangle
+/// inside Waydroid's LXC mount namespace).
+pub fn sync_android_user_folders(_dirs: &XdgDirs) {
+    if !Path::new(HELPER).is_file() {
         return;
     }
-    for (host_name, android_name) in [
-        ("Downloads", "Download"),
-        ("Documents", "Documents"),
-        ("Pictures", "Pictures"),
-        ("Music", "Music"),
-        ("Videos", "Movies"),
-    ] {
-        let real_dir = dirs.home.join(host_name);
-        if !real_dir.is_dir() {
-            continue;
-        }
-        let target = media_root.join(android_name);
-        match target.symlink_metadata() {
-            Ok(meta) if meta.file_type().is_symlink() => {}
-            Ok(meta) if meta.is_dir() => {
-                if fs::read_dir(&target).is_ok_and(|mut it| it.next().is_none()) && fs::remove_dir(&target).is_ok() {
-                    let _ = std::os::unix::fs::symlink(&real_dir, &target);
-                }
-            }
-            Err(_) => {
-                let _ = std::os::unix::fs::symlink(&real_dir, &target);
-            }
-            Ok(_) => {}
-        }
+    if let Some(user) = current_username() {
+        let _ = run_helper(&["android-configure-io", &user]);
     }
 }
 
@@ -202,6 +211,7 @@ fn session_is_running() -> bool {
 fn start_persistent_session() -> Result<(), String> {
     let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".to_owned());
     let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+    let iso_xdg = neodesk_core::paths::resolve().ok().and_then(|dirs| prepare_isolated_session_xdg(&dirs).ok());
     let _ = Command::new("/usr/bin/systemctl").args(["--user", "stop", "neodesk-android-session.service"]).status();
 
     let mut cmd = Command::new("/usr/bin/systemd-run");
@@ -216,13 +226,20 @@ fn start_persistent_session() -> Result<(), String> {
     if !runtime.is_empty() {
         cmd.arg(format!("--setenv=XDG_RUNTIME_DIR={runtime}"));
     }
+    if let Some(ref xdg) = iso_xdg {
+        cmd.arg(format!("--setenv=XDG_DATA_HOME={}", xdg.display()));
+    }
     cmd.args([WAYDROID, "session", "start"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
 
     if cmd.status().is_ok_and(|s| s.success()) {
         return Ok(());
     }
     // Fallback if systemd --user is unavailable (e.g. minimal non-systemd test session).
-    let _ = Command::new(WAYDROID)
+    let mut fallback = Command::new(WAYDROID);
+    if let Some(ref xdg) = iso_xdg {
+        fallback.env("XDG_DATA_HOME", xdg);
+    }
+    let _ = fallback
         .args(["session", "start"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -265,6 +282,13 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
         on_status("Enabling native Bluetooth & BLE hardware passthrough…");
         let _ = run_helper(&["android-enable-bluetooth"]);
     }
+    // Ensure real $HOME folder bind mounts, USB Host, gamepads, and firewalld NAT are wired BEFORE
+    // starting the background container/session so mounts take effect immediately.
+    if let Ok(resolved) = neodesk_core::paths::resolve()
+        && !Path::new("/var/lib/waydroid/lxc/waydroid/config_neodesk").is_file()
+    {
+        sync_android_user_folders(&resolved);
+    }
     // Ensure the per-user host-safe BLE HCI bridge daemon is active before Android boots.
     let _ = Command::new("/usr/bin/systemctl").args(["--user", "start", "neodesk-ble-bridge.service"]).status();
     if !container_service_active() {
@@ -296,7 +320,6 @@ pub fn ensure_runtime_ready(needs_arm: bool, on_status: &dyn Fn(&str)) -> Result
     }
     if let Ok(resolved) = neodesk_core::paths::resolve() {
         scrub_waydroid_desktop_leaks(&resolved);
-        sync_android_user_folders(&resolved);
     }
     Ok(())
 }
@@ -332,12 +355,12 @@ fn install_obb_files(dirs: &XdgDirs, archive: &Path, info: &AndroidPackageInfo) 
     Ok(())
 }
 
-/// Install an `.apk`, `.xapk`, `.apkm`, or `.apks` seamlessly, register a zero-Waydroid-branding native `.desktop`
-/// launcher with extracted icon, and launch the app immediately as a standalone Wayland window.
+/// Install an `.apk`, `.xapk`, `.apkm`, or `.apks` seamlessly and register its zero-branding native
+/// `.desktop` launcher and extracted icon without launching immediately.
 ///
 /// # Errors
 /// Returns a clean user-facing error if inspection, runtime setup, or installation fails.
-pub fn install_android_package(
+pub fn install_android_package_only(
     dirs: &XdgDirs,
     package_path: &Path,
     on_status: &dyn Fn(&str),
@@ -433,9 +456,21 @@ pub fn install_android_package(
     fs::write(&desktop_dst, desktop_text)
         .map_err(|err| format!("Could not write app launcher {}: {err}", desktop_dst.display()))?;
     scrub_waydroid_desktop_leaks(dirs);
-    sync_android_user_folders(dirs);
     let _ = Command::new("update-desktop-database").arg(dirs.data_home.join("applications")).status();
+    Ok(info)
+}
 
+/// Install an `.apk`, `.xapk`, `.apkm`, or `.apks` seamlessly, register a zero-branding native `.desktop`
+/// launcher with extracted icon, and launch the app immediately as a standalone Wayland window.
+///
+/// # Errors
+/// Returns a clean user-facing error if inspection, runtime setup, or installation fails.
+pub fn install_android_package(
+    dirs: &XdgDirs,
+    package_path: &Path,
+    on_status: &dyn Fn(&str),
+) -> Result<AndroidPackageInfo, String> {
+    let info = install_android_package_only(dirs, package_path, on_status)?;
     on_status(&format!("Launching {}…", info.app_name));
     launch_android_app(&info.package_name)?;
     scrub_waydroid_desktop_leaks(dirs);
@@ -573,9 +608,36 @@ pub fn extract_apk_thumbnail(input: &Path, output: &Path, max_size: Option<i32>)
     final_pb.savev(output, "png", &[]).map_err(|e| format!("save thumbnail png: {e}"))
 }
 
-/// Ensure any user-friendly `neodesk-android-*.desktop` launchers stay valid and return installed Android package IDs.
+/// One installed native Android application registered in `$XDG_DATA_HOME/applications`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledAndroidApp {
+    /// Android package ID (e.g. `org.videolan.vlc`).
+    pub package_name: String,
+    /// Human-readable application display name.
+    pub name: String,
+    /// Extracted PNG icon path when present on disk.
+    pub icon_path: Option<PathBuf>,
+}
+
+/// Serialize installed Android apps cleanly to JSON for CLI inspection (`--list-android`).
 #[must_use]
-pub fn list_installed_android_packages(dirs: &XdgDirs) -> Vec<(String, String)> {
+pub fn installed_android_to_json(apps: &[InstalledAndroidApp]) -> serde_json::Value {
+    serde_json::Value::Array(
+        apps.iter()
+            .map(|a| {
+                serde_json::json!({
+                    "package_name": a.package_name,
+                    "name": a.name,
+                    "icon_path": a.icon_path.as_ref().map(|p| p.display().to_string()),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// List all user-installed Android apps from NeoDesk's native `.desktop` launchers (no runtime spin-up).
+#[must_use]
+pub fn list_installed_android_apps(dirs: &XdgDirs) -> Vec<InstalledAndroidApp> {
     let mut out = Vec::new();
     let apps_dir = dirs.data_home.join("applications");
     for entry in fs::read_dir(apps_dir).into_iter().flatten().flatten() {
@@ -592,11 +654,23 @@ pub fn list_installed_android_packages(dirs: &XdgDirs) -> Vec<(String, String)> 
                 .filter(|s| !s.is_empty())
                 .unwrap_or(pkg)
                 .to_owned();
-            out.push((pkg.to_owned(), title));
+            let icon_path = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Icon="))
+                .map(str::trim)
+                .map(PathBuf::from)
+                .filter(|p| p.is_file());
+            out.push(InstalledAndroidApp { package_name: pkg.to_owned(), name: title, icon_path });
         }
     }
-    out.sort_by_key(|a| a.1.to_lowercase());
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
+}
+
+/// Ensure any user-friendly `neodesk-android-*.desktop` launchers stay valid and return installed Android package IDs.
+#[must_use]
+pub fn list_installed_android_packages(dirs: &XdgDirs) -> Vec<(String, String)> {
+    list_installed_android_apps(dirs).into_iter().map(|app| (app.package_name, app.name)).collect()
 }
 
 #[cfg(test)]
@@ -640,11 +714,11 @@ mod tests {
         let wine_mask = fs::read_to_string(apps.join("wine.desktop")).unwrap();
         assert!(wine_mask.contains("NoDisplay=true") && wine_mask.contains("Hidden=true"));
 
-        // Verify Android shared storage links seamlessly to real Linux $HOME folders.
-        fs::create_dir_all(dirs.home.join("Downloads")).unwrap();
-        let media = dirs.data_home.join("waydroid/data/media/0");
-        fs::create_dir_all(media.join("Download")).unwrap();
-        sync_android_user_folders(&dirs);
-        assert!(media.join("Download").symlink_metadata().unwrap().file_type().is_symlink());
+        // Verify isolated session XDG keeps raw waydroid.*.desktop leaks out of ~/.local/share/applications
+        // while preserving real userdata under ~/.local/share/waydroid.
+        let iso = prepare_isolated_session_xdg(&dirs).expect("isolated xdg");
+        assert!(iso.join("applications").is_dir());
+        assert_eq!(fs::read_link(iso.join("waydroid")).expect("symlink"), dirs.data_home.join("waydroid"));
+        assert_eq!(list_installed_android_packages(&dirs), vec![("com.example.app".to_owned(), "Example".to_owned())]);
     }
 }

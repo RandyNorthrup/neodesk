@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Randy Northrup -->
+<policy target="ACCEPT">
+  <short>NeoDesk Android Outbound Internet NAT</short>
+  <description>
+    Enables outbound NAT masquerading and forwarding for the NeoDesk Android runtime
+    bridge (waydroid0) through whichever host interface is active (Wi-Fi, Ethernet, VPN).
+  </description>
+  <ingress-zone name="neodesk-android"/>
+  <egress-zone name="ANY"/>
+  <masquerade/>
+</policy>

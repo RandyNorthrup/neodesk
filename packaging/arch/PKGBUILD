@@ -24,7 +24,7 @@ depends=('glib2' 'gtk4>=4.24' 'gtk4-layer-shell' 'cairo' 'libglvnd' 'libnm'
          'dosfstools' 'efibootmgr' 'exfatprogs' 'ntfs-3g' 'xfsprogs' 'f2fs-tools' 'udftools' 'btrfs-progs' 'smartmontools' 'pacman-contrib' 'rsync' 'cryptsetup' 'flatpak' 'papirus-icon-theme' 'zram-generator'
          'avahi' 'nss-mdns' 'cups-browsed' 'sane' 'sane-airscan'
          'gvfs' 'gvfs-mtp' 'gvfs-gphoto2' 'gvfs-afc' 'gvfs-smb' 'gvfs-dnssd' 'rclone'
-         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'openxr'
+         'usbmuxd' 'libimobiledevice' 'ifuse' 'android-udev' 'android-tools' 'waydroid' 'python-pyclip' 'openxr'
          'bolt' 'fwupd' 'usb_modeswitch' 'modemmanager' 'libmbim' 'libqmi' 'libfido2' 'pcsclite' 'ccid' 'libwacom' 'v4l-utils' 'libgphoto2' 'gphoto2' 'ddcutil' 'openrgb' 'liquidctl' 'libratbag' 'dkms' 'hwdata' 'pciutils' 'usbutils' 'dfu-util'
          'iw' 'ethtool' 'wireless-regdb' 'wireguard-tools' 'bluez-obex' 'libldac' 'libfreeaptx'
          'retroarch' 'libretro-core-info' 'libretro-shaders-slang'
@@ -43,7 +43,6 @@ optdepends=('win11-icon-theme: File Explorer'\''s file and folder icons (packagi
             'powershell-neodesk: Microsoft PowerShell 7 shell & scripting engine (packaging/powershell)'
             'ggml-rpc-neodesk: GGML distributed RPC backend & ggml-rpc-server for Thunderbolt Cluster LLMs (packaging/ggml-rpc)'
             'umu-launcher: GE-Proton unified launcher for Windows games (multilib)'
-            'waydroid: native Android 13 container runtime for .apk/.xapk/.apkm/.apks packages'
             'evdi-dkms: DisplayLink USB-C/USB3 dock DRM kernel module'
             'displaylink: DisplayLink USB-C/USB3 multi-monitor display driver'
             'apfs-fuse-git: optional macOS APFS & FileVault 2 migration read-only mount (AUR)'
@@ -273,6 +272,10 @@ package() {
 		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-isolated.xml"
 	install -Dm644 data/os/firewalld/neodesk-shared-lan.xml \
 		"$pkgdir/usr/lib/firewalld/zones/neodesk-shared-lan.xml"
+	install -Dm644 data/os/firewalld/neodesk-android.xml \
+		"$pkgdir/usr/lib/firewalld/zones/neodesk-android.xml"
+	install -Dm644 data/os/firewalld/neodesk-android-egress.xml \
+		"$pkgdir/usr/lib/firewalld/policies/neodesk-android-egress.xml"
 	install -Dm644 data/os/modules-load/neodesk-hardware.conf "$pkgdir/usr/lib/modules-load.d/neodesk-hardware.conf"
 	install -Dm644 data/os/modprobe/neodesk-rtlsdr-blacklist.conf \
 		"$pkgdir/usr/lib/modprobe.d/neodesk-rtlsdr-blacklist.conf"

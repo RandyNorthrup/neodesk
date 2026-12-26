@@ -75,6 +75,9 @@ post_install() {
 		if command -v firewall-offline-cmd >/dev/null 2>&1; then
 			firewall-offline-cmd --add-service=neodesk-pcvr >/dev/null 2>&1 || true
 		fi
+		if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld.service 2>/dev/null; then
+			firewall-cmd --reload >/dev/null 2>&1 || true
+		fi
 	fi
 	if command -v fc-cache >/dev/null 2>&1; then
 		fc-cache -f >/dev/null 2>&1 || true

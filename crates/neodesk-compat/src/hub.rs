@@ -658,7 +658,7 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
     let apps_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     apps_box.append(
         &gtk::Label::builder()
-            .label("Windows Applications")
+            .label("Installed Applications")
             .halign(gtk::Align::Start)
             .css_classes(["compat-title"])
             .build(),
@@ -667,10 +667,18 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
         .into_iter()
         .filter(|m| query.is_empty() || m.name.to_ascii_lowercase().contains(query))
         .collect();
-    if installed.is_empty() {
+    let android_apps = crate::android::list_installed_android_apps(&ctx.dirs)
+        .into_iter()
+        .filter(|a| {
+            query.is_empty()
+                || a.name.to_ascii_lowercase().contains(query)
+                || a.package_name.to_ascii_lowercase().contains(query)
+        })
+        .collect::<Vec<_>>();
+    if installed.is_empty() && android_apps.is_empty() {
         apps_box.append(
             &gtk::Label::builder()
-                .label("No installed Windows applications yet. Double-click any .exe or .msi in File Explorer to install and run it natively.")
+                .label("No installed applications yet. Double-click any .exe, .msi, or .apk package in File Explorer to install and run it natively.")
                 .wrap(true)
                 .halign(gtk::Align::Start)
                 .css_classes(["compat-subtitle"])
@@ -727,8 +735,53 @@ fn build_windows_apps_pane(ctx: &HubCtx, query: &str) -> gtk::ScrolledWindow {
             row.append(&launch_btn);
             apps_box.append(&row);
         }
+        for app in android_apps {
+            apps_box.append(&build_android_app_row(ctx, app));
+        }
     }
     gtk::ScrolledWindow::builder().child(&apps_box).vexpand(true).build()
+}
+
+fn build_android_app_row(ctx: &HubCtx, app: crate::android::InstalledAndroidApp) -> gtk::Box {
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .css_classes(["hub-game-card"])
+        .build();
+    let icon = app.icon_path.as_ref().and_then(|p| gdk::Texture::from_filename(p).ok()).map_or_else(
+        || gtk::Image::builder().icon_name("org.neodesk.Compat").pixel_size(32).build(),
+        |tex| gtk::Image::builder().paintable(&tex).pixel_size(32).build(),
+    );
+    row.append(&icon);
+    let col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    col.append(&gtk::Label::builder().label(&app.name).halign(gtk::Align::Start).build());
+    col.append(
+        &gtk::Label::builder().label("Mobile App").halign(gtk::Align::Start).css_classes(["compat-subtitle"]).build(),
+    );
+    row.append(&col);
+
+    let remove_btn = gtk::Button::builder().label("Uninstall").build();
+    let dirs_rm = ctx.dirs.clone();
+    let pkg_rm = app.package_name.clone();
+    let row_rm = row.clone();
+    remove_btn.connect_clicked(move |_| {
+        if crate::android::uninstall_android_app(&dirs_rm, &pkg_rm).is_ok() {
+            row_rm.set_visible(false);
+        }
+    });
+
+    let launch_btn = gtk::Button::builder().label("Launch").css_classes(["compat-primary"]).build();
+    let pkg_launch = app.package_name;
+    launch_btn.connect_clicked(move |_| {
+        let pkg = pkg_launch.clone();
+        std::thread::spawn(move || {
+            let _ = crate::android::launch_android_app(&pkg);
+        });
+    });
+
+    row.append(&remove_btn);
+    row.append(&launch_btn);
+    row
 }
 
 #[allow(clippy::too_many_lines)] // composes community search, built-in storefront scripts, and local YAML/JSON runner

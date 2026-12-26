@@ -183,6 +183,8 @@ const CORE_OS_PACKAGES: &[&str] = &[
     "ifuse",
     "android-udev",
     "android-tools",
+    "waydroid",
+    "python-pyclip",
     "udisks2",
     "bolt",
     "fwupd",

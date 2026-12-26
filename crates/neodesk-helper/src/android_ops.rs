@@ -25,8 +25,27 @@ const CURL: &str = "/usr/bin/curl";
 const BSDTAR: &str = "/usr/bin/bsdtar";
 const WAYDROID_DIR: &str = "/var/lib/waydroid";
 const WAYDROID_CFG: &str = "/var/lib/waydroid/waydroid.cfg";
+const WAYDROID_LXC_CONFIG: &str = "/var/lib/waydroid/lxc/waydroid/config";
+const WAYDROID_LXC_NEODESK: &str = "/var/lib/waydroid/lxc/waydroid/config_neodesk";
 const WAYDROID_OVERLAY_SYS: &str = "/var/lib/waydroid/overlay/system";
 const WAYDROID_OVERLAY_VND: &str = "/var/lib/waydroid/overlay/vendor";
+const SETFACL: &str = "/usr/bin/setfacl";
+const FIREWALL_CMD: &str = "/usr/bin/firewall-cmd";
+/// Android `media_rw` UID/GID owning `/data/media/0` inside the Waydroid container.
+const ANDROID_MEDIA_RW_UID: u32 = 1023;
+const USB_HOST_FEATURE_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <feature name="android.hardware.usb.host" />
+</permissions>
+"#;
+/// Host `$HOME` folders bind-mounted directly into Android shared storage (`/storage/emulated/0`).
+const USER_FOLDER_MOUNTS: [(&str, &str); 5] = [
+    ("Downloads", "Download"),
+    ("Documents", "Documents"),
+    ("Pictures", "Pictures"),
+    ("Music", "Music"),
+    ("Videos", "Movies"),
+];
 const DEBUGFS: &str = "/usr/bin/debugfs";
 const NEODESK_BT_HAL_BIN: &str = "/usr/lib/neodesk/android.hardware.bluetooth@1.1-service.neodesk";
 const NEODESK_ANDROID_CACHE_DIR: &str = "/usr/share/neodesk/android";
@@ -209,7 +228,224 @@ pub(crate) fn android_init(env: &mut Environment<'_>) -> Result<(), HelperError>
     if Path::new(NEODESK_BT_HAL_BIN).is_file() {
         let _ = android_enable_bluetooth(env);
     }
+    // Advertise USB Host (`UsbManager`) support inside the Android overlay.
+    let _ = write_overlay_file(
+        &Path::new(WAYDROID_OVERLAY_VND).join("etc/permissions/android.hardware.usb.host.xml"),
+        USB_HOST_FEATURE_XML.as_bytes(),
+        0o644,
+    );
     let _ = writeln!(std::io::stdout(), "Native Android runtime initialized and active.");
+    Ok(())
+}
+
+/// Detect attached joystick/gamepad device nodes under `/dev/input` while strictly excluding
+/// keyboards and mice (preventing both double input alongside Wayland `wl_seat` and raw keystroke
+/// exposure).
+fn detect_gamepad_nodes(dev_input: &Path, sys_input: &Path) -> Vec<PathBuf> {
+    let mut nodes = Vec::new();
+    let Ok(entries) = fs::read_dir(dev_input) else {
+        return nodes;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(fname) = name.to_str() else { continue };
+        if fname.starts_with("js") && fname[2..].bytes().all(|b| b.is_ascii_digit()) {
+            nodes.push(entry.path());
+            continue;
+        }
+        if fname.starts_with("event") && fname[5..].bytes().all(|b| b.is_ascii_digit()) {
+            let caps_dir = sys_input.join(fname).join("device/capabilities");
+            let key_hex = fs::read_to_string(caps_dir.join("key")).unwrap_or_default();
+            if is_gamepad_only_key_bitmap(&key_hex) {
+                nodes.push(entry.path());
+            }
+        }
+    }
+    nodes.sort();
+    nodes
+}
+
+/// Check Linux `capabilities/key` space-separated hex bitmask: returns true only when gamepad or
+/// joystick buttons (`BTN_JOYSTICK` 0x120 / `BTN_GAMEPAD` 0x130) are present AND alphanumeric
+/// keyboard keys (`KEY_Q`..`KEY_P` 16..25) are absent.
+fn is_gamepad_only_key_bitmap(bitmap_hex: &str) -> bool {
+    let words: Vec<u64> = bitmap_hex.split_whitespace().rev().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
+    let bit = |code: usize| -> bool {
+        let word_idx = code / 64;
+        let bit_idx = code % 64;
+        words.get(word_idx).is_some_and(|w| (w & (1_u64 << bit_idx)) != 0)
+    };
+    let has_keyboard_letters = (16..=25).all(bit); // KEY_Q..KEY_P
+    let has_gamepad_btn = bit(0x120) || bit(0x130) || bit(0x131); // BTN_TRIGGER / BTN_SOUTH / BTN_EAST
+    has_gamepad_btn && !has_keyboard_letters
+}
+
+/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` binding real `$HOME` folders, USB Host
+/// devices (`/dev/bus/usb`), V4L2 media nodes, and verified non-keyboard gamepads into Android.
+fn render_neodesk_lxc_io_config(home_dir: &Path, gamepad_nodes: &[PathBuf]) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::from(
+        "# Managed automatically by NeoDesk OS (neodesk-helper android-configure-io).\n\
+         # Bind-mounts real user folders and safe hardware I/O directly into the Android container.\n",
+    );
+    for (host_name, android_name) in USER_FOLDER_MOUNTS {
+        let src = home_dir.join(host_name);
+        let _ = writeln!(
+            out,
+            "lxc.mount.entry = {} data/media/0/{android_name} none rbind,create=dir,optional 0 0",
+            src.display()
+        );
+    }
+    out.push_str("lxc.mount.entry = /dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0\n");
+    out.push_str("lxc.mount.entry = /dev/media0 dev/media0 none bind,create=file,optional 0 0\n");
+    out.push_str("lxc.mount.entry = /dev/media1 dev/media1 none bind,create=file,optional 0 0\n");
+    for node in gamepad_nodes {
+        let rel = node.to_string_lossy();
+        if let Some(stripped) = rel.strip_prefix('/') {
+            let _ = writeln!(out, "lxc.mount.entry = {rel} {stripped} none bind,create=file,optional 0 0");
+        }
+    }
+    out
+}
+
+/// Ensure `lxc.include = <neodesk_cfg>` is present in Waydroid's LXC `config` strictly AFTER
+/// `config_session` so user folder bind mounts layer cleanly over `data`.
+fn ensure_lxc_include_line(config_text: &str, include_path: &Path) -> String {
+    let directive = format!("lxc.include = {}", include_path.display());
+    if config_text.lines().any(|line| line.trim() == directive) {
+        return config_text.to_owned();
+    }
+    let mut lines: Vec<String> = config_text.lines().map(str::to_owned).collect();
+    if let Some(pos) = lines.iter().position(|line| line.contains("config_session")) {
+        lines.insert(pos + 1, directive);
+    } else {
+        lines.push(directive);
+    }
+    lines.join("\n") + "\n"
+}
+
+fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Result<(u32, PathBuf), HelperError> {
+    if username.is_empty()
+        || username.len() > 64
+        || !username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        || username.starts_with('-')
+    {
+        return Err(HelperError::Refused(format!("invalid username {username:?}")));
+    }
+    let passwd = fs::read_to_string(&env.passwd_file)?;
+    let caller_uid = env.caller_uid_override.or_else(|| {
+        std::env::var("PKEXEC_UID").ok().and_then(|s| s.parse::<u32>().ok()).or_else(|| {
+            fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+                s.lines().find_map(|l| l.strip_prefix("Uid:")?.split_whitespace().next()?.parse::<u32>().ok())
+            })
+        })
+    });
+    for line in passwd.lines() {
+        let cols: Vec<&str> = line.split(':').collect();
+        if cols.len() >= 6 && cols[0] == username {
+            let uid = cols[2].parse::<u32>().unwrap_or(0);
+            let home = PathBuf::from(cols[5]);
+            if uid < 1000 || !home.is_absolute() || home == Path::new("/") {
+                return Err(HelperError::Refused(format!("user {username:?} is not a human desktop account")));
+            }
+            if let Some(caller) = caller_uid
+                && caller != 0
+                && caller != uid
+            {
+                return Err(HelperError::Refused(format!(
+                    "caller uid {caller} is not authorized to mount folders for {username:?}"
+                )));
+            }
+            if home.to_string_lossy().chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(HelperError::Refused("home directory path contains unsupported whitespace".to_owned()));
+            }
+            return Ok((uid, home));
+        }
+    }
+    Err(HelperError::Refused(format!("unknown user {username:?}")))
+}
+
+/// Configure full native Android I/O for `username` (`H261`):
+/// - Bind-mount real `$HOME/{Downloads,Documents,Pictures,Music,Videos}` into Android shared storage
+///   with symmetric `media_rw` (`1023`) + user POSIX ACLs so files read/write cleanly both ways.
+/// - Clean up any legacy broken host symlinks inside `~/.local/share/waydroid/data/media/0/`.
+/// - Expose `/dev/bus/usb`, `/dev/media*`, and verified non-keyboard gamepads into LXC.
+/// - Advertise `android.hardware.usb.host.xml` and reload `firewalld` so `waydroid0` NAT is active.
+pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+    let (uid, home) = resolve_authorized_human_user(username, env)?;
+    let lxc_config = Path::new(WAYDROID_LXC_CONFIG);
+    let lxc_neodesk = Path::new(WAYDROID_LXC_NEODESK);
+    if !lxc_config.is_file() {
+        return Err(HelperError::Failed("Android runtime is not initialized yet — run android-init first.".to_owned()));
+    }
+
+    // 1. Clean legacy dangling host symlinks in `<home>/.local/share/waydroid/data/media/0` and apply
+    //    symmetric POSIX ACLs on the real user folders so Android `media_rw` (1023) and the Linux user
+    //    both have seamless read/write/create access.
+    let media_root = home.join(".local/share/waydroid/data/media/0");
+    let acl_spec = format!("u:{ANDROID_MEDIA_RW_UID}:rwx,d:u:{ANDROID_MEDIA_RW_UID}:rwx,u:{uid}:rwx,d:u:{uid}:rwx");
+    for (host_name, android_name) in USER_FOLDER_MOUNTS {
+        let real_dir = home.join(host_name);
+        if real_dir.is_dir() && Path::new(SETFACL).is_file() {
+            let _ = Command::new(SETFACL).args(["-m", &acl_spec]).arg(&real_dir).status();
+        }
+        if media_root.is_dir() {
+            let mp = media_root.join(android_name);
+            if let Ok(meta) = fs::symlink_metadata(&mp)
+                && meta.file_type().is_symlink()
+            {
+                let _ = fs::remove_file(&mp);
+                let _ = fs::create_dir_all(&mp);
+            }
+        }
+    }
+
+    // 2. Write `/var/lib/waydroid/lxc/waydroid/config_neodesk` atomically & ensure LXC includes it.
+    let gamepads = detect_gamepad_nodes(Path::new("/dev/input"), Path::new("/sys/class/input"));
+    let body = render_neodesk_lxc_io_config(&home, &gamepads);
+    let tmp = lxc_neodesk.with_extension("neodesk-tmp");
+    fs::write(&tmp, body.as_bytes())?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, lxc_neodesk)?;
+
+    let cfg_text = fs::read_to_string(lxc_config)?;
+    let updated_cfg = ensure_lxc_include_line(&cfg_text, lxc_neodesk);
+    if updated_cfg != cfg_text {
+        let cfg_tmp = lxc_config.with_extension("neodesk-tmp");
+        fs::write(&cfg_tmp, updated_cfg.as_bytes())?;
+        fs::set_permissions(&cfg_tmp, fs::Permissions::from_mode(0o644))?;
+        fs::rename(&cfg_tmp, lxc_config)?;
+    }
+
+    // 3. Advertise USB Host feature inside the Android vendor overlay.
+    let usb_xml = Path::new(WAYDROID_OVERLAY_VND).join("etc/permissions/android.hardware.usb.host.xml");
+    if !usb_xml.is_file() {
+        let _ = write_overlay_file(&usb_xml, USB_HOST_FEATURE_XML.as_bytes(), 0o644);
+    }
+
+    // 4. Ensure `firewalld` has loaded the declarative `neodesk-android` zone & NAT policy.
+    if Path::new(FIREWALL_CMD).is_file()
+        && Command::new(SYSTEMCTL)
+            .args(["is-active", "--quiet", "firewalld.service"])
+            .status()
+            .is_ok_and(|s| s.success())
+    {
+        let zone_ok = Command::new(FIREWALL_CMD)
+            .args(["--zone=neodesk-android", "--query-interface=waydroid0"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !zone_ok {
+            let _ = Command::new(FIREWALL_CMD).arg("--reload").status();
+        }
+    }
+
+    let _ = writeln!(
+        std::io::stdout(),
+        "Configured Android I/O for {username} ({} user folders, USB host, {} gamepad node(s)).",
+        USER_FOLDER_MOUNTS.len(),
+        gamepads.len()
+    );
     Ok(())
 }
 
@@ -747,5 +983,53 @@ mod tests {
         assert!(!HOUDINI_INIT_RC.contains("echo "));
         assert!(!HOUDINI_INIT_RC.contains("\\x00"));
         assert!(HOUDINI_INIT_RC.contains("cat /system/etc/binfmt_misc/arm64_exe"));
+    }
+
+    #[test]
+    fn renders_neodesk_lxc_io_config_and_inserts_include_after_session() {
+        let cfg = render_neodesk_lxc_io_config(
+            Path::new("/home/alex"),
+            &[PathBuf::from("/dev/input/js0"), PathBuf::from("/dev/input/event14")],
+        );
+        assert!(cfg.contains("/home/alex/Downloads data/media/0/Download none rbind,create=dir,optional 0 0"));
+        assert!(cfg.contains("/home/alex/Videos data/media/0/Movies none rbind,create=dir,optional 0 0"));
+        assert!(cfg.contains("/dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0"));
+        assert!(cfg.contains("/dev/input/js0 dev/input/js0 none bind,create=file,optional 0 0"));
+        assert!(cfg.contains("/dev/input/event14 dev/input/event14 none bind,create=file,optional 0 0"));
+
+        let base = "lxc.include = /var/lib/waydroid/lxc/waydroid/config_nodes\nlxc.include = /var/lib/waydroid/lxc/waydroid/config_session\nlxc.uts.name = waydroid\n";
+        let updated = ensure_lxc_include_line(base, Path::new(WAYDROID_LXC_NEODESK));
+        let sess_pos = updated.find("config_session").expect("session");
+        let nd_pos = updated.find("config_neodesk").expect("neodesk");
+        assert!(nd_pos > sess_pos, "config_neodesk must follow config_session so bind mounts layer over data");
+        assert_eq!(ensure_lxc_include_line(&updated, Path::new(WAYDROID_LXC_NEODESK)), updated, "idempotent");
+    }
+
+    #[test]
+    fn gamepad_bitmap_filter_allows_controllers_and_blocks_keyboards() {
+        // Pure gamepad: BTN_SOUTH (0x130 = bit 304 -> word 4 bit 48 = 0x0001000000000000).
+        let gamepad = "1000000000000 0 0 0 0";
+        assert!(is_gamepad_only_key_bitmap(gamepad));
+        // Full keyboard (has KEY_Q..KEY_P in word 0 = bits 16..=25 = 0x03ff0000) even if a gamepad bit is set.
+        let keyboard = "1000000000000 0 0 0 03ff0000";
+        assert!(!is_gamepad_only_key_bitmap(keyboard));
+        assert!(!is_gamepad_only_key_bitmap("0"));
+    }
+
+    #[test]
+    fn refuses_unauthorized_or_system_users_for_android_io() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut run = |_argv: &[&str]| 0;
+        let mut env = crate::tests::test_env(dir.path(), &mut run);
+        fs::write(
+            &env.passwd_file,
+            "root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex:/home/alex:/bin/bash\nbob:x:1001:1001:Bob:/home/bob:/bin/bash\n",
+        )
+        .expect("passwd");
+        env.caller_uid_override = Some(1000);
+        assert!(matches!(resolve_authorized_human_user("root", &env), Err(HelperError::Refused(_))));
+        assert!(matches!(resolve_authorized_human_user("bob", &env), Err(HelperError::Refused(_))));
+        assert!(matches!(resolve_authorized_human_user("../evil", &env), Err(HelperError::Refused(_))));
+        assert_eq!(resolve_authorized_human_user("alex", &env).expect("alex"), (1000, PathBuf::from("/home/alex")));
     }
 }

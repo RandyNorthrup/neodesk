@@ -127,6 +127,8 @@ pub const ONLINE_COMPLETION_PACKAGES: &[&str] = &[
     "ifuse",
     "android-udev",
     "android-tools",
+    "waydroid",
+    "python-pyclip",
     "bolt",
     "fwupd",
     "usb_modeswitch",
