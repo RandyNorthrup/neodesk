@@ -563,7 +563,18 @@ pub fn uninstall_android_app(dirs: &XdgDirs, package_name: &str) -> Result<(), S
         return Err(format!("Invalid package identifier '{package_name}'."));
     }
     if session_is_running() {
-        let _ = Command::new(WAYDROID).args(["app", "remove", package_name]).status();
+        if Path::new(HELPER).is_file() {
+            run_helper(&["android-uninstall", package_name])?;
+        } else {
+            let out = Command::new(WAYDROID)
+                .args(["app", "remove", package_name])
+                .output()
+                .map_err(|err| format!("Could not remove {package_name}: {err}"))?;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if !out.status.success() || stderr.contains("Failed to uninstall") {
+                return Err(sanitize_runtime_error(&format!("Could not uninstall {package_name}: {}", stderr.trim())));
+            }
+        }
     }
     let desktop = desktop_path_for(dirs, package_name);
     if desktop.exists() {

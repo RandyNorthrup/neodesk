@@ -24,14 +24,20 @@
           </p>
         </div>
         <div class="hero-actions">
-          <a id="submit-report-btn" class="btn btn-primary" target="_blank" rel="noopener noreferrer">
-            + Submit / Report Problem
-          </a>
-          <a href="https://github.com/RandyNorthrup/neodesk/wiki/Certified-500-Apps" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">
-            500 winget/choco Index
-          </a>
+          <button id="open-request-btn" class="btn btn-primary" type="button">
+            + Request App / Game
+          </button>
+          <button id="open-report-btn" class="btn btn-ghost" type="button">
+            Report Issue
+          </button>
+          <button id="open-hardware-btn" class="btn btn-ghost" type="button">
+            Hardware Report
+          </button>
+          <button id="open-diag-btn" class="btn btn-ghost" type="button">
+            Dump Diagnostics
+          </button>
           <a href="https://github.com/RandyNorthrup/neodesk" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">
-            GitHub Repo
+            GitHub
           </a>
         </div>
       </div>
@@ -57,10 +63,11 @@
           <option value="Console & Handheld">Console &amp; Handheld Systems</option>
         </select>
         <select id="device-filter" aria-label="Filter by certified hardware device">
-          <option value="all">All Hardware (4 GPUs)</option>
+          <option value="all">All Hardware (5 GPUs)</option>
           <option value="uhd617">Intel UHD 617 (MacBook Air T2)</option>
           <option value="irisxe">Intel Iris Xe (ThinkPad L14 Gen 2)</option>
           <option value="gtx1650">NVIDIA GTX 1650 4 GB (Acer TC-865)</option>
+          <option value="gtx1080ti">NVIDIA GTX 1080 Ti 11 GB (Acer TC-865)</option>
           <option value="l40s">NVIDIA L40S 48 GB (EPYC Workstation)</option>
         </select>
         <select id="status-filter" aria-label="Filter by verification confidence">
@@ -100,7 +107,7 @@
               <th>Category</th>
               <th>Platform &amp; Runtime</th>
               <th>Status</th>
-              <th>Hardware Fleet Matrix (4 GPUs)</th>
+              <th>Hardware Fleet Matrix (5 GPUs)</th>
               <th class="col-actions">Actions</th>
             </tr>
           </thead>
@@ -113,9 +120,33 @@
         <button id="page-next" class="btn btn-ghost btn-sm" type="button">Next &rarr;</button>
       </div>
       <div id="empty-state" class="empty-state" hidden>
-        <h3>No matching entries found</h3>
-        <p>Tested an app or game that isn't listed yet, or hit a bug? Help grow the NeoDesk Compatibility Index.</p>
-        <a id="empty-report-btn" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Submit Compatibility Report</a>
+        <h3 id="empty-state-title">No matching entries found</h3>
+        <p id="empty-state-desc">Want us to source, test, and certify an app, game, or hardware device — or report a problem you ran into?</p>
+        <div class="empty-actions">
+          <button id="empty-request-btn" class="btn btn-primary" type="button">+ Request This App for Testing</button>
+          <button id="empty-report-btn" class="btn btn-ghost" type="button">Report Problem / Submit Result</button>
+          <button id="empty-hardware-btn" class="btn btn-ghost" type="button">Submit Hardware Report</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="community-strip" aria-label="Community submissions and diagnostics">
+      <div class="community-strip-main">
+        <div>
+          <h3>Missing an app, hit a bug, or testing on your own hardware?</h3>
+          <p>Request any Windows, Android, Linux, macOS, or console title for bare-metal certification, report issues, or share hardware results with 1-click privacy-sanitized diagnostics.</p>
+        </div>
+        <div class="community-strip-actions">
+          <button id="strip-request-btn" class="btn btn-primary btn-sm" type="button">+ Request App</button>
+          <button id="strip-report-btn" class="btn btn-ghost btn-sm" type="button">Report Problem</button>
+          <button id="strip-hardware-btn" class="btn btn-ghost btn-sm" type="button">Hardware Report</button>
+        </div>
+      </div>
+      <div class="diag-quickbar">
+        <span class="diag-label">1-Click NeoDesk Diagnostics Dump:</span>
+        <code id="strip-diag-cmd" class="diag-code">neodesk diag --markdown --copy</code>
+        <button id="strip-copy-diag" class="btn btn-ghost btn-sm" type="button">Copy Command</button>
+        <button id="strip-open-diag" class="btn btn-ghost btn-sm" type="button">Bundle &amp; Help</button>
       </div>
     </section>
   </main>
@@ -155,7 +186,210 @@
       </div>
       <div class="modal-footer">
         <button id="modal-copy-link" class="btn btn-ghost" type="button">Copy Direct Link</button>
-        <a id="modal-report-btn" class="btn btn-primary" target="_blank" rel="noopener noreferrer">Report Problem with This Entry</a>
+        <button id="modal-report-btn" class="btn btn-primary" type="button">Report Problem with This Entry</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="submit-modal" class="modal modal-wide" aria-labelledby="submit-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">COMMUNITY SUBMISSIONS &amp; TROUBLESHOOTING HUB</p>
+          <h2 id="submit-modal-title">Request an App, Report an Issue, or Share Hardware Results</h2>
+          <p class="modal-sub">Every form opens a pre-filled GitHub issue so we can reproduce, fix, and certify on bare metal.</p>
+        </div>
+        <button id="submit-modal-close" class="btn-icon" aria-label="Close submission dialog">&times;</button>
+      </div>
+
+      <div class="submit-tabs" id="submit-tabs" role="tablist" aria-label="Submission type">
+        <button type="button" class="submit-tab active" data-tab="request">Request App / Game</button>
+        <button type="button" class="submit-tab" data-tab="report">Report Problem / Test Result</button>
+        <button type="button" class="submit-tab" data-tab="hardware">Hardware / Peripheral Report</button>
+        <button type="button" class="submit-tab" data-tab="diag">Dump Diagnostics Guide</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="diag-helper-box">
+          <div class="diag-helper-head">
+            <strong>Easy Diagnostics Dump (Auto-Redacted)</strong>
+            <span class="privacy-pill">Strips username, $HOME, MACs, IPs, emails &amp; tokens</span>
+          </div>
+          <div class="diag-cmd-grid">
+            <div class="diag-cmd-row">
+              <div>
+                <div class="diag-cmd-title">Paste into GitHub (Markdown to clipboard)</div>
+                <code id="diag-cmd-md" class="diag-code">neodesk diag --markdown --copy</code>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-copy-target="diag-cmd-md">Copy</button>
+            </div>
+            <div class="diag-cmd-row">
+              <div>
+                <div class="diag-cmd-title">Full Support Bundle (.tar.gz in ~/Downloads for drag-and-drop)</div>
+                <code id="diag-cmd-bundle" class="diag-code">neodesk diag --bundle</code>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" data-copy-target="diag-cmd-bundle">Copy</button>
+            </div>
+          </div>
+          <p class="diag-helper-tip">You can also click <strong>Diagnostics &amp; Support</strong> in the bottom-left sidebar of the <strong>NeoDesk Games / Apps Hub</strong> for 1-click GUI copy or bundle export.</p>
+        </div>
+
+        <form id="form-request" class="submit-form" data-panel="request">
+          <div class="form-grid">
+            <label>
+              <span>Application or Game Name *</span>
+              <input id="req-app" type="text" required placeholder="e.g., DaVinci Resolve 20, Spotify, KiCad, Signal">
+            </label>
+            <label>
+              <span>Platform *</span>
+              <select id="req-platform">
+                <option value="Windows (.exe / .msi / winget / choco / Scoop)">Windows (.exe / .msi / winget / choco / Scoop)</option>
+                <option value="Android (.apk / .xapk / .apkm / .apks / F-Droid)">Android (.apk / .xapk / .apkm / .apks / F-Droid)</option>
+                <option value="macOS &amp; Apple Ecosystem (iCloud / Time Machine / APFS / iOS)">macOS &amp; Apple Ecosystem</option>
+                <option value="Native Linux (Arch / Flathub / AppImage)">Native Linux (Arch / Flathub / AppImage)</option>
+                <option value="Console &amp; Handheld System">Console &amp; Handheld System</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            <span>Version &amp; Official Download / Package Source *</span>
+            <input id="req-source" type="text" required placeholder="e.g., Official installer URL, winget ID, F-Droid/Play package ID, or Steam AppID">
+          </label>
+          <label>
+            <span>Key Features or Workflows to Verify</span>
+            <textarea id="req-workflows" rows="3" placeholder="e.g., GPU rendering/export, USB/HID/MIDI peripheral access, audio/mic, file sync, account login..."></textarea>
+          </label>
+          <label>
+            <span>Optional Diagnostics Output (<code>neodesk diag --markdown --copy</code>)</span>
+            <textarea id="req-diag" rows="3" placeholder="Optional: paste neodesk diag --markdown --copy output here (or drag-and-drop ~/Downloads/neodesk-diag-*.tar.gz on GitHub)..."></textarea>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Open Pre-Filled GitHub App Request &rarr;</button>
+          </div>
+        </form>
+
+        <form id="form-report" class="submit-form" data-panel="report" hidden>
+          <div class="form-grid">
+            <label>
+              <span>Application, Game, or System Name *</span>
+              <input id="rep-app" type="text" required placeholder="e.g., Adobe Photoshop 2027, VLC (Android), Steam">
+            </label>
+            <label>
+              <span>Version &amp; Install Source *</span>
+              <input id="rep-version" type="text" required placeholder="e.g., v3.7.2 via .apk / .exe / winget / Flathub">
+            </label>
+            <label>
+              <span>Platform *</span>
+              <select id="rep-platform">
+                <option value="Windows (.exe / .msi / winget / choco / Scoop)">Windows (.exe / .msi / winget / choco / Scoop)</option>
+                <option value="Android (.apk / .xapk / .apkm / .apks)">Android (.apk / .xapk / .apkm / .apks)</option>
+                <option value="macOS &amp; Apple Ecosystem (iCloud / Time Machine / APFS / HFS+ / iOS)">macOS &amp; Apple Ecosystem</option>
+                <option value="Native Linux (Arch / Flathub / AppImage)">Native Linux (Arch / Flathub / AppImage)</option>
+                <option value="Hardware, USB, Thunderbolt, Audio &amp; VR">Hardware, USB, Thunderbolt, Audio &amp; VR</option>
+                <option value="Console &amp; Handheld System">Console &amp; Handheld System</option>
+              </select>
+            </label>
+            <label>
+              <span>Observed Compatibility Tier *</span>
+              <select id="rep-status">
+                <option value="Known Issue / Crash / Does Not Launch">Known Issue / Crash / Does Not Launch</option>
+                <option value="Needs Workaround (works after manual tweaks)">Needs Workaround</option>
+                <option value="Playable / Partial (usable with minor visual or feature limitations)">Playable / Partial</option>
+                <option value="Launch &amp; UI Verified (launches and renders cleanly, not exhaustively tested)">Launch &amp; UI Verified</option>
+                <option value="High Confidence · Working (tested real workflows end-to-end)">High Confidence · Working</option>
+              </select>
+            </label>
+          </div>
+          <label>
+            <span>Hardware &amp; GPU *</span>
+            <input id="rep-hardware" type="text" required placeholder="e.g., Intel Core i5-1135G7 / Iris Xe, NVIDIA RTX 4080, AMD RX 7800 XT">
+          </label>
+          <label>
+            <span>What Worked / Problem Details *</span>
+            <textarea id="rep-details" rows="3" required placeholder="Describe what happened, any error message, broken I/O (USB/audio/camera/clipboard/files), or visual issues..."></textarea>
+          </label>
+          <label>
+            <span>Optional Diagnostics Output (<code>neodesk diag --app "..." --markdown --copy</code>)</span>
+            <textarea id="rep-diag" rows="3" placeholder="Paste neodesk diag --markdown --copy output here (or drag-and-drop your .tar.gz bundle on GitHub)..."></textarea>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Open Pre-Filled Compatibility Report &rarr;</button>
+          </div>
+        </form>
+
+        <form id="form-hardware" class="submit-form" data-panel="hardware" hidden>
+          <div class="form-grid">
+            <label>
+              <span>Device / Laptop / GPU / Peripheral Model *</span>
+              <input id="hw-device" type="text" required placeholder="e.g., ThinkPad X1 Carbon Gen 12, RTX 4070, Focusrite Scarlett 2i2">
+            </label>
+            <label>
+              <span>Hardware Category *</span>
+              <select id="hw-category">
+                <option value="Laptop / Desktop / Full System">Laptop / Desktop / Full System</option>
+                <option value="GPU / Display / Multi-Monitor / VRR / HiDPI">GPU / Display / Multi-Monitor / VRR / HiDPI</option>
+                <option value="USB / Thunderbolt / Dock / External Storage">USB / Thunderbolt / Dock / External Storage</option>
+                <option value="Audio / DAC / Studio Interface / MIDI">Audio / DAC / Studio Interface / MIDI</option>
+                <option value="HID / RGB / Stream Deck / Mouse / Keyboard">HID / RGB / Stream Deck / Mouse / Keyboard</option>
+                <option value="Bluetooth / BLE / Wi-Fi / Ethernet / VPN">Bluetooth / BLE / Wi-Fi / Ethernet / VPN</option>
+                <option value="Camera / Capture Card / VR / XR Headset">Camera / Capture Card / VR / XR Headset</option>
+                <option value="Gamepad / Controller / Joystick / Wheel">Gamepad / Controller / Joystick / Wheel</option>
+                <option value="Phone / Tablet / Mobile Sync (iOS / Android)">Phone / Tablet / Mobile Sync (iOS / Android)</option>
+                <option value="Other Hardware">Other Hardware</option>
+              </select>
+            </label>
+            <label>
+              <span>Observed Compatibility Tier *</span>
+              <select id="hw-status">
+                <option value="High Confidence · Working (tested end-to-end with real workloads)">High Confidence · Working</option>
+                <option value="Launch &amp; UI Verified (detected and basic functionality confirmed)">Launch &amp; UI Verified</option>
+                <option value="Playable / Partial (works with minor limitations)">Playable / Partial</option>
+                <option value="Needs Workaround (requires manual settings or driver toggle)">Needs Workaround</option>
+                <option value="Known Issue / Not Detected or Broken">Known Issue / Not Detected or Broken</option>
+              </select>
+            </label>
+            <label>
+              <span>PCI / USB Hardware IDs (VID:PID)</span>
+              <input id="hw-ids" type="text" placeholder="e.g., 1532:0084 (auto-collected by neodesk diag --hardware)">
+            </label>
+          </div>
+          <label>
+            <span>What Works, What Failed, and Setup Notes *</span>
+            <textarea id="hw-details" rows="3" required placeholder="Describe out-of-box behavior, drivers, sleep/wake, hotplug, audio, RGB, or display quirks..."></textarea>
+          </label>
+          <label>
+            <span>Optional Hardware Diagnostics (<code>neodesk diag --hardware --markdown --copy</code>)</span>
+            <textarea id="hw-diag" rows="3" placeholder="Paste neodesk diag --hardware --markdown --copy output here..."></textarea>
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Open Pre-Filled Hardware Report &rarr;</button>
+          </div>
+        </form>
+
+        <div id="panel-diag" class="diag-guide" data-panel="diag" hidden>
+          <h4>What <code>neodesk diag</code> Collects (Zero Root Required)</h4>
+          <ul class="diag-list">
+            <li><strong>OS &amp; Kernel:</strong> NeoDesk OS version, Linux kernel, CPU/RAM/disk, core runtime package versions.</li>
+            <li><strong>Graphics &amp; Displays:</strong> Wayland monitors (resolution, refresh, scale, VRR), GPU PCI IDs, Vulkan summary.</li>
+            <li><strong>Hardware &amp; Peripherals:</strong> Connected PCI/USB VID:PID inventory, drivers, PipeWire audio, firewall zones.</li>
+            <li><strong>App Context (<code>--app NAME</code>):</strong> Matching app manifest/launcher metadata &amp; recent NeoDesk service logs.</li>
+            <li><strong>Automatic Redaction:</strong> Replaces username, <code>$HOME</code>, hostname, MAC addresses, non-loopback IPs, emails, passwords, API keys, tokens, and PEM private keys before saving or copying.</li>
+          </ul>
+          <div class="diag-cmd-row" style="margin-top: 12px;">
+            <div>
+              <div class="diag-cmd-title">Hardware-Focused Full Bundle (.tar.gz)</div>
+              <code id="diag-cmd-hw" class="diag-code">neodesk diag --hardware --bundle</code>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-copy-target="diag-cmd-hw">Copy</button>
+          </div>
+          <div class="diag-cmd-row" style="margin-top: 8px;">
+            <div>
+              <div class="diag-cmd-title">Fallback One-Liner (Not Running NeoDesk Yet)</div>
+              <code id="diag-cmd-fallback" class="diag-code">uname -a &amp;&amp; lspci -nn | grep -iE 'vga|3d|display' &amp;&amp; lsusb</code>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-copy-target="diag-cmd-fallback">Copy</button>
+          </div>
+        </div>
       </div>
     </div>
   </dialog>

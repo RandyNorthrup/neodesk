@@ -930,6 +930,32 @@ pub(crate) fn android_install_arm(translator: &str, _env: &mut Environment<'_>) 
     Ok(())
 }
 
+/// Atomically uninstall a third-party Android app cleanly inside the running container via `pm uninstall`
+/// (upstream `waydroid app remove` fails with code `-3` on Android 13 while still returning exit code 0).
+pub(crate) fn android_uninstall(package_name: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
+    if package_name.is_empty()
+        || package_name.len() > 200
+        || !package_name.contains('.')
+        || !package_name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
+        || package_name.starts_with('.')
+        || package_name.ends_with('.')
+        || package_name.contains("..")
+    {
+        return Err(HelperError::Refused(format!("invalid Android package name {package_name:?}")));
+    }
+    for protected in ["com.android.", "com.google.android.", "org.lineageos.", "android."] {
+        if package_name.starts_with(protected) {
+            return Err(HelperError::Refused(format!("refusing to uninstall system Android package {package_name:?}")));
+        }
+    }
+    let out = run_checked(WAYDROID, &["shell", "--", "pm", "uninstall", package_name])?;
+    if out.contains("Success") || out.contains("Unknown package") || out.contains("not installed") {
+        let _ = writeln!(std::io::stdout(), "Uninstalled Android package {package_name}.");
+        return Ok(());
+    }
+    Err(HelperError::Failed(format!("pm uninstall {package_name} failed: {out}")))
+}
+
 /// Atomically install a folder of split `.apk` files (`.xapk`/`.apkm`/`.apks`) into the running Android container
 /// via `pm install-create` → `pm install-write` → `pm install-commit`.
 pub(crate) fn android_install_splits(staging_dir_raw: &str, _env: &mut Environment<'_>) -> Result<(), HelperError> {
@@ -1005,6 +1031,8 @@ mod tests {
         let mut env = Environment::system(&mut runner);
         assert!(matches!(android_install_arm("evil;rm", &mut env), Err(HelperError::Refused(_))));
         assert!(matches!(android_install_splits("../etc", &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_uninstall("com.android.settings", &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_uninstall("bad;pkg", &mut env), Err(HelperError::Refused(_))));
 
         assert_eq!(parse_pm_session_id("Success: created install session [184920341]"), Some("184920341".to_owned()));
         assert_eq!(parse_pm_session_id("Failure: error"), None);

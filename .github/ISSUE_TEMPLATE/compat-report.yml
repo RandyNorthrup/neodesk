@@ -1,25 +1,25 @@
-name: App / Game Compatibility Report
-description: Submit a new verified app/game entry or report a compatibility problem for the NeoDesk OS Compatibility Index
+name: App / Game Compatibility Report or Issue
+description: Report a broken app/game, edge-case bug, or submit a new bare-metal test result for the NeoDesk OS Compatibility Index
 title: "[Compat]: "
 labels: ["compatibility"]
 body:
   - type: markdown
     attributes:
       value: |
-        Help expand and improve the **[NeoDesk OS Compatibility Index](https://randynorthrup.github.io/neodesk/)**!
-        Use this form to report a problem with an existing app/game or submit a new bare-metal test report.
+        Help improve the **[NeoDesk OS Compatibility Index](https://randynorthrup.github.io/neodesk/)**!
+        For fastest troubleshooting, run **`neodesk diag --app "<App Name>" --markdown --copy`** in NeoDesk Terminal and paste the privacy-sanitized dump below (or drag-and-drop the `.tar.gz` created by **`neodesk diag --app "<App Name>" --bundle`**).
   - type: input
     id: app
     attributes:
       label: Application, Game, or Hardware Name
-      placeholder: "e.g., Adobe Photoshop 2027, Vectric Aspire 13, Nintendo Switch ROM, Logitech Unifying"
+      placeholder: "e.g., Adobe Photoshop 2027, VLC (Android), Vectric Aspire 13, Nintendo Switch ROM"
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Version & Install Source
-      placeholder: "e.g., v13.006 via .exe installer / winget / choco / Steam / ROM"
+      placeholder: "e.g., v3.7.2 via .apk / .exe / .msi / winget / Scoop / Flathub / Steam / ROM"
     validations:
       required: true
   - type: dropdown
@@ -27,7 +27,7 @@ body:
     attributes:
       label: Platform
       options:
-        - Windows (.exe / .msi / winget / choco)
+        - Windows (.exe / .msi / winget / choco / Scoop)
         - Android (.apk / .xapk / .apkm / .apks)
         - macOS & Apple Ecosystem (iCloud / Time Machine / APFS / HFS+ / iOS)
         - Native Linux (Arch / Flathub / AppImage)
@@ -38,12 +38,13 @@ body:
   - type: dropdown
     id: status
     attributes:
-      label: Compatibility Rating
+      label: Observed Compatibility Tier
       options:
-        - Perfect / Certified (works natively with zero issues)
-        - Playable / Works (minor visual or UX quirks)
-        - Needs Workaround (launches with manual tweaks)
-        - Known Issue / Does Not Launch
+        - High Confidence · Working (tested real workflows end-to-end)
+        - Launch & UI Verified (launches and renders cleanly, not exhaustively tested)
+        - Playable / Partial (usable with minor visual or feature limitations)
+        - Needs Workaround (works after manual tweaks)
+        - Known Issue / Crash / Does Not Launch
     validations:
       required: true
   - type: input
@@ -56,15 +57,15 @@ body:
   - type: input
     id: neodesk_version
     attributes:
-      label: NeoDesk OS & Runtime Version
-      placeholder: "e.g., neodesk 0.2.0, wine-neodesk 11.10.256-14, kernel 6.18"
+      label: NeoDesk OS Version
+      placeholder: "e.g., NeoDesk 0.2.8, kernel 6.18 (auto-included by `neodesk diag`)"
     validations:
-      required: true
+      required: false
   - type: textarea
     id: details
     attributes:
       label: What works / Problem details
-      description: Describe what worked cleanly and any visual glitches, crashes, missing features, or hardware quirks.
+      description: Describe what worked cleanly and any crashes, visual glitches, missing I/O (USB/audio/camera/clipboard/files), or error messages.
     validations:
       required: true
   - type: textarea
@@ -75,5 +76,13 @@ body:
         1. Install via ...
         2. Launch via ...
         3. Observe ...
+    validations:
+      required: false
+  - type: textarea
+    id: diag
+    attributes:
+      label: Privacy-Sanitized Diagnostics Dump (`neodesk diag --markdown --copy`)
+      description: "Run `neodesk diag --app \"<App Name>\" --markdown --copy` (or `--bundle` to generate a `.tar.gz` you can drag-and-drop right into this box). Automatically redacts usernames, passwords, API keys, and tokens."
+      placeholder: "Paste `neodesk diag --markdown --copy` output here, or drag-and-drop ~/Downloads/neodesk-diag-*.tar.gz..."
     validations:
       required: false

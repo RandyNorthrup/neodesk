@@ -652,3 +652,253 @@ dialog.modal::backdrop {
   background: rgba(56, 189, 248, 0.16);
   border: 1px solid rgba(56, 189, 248, 0.34);
 }
+
+/* Community App Requests, Hardware Reports & 1-Click Diagnostics Hub (H262) */
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.community-strip {
+  margin-top: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.community-strip-main {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+
+.community-strip h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.community-strip p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  max-width: 680px;
+}
+
+.community-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diag-quickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.diag-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.diag-code {
+  display: inline-block;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(7, 10, 15, 0.85);
+  border: 1px solid rgba(164, 189, 218, 0.22);
+  color: #93c5fd;
+  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+dialog.modal-wide {
+  max-width: 860px;
+}
+
+.submit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 20px 0;
+  border-bottom: 1px solid var(--border);
+  background: rgba(9, 13, 20, 0.45);
+}
+
+.submit-tab {
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.submit-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.submit-tab.active {
+  color: #ffffff;
+  background: rgba(110, 168, 254, 0.14);
+  border-color: var(--border);
+  border-bottom-color: var(--accent);
+}
+
+.diag-helper-box {
+  background: rgba(110, 168, 254, 0.07);
+  border: 1px solid rgba(110, 168, 254, 0.26);
+  border-radius: 12px;
+  padding: 13px 15px;
+  margin-bottom: 16px;
+}
+
+.diag-helper-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13.5px;
+}
+
+.privacy-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--perfect);
+  background: var(--perfect-bg);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.diag-cmd-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.diag-cmd-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  background: rgba(9, 13, 20, 0.55);
+  border: 1px solid rgba(164, 189, 218, 0.14);
+  border-radius: 10px;
+  padding: 8px 11px;
+}
+
+.diag-cmd-title {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.diag-helper-tip {
+  margin: 9px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.submit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.submit-form[hidden] {
+  display: none;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.submit-form label code,
+.diag-guide code {
+  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 0.92em;
+  color: #93c5fd;
+  background: rgba(7, 10, 15, 0.72);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.submit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.submit-form input[type="text"],
+.submit-form textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+  resize: vertical;
+}
+
+.submit-form input[type="text"]:focus,
+.submit-form textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(110, 168, 254, 0.18);
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.diag-guide h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.diag-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13.5px;
+  display: grid;
+  gap: 5px;
+}

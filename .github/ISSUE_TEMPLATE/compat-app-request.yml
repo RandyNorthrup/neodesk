@@ -1,0 +1,56 @@
+name: Request an App or Game to Test
+description: Request a Windows, Android, Linux, macOS, or Console app/game that is not yet in the NeoDesk Compatibility Index
+title: "[App Request]: "
+labels: ["compatibility", "app-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Don't see your app or game on the **[NeoDesk OS Compatibility Index](https://randynorthrup.github.io/neodesk/)** yet?
+        Submit it here and we'll source, test, and certify it on real bare-metal NeoDesk hardware.
+  - type: input
+    id: app
+    attributes:
+      label: Application or Game Name
+      placeholder: "e.g., DaVinci Resolve 20, Spotify, KiCad, FL Studio, Obsidian, Signal"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows (.exe / .msi / winget / choco / Scoop)
+        - Android (.apk / .xapk / .apkm / .apks / F-Droid)
+        - macOS & Apple Ecosystem (iCloud / Time Machine / APFS / iOS)
+        - Native Linux (Arch / Flathub / AppImage)
+        - Console & Handheld System
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Version & Official Download / Package Source
+      description: Link to the official download page, winget/Scoop/F-Droid/Flathub ID, or Steam AppID.
+      placeholder: "e.g., v20.1 via official .exe, winget ID, F-Droid package ID, or Steam AppID"
+    validations:
+      required: true
+  - type: textarea
+    id: workflows
+    attributes:
+      label: Key Features or Workflows to Verify
+      description: Tell us what matters most for everyday use (e.g., GPU rendering, USB/MIDI/HID device access, audio/mic, file sharing, plugins, login).
+      placeholder: |
+        - Installs cleanly with zero manual setup
+        - Hardware GPU acceleration & export
+        - Connects to USB / Bluetooth / audio device
+    validations:
+      required: false
+  - type: textarea
+    id: diag
+    attributes:
+      label: Optional Hardware & Diagnostics Dump (if already on NeoDesk OS)
+      description: "Run `neodesk diag --markdown --copy` in NeoDesk Terminal and paste below, or drag-and-drop the `.tar.gz` created by `neodesk diag --bundle`. All usernames, passwords, tokens, and secrets are automatically redacted."
+      placeholder: "Paste `neodesk diag --markdown --copy` output here (optional)..."
+    validations:
+      required: false

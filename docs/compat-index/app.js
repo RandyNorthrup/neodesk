@@ -53,16 +53,39 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-function issueReportUrl(entry) {
+function buildGithubIssueUrl(template, paramsObj) {
   const base = `https://github.com/${REPO}/issues/new`;
-  const params = new URLSearchParams({ template: "compat-report.yml" });
-  if (entry) {
-    params.set("title", `[Compat]: ${entry.name} (${entry.version || "latest"})`);
-    params.set("app", entry.name);
-    params.set("version", entry.version || "");
-    params.set("platform", entry.platform || "Windows");
+  const params = new URLSearchParams({ template });
+  for (const [k, v] of Object.entries(paramsObj)) {
+    if (v !== undefined && v !== null && String(v).trim() !== "") {
+      params.set(k, String(v).trim().slice(0, 5500));
+    }
   }
   return `${base}?${params.toString()}`;
+}
+
+function mapPlatformToDropdown(platform, forRequest = false) {
+  const p = (platform || "").toLowerCase();
+  if (p.includes("android")) {
+    return forRequest ? "Android (.apk / .xapk / .apkm / .apks / F-Droid)" : "Android (.apk / .xapk / .apkm / .apks)";
+  }
+  if (p.includes("macos") || p.includes("apple")) {
+    return forRequest ? "macOS & Apple Ecosystem (iCloud / Time Machine / APFS / iOS)" : "macOS & Apple Ecosystem (iCloud / Time Machine / APFS / HFS+ / iOS)";
+  }
+  if (p.includes("linux")) return "Native Linux (Arch / Flathub / AppImage)";
+  if (p.includes("console") || p.includes("handheld")) return "Console & Handheld System";
+  if (p.includes("hardware") && !forRequest) return "Hardware, USB, Thunderbolt, Audio & VR";
+  return "Windows (.exe / .msi / winget / choco / Scoop)";
+}
+
+function issueReportUrl(entry) {
+  if (!entry) return buildGithubIssueUrl("compat-report.yml", {});
+  return buildGithubIssueUrl("compat-report.yml", {
+    title: `[Compat]: ${entry.name} (${entry.version || "latest"})`,
+    app: entry.name,
+    version: entry.version || "",
+    platform: mapPlatformToDropdown(entry.platform, false),
+  });
 }
 
 function screenshotCandidates(filename) {
@@ -90,9 +113,20 @@ function normalizeFleetEntry(raw) {
     "winget": "Microsoft winget",
     "choco": "Chocolatey",
     "fdroid": "F-Droid Android APK",
+    "izzyondroid": "IzzyOnDroid Android APK",
   }[raw.source] || raw.source || "Verified";
   const devKeys = Object.keys(raw.devices || {});
   const hwNames = devKeys.map((k) => DEVICE_META[k]?.short || k).join(" / ");
+  const isAndroid = (raw.platform || "").toLowerCase() === "android";
+  const isLinux = (raw.platform || "").toLowerCase().includes("linux");
+  const testSummary =
+    raw.kind === "gui"
+      ? isAndroid
+        ? "real bare-metal GPU Wayland render check, zero crashes & zero translation-layer dialogs/leaks"
+        : isLinux
+          ? "real bare-metal Wayland GUI launch, client-interior pixel check & zero crashes"
+          : "real GPU launch, client-interior pixel UI check & zero crash/translation-layer dialogs"
+      : "native CLI execution check";
   return {
     id: raw.id,
     name: raw.name,
@@ -101,11 +135,11 @@ function normalizeFleetEntry(raw) {
     platform: raw.platform || "Windows",
     status: raw.status || "launch_verified",
     runtime: `${tks} · ${srcLabel}`,
-    graphics: raw.kind === "gui" ? "Native Wayland GPU Render Checked" : "Bare-Metal PE CLI Checked",
+    graphics: raw.kind === "gui" ? "Native Wayland GPU Render Checked" : "Bare-Metal CLI Checked",
     hardware: hwNames || "NeoDesk OS x86_64",
     screenshot: "",
-    verified: raw.verified || "2026-12-23",
-    notes: `Automated bare-metal test from ${srcLabel} (${raw.kind === "gui" ? "real GPU launch, client-interior pixel UI check & zero crash/Wine dialogs" : "native PE CLI execution check"}) across ${devKeys.length} physical NeoDesk OS machine(s). Exhaustive per-button/shortcut testing is not claimed — report any edge-case issue via GitHub.`,
+    verified: raw.verified || "2026-12-26",
+    notes: `Automated bare-metal test from ${srcLabel} (${testSummary}) across ${devKeys.length} physical NeoDesk OS machine(s). Exhaustive per-button/shortcut testing is not claimed — report any edge-case issue via GitHub.`,
     devices: raw.devices || {},
     kind: raw.kind || "gui",
     source: raw.source || "",
@@ -257,10 +291,17 @@ function renderTable() {
   document.getElementById("results-count").textContent =
     rows.length === 0
       ? `0 matching entries (out of ${state.allEntries.length.toLocaleString()} verified apps)`
-      : `Showing ${(start + 1).toLocaleString()}–${Math.min(start + PAGE_SIZE, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} matching verified apps (${state.allEntries.length.toLocaleString()} total across 4 GPUs)`;
+      : `Showing ${(start + 1).toLocaleString()}–${Math.min(start + PAGE_SIZE, rows.length).toLocaleString()} of ${rows.length.toLocaleString()} matching verified apps (${state.allEntries.length.toLocaleString()} total across 5 GPUs)`;
 
   if (rows.length === 0) {
     tbody.replaceChildren();
+    const q = state.query.trim();
+    document.getElementById("empty-state-title").textContent = q
+      ? `"${q}" isn't in the Compatibility Index yet`
+      : "No matching entries found";
+    document.getElementById("empty-request-btn").textContent = q
+      ? `+ Request "${q}" for Testing`
+      : "+ Request This App for Testing";
     empty.hidden = false;
     pagBar.hidden = true;
     return;
@@ -270,14 +311,15 @@ function renderTable() {
   tbody.replaceChildren(
     ...slice.map((entry) => {
       const meta = STATUS_META[entry.status] || STATUS_META.playable;
-      const reportLink = el("a", {
+      const reportBtn = el("button", {
+        type: "button",
         class: "btn btn-ghost btn-sm",
-        href: issueReportUrl(entry),
-        target: "_blank",
-        rel: "noopener noreferrer",
         text: "Report Issue",
       });
-      reportLink.addEventListener("click", (ev) => ev.stopPropagation());
+      reportBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openSubmitModal("report", { entry });
+      });
 
       const tr = el("tr", {}, [
         el("td", {}, [
@@ -291,7 +333,7 @@ function renderTable() {
         ]),
         el("td", {}, [el("span", { class: `badge ${meta.cls}`, text: meta.label })]),
         el("td", {}, [renderDevicePills(entry)]),
-        el("td", { class: "col-actions" }, [reportLink]),
+        el("td", { class: "col-actions" }, [reportBtn]),
       ]);
       tr.addEventListener("click", () => openModal(entry));
       return tr;
@@ -373,7 +415,11 @@ function openModal(entry) {
   }
 
   document.getElementById("modal-notes").textContent = entry.notes;
-  document.getElementById("modal-report-btn").href = issueReportUrl(entry);
+  const modalReportBtn = document.getElementById("modal-report-btn");
+  modalReportBtn.onclick = () => {
+    modal.close();
+    openSubmitModal("report", { entry });
+  };
 
   const copyBtn = document.getElementById("modal-copy-link");
   copyBtn.textContent = "Copy Direct Link";
@@ -389,9 +435,148 @@ function openModal(entry) {
   else modal.setAttribute("open", "");
 }
 
+function updateDiagCommands(tab, appName) {
+  const cleanApp = (appName || "").replace(/["`$\\]/g, "").trim();
+  const mdEl = document.getElementById("diag-cmd-md");
+  const bundleEl = document.getElementById("diag-cmd-bundle");
+  if (tab === "hardware") {
+    mdEl.textContent = "neodesk diag --hardware --markdown --copy";
+    bundleEl.textContent = "neodesk diag --hardware --bundle";
+  } else if (cleanApp) {
+    mdEl.textContent = `neodesk diag --app "${cleanApp}" --markdown --copy`;
+    bundleEl.textContent = `neodesk diag --app "${cleanApp}" --bundle`;
+  } else {
+    mdEl.textContent = "neodesk diag --markdown --copy";
+    bundleEl.textContent = "neodesk diag --bundle";
+  }
+}
+
+function setSubmitTab(tab) {
+  document.querySelectorAll("#submit-tabs .submit-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  document.querySelectorAll("#submit-modal [data-panel]").forEach((panel) => {
+    panel.hidden = panel.dataset.panel !== tab;
+  });
+  const activeApp =
+    tab === "report"
+      ? document.getElementById("rep-app").value
+      : tab === "request"
+        ? document.getElementById("req-app").value
+        : "";
+  updateDiagCommands(tab, activeApp);
+}
+
+function openSubmitModal(tab = "request", { entry = null, query = "" } = {}) {
+  const modal = document.getElementById("submit-modal");
+  const prefillName = entry ? entry.name : query.trim();
+  if (tab === "request" && prefillName) {
+    document.getElementById("req-app").value = prefillName;
+  }
+  if (tab === "report") {
+    if (entry) {
+      document.getElementById("rep-app").value = entry.name || "";
+      document.getElementById("rep-version").value = entry.version || "";
+      document.getElementById("rep-platform").value = mapPlatformToDropdown(entry.platform, false);
+    } else if (prefillName) {
+      document.getElementById("rep-app").value = prefillName;
+    }
+  }
+  if (tab === "hardware" && prefillName) {
+    document.getElementById("hw-device").value = prefillName;
+  }
+  setSubmitTab(tab);
+  if (typeof modal.showModal === "function") modal.showModal();
+  else modal.setAttribute("open", "");
+}
+
+function copyTextWithFeedback(btn, text) {
+  const orig = btn.textContent;
+  navigator.clipboard?.writeText(text).catch(() => {});
+  btn.textContent = "Copied!";
+  setTimeout(() => { btn.textContent = orig; }, 1400);
+}
+
 function wireControls() {
-  document.getElementById("submit-report-btn").href = issueReportUrl(null);
-  document.getElementById("empty-report-btn").href = issueReportUrl(null);
+  const openWithQuery = (tab) => openSubmitModal(tab, { query: state.query });
+  document.getElementById("open-request-btn").addEventListener("click", () => openWithQuery("request"));
+  document.getElementById("open-report-btn").addEventListener("click", () => openWithQuery("report"));
+  document.getElementById("open-hardware-btn").addEventListener("click", () => openWithQuery("hardware"));
+  document.getElementById("open-diag-btn").addEventListener("click", () => openWithQuery("diag"));
+  document.getElementById("empty-request-btn").addEventListener("click", () => openWithQuery("request"));
+  document.getElementById("empty-report-btn").addEventListener("click", () => openWithQuery("report"));
+  document.getElementById("empty-hardware-btn").addEventListener("click", () => openWithQuery("hardware"));
+  document.getElementById("strip-request-btn").addEventListener("click", () => openWithQuery("request"));
+  document.getElementById("strip-report-btn").addEventListener("click", () => openWithQuery("report"));
+  document.getElementById("strip-hardware-btn").addEventListener("click", () => openWithQuery("hardware"));
+  document.getElementById("strip-open-diag").addEventListener("click", () => openWithQuery("diag"));
+  document.getElementById("strip-copy-diag").addEventListener("click", (e) => {
+    copyTextWithFeedback(e.currentTarget, document.getElementById("strip-diag-cmd").textContent);
+  });
+
+  document.querySelectorAll("#submit-tabs .submit-tab").forEach((btn) => {
+    btn.addEventListener("click", () => setSubmitTab(btn.dataset.tab));
+  });
+  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.copyTarget);
+      if (target) copyTextWithFeedback(btn, target.textContent);
+    });
+  });
+  document.getElementById("req-app").addEventListener("input", (e) => updateDiagCommands("request", e.target.value));
+  document.getElementById("rep-app").addEventListener("input", (e) => updateDiagCommands("report", e.target.value));
+
+  document.getElementById("form-request").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const app = document.getElementById("req-app").value.trim();
+    const url = buildGithubIssueUrl("compat-app-request.yml", {
+      title: `[App Request]: ${app}`,
+      app,
+      platform: document.getElementById("req-platform").value,
+      source: document.getElementById("req-source").value,
+      workflows: document.getElementById("req-workflows").value,
+      diag: document.getElementById("req-diag").value,
+    });
+    window.open(url, "_blank", "noopener,noreferrer");
+  });
+
+  document.getElementById("form-report").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const app = document.getElementById("rep-app").value.trim();
+    const version = document.getElementById("rep-version").value.trim();
+    const url = buildGithubIssueUrl("compat-report.yml", {
+      title: `[Compat]: ${app}${version ? ` (${version})` : ""}`,
+      app,
+      version,
+      platform: document.getElementById("rep-platform").value,
+      status: document.getElementById("rep-status").value,
+      hardware: document.getElementById("rep-hardware").value,
+      details: document.getElementById("rep-details").value,
+      diag: document.getElementById("rep-diag").value,
+    });
+    window.open(url, "_blank", "noopener,noreferrer");
+  });
+
+  document.getElementById("form-hardware").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const device = document.getElementById("hw-device").value.trim();
+    const url = buildGithubIssueUrl("hardware-report.yml", {
+      title: `[Hardware]: ${device}`,
+      device,
+      category: document.getElementById("hw-category").value,
+      status: document.getElementById("hw-status").value,
+      ids: document.getElementById("hw-ids").value,
+      details: document.getElementById("hw-details").value,
+      diag: document.getElementById("hw-diag").value,
+    });
+    window.open(url, "_blank", "noopener,noreferrer");
+  });
+
+  const submitModal = document.getElementById("submit-modal");
+  document.getElementById("submit-modal-close").addEventListener("click", () => submitModal.close());
+  submitModal.addEventListener("click", (e) => {
+    if (e.target === submitModal) submitModal.close();
+  });
 
   document.querySelectorAll("#view-tabs .view-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -462,9 +647,11 @@ async function boot() {
     if (fleetResp && fleetResp.ok) {
       const fleetData = await fleetResp.json();
       state.fleetSummary = fleetData.summary || {};
-      const featNames = new Set(state.featured.map((e) => e.name.toLowerCase()));
+      const featKeys = new Set(
+        state.featured.map((e) => `${(e.platform || "").toLowerCase()}::${(e.name || "").toLowerCase()}`)
+      );
       state.fleet = (Array.isArray(fleetData.entries) ? fleetData.entries : [])
-        .filter((e) => !featNames.has((e.name || "").toLowerCase()))
+        .filter((e) => !featKeys.has(`${(e.platform || "").toLowerCase()}::${(e.name || "").toLowerCase()}`))
         .map(normalizeFleetEntry);
     }
     state.allEntries = [...state.featured, ...state.fleet];
@@ -476,6 +663,14 @@ async function boot() {
       const id = decodeURIComponent(location.hash.slice(5));
       const found = state.allEntries.find((e) => e.id === id);
       if (found) openModal(found);
+    } else if (location.hash === "#submit" || location.hash === "#request") {
+      openSubmitModal("request");
+    } else if (location.hash === "#report") {
+      openSubmitModal("report");
+    } else if (location.hash === "#hardware") {
+      openSubmitModal("hardware");
+    } else if (location.hash === "#diag") {
+      openSubmitModal("diag");
     }
   } catch (err) {
     document.getElementById("results-count").textContent = `Could not load compatibility data: ${err.message}`;

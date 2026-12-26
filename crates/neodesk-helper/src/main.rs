@@ -1250,6 +1250,10 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             android_ops::android_install_splits(staging_dir, env)?;
             Ok(EXIT_OK)
         }
+        ["android-uninstall", package_name] => {
+            android_ops::android_uninstall(package_name, env)?;
+            Ok(EXIT_OK)
+        }
         ["android-fit-window", package_name, width, height] => {
             android_ops::android_fit_window(package_name, width, height, env)?;
             Ok(EXIT_OK)

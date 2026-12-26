@@ -8,6 +8,7 @@
 //! binaries (`neodesk-bar`, `neodesk-explorer`, `neodesk-indexer`, `neodesk-comp`, `neodesk-compat`, etc.),
 //! and provides `ping`, `stats`, `config`, `theme`, `drives`, `cluster`, `devices`, and `--version`.
 
+mod diag;
 mod help;
 
 use std::ffi::OsString;
@@ -157,6 +158,8 @@ enum Native {
         include_hidden: bool,
         json: bool,
     },
+    /// `diag` / `support-bundle`: privacy-sanitized OS, hardware & app diagnostics dump (`H262`).
+    Diag(diag::DiagOptions),
     /// `explorer [PATH…]`: File Explorer opens a window on the paths (as given; made absolute when sent).
     Explorer(Vec<String>),
     /// `view [FILE…]`: native GTK 4 image viewer runs in this process's place.
@@ -272,6 +275,14 @@ fn parse(args: &[String]) -> Option<Native> {
         ["devices", "list", "--json"] => Native::DevicesList { include_hidden: false, json: true },
         ["devices", "list", "--all", "--json"] | ["devices", "list", "--json", "--all"] => {
             Native::DevicesList { include_hidden: true, json: true }
+        }
+        ["diag", rest @ ..] => Native::Diag(diag::parse_options(rest)?),
+        ["support-bundle", rest @ ..] => {
+            let mut opts = diag::parse_options(rest)?;
+            if opts.bundle.is_none() {
+                opts.bundle = Some(diag::BundleTarget::DefaultDownloads);
+            }
+            Native::Diag(opts)
         }
         ["task-manager"] => Native::Surface(Request::new("task-manager").with("tab", "")),
         ["task-manager", tab] if !tab.starts_with('-') => {
@@ -1321,6 +1332,7 @@ fn run(args: &[String]) -> u8 {
         Native::Config(action) => config_command(&dirs, &action),
         Native::Theme(action, name) => theme_command(&dirs, &action, name.as_deref()),
         Native::Migrate { mode, rollback } => migrate_command(&dirs, mode, rollback),
+        Native::Diag(opts) => diag::run_diag(&dirs, &opts),
         Native::Surface(request) => surface(&dirs, request),
         Native::GameMode(action) => game_mode_command(&dirs, &action),
         Native::Osd(action) => osd(&dirs, &action),

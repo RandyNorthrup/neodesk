@@ -18,6 +18,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -66,7 +67,7 @@ impl HubSection {
         match self {
             Self::AllGames => "All Games",
             Self::Favorites => "Favorites",
-            Self::WindowsApps => "Windows Applications",
+            Self::WindowsApps => "Installed Applications",
             Self::Steam => "Steam",
             Self::Epic => "Epic Games",
             Self::Gog => "GOG",
@@ -253,7 +254,7 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
             &[
                 (HubSection::AllGames, "All Games"),
                 (HubSection::Favorites, "Favorites"),
-                (HubSection::WindowsApps, "Windows Apps"),
+                (HubSection::WindowsApps, "Installed Apps"),
             ],
         ),
         (
@@ -291,6 +292,10 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
             ctx.nav_buttons.borrow_mut().push((sec, btn));
         }
     }
+
+    let spacer = gtk::Box::builder().vexpand(true).build();
+    sidebar.append(&spacer);
+    sidebar.append(&build_support_menu_button());
 
     // Top toolbar (search + capability badges + "+ Add Game" menu)
     let header = gtk::Box::builder()
@@ -353,6 +358,121 @@ fn open_games_hub_at(app: &gtk::Application, dirs: &XdgDirs, initial_section: Hu
     window.present();
 }
 
+fn run_diag_action(
+    lbl: &gtk::Label,
+    busy_text: &str,
+    args: &'static [&'static str],
+    ok_fallback: &'static str,
+    err_fallback: &'static str,
+) {
+    lbl.set_label(busy_text);
+    let lbl_done = lbl.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let msg = match Command::new("neodesk").args(args).output() {
+            Ok(o) if o.status.success() => {
+                let out = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+                if out.is_empty() { ok_fallback.to_owned() } else { out }
+            }
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+                if err.is_empty() { err_fallback.to_owned() } else { err }
+            }
+            Err(e) => format!("Diagnostics unavailable: {e}"),
+        };
+        let _ = tx.send(msg);
+    });
+    glib::timeout_add_local(std::time::Duration::from_millis(80), move || match rx.try_recv() {
+        Ok(msg) => {
+            lbl_done.set_label(&msg);
+            glib::ControlFlow::Break
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+    });
+}
+
+fn build_support_menu_button() -> gtk::MenuButton {
+    let pop_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let popover = gtk::Popover::builder().child(&pop_box).build();
+
+    let status_lbl = gtk::Label::builder()
+        .label("Sanitized: strips usernames, MACs, IPs & tokens")
+        .halign(gtk::Align::Start)
+        .wrap(true)
+        .max_width_chars(34)
+        .margin_start(6)
+        .margin_end(6)
+        .margin_top(4)
+        .css_classes(["compat-meta"])
+        .build();
+
+    let add_item = |label: &str| {
+        let btn = gtk::Button::builder().css_classes(["hub-nav-btn"]).build();
+        btn.set_child(Some(&gtk::Label::builder().label(label).halign(gtk::Align::Start).build()));
+        pop_box.append(&btn);
+        btn
+    };
+
+    let b_copy = add_item("Copy Diagnostics (Markdown)");
+    {
+        let lbl = status_lbl.clone();
+        b_copy.connect_clicked(move |_| {
+            run_diag_action(
+                &lbl,
+                "Collecting privacy-sanitized diagnostics…",
+                &["diag", "--markdown", "--copy"],
+                "Copied sanitized diagnostics to clipboard.",
+                "Could not copy diagnostics.",
+            );
+        });
+    }
+
+    let b_bundle = add_item("Export Support Bundle (.tar.gz)");
+    {
+        let lbl = status_lbl.clone();
+        b_bundle.connect_clicked(move |_| {
+            run_diag_action(
+                &lbl,
+                "Exporting sanitized bundle to ~/Downloads…",
+                &["diag", "--bundle"],
+                "Saved bundle in ~/Downloads.",
+                "Bundle export failed.",
+            );
+        });
+    }
+
+    let b_index = add_item("Request App / Report Issue Online…");
+    {
+        let pop = popover.clone();
+        b_index.connect_clicked(move |_| {
+            pop.popdown();
+            let _ = Command::new("xdg-open")
+                .arg("https://randynorthrup.github.io/neodesk/#submit")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        });
+    }
+
+    pop_box.append(&status_lbl);
+
+    gtk::MenuButton::builder()
+        .label("Diagnostics & Support")
+        .popover(&popover)
+        .css_classes(["hub-nav-btn"])
+        .margin_top(8)
+        .build()
+}
+
 fn build_add_game_menu_button(ctx: &HubCtx) -> gtk::MenuButton {
     let pop_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -381,13 +501,14 @@ fn build_add_game_menu_button(ctx: &HubCtx) -> gtk::MenuButton {
         });
     }
 
-    let b_win = add_item("Install Windows Game / App (.exe / .msi)…");
+    let b_win = add_item("Install Windows or Android App (.exe / .msi / .apk)…");
     {
         let c = ctx.clone();
         let pop = popover.clone();
         b_win.connect_clicked(move |_| {
             pop.popdown();
-            let dialog = gtk::FileDialog::builder().title("Select Windows Game, Installer, or ROM").build();
+            let dialog =
+                gtk::FileDialog::builder().title("Select Windows App, Android Package (.apk/.xapk), or ROM").build();
             let app = c.app.clone();
             let dirs = c.dirs.clone();
             dialog.open(Some(&c.window), gio::Cancellable::NONE, move |res| {
@@ -993,10 +1114,10 @@ pub fn launcher_statuses_json(dirs: &XdgDirs) -> Vec<serde_json::Value> {
 }
 
 fn list_installed_flatpak_ids() -> Vec<String> {
-    let Ok(out) = std::process::Command::new("flatpak")
+    let Ok(out) = Command::new("flatpak")
         .args(["list", "--app", "--columns=application"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
         .output()
     else {
         return Vec::new();
