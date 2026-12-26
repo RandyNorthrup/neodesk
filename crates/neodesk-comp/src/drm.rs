@@ -567,6 +567,30 @@ fn push_cursor_element<'a>(
     }
 }
 
+/// Render only the pointer cursor and active `ext-session-lock-v1` lock surface while locked.
+fn build_locked_elements<'a>(
+    state: &NeoDeskComp,
+    render_output: &Output,
+    out_geo: Rectangle<i32, smithay::utils::Logical>,
+    base_scale: f64,
+    cursor_cache: &mut CursorThemeCache,
+    renderer: &mut DrmRenderer<'a>,
+) -> (Vec<RelocateRenderElement<DrmElement<'a>>>, usize) {
+    let mut lock_elems: Vec<DrmElement<'a>> = Vec::new();
+    push_cursor_element(state, out_geo, base_scale, cursor_cache, renderer, &mut lock_elems);
+    let cursor_count = lock_elems.len();
+    if let Some(ls) = state.lock_surfaces.get(&render_output.name()) {
+        lock_elems.extend(
+            render_elements_from_surface_tree(renderer, ls.wl_surface(), (0, 0), base_scale, 1.0, Kind::Unspecified)
+                .into_iter()
+                .map(DrmElement::Surface),
+        );
+    }
+    let relocated =
+        lock_elems.into_iter().map(|e| RelocateRenderElement::from_element(e, (0, 0), Relocate::Relative)).collect();
+    (relocated, cursor_count)
+}
+
 /// Build the strict front-to-back render list for one active DRM output:
 /// 1. Pointer cursor (topmost)
 /// 2. `Layer::Overlay` & `Layer::Top` (bar, dock, launcher, OSD, popups)
@@ -582,27 +606,16 @@ fn build_output_elements<'a>(
     shaders: Option<&Shaders>,
     caches: &mut RenderCaches,
     renderer: &mut DrmRenderer<'a>,
-) -> (Vec<DrmElement<'a>>, usize) {
+) -> (Vec<RelocateRenderElement<DrmElement<'a>>>, usize) {
     if caches.cursor_generation != state.cursor_generation {
         caches.cursor = CursorThemeCache::with_preferences(&state.cursor_theme, state.cursor_size);
         caches.cursor_generation = state.cursor_generation;
     }
-    let (render_output, out_geo, scale) = state.render_target_for_output(output);
+    let (render_output, out_geo, base_scale) = state.render_target_for_output(output);
     if state.is_locked() {
-        // Atomic lock-screen isolation: NEVER draw normal desktop windows or layers while locked, but keep the
-        // pointer cursor visible above the lock surface so the user can interact with password/OSK controls.
-        let mut lock_elems: Vec<DrmElement<'a>> = Vec::new();
-        push_cursor_element(state, out_geo, scale, &mut caches.cursor, renderer, &mut lock_elems);
-        let cursor_count = lock_elems.len();
-        if let Some(ls) = state.lock_surfaces.get(&render_output.name()) {
-            lock_elems.extend(
-                render_elements_from_surface_tree(renderer, ls.wl_surface(), (0, 0), scale, 1.0, Kind::Unspecified)
-                    .into_iter()
-                    .map(DrmElement::Surface),
-            );
-        }
-        return (lock_elems, cursor_count);
+        return build_locked_elements(state, &render_output, out_geo, base_scale, &mut caches.cursor, renderer);
     }
+    let (scale, mag_offset) = state.magnifier_transform(out_geo, base_scale);
 
     let mut out_elements: Vec<DrmElement<'a>> = Vec::new();
 
@@ -685,7 +698,11 @@ fn build_output_elements<'a>(
         let clear = Color32F::from(state.effects.backdrop_rgba);
         apply_blur(&mut out_elements, markers, mode.size, scale, clear, shaders, &mut caches.blur, renderer);
     }
-    (out_elements, cursor_count)
+    let relocated = out_elements
+        .into_iter()
+        .map(|e| RelocateRenderElement::from_element(e, mag_offset, Relocate::Relative))
+        .collect();
+    (relocated, cursor_count)
 }
 
 /// Per-runtime render caches kept across frames.
@@ -1895,7 +1912,7 @@ impl DrmRuntime {
                 continue;
             };
             let clear = Color32F::from(if state.is_locked() { LOCKED_BLACK_RGBA } else { state.effects.backdrop_rgba });
-            let mut render_elements: DrmOutputRenderElements<DrmRenderer<'_>, DrmElement<'_>> =
+            let mut render_elements: DrmOutputRenderElements<DrmRenderer<'_>, RelocateRenderElement<DrmElement<'_>>> =
                 DrmOutputRenderElements::with_capacity(gpu.crtcs.len());
             for (&h, other) in &gpu.crtcs {
                 let (elems, _cursor_count) =
@@ -2085,7 +2102,10 @@ impl DrmRuntime {
                         1.0,
                         Kind::Unspecified,
                     );
-                    elements.insert(0, DrmElement::Solid(tint));
+                    elements.insert(
+                        0,
+                        RelocateRenderElement::from_element(DrmElement::Solid(tint), (0, 0), Relocate::Relative),
+                    );
                     cursor_count += 1;
                 }
 

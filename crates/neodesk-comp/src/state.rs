@@ -34,7 +34,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason, GlobalId};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{DisplayHandle, Resource};
-use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
+use smithay::utils::{Clock, IsAlive, Logical, Monotonic, Physical, Point, Rectangle, SERIAL_COUNTER, Size, Transform};
 use smithay::wayland::alpha_modifier::{AlphaModifierState, AlphaModifierSurfaceCachedState};
 use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, CommitTimingManagerState, Timestamp};
 use smithay::wayland::compositor::{
@@ -892,6 +892,8 @@ pub struct NeoDeskComp {
     pub input_generation: u64,
     /// Active 120 Hz mouse-wheel smooth-scroll interpolator (`H235`).
     pub smooth_scroller: crate::smooth_scroll::SmoothScroller,
+    /// Native Sticky / Slow / Bounce Keys accessibility filter (`H260`).
+    pub a11y_keys: crate::a11y_keys::KeyboardA11yFilter,
     /// `wl_output` + `xdg-output` state.
     pub output_manager_state: OutputManagerState,
     /// `wp-viewporter` state.
@@ -1090,6 +1092,7 @@ impl NeoDeskComp {
             input_prefs,
             input_generation: 0,
             smooth_scroller: crate::smooth_scroll::SmoothScroller::new(),
+            a11y_keys: crate::a11y_keys::KeyboardA11yFilter::default(),
             output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&display_handle),
             viewporter_state: ViewporterState::new::<Self>(&display_handle),
             single_pixel_buffer_state: SinglePixelBufferState::new::<Self>(&display_handle),
@@ -1350,6 +1353,24 @@ impl NeoDeskComp {
         let geo =
             self.space.output_geometry(output).unwrap_or_else(|| Rectangle::new((0, 0).into(), (1280, 800).into()));
         (output.clone(), geo, scale)
+    }
+
+    /// Effective `(render_scale, physical_viewport_offset)` for an output with screen magnification applied.
+    ///
+    /// Returns `(base_scale, (0, 0))` when magnification is disabled (`<= 1.0`) or while locked.
+    #[must_use]
+    pub fn magnifier_transform(
+        &self,
+        out_geo: Rectangle<i32, Logical>,
+        base_scale: f64,
+    ) -> (f64, Point<i32, Physical>) {
+        compute_magnifier_transform(
+            self.input_prefs.magnifier_zoom,
+            self.is_locked(),
+            out_geo,
+            base_scale,
+            self.pointer_location,
+        )
     }
 
     /// Resolve a requested mirror target `target` for output `for_output` down to its root non-mirrored active
@@ -3019,11 +3040,39 @@ impl NeoDeskComp {
         allow_vt_switch: bool,
         mut on_vt_switch: impl FnMut(i32),
     ) {
-        let serial = SERIAL_COUNTER.next_serial();
         if key_state == KeyState::Pressed {
             self.last_input_was_touch = false;
             self.sync_touch_osk();
         }
+        let prefs = self.input_prefs.clone();
+        let filtered =
+            self.a11y_keys.process(keycode.raw(), key_state == KeyState::Pressed, Instant::now(), time, &prefs);
+        if let Some(delay) = filtered.arm_slow_timer {
+            let _ = self.loop_handle.insert_source(Timer::from_duration(delay), move |_, &mut (), comp| {
+                let prefs = comp.input_prefs.clone();
+                let (ready, next) = comp.a11y_keys.poll_slow_keys(Instant::now(), &prefs);
+                for (kc, pressed, ts) in ready {
+                    let st = if pressed { KeyState::Pressed } else { KeyState::Released };
+                    comp.dispatch_keyboard_key_raw(Keycode::new(kc), st, ts, false, |_| {});
+                }
+                if let Some(wait) = next { TimeoutAction::ToDuration(wait) } else { TimeoutAction::Drop }
+            });
+        }
+        for (kc, pressed) in filtered.emit {
+            let st = if pressed { KeyState::Pressed } else { KeyState::Released };
+            self.dispatch_keyboard_key_raw(Keycode::new(kc), st, time, allow_vt_switch, &mut on_vt_switch);
+        }
+    }
+
+    fn dispatch_keyboard_key_raw(
+        &mut self,
+        keycode: Keycode,
+        key_state: KeyState,
+        time: u32,
+        allow_vt_switch: bool,
+        mut on_vt_switch: impl FnMut(i32),
+    ) {
+        let serial = SERIAL_COUNTER.next_serial();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
@@ -3251,9 +3300,20 @@ impl NeoDeskComp {
                 || next_input.repeat_delay != self.input_prefs.repeat_delay
                 || next_input.kb_layout != self.input_prefs.kb_layout
                 || next_input.kb_options != self.input_prefs.kb_options;
+            let a11y_changed = next_input.sticky_keys != self.input_prefs.sticky_keys
+                || next_input.slow_keys != self.input_prefs.slow_keys
+                || next_input.bounce_keys != self.input_prefs.bounce_keys;
             self.input_prefs = next_input;
             if !self.input_prefs.smooth_scroll {
                 self.smooth_scroller.cancel();
+            }
+            if a11y_changed {
+                let releases = self.a11y_keys.reset();
+                let ts = self.synthetic_time_msec();
+                for (kc, pressed) in releases {
+                    let st = if pressed { KeyState::Pressed } else { KeyState::Released };
+                    self.dispatch_keyboard_key_raw(Keycode::new(kc), st, ts, false, |_| {});
+                }
             }
             self.input_generation = self.input_generation.wrapping_add(1);
             if kb_changed {
@@ -4870,6 +4930,7 @@ impl NeoDeskComp {
             Action::ResizeDirection(dir) => self.resize_direction(*dir),
             Action::LockSession => {
                 self.lock_status = SessionLockState::Locked;
+                self.a11y_keys.reset();
                 self.clear_client_focus();
                 self.emit_event(&Event::LockChanged { locked: true });
                 self.spawn_client(&["neodesk-lock".to_owned()]);
@@ -5298,4 +5359,62 @@ const fn ascii_char_to_evdev(ch: char) -> Option<(u32, bool)> {
         '?' => (53, true),
         _ => return None,
     })
+}
+
+/// Pure calculation of `(effective_scale, physical_viewport_offset)` for screen magnification.
+#[must_use]
+pub(crate) fn compute_magnifier_transform(
+    raw_zoom: f64,
+    locked: bool,
+    out_geo: Rectangle<i32, Logical>,
+    base_scale: f64,
+    pointer_location: Point<f64, Logical>,
+) -> (f64, Point<i32, Physical>) {
+    let zoom = raw_zoom.clamp(1.0, 3.0);
+    if zoom <= 1.001 || locked {
+        return (base_scale, Point::from((0, 0)));
+    }
+    let eff_scale = base_scale * zoom;
+    let lw = f64::from(out_geo.size.w.max(1));
+    let lh = f64::from(out_geo.size.h.max(1));
+    let view_w = lw / zoom;
+    let view_h = lh / zoom;
+    let px = (pointer_location.x - f64::from(out_geo.loc.x)).clamp(0.0, lw);
+    let py = (pointer_location.y - f64::from(out_geo.loc.y)).clamp(0.0, lh);
+    let ox = (px - view_w * 0.5).clamp(0.0, (lw - view_w).max(0.0));
+    let oy = (py - view_h * 0.5).clamp(0.0, (lh - view_h).max(0.0));
+    #[allow(clippy::cast_possible_truncation)]
+    let dx = -(ox * eff_scale).round() as i32;
+    #[allow(clippy::cast_possible_truncation)]
+    let dy = -(oy * eff_scale).round() as i32;
+    (eff_scale, Point::from((dx, dy)))
+}
+
+#[cfg(test)]
+mod magnifier_tests {
+    use super::*;
+
+    #[test]
+    fn magnifier_identity_at_one_or_when_locked() {
+        let geo = Rectangle::new((0, 0).into(), (1280, 800).into());
+        assert_eq!(compute_magnifier_transform(1.0, false, geo, 2.0, (640.0, 400.0).into()), (2.0, (0, 0).into()));
+        assert_eq!(compute_magnifier_transform(2.5, true, geo, 2.0, (640.0, 400.0).into()), (2.0, (0, 0).into()));
+    }
+
+    #[test]
+    fn magnifier_tracks_pointer_and_clamps_to_output_edges() {
+        let geo = Rectangle::new((1280, 0).into(), (1280, 800).into());
+        // Top-left corner of second output -> origin stays at (0, 0).
+        assert_eq!(compute_magnifier_transform(2.0, false, geo, 1.0, (1280.0, 0.0).into()), (2.0, (0, 0).into()));
+        // Center of second output -> viewport origin is (320, 200) logical -> (-640, -400) physical at 2.0x.
+        assert_eq!(
+            compute_magnifier_transform(2.0, false, geo, 1.0, (1920.0, 400.0).into()),
+            (2.0, (-640, -400).into())
+        );
+        // Bottom-right corner of second output -> viewport clamps to (640, 400) logical -> (-1280, -800) physical.
+        assert_eq!(
+            compute_magnifier_transform(2.0, false, geo, 1.0, (2560.0, 800.0).into()),
+            (2.0, (-1280, -800).into())
+        );
+    }
 }

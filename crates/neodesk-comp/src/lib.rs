@@ -8,6 +8,7 @@
 //! lock resilience, and NeoDesk's typed compositor IPC sockets (`neodesk-comp.sock` &
 //! `neodesk-comp-events.sock`) with zero third-party compositor dependency and zero idle wakeups.
 
+pub mod a11y_keys;
 pub mod backend;
 pub mod blur;
 pub mod capture_render;

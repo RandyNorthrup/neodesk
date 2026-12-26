@@ -104,6 +104,18 @@ pub struct InputPreferences {
     pub kb_layout: String,
     /// Comma-separated XKB options (`input.kb_options`).
     pub kb_options: String,
+    /// Screen magnifier zoom factor (`cursor.zoom_factor`, `1.0..=3.0`, `1.0` = off).
+    pub magnifier_zoom: f64,
+    /// Accessibility Sticky Keys (`input.accessibility.sticky_keys`).
+    pub sticky_keys: bool,
+    /// Accessibility Slow Keys (`input.accessibility.slow_keys`).
+    pub slow_keys: bool,
+    /// Accessibility Slow Keys hold interval in ms (`input.accessibility.slow_keys_delay_ms`).
+    pub slow_keys_delay_ms: u32,
+    /// Accessibility Bounce Keys (`input.accessibility.bounce_keys`).
+    pub bounce_keys: bool,
+    /// Accessibility Bounce Keys minimum repeat gap in ms (`input.accessibility.bounce_keys_delay_ms`).
+    pub bounce_keys_delay_ms: u32,
 }
 
 impl Default for InputPreferences {
@@ -132,6 +144,12 @@ impl Default for InputPreferences {
             repeat_delay: 600,
             kb_layout: String::new(),
             kb_options: String::new(),
+            magnifier_zoom: 1.0,
+            sticky_keys: false,
+            slow_keys: false,
+            slow_keys_delay_ms: 300,
+            bounce_keys: false,
+            bounce_keys_delay_ms: 300,
         }
     }
 }
@@ -165,6 +183,12 @@ impl InputPreferences {
         };
         if let Some(input) = root.get("config").and_then(|c| c.get("input")) {
             prefs.parse_input_section(input);
+        }
+        if let Some(cursor) = root.get("config").and_then(|c| c.get("cursor"))
+            && let Some(zoom) = cursor.get("zoom_factor").and_then(Value::as_f64)
+            && zoom.is_finite()
+        {
+            prefs.magnifier_zoom = zoom.clamp(1.0, 3.0);
         }
         // If Settings explicitly saved a `gestures` array, honor whether a 3-finger horizontal workspace swipe is listed.
         if let Some(gestures) = root.get("gestures").and_then(Value::as_array) {
@@ -200,6 +224,9 @@ impl InputPreferences {
         if let Some(tab) = input.get("tablet") {
             self.parse_tablet_section(tab);
         }
+        if let Some(a11y) = input.get("accessibility") {
+            self.parse_accessibility_section(a11y);
+        }
         if let Some(v) = input.get("sensitivity").and_then(Value::as_f64)
             && v.is_finite()
         {
@@ -226,6 +253,28 @@ impl InputPreferences {
         }
         if let Some(opts) = input.get("kb_options").and_then(Value::as_str) {
             opts.trim().clone_into(&mut self.kb_options);
+        }
+    }
+
+    fn parse_accessibility_section(&mut self, a11y: &Value) {
+        if let Some(v) = a11y.get("sticky_keys").and_then(Value::as_bool) {
+            self.sticky_keys = v;
+        }
+        if let Some(v) = a11y.get("slow_keys").and_then(Value::as_bool) {
+            self.slow_keys = v;
+        }
+        if let Some(ms) = a11y.get("slow_keys_delay_ms").and_then(Value::as_u64)
+            && let Ok(clamped) = u32::try_from(ms.clamp(50, 2000))
+        {
+            self.slow_keys_delay_ms = clamped;
+        }
+        if let Some(v) = a11y.get("bounce_keys").and_then(Value::as_bool) {
+            self.bounce_keys = v;
+        }
+        if let Some(ms) = a11y.get("bounce_keys_delay_ms").and_then(Value::as_u64)
+            && let Ok(clamped) = u32::try_from(ms.clamp(50, 2000))
+        {
+            self.bounce_keys_delay_ms = clamped;
         }
     }
 
@@ -381,5 +430,38 @@ mod tests {
         assert!(TabletPressureCurve::Soft.apply(0.5) > 0.5);
         assert!((TabletPressureCurve::Linear.apply(0.5) - 0.5).abs() < 1e-9);
         assert!(TabletPressureCurve::Firm.apply(0.5) < 0.5);
+    }
+
+    #[test]
+    fn parses_accessibility_magnifier_and_keyboard_filter_options() {
+        let p = InputPreferences::parse_json(
+            r#"{
+                "config": {
+                    "cursor": { "zoom_factor": 2.5 },
+                    "input": {
+                        "accessibility": {
+                            "sticky_keys": true,
+                            "slow_keys": true,
+                            "slow_keys_delay_ms": 450,
+                            "bounce_keys": true,
+                            "bounce_keys_delay_ms": 180
+                        }
+                    }
+                }
+            }"#,
+        );
+        assert!((p.magnifier_zoom - 2.5).abs() < 1e-9);
+        assert!(p.sticky_keys);
+        assert!(p.slow_keys);
+        assert_eq!(p.slow_keys_delay_ms, 450);
+        assert!(p.bounce_keys);
+        assert_eq!(p.bounce_keys_delay_ms, 180);
+
+        let clamped = InputPreferences::parse_json(
+            r#"{"config":{"cursor":{"zoom_factor":99.0},"input":{"accessibility":{"slow_keys_delay_ms":5,"bounce_keys_delay_ms":9999}}}}"#,
+        );
+        assert!((clamped.magnifier_zoom - 3.0).abs() < 1e-9);
+        assert_eq!(clamped.slow_keys_delay_ms, 50);
+        assert_eq!(clamped.bounce_keys_delay_ms, 2000);
     }
 }

@@ -606,6 +606,7 @@ impl SessionLockHandler for NeoDeskComp {
 
     fn lock(&mut self, confirmation: SessionLocker) {
         self.lock_status = SessionLockState::Locked;
+        self.a11y_keys.reset();
         self.clear_client_focus();
         confirmation.lock();
         self.emit_event(&Event::LockChanged { locked: true });

@@ -4,10 +4,13 @@
 //! Accessibility backend for `Settings → Accessibility`: text scaling, high contrast, cursor size, screen reader,
 //! reduced motion, and on-screen keyboard launcher.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
+use neodesk_core::compositor::hyprland_settings::Store as CompSettingsStore;
+use neodesk_core::compositor::neodesk::NeoDeskComp;
 use neodesk_core::config::Value as ConfigValue;
+use serde_json::Value as JsonValue;
 
 use crate::settings::context::Desktop;
 use crate::settings::controls::{Res, SettingError};
@@ -187,6 +190,40 @@ impl RealAccessibility {
             a11y_keyboard: Interface::new(A11Y_KEYBOARD_SCHEMA),
         }
     }
+
+    fn comp_store(&self) -> CompSettingsStore {
+        CompSettingsStore::new_neodesk(
+            self.desktop.dirs.clone(),
+            Box::new(|| if let Some(comp) = NeoDeskComp::from_env() { comp.reload_config() } else { Ok(()) }),
+        )
+    }
+
+    fn set_comp_option(&self, path: &[&str], value: JsonValue) -> Res<()> {
+        let mut store = self.comp_store();
+        store.set_option(path, value).map_err(|err| SettingError(err.to_string()))?;
+        store.reload().map_err(|err| SettingError(err.to_string()))
+    }
+}
+
+fn control_screen_reader_process(on: bool) -> Res<()> {
+    if on {
+        let mut cmd = Command::new("orca");
+        cmd.arg("--replace").env("GTK_A11Y", "atspi").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.spawn().map_err(|err| {
+            SettingError(format!(
+                "could not start screen reader (orca): {err} — install the 'orca' and 'speech-dispatcher' packages"
+            ))
+        })?;
+    } else {
+        let uid = nix::unistd::Uid::current().as_raw().to_string();
+        let _ = Command::new("pkill")
+            .args(["-x", "-u", &uid, "orca"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    Ok(())
 }
 
 impl AccessibilityBackend for RealAccessibility {
@@ -236,6 +273,8 @@ impl AccessibilityBackend for RealAccessibility {
     }
 
     fn set_screen_reader(&self, on: bool) -> Res<()> {
+        control_screen_reader_process(on)?;
+        let _ = self.interface.set_bool("toolkit-accessibility", on);
         self.a11y_apps.set_bool("screen-reader-enabled", on)
     }
 
@@ -258,14 +297,17 @@ impl AccessibilityBackend for RealAccessibility {
     }
 
     fn magnifier_zoom(&self) -> Res<String> {
-        let Ok(out) = Command::new(HYPRCTL).args(["-j", "getoption", "cursor:zoom_factor"]).output() else {
-            return Ok("1.0".to_owned());
-        };
-        if !out.status.success() {
-            return Ok("1.0".to_owned());
+        if let Some(zoom) = self.comp_store().option(&["cursor", "zoom_factor"]).and_then(|v| v.as_f64()) {
+            return Ok(nearest_magnifier_level(zoom).to_owned());
         }
-        let zoom = parse_hypr_zoom_json(&String::from_utf8_lossy(&out.stdout)).unwrap_or(1.0);
-        Ok(nearest_magnifier_level(zoom).to_owned())
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+            && let Ok(out) = Command::new(HYPRCTL).args(["-j", "getoption", "cursor:zoom_factor"]).output()
+            && out.status.success()
+            && let Some(zoom) = parse_hypr_zoom_json(&String::from_utf8_lossy(&out.stdout))
+        {
+            return Ok(nearest_magnifier_level(zoom).to_owned());
+        }
+        Ok("1.0".to_owned())
     }
 
     fn set_magnifier_zoom(&self, value: &str) -> Res<()> {
@@ -273,38 +315,58 @@ impl AccessibilityBackend for RealAccessibility {
         if !(1.0..=3.0).contains(&factor) {
             return Err(SettingError::new("magnifier zoom must be between 1.0 and 3.0"));
         }
-        let status = Command::new(HYPRCTL)
-            .args(["keyword", "cursor:zoom_factor", &format!("{factor:.2}")])
-            .status()
-            .map_err(|err| SettingError(format!("could not run hyprctl: {err}")))?;
-        if !status.success() {
-            return Err(SettingError::new("compositor rejected cursor:zoom_factor"));
+        self.set_comp_option(&["cursor", "zoom_factor"], JsonValue::from(factor))?;
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            let status = Command::new(HYPRCTL)
+                .args(["keyword", "cursor:zoom_factor", &format!("{factor:.2}")])
+                .status()
+                .map_err(|err| SettingError(format!("could not run hyprctl: {err}")))?;
+            if !status.success() {
+                return Err(SettingError::new("compositor rejected cursor:zoom_factor"));
+            }
         }
         Ok(())
     }
 
     fn sticky_keys(&self) -> Res<bool> {
+        if let Some(on) = self.comp_store().option(&["input", "accessibility", "sticky_keys"]).and_then(|v| v.as_bool())
+        {
+            return Ok(on);
+        }
         Ok(self.a11y_keyboard.get_bool("stickykeys-enable").unwrap_or(false))
     }
 
     fn set_sticky_keys(&self, on: bool) -> Res<()> {
-        self.a11y_keyboard.set_bool("stickykeys-enable", on)
+        self.set_comp_option(&["input", "accessibility", "sticky_keys"], JsonValue::from(on))?;
+        let _ = self.a11y_keyboard.set_bool("stickykeys-enable", on);
+        Ok(())
     }
 
     fn slow_keys(&self) -> Res<bool> {
+        if let Some(on) = self.comp_store().option(&["input", "accessibility", "slow_keys"]).and_then(|v| v.as_bool()) {
+            return Ok(on);
+        }
         Ok(self.a11y_keyboard.get_bool("slowkeys-enable").unwrap_or(false))
     }
 
     fn set_slow_keys(&self, on: bool) -> Res<()> {
-        self.a11y_keyboard.set_bool("slowkeys-enable", on)
+        self.set_comp_option(&["input", "accessibility", "slow_keys"], JsonValue::from(on))?;
+        let _ = self.a11y_keyboard.set_bool("slowkeys-enable", on);
+        Ok(())
     }
 
     fn bounce_keys(&self) -> Res<bool> {
+        if let Some(on) = self.comp_store().option(&["input", "accessibility", "bounce_keys"]).and_then(|v| v.as_bool())
+        {
+            return Ok(on);
+        }
         Ok(self.a11y_keyboard.get_bool("bouncekeys-enable").unwrap_or(false))
     }
 
     fn set_bounce_keys(&self, on: bool) -> Res<()> {
-        self.a11y_keyboard.set_bool("bouncekeys-enable", on)
+        self.set_comp_option(&["input", "accessibility", "bounce_keys"], JsonValue::from(on))?;
+        let _ = self.a11y_keyboard.set_bool("bouncekeys-enable", on);
+        Ok(())
     }
 }
 
