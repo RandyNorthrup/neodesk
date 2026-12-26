@@ -270,6 +270,59 @@ fn collect_runtimes_section(dirs: &XdgDirs) -> String {
     out
 }
 
+/// Keep only safe, non-secret metadata fields from a Windows `manifest.toml` so custom user
+/// environment variables or launch arguments can never leak credentials into diagnostics (`M8`).
+fn sanitize_app_manifest_for_diag(body: &str) -> String {
+    const SAFE_KEYS: &[&str] = &[
+        "app_id",
+        "name",
+        "engine",
+        "driver",
+        "runtime_verbs",
+        "dpi",
+        "arch",
+        "version",
+        "source",
+        "categories",
+        "windows_version",
+        "gpu_preference",
+        "wayland",
+        "scale",
+        "display_name",
+    ];
+    let mut out = String::new();
+    let mut in_env_section = false;
+    let mut redacted_env_count = 0_usize;
+    for raw in body.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_env_section = trimmed.eq_ignore_ascii_case("[env]") || trimmed.eq_ignore_ascii_case("[extra_env]");
+            continue;
+        }
+        if in_env_section {
+            redacted_env_count += 1;
+            continue;
+        }
+        if let Some((key, val)) = trimmed.split_once('=') {
+            let k = key.trim();
+            if SAFE_KEYS.iter().any(|allowed| k.eq_ignore_ascii_case(allowed)) {
+                let _ = writeln!(out, "{k} = {}", val.trim());
+            } else if k.eq_ignore_ascii_case("executable") {
+                let unquoted = val.trim().trim_matches('"');
+                let base = Path::new(unquoted).file_name().and_then(|s| s.to_str()).unwrap_or("<redacted>");
+                let _ = writeln!(out, "executable = \"{base}\"");
+            }
+        }
+    }
+    if redacted_env_count > 0 {
+        let _ = writeln!(out, "[env] ({redacted_env_count} entries redacted)");
+    }
+    out
+}
+
 fn collect_app_context(dirs: &XdgDirs, query: Option<&str>) -> String {
     let Some(app_q) = query else {
         return String::new();
@@ -287,7 +340,13 @@ fn collect_app_context(dirs: &XdgDirs, query: Option<&str>) -> String {
                     || body.to_ascii_lowercase().contains(&needle))
             {
                 found = true;
-                let _ = writeln!(out, "\n--- Windows Manifest ({}) ---\n{}", entry.file_name().to_string_lossy(), body);
+                let safe_body = sanitize_app_manifest_for_diag(&body);
+                let _ = writeln!(
+                    out,
+                    "\n--- Windows Manifest ({}) ---\n{}",
+                    entry.file_name().to_string_lossy(),
+                    safe_body
+                );
             }
         }
     }
@@ -394,12 +453,27 @@ fn redact_line_tokens(line: &str) -> String {
         result.push_str(&redact_word(tok));
     }
     let lower = result.to_ascii_lowercase();
-    for kw in
-        ["password=", "passwd=", "secret=", "api_key=", "apikey=", "token=", "authorization:", "cookie:", "set-cookie:"]
-    {
+    for kw in [
+        "password=",
+        "password =",
+        "\"password\":",
+        "passwd=",
+        "secret=",
+        "secret =",
+        "\"client_secret\":",
+        "api_key=",
+        "apikey=",
+        "token=",
+        "token =",
+        "\"access_token\":",
+        "\"refresh_token\":",
+        "authorization:",
+        "cookie:",
+        "set-cookie:",
+    ] {
         if let Some(pos) = lower.find(kw) {
             let cut = pos + kw.len();
-            return format!("{}<REDACTED>", &result[..cut]);
+            return format!("{} <REDACTED>", result[..cut].trim_end());
         }
     }
     result
@@ -423,7 +497,7 @@ fn redact_atom(word: &str) -> String {
     if is_mac_address(trimmed) {
         return word.replace(trimmed, "<REDACTED_MAC>");
     }
-    if is_non_loopback_ipv4(trimmed) {
+    if is_non_loopback_ipv4(trimmed) || is_non_loopback_ipv6(trimmed) {
         return word.replace(trimmed, "<REDACTED_IP>");
     }
     if looks_like_email(trimmed) {
@@ -434,10 +508,20 @@ fn redact_atom(word: &str) -> String {
         || trimmed.starts_with("github_pat_")
         || trimmed.starts_with("sk-")
         || trimmed.starts_with("AIza")
+        || trimmed.starts_with("ya29.")
+        || (trimmed.starts_with("eyJ") && trimmed.matches('.').count() == 2 && trimmed.len() > 30)
     {
         return word.replace(trimmed, "<REDACTED_TOKEN>");
     }
     word.to_owned()
+}
+
+fn is_non_loopback_ipv6(s: &str) -> bool {
+    let addr = s.split('/').next().unwrap_or(s).split('%').next().unwrap_or(s);
+    if !addr.contains(':') || addr == "::1" || addr == "::" {
+        return false;
+    }
+    addr.parse::<std::net::Ipv6Addr>().is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
 fn is_mac_address(s: &str) -> bool {
@@ -671,6 +755,46 @@ mod tests {
         assert!(!scrubbed.contains("demo_placeholder_only"), "bearer leaked: {scrubbed}");
         assert!(!scrubbed.contains("FAKE_PEM_BODY_LINE"), "PEM key leaked: {scrubbed}");
         assert!(scrubbed.contains("ok_line=still_here"));
+    }
+
+    #[test]
+    fn redacts_ipv6_spaced_toml_json_secrets_oauth_tokens_and_manifest_env() {
+        let fake_jwt =
+            ["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "signatureplaceholder123"]
+                .join(".");
+        let fake_google = ["ya29", "a0AfH6SMFakeTokenPayload"].join(".");
+        let raw = format!(
+            "v6=2001:db8:85a3::8a2e:370:7334/64 ll=fe80::1ff:fe23:4567:890a%wlan0 lo=::1\n\
+             password = \"super_secret_pw\"\n\
+             secret = top_secret_val\n\
+             {{\"client_secret\": \"cs_12345\", \"refresh_token\": \"rt_99999\"}}\n\
+             gtok={fake_google} jwt={fake_jwt}\n"
+        );
+        let scrubbed = redact_sensitive_text(&raw, None, None, None);
+        assert!(!scrubbed.contains("2001:db8"), "IPv6 leaked: {scrubbed}");
+        assert!(!scrubbed.contains("fe80::1ff"), "link-local IPv6 leaked: {scrubbed}");
+        assert!(scrubbed.contains("::1"), "IPv6 loopback should remain visible: {scrubbed}");
+        assert!(!scrubbed.contains("super_secret_pw"), "spaced password leaked: {scrubbed}");
+        assert!(!scrubbed.contains("top_secret_val"), "spaced secret leaked: {scrubbed}");
+        assert!(!scrubbed.contains("cs_12345"), "JSON client_secret leaked: {scrubbed}");
+        assert!(!scrubbed.contains("rt_99999"), "JSON refresh_token leaked: {scrubbed}");
+        assert!(!scrubbed.contains(&fake_google), "ya29 token leaked: {scrubbed}");
+        assert!(!scrubbed.contains("signatureplaceholder123"), "JWT leaked: {scrubbed}");
+
+        let manifest = "\
+            app_id = \"demo\"\n\
+            engine = \"wine11\"\n\
+            executable = \"/home/alex/secret_dir/app.exe\"\n\
+            args = [\"--api-key=leak_me\"]\n\
+            [env]\n\
+            MY_CUSTOM_TOKEN = \"do_not_leak\"\n";
+        let safe = sanitize_app_manifest_for_diag(manifest);
+        assert!(safe.contains("app_id = \"demo\""));
+        assert!(safe.contains("engine = \"wine11\""));
+        assert!(safe.contains("executable = \"app.exe\""));
+        assert!(!safe.contains("leak_me"));
+        assert!(!safe.contains("do_not_leak"));
+        assert!(safe.contains("[env] (1 entries redacted)"));
     }
 
     #[test]

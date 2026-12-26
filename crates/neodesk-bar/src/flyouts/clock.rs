@@ -981,22 +981,10 @@ impl ClockFlyout {
                     let created = cal_sync::create_remote_event(acc, &SecretServiceKeyring, &input).map_err(|e| e.0)?;
                     store.upsert_event(&created).map_err(|e| e.0)?;
                     Ok(format!("Added \"{title}\" to {}", acc.provider.label()))
-                } else if let Some(acc) = accounts.iter().find(|a| a.enabled) {
-                    let local_ev = CalendarEvent {
-                        id: format!("{}:local-{}", acc.id, glib::uuid_string_random()),
-                        account_id: acc.id.clone(),
-                        provider: acc.provider,
-                        title: title.clone(),
-                        start_date: date,
-                        start_time,
-                        end_time,
-                        location: String::new(),
-                        all_day,
-                    };
-                    store.upsert_event(&local_ev).map_err(|e| e.0)?;
-                    Ok(format!("Saved \"{title}\" locally"))
+                } else if accounts.iter().any(|a| a.enabled) {
+                    Err("Creating events requires a linked Google or Microsoft account".to_owned())
                 } else {
-                    Err("Connect a calendar account in Settings first".to_owned())
+                    Err("Connect a Google or Microsoft account in Settings first".to_owned())
                 }
             })();
             let _ = tx.send(res);

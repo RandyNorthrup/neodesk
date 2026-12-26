@@ -344,13 +344,132 @@ fn extract_attr_value<'a>(text: &'a str, attr: &str) -> Option<&'a str> {
     Some(&text[start..end])
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fe3DigestAlg {
+    Sha256,
+    Sha1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fe3Digest {
+    alg: Fe3DigestAlg,
+    hex: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Fe3Candidate {
     update_id: String,
     revision: String,
     moniker: String,
     filename: String,
+    digest: Fe3Digest,
     version_tuple: [u64; 4],
+}
+
+/// Decode standard RFC 4648 Base64 into lowercase hex bytes (used to parse FE3 `<File Digest="...">`).
+fn decode_base64_to_hex(input: &str) -> Option<String> {
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.is_empty() || !clean.len().is_multiple_of(4) {
+        return None;
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut bytes = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.as_chunks::<4>().0 {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        bytes.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            bytes.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                bytes.push((c << 6) | d);
+            }
+        } else if chunk[3] != b'=' {
+            return None;
+        }
+    }
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Some(hex)
+}
+
+fn parse_fe3_file_digest(file_elem: &str) -> Option<Fe3Digest> {
+    // 1. Prefer `<AdditionalDigest Algorithm="SHA256">...</AdditionalDigest>` when Microsoft includes SHA-256.
+    let mut cur = file_elem;
+    while let Some(pos) = cur.find("<AdditionalDigest") {
+        let rest = &cur[pos..];
+        let Some(gt) = rest.find('>') else { break };
+        let open_tag = &rest[..gt];
+        let after_gt = &rest[gt + 1..];
+        let Some(end) = after_gt.find("</AdditionalDigest>") else { break };
+        let val = after_gt[..end].trim();
+        cur = &after_gt[end + "</AdditionalDigest>".len()..];
+        if extract_attr_value(open_tag, "Algorithm").is_some_and(|a| a.eq_ignore_ascii_case("SHA256"))
+            && let Some(hex) = decode_base64_to_hex(val)
+            && hex.len() == 64
+        {
+            return Some(Fe3Digest { alg: Fe3DigestAlg::Sha256, hex });
+        }
+    }
+    // 2. Fallback to the primary `<File Digest="..." DigestAlgorithm="SHA256|SHA1">` attribute delivered over pinned TLS.
+    let alg = extract_attr_value(file_elem, "DigestAlgorithm")?;
+    let b64 = extract_attr_value(file_elem, "Digest")?;
+    let hex = decode_base64_to_hex(b64)?;
+    if alg.eq_ignore_ascii_case("SHA256") && hex.len() == 64 {
+        Some(Fe3Digest { alg: Fe3DigestAlg::Sha256, hex })
+    } else if alg.eq_ignore_ascii_case("SHA1") && hex.len() == 40 {
+        Some(Fe3Digest { alg: Fe3DigestAlg::Sha1, hex })
+    } else {
+        None
+    }
+}
+
+fn compute_sha1_hex(path: &Path) -> Result<String, String> {
+    let out = Command::new("/usr/bin/sha1sum")
+        .arg(path)
+        .output()
+        .map_err(|err| format!("failed to run /usr/bin/sha1sum: {err}"))?;
+    if !out.status.success() {
+        return Err(format!("sha1sum failed for {}", path.display()));
+    }
+    let hex = String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    if hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(hex)
+    } else {
+        Err(format!("invalid sha1sum output for {}", path.display()))
+    }
+}
+
+fn verify_fe3_digest(path: &Path, expected: &Fe3Digest) -> Result<(), String> {
+    match expected.alg {
+        Fe3DigestAlg::Sha256 => {
+            let actual = compute_sha256_hex(path)?;
+            if actual != expected.hex {
+                return Err(format!("MSIX SHA-256 verification failed: expected {}, got {actual}", expected.hex));
+            }
+            Ok(())
+        }
+        Fe3DigestAlg::Sha1 => {
+            let actual = compute_sha1_hex(path)?;
+            if actual != expected.hex {
+                return Err(format!("MSIX SHA-1 verification failed: expected {}, got {actual}", expected.hex));
+            }
+            Ok(())
+        }
+    }
 }
 
 fn parse_moniker_version(moniker: &str) -> [u64; 4] {
@@ -365,7 +484,7 @@ fn parse_moniker_version(moniker: &str) -> [u64; 4] {
 }
 
 /// Parse FE3 `SyncUpdates` XML to find the latest non-encrypted x64/neutral `.msix`/`.msixbundle`/`.appx`/`.appxbundle`
-/// package matching `package_identity_name`.
+/// package matching `package_identity_name` AND carrying a verified cryptographic digest (`SHA-256` or `SHA-1`).
 fn select_best_fe3_candidate(sync_xml: &str, package_identity_name: &str) -> Option<Fe3Candidate> {
     let mut id_to_meta: HashMap<String, (String, String, String)> = HashMap::new();
     let mut cursor = sync_xml;
@@ -386,7 +505,7 @@ fn select_best_fe3_candidate(sync_xml: &str, package_identity_name: &str) -> Opt
         }
     }
 
-    let mut id_to_file: HashMap<String, String> = HashMap::new();
+    let mut id_to_file: HashMap<String, (String, Fe3Digest)> = HashMap::new();
     let mut ecursor = sync_xml;
     while let Some(pos) = ecursor.find("<Update>") {
         let rest = &ecursor[pos + "<Update>".len()..];
@@ -396,20 +515,27 @@ fn select_best_fe3_candidate(sync_xml: &str, package_identity_name: &str) -> Opt
         let Some(num_id) = extract_tag_value(block, "ID") else { continue };
         let Some(raw_xml) = extract_tag_value(block, "Xml") else { continue };
         let ux = xml_unescape(raw_xml);
-        // Find non-encrypted .msixbundle / .msix / .appxbundle / .appx filename inside <Files>.
+        // Find non-encrypted .msixbundle / .msix / .appxbundle / .appx `<File ...>` with a valid digest.
         let mut fcur = ux.as_str();
-        while let Some(fpos) = fcur.find("FileName=\"") {
-            let frest = &fcur[fpos + "FileName=\"".len()..];
-            let Some(fend) = frest.find('"') else { break };
-            let fname = &frest[..fend];
-            fcur = &frest[fend + 1..];
+        while let Some(fpos) = fcur.find("<File ") {
+            let frest = &fcur[fpos..];
+            let Some(gt) = frest.find('>') else { break };
+            let (elem, advance) = if frest[..gt].ends_with('/') {
+                (&frest[..=gt], gt + 1)
+            } else if let Some(close) = frest.find("</File>") {
+                (&frest[..close + "</File>".len()], close + "</File>".len())
+            } else {
+                (&frest[..=gt], gt + 1)
+            };
+            fcur = &frest[advance..];
+            let Some(fname) = extract_attr_value(elem, "FileName") else { continue };
             let ext = Path::new(fname).extension().and_then(|e| e.to_str()).unwrap_or("");
-            if ext.eq_ignore_ascii_case("msixbundle")
+            let is_msix_ext = ext.eq_ignore_ascii_case("msixbundle")
                 || ext.eq_ignore_ascii_case("msix")
                 || ext.eq_ignore_ascii_case("appxbundle")
-                || ext.eq_ignore_ascii_case("appx")
-            {
-                id_to_file.insert(num_id.to_owned(), fname.to_owned());
+                || ext.eq_ignore_ascii_case("appx");
+            if is_msix_ext && let Some(digest) = parse_fe3_file_digest(elem) {
+                id_to_file.insert(num_id.to_owned(), (fname.to_owned(), digest));
                 break;
             }
         }
@@ -418,7 +544,7 @@ fn select_best_fe3_candidate(sync_xml: &str, package_identity_name: &str) -> Opt
     let want_lower = package_identity_name.to_ascii_lowercase();
     let mut best: Option<(i32, [u64; 4], Fe3Candidate)> = None;
     for (num_id, (uid, rev, moniker)) in id_to_meta {
-        let Some(fname) = id_to_file.get(&num_id) else { continue };
+        let Some((fname, digest)) = id_to_file.get(&num_id) else { continue };
         let m_lower = moniker.to_ascii_lowercase();
         if !want_lower.is_empty() && !m_lower.starts_with(&format!("{want_lower}_")) {
             continue;
@@ -445,7 +571,14 @@ fn select_best_fe3_candidate(sync_xml: &str, package_identity_name: &str) -> Opt
         };
         let ver = parse_moniker_version(&moniker);
         let score = arch_rank + ext_rank;
-        let cand = Fe3Candidate { update_id: uid, revision: rev, moniker, filename: fname.clone(), version_tuple: ver };
+        let cand = Fe3Candidate {
+            update_id: uid,
+            revision: rev,
+            moniker,
+            filename: fname.clone(),
+            digest: digest.clone(),
+            version_tuple: ver,
+        };
         if best.as_ref().is_none_or(|(bs, bv, _)| (ver, score) > (*bv, *bs)) {
             best = Some((score, ver, cand));
         }
@@ -457,7 +590,7 @@ fn resolve_fe3_msix_download(
     ca_file: &Path,
     wu_category_id: &str,
     package_identity_name: &str,
-) -> Result<(String, String, String), String> {
+) -> Result<(String, String, String, Fe3Digest), String> {
     let now =
         glib::DateTime::now_utc().and_then(|d| d.format("%Y-%m-%dT%H:%M:%SZ")).map_err(|e| e.to_string())?.to_string();
 
@@ -529,7 +662,7 @@ fn resolve_fe3_msix_download(
         "{}.{}.{}.{}",
         cand.version_tuple[0], cand.version_tuple[1], cand.version_tuple[2], cand.version_tuple[3]
     );
-    Ok((dl_url, cand.filename, ver_str))
+    Ok((dl_url, cand.filename, ver_str, cand.digest))
 }
 
 /// Download, verify, silently install, and natively integrate any official Microsoft Store application
@@ -546,13 +679,19 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
     let app_id = msstore_app_id(pid);
     let work = TempWorkDir(pkgmgr_temp_dir(dirs, &app_id)?);
 
-    // 1. Inspect official StoreEdgeFD package manifest (handles Win32 XP* apps directly with SHA-256).
+    // 1. Inspect official StoreEdgeFD package manifest (handles Win32 XP* apps directly with mandatory SHA-256).
     let manifest_url = format!("{STOREEDGE_MANIFEST_BASE}/{pid}");
     let edge = curl_json(&manifest_url, None).ok().map(|v| parse_storeedge_manifest(&v, pid));
 
     let (display_name, version, resolved, dl_path, checksum_verified) = if let Some(ref em) = edge
         && let Some(inst) = em.installer.clone()
     {
+        let expected_sha = inst.installer_sha256.trim().to_ascii_lowercase();
+        if expected_sha.len() != 64 || !expected_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "Microsoft Store manifest for {pid} is missing a valid SHA-256 checksum; refusing unverified download"
+            ));
+        }
         let default_fname = match inst.installer_type {
             WingetInstallerType::Msi | WingetInstallerType::Wix => format!("{app_id}.msi"),
             WingetInstallerType::Zip => format!("{app_id}.zip"),
@@ -563,20 +702,14 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
         let dl_path = work.0.join(&dl_name);
         let _ = writeln!(std::io::stdout(), "Downloading {} ({pid}) from Microsoft Store…", em.name);
         curl_download_file(&inst.installer_url, &dl_path)?;
-        let mut verified = false;
-        if !inst.installer_sha256.is_empty() {
-            let actual = compute_sha256_hex(&dl_path)?;
-            if actual != inst.installer_sha256 {
-                return Err(format!(
-                    "SHA-256 verification failed for {pid}: expected {}, got {actual}",
-                    inst.installer_sha256
-                ));
-            }
-            verified = true;
+        let actual = compute_sha256_hex(&dl_path)?;
+        if actual != expected_sha {
+            return Err(format!("SHA-256 verification failed for {pid}: expected {expected_sha}, got {actual}"));
         }
-        (em.name.clone(), em.version.clone(), inst, dl_path, verified)
+        (em.name.clone(), em.version.clone(), inst, dl_path, true)
     } else {
-        // 2. MSIX / APPX Microsoft Store package (9*): resolve WuCategoryId via DisplayCatalog + FE3 (pinned CA).
+        // 2. MSIX / APPX Microsoft Store package (9*): resolve WuCategoryId via DisplayCatalog + FE3 (pinned CA)
+        //    and strictly verify the FE3 TLS-delivered cryptographic digest before extracting the payload.
         let catalog_url = format!("{DISPLAY_CATALOG_BASE}?bigIds={pid}&market=US&languages=en-US");
         let dc_json = curl_json(&catalog_url, None)?;
         let dc = parse_display_catalog(&dc_json)
@@ -587,16 +720,17 @@ pub fn install_msstore_product(dirs: &XdgDirs, product_id: &str) -> Result<Insta
             dc.title
         };
         let ca_file = ensure_pinned_ms_ca_path(&work.0)?;
-        let (package_url, fname, ver) =
+        let (package_url, fname, ver, digest) =
             resolve_fe3_msix_download(&ca_file, &dc.wu_category_id, &dc.package_identity_name)?;
         let dl_path = work.0.join(&fname);
         let _ = writeln!(std::io::stdout(), "Downloading {title} ({pid}) MSIX package from Microsoft Store…");
         curl_download_file(&package_url, &dl_path)?;
+        verify_fe3_digest(&dl_path, &digest)?;
         let inst = ResolvedWingetInstaller {
             architecture: "x64".to_owned(),
             installer_type: WingetInstallerType::Msix,
             installer_url: package_url,
-            installer_sha256: String::new(),
+            installer_sha256: if digest.alg == Fe3DigestAlg::Sha256 { digest.hex } else { String::new() },
             scope: None,
             switches: WingetSwitches::default(),
             nested_installer_type: None,
@@ -695,13 +829,47 @@ mod tests {
         let sample_sync = r#"
 <UpdateInfo><ID>10</ID><Xml>&lt;UpdateIdentity UpdateID="aaa-111" RevisionNumber="1" /&gt;&lt;ApplicabilityRules&gt;&lt;Metadata&gt;&lt;AppxPackageMetadata&gt;&lt;AppxMetadata PackageMoniker="Microsoft.WindowsCalculator_2018.1.0.0_neutral_~_8wekyb3d8bbwe" /&gt;&lt;/AppxPackageMetadata&gt;&lt;/Metadata&gt;&lt;/ApplicabilityRules&gt;</Xml></UpdateInfo>
 <UpdateInfo><ID>20</ID><Xml>&lt;UpdateIdentity UpdateID="bbb-222" RevisionNumber="2" /&gt;&lt;ApplicabilityRules&gt;&lt;Metadata&gt;&lt;AppxPackageMetadata&gt;&lt;AppxMetadata PackageMoniker="Microsoft.WindowsCalculator_2021.2607.0.0_neutral_~_8wekyb3d8bbwe" /&gt;&lt;/AppxPackageMetadata&gt;&lt;/Metadata&gt;&lt;/ApplicabilityRules&gt;</Xml></UpdateInfo>
-<Update><ID>10</ID><Xml>&lt;Files&gt;&lt;File FileName="old.eappxbundle" /&gt;&lt;/Files&gt;</Xml></Update>
-<Update><ID>20</ID><Xml>&lt;Files&gt;&lt;File FileName="calc.msixbundle" /&gt;&lt;/Files&gt;</Xml></Update>
+<Update><ID>10</ID><Xml>&lt;Files&gt;&lt;File FileName="old.eappxbundle" Digest="OIQEpTlnRhd8OWgcaZCT+Bc0xmI=" DigestAlgorithm="SHA1" /&gt;&lt;/Files&gt;</Xml></Update>
+<Update><ID>20</ID><Xml>&lt;Files&gt;&lt;File FileName="calc.msixbundle" Digest="OIQEpTlnRhd8OWgcaZCT+Bc0xmI=" DigestAlgorithm="SHA1"&gt;&lt;AdditionalDigest Algorithm="SHA256"&gt;uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek=&lt;/AdditionalDigest&gt;&lt;/File&gt;&lt;/Files&gt;</Xml></Update>
 "#;
         let cand = select_best_fe3_candidate(sample_sync, "Microsoft.WindowsCalculator").expect("cand");
         assert_eq!(cand.update_id, "bbb-222");
         assert_eq!(cand.filename, "calc.msixbundle");
         assert_eq!(cand.version_tuple, [2021, 2607, 0, 0]);
+        assert_eq!(cand.digest.alg, Fe3DigestAlg::Sha256);
+        assert_eq!(cand.digest.hex, "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9");
         assert!(EMBEDDED_MS_ROOT_2011.contains("BEGIN CERTIFICATE"));
+
+        // Reject any FE3 file entry missing a cryptographic digest (fail closed).
+        let unsigned_sync = r#"
+<UpdateInfo><ID>20</ID><Xml>&lt;UpdateIdentity UpdateID="bbb-222" RevisionNumber="2" /&gt;&lt;ApplicabilityRules&gt;&lt;Metadata&gt;&lt;AppxPackageMetadata&gt;&lt;AppxMetadata PackageMoniker="Microsoft.WindowsCalculator_2021.2607.0.0_neutral_~_8wekyb3d8bbwe" /&gt;&lt;/AppxPackageMetadata&gt;&lt;/Metadata&gt;&lt;/ApplicabilityRules&gt;</Xml></UpdateInfo>
+<Update><ID>20</ID><Xml>&lt;Files&gt;&lt;File FileName="calc.msixbundle" /&gt;&lt;/Files&gt;</Xml></Update>
+"#;
+        assert!(select_best_fe3_candidate(unsigned_sync, "Microsoft.WindowsCalculator").is_none());
+    }
+
+    #[test]
+    fn verifies_fe3_sha256_and_sha1_digests_and_rejects_tampered_payload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let payload = dir.path().join("pkg.msixbundle");
+        fs::write(&payload, b"hello world").expect("write");
+
+        let sha256_ok = Fe3Digest {
+            alg: Fe3DigestAlg::Sha256,
+            hex: decode_base64_to_hex("uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek=").expect("b64 sha256"),
+        };
+        verify_fe3_digest(&payload, &sha256_ok).expect("valid sha256");
+
+        let sha1_ok = Fe3Digest {
+            alg: Fe3DigestAlg::Sha1,
+            hex: decode_base64_to_hex("Kq5sNclPz7QV2+lfQIuc6R7oRu0=").expect("b64 sha1"),
+        };
+        verify_fe3_digest(&payload, &sha1_ok).expect("valid sha1");
+
+        // Tamper 1 byte -> both SHA-256 and SHA-1 MUST fail closed.
+        fs::write(&payload, b"hello worlD").expect("tamper");
+        assert!(verify_fe3_digest(&payload, &sha256_ok).is_err());
+        assert!(verify_fe3_digest(&payload, &sha1_ok).is_err());
+        assert_eq!(decode_base64_to_hex("not!valid!b64"), None);
     }
 }

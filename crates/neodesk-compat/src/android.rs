@@ -750,6 +750,10 @@ pub fn is_system_android_package(pkg: &str) -> bool {
     if EXACT_SYSTEM.contains(&pkg) {
         return true;
     }
+    // Allow user-installed Google Chrome (uses `com.android.chrome`, unlike AOSP system components).
+    if pkg == "com.android.chrome" {
+        return false;
+    }
     for prefix in [
         "com.android.",
         "org.lineageos.",
@@ -821,6 +825,11 @@ pub fn sync_android_apps_once(dirs: &XdgDirs, notify: bool) -> Result<AndroidSyn
         return Ok(AndroidSyncSummary::default());
     }
     let listed = parse_waydroid_app_list(&String::from_utf8_lossy(&out.stdout));
+    // Guard against transient empty `waydroid app list` during runtime boot/restart so existing
+    // user launchers and icons are never wiped prematurely (`M5`).
+    if listed.is_empty() {
+        return Ok(AndroidSyncSummary::default());
+    }
     let mut live_user_apps: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for (pkg, name) in listed {
         if !is_system_android_package(&pkg) {
@@ -908,13 +917,20 @@ fn export_installed_android_icon(dirs: &XdgDirs, pkg: &str, icon_dst: &Path) -> 
             return true;
         }
     }
-    if Path::new(HELPER).is_file() {
-        let dst_str = icon_dst.to_string_lossy().into_owned();
-        if run_helper(&["android-export-icon", pkg, &dst_str]).is_ok()
-            && fs::metadata(icon_dst).is_ok_and(|m| m.len() >= 128)
-        {
+    // Helper streams verified PNG/WebP icon bytes to stdout without ever writing to $HOME as root (`C1`).
+    if Path::new(HELPER).is_file()
+        && let Ok(out) = Command::new("/usr/bin/pkexec").args([HELPER, "android-export-icon", pkg]).output()
+        && out.status.success()
+        && out.stdout.len() >= 128
+    {
+        if let Some(p) = icon_dst.parent() {
+            let _ = fs::create_dir_all(p);
+        }
+        let tmp = icon_dst.with_extension("neodesk-tmp");
+        if fs::write(&tmp, &out.stdout).is_ok() && fs::rename(&tmp, icon_dst).is_ok() {
             return true;
         }
+        let _ = fs::remove_file(&tmp);
     }
     false
 }
@@ -1054,6 +1070,7 @@ Name: Play Store\npackageName: com.android.vending\ncategories:\nName: YouTube\n
         assert!(is_system_android_package("com.google.android.gms"));
         assert!(is_system_android_package("org.lineageos.jelly"));
         assert!(!is_system_android_package("com.google.android.youtube"));
+        assert!(!is_system_android_package("com.android.chrome"));
         assert!(!is_system_android_package("org.videolan.vlc"));
     }
 }

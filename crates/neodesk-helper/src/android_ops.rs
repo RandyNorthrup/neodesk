@@ -13,7 +13,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -327,23 +328,83 @@ fn detect_media_nodes(dev_dir: &Path) -> Vec<PathBuf> {
     nodes
 }
 
-/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` staging real `$HOME` folders under
-/// `/mnt_extra/neodesk_host/*` (propagated into `/mnt/pass_through/0/emulated/0/*` on boot so
+/// Walk `rel` underneath `root` component-by-component, refusing `..`/absolute components and ANY
+/// symbolic link at `root` or along `rel`. Prevents root helper symlink-following attacks inside `$HOME`.
+fn resolve_no_symlink_path(root: &Path, rel: &Path) -> Result<PathBuf, HelperError> {
+    let root_meta = fs::symlink_metadata(root)
+        .map_err(|err| HelperError::Refused(format!("cannot inspect {}: {err}", root.display())))?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err(HelperError::Refused(format!("refusing symlink or non-directory root {}", root.display())));
+    }
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(seg) => {
+                cur.push(seg);
+                let meta = fs::symlink_metadata(&cur)
+                    .map_err(|err| HelperError::Refused(format!("cannot inspect {}: {err}", cur.display())))?;
+                if meta.file_type().is_symlink() {
+                    return Err(HelperError::Refused(format!("refusing symbolic link at {}", cur.display())));
+                }
+            }
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(HelperError::Refused(format!("invalid path component in {}", rel.display())));
+            }
+        }
+    }
+    Ok(cur)
+}
+
+/// Validate that `<home>/<folder>` is a real directory owned by `expected_uid`, NOT a symlink, and
+/// canonicalizes strictly to `<canonical(home)>/<folder>`.
+fn validate_safe_user_folder(home: &Path, folder: &str, expected_uid: u32) -> Option<PathBuf> {
+    if folder.is_empty() || folder.contains('/') || folder.contains("..") {
+        return None;
+    }
+    let home_meta = fs::symlink_metadata(home).ok()?;
+    if home_meta.file_type().is_symlink() || !home_meta.is_dir() || home_meta.uid() != expected_uid {
+        return None;
+    }
+    let target = home.join(folder);
+    let meta = fs::symlink_metadata(&target).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != expected_uid {
+        return None;
+    }
+    let canon_home = fs::canonicalize(home).ok()?;
+    let canon_target = fs::canonicalize(&target).ok()?;
+    if canon_target != canon_home.join(folder) {
+        return None;
+    }
+    if canon_target.to_string_lossy().chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    Some(canon_target)
+}
+
+/// Render `/var/lib/waydroid/lxc/waydroid/config_neodesk` staging ONLY validated real `$HOME` folders
+/// under `/mnt_extra/neodesk_host/*` (propagated into `/mnt/pass_through/0/emulated/0/*` on boot so
 /// Android 13 `MediaProvider` FUSE exposes them at `/storage/emulated/0/*`) alongside USB Host
 /// (`/dev/bus/usb`), existing V4L2 media nodes, and verified non-keyboard gamepads.
-fn render_neodesk_lxc_io_config(home_dir: &Path, media_nodes: &[PathBuf], gamepad_nodes: &[PathBuf]) -> String {
+fn render_neodesk_lxc_io_config(
+    safe_folder_mounts: &[(PathBuf, &str)],
+    media_nodes: &[PathBuf],
+    gamepad_nodes: &[PathBuf],
+) -> String {
     use std::fmt::Write as _;
 
     let mut out = String::from(
         "# Managed automatically by NeoDesk OS (neodesk-helper android-configure-io).\n\
          # Bind-mounts real user folders and safe hardware I/O directly into the Android container.\n",
     );
-    for (host_name, android_name) in USER_FOLDER_MOUNTS {
-        let src = home_dir.join(host_name);
+    for (src, android_name) in safe_folder_mounts {
+        let src_s = src.to_string_lossy();
+        if src_s.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            continue;
+        }
         let _ = writeln!(
             out,
-            "lxc.mount.entry = {} mnt_extra/neodesk_host/{android_name} none rbind,create=dir,optional 0 0",
-            src.display()
+            "lxc.mount.entry = {src_s} mnt_extra/neodesk_host/{android_name} none rbind,create=dir,optional 0 0",
         );
     }
     out.push_str("lxc.mount.entry = /dev/bus/usb dev/bus/usb none rbind,create=dir,optional 0 0\n");
@@ -372,7 +433,7 @@ fn ensure_lxc_include_line(config_text: &str, include_path: &Path) -> String {
     lines.join("\n") + "\n"
 }
 
-fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Result<(u32, PathBuf), HelperError> {
+fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Result<(u32, u32, PathBuf), HelperError> {
     if username.is_empty()
         || username.len() > 64
         || !username.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
@@ -392,6 +453,7 @@ fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Resul
         let cols: Vec<&str> = line.split(':').collect();
         if cols.len() >= 6 && cols[0] == username {
             let uid = cols[2].parse::<u32>().unwrap_or(0);
+            let gid = cols[3].parse::<u32>().unwrap_or(0);
             let home = PathBuf::from(cols[5]);
             if uid < 1000 || !home.is_absolute() || home == Path::new("/") {
                 return Err(HelperError::Refused(format!("user {username:?} is not a human desktop account")));
@@ -407,47 +469,55 @@ fn resolve_authorized_human_user(username: &str, env: &Environment<'_>) -> Resul
             if home.to_string_lossy().chars().any(|c| c.is_control() || c.is_whitespace()) {
                 return Err(HelperError::Refused("home directory path contains unsupported whitespace".to_owned()));
             }
-            return Ok((uid, home));
+            return Ok((uid, gid, home));
         }
     }
     Err(HelperError::Refused(format!("unknown user {username:?}")))
 }
 
 /// Configure full native Android I/O for `username` (`H261`):
-/// - Bind-mount real `$HOME/{Downloads,Documents,Pictures,Music,Videos}` into Android shared storage
-///   with symmetric `media_rw` (`1023`) + user POSIX ACLs so files read/write cleanly both ways.
-/// - Clean up any legacy broken host symlinks inside `~/.local/share/waydroid/data/media/0/`.
+/// - Bind-mount ONLY validated non-symlink user-owned `$HOME/{Downloads,Documents,Pictures,Music,Videos}`
+///   into Android shared storage with symmetric `media_rw` (`1023`) + user POSIX ACLs applied with dropped
+///   unprivileged `(uid, gid)`.
+/// - Clean up any legacy broken host symlinks inside `~/.local/share/waydroid/data/media/0/` without
+///   traversing symlinks along the path.
 /// - Expose `/dev/bus/usb`, `/dev/media*`, and verified non-keyboard gamepads into LXC.
 /// - Advertise `android.hardware.usb.host.xml` and reload `firewalld` so `waydroid0` NAT is active.
 pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
-    let (uid, home) = resolve_authorized_human_user(username, env)?;
+    let (uid, gid, home) = resolve_authorized_human_user(username, env)?;
     let lxc_config = Path::new(WAYDROID_LXC_CONFIG);
     let lxc_neodesk = Path::new(WAYDROID_LXC_NEODESK);
     if !lxc_config.is_file() {
         return Err(HelperError::Failed("Android runtime is not initialized yet — run android-init first.".to_owned()));
     }
 
-    // 1. Clean legacy dangling host symlinks in `<home>/.local/share/waydroid/data/media/0` and apply
-    //    symmetric POSIX ACLs on the real user folders so Android `MediaProvider` (supplementary group
-    //    `media_rw` = 1023) and the Linux user both have seamless read/write/create/delete access.
-    let media_root = home.join(".local/share/waydroid/data/media/0");
+    // 1. Validate each user folder (must be a real directory owned by `uid`, zero symlinks) before
+    //    applying POSIX ACLs as the unprivileged user `(uid, gid)` or emitting LXC bind mounts.
+    let safe_media_root = resolve_no_symlink_path(&home, Path::new(".local/share/waydroid/data/media/0")).ok();
     let acl_spec = format!(
         "u:{ANDROID_MEDIA_RW_ID}:rwx,d:u:{ANDROID_MEDIA_RW_ID}:rwx,\
          g:{ANDROID_MEDIA_RW_ID}:rwx,d:g:{ANDROID_MEDIA_RW_ID}:rwx,\
          u:{uid}:rwx,d:u:{uid}:rwx"
     );
+    let mut safe_mounts: Vec<(PathBuf, &str)> = Vec::new();
     for (host_name, android_name) in USER_FOLDER_MOUNTS {
-        let real_dir = home.join(host_name);
-        if real_dir.is_dir() && Path::new(SETFACL).is_file() {
-            let _ = Command::new(SETFACL).args(["-m", &acl_spec]).arg(&real_dir).status();
+        if let Some(real_dir) = validate_safe_user_folder(&home, host_name, uid) {
+            if Path::new(SETFACL).is_file() {
+                // Drop root privileges before calling setfacl so even a TOCTOU swap cannot alter
+                // ACLs on any path the target user does not own.
+                let _ = Command::new(SETFACL).uid(uid).gid(gid).args(["-m", &acl_spec]).arg(&real_dir).status();
+            }
+            safe_mounts.push((real_dir, android_name));
         }
-        if media_root.is_dir() {
+        if let Some(ref media_root) = safe_media_root
+            && media_root.is_dir()
+        {
             let mp = media_root.join(android_name);
             if let Ok(meta) = fs::symlink_metadata(&mp)
                 && meta.file_type().is_symlink()
             {
                 let _ = fs::remove_file(&mp);
-                let _ = fs::create_dir_all(&mp);
+                let _ = fs::create_dir(&mp);
             }
         }
     }
@@ -455,7 +525,7 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
     // 2. Write `/var/lib/waydroid/lxc/waydroid/config_neodesk` atomically & ensure LXC includes it.
     let media_nodes = detect_media_nodes(Path::new("/dev"));
     let gamepads = detect_gamepad_nodes(Path::new("/dev/input"), Path::new("/sys/class/input"));
-    let body = render_neodesk_lxc_io_config(&home, &media_nodes, &gamepads);
+    let body = render_neodesk_lxc_io_config(&safe_mounts, &media_nodes, &gamepads);
     let tmp = lxc_neodesk.with_extension("neodesk-tmp");
     fs::write(&tmp, body.as_bytes())?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
@@ -507,7 +577,7 @@ pub(crate) fn android_configure_io(username: &str, env: &mut Environment<'_>) ->
     let _ = writeln!(
         std::io::stdout(),
         "Configured Android I/O for {username} ({} user folders, USB host, {} gamepad node(s)).",
-        USER_FOLDER_MOUNTS.len(),
+        safe_mounts.len(),
         gamepads.len()
     );
     Ok(())
@@ -992,11 +1062,13 @@ pub(crate) fn android_gsf_id(env: &mut Environment<'_>) -> Result<(), HelperErro
     if raw.as_deref().is_none_or(|s| s.trim().is_empty())
         && Path::new("/usr/bin/sqlite3").is_file()
         && let Ok((_, _, home)) = resolve_caller_human_user(env)
+        && let Ok(host_db) = resolve_no_symlink_path(
+            &home,
+            Path::new(".local/share/waydroid/data/data/com.google.android.gsf/databases/gservices.db"),
+        )
+        && host_db.is_file()
     {
-        let host_db = home.join(".local/share/waydroid/data/data/com.google.android.gsf/databases/gservices.db");
-        if host_db.is_file() {
-            raw = run_checked("/usr/bin/sqlite3", &[&host_db.to_string_lossy(), QUERY]).ok();
-        }
+        raw = run_checked("/usr/bin/sqlite3", &[&host_db.to_string_lossy(), QUERY]).ok();
     }
     let id = raw.as_deref().and_then(|s| s.lines().map(str::trim).find(|l| !l.is_empty())).unwrap_or("");
     if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -1049,43 +1121,33 @@ fn score_apk_icon_entry(name: &str) -> i32 {
     score
 }
 
-/// Extract the highest-resolution launcher icon for an already-installed Android package (including apps
-/// installed directly inside Google Play Store) into `<caller_home>/.local/share/neodesk/compat/icons/` (`H263`).
-pub(crate) fn android_export_icon(
-    package_name: &str,
-    dest_raw: &str,
-    env: &mut Environment<'_>,
-) -> Result<(), HelperError> {
+fn is_valid_raster_icon(bytes: &[u8]) -> bool {
+    const MAX_ICON_BYTES: usize = 4 * 1024 * 1024;
+    if bytes.len() < 128 || bytes.len() > MAX_ICON_BYTES {
+        return false;
+    }
+    let is_png = bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+    let is_webp = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    is_png || is_webp
+}
+
+/// Extract the highest-resolution raster launcher icon for an already-installed Android package
+/// (including apps installed directly inside Google Play Store) and stream raw PNG/WebP bytes to
+/// stdout so the unprivileged caller writes its own icon file with zero root writes in `$HOME` (`H263`).
+pub(crate) fn android_export_icon(package_name: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
     validate_android_pkg_name(package_name)?;
-    let (uid, gid, home) = resolve_caller_human_user(env)?;
-    let allowed_dir = home.join(".local/share/neodesk/compat/icons");
-    let dest = Path::new(dest_raw);
-    if !dest.is_absolute()
-        || dest.components().any(|c| matches!(c, Component::ParentDir))
-        || dest.parent() != Some(allowed_dir.as_path())
-    {
-        return Err(HelperError::Refused(format!("destination must be inside {}", allowed_dir.display())));
-    }
-    let Some(fname) = dest.file_name().and_then(|s| s.to_str()) else {
-        return Err(HelperError::Refused("missing destination filename".to_owned()));
-    };
-    if !Path::new(fname).extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))
-        || !fname.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        return Err(HelperError::Refused(format!("invalid icon filename {fname:?}")));
-    }
+    let (_uid, _gid, home) = resolve_caller_human_user(env)?;
+    let waydroid_data = resolve_no_symlink_path(&home, Path::new(".local/share/waydroid/data"))?;
 
-    fs::create_dir_all(&allowed_dir)?;
-    let _ = std::os::unix::fs::chown(&allowed_dir, Some(uid), Some(gid));
-
-    let waydroid_data = home.join(".local/share/waydroid/data");
-    // 1. Prefer Waydroid's already-rendered adaptive PNG icon if valid (>= 256 bytes, PNG header).
-    let rendered = waydroid_data.join("icons").join(format!("{package_name}.png"));
-    if let Ok(bytes) = fs::read(&rendered)
+    // 1. Prefer Waydroid's already-rendered adaptive PNG icon if valid (refusing any symlink along the path).
+    if let Ok(rendered) = resolve_no_symlink_path(&waydroid_data, Path::new(&format!("icons/{package_name}.png")))
+        && let Ok(meta) = fs::symlink_metadata(&rendered)
+        && meta.file_type().is_file()
+        && let Ok(bytes) = fs::read(&rendered)
         && bytes.len() >= 256
-        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && is_valid_raster_icon(&bytes)
     {
-        write_user_owned_file(dest, &bytes, uid, gid)?;
+        std::io::stdout().write_all(&bytes)?;
         return Ok(());
     }
 
@@ -1098,8 +1160,8 @@ pub(crate) fn android_export_icon(
         .or_else(|| pm_out.lines().find_map(|l| l.trim().strip_prefix("package:")))
         .and_then(|p| p.strip_prefix("/data/"))
         .ok_or_else(|| HelperError::Failed(format!("could not locate installed APK for {package_name}")))?;
-    let host_apk = waydroid_data.join(rel_apk);
-    if !host_apk.is_file() {
+    let host_apk = resolve_no_symlink_path(&waydroid_data, Path::new(rel_apk))?;
+    if !fs::symlink_metadata(&host_apk).is_ok_and(|m| m.file_type().is_file()) {
         return Err(HelperError::Failed(format!("APK path not accessible on host for {package_name}")));
     }
     let list_out = run_checked(BSDTAR, &["-tf", &host_apk.to_string_lossy()])?;
@@ -1115,19 +1177,10 @@ pub(crate) fn android_export_icon(
         .ok_or_else(|| HelperError::Failed(format!("no raster icon entry in APK for {package_name}")))?;
 
     let extracted = Command::new(BSDTAR).args(["-xOf"]).arg(&host_apk).arg("--").arg(&best_entry).output()?;
-    if !extracted.status.success() || extracted.stdout.len() < 128 {
-        return Err(HelperError::Failed(format!("could not extract icon entry {best_entry}")));
+    if !extracted.status.success() || !is_valid_raster_icon(&extracted.stdout) {
+        return Err(HelperError::Failed(format!("could not extract valid raster icon entry {best_entry}")));
     }
-    write_user_owned_file(dest, &extracted.stdout, uid, gid)?;
-    Ok(())
-}
-
-fn write_user_owned_file(dest: &Path, bytes: &[u8], uid: u32, gid: u32) -> Result<(), HelperError> {
-    let tmp = dest.with_extension("neodesk-tmp");
-    fs::write(&tmp, bytes)?;
-    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
-    let _ = std::os::unix::fs::chown(&tmp, Some(uid), Some(gid));
-    fs::rename(&tmp, dest)?;
+    std::io::stdout().write_all(&extracted.stdout)?;
     Ok(())
 }
 
@@ -1233,10 +1286,40 @@ mod tests {
                 > score_apk_icon_entry("res/mipmap-hdpi-v4/ic_launcher.png")
         );
         assert_eq!(score_apk_icon_entry("res/mipmap-xxxhdpi-v4/ic_launcher_background.png"), -1);
+        assert!(matches!(android_export_icon("../evil", &mut env), Err(HelperError::Refused(_))));
+        assert!(matches!(android_export_icon("bad;pkg", &mut env), Err(HelperError::Refused(_))));
+    }
+
+    #[test]
+    fn refuses_symlink_traversal_in_user_folders_and_waydroid_paths() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let fake_home = tmp.path().join("home");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(fake_home.join("Documents")).expect("docs");
+        fs::create_dir_all(&outside).expect("outside");
+        std::os::unix::fs::symlink(&outside, fake_home.join("Downloads")).expect("symlink downloads");
+        let my_uid = fs::symlink_metadata(&fake_home).expect("meta").uid();
+
+        // Real user-owned directory passes; symlinked directory is strictly refused.
+        assert_eq!(
+            validate_safe_user_folder(&fake_home, "Documents", my_uid),
+            Some(fs::canonicalize(fake_home.join("Documents")).expect("canon"))
+        );
+        assert_eq!(validate_safe_user_folder(&fake_home, "Downloads", my_uid), None);
+        assert_eq!(validate_safe_user_folder(&fake_home, "Documents", my_uid.wrapping_add(1)), None);
+
+        // `resolve_no_symlink_path` rejects symlinks anywhere along the path and rejects `..`.
+        fs::create_dir_all(fake_home.join(".local/share")).expect("share");
+        std::os::unix::fs::symlink(&outside, fake_home.join(".local/share/waydroid")).expect("symlink wd");
         assert!(matches!(
-            android_export_icon("org.example.app", "/etc/evil.png", &mut env),
+            resolve_no_symlink_path(&fake_home, Path::new(".local/share/waydroid/data")),
             Err(HelperError::Refused(_))
         ));
+        assert!(matches!(
+            resolve_no_symlink_path(&fake_home, Path::new("Documents/../outside")),
+            Err(HelperError::Refused(_))
+        ));
+        assert!(resolve_no_symlink_path(&fake_home, Path::new("Documents")).is_ok());
     }
 
     #[test]
@@ -1276,8 +1359,10 @@ mod tests {
 
     #[test]
     fn renders_neodesk_lxc_io_config_and_inserts_include_after_session() {
+        let safe_mounts =
+            vec![(PathBuf::from("/home/alex/Downloads"), "Download"), (PathBuf::from("/home/alex/Videos"), "Movies")];
         let cfg = render_neodesk_lxc_io_config(
-            Path::new("/home/alex"),
+            &safe_mounts,
             &[PathBuf::from("/dev/media0")],
             &[PathBuf::from("/dev/input/js0"), PathBuf::from("/dev/input/event14")],
         );
@@ -1325,6 +1410,9 @@ mod tests {
         assert!(matches!(resolve_authorized_human_user("root", &env), Err(HelperError::Refused(_))));
         assert!(matches!(resolve_authorized_human_user("bob", &env), Err(HelperError::Refused(_))));
         assert!(matches!(resolve_authorized_human_user("../evil", &env), Err(HelperError::Refused(_))));
-        assert_eq!(resolve_authorized_human_user("alex", &env).expect("alex"), (1000, PathBuf::from("/home/alex")));
+        assert_eq!(
+            resolve_authorized_human_user("alex", &env).expect("alex"),
+            (1000, 1000, PathBuf::from("/home/alex"))
+        );
     }
 }

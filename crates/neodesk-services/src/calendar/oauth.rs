@@ -444,13 +444,25 @@ fn accept_with_timeout(
 ) -> Result<(std::net::TcpStream, std::net::SocketAddr), CalendarError> {
     use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
     use std::os::fd::AsFd;
+    use std::time::Instant;
 
-    let wait_ms = u16::try_from(timeout.as_millis()).unwrap_or(u16::MAX);
-    let mut fds = [PollFd::new(listener.as_fd(), PollFlags::POLLIN)];
-    match poll(&mut fds, PollTimeout::from(wait_ms)) {
-        Ok(0) => Err(CalendarError::new("timed out waiting for browser OAuth sign-in")),
-        Ok(_) => listener.accept().map_err(|err| CalendarError(format!("accept OAuth callback failed: {err}"))),
-        Err(err) => Err(CalendarError(format!("poll OAuth callback socket failed: {err}"))),
+    // Poll in 1 s slices until the full `timeout` (180 s) elapses so 2FA browser sign-ins are never
+    // truncated at `u16::MAX` ms (~65 s) (`M1`).
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(CalendarError::new("timed out waiting for browser OAuth sign-in"));
+        }
+        let slice_ms = u16::try_from(remaining.as_millis().min(1000)).unwrap_or(1000);
+        let mut fds = [PollFd::new(listener.as_fd(), PollFlags::POLLIN)];
+        match poll(&mut fds, PollTimeout::from(slice_ms)) {
+            Ok(0) | Err(nix::errno::Errno::EINTR) => {}
+            Ok(_) => {
+                return listener.accept().map_err(|err| CalendarError(format!("accept OAuth callback failed: {err}")));
+            }
+            Err(err) => return Err(CalendarError(format!("poll OAuth callback socket failed: {err}"))),
+        }
     }
 }
 

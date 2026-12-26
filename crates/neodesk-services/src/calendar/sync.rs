@@ -198,8 +198,64 @@ pub struct NewCalendarEvent {
     pub all_day: bool,
 }
 
+/// Detect the local system IANA timezone (e.g. `America/Los_Angeles`), falling back to `UTC` (`H1`).
+#[must_use]
+pub fn local_iana_timezone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let clean = tz.trim().trim_start_matches(':');
+        if !clean.is_empty() && !clean.contains('"') && !clean.contains('\n') {
+            return clean.to_owned();
+        }
+    }
+    if let Ok(link) = std::fs::read_link("/etc/localtime") {
+        let s = link.to_string_lossy();
+        if let Some((_, zone)) = s.split_once("zoneinfo/")
+            && !zone.is_empty()
+            && !zone.contains('"')
+        {
+            return zone.to_owned();
+        }
+    }
+    "UTC".to_owned()
+}
+
+/// Compute the exclusive next ISO calendar date (`YYYY-MM-DD` + 1 day) required by Google Calendar & Microsoft Graph
+/// for all-day events (`M2`).
+#[must_use]
+pub fn next_iso_date(date: &str) -> String {
+    let mut parts = date.split('-');
+    if let (Some(y), Some(m), Some(d)) = (
+        parts.next().and_then(|s| s.parse::<i32>().ok()),
+        parts.next().and_then(|s| s.parse::<i32>().ok()),
+        parts.next().and_then(|s| s.parse::<i32>().ok()),
+    ) && let Ok(dt) = glib::DateTime::from_utc(y, m, d, 12, 0, 0.0)
+        && let Ok(next) = dt.add_days(1)
+        && let Ok(fmt) = next.format("%Y-%m-%d")
+    {
+        return fmt.to_string();
+    }
+    date.to_owned()
+}
+
+/// Compute default end time (`start + 1 hour`, clamped to `23:59`) when the user leaves end time blank (`M3`).
+#[must_use]
+pub fn default_end_time(start: &str) -> String {
+    let mut parts = start.split(':');
+    if let (Some(h), Some(m)) =
+        (parts.next().and_then(|s| s.parse::<u32>().ok()), parts.next().and_then(|s| s.parse::<u32>().ok()))
+        && h < 24
+        && m < 60
+    {
+        if h >= 23 {
+            return "23:59".to_owned();
+        }
+        return format!("{:02}:{:02}", h + 1, m);
+    }
+    "10:00".to_owned()
+}
+
 /// Create a calendar event directly on the user's linked Google Calendar or Microsoft Outlook Calendar
-/// and persist any rotated OAuth refresh token back into `keyring`.
+/// in the user's local IANA timezone and persist any rotated OAuth refresh token back into `keyring`.
 ///
 /// # Errors
 /// Returns an error if credentials are missing, the provider rejects the request, or the endpoint is invalid.
@@ -219,8 +275,20 @@ pub fn create_remote_event(
         .ok_or_else(|| CalendarError::new("no credential stored in the login keyring"))?;
     let base = validate_endpoint(&account.endpoint)?;
     let session = soup::Session::builder().timeout(REQUEST_TIMEOUT_S).build();
-    let start_t = if input.all_day || input.start_time.trim().is_empty() { "09:00" } else { input.start_time.trim() };
-    let end_t = if input.all_day || input.end_time.trim().is_empty() { "10:00" } else { input.end_time.trim() };
+    let tz = local_iana_timezone();
+    let start_t = if input.all_day || input.start_time.trim().is_empty() {
+        "09:00".to_owned()
+    } else {
+        input.start_time.trim().to_owned()
+    };
+    let end_t = if input.all_day {
+        "00:00".to_owned()
+    } else if input.end_time.trim().is_empty() {
+        default_end_time(&start_t)
+    } else {
+        input.end_time.trim().to_owned()
+    };
+    let next_day = next_iso_date(&input.date);
 
     match account.provider {
         Provider::Google => {
@@ -233,14 +301,14 @@ pub fn create_remote_event(
                     "summary": title,
                     "location": input.location.trim(),
                     "start": { "date": input.date },
-                    "end": { "date": input.date },
+                    "end": { "date": next_day },
                 })
             } else {
                 json!({
                     "summary": title,
                     "location": input.location.trim(),
-                    "start": { "dateTime": format!("{}T{start_t}:00Z", input.date) },
-                    "end": { "dateTime": format!("{}T{end_t}:00Z", input.date) },
+                    "start": { "dateTime": format!("{}T{start_t}:00", input.date), "timeZone": tz },
+                    "end": { "dateTime": format!("{}T{end_t}:00", input.date), "timeZone": tz },
                 })
             };
             let url = format!("{base}/calendar/v3/calendars/primary/events");
@@ -263,8 +331,8 @@ pub fn create_remote_event(
                 provider: Provider::Google,
                 title: title.to_owned(),
                 start_date: input.date.clone(),
-                start_time: if input.all_day { String::new() } else { start_t.to_owned() },
-                end_time: if input.all_day { String::new() } else { end_t.to_owned() },
+                start_time: if input.all_day { String::new() } else { start_t },
+                end_time: if input.all_day { String::new() } else { end_t },
                 location: input.location.trim().to_owned(),
                 all_day: input.all_day,
             })
@@ -280,16 +348,16 @@ pub fn create_remote_event(
                     "subject": title,
                     "isAllDay": true,
                     "location": { "displayName": input.location.trim() },
-                    "start": { "dateTime": format!("{}T00:00:00", input.date), "timeZone": "UTC" },
-                    "end": { "dateTime": format!("{}T23:59:59", input.date), "timeZone": "UTC" },
+                    "start": { "dateTime": format!("{}T00:00:00", input.date), "timeZone": tz },
+                    "end": { "dateTime": format!("{next_day}T00:00:00"), "timeZone": tz },
                 })
             } else {
                 json!({
                     "subject": title,
                     "isAllDay": false,
                     "location": { "displayName": input.location.trim() },
-                    "start": { "dateTime": format!("{}T{start_t}:00", input.date), "timeZone": "UTC" },
-                    "end": { "dateTime": format!("{}T{end_t}:00", input.date), "timeZone": "UTC" },
+                    "start": { "dateTime": format!("{}T{start_t}:00", input.date), "timeZone": tz },
+                    "end": { "dateTime": format!("{}T{end_t}:00", input.date), "timeZone": tz },
                 })
             };
             let url = format!("{base}/me/events");
@@ -312,8 +380,8 @@ pub fn create_remote_event(
                 provider: Provider::Microsoft,
                 title: title.to_owned(),
                 start_date: input.date.clone(),
-                start_time: if input.all_day { String::new() } else { start_t.to_owned() },
-                end_time: if input.all_day { String::new() } else { end_t.to_owned() },
+                start_time: if input.all_day { String::new() } else { start_t },
+                end_time: if input.all_day { String::new() } else { end_t },
                 location: input.location.trim().to_owned(),
                 all_day: input.all_day,
             })
@@ -415,8 +483,9 @@ fn sync_account_with_rotation(account: &Account, secret: &str) -> Result<SyncWit
             let resolved =
                 resolve_oauth_token(&session, secret, "https://login.microsoftonline.com/common/oauth2/v2.0/token")?;
             let auth = format!("Bearer {}", resolved.access_token);
+            let prefer_tz = format!("outlook.timezone=\"{}\"", local_iana_timezone());
             let cal_url = format!("{base}/me/calendarView?startDateTime={start_iso}&endDateTime={end_iso}&$top=100");
-            let ev_body = http_request(&session, "GET", &cal_url, &auth, &[], None)?;
+            let ev_body = http_request(&session, "GET", &cal_url, &auth, &[("Prefer", &prefer_tz)], None)?;
             let events = parse_microsoft_events(&ev_body, &account.id);
             let lists_url = format!("{base}/me/todo/lists");
             let mut reminders = Vec::new();
@@ -694,5 +763,10 @@ mod tests {
 
         // Second active_bearer_token call must reuse the cached unexpired token without hitting the network!
         assert_eq!(active_bearer_token(&account, &keyring).unwrap(), "fresh_tok_2");
+
+        // Verify local date math and smart default end times (`H1`, `M2`, `M3`).
+        assert_eq!(next_iso_date("2026-12-31"), "2027-01-01");
+        assert_eq!(default_end_time("14:00"), "15:00");
+        assert_eq!(default_end_time("23:30"), "23:59");
     }
 }
