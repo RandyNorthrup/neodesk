@@ -106,6 +106,53 @@ pub fn explain(message: &str) -> String {
 /// A pairing question: (title, question, the answer goes here: true for yes).
 pub type Confirm = Rc<dyn Fn(String, String, oneshot::Sender<bool>)>;
 
+/// What kind of Bluetooth pairing secret BlueZ is asking the user to enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretKind {
+    /// Legacy PIN code (1–16 UTF-8 bytes, e.g. `"0000"` or `"1234"`).
+    PinCode,
+    /// Numeric 6-digit passkey (`000000`–`999999`).
+    Passkey,
+}
+
+impl SecretKind {
+    /// Wire/diagnostic name for this secret prompt kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PinCode => "pin",
+            Self::Passkey => "passkey",
+        }
+    }
+}
+
+/// An interactive PIN or passkey prompt: `(title, prompt, kind, answer: None if cancelled)`.
+pub type PromptSecret = Rc<dyn Fn(String, String, SecretKind, oneshot::Sender<Option<String>>)>;
+
+/// Validate a Bluetooth legacy PIN code (1–16 UTF-8 bytes, matching BlueZ `Agent1.RequestPinCode`).
+///
+/// # Errors
+/// Returns an error description if the PIN is empty or exceeds 16 bytes.
+pub fn validate_pin_code(raw: &str) -> Result<String, &'static str> {
+    let pin = raw.trim();
+    if pin.is_empty() || pin.len() > 16 {
+        return Err("PIN code must be 1 to 16 characters");
+    }
+    Ok(pin.to_owned())
+}
+
+/// Validate and parse a Bluetooth 6-digit numeric passkey (`0..=999_999`).
+///
+/// # Errors
+/// Returns an error description if the passkey is not an integer in `0..=999_999`.
+pub fn parse_passkey(raw: &str) -> Result<u32, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Passkey must be digits (000000–999999)");
+    }
+    trimmed.parse::<u32>().ok().filter(|&n| n <= 999_999).ok_or("Passkey must be between 000000 and 999999")
+}
+
 /// BlueZ's objects, cached; listeners hear about every change.
 pub struct BlueZ {
     bus: Option<Connection>,
@@ -476,12 +523,13 @@ impl BlueZ {
         });
     }
 
-    /// Pair, then trust and connect; a pairing agent of the bar's own confirms codes through `confirm`.
-    pub fn pair(self: &Rc<Self>, path: &str, name: &str, confirm: Confirm) {
+    /// Pair, then trust and connect; a pairing agent of the bar's own confirms codes through `confirm` and asks for
+    /// PINs / passkeys through `prompt_secret`.
+    pub fn pair(self: &Rc<Self>, path: &str, name: &str, confirm: Confirm, prompt_secret: PromptSecret) {
         let Some(bus) = self.bus.clone() else { return };
         self.scan(false);
         let (this, path, name) = (Rc::clone(self), path.to_owned(), name.to_owned());
-        dbus::spawn(async move { pair(this, bus, path, name, confirm).await });
+        dbus::spawn(async move { pair(this, bus, path, name, confirm, prompt_secret).await });
     }
 }
 
@@ -503,12 +551,14 @@ fn unblock(then: Box<dyn FnOnce()>) {
 /// What the agent asks the bar to do, answered on the main loop.
 enum AgentEvent {
     Ask { question: String, answer: oneshot::Sender<bool> },
+    AskSecret { prompt: String, kind: SecretKind, answer: oneshot::Sender<Option<String>> },
     Notify { summary: String, body: String },
 }
 
 /// A BlueZ pairing agent for one `Pair()` call (served by zbus on its own thread; it asks the bar through a channel).
 ///
-/// A code the device shows is confirmed in a flyout; a code to type on the device is shown as a notification.
+/// A code the device shows is confirmed in a flyout; PINs and passkeys are entered in an interactive prompt; a code
+/// to type on the device is shown as a notification.
 pub struct Agent {
     device: String,
     name: String,
@@ -541,6 +591,15 @@ impl Agent {
         }
     }
 
+    async fn ask_secret(&self, prompt: String, kind: SecretKind) -> Result<String, AgentError> {
+        let (answer, answered) = oneshot::channel();
+        let _ = self.events.unbounded_send(AgentEvent::AskSecret { prompt, kind, answer });
+        match answered.await {
+            Ok(Some(secret)) => Ok(secret),
+            _ => Err(AgentError::Rejected("Pairing cancelled".to_owned())),
+        }
+    }
+
     fn tell(&self, summary: String, body: String) {
         let _ = self.events.unbounded_send(AgentEvent::Notify { summary, body });
     }
@@ -553,9 +612,10 @@ impl Agent {
 impl Agent {
     fn release(&self) {}
 
-    fn request_pin_code(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<String, AgentError> {
+    async fn request_pin_code(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<String, AgentError> {
         self.check(&device)?;
-        Ok("0000".to_owned()) // legacy devices with a fixed PIN
+        let raw = self.ask_secret(format!("Enter the PIN code for {}", self.name), SecretKind::PinCode).await?;
+        validate_pin_code(&raw).map_err(|msg| AgentError::Rejected(msg.to_owned()))
     }
 
     fn display_pin_code(&self, device: zbus::zvariant::ObjectPath<'_>, pincode: String) -> Result<(), AgentError> {
@@ -564,13 +624,11 @@ impl Agent {
         Ok(())
     }
 
-    fn request_passkey(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<u32, AgentError> {
+    async fn request_passkey(&self, device: zbus::zvariant::ObjectPath<'_>) -> Result<u32, AgentError> {
         self.check(&device)?;
-        self.tell(
-            format!("Could not pair with {}", self.name),
-            "It needs a passkey typed here: use Bluetooth settings.".to_owned(),
-        );
-        Err(AgentError::Rejected("Passkey entry not supported".to_owned()))
+        let raw =
+            self.ask_secret(format!("Enter the 6-digit passkey shown on {}", self.name), SecretKind::Passkey).await?;
+        parse_passkey(&raw).map_err(|msg| AgentError::Rejected(msg.to_owned()))
     }
 
     fn display_passkey(
@@ -624,9 +682,16 @@ impl ServedAgent {
     }
 }
 
-/// Serve a pairing agent for the device at `path` on `bus`: its questions go to `confirm`, what it shows goes out as
-/// notifications (`PairingAgent.serve`).
-pub async fn serve_agent(bluez: &Rc<BlueZ>, bus: &Connection, path: &str, name: &str, confirm: Confirm) -> ServedAgent {
+/// Serve a pairing agent for the device at `path` on `bus`: confirmation prompts go to `confirm`, PIN/passkey
+/// prompts go to `prompt_secret`, and display-only codes go out as notifications (`PairingAgent.serve`).
+pub async fn serve_agent(
+    bluez: &Rc<BlueZ>,
+    bus: &Connection,
+    path: &str,
+    name: &str,
+    confirm: Confirm,
+    prompt_secret: PromptSecret,
+) -> ServedAgent {
     let (events, mut received) = mpsc::unbounded();
     let agent = Agent { device: path.to_owned(), name: name.to_owned(), events };
     let served = bus.object_server().at(AGENT_PATH, agent).await.unwrap_or(false);
@@ -636,6 +701,9 @@ pub async fn serve_agent(bluez: &Rc<BlueZ>, bus: &Connection, path: &str, name: 
             match event {
                 AgentEvent::Notify { summary, body } => bluez.notify.send(&summary, &body, None, -1),
                 AgentEvent::Ask { question, answer } => confirm(format!("Pair with {name}"), question, answer),
+                AgentEvent::AskSecret { prompt, kind, answer } => {
+                    prompt_secret(format!("Pair with {name}"), prompt, kind, answer);
+                }
             }
         }
     });
@@ -643,11 +711,18 @@ pub async fn serve_agent(bluez: &Rc<BlueZ>, bus: &Connection, path: &str, name: 
 }
 
 /// Register the agent, pair, and clean up when BlueZ answers (all without blocking the bar).
-async fn pair(bluez: Rc<BlueZ>, bus: Connection, path: String, name: String, confirm: Confirm) {
-    let agent = serve_agent(&bluez, &bus, &path, &name, confirm).await;
+async fn pair(
+    bluez: Rc<BlueZ>,
+    bus: Connection,
+    path: String,
+    name: String,
+    confirm: Confirm,
+    prompt_secret: PromptSecret,
+) {
+    let agent = serve_agent(&bluez, &bus, &path, &name, confirm, prompt_secret).await;
     let Ok(agent_path) = zbus::zvariant::ObjectPath::try_from(AGENT_PATH) else { return };
     let register = (BLUEZ, AGENT_MANAGER_PATH, AGENT_MANAGER, "RegisterAgent");
-    let _ = dbus::call(&bus, register, &(agent_path.clone(), "DisplayYesNo"), CALL_TIMEOUT).await;
+    let _ = dbus::call(&bus, register, &(agent_path.clone(), "KeyboardDisplay"), CALL_TIMEOUT).await;
     let paired = dbus::call(&bus, (BLUEZ, &path, DEVICE, "Pair"), &(), PAIR_TIMEOUT).await;
     // finish: the agent goes, whatever the answer
     {
@@ -678,5 +753,20 @@ mod tests {
     fn known_errors_are_explained() {
         assert_eq!(explain("GDBus.Error:org.bluez.Error.Failed: br-connection-profile-unavailable"), HINTS[3].1);
         assert_eq!(explain("something else"), "something else");
+    }
+
+    #[test]
+    fn validates_pin_codes_and_passkeys() {
+        assert_eq!(validate_pin_code("0000"), Ok("0000".to_owned()));
+        assert_eq!(validate_pin_code(" 1234 "), Ok("1234".to_owned()));
+        assert!(validate_pin_code("").is_err());
+        assert!(validate_pin_code("12345678901234567").is_err());
+
+        assert_eq!(parse_passkey("000042"), Ok(42));
+        assert_eq!(parse_passkey("999999"), Ok(999_999));
+        assert_eq!(parse_passkey("0"), Ok(0));
+        assert!(parse_passkey("1000000").is_err());
+        assert!(parse_passkey("12ab").is_err());
+        assert!(parse_passkey("").is_err());
     }
 }

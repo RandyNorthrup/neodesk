@@ -431,6 +431,21 @@ pub trait NetworkService {
     /// # Errors
     /// Not a valid name or password, or there is no Wi-Fi adapter.
     fn connect_wifi(&self, ssid: &str, password: &str, hidden: bool) -> Res<String>;
+    /// Join an Enterprise WPA2/WPA3 802.1X Wi-Fi network (`wpa-eap` + `802-1x`).
+    ///
+    /// # Errors
+    /// Invalid SSID/credentials, or no Wi-Fi adapter.
+    fn connect_enterprise_wifi(
+        &self,
+        _ssid: &str,
+        _identity: &str,
+        _password: &str,
+        _eap: &str,
+        _phase2_auth: &str,
+        _hidden: bool,
+    ) -> Res<String> {
+        Err(SettingError::new("enterprise Wi-Fi is not available"))
+    }
     /// Delete every saved connection for `ssid`.
     ///
     /// # Errors
@@ -1056,6 +1071,54 @@ pub fn new_wifi(ssid: &str, password: &str, hidden: bool) -> Res<nm::Settings> {
         settings.insert(SECURITY.to_owned(), security);
     }
     settings.insert(WIRELESS.to_owned(), wifi);
+    Ok(settings)
+}
+
+/// The settings `add_and_activate` sends for an Enterprise WPA2/WPA3 802.1X Wi-Fi network (`wpa-eap` + `802-1x`).
+///
+/// # Errors
+/// Invalid SSID, empty identity/password, unsupported EAP method, or serialization failure.
+pub fn new_enterprise_wifi(
+    ssid: &str,
+    identity: &str,
+    password: &str,
+    eap: &str,
+    phase2_auth: &str,
+    hidden: bool,
+) -> Res<nm::Settings> {
+    check_ssid(ssid)?;
+    let identity = identity.trim();
+    if identity.is_empty() {
+        return Err(SettingError::new("enter a username / identity for 802.1X"));
+    }
+    if password.is_empty() {
+        return Err(SettingError::new("enter a password for 802.1X"));
+    }
+    if !matches!(eap, "peap" | "ttls") {
+        return Err(SettingError(format!("unsupported EAP method '{eap}' (expected peap or ttls)")));
+    }
+    if !matches!(phase2_auth, "mschapv2" | "pap" | "gtc") {
+        return Err(SettingError(format!("unsupported inner authentication '{phase2_auth}'")));
+    }
+    let mut wifi = dbus::Props::new();
+    wifi.insert("ssid".to_owned(), owned(Value::from(ssid.as_bytes().to_vec()))?);
+    wifi.insert("mac-address-denylist".to_owned(), owned(Value::from(Vec::<String>::new()))?);
+    wifi.insert("security".to_owned(), text_value(SECURITY));
+    if hidden {
+        wifi.insert("hidden".to_owned(), OwnedValue::from(true));
+    }
+    let mut security = dbus::Props::new();
+    security.insert("key-mgmt".to_owned(), text_value("wpa-eap"));
+    let mut dot1x = dbus::Props::new();
+    dot1x.insert("eap".to_owned(), owned(Value::from(vec![eap.to_owned()]))?);
+    dot1x.insert("phase2-auth".to_owned(), text_value(phase2_auth));
+    dot1x.insert("identity".to_owned(), text_value(identity));
+    dot1x.insert("password".to_owned(), text_value(password));
+    dot1x.insert("system-ca-certs".to_owned(), OwnedValue::from(true));
+    let mut settings = nm::Settings::new();
+    settings.insert(WIRELESS.to_owned(), wifi);
+    settings.insert(SECURITY.to_owned(), security);
+    settings.insert("802-1x".to_owned(), dot1x);
     Ok(settings)
 }
 
@@ -2457,6 +2520,38 @@ impl NetworkService for Network {
         Ok(format!("Connecting to {ssid}…"))
     }
 
+    fn connect_enterprise_wifi(
+        &self,
+        ssid: &str,
+        identity: &str,
+        password: &str,
+        eap: &str,
+        phase2_auth: &str,
+        hidden: bool,
+    ) -> Res<String> {
+        let settings = new_enterprise_wifi(ssid, identity, password, eap, phase2_auth, hidden)?;
+        let devices = self.wifi_devices();
+        let Some(adapter) = devices.first() else {
+            return Err(SettingError::new("there is no Wi-Fi adapter"));
+        };
+        let point = strongest(&self.points(adapter), ssid);
+        let existing = self.nm.connections().into_iter().find(|c| profile_ssid(c) == ssid);
+        let device = adapter.path.clone();
+        if let Some(saved) = existing {
+            let (nm, on_done, ssid_owned) = (Rc::clone(&self.nm), Rc::clone(&self.on_done), ssid.to_owned());
+            dbus::spawn(async move {
+                if let Err(err) = nm.delete(&saved.path).await {
+                    on_done(&format!("Could not replace the saved {ssid_owned}: {}", err.plain()));
+                    return;
+                }
+                Self::add_and_activate(nm, &on_done, settings, device, point);
+            });
+        } else {
+            Self::add_and_activate(Rc::clone(&self.nm), &self.on_done, settings, device, point);
+        }
+        Ok(format!("Connecting to {ssid}…"))
+    }
+
     fn forget(&self, ssid: &str) -> Res<String> {
         let matching: Vec<nm::Profile> =
             self.nm.connections().into_iter().filter(|c| profile_ssid(c) == ssid).collect();
@@ -3321,5 +3416,18 @@ mod tests {
         assert_eq!((profile.as_str(), point), ("/saved/1", None));
         let (_, join) = plan_join("Home", "", false, Some(&adapter), std::slice::from_ref(&home)).unwrap();
         assert!(matches!(join, Join::Activate { .. }));
+    }
+
+    #[test]
+    fn enterprise_wifi_profile_builds_and_validates_802_1x() {
+        let settings = new_enterprise_wifi("CorpNet", "alice@corp.example", "s3cr3t", "peap", "mschapv2", false)
+            .expect("valid 802.1X settings");
+        assert_eq!(text_of(settings.get(SECURITY), "key-mgmt").as_deref(), Some("wpa-eap"));
+        assert_eq!(text_of(settings.get("802-1x"), "identity").as_deref(), Some("alice@corp.example"));
+        assert_eq!(text_of(settings.get("802-1x"), "phase2-auth").as_deref(), Some("mschapv2"));
+        assert_eq!(text_of(settings.get("802-1x"), "password").as_deref(), Some("s3cr3t"));
+        assert!(new_enterprise_wifi("CorpNet", "", "s3cr3t", "peap", "mschapv2", false).is_err());
+        assert!(new_enterprise_wifi("CorpNet", "alice", "", "peap", "mschapv2", false).is_err());
+        assert!(new_enterprise_wifi("CorpNet", "alice", "s3cr3t", "md5", "mschapv2", false).is_err());
     }
 }

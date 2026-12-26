@@ -187,9 +187,18 @@ class NativeBlueZ:
         """Pair (the probe says no to any question: the mock asks none)."""
         self.probe.send("pair", path, name)
 
-    def serve_agent(self, path: str, name: str, answers: list[bool]) -> str:
-        """Serve the pairing agent for ``path`` (questions answered from ``answers``); the bus name it is on."""
-        self.probe.send("agent", path, name, "".join("y" if a else "n" for a in answers) or "-")
+    def serve_agent(
+        self,
+        path: str,
+        name: str,
+        answers: list[bool],
+        secrets: list[str | None] | None = None,
+    ) -> str:
+        """Serve the pairing agent for ``path`` (questions from ``answers``, PIN/passkeys from ``secrets``)."""
+        args = ["agent", path, name, "".join("y" if a else "n" for a in answers) or "-"]
+        if secrets is not None:
+            args.append(",".join("-" if s is None else s for s in secrets))
+        self.probe.send(*args)
         while True:
             self.probe.poll()
             found = [e["agent"] for e in self.probe.events if "agent" in e]
@@ -199,6 +208,14 @@ class NativeBlueZ:
     def questions(self) -> list[tuple[str, str]]:
         self.probe.poll()
         return [(str(e["question"][0]), str(e["question"][1])) for e in self.probe.events if "question" in e]
+
+    def secret_prompts(self) -> list[tuple[str, str, str]]:
+        self.probe.poll()
+        return [
+            (str(e["secret_prompt"][0]), str(e["secret_prompt"][1]), str(e["secret_prompt"][2]))
+            for e in self.probe.events
+            if "secret_prompt" in e
+        ]
 
     def close(self) -> None:
         self.probe.close()

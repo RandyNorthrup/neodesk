@@ -135,6 +135,7 @@ struct Environment<'a> {
     faillock_conf: PathBuf,
     timesyncd_dir: PathBuf,
     greeter_conf: PathBuf,
+    greeter_wallpaper_dir: PathBuf,
     plymouth_conf: PathBuf,
     plymouth_themes: PathBuf,
     pins_dir: PathBuf,
@@ -181,6 +182,7 @@ impl<'a> Environment<'a> {
             faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
             timesyncd_dir: PathBuf::from("/etc/systemd/timesyncd.conf.d"),
             greeter_conf: PathBuf::from("/etc/neodesk/greeter.toml"),
+            greeter_wallpaper_dir: PathBuf::from("/usr/share/neodesk"),
             plymouth_conf: PathBuf::from("/etc/plymouth/plymouthd.conf"),
             plymouth_themes: PathBuf::from("/usr/share/plymouth/themes"),
             pins_dir: PathBuf::from(neodesk_pam::pin::SYSTEM_PINS_DIR),
@@ -388,7 +390,24 @@ fn sddm_background(path_text: &str, env: &Environment<'_>) -> Result<(), HelperE
         return Err(HelperError::Refused(format!("{} is not a PNG or JPEG image", path.display())));
     };
 
-    let folder = active_sddm_theme(env)?;
+    // Always install for NeoDesk OS's native `neodesk-greeter` first so login backgrounds work with
+    // zero dependency on legacy SDDM.
+    fs::create_dir_all(&env.greeter_wallpaper_dir)?;
+    for ext in [".png", ".jpg"] {
+        let old = env.greeter_wallpaper_dir.join(format!("greeter-wallpaper{ext}"));
+        if old.exists() {
+            let _ = fs::remove_file(old);
+        }
+    }
+    let greeter_target = env.greeter_wallpaper_dir.join(format!("greeter-wallpaper{suffix}"));
+    fs::write(&greeter_target, &data)?;
+    fs::set_permissions(&greeter_target, fs::Permissions::from_mode(0o644))?;
+    sync_greeter_wallpaper(&greeter_target.to_string_lossy(), &env.greeter_conf)?;
+
+    // Legacy compatibility: if SDDM is also configured on this host, mirror the background there too.
+    let Ok(folder) = active_sddm_theme(env) else {
+        return Ok(());
+    };
     if let Ok(entries) = fs::read_dir(&folder) {
         for entry in entries.filter_map(Result::ok) {
             if entry.file_name().to_string_lossy().starts_with(&format!("{BACKGROUND_NAME}.")) {
@@ -734,34 +753,38 @@ fn greeter_config(
     Ok(())
 }
 
-/// Update only the `theme = "..."` line in `/etc/neodesk/greeter.toml` (creating a clean default
-/// file if absent) so the native login screen stays synchronized with the active desktop theme.
-fn sync_greeter_theme(theme_key: &str, greeter_conf: &Path) -> Result<(), HelperError> {
+/// Update a single string key (`theme` or `wallpaper`) in `/etc/neodesk/greeter.toml` atomically,
+/// creating a clean default configuration file if absent.
+fn sync_greeter_key(key: &str, value: &str, greeter_conf: &Path) -> Result<(), HelperError> {
     if let Some(parent) = greeter_conf.parent() {
         fs::create_dir_all(parent)?;
     }
     let updated = if let Ok(existing) = fs::read_to_string(greeter_conf) {
-        let mut saw_theme = false;
+        let mut saw_key = false;
         let mut lines: Vec<String> = existing
             .lines()
             .map(|line| {
-                if line.trim_start().starts_with("theme") && line.contains('=') {
-                    saw_theme = true;
-                    format!("theme = \"{theme_key}\"")
+                if let Some((lhs, _)) = line.split_once('=')
+                    && lhs.trim() == key
+                {
+                    saw_key = true;
+                    format!("{key} = \"{value}\"")
                 } else {
                     line.to_owned()
                 }
             })
             .collect();
-        if !saw_theme {
-            lines.push(format!("theme = \"{theme_key}\""));
+        if !saw_key {
+            lines.push(format!("{key} = \"{value}\""));
         }
         lines.join("\n") + "\n"
     } else {
+        let theme_val = if key == "theme" { value } else { "rose-gold" };
+        let wp_val = if key == "wallpaper" { value } else { "" };
         format!(
             "# NeoDesk native login screen configuration (/etc/neodesk/greeter.toml).\n\
-             theme = \"{theme_key}\"\n\
-             wallpaper = \"\"\n\
+             theme = \"{theme_val}\"\n\
+             wallpaper = \"{wp_val}\"\n\
              default_session = \"NeoDesk\"\n\
              hide_users = false\n\
              clock_24h = false\n"
@@ -774,10 +797,29 @@ fn sync_greeter_theme(theme_key: &str, greeter_conf: &Path) -> Result<(), Helper
     Ok(())
 }
 
-/// Synchronize `/etc/plymouth/plymouthd.conf` (instant shutdown/reboot theme), `/etc/neodesk/greeter.toml`
-/// (native login screen theme), and rebuild initramfs (`plymouth-set-default-theme -R neodesk-<theme>`)
-/// so boot, login, and shutdown animations always match the active NeoDesk color theme with `UseSimpledrm=1`.
-fn plymouth_theme(theme_key: &str, env: &mut Environment<'_>) -> Result<(), HelperError> {
+/// Update only `theme = "..."` in `/etc/neodesk/greeter.toml` so the native login screen matches.
+fn sync_greeter_theme(theme_key: &str, greeter_conf: &Path) -> Result<(), HelperError> {
+    sync_greeter_key("theme", theme_key, greeter_conf)
+}
+
+/// Update only `wallpaper = "..."` in `/etc/neodesk/greeter.toml`.
+fn sync_greeter_wallpaper(wallpaper_path: &str, greeter_conf: &Path) -> Result<(), HelperError> {
+    if wallpaper_path.chars().any(|c| c.is_control() || matches!(c, '"' | '\\')) {
+        return Err(HelperError::Refused("invalid characters in wallpaper path".to_owned()));
+    }
+    sync_greeter_key("wallpaper", wallpaper_path, greeter_conf)
+}
+
+/// Set ONLY the native login screen theme (`/etc/neodesk/greeter.toml`) without altering Plymouth.
+fn greeter_theme(theme_key: &str, env: &Environment<'_>) -> Result<(), HelperError> {
+    let theme = builtin_theme(theme_key)?;
+    sync_greeter_theme(&theme.key, &env.greeter_conf)
+}
+
+/// Synchronize `/etc/plymouth/plymouthd.conf` (instant shutdown/reboot theme), optionally
+/// `/etc/neodesk/greeter.toml` (when `sync_greeter` is true), and rebuild initramfs
+/// (`plymouth-set-default-theme -R neodesk-<theme>`) so boot and shutdown animations match.
+fn plymouth_theme(theme_key: &str, sync_greeter: bool, env: &mut Environment<'_>) -> Result<(), HelperError> {
     let theme = builtin_theme(theme_key)?;
     let ply_name = format!("neodesk-{}", theme.key);
     let ply_file = env.plymouth_themes.join(&ply_name).join(format!("{ply_name}.plymouth"));
@@ -799,7 +841,9 @@ fn plymouth_theme(theme_key: &str, env: &mut Environment<'_>) -> Result<(), Help
     fs::write(&tmp, body.as_bytes())?;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
     fs::rename(&tmp, &env.plymouth_conf)?;
-    let _ = sync_greeter_theme(&theme.key, &env.greeter_conf);
+    if sync_greeter {
+        sync_greeter_theme(&theme.key, &env.greeter_conf)?;
+    }
     // Rebuild initramfs so the next boot animation matches too (shutdown already reads plymouthd.conf directly).
     if Path::new(PLYMOUTH_SET_THEME).is_file() || env.use_mock_stdin_exec {
         let code = (env.run)(&[PLYMOUTH_SET_THEME, "-R", &ply_name]);
@@ -1094,8 +1138,16 @@ fn dispatch(args: &[String], env: &mut Environment<'_>) -> Result<u8, HelperErro
             greeter_config(theme, wallpaper, session, hide_users, clock_24h, env)?;
             Ok(EXIT_OK)
         }
+        ["greeter-theme", theme] => {
+            greeter_theme(theme, env)?;
+            Ok(EXIT_OK)
+        }
         ["plymouth-theme", theme] => {
-            plymouth_theme(theme, env)?;
+            plymouth_theme(theme, true, env)?;
+            Ok(EXIT_OK)
+        }
+        ["plymouth-theme", theme, "--no-greeter"] => {
+            plymouth_theme(theme, false, env)?;
             Ok(EXIT_OK)
         }
         ["sched-mode", mode] => {
@@ -1391,6 +1443,7 @@ mod tests {
             faillock_conf: root.join("faillock.conf"),
             timesyncd_dir: root.join("timesyncd.conf.d"),
             greeter_conf: root.join("neodesk/greeter.toml"),
+            greeter_wallpaper_dir: root.join("share/neodesk"),
             plymouth_conf: root.join("plymouth/plymouthd.conf"),
             plymouth_themes: root.join("plymouth-themes"),
             pins_dir: root.join("neodesk/pins"),
@@ -1883,6 +1936,29 @@ mod tests {
         let greeter = fs::read_to_string(&env.greeter_conf).expect("greeter.toml");
         assert!(greeter.contains("theme = \"rose-gold\"\n"));
         assert_eq!(*calls.borrow(), vec![vec![PLYMOUTH_SET_THEME, "-R", "neodesk-rose-gold"]]);
+
+        // `greeter-theme` updates ONLY greeter.toml without touching plymouthd.conf.
+        assert_eq!(run_with(&words(&["greeter-theme", "slate"]), &mut env), EXIT_OK);
+        assert!(fs::read_to_string(&env.greeter_conf).expect("greeter").contains("theme = \"slate\"\n"));
+        assert!(fs::read_to_string(&env.plymouth_conf).expect("plymouth").contains("Theme=neodesk-rose-gold\n"));
+
+        // `plymouth-theme <key> --no-greeter` preserves independent greeter theme.
+        let tdir2 = env.plymouth_themes.join("neodesk-powder-blue");
+        fs::create_dir_all(&tdir2).expect("ply dir2");
+        fs::write(tdir2.join("neodesk-powder-blue.plymouth"), "[Plymouth Theme]\n").expect("ply file2");
+        assert_eq!(run_with(&words(&["plymouth-theme", "powder-blue", "--no-greeter"]), &mut env), EXIT_OK);
+        assert!(fs::read_to_string(&env.plymouth_conf).expect("plymouth").contains("Theme=neodesk-powder-blue\n"));
+        assert!(fs::read_to_string(&env.greeter_conf).expect("greeter").contains("theme = \"slate\"\n"));
+
+        // `sddm-background` succeeds on native neodesk-greeter systems even when SDDM is absent.
+        env.sddm_configs.clear();
+        let src_png = dir.path().join("lock.png");
+        fs::write(&src_png, [0x89_u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00]).expect("png");
+        assert_eq!(run_with(&words(&["sddm-background", &src_png.to_string_lossy()]), &mut env), EXIT_OK);
+        let wp_dst = env.greeter_wallpaper_dir.join("greeter-wallpaper.png");
+        assert!(wp_dst.is_file());
+        let greeter_after = fs::read_to_string(&env.greeter_conf).expect("greeter after bg");
+        assert!(greeter_after.contains(&format!("wallpaper = \"{}\"", wp_dst.display())));
     }
 
     #[test]

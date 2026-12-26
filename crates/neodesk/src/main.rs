@@ -693,20 +693,16 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
         if key != cfg.appearance.theme {
             let mut updated = cfg.clone();
             key.clone_into(&mut updated.appearance.theme);
-            let _ = config::write(&updated, &dirs.config_file());
+            if let Err(err) = config::write(&updated, &dirs.config_file()) {
+                complain(&format!("could not save active theme to config: {err}"));
+                return EXIT_FAILED;
+            }
         }
         if let Some(comp) = neodesk_core::compositor::neodesk::NeoDeskComp::from_env() {
             let _ = comp.reload_config();
         }
         let _ = neodesk_compat_core::prefix::sync_installed_app_palettes(dirs, &theme);
-        if Path::new(theme_apply::HELPER).is_file() {
-            let _ = Command::new(theme_apply::PKEXEC)
-                .args([theme_apply::HELPER, "plymouth-theme", &theme.key])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-        }
+        sync_plymouth_and_greeter_theme(&theme.key, cfg.appearance.themed_surfaces.iter().any(|s| s == "sddm"));
         if let Ok(socket) = dirs.socket(ipc::WARM_SOCKET) {
             let _ = ipc::call(&socket, &Request::new("theme").with("theme", key), ipc::DEFAULT_TIMEOUT);
         }
@@ -720,6 +716,22 @@ fn theme_command(dirs: &XdgDirs, action: &str, name: Option<&str>) -> u8 {
     }
     say(&format!("{action}: {} done, {} failed in {:.2} s", report.done.len(), report.failed.len(), report.seconds));
     if report.failed.is_empty() { EXIT_OK } else { EXIT_FAILED }
+}
+
+fn sync_plymouth_and_greeter_theme(theme_key: &str, sync_greeter: bool) {
+    if !Path::new(theme_apply::HELPER).is_file() {
+        return;
+    }
+    let mut args = vec![theme_apply::HELPER, "plymouth-theme", theme_key];
+    if !sync_greeter {
+        args.push("--no-greeter");
+    }
+    let _ = Command::new(theme_apply::PKEXEC)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 /// Anything the native command does not implement is a usage error; there is no other CLI to hand it to.

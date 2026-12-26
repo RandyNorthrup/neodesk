@@ -1666,7 +1666,7 @@
     "names": [
      "bluez_output.headphones",
      "odd \"name\"",
-     "é\\ünicode",
+     "\u00e9\\\u00fcnicode",
      "tab\there"
     ],
     "text": "# Written by NeoDesk Settings (Sound > Device priority). Do not edit: change the order in Settings.\n# neodesk-order: [\"bluez_output.headphones\", \"odd \\\"name\\\"\", \"\\u00e9\\\\\\u00fcnicode\", \"tab\\there\"]\nmonitor.alsa.rules = [\n  { matches = [ { node.name = \"bluez_output.headphones\" } ]\n    actions = { update-props = { priority.session = 2000, priority.driver = 2000 } } }\n  { matches = [ { node.name = \"odd \\\"name\\\"\" } ]\n    actions = { update-props = { priority.session = 1990, priority.driver = 1990 } } }\n  { matches = [ { node.name = \"\\u00e9\\\\\\u00fcnicode\" } ]\n    actions = { update-props = { priority.session = 1980, priority.driver = 1980 } } }\n  { matches = [ { node.name = \"tab\\there\" } ]\n    actions = { update-props = { priority.session = 1970, priority.driver = 1970 } } }\n]\nmonitor.bluez.rules = [\n  { matches = [ { node.name = \"bluez_output.headphones\" } ]\n    actions = { update-props = { priority.session = 2000, priority.driver = 2000 } } }\n  { matches = [ { node.name = \"odd \\\"name\\\"\" } ]\n    actions = { update-props = { priority.session = 1990, priority.driver = 1990 } } }\n  { matches = [ { node.name = \"\\u00e9\\\\\\u00fcnicode\" } ]\n    actions = { update-props = { priority.session = 1980, priority.driver = 1980 } } }\n  { matches = [ { node.name = \"tab\\there\" } ]\n    actions = { update-props = { priority.session = 1970, priority.driver = 1970 } } }\n]\n"
@@ -2432,7 +2432,7 @@
     "manual": {
      "address": "10.0.0.2/24",
      "gateway": "",
-     "dns": "1.1.1.1 \u001c8.8.8.8"
+     "dns": "1.1.1.1\u2003\u001c8.8.8.8"
     },
     "result": {
      "ok": {
@@ -2452,7 +2452,7 @@
     "manual": {
      "address": "10.0.0.2/24",
      "gateway": "",
-     "dns": "1.1.1.1 \u001c8.8.8.8"
+     "dns": "1.1.1.1\u2003\u001c8.8.8.8"
     },
     "result": {
      "error": "10.0.0.2/24, 1.1.1.1, 8.8.8.8 is not an IPv6 address"
@@ -2473,7 +2473,7 @@
     }
    },
    {
-    "ssid": " ",
+    "ssid": "\u2003",
     "result": {
      "error": "a network name has 1 to 32 bytes"
     }
@@ -2497,13 +2497,13 @@
     }
    },
    {
-    "ssid": "éééééééééééééééé",
+    "ssid": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
     "result": {
      "ok": null
     }
    },
    {
-    "ssid": "ééééééééééééééééé",
+    "ssid": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
     "result": {
      "error": "a network name has 1 to 32 bytes"
     }
@@ -2687,7 +2687,7 @@
      "saved": true
     },
     {
-     "ssid": "Wi-Fi ✓",
+     "ssid": "Wi-Fi \u2713",
      "strength": 70,
      "secured": false,
      "active": false,
@@ -2708,7 +2708,7 @@
      "saved": false
     },
     {
-     "ssid": "Café",
+     "ssid": "Caf\u00e9",
      "strength": 10,
      "secured": false,
      "active": false,
@@ -2884,7 +2884,7 @@
      "saved": false
     },
     {
-     "ssid": "Wi-Fi ✓",
+     "ssid": "Wi-Fi \u2713",
      "strength": 70,
      "secured": false,
      "active": false,
@@ -2905,7 +2905,7 @@
      "saved": false
     },
     {
-     "ssid": "Café",
+     "ssid": "Caf\u00e9",
      "strength": 10,
      "secured": false,
      "active": false,
@@ -3075,7 +3075,7 @@
      "saved": false
     },
     {
-     "ssid": "Café",
+     "ssid": "Caf\u00e9",
      "strength": 10,
      "secured": false,
      "active": true,
@@ -3096,7 +3096,7 @@
      "saved": false
     },
     {
-     "ssid": "Wi-Fi ✓",
+     "ssid": "Wi-Fi \u2713",
      "strength": 70,
      "secured": false,
      "active": false,
@@ -3187,7 +3187,7 @@
     "Home"
    ],
    "result": {
-    "ok": "Connecting to Home…"
+    "ok": "Connecting to Home\u2026"
    },
    "calls": [
     {
@@ -3204,7 +3204,7 @@
     "Home"
    ],
    "result": {
-    "ok": "Connecting to Cafe…"
+    "ok": "Connecting to Cafe\u2026"
    },
    "calls": [
     {
@@ -3231,7 +3231,7 @@
     "Home"
    ],
    "result": {
-    "ok": "Connecting to Cafe…"
+    "ok": "Connecting to Cafe\u2026"
    },
    "calls": [
     {
@@ -3261,7 +3261,7 @@
    "hidden": true,
    "saved": [],
    "result": {
-    "ok": "Connecting to Hidden…"
+    "ok": "Connecting to Hidden\u2026"
    },
    "calls": [
     {
@@ -3284,12 +3284,12 @@
    ]
   },
   {
-   "ssid": "Café ✓",
+   "ssid": "Caf\u00e9 \u2713",
    "password": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
    "hidden": true,
    "saved": [],
    "result": {
-    "ok": "Connecting to Café ✓…"
+    "ok": "Connecting to Caf\u00e9 \u2713\u2026"
    },
    "calls": [
     {
@@ -3341,11 +3341,11 @@
   },
   {
    "ssid": "Cafe",
-   "password": "éééééééé",
+   "password": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
    "hidden": false,
    "saved": [],
    "result": {
-    "ok": "Connecting to Cafe…"
+    "ok": "Connecting to Cafe\u2026"
    },
    "calls": [
     {
@@ -3362,7 +3362,7 @@
       },
       "802-11-wireless-security": {
        "key-mgmt": "wpa-psk",
-       "psk": "éééééééé"
+       "psk": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
       }
      },
      "point": "/ap/3"
@@ -9029,13 +9029,13 @@
     }
    },
    {
-    "name": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+    "name": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
     "result": {
      "error": "no Bluetooth adapter (is bluetooth.service running?)"
     }
    },
    {
-    "name": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+    "name": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
     "result": {
      "error": "the Bluetooth name has 1 to 248 bytes"
     }
@@ -9079,13 +9079,13 @@
     }
    },
    {
-    "text": "１２３４５６",
+    "text": "\uff11\uff12\uff13\uff14\uff15\uff16",
     "result": {
      "error": "the code is the 6 digits shown on the device"
     }
    },
    {
-    "text": "12³456",
+    "text": "12\u00b3456",
     "result": {
      "error": "the code is the 6 digits shown on the device"
     }
@@ -9294,7 +9294,9 @@
     "setting": "802-1x",
     "hints": [],
     "needed": [
-     [],
+     [
+      "password"
+     ],
      ""
     ]
    },
@@ -9307,7 +9309,10 @@
      "x-vpn-message:Enter: your office password"
     ],
     "needed": [
-     [],
+     [
+      "password",
+      "otp"
+     ],
      ""
     ]
    },
@@ -9318,7 +9323,9 @@
      "x-other:1"
     ],
     "needed": [
-     [],
+     [
+      "password"
+     ],
      ""
     ]
    },
@@ -12688,7 +12695,7 @@
    },
    {
     "title": "C",
-    "detail": "Saved · 55%",
+    "detail": "Saved \u00b7 55%",
     "icon": "network-wireless-encrypted-symbolic",
     "actions": [
      [
@@ -12707,7 +12714,7 @@
    },
    {
     "title": "D",
-    "detail": "Saved · 55%",
+    "detail": "Saved \u00b7 55%",
     "icon": "network-wireless-symbolic",
     "actions": [
      [
@@ -12726,7 +12733,7 @@
    },
    {
     "title": "E",
-    "detail": "Secured · 1%",
+    "detail": "Secured \u00b7 1%",
     "icon": "network-wireless-encrypted-symbolic",
     "actions": [
      [
@@ -12739,7 +12746,7 @@
    },
    {
     "title": "F",
-    "detail": "Open · 99%",
+    "detail": "Open \u00b7 99%",
     "icon": "network-wireless-symbolic",
     "actions": [
      [
@@ -12838,7 +12845,7 @@
   "device_rows": [
    {
     "title": "Buds",
-    "detail": "Connected · battery 0%",
+    "detail": "Connected \u00b7 battery 0%",
     "icon": "audio-headphones-symbolic",
     "actions": [
      [
@@ -12876,7 +12883,7 @@
    },
    {
     "title": "Pad",
-    "detail": "Paired · battery 100%",
+    "detail": "Paired \u00b7 battery 100%",
     "icon": "input-gaming-symbolic",
     "actions": [
      [
@@ -12895,7 +12902,7 @@
    },
    {
     "title": "TV",
-    "detail": "Connected · battery 50%",
+    "detail": "Connected \u00b7 battery 50%",
     "icon": "video-display-symbolic",
     "actions": [
      [

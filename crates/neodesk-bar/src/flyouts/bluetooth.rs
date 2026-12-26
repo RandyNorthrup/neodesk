@@ -18,9 +18,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures_channel::oneshot;
+use gtk4::gdk;
+use gtk4::prelude::*;
 
-use super::frame::{Action, Anchor, Column, HeaderToggle, Item, Menu, MenuSpec, Section, cells, label};
-use crate::bluez::{BlueZ, DeviceInfo};
+use super::frame::{
+    self, Action, Anchor, Column, Flyout, HeaderToggle, Item, KeyHandler, Menu, MenuSpec, Section, cells, label,
+};
+use crate::bluez::{BlueZ, DeviceInfo, SecretKind, parse_passkey, validate_pin_code};
 
 /// The flyout's layer namespace.
 pub const NAME: &str = "bt-menu";
@@ -63,6 +67,8 @@ pub struct BluetoothFlyout {
     pub menu: Menu,
     /// "Forget a device" or a pairing question, opened after the menu.
     pub follow_up: RefCell<Option<Menu>>,
+    /// Interactive PIN / passkey prompt overlay, opened on demand during pairing.
+    overlay: RefCell<Option<Flyout>>,
     listener: Cell<Option<u64>>,
 }
 
@@ -95,6 +101,7 @@ impl BluetoothFlyout {
                 anchor: anchor.clone(),
                 menu: Menu::new(NAME, anchor, spec),
                 follow_up: RefCell::new(None),
+                overlay: RefCell::new(None),
                 listener: Cell::new(None),
             }
         });
@@ -163,6 +170,107 @@ impl BluetoothFlyout {
         self.follow_up.replace(Some(menu.clone()));
         menu.open();
     }
+
+    /// Prompt the user to type a Bluetooth PIN code or 6-digit passkey; dismissing cancels pairing.
+    pub fn prompt_secret(&self, title: &str, prompt: &str, kind: SecretKind, answer: oneshot::Sender<Option<String>>) {
+        let answer = Rc::new(RefCell::new(Some(answer)));
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        card.add_css_class("panel");
+        card.add_css_class("overlay-card");
+
+        let heading = gtk4::Label::builder().label(title).xalign(0.0).build();
+        heading.add_css_class("title");
+        card.append(&heading);
+
+        let subtitle = gtk4::Label::builder().label(prompt).xalign(0.0).wrap(true).build();
+        subtitle.add_css_class("setting-detail");
+        card.append(&subtitle);
+
+        let entry = gtk4::Entry::builder().hexpand(true).build();
+        match kind {
+            SecretKind::PinCode => {
+                entry.set_placeholder_text(Some("PIN code (e.g. 0000 or 1234)"));
+                entry.set_max_length(16);
+                entry.update_property(&[gtk4::accessible::Property::Label("Bluetooth PIN code")]);
+            }
+            SecretKind::Passkey => {
+                entry.set_placeholder_text(Some("6-digit passkey (000000–999999)"));
+                entry.set_input_purpose(gtk4::InputPurpose::Digits);
+                entry.set_max_length(6);
+                entry.update_property(&[gtk4::accessible::Property::Label("Bluetooth passkey")]);
+            }
+        }
+        card.append(&entry);
+
+        let error_label = gtk4::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+        error_label.add_css_class("error");
+        card.append(&error_label);
+
+        let buttons =
+            gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+        let cancel = gtk4::Button::with_label("Cancel");
+        cancel.add_css_class("pill");
+        let pair_btn = gtk4::Button::with_label("Pair");
+        pair_btn.add_css_class("pill");
+        pair_btn.add_css_class("primary");
+        buttons.append(&cancel);
+        buttons.append(&pair_btn);
+        card.append(&buttons);
+
+        let overlay = Flyout::new(&format!("{NAME}-secret"), self.anchor.clone(), frame::Align::Center, true);
+        let cancel_answer = Rc::clone(&answer);
+        overlay.on_close(Rc::new(move |action| {
+            if let Some(action) = action {
+                action();
+            } else if let Some(tx) = cancel_answer.borrow_mut().take() {
+                let _ = tx.send(None);
+            }
+        }));
+        let close_overlay = overlay.clone();
+        cancel.connect_clicked(move |_| close_overlay.close(None));
+
+        let submit: Rc<dyn Fn()> = {
+            let entry = entry.clone();
+            let error_label = error_label.clone();
+            let overlay = overlay.clone();
+            let answer = Rc::clone(&answer);
+            Rc::new(move || {
+                let text = entry.text().to_string();
+                let valid = match kind {
+                    SecretKind::PinCode => validate_pin_code(&text),
+                    SecretKind::Passkey => parse_passkey(&text).map(|v| format!("{v:06}")),
+                };
+                match valid {
+                    Ok(cleaned) => {
+                        let tx_slot = Rc::clone(&answer);
+                        overlay.close(Some(Rc::new(move || {
+                            if let Some(tx) = tx_slot.borrow_mut().take() {
+                                let _ = tx.send(Some(cleaned.clone()));
+                            }
+                        })));
+                    }
+                    Err(msg) => {
+                        error_label.set_label(msg);
+                        error_label.set_visible(true);
+                    }
+                }
+            })
+        };
+        let submit_click = Rc::clone(&submit);
+        pair_btn.connect_clicked(move |_| submit_click());
+        let submit_enter = Rc::clone(&submit);
+        entry.connect_activate(move |_| submit_enter());
+        let submit_key = Rc::clone(&submit);
+        let on_key: KeyHandler = Rc::new(move |keyval, _| {
+            if matches!(keyval, gdk::Key::Return | gdk::Key::KP_Enter) {
+                submit_key();
+                return true;
+            }
+            false
+        });
+        self.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(card.upcast_ref(), Some(on_key), Some(entry.upcast_ref()));
+    }
 }
 
 /// The flyout's sections as BlueZ is now (`flyout` is told when a row asks for a follow-up).
@@ -216,7 +324,20 @@ fn build(bluez: &Rc<BlueZ>, flyout: &std::rc::Weak<BluetoothFlyout>) -> Vec<Sect
                         }
                     })
                 };
-                b.pair(&p, &n, confirm);
+                let prompt_secret = {
+                    let f = f.clone();
+                    Rc::new(
+                        move |title: String,
+                              prompt: String,
+                              kind: SecretKind,
+                              answer: oneshot::Sender<Option<String>>| {
+                            if let Some(flyout) = f.upgrade() {
+                                flyout.prompt_secret(&title, &prompt, kind, answer);
+                            }
+                        },
+                    )
+                };
+                b.pair(&p, &n, confirm, prompt_secret);
             });
             let display_name = neodesk_core::text::format_device_name(&device.name);
             let row = cells(&[("name", &display_name), ("battery", ""), ("status", "Pair")]);

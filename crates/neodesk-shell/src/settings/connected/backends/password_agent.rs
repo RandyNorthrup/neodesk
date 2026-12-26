@@ -42,6 +42,8 @@ pub const NETWORK_MANAGER_UID: u32 = 0;
 pub const KEYRING_SCHEMA: &str = "org.freedesktop.NetworkManager.Connection";
 /// The Wi-Fi security setting.
 pub const WIFI_SECURITY: &str = "802-11-wireless-security";
+/// The Enterprise 802.1X setting.
+pub const DOT1X: &str = "802-1x";
 /// The VPN setting.
 pub const VPN: &str = "vpn";
 /// `NM_SECRET_AGENT_GET_SECRETS_FLAG_ALLOW_INTERACTION`.
@@ -55,10 +57,11 @@ pub const NOT_SAVED: u32 = 0x2;
 /// `NM_SETTING_SECRET_FLAG_NOT_REQUIRED`.
 pub const NOT_REQUIRED: i64 = 0x4;
 /// Field labels shown in the prompt, by secret key.
-pub const LABELS: [(&str, &str); 4] = [
+pub const LABELS: [(&str, &str); 5] = [
     ("password", "Password"),
     ("psk", "Password"),
     ("cert-pass", "Certificate password"),
+    ("private-key-password", "Private key password"),
     ("challenge-response", "Code"),
 ];
 /// How long registering may take.
@@ -210,6 +213,13 @@ pub fn needed(connection: &Connection, setting_name: &str, hints: &[String]) -> 
     }
     if setting_name == WIFI_SECURITY && matches!(connection.key_mgmt.as_deref(), Some("wpa-psk" | "sae")) {
         return (vec!["psk".to_owned()], String::new());
+    }
+    if setting_name == DOT1X && connection.key_mgmt.as_deref() == Some("wpa-eap") {
+        let mut keys: Vec<String> = hints.iter().filter(|h| !h.starts_with("x-")).cloned().collect();
+        if keys.is_empty() {
+            keys.push("password".to_owned());
+        }
+        return (keys, String::new());
     }
     (Vec::new(), String::new())
 }
@@ -542,6 +552,11 @@ pub fn flagged(settings: &nm::Settings, setting_name: &str, keys: &[String], sav
         }
         let data: HashMap<String, String> = data.into_iter().collect();
         vpn.insert("data".to_owned(), OwnedValue::from(data));
+    } else if setting_name == DOT1X {
+        let dot1x = edited.entry(DOT1X.to_owned()).or_default();
+        for key in keys {
+            dot1x.insert(format!("{key}-flags"), OwnedValue::from(flag));
+        }
     } else {
         let security = edited.entry(WIFI_SECURITY.to_owned()).or_default();
         security.insert("psk-flags".to_owned(), OwnedValue::from(flag));
@@ -940,6 +955,22 @@ mod tests {
             assert_eq!(*h.replies.borrow(), [error(AgentError::NoSecrets, "nothing this agent can ask")]);
             assert!(h.asked.borrow().is_empty());
         }
+    }
+
+    #[test]
+    fn dot1x_enterprise_secrets_are_prompted_stored_and_flagged() {
+        let h = Harness::default();
+        h.broker().handle(&h.request(wifi("wpa-eap"), DOT1X, ALLOW_INTERACTION, &[]));
+        assert_eq!(h.asked.borrow().len(), 1);
+        assert_eq!(h.asked.borrow()[0].0.fields[0].key, "password");
+        h.answer(0, answer(&[("password", "corp-s3cr3t")], true));
+        assert_eq!(
+            h.keyring.saved.borrow().get(&(UUID.into(), DOT1X.into(), "password".into())),
+            Some(&"corp-s3cr3t".into())
+        );
+        assert_eq!(*h.flags_saved.borrow(), [true]);
+        let updated = flagged(&nm::Settings::new(), DOT1X, &["password".to_owned()], true);
+        assert_eq!(updated[DOT1X]["password-flags"], OwnedValue::from(AGENT_OWNED));
     }
 
     #[test]

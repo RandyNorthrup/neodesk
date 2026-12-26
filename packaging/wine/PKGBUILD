@@ -447,13 +447,14 @@ package() {
 		shim_src="${startdir}/windows-shims"
 	elif [ -x "${startdir}/../compat/windows-shims/build.sh" ]; then
 		shim_src="${startdir}/../compat/windows-shims"
+	else
+		echo "ERROR: NeoDesk Windows shims build script not found under ${startdir}" >&2
+		return 1
 	fi
-	if [ -n "$shim_src" ]; then
-		"$shim_src/build.sh" \
-			"$pkgdir/usr/share/neodesk/compat/shims" \
-			"$pkgdir/usr/lib/wine/x86_64-windows/ole32.dll" \
-			"$pkgdir/usr/include/wine"
-	fi
+	"$shim_src/build.sh" \
+		"$pkgdir/usr/share/neodesk/compat/shims" \
+		"$pkgdir/usr/lib/wine/x86_64-windows/ole32.dll" \
+		"$pkgdir/usr/include/wine"
 
 	# Stage open-source MinGW-w64 fallback runtime DLLs (GPL-3.0-with-GCC-exception / MIT) into a
 	# tail-WINEPATH fallback directory so portable Windows apps that omit libgcc/libwinpthread/libstdc++

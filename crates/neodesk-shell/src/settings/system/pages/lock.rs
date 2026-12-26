@@ -51,8 +51,10 @@ pub struct SystemFiles {
     pub faillock_conf: PathBuf,
     /// The installed login themes.
     pub sddm_themes: PathBuf,
-    /// SDDM's configuration (which theme is active).
+    /// SDDM's configuration (which theme is active, legacy fallback).
     pub sddm_configs: Vec<PathBuf>,
+    /// Native `neodesk-greeter` configuration (`/etc/neodesk/greeter.toml`).
+    pub greeter_conf: PathBuf,
     /// System directory holding per-user login/lock PIN metadata (`*.meta`).
     pub pins_dir: PathBuf,
 }
@@ -63,6 +65,7 @@ impl Default for SystemFiles {
             faillock_conf: PathBuf::from("/etc/security/faillock.conf"),
             sddm_themes: PathBuf::from("/usr/share/sddm/themes"),
             sddm_configs: SDDM_CONFIGS.iter().map(PathBuf::from).collect(),
+            greeter_conf: PathBuf::from("/etc/neodesk/greeter.toml"),
             pins_dir: PathBuf::from(pin::SYSTEM_PINS_DIR),
         }
     }
@@ -150,6 +153,28 @@ pub fn active_sddm_theme(themes: &Path, configs: &[PathBuf]) -> Res<PathBuf> {
     Ok(folder)
 }
 
+/// Whether `/etc/neodesk/greeter.toml` shows the user list (`Some(!hide_users)`), or `None` if absent.
+#[must_use]
+pub fn greeter_shows_user_list(greeter_conf: &Path) -> Option<bool> {
+    let text = std::fs::read_to_string(greeter_conf).ok()?;
+    for raw in pyrepr::splitlines(&text) {
+        let line = pyrepr::strip(raw);
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=')
+            && pyrepr::strip(key) == "hide_users"
+        {
+            match pyrepr::strip(value) {
+                "true" => return Some(false),
+                "false" => return Some(true),
+                _ => {}
+            }
+        }
+    }
+    Some(true)
+}
+
 /// Whether the active login theme shows a list of users (its QML draws one from SDDM's user model).
 #[must_use]
 pub fn has_user_list(themes: &Path, configs: &[PathBuf]) -> bool {
@@ -191,12 +216,29 @@ pub fn apply_login_in_background(desktop: &Rc<Desktop>) -> ApplyLogin {
                 let report = apply::apply_theme(&theme, &["sddm".to_owned()], &mut ctx, &previous)
                     .map_err(|err| err.to_string())?;
                 if Path::new(apply::HELPER).is_file() {
-                    let _ = std::process::Command::new(apply::PKEXEC)
-                        .args([apply::HELPER, "plymouth-theme", &theme.key])
+                    let output = std::process::Command::new(apply::PKEXEC)
+                        .args([apply::HELPER, "greeter-theme", &theme.key])
                         .stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status();
+                        .output();
+                    match output {
+                        Ok(out) if out.status.success() => {}
+                        Ok(out) => {
+                            let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                            let msg = if detail.is_empty() {
+                                format!("login screen theme helper exited with {}", out.status)
+                            } else {
+                                format!("login screen theme could not be applied: {detail}")
+                            };
+                            let mut failed: Vec<String> = report.failed.into_iter().map(|(_, p)| p).collect();
+                            failed.push(msg);
+                            return Ok(failed);
+                        }
+                        Err(err) => {
+                            let mut failed: Vec<String> = report.failed.into_iter().map(|(_, p)| p).collect();
+                            failed.push(format!("login screen theme helper could not start: {err}"));
+                            return Ok(failed);
+                        }
+                    }
                 }
                 Ok(report.failed.into_iter().map(|(_, problem)| problem).collect())
             };
@@ -393,10 +435,12 @@ impl LockPage {
         tools::ask_helper(&self.s.helper, &["faillock", &deny, &unlock], "the lockout was not changed")
     }
 
-    /// Whether the login screen lists users (decided by its theme).
+    /// Whether the login screen lists users (reads `/etc/neodesk/greeter.toml` first, falling back to SDDM).
     #[must_use]
     pub fn user_list(&self) -> String {
-        if has_user_list(&self.s.files.sddm_themes, &self.s.files.sddm_configs) {
+        let shown = greeter_shows_user_list(&self.s.files.greeter_conf)
+            .unwrap_or_else(|| has_user_list(&self.s.files.sddm_themes, &self.s.files.sddm_configs));
+        if shown {
             "Shown by this login theme".to_owned()
         } else {
             "This login theme asks for a name instead of listing users".to_owned()
@@ -581,6 +625,7 @@ mod tests {
                 faillock_conf: root.path().join("faillock.conf"),
                 sddm_themes: themes,
                 sddm_configs: vec![sddm],
+                greeter_conf: root.path().join("greeter.toml"),
                 pins_dir: root.path().join("pins"),
             },
         });
@@ -717,5 +762,16 @@ mod tests {
         assert!(!found.has("Saved fingerprints"), "machine without fingerprint reader hides Fingerprints");
         assert!(!found.has("Add a fingerprint"));
         assert!(found.has("PIN status"));
+    }
+
+    #[test]
+    fn user_list_reads_native_greeter_toml_hide_users() {
+        let (desktop, _received, _home) = desktop();
+        let s = setup(&desktop, "");
+        let conf = s.root.path().join("greeter.toml");
+        write(&conf, "theme = \"rose-gold\"\nhide_users = false\n");
+        assert_eq!(s.page.user_list(), "Shown by this login theme");
+        write(&conf, "theme = \"rose-gold\"\nhide_users = true\n");
+        assert_eq!(s.page.user_list(), "This login theme asks for a name instead of listing users");
     }
 }

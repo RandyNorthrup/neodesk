@@ -164,8 +164,9 @@ def ask(
 
 def test_the_pairing_agent_answers_as_bt_menu_did(mocked: Mocked) -> None:
     speaker = mocked.device("Speaker").path
-    agent_bus = mocked.cache.serve_agent(speaker, "Speaker", [True, False, True])
+    agent_bus = mocked.cache.serve_agent(speaker, "Speaker", [True, False, True], ["4321", "042007", None])
     asked = mocked.cache.questions
+    secrets = mocked.cache.secret_prompts
     reply, error = ask(mocked, agent_bus, "RequestConfirmation", GLib.Variant("(ou)", (speaker, 42)), None)
     assert error == ""
     assert asked()[-1] == ("Pair with Speaker", "Does Speaker show 000042?")
@@ -174,11 +175,18 @@ def test_the_pairing_agent_answers_as_bt_menu_did(mocked: Mocked) -> None:
     _reply, error = ask(mocked, agent_bus, "RequestAuthorization", GLib.Variant("(o)", (speaker,)), None)
     assert error == ""
     assert asked()[-1] == ("Pair with Speaker", "Pair with Speaker?")
-    reply, _error = ask(mocked, agent_bus, "RequestPinCode", GLib.Variant("(o)", (speaker,)), "(s)")
+    reply, error = ask(mocked, agent_bus, "RequestPinCode", GLib.Variant("(o)", (speaker,)), "(s)")
+    assert error == ""
     assert reply is not None
-    assert reply.get_child_value(0).get_string() == "0000"  # legacy devices with a fixed PIN
+    assert reply.get_child_value(0).get_string() == "4321"
+    assert secrets()[-1] == ("Pair with Speaker", "Enter the PIN code for Speaker", "pin")
+    reply, error = ask(mocked, agent_bus, "RequestPasskey", GLib.Variant("(o)", (speaker,)), "(u)")
+    assert error == ""
+    assert reply is not None
+    assert reply.get_child_value(0).get_uint32() == 42007
+    assert secrets()[-1] == ("Pair with Speaker", "Enter the 6-digit passkey shown on Speaker", "passkey")
     _reply, error = ask(mocked, agent_bus, "RequestPasskey", GLib.Variant("(o)", (speaker,)), "(u)")
-    assert "not supported" in error
+    assert "cancelled" in error.lower()
     _reply, error = ask(mocked, agent_bus, "DisplayPasskey", GLib.Variant("(ouq)", (speaker, 123456, 0)), None)
     assert error == ""
     assert spin(lambda: ("Pairing with Speaker", "Type 123456 on it, then press Enter.") in mocked.notifications())

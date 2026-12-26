@@ -158,20 +158,35 @@ fn run_bluez(main_loop: &glib::MainLoop) {
                 Some("forget") => cache.forget(&path, &name),
                 Some("power") => cache.power(path == "on", None),
                 Some("scan") => cache.scan(path == "on"),
-                Some("pair") => cache.pair(&path, &name, Rc::new(|_, _, answer| drop(answer))),
+                Some("pair") => cache.pair(
+                    &path,
+                    &name,
+                    Rc::new(|_, _, answer| drop(answer)),
+                    Rc::new(|_, _, _, answer| drop(answer)),
+                ),
                 Some("agent") => {
-                    // agent <path> <name> <answers>: the name is one word here
+                    // agent <path> <name> <answers> [secrets]: the name is one word here; secrets are comma-separated
+                    // ("-" means cancel/decline that secret prompt).
                     let name = words.get(2).cloned().unwrap_or_default();
                     let answers: VecDeque<bool> =
                         words.get(3).map_or_default(|a| a.chars().map(|c| c == 'y').collect());
+                    let secrets: VecDeque<Option<String>> = words.get(4).map_or_default(|raw| {
+                        raw.split(',').map(|item| (item != "-").then(|| item.to_owned())).collect()
+                    });
                     let answers = Rc::new(RefCell::new(answers));
+                    let secrets = Rc::new(RefCell::new(secrets));
                     let confirm: bluez::Confirm = Rc::new(move |title, question, answer| {
                         emit(&json!({"question": [title, question]}));
                         let yes = answers.borrow_mut().pop_front().unwrap_or(false);
                         let _ = answer.send(yes);
                     });
+                    let prompt_secret: bluez::PromptSecret = Rc::new(move |title, prompt, kind, answer| {
+                        emit(&json!({"secret_prompt": [title, prompt, kind.as_str()]}));
+                        let secret = secrets.borrow_mut().pop_front().flatten();
+                        let _ = answer.send(secret);
+                    });
                     if let Some(bus) = &system {
-                        let agent = bluez::serve_agent(&cache, bus, &path, &name, confirm).await;
+                        let agent = bluez::serve_agent(&cache, bus, &path, &name, confirm, prompt_secret).await;
                         agents.borrow_mut().push(agent);
                         emit(&json!({"agent": bus.unique_name().map(ToString::to_string)}));
                     }

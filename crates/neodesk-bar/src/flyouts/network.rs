@@ -55,6 +55,8 @@ const WPA_MIN_LEN: usize = 8;
 const WPA_MAX_LEN: usize = 63;
 const DEVICE_STATE_DISCONNECTED: u32 = 30;
 const DEVICE_STATE_FAILED: u32 = 120;
+const EAP_CHOICES: [(&str, &str, &str); 3] =
+    [("peap", "mschapv2", "PEAP (MSCHAPv2)"), ("ttls", "pap", "TTLS (PAP)"), ("ttls", "mschapv2", "TTLS (MSCHAPv2)")];
 const HIDDEN_SECURITY_CHOICES: [(&str, &str); 3] =
     [("WPA2", "WPA2 / WPA3 Personal"), ("WPA3", "WPA3 Only (SAE)"), ("--", "Open (no password)")];
 /// USB product names of machine-internal network links.
@@ -238,6 +240,79 @@ fn build_hidden_form(adapters: &[Device], current_iface: &str, initial_sec: Opti
     card.append(&buttons);
 
     HiddenForm { card, ssid, security, password, autoconnect, iface, error, cancel, connect }
+}
+
+struct EnterpriseForm {
+    card: gtk4::Box,
+    eap: gtk4::DropDown,
+    identity: gtk4::Entry,
+    password: gtk4::PasswordEntry,
+    ca_cert: gtk4::Entry,
+    autoconnect: gtk4::CheckButton,
+    iface: Option<gtk4::DropDown>,
+    error: gtk4::Label,
+    cancel: gtk4::Button,
+    connect: gtk4::Button,
+}
+
+fn build_enterprise_form(ssid: &str, sec: &str, adapters: &[Device], current_iface: &str) -> EnterpriseForm {
+    let card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    card.add_css_class("panel");
+    card.add_css_class("overlay-card");
+    let heading = gtk4::Label::builder().label(format!("Connect to {ssid}")).xalign(0.0).build();
+    heading.add_css_class("title");
+    card.append(&heading);
+    let subtitle = gtk4::Label::builder().label(format!("Enterprise Security: {sec}")).xalign(0.0).build();
+    subtitle.add_css_class("setting-detail");
+    card.append(&subtitle);
+
+    let eap_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let eap_lbl = gtk4::Label::builder().label("EAP Method").xalign(0.0).hexpand(true).build();
+    eap_lbl.add_css_class("setting-label");
+    let eap_labels: Vec<&str> = EAP_CHOICES.iter().map(|(_, _, lbl)| *lbl).collect();
+    let eap = gtk4::DropDown::from_strings(&eap_labels);
+    eap.update_property(&[gtk4::accessible::Property::Label("EAP authentication method")]);
+    eap_row.append(&eap_lbl);
+    eap_row.append(&eap);
+    card.append(&eap_row);
+
+    let identity = gtk4::Entry::builder().placeholder_text("Username / Identity").hexpand(true).build();
+    identity.update_property(&[gtk4::accessible::Property::Label(&format!("Username for {ssid}"))]);
+    card.append(&identity);
+
+    let password = gtk4::PasswordEntry::builder().show_peek_icon(true).hexpand(true).build();
+    password.set_placeholder_text(Some("Password"));
+    password.update_property(&[gtk4::accessible::Property::Label(&format!("Password for {ssid}"))]);
+    card.append(&password);
+
+    let ca_cert = gtk4::Entry::builder()
+        .placeholder_text("CA Certificate Path (optional — uses system CA)")
+        .hexpand(true)
+        .build();
+    ca_cert.update_property(&[gtk4::accessible::Property::Label("CA certificate path")]);
+    card.append(&ca_cert);
+
+    let autoconnect = gtk4::CheckButton::with_label("Connect Automatically");
+    autoconnect.set_active(true);
+    card.append(&autoconnect);
+    let iface = build_interface_picker(&card, adapters, current_iface);
+
+    let error = gtk4::Label::builder().xalign(0.0).wrap(true).visible(false).build();
+    error.add_css_class("error");
+    card.append(&error);
+
+    let buttons =
+        gtk4::Box::builder().orientation(gtk4::Orientation::Horizontal).spacing(8).halign(gtk4::Align::End).build();
+    let cancel = gtk4::Button::with_label("Cancel");
+    cancel.add_css_class("pill");
+    let connect = gtk4::Button::with_label("Connect");
+    connect.add_css_class("pill");
+    connect.add_css_class("primary");
+    buttons.append(&cancel);
+    buttons.append(&connect);
+    card.append(&buttons);
+
+    EnterpriseForm { card, eap, identity, password, ca_cert, autoconnect, iface, error, cancel, connect }
 }
 
 /// Interface names and MAC addresses of links internal to the machine.
@@ -1566,14 +1641,127 @@ impl NetworkFlyout {
         });
     }
 
-    /// Prompt for password, auto-connect (on by default) and Wi-Fi interface before disconnecting the current network.
+    /// Prompt for credentials, auto-connect (on by default) and Wi-Fi interface before disconnecting the current network.
     fn new_network(&self, point: &AccessPoint, adapter: &Device) {
         let sec = security(point);
         if sec.contains("802.1X") {
-            self.say("802.1X networks are not supported", "Add the connection in Network settings first", true);
-            return;
+            self.prompt_enterprise_connect(point, adapter.clone(), &sec);
+        } else {
+            self.prompt_connect(point, adapter.clone(), &sec);
         }
-        self.prompt_connect(point, adapter.clone(), &sec);
+    }
+
+    fn prompt_enterprise_connect(&self, point: &AccessPoint, adapter: Device, sec: &str) {
+        let ssid = point.name();
+        let adapters = self.0.client.wifi_adapters();
+        let form = build_enterprise_form(&ssid, sec, &adapters, &adapter.interface);
+
+        let overlay = Flyout::new(&format!("{NAME}-connect-eap"), self.0.anchor.clone(), frame::Align::Center, true);
+        let close_overlay = overlay.clone();
+        form.cancel.connect_clicked(move |_| close_overlay.close(None));
+
+        let submit: Rc<dyn Fn()> = {
+            let flyout = self.clone();
+            let overlay = overlay.clone();
+            let point = point.clone();
+            let fallback_adapter = adapter;
+            let adapters = adapters.clone();
+            let eap_dropdown = form.eap.clone();
+            let identity_entry = form.identity.clone();
+            let password_entry = form.password.clone();
+            let ca_entry = form.ca_cert.clone();
+            let autoconnect = form.autoconnect.clone();
+            let iface_dropdown = form.iface.clone();
+            let error_label = form.error.clone();
+            Rc::new(move || {
+                let identity = identity_entry.text().trim().to_owned();
+                let password = password_entry.text().to_string();
+                let ca_raw = ca_entry.text().trim().to_owned();
+                if identity.is_empty() {
+                    error_label.set_label("Enter your username / identity");
+                    error_label.set_visible(true);
+                    return;
+                }
+                if password.is_empty() {
+                    error_label.set_label("Enter your password");
+                    error_label.set_visible(true);
+                    return;
+                }
+                if !ca_raw.is_empty() && !Path::new(&ca_raw).is_file() {
+                    error_label.set_label("CA certificate file does not exist");
+                    error_label.set_visible(true);
+                    return;
+                }
+                let eap_idx = usize::try_from(eap_dropdown.selected()).unwrap_or(0);
+                let (eap, phase2, _) = EAP_CHOICES.get(eap_idx).copied().unwrap_or(EAP_CHOICES[0]);
+                let chosen_adapter = iface_dropdown
+                    .as_ref()
+                    .and_then(|dd| usize::try_from(dd.selected()).ok())
+                    .and_then(|idx| adapters.get(idx))
+                    .cloned()
+                    .unwrap_or_else(|| fallback_adapter.clone());
+                let auto = autoconnect.is_active();
+                let ca_cert = (!ca_raw.is_empty()).then_some(ca_raw);
+                overlay.close(None);
+                flyout.connect_enterprise(
+                    &point,
+                    &chosen_adapter,
+                    eap,
+                    phase2,
+                    &identity,
+                    &password,
+                    ca_cert.as_deref(),
+                    auto,
+                );
+            })
+        };
+        let submit_click = Rc::clone(&submit);
+        form.connect.connect_clicked(move |_| submit_click());
+        let submit_id = Rc::clone(&submit);
+        form.identity.connect_activate(move |_| submit_id());
+        let submit_pw = Rc::clone(&submit);
+        form.password.connect_activate(move |_| submit_pw());
+        let submit_key = Rc::clone(&submit);
+        let on_key: KeyHandler = Rc::new(move |keyval, _| {
+            if matches!(keyval, gdk::Key::Return | gdk::Key::KP_Enter) {
+                submit_key();
+                return true;
+            }
+            false
+        });
+        self.0.overlay.replace(Some(overlay.clone()));
+        overlay.open_centered(form.card.upcast_ref(), Some(on_key), Some(form.identity.upcast_ref()));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn connect_enterprise(
+        &self,
+        point: &AccessPoint,
+        adapter: &Device,
+        eap: &str,
+        phase2_auth: &str,
+        identity: &str,
+        password: &str,
+        ca_cert_path: Option<&str>,
+        autoconnect: bool,
+    ) {
+        let profile =
+            new_enterprise_profile(point, adapter, eap, phase2_auth, identity, password, ca_cert_path, autoconnect);
+        let (flyout, device, ap, name, adapter) =
+            (self.clone(), adapter.path.clone(), point.path.clone(), point.name(), adapter.clone());
+        dbus::spawn(async move {
+            let started = flyout.0.client.add_and_activate(profile, &device, &ap).await;
+            let connection =
+                started.as_ref().ok().and_then(|s| s.as_ref()).and_then(|s| flyout.0.client.connection(&s.connection));
+            match (started, connection) {
+                (Err(err), _) => flyout.say(&format!("Connection to {name} failed: {}", err.message), "", true),
+                (Ok(Some(started)), Some(connection)) => {
+                    flyout.say(&format!("Connecting to {}", connection.id()), "", false);
+                    flyout.watch_activation(&started, Some(adapter));
+                }
+                _ => flyout.say(&format!("Connection to {name} failed"), "", true),
+            }
+        });
     }
 
     fn prompt_connect(&self, point: &AccessPoint, adapter: Device, sec: &str) {
@@ -2597,6 +2785,42 @@ fn build_wifi_profile(
     profile
 }
 
+/// A profile for an Enterprise WPA2/WPA3 802.1X Wi-Fi network (`wpa-eap` + `802-1x`).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn new_enterprise_profile(
+    point: &AccessPoint,
+    adapter: &Device,
+    eap: &str,
+    phase2_auth: &str,
+    identity: &str,
+    password: &str,
+    ca_cert_path: Option<&str>,
+    autoconnect: bool,
+) -> HashMap<String, HashMap<String, OwnedValue>> {
+    let text = |s: &str| owned(&Value::from(s.to_owned()));
+    let mut profile = build_wifi_profile(point.ssid.as_deref(), &point.name(), adapter, "--", None, autoconnect, false);
+    profile.insert("802-11-wireless-security".to_owned(), HashMap::from([("key-mgmt".to_owned(), text("wpa-eap"))]));
+    let mut dot1x = HashMap::from([
+        ("eap".to_owned(), owned(&Value::from(vec![eap.to_owned()]))),
+        ("phase2-auth".to_owned(), text(phase2_auth)),
+        ("identity".to_owned(), text(identity)),
+        ("password".to_owned(), text(password)),
+    ]);
+    if let Some(ca_path) = ca_cert_path.filter(|p| !p.is_empty()) {
+        // NetworkManager `802-1x.ca-cert` expects a NUL-terminated `file://` URI byte array.
+        let mut uri = format!("file://{ca_path}\0").into_bytes();
+        if ca_path.starts_with("file://") {
+            uri = format!("{ca_path}\0").into_bytes();
+        }
+        dot1x.insert("ca-cert".to_owned(), owned(&Value::from(uri)));
+    } else {
+        dot1x.insert("system-ca-certs".to_owned(), owned(&Value::from(true)));
+    }
+    profile.insert("802-1x".to_owned(), dot1x);
+    profile
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -2753,5 +2977,26 @@ Wiphy phy1
         assert_eq!(extract_secret(&wep), Some("1234567890".to_owned()));
 
         assert_eq!(extract_secret(&HashMap::new()), None);
+    }
+
+    #[test]
+    fn new_enterprise_profile_configures_wpa_eap_and_802_1x() {
+        let ap = AccessPoint { ssid: Some(b"CorpWifi".to_vec()), ..AccessPoint::default() };
+        let dev = Device { interface: "wlan0".to_owned(), ..Device::default() };
+        let profile = new_enterprise_profile(&ap, &dev, "peap", "mschapv2", "alice@corp.example", "s3cr3t", None, true);
+        assert_eq!(
+            profile["802-11-wireless-security"]["key-mgmt"],
+            OwnedValue::from(zbus::zvariant::Str::from("wpa-eap"))
+        );
+        assert_eq!(profile["802-1x"]["identity"], OwnedValue::from(zbus::zvariant::Str::from("alice@corp.example")));
+        assert_eq!(profile["802-1x"]["phase2-auth"], OwnedValue::from(zbus::zvariant::Str::from("mschapv2")));
+        assert_eq!(profile["802-1x"]["password"], OwnedValue::from(zbus::zvariant::Str::from("s3cr3t")));
+        assert_eq!(profile["802-1x"]["system-ca-certs"], OwnedValue::from(true));
+
+        let with_ca =
+            new_enterprise_profile(&ap, &dev, "ttls", "pap", "bob", "pass", Some("/etc/ssl/certs/corp-ca.pem"), false);
+        assert_eq!(with_ca["connection"]["autoconnect"], OwnedValue::from(false));
+        assert!(with_ca["802-1x"].contains_key("ca-cert"));
+        assert!(!with_ca["802-1x"].contains_key("system-ca-certs"));
     }
 }
